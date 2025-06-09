@@ -4,7 +4,7 @@ export default function ChamaFeatureSection() {
   return (
     <section
       style={{
-        backgroundColor: '#0d011f',
+        backgroundColor: '#000', // Fondo negro sólido
         padding: '6rem 2rem',
         position: 'relative',
         overflow: 'hidden',
@@ -18,7 +18,7 @@ export default function ChamaFeatureSection() {
           left: 0,
           right: 0,
           height: '40%',
-          background: 'linear-gradient(to bottom, rgba(13,1,31,0) 0%, #000 100%)',
+          background: 'linear-gradient(to bottom, rgba(0,0,0,0) 0%, #000 100%)', // Ajustado para disipar a negro
           pointerEvents: 'none',
           zIndex: 1,
         }}

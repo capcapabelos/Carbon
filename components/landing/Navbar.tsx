@@ -53,6 +53,7 @@ export default function NewNavbar() {
           </>
         ) : (
           <>
+            {/* Botón Sign In restaurado */}
             <button className="nav-link" onClick={() => router.push('/sign-in')}>
               Sign In
             </button>
@@ -89,6 +90,7 @@ export default function NewNavbar() {
             </>
           ) : (
             <>
+              {/* Botón Sign In restaurado en el menú móvil */}
               <button onClick={() => handleClick(() => router.push('/sign-in'))} className="mobile-button">
                 Sign In
               </button>
@@ -108,11 +110,6 @@ export default function NewNavbar() {
       )}
 
       <style jsx>{`
-        /* Import a suitable font. For 'Montserrat', you might need to add it to your _document.js or directly in a global CSS file or via @import. */
-        /* For demonstration, assuming Montserrat is available or will be imported. */
-        /* @import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@500;800&display=swap'); */
-        /* Added 500 weight for a more discreet look */
-
         .navbar {
           display: flex;
           justify-content: space-between;
@@ -154,34 +151,33 @@ export default function NewNavbar() {
           padding: 0.7rem 1.3rem;
           border-radius: 8px;
           font-family: 'Segoe UI', 'Helvetica Neue', sans-serif;
-          transition: color 0.2s ease; /* Changed transition to only affect color */
+          transition: color 0.2s ease;
           display: inline-block;
         }
 
         .nav-link:hover {
-          background-color: transparent; /* No background change on hover */
-          color: #A9A9A9 !important; /* Darker gray for hover */
+          background-color: transparent;
+          color: #A9A9A9 !important;
         }
 
         .get-started-button {
-          color: #000; /* Text color for the button */
-          font-weight: 500; /* More discreet font weight (e.g., Medium) */
-          font-size: 0.95rem; /* Smaller font size for discreteness */
-          padding: 0.6rem 1.2rem; /* Much smaller padding for a smaller button */
-          border-radius: 10px; /* Rounded corners, slightly adjusted */
+          color: #000;
+          font-weight: 700;
+          font-size: 0.95rem;
+          padding: 0.6rem 1.2rem;
+          border-radius: 10px;
           border: none;
-          font-family: 'Montserrat', sans-serif; /* Modern font, but with a lighter weight */
-          letter-spacing: 0.5px; /* Reduced letter spacing for discreteness */
+          font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+          letter-spacing: 0.05em;
           cursor: pointer;
           transition: all 0.3s ease-in-out;
           text-transform: uppercase;
         }
 
-        /* Adding a subtle hover effect for the mist */
         .get-started-button:hover {
-          box-shadow: 0 0 20px ${getStartedButtonMist}, inset 0 0 10px ${getStartedButtonMist}; /* Slightly refined mist effect on hover */
-          transform: translateY(-1px); /* Slight lift on hover, smaller than before */
-          filter: brightness(1.05); /* Slightly brighter on hover, less intense */
+          box-shadow: 0 0 20px ${getStartedButtonMist}, inset 0 0 10px ${getStartedButtonMist};
+          transform: translateY(-1px);
+          filter: brightness(1.05);
         }
 
         .menu-toggle {
@@ -226,12 +222,12 @@ export default function NewNavbar() {
           border-radius: 8px;
           text-align: left;
           font-family: 'Segoe UI', 'Helvetica Neue', sans-serif;
-          transition: color 0.2s ease; /* Changed transition to only affect color */
+          transition: color 0.2s ease;
         }
 
         .mobile-button:hover {
-          background-color: transparent; /* No background change on hover */
-          color: #A9A9A9 !important; /* Darker gray for hover */
+          background-color: transparent;
+          color: #A9A9A9 !important;
         }
 
         @media (max-width: 768px) {
