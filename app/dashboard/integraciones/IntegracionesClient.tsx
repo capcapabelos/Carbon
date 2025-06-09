@@ -57,7 +57,23 @@ useEffect(() => {
 
   // 2. Lógica para el callback de OAuth de Gmail con impresión y control de ejecución única
   const handleGmailOAuthCallback = async () => {
-    const effectiveUserId = userId || sessionStorage.getItem('gmail_user_id');
+    let effectiveUserId = userId;
+
+if (!effectiveUserId) {
+  console.warn('⚠️ userId no disponible aún. Intentando cargar desde sessionStorage...');
+
+  try {
+    const storedId = typeof window !== 'undefined' ? window.sessionStorage.getItem('gmail_user_id') : null;
+    if (storedId) {
+      console.log('📦 userId recuperado de sessionStorage:', storedId);
+      effectiveUserId = storedId;
+    } else {
+      console.error('❌ No se pudo recuperar userId de sessionStorage');
+    }
+  } catch (err) {
+    console.error('❌ Error accediendo a sessionStorage:', err);
+  }
+}
     console.log('🔁 Callback de Gmail detectado');
     console.log('📦 effectiveUserId:', effectiveUserId);
     console.log('📦 code:', code);
