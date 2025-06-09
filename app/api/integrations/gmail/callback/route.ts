@@ -3,26 +3,6 @@ import { getOAuthClient } from '@/lib/integrations/gmail/getOAuthClient';
 import { insertOrUpdateToken } from '@/lib/integrations/gmail/tokens';
 
 // ✅ GET: Redirección desde Google hacia el frontend con code y state (userId)
-export async function GET(req: NextRequest) {
-  const url = new URL(req.url);
-  const code = url.searchParams.get('code');
-  const state = url.searchParams.get('state'); // <- userId
-  const base = process.env.NEXT_PUBLIC_BASE_URL;
-
-  console.log('🔁 Gmail callback GET recibido');
-  console.log('🔍 code recibido en URL:', code);
-  console.log('📦 state (userId):', state);
-
-  if (!code || !state) {
-    console.warn('⚠️ Faltan parámetros: code o state');
-    return NextResponse.redirect(`${base}/dashboard/integraciones?error=missing_code_or_state`);
-  }
-
-  // 🔄 Redirige al frontend propagando code y state
-  return NextResponse.redirect(`${base}/dashboard/integraciones?code=${code}&state=${state}`);
-}
-
-// ✅ POST: El frontend manda el code y userId para intercambiarlo por tokens
 export async function POST(req: NextRequest) {
   try {
     const { userId, code } = await req.json();
@@ -41,7 +21,7 @@ export async function POST(req: NextRequest) {
 
     console.log('🚧 Solicitando token con redirect_uri:', redirectUri);
 
-    // ✅ Aquí se pasa el redirect_uri como Google espera
+    // 👇 getToken con redirect_uri obligatorio para Google
     const { tokens } = await oAuth2Client.getToken({ code, redirect_uri: redirectUri });
 
     console.log('✅ Token obtenido correctamente de Google:', tokens);
@@ -58,7 +38,12 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true });
   } catch (err: any) {
-    console.error('❌ Error al intercambiar token:', JSON.stringify(err, null, 2));
+    console.error('❌ Error al intercambiar token:');
+    console.error('🔍 mensaje:', err.message);
+    if (err.response?.data) {
+      console.error('📨 response.data:', JSON.stringify(err.response.data, null, 2));
+    }
+    console.error('📦 Error completo:', JSON.stringify(err, null, 2));
     return NextResponse.json({ error: 'Token exchange failed' }, { status: 500 });
   }
 }
