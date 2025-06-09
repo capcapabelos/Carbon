@@ -2,24 +2,27 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getOAuthClient } from '@/lib/integrations/gmail/getOAuthClient';
 import { insertOrUpdateToken } from '@/lib/integrations/gmail/tokens';
 
-// GET: redirección desde Google → frontend con el `code`
+// ✅ GET: redirección desde Google → redirige al frontend propagando `code` y `state`
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const code = url.searchParams.get('code');
+  const state = url.searchParams.get('state'); // ✅ Recuperamos el userId
   const base = process.env.NEXT_PUBLIC_BASE_URL;
 
   console.log('🔁 Gmail callback GET recibido');
   console.log('🔍 code recibido en URL:', code);
+  console.log('📦 state (userId):', state);
 
-  if (!code) {
-    console.warn('⚠️ Falta el código de autorización (code)');
-    return NextResponse.redirect(`${base}/dashboard/integraciones?error=missing_code`);
+  if (!code || !state) {
+    console.warn('⚠️ Faltan parámetros: code o state');
+    return NextResponse.redirect(`${base}/dashboard/integraciones?error=missing_code_or_state`);
   }
 
-  return NextResponse.redirect(`${base}/dashboard/integraciones?code=${code}`);
+  // ✅ Redirigimos al frontend con ambos valores
+  return NextResponse.redirect(`${base}/dashboard/integraciones?code=${code}&state=${state}`);
 }
 
-// POST: el frontend manda el `code` y `userId` para intercambiarlo por tokens
+// ✅ POST: el frontend manda el `code` y `userId` para intercambiarlo por tokens
 export async function POST(req: NextRequest) {
   try {
     const { userId, code } = await req.json();
@@ -36,7 +39,7 @@ export async function POST(req: NextRequest) {
     const oAuth2Client = getOAuthClient();
 
     console.log('🚧 Intentando getToken con código directo (sin redirect_uri en el objeto)...');
-    const { tokens } = await oAuth2Client.getToken(code); // ✅ Cambio clave
+    const { tokens } = await oAuth2Client.getToken(code);
 
     console.log('✅ Token obtenido correctamente de Google:', tokens);
 
