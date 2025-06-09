@@ -50,43 +50,48 @@ export default function IntegracionesClient() {
 
     // Lógica para el callback de OAuth de Gmail con impresión y control de ejecución única
     const handleGmailOAuthCallback = async () => {
-      // 📦 Al volver de Google (cuando tienes code en la URL), recupera userId desde sessionStorage si aún no está cargado
-      const effectiveUserId = userId || sessionStorage.getItem('gmail_user_id');
+  // 📦 Al volver de Google (cuando tienes code en la URL), recupera userId desde sessionStorage si aún no está cargado
+  const effectiveUserId = userId || sessionStorage.getItem('gmail_user_id');
+  console.log('🔁 Callback de Gmail detectado');
+  console.log('📦 effectiveUserId:', effectiveUserId);
+  console.log('📦 code:', code);
 
-      if (effectiveUserId && code && !codeProcessed.current) {
-        console.log('🚀 Ejecutando POST con code:', code); // Imprime el code para depuración
-        codeProcessed.current = true; // Marca el código como procesado ANTES de la llamada
+  if (effectiveUserId && code && !codeProcessed.current) {
+    console.log('🚀 Ejecutando POST con code:', code);
+    codeProcessed.current = true; // Marca el código como procesado ANTES de la llamada
 
-        try {
-          // Espera medio segundo para asegurar que Clerk haya hidratado completamente
-          await new Promise((resolve) => setTimeout(resolve, 500));
+    try {
+      // Espera para asegurar que Clerk esté hidratado completamente
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      console.log('⏳ Espera completada, enviando POST a /api/integrations/gmail/callback');
 
-          const res = await fetch('/api/integrations/gmail/callback', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId: effectiveUserId, code }), // Usa effectiveUserId
-          });
+      const res = await fetch('/api/integrations/gmail/callback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: effectiveUserId, code }),
+      });
 
-          if (res.ok) {
-            console.log('✅ Callback completado exitosamente');
-            setGmailConnected(true); // Actualiza el estado a conectado
-            sessionStorage.removeItem('gmail_user_id'); // Limpia después de usarlo
-          } else {
-            const errorText = await res.text();
-            console.error('❌ Error callback:', errorText);
-            // Considera usar un modal o un componente de mensaje en lugar de alert
-            alert("Error al completar la integración de Gmail. Inténtalo de nuevo.");
-          }
-        } catch (err) {
-          console.error("❌ Network error or fetch problem:", err);
-          // Considera usar un modal o un componente de mensaje en lugar de alert
-          alert("Error de red al procesar la conexión de Gmail.");
-        } finally {
-          // Limpia la URL siempre, sin importar si hubo éxito o error en el fetch
-          window.history.replaceState({}, '', '/dashboard/integraciones');
-        }
+      if (res.ok) {
+        console.log('✅ Callback completado exitosamente');
+        setGmailConnected(true); // Actualiza el estado a conectado
+        sessionStorage.removeItem('gmail_user_id');
+      } else {
+        const errorText = await res.text();
+        console.error('❌ Error en respuesta del callback:', errorText);
+        alert("Error al completar la integración de Gmail. Inténtalo de nuevo.");
       }
-    };
+    } catch (err) {
+      console.error("❌ Error de red o fetch en callback:", err);
+      alert("Error de red al procesar la conexión de Gmail.");
+    } finally {
+      console.log('🧹 Limpiando URL de parámetros...');
+      window.history.replaceState({}, '', '/dashboard/integraciones');
+    }
+  } else {
+    console.warn('⚠️ Callback no ejecutado: faltan datos o ya fue procesado.');
+    console.log('⛔ userId:', effectiveUserId, 'code:', code, 'ya procesado:', codeProcessed.current);
+  }
+};
 
     // Ejecuta primero el callback si hay un 'code', sino, verifica el estado
     if (code) {
