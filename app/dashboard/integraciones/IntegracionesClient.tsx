@@ -1,5 +1,4 @@
 'use client';
-export const dynamic = 'force-dynamic';
 
 import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
@@ -18,7 +17,7 @@ interface Integration {
   connectPath: string;
 }
 
-export default function IntegracionesPage() {
+export default function IntegracionesClient() {
   const { darkMode } = useDarkMode();
   const { userId } = useAuth();
   const searchParams = useSearchParams();
