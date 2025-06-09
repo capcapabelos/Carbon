@@ -2,11 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getOAuthClient } from '@/lib/integrations/gmail/getOAuthClient';
 import { insertOrUpdateToken } from '@/lib/integrations/gmail/tokens';
 
-// ✅ GET: redirección desde Google → redirige al frontend propagando `code` y `state`
+// ✅ GET: Redirección desde Google hacia el frontend con code y state (userId)
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const code = url.searchParams.get('code');
-  const state = url.searchParams.get('state'); // ✅ Recuperamos el userId
+  const state = url.searchParams.get('state'); // <- userId
   const base = process.env.NEXT_PUBLIC_BASE_URL;
 
   console.log('🔁 Gmail callback GET recibido');
@@ -18,11 +18,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.redirect(`${base}/dashboard/integraciones?error=missing_code_or_state`);
   }
 
-  // ✅ Redirigimos al frontend con ambos valores
+  // 🔄 Redirige al frontend propagando code y state
   return NextResponse.redirect(`${base}/dashboard/integraciones?code=${code}&state=${state}`);
 }
 
-// ✅ POST: el frontend manda el `code` y `userId` para intercambiarlo por tokens
+// ✅ POST: El frontend manda el code y userId para intercambiarlo por tokens
 export async function POST(req: NextRequest) {
   try {
     const { userId, code } = await req.json();
@@ -37,9 +37,12 @@ export async function POST(req: NextRequest) {
     }
 
     const oAuth2Client = getOAuthClient();
+    const redirectUri = `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/gmail/callback`;
 
-    console.log('🚧 Intentando getToken con código directo (sin redirect_uri en el objeto)...');
-    const { tokens } = await oAuth2Client.getToken(code);
+    console.log('🚧 Solicitando token con redirect_uri:', redirectUri);
+
+    // ✅ Aquí se pasa el redirect_uri como Google espera
+    const { tokens } = await oAuth2Client.getToken({ code, redirect_uri: redirectUri });
 
     console.log('✅ Token obtenido correctamente de Google:', tokens);
 
@@ -55,7 +58,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true });
   } catch (err: any) {
-    console.error('❌ Error al intercambiar token:', err?.response?.data || err.message || err);
+    console.error('❌ Error al intercambiar token:', JSON.stringify(err, null, 2));
     return NextResponse.json({ error: 'Token exchange failed' }, { status: 500 });
   }
 }
