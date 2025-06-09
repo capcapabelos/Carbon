@@ -28,78 +28,86 @@ export default function IntegracionesClient() {
   // 🔐 Evita doble fetch para el callback de Gmail OAuth
   const codeProcessed = useRef(false);
 
-  // Manejo del estado de conexión de Gmail y el callback de OAuth con delay
-  useEffect(() => {
-    // 1. Saber si Gmail está conectado (ejecutado siempre que userId esté disponible y no haya un 'code' pendiente)
-    const checkGmailStatus = async () => {
-      if (!userId || code) return; // Solo verificar si hay userId y NO hay 'code' en la URL (para no interferir con el callback)
+// Manejo del estado de conexión de Gmail y el callback de OAuth con delay
+useEffect(() => {
+  console.log('🧩 useEffect ejecutado en IntegracionesClient');
+  console.log('🔍 userId:', userId);
+  console.log('🔍 code en searchParams:', code);
 
-      try {
-        const res = await fetch('/api/integrations/gmail/status', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId }),
-        });
-        const data = await res.json();
-        console.log('¿Está conectado Gmail?', data.connected);
-        setGmailConnected(data.connected);
-      } catch (error) {
-        console.error("Error fetching Gmail status:", error);
-      }
-    };
-
-    // Lógica para el callback de OAuth de Gmail con impresión y control de ejecución única
-    const handleGmailOAuthCallback = async () => {
-  // 📦 Al volver de Google (cuando tienes code en la URL), recupera userId desde sessionStorage si aún no está cargado
-  const effectiveUserId = userId || sessionStorage.getItem('gmail_user_id');
-  console.log('🔁 Callback de Gmail detectado');
-  console.log('📦 effectiveUserId:', effectiveUserId);
-  console.log('📦 code:', code);
-
-  if (effectiveUserId && code && !codeProcessed.current) {
-    console.log('🚀 Ejecutando POST con code:', code);
-    codeProcessed.current = true; // Marca el código como procesado ANTES de la llamada
+  // 1. Saber si Gmail está conectado (solo si hay userId y NO hay 'code' en la URL)
+  const checkGmailStatus = async () => {
+    if (!userId || code) {
+      console.log('⏭️ Omitiendo checkGmailStatus: falta userId o hay code en URL');
+      return;
+    }
 
     try {
-      // Espera para asegurar que Clerk esté hidratado completamente
-      await new Promise((resolve) => setTimeout(resolve, 800));
-      console.log('⏳ Espera completada, enviando POST a /api/integrations/gmail/callback');
-
-      const res = await fetch('/api/integrations/gmail/callback', {
+      const res = await fetch('/api/integrations/gmail/status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: effectiveUserId, code }),
+        body: JSON.stringify({ userId }),
       });
+      const data = await res.json();
+      console.log('🔌 ¿Está conectado Gmail?', data.connected);
+      setGmailConnected(data.connected);
+    } catch (error) {
+      console.error('❌ Error al verificar estado de Gmail:', error);
+    }
+  };
 
-      if (res.ok) {
-        console.log('✅ Callback completado exitosamente');
-        setGmailConnected(true); // Actualiza el estado a conectado
-        sessionStorage.removeItem('gmail_user_id');
-      } else {
-        const errorText = await res.text();
-        console.error('❌ Error en respuesta del callback:', errorText);
-        alert("Error al completar la integración de Gmail. Inténtalo de nuevo.");
+  // 2. Lógica para el callback de OAuth de Gmail con impresión y control de ejecución única
+  const handleGmailOAuthCallback = async () => {
+    const effectiveUserId = userId || sessionStorage.getItem('gmail_user_id');
+    console.log('🔁 Callback de Gmail detectado');
+    console.log('📦 effectiveUserId:', effectiveUserId);
+    console.log('📦 code:', code);
+    console.log('🔄 codeProcessed.current:', codeProcessed.current);
+
+    if (effectiveUserId && code && !codeProcessed.current) {
+      console.log('🚀 Ejecutando POST con code:', code);
+      codeProcessed.current = true;
+
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        console.log('⏳ Espera completada, enviando POST a /api/integrations/gmail/callback');
+
+        const res = await fetch('/api/integrations/gmail/callback', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: effectiveUserId, code }),
+        });
+
+        if (res.ok) {
+          console.log('✅ Callback completado exitosamente');
+          setGmailConnected(true);
+          sessionStorage.removeItem('gmail_user_id');
+        } else {
+          const errorText = await res.text();
+          console.error('❌ Error en respuesta del callback:', errorText);
+          alert('Error al completar la integración de Gmail. Inténtalo de nuevo.');
+        }
+      } catch (err) {
+        console.error('❌ Error de red o fetch en callback:', err);
+        alert('Error de red al procesar la conexión de Gmail.');
+      } finally {
+        console.log('🧹 Limpiando URL de parámetros...');
+        window.history.replaceState({}, '', '/dashboard/integraciones');
       }
-    } catch (err) {
-      console.error("❌ Error de red o fetch en callback:", err);
-      alert("Error de red al procesar la conexión de Gmail.");
-    } finally {
-      console.log('🧹 Limpiando URL de parámetros...');
-      window.history.replaceState({}, '', '/dashboard/integraciones');
-    }
-  } else {
-    console.warn('⚠️ Callback no ejecutado: faltan datos o ya fue procesado.');
-    console.log('⛔ userId:', effectiveUserId, 'code:', code, 'ya procesado:', codeProcessed.current);
-  }
-};
-
-    // Ejecuta primero el callback si hay un 'code', sino, verifica el estado
-    if (code) {
-      handleGmailOAuthCallback();
     } else {
-      checkGmailStatus();
+      console.warn('⚠️ Callback no ejecutado: faltan datos o ya fue procesado.');
+      console.log('⛔ userId:', effectiveUserId, 'code:', code, 'ya procesado:', codeProcessed.current);
     }
-  }, [userId, code]); // Dependencias: re-ejecutar si userId o code cambian
+  };
+
+  // Ejecuta primero el callback si hay un 'code', sino, verifica el estado
+  if (code) {
+    console.log('🚨 Ejecutando handleGmailOAuthCallback porque hay code en URL');
+    handleGmailOAuthCallback();
+  } else {
+    checkGmailStatus();
+  }
+}, [userId, code]);
+
 
   // Función para desconectar Gmail
   const handleDisconnectGmail = async () => {
