@@ -16,7 +16,13 @@ export async function insertOrUpdateToken({
   expiresAt,
 }: TokenInput) {
   try {
-    await sql`
+    console.log('📥 Ejecutando SQL para guardar token con:', {
+      userId,
+      provider,
+      expiresAt: new Date(expiresAt).toISOString(),
+    });
+
+    const result = await sql`
       INSERT INTO user_integrations (user_id, provider, access_token, refresh_token, expires_at)
       VALUES (
         ${userId},
@@ -28,9 +34,11 @@ export async function insertOrUpdateToken({
       ON CONFLICT (user_id, provider) DO UPDATE
       SET access_token = ${accessToken},
           refresh_token = ${refreshToken},
-          expires_at = to_timestamp(${expiresAt / 1000});
+          expires_at = to_timestamp(${expiresAt / 1000})
+      RETURNING *;
     `;
-    console.log(`✅ Token guardado correctamente para ${provider} (${userId})`);
+
+    console.log('✅ Token guardado o actualizado:', result.rows[0]);
   } catch (err) {
     console.error('❌ Error al guardar token:', err);
     throw err;
