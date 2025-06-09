@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import styles from '@/styles/integrations.module.css';
 import { useDarkMode } from '@/context/DarkModeContext';
-import { useUser } from '@clerk/nextjs'; // Cambiado from useAuth
+import { useUser } from '@clerk/nextjs';
 import { useSearchParams } from 'next/navigation';
 
 // Define a type for integration data
@@ -19,8 +19,8 @@ interface Integration {
 
 export default function IntegracionesClient() {
   const { darkMode } = useDarkMode();
-  const { isLoaded, user } = useUser(); // Changed to useUser
-  const userId = user?.id; // Access user ID from useUser
+  const { isLoaded, user } = useUser();
+  const userId = user?.id;
   const searchParams = useSearchParams();
   const code = searchParams.get('code');
   const [shop, setShop] = useState('');
@@ -31,13 +31,12 @@ export default function IntegracionesClient() {
 
   // Manejo del estado de conexión de Gmail y el callback de OAuth con delay
   useEffect(() => {
-    if (!isLoaded) return; // 🔒 Espera a que Clerk cargue
+    if (!isLoaded) return;
 
     console.log('🧩 useEffect ejecutado en IntegracionesClient');
     console.log('🔍 userId:', userId);
     console.log('🔍 code en searchParams:', code);
 
-    // 1. Saber si Gmail está conectado (solo si hay userId y NO hay 'code' en la URL)
     const checkGmailStatus = async () => {
       if (!userId || code) {
         console.log('⏭️ Omitiendo checkGmailStatus: falta userId o hay code en URL');
@@ -58,11 +57,9 @@ export default function IntegracionesClient() {
       }
     };
 
-    // 2. Lógica para el callback de OAuth de Gmail con impresión y control de ejecución única
     const handleGmailOAuthCallback = async () => {
       let effectiveUserId = userId;
 
-      // ✅ Fallback: intenta recuperar userId desde ?state
       if (!effectiveUserId) {
         const stateParam = searchParams.get('state');
         if (stateParam) {
@@ -72,6 +69,7 @@ export default function IntegracionesClient() {
           console.warn('⚠️ No se pudo recuperar userId desde Clerk ni desde state param.');
         }
       }
+
       console.log('🔁 Callback de Gmail detectado');
       console.log('📦 effectiveUserId:', effectiveUserId);
       console.log('📦 code:', code);
@@ -94,7 +92,6 @@ export default function IntegracionesClient() {
           if (res.ok) {
             console.log('✅ Callback completado exitosamente');
             setGmailConnected(true);
-            sessionStorage.removeItem('gmail_user_id');
           } else {
             const errorText = await res.text();
             console.error('❌ Error en respuesta del callback:', errorText);
@@ -113,49 +110,48 @@ export default function IntegracionesClient() {
       }
     };
 
-    // Ejecuta primero el callback si hay un 'code', sino, verifica el estado
     if (code) {
       console.log('🚨 Ejecutando handleGmailOAuthCallback porque hay code en URL');
       handleGmailOAuthCallback();
     } else {
       checkGmailStatus();
     }
-  }, [isLoaded, userId, code]); // useEffect now waits for Clerk to load
+  }, [isLoaded, userId, code]);
 
-  // Función para desconectar Gmail
   const handleDisconnectGmail = async () => {
     if (!userId) {
-      alert('User not authenticated.');
+      alert("User not authenticated.");
       return;
     }
+
     try {
-      const res = await fetch('/api/integrations/gmail/status', {
-        method: 'DELETE',
+      const res = await fetch("/api/integrations/gmail/status", {
+        method: "DELETE",
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId }),
       });
+
       if (res.ok) {
         setGmailConnected(false);
-        console.log('Gmail disconnected successfully.');
+        console.log("Gmail disconnected successfully.");
       } else {
         const errorText = await res.text();
-        console.error('Error disconnecting Gmail:', errorText);
-        alert('Error al desconectar Gmail.');
+        console.error("Error disconnecting Gmail:", errorText);
+        alert("Error al desconectar Gmail.");
       }
     } catch (error) {
-      console.error('Network error or fetch problem on disconnect:', error);
-      alert('Error de red al desconectar Gmail.');
+      console.error("Network error or fetch problem on disconnect:", error);
+      alert("Error de red al desconectar Gmail.");
     }
   };
 
-  // Función para enviar un correo electrónico por Gmail
   const handleSendGmailEmail = async () => {
     if (!userId) {
-      alert('User not authenticated.');
+      alert("User not authenticated.");
       return;
     }
 
-    const to = 'cliente@email.com'; // Puedes reemplazar con datos de un formulario
+    const to = 'cliente@email.com';
     const subject = 'Asunto de prueba desde tu IA';
     const message = 'Contenido del correo de prueba enviado desde la integración de Gmail con tu IA.';
 
@@ -170,6 +166,7 @@ export default function IntegracionesClient() {
           message,
         }),
       });
+
       if (res.ok) {
         alert('Correo enviado con éxito!');
       } else {
@@ -177,50 +174,19 @@ export default function IntegracionesClient() {
         alert(`Error al enviar el correo: ${errorData.message || res.statusText}`);
       }
     } catch (error) {
-      console.error('Error sending Gmail email:', error);
+      console.error("Error sending Gmail email:", error);
       alert('Error de red al intentar enviar el correo.');
     }
   };
 
-  // Función para conectar Gmail: Guarda userId en sessionStorage antes de redirigir
   const handleConnectGmail = () => {
     if (userId) {
-      // 🔐 Antes de iniciar el OAuth, guarda el userId en sessionStorage
-      sessionStorage.setItem('gmail_user_id', userId);
-      window.location.href = `/api/integrations/gmail/auth?state=${userId}`; // Includes state=userId
+      window.location.href = `/api/integrations/gmail/auth?state=${userId}`;
     } else {
-      console.warn('userId not available. Cannot initiate Gmail OAuth.');
-      alert('Usuario no autenticado. No se puede iniciar la conexión con Gmail.');
+      console.warn("userId not available. Cannot initiate Gmail OAuth.");
+      alert("Usuario no autenticado. No se puede iniciar la conexión con Gmail.");
     }
   };
-
-  return (
-    <div className={styles.integrationsContainer}>
-      <h1 className={styles.integrationsTitle}>Integraciones</h1>
-      <div className={styles.integrationSection}>
-        <h2 className={styles.integrationTitle}>Gmail</h2>
-        {gmailConnected ? (
-          <div className={styles.integrationConnected}>
-            <p>Gmail está conectado.</p>
-            <button onClick={handleDisconnectGmail} className={styles.disconnectButton}>
-              Desconectar Gmail
-            </button>
-            <button onClick={handleSendGmailEmail} className={styles.sendEmailButton}>
-              Enviar Correo de Prueba
-            </button>
-          </div>
-        ) : (
-          <div className={styles.integrationDisconnected}>
-            <p>Gmail no está conectado.</p>
-            <button onClick={handleConnectGmail} className={styles.connectButton}>
-              Conectar Gmail
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
 
   const [integrations, setIntegrations] = useState<Integration[]>([
     {
