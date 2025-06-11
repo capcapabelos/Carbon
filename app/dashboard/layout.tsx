@@ -31,6 +31,8 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [sColor, setSColor] = useState(0);
 
   useEffect(() => {
+    // Estas líneas ya las tienes, pero es bueno recordarlo
+    // Esto asegura que la clase 'dark' se aplica o remueve del body
     if (darkMode) {
       document.body.classList.add('dark');
     } else {
@@ -185,13 +187,15 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           paddingBottom: '4rem',
           minHeight: '100vh',
           position: 'relative',
-          overflowX: 'hidden',
-          overflowY: 'auto',
+          // Important: overflow: hidden; es clave para que los border-radius se vean
+          overflow: 'hidden', // Asegúrate de que este overflow esté aquí
           backgroundColor: darkMode ? '#121212' : '#f1f3f5',
           color: darkMode ? '#f4f4f5' : '#111',
           borderTopLeftRadius: '1rem',
           borderTopRightRadius: '1rem',
-          transition: 'background 0.3s ease, color 0.3s ease',
+          borderBottomLeftRadius: '1rem', // <-- Añadir este para esquinas inferiores
+          borderBottomRightRadius: '1rem', // <-- Añadir este para esquinas inferiores
+          transition: 'background 0.3s ease, color 0.3s ease, border-radius 0.3s ease', // Transición para border-radius
         }}
       >
         <div
@@ -209,7 +213,9 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
             pointerEvents: 'none',
             borderTopLeftRadius: '1rem',
             borderTopRightRadius: '1rem',
-            transition: 'background 0.3s ease',
+            borderBottomLeftRadius: '1rem', // <-- Añadir este también
+            borderBottomRightRadius: '1rem', // <-- Añadir este también
+            transition: 'background 0.3s ease, border-radius 0.3s ease', // Transición para border-radius
           }}
         />
 

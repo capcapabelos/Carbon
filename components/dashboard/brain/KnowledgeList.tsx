@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, forwardRef, useImperativeHandle } from 'react';
-import { FileText, Link, File, Trash2 } from 'lucide-react';
+import { FileText, Link, File, Trash2, Loader2, LightbulbOff } from 'lucide-react';
 import { BrainItem } from '@/lib/db/schema';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
@@ -24,18 +24,29 @@ import {
 } from '@dnd-kit/sortable';
 
 import { CSS } from '@dnd-kit/utilities';
+import { motion, AnimatePresence } from 'framer-motion'; // IMPORT MOTION HERE
 
 const filterOptions = ['all', 'text', 'link', 'file'] as const;
 type FilterType = (typeof filterOptions)[number];
 
+// Define colors for better synergy (ensure these are imported or consistent with parent)
+const primaryPurple = '#5C2D91';
+const primaryBlue = '#1E88E5';
+const textColorLight = '#ffffff';
+const textColorDark = '#222222';
+const subtleGrayLight = '#E0E0E0';
+const subtleGrayDark = '#444444';
+const textMutedLight = '#888888';
+const textMutedDark = '#AAAAAA';
+
 const KnowledgeList = forwardRef(function KnowledgeList(
   {
     storeKey,
-    userId, // <--- ¡Recibimos userId como prop! Ahora será un string garantizado.
+    userId,
     onItemDeleted,
   }: {
     storeKey: 'purple' | 'blue';
-    userId: string; // <--- ¡Aseguramos que el tipo esperado es 'string'!
+    userId: string;
     onItemDeleted?: () => void;
   },
   ref
@@ -50,9 +61,7 @@ const KnowledgeList = forwardRef(function KnowledgeList(
   const sensors = useSensors(useSensor(MouseSensor), useSensor(TouchSensor));
 
   const fetchData = async () => {
-    // Ya no necesitamos la comprobación `if (!userId)` aquí, ya que el padre la garantiza.
     setLoading(true);
-    // La petición GET ahora incluye el userId en los query params
     const res = await fetch(`/api/brain?storeKey=${storeKey}&userId=${userId}`);
     const data = await res.json();
     if (data.items) {
@@ -66,22 +75,30 @@ const KnowledgeList = forwardRef(function KnowledgeList(
 
   useEffect(() => {
     fetchData();
-  }, [storeKey, userId]); // Las dependencias son correctas
+  }, [storeKey, userId]);
 
   useImperativeHandle(ref, () => ({
     refetch: fetchData,
   }));
 
   const handleDelete = async (id: string) => {
-    console.log('🗑️ Trying to delete ID:', id);
+    // Capture the current items state for potential rollback
+    const originalItems = items;
+    setItems(prev => prev.filter(i => i.id !== id));
+    // Call onItemDeleted immediately for optimistic UI update
+    if (onItemDeleted) onItemDeleted();
+
     const res = await fetch(`/api/brain/${id}`, { method: 'DELETE' });
 
-    if (res.ok) {
-      setItems(prev => prev.filter(i => i.id !== id));
-      console.log('✅ Item deleted');
-      if (onItemDeleted) onItemDeleted();
-    } else {
+    if (!res.ok) {
       console.error('❌ Delete failed with status:', res.status);
+      setItems(originalItems); // Revert to the snapshot
+      // If onItemDeleted is meant to reflect *successful* deletion, you might call it conditionally here
+      // However, the prompt implies it should decrement the counter, so calling it optimistically is generally desired.
+      // If the counter needs to be precisely in sync with backend, you might refetch the entire count here.
+    } else {
+      console.log('✅ Item deleted');
+      // No need to call onItemDeleted again here if it was called optimistically
     }
   };
 
@@ -92,6 +109,8 @@ const KnowledgeList = forwardRef(function KnowledgeList(
     const oldIndex = items.findIndex(item => item.id === active.id);
     const newIndex = items.findIndex(item => item.id === over.id);
 
+    // Capture original items before optimistic reorder
+    const originalItems = items;
     const reordered = arrayMove(items, oldIndex, newIndex);
     setItems(reordered);
 
@@ -100,10 +119,22 @@ const KnowledgeList = forwardRef(function KnowledgeList(
       position: index,
     }));
 
-    await fetch('/api/brain/reorder', {
+    // Send the reorder request
+    fetch('/api/brain/reorder', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ items: payload }),
+    })
+    .then(response => {
+      if (!response.ok) {
+          throw new Error(`HTTP error! status: ${response.status}`);
+      }
+      return response.json();
+    })
+    .catch(error => {
+      console.error('Failed to reorder items:', error);
+      setItems(originalItems); // Revert UI if reorder fails
+      // You might want to show a toast/notification to the user here
     });
   };
 
@@ -116,7 +147,7 @@ const KnowledgeList = forwardRef(function KnowledgeList(
         style={{
           display: 'flex',
           gap: '0.75rem',
-          marginBottom: '1rem',
+          marginBottom: '1.5rem',
           justifyContent: 'center',
           flexWrap: 'wrap',
         }}
@@ -126,29 +157,47 @@ const KnowledgeList = forwardRef(function KnowledgeList(
             key={option}
             onClick={() => setFilter(option)}
             style={{
-              padding: '0.5rem 1rem',
+              padding: '0.6rem 1.2rem',
               borderRadius: '9999px',
-              border: '1px solid',
-              borderColor: darkMode ? '#555' : '#ccc',
+              border: `1px solid ${darkMode ? (filter === option ? 'transparent' : subtleGrayDark) : (filter === option ? 'transparent' : '#D0D0D0')}`,
               backgroundColor:
                 filter === option
                   ? darkMode
-                    ? '#fff'
-                    : '#371866'
+                    ? subtleGrayLight
+                    : primaryPurple
                   : darkMode
-                  ? '#333'
-                  : '#fff',
+                    ? '#282828'
+                    : '#ffffff',
               color:
                 filter === option
                   ? darkMode
-                    ? '#000'
-                    : '#fff'
+                    ? textColorDark
+                    : textColorLight
                   : darkMode
-                  ? '#eee'
-                  : '#333',
+                    ? textMutedDark
+                    : textMutedLight,
               fontWeight: 500,
               cursor: 'pointer',
-              transition: 'all 0.2s',
+              transition: 'all 0.3s ease',
+              boxShadow: filter === option
+                ? (darkMode ? '0 2px 8px rgba(255,255,255,0.08)' : '0 2px 8px rgba(0,0,0,0.08)')
+                : 'none',
+            }}
+            // Framer-motion's whileHover for a cleaner approach
+            // Note: If this button is NOT a motion.button, you'd use onMouseEnter/onMouseLeave for hover
+            // For now, assuming it's not a motion.button, manual hover or CSS Module/Styled Components is needed.
+            // Keeping it simple with manual onMouseEnter/onMouseLeave for this example:
+            onMouseEnter={(e) => {
+              if (filter !== option) { // Apply hover only if not active
+                e.currentTarget.style.opacity = '0.9';
+                e.currentTarget.style.transform = 'scale(1.02)';
+              }
+            }}
+            onMouseLeave={(e) => {
+              if (filter !== option) {
+                e.currentTarget.style.opacity = '1';
+                e.currentTarget.style.transform = 'scale(1)';
+              }
             }}
           >
             {option === 'all' ? t('knowledgeList.filterAll') : t(`knowledgeList.filter${option.charAt(0).toUpperCase() + option.slice(1)}`)}
@@ -159,11 +208,11 @@ const KnowledgeList = forwardRef(function KnowledgeList(
       {/* Contenedor elegante y fijo */}
       <div
         style={{
-          borderRadius: '1.25rem',
+          borderRadius: '1.75rem',
           boxShadow: darkMode
-            ? '0 6px 20px rgba(255, 255, 255, 0.05)'
-            : '0 6px 20px rgba(0, 0, 0, 0.08)',
-          background: darkMode ? '#1c1c1e' : '#fff',
+            ? '0 6px 20px rgba(0, 0, 0, 0.4)'
+            : '0 6px 20px rgba(0, 0, 0, 0.06)',
+          background: darkMode ? '#282828' : '#ffffff',
           padding: '1.5rem',
           height: '260px',
           overflowY: 'auto',
@@ -173,23 +222,56 @@ const KnowledgeList = forwardRef(function KnowledgeList(
           display: 'flex',
           flexDirection: 'column',
           gap: '1rem',
+          // Custom scrollbar properties passed via inline style
+          //@ts-ignore
+          '--scrollbar-thumb-color': darkMode ? '#555' : '#ccc',
+          '--scrollbar-track-color': 'transparent',
+          '--scrollbar-width': '6px',
+          WebkitOverflowScrolling: 'touch',
         }}
       >
+        {/* style jsx block for scrollbar styling */}
+        <style jsx>{`
+          div::-webkit-scrollbar {
+            width: var(--scrollbar-width);
+          }
+          div::-webkit-scrollbar-track {
+            background: var(--scrollbar-track-color);
+            border-radius: 10px;
+          }
+          div::-webkit-scrollbar-thumb {
+            background-color: var(--scrollbar-thumb-color);
+            border-radius: 10px;
+            border: 2px solid transparent;
+          }
+          div::-webkit-scrollbar-thumb:hover {
+            background-color: ${darkMode ? '#777' : '#999'};
+          }
+        `}</style>
         {loading ? (
-          <p style={{ textAlign: 'center', color: darkMode ? '#aaa' : '#888' }}>
-            {t('knowledgeList.loading')}
-          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', color: darkMode ? textMutedDark : textMutedLight }}>
+            <Loader2 size={32} className="animate-spin" />
+            <p style={{ textAlign: 'center', marginTop: '1rem' }}>
+              {t('knowledgeList.loading')}
+            </p>
+          </div>
         ) : filteredItems.length === 0 ? (
-          <p style={{ textAlign: 'center', color: darkMode ? '#aaa' : '#888' }}>
-            {t('knowledgeList.noKnowledge')}
-          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', color: darkMode ? textMutedDark : textMutedLight }}>
+            <LightbulbOff size={32} />
+            <p style={{ textAlign: 'center', marginTop: '1rem' }}>
+              {t('knowledgeList.noKnowledge')}
+            </p>
+          </div>
         ) : (
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
             <SortableContext items={filteredItems.map(i => i.id)} strategy={verticalListSortingStrategy}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                {filteredItems.map(item => (
-                  <SortableItem key={item.id} item={item} onDelete={handleDelete} />
-                ))}
+                <AnimatePresence> {/* Add AnimatePresence here */}
+                  {filteredItems.map(item => (
+                    // Pass darkMode as a prop to SortableItem
+                    <SortableItem key={item.id} item={item} onDelete={handleDelete} darkMode={darkMode} />
+                  ))}
+                </AnimatePresence>
               </div>
             </SortableContext>
           </DndContext>
@@ -201,48 +283,84 @@ const KnowledgeList = forwardRef(function KnowledgeList(
 
 export default KnowledgeList;
 
-function SortableItem({ item, onDelete }: { item: BrainItem; onDelete: (id: string) => void }) {
+function SortableItem({ item, onDelete, darkMode }: { item: BrainItem; onDelete: (id: string) => void; darkMode: boolean }) {
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: item.id });
-  const { darkMode } = useDarkMode();
 
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    padding: '1rem',
-    borderRadius: '0.75rem',
-    background: darkMode ? '#2c2c2e' : '#f5f5f5',
-    color: darkMode ? '#eee' : '#000',
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    cursor: 'default',
-  };
+  const itemBackgroundColor = darkMode ? '#3A3A3C' : '#fcfcfc';
+  const itemTextColor = darkMode ? '#E0E0E0' : '#333333';
+  const iconColor = darkMode ? '#B0B0B0' : '#666666';
 
   return (
-    <div ref={setNodeRef} style={style} {...attributes}>
-      {/* Arrastrable solo a la izquierda */}
+    <motion.div // motion.div is now imported
+      ref={setNodeRef}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+        padding: '1.2rem 1.5rem',
+        borderRadius: '1.25rem',
+        background: itemBackgroundColor,
+        color: itemTextColor,
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        cursor: 'default', // Default cursor for the entire div, grab for handle
+        boxShadow: darkMode ? '0 2px 10px rgba(0,0,0,0.3)' : '0 2px 10px rgba(0,0,0,0.05)',
+        border: darkMode ? '1px solid rgba(255,255,255,0.05)' : '1px solid #EDEDED',
+        position: 'relative',
+      }}
+      {...attributes}
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -10 }}
+      layout // This prop enables smooth layout transitions for reordering
+      whileHover={{ // Use whileHover for the hover effect
+        boxShadow: darkMode ? '0 4px 12px rgba(0,0,0,0.4)' : '0 4px 12px rgba(0,0,0,0.08)',
+        scale: 1.005,
+      }}
+    >
+      {/* Visual drag handle dots */}
+      <div
+        style={{
+          position: 'absolute',
+          left: '0.75rem',
+          top: '50%',
+          transform: 'translateY(-50%)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '2px',
+          opacity: 0.4,
+          cursor: 'grab',
+        }}
+        {...listeners} // Apply listeners to this specific handle
+      >
+        <span style={{ width: '4px', height: '4px', borderRadius: '50%', background: iconColor }}></span>
+        <span style={{ width: '4px', height: '4px', borderRadius: '50%', background: iconColor }}></span>
+        <span style={{ width: '4px', height: '4px', borderRadius: '50%', background: iconColor }}></span>
+      </div>
+
       <div
         style={{
           display: 'flex',
-          gap: '0.75rem',
+          gap: '1rem',
           alignItems: 'center',
-          cursor: 'grab',
+          marginLeft: '1.5rem', // Offset for the drag handle dots
         }}
-        {...listeners}
+        // Removed `cursor: 'grab'` from here as it's now on the handle
       >
-        {item.type === 'text' && <FileText size={20} />}
-        {item.type === 'link' && <Link size={20} />}
-        {item.type === 'file' && <File size={20} />}
+        {item.type === 'text' && <FileText size={20} color={iconColor} />}
+        {item.type === 'link' && <Link size={20} color={iconColor} />}
+        {item.type === 'file' && <File size={20} color={iconColor} />}
         <span
           title={item.title || item.content}
           style={{
-            fontSize: '0.95rem',
-            maxWidth: '460px',
+            fontSize: '1rem',
+            maxWidth: 'calc(100% - 120px)', // Adjust max-width as needed, considering padding and button
             whiteSpace: 'nowrap',
             overflow: 'hidden',
             textOverflow: 'ellipsis',
             display: 'inline-block',
             verticalAlign: 'middle',
+            fontWeight: 500,
           }}
         >
           {item.title || item.content}
@@ -259,14 +377,24 @@ function SortableItem({ item, onDelete }: { item: BrainItem; onDelete: (id: stri
           cursor: 'pointer',
           background: 'transparent',
           border: 'none',
-          padding: 0,
+          padding: '0.4rem',
           display: 'flex',
           alignItems: 'center',
-          color: darkMode ? '#fff' : '#333',
+          color: darkMode ? '#A0A0A0' : '#888888',
+          transition: 'color 0.2s ease, transform 0.2s ease',
+        }}
+        // Use onMouseEnter/onMouseLeave for the button's hover state
+        onMouseEnter={(e) => {
+          e.currentTarget.style.color = '#EF4444'; // Red on hover
+          e.currentTarget.style.transform = 'scale(1.1)'; // Slight pop effect
+        }}
+        onMouseLeave={(e) => {
+          e.currentTarget.style.color = darkMode ? '#A0A0A0' : '#888888'; // Revert color
+          e.currentTarget.style.transform = 'scale(1)'; // Revert scale
         }}
       >
-        <Trash2 size={16} />
+        <Trash2 size={18} />
       </button>
-    </div>
+    </motion.div>
   );
 }

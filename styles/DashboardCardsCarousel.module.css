@@ -1,0 +1,251 @@
+/* Estilos del contenedor principal del carrusel */
+.carouselSection {
+  padding: 4rem 1rem;
+  /* El background-color se manejará directamente en el componente React para el dark mode */
+  color: #f4f4f5; /* Color de texto predeterminado para el contenido general de la sección */
+  overflow: hidden;
+  position: relative;
+  /* max-width y margin auto para centrar la sección completa, incluyendo botones */
+  max-width: 1200px; /* Limita el ancho como en dashboard.module.css .wrapper */
+  margin: 0 auto; /* Centra la sección completa */
+  transition: background-color 0.3s ease; /* Transición suave para el cambio de modo oscuro */
+}
+
+/* Título de la sección */
+.sectionTitle {
+  text-align: center;
+  font-size: clamp(2.5rem, 5vw, 4.5rem); /* Tomado de dashboard.module.css .heroTitle */
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.04em;
+  /* El color del título se manejará con el degradado del page.tsx */
+  background: linear-gradient(45deg, #8A2BE2, #FF1493); /* Degradado del título, ajustado para ser visible */
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  margin-bottom: 3rem; /* Espacio debajo del título */
+  padding: 0 1rem;
+  text-shadow: 0 4px 8px rgba(0, 0, 0, 0.1); /* Sombra sutil */
+}
+
+/* Estilos de Embla Carousel */
+.embla {
+  position: relative;
+  /* max-width: 1200px; ya lo tiene carouselSection */
+  /* margin: 0 auto; ya lo tiene carouselSection */
+  padding: 0 40px; /* Espacio para los botones de navegación laterales */
+}
+
+.viewport {
+  overflow: hidden;
+}
+
+.container {
+  display: flex;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  margin-left: -1.25rem; /* Ajuste para el gap de 2.5rem en dashboard.module.css */
+}
+
+.slide {
+  flex: 0 0 33.33%; /* Muestra 3 cards en desktop */
+  min-width: 0;
+  padding-left: 1.25rem; /* Mitad del gap (2.5rem / 2) */
+  padding-right: 1.25rem; /* Mitad del gap */
+  box-sizing: border-box;
+  display: flex;
+  justify-content: center; /* Centra la card dentro de su slot de slide */
+  align-items: center;
+}
+
+/* Estilos para las cards individuales (adaptados de dashboard.module.css) */
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 380px; /* Altura fija de dashboard.module.css */
+  padding: 2rem;
+  border-radius: 1.5rem;
+  overflow: hidden;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1), 0 0 15px rgba(0, 0, 0, 0.05);
+  transition: transform 0.3s ease, box-shadow 0.3s ease, background-color 0.3s ease; /* Transiciones suaves */
+  text-decoration: none;
+  color: inherit;
+  will-change: transform, box-shadow;
+  cursor: default; /* Eliminar el efecto de mano del cursor */
+  /* El background (degradado) se aplicará inline en el componente React desde `card.backgroundColor` */
+}
+
+/* ELIMINAMOS EL EFECTO HOVER DE LAS CARDS */
+.card:hover {
+  transform: none; /* Sin translación */
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1), 0 0 15px rgba(0, 0, 0, 0.05); /* Sombra original */
+}
+
+/* Card Header - Text Content (adaptado de dashboard.module.css) */
+.cardHeader {
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  z-index: 2;
+  position: relative;
+}
+
+.cardHeader h3 {
+  font-size: clamp(1.8rem, 3vw, 2.5rem);
+  font-weight: 700;
+  margin-bottom: 0.5rem;
+  line-height: 1.2;
+  color: #fff; /* Color del título dentro de la card siempre blanco */
+}
+
+.cardHeader p {
+  font-size: clamp(0.9rem, 1.5vw, 1.1rem);
+  color: rgba(255, 255, 255, 0.8); /* Color del rol dentro de la card */
+  margin-bottom: 0.5rem;
+}
+
+.cardHeader .tagline {
+  font-size: clamp(1rem, 1.8vw, 1.2rem);
+  font-weight: 500;
+  opacity: 0.9;
+  line-height: 1.4;
+  color: #fff; /* Color del tagline dentro de la card siempre blanco */
+  margin-top: 1rem;
+}
+
+/* Card Image - Bottom Right Positioning (adaptado de dashboard.module.css) */
+.cardImage {
+  position: absolute;
+  bottom: 1.5rem;
+  right: 1.5rem;
+  width: 120px;
+  height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  overflow: hidden;
+  background-color: rgba(255, 255, 255, 0.1); /* Fondo sutil para la imagen */
+  box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
+  z-index: 1;
+  transition: transform 0.3s ease;
+}
+
+/* ELIMINAMOS EL EFECTO HOVER DE LA IMAGEN */
+.card:hover .cardImage {
+    transform: none;
+}
+
+.agentImage {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0.8;
+  transition: opacity 0.3s ease;
+}
+
+/* ELIMINAMOS EL EFECTO HOVER DE LA OPACIDAD DE LA IMAGEN */
+.card:hover .agentImage {
+  opacity: 0.8;
+}
+
+/* Botones de navegación del carrusel */
+.prev,
+.next {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 1.5rem;
+  z-index: 10;
+  transition: background-color 0.3s ease, color 0.3s ease, transform 0.3s ease; /* Transición para color */
+}
+
+/* Colores de las flechas dinámicos para modo oscuro/claro */
+.prev {
+  left: 0;
+  background-color: rgba(0, 0, 0, 0.3); /* Un poco más oscuro para que se vea en claro */
+  color: #fff;
+}
+
+.next {
+  right: 0;
+  background-color: rgba(0, 0, 0, 0.3); /* Un poco más oscuro para que se vea en claro */
+  color: #fff;
+}
+
+/* Hover de las flechas */
+.prev:hover,
+.next:hover {
+  background-color: rgba(0, 0, 0, 0.5); /* Más oscuro al pasar el ratón */
+  transform: translateY(-50%) scale(1.1);
+}
+
+/* Media Queries (Mantener igual que antes) */
+@media (max-width: 1023px) {
+  .slide {
+    flex: 0 0 50%;
+  }
+}
+
+@media (max-width: 767px) {
+  .slide {
+    flex: 0 0 100%;
+  }
+  .embla {
+    padding: 0 20px;
+  }
+  .prev, .next {
+    width: 30px;
+    height: 30px;
+    font-size: 1.2rem;
+  }
+  .sectionTitle {
+    font-size: 2.5rem;
+  }
+  .card {
+    height: 350px; /* Ajusta la altura de las cards en móviles */
+    padding: 1.5rem;
+  }
+  .cardHeader h3 {
+    font-size: 1.5rem;
+  }
+  .cardHeader .tagline {
+    font-size: 0.85rem;
+  }
+  .cardImage {
+    width: 100px;
+    height: 100px;
+    bottom: 1rem;
+    right: 1rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .card {
+    height: auto; /* Auto height en pantallas muy pequeñas */
+    min-height: 300px; /* Asegura una altura mínima */
+    padding: 1rem;
+  }
+  .cardHeader h3 {
+    font-size: 1.3rem;
+  }
+  .cardHeader p, .cardHeader .tagline {
+    font-size: 0.8rem;
+  }
+  .cardImage {
+    position: static; /* Coloca la imagen en el flujo normal */
+    margin: 1rem auto 0 auto; /* Centra la imagen debajo del texto */
+  }
+}

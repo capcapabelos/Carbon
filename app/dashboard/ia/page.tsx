@@ -10,90 +10,109 @@ import { useKnowledgeStats } from '@/hooks/useKnowledgeStats';
 import { useUser } from '@clerk/nextjs';
 
 export default function StorelyBrainPage() {
-  // --- ¡TODOS los Hooks deben ser llamados aquí, en la parte superior del componente y sin condiciones! ---
   const { darkMode } = useDarkMode();
-  const { user, isLoaded } = useUser(); // Hook 1: useUser (contiene hooks internos de Clerk)
+  const { user, isLoaded } = useUser();
 
-  // Variables de estado y refs de React (son Hooks)
-  const [activeCard, setActiveCard] = useState<'purple' | 'blue'>('purple'); // Hook 2
-  const knowledgeListRef = useRef<{ refetch: () => void }>(null); // Hook 3
+  const [activeCard, setActiveCard] = useState<'purple' | 'blue'>('purple');
+  const knowledgeListRef = useRef<{ refetch: () => void }>(null);
 
-  // La llamada a useKnowledgeStats DEBE ser incondicional.
-  // Su lógica interna (en el hook mismo) debe manejar cuando user.id es null o undefined al inicio.
-  // @ts-ignore - Mantenemos esto si useKnowledgeStats no acepta 'string | null | undefined'
-  const { stats, refetch } = useKnowledgeStats(activeCard, user?.id); // <--- ¡MOVEMOS ESTA LÍNEA AQUÍ ARRIBA!
+  // @ts-ignore
+  const { stats, refetch } = useKnowledgeStats(activeCard, user?.id);
 
-  // Variables normales (no son Hooks)
-  const backgroundColor = darkMode ? '#121212' : '#f4f2f9';
-  const purple = '#371866';
-  const blue = '#1A73E8';
-  const textColor = darkMode ? '#f4f4f5' : '#ffffff';
+  // Colores ajustados para mayor pulcritud y serenidad
+  const backgroundColor = darkMode ? '#1A1A1A' : '#fcfbfc'; // Gris oscuro suave / Blanco roto
+  const primaryPurple = '#5C2D91'; // Púrpura ligeramente más suave
+  const primaryBlue = '#1E88E5'; // Azul cobalto
+  const textColorLight = '#ffffff';
+  const textColorDark = '#222222'; // Gris muy oscuro para modo claro en títulos
 
   const handleToggle = () => {
     setActiveCard(prev => (prev === 'purple' ? 'blue' : 'purple'));
   };
 
-  // --- Las condiciones de retorno TEMPRANO deben ir DESPUÉS de todas las llamadas a Hooks ---
   if (!isLoaded) {
     return (
-      <div style={{
-        minHeight: '100vh',
-        background: backgroundColor,
-        padding: '3rem 3.5rem',
-        borderRadius: '2rem',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        color: darkMode ? '#f4f4f5' : '#111'
-      }}>
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.5 }}
+        style={{
+          minHeight: '100vh',
+          background: backgroundColor,
+          padding: '3rem 3.5rem',
+          borderRadius: '2rem',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: darkMode ? '#f4f4f5' : textColorDark
+        }}>
         Cargando datos de usuario...
-      </div>
+      </motion.div>
     );
   }
 
   if (!user) {
     return (
-      <div style={{
-        minHeight: '100vh',
-        background: backgroundColor,
-        padding: '3rem 3.5rem',
-        borderRadius: '2rem',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        color: darkMode ? '#f4f4f5' : '#111'
-      }}>
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.5 }}
+        style={{
+          minHeight: '100vh',
+          background: backgroundColor,
+          padding: '3rem 3.5rem',
+          borderRadius: '2rem',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: darkMode ? '#f4f4f5' : textColorDark
+        }}>
         Por favor, inicia sesión para ver tu Storely Brain.
-      </div>
+      </motion.div>
     );
   }
-  // --- A partir de este punto, 'user' e 'isLoaded' están garantizados como válidos ---
-
 
   return (
     <div style={{
       minHeight: '100vh',
       background: backgroundColor,
-      padding: '3rem 3.5rem',
+      padding: '3.5rem 3.5rem', // Ligeramente más padding vertical
       borderRadius: '2rem',
       overflow: 'hidden',
       display: 'flex',
       flexDirection: 'column',
       gap: '2.5rem',
     }}>
-      <h1 style={{
-        fontSize: '2.25rem',
-        fontWeight: 800,
-        color: darkMode ? '#ffffff' : purple,
-        transition: 'color 0.3s ease',
-      }}>
-        Storely Brain
-      </h1>
+      {/* Título y subtítulo para Cerbero */}
+      <motion.div
+        initial={{ opacity: 0, y: -20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.6, ease: "easeOut" }}
+      >
+        <h1 style={{
+          fontSize: '2.8rem', // Más grande para impacto
+          fontWeight: 800,
+          color: darkMode ? '#ffffff' : textColorDark, // Negro suave para el título en modo claro
+          lineHeight: 1.1, // Mejor espaciado
+          transition: 'color 0.3s ease',
+        }}>
+          Storely Brain <span style={{ fontWeight: 600, fontSize: '2.2rem', opacity: 0.8, color: darkMode ? '#E0E0E0' : primaryPurple }}>Cerbero</span>
+        </h1>
+        <p style={{
+          fontSize: '1.2rem', // Más legible
+          color: darkMode ? '#A0A0A0' : '#666666', // Gris suave
+          marginTop: '0.5rem',
+          maxWidth: '600px', // Limita el ancho para mejor legibilidad
+          lineHeight: 1.5,
+        }}>
+          Tu guardián de conocimiento personal. Organiza, conecta y accede a tu información con una inteligencia sin precedentes.
+        </p>
+      </motion.div>
 
       {/* Cards */}
-      <div style={{ position: 'relative', height: '200px' }}>
+      <div style={{ position: 'relative', height: '200px', marginTop: '1rem' }}> {/* Más espacio después del título */}
         {/* Purple Card */}
         <motion.div
           onClick={activeCard !== 'purple' ? handleToggle : undefined}
@@ -103,47 +122,47 @@ export default function StorelyBrainPage() {
             zIndex: activeCard === 'purple' ? 2 : 1,
             scale: activeCard === 'purple' ? 1 : 0.95,
           }}
-          transition={{ duration: 0.5 }}
+          transition={{ duration: 0.5, ease: "easeInOut" }}
           style={{
             position: 'absolute',
             width: '100%',
-            background: purple,
-            borderRadius: '1.75rem',
+            background: primaryPurple,
+            borderRadius: '2rem', // Bordes más suaves
             padding: '2rem 2.5rem',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
             cursor: activeCard !== 'purple' ? 'pointer' : 'default',
-            boxShadow: '0 8px 24px rgba(0,0,0,0.1)',
+            boxShadow: '0 8px 30px rgba(0,0,0,0.12)', // Sombra más difusa
           }}
         >
           <AnimatePresence>
-  {activeCard === 'purple' && (
-    <motion.div
-      key="purpleStats"
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -10 }}
-      transition={{ duration: 0.4 }}
-    >
-      <p style={{ fontSize: '1rem', color: textColor, opacity: 0.9, marginBottom: '0.25rem' }}>
-        Knowledge Status
-      </p>
-      <div style={{
-        display: 'flex',
-        gap: '2.5rem',
-        fontWeight: 600,
-        color: textColor,
-        fontSize: '1.1rem',
-        marginTop: '0.5rem'
-      }}>
-        <div><strong>{stats.text}</strong> Text</div>
-        <div><strong>{stats.link}</strong> Link</div> {/* <--- ¡CORRECCIÓN APLICADA AQUÍ! */}
-        <div><strong>{stats.file}</strong> File</div>
-      </div>
-    </motion.div>
-  )}
-</AnimatePresence>
+            {activeCard === 'purple' && (
+              <motion.div
+                key="purpleStats"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.4 }}
+              >
+                <p style={{ fontSize: '1rem', color: textColorLight, opacity: 0.95, marginBottom: '0.25rem' }}>
+                  Estado del Conocimiento (Activo)
+                </p>
+                <div style={{
+                  display: 'flex',
+                  gap: '2.8rem', // Ligeramente más espacio entre stats
+                  fontWeight: 600,
+                  color: textColorLight,
+                  fontSize: '1.2rem', // Ligeramente más grande
+                  marginTop: '0.5rem'
+                }}>
+                  <div><strong>{stats.text}</strong> Texto</div>
+                  <div><strong>{stats.link}</strong> Enlace</div>
+                  <div><strong>{stats.file}</strong> Archivo</div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           <div style={{ flexShrink: 0 }}>
             <Image
@@ -153,7 +172,7 @@ export default function StorelyBrainPage() {
               height={130}
               style={{
                 objectFit: 'contain',
-                filter: 'drop-shadow(0 4px 8px rgba(0,0,0,0.15))',
+                filter: 'drop-shadow(0 6px 12px rgba(0,0,0,0.2))', // Sombra más pronunciada para el icono
               }}
             />
           </div>
@@ -168,18 +187,18 @@ export default function StorelyBrainPage() {
             zIndex: activeCard === 'blue' ? 2 : 1,
             scale: activeCard === 'blue' ? 1 : 0.95,
           }}
-          transition={{ duration: 0.5 }}
+          transition={{ duration: 0.5, ease: "easeInOut" }}
           style={{
             position: 'absolute',
             width: '100%',
-            background: blue,
-            borderRadius: '1.75rem',
+            background: primaryBlue,
+            borderRadius: '2rem', // Bordes más suaves
             padding: '2rem 2.5rem',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
             cursor: activeCard !== 'blue' ? 'pointer' : 'default',
-            boxShadow: '0 8px 24px rgba(0,0,0,0.1)',
+            boxShadow: '0 8px 30px rgba(0,0,0,0.12)', // Sombra más difusa
           }}
         >
           <AnimatePresence>
@@ -191,20 +210,20 @@ export default function StorelyBrainPage() {
                 exit={{ opacity: 0, y: -10 }}
                 transition={{ duration: 0.4 }}
               >
-                <p style={{ fontSize: '1rem', color: textColor, opacity: 0.9, marginBottom: '0.25rem' }}>
-                  Knowledge Status
+                <p style={{ fontSize: '1rem', color: textColorLight, opacity: 0.95, marginBottom: '0.25rem' }}>
+                  Estado del Conocimiento (Pasivo)
                 </p>
                 <div style={{
                   display: 'flex',
-                  gap: '2.5rem',
+                  gap: '2.8rem',
                   fontWeight: 600,
-                  color: textColor,
-                  fontSize: '1.1rem',
+                  color: textColorLight,
+                  fontSize: '1.2rem',
                   marginTop: '0.5rem'
                 }}>
-                  <div><strong>{stats.text}</strong> Text</div>
-                  <div><strong>{stats.link}</strong> Link</div>
-                  <div><strong>{stats.file}</strong> File</div>
+                  <div><strong>{stats.text}</strong> Texto</div>
+                  <div><strong>{stats.link}</strong> Enlace</div>
+                  <div><strong>{stats.file}</strong> Archivo</div>
                 </div>
               </motion.div>
             )}
@@ -218,7 +237,7 @@ export default function StorelyBrainPage() {
               height={130}
               style={{
                 objectFit: 'contain',
-                filter: 'drop-shadow(0 4px 8px rgba(0,0,0,0.15))',
+                filter: 'drop-shadow(0 6px 12px rgba(0,0,0,0.2))',
               }}
             />
           </div>
@@ -227,15 +246,16 @@ export default function StorelyBrainPage() {
 
       {/* Content */}
       <div style={{
-        background: darkMode ? '#1c1c1c' : '#fff',
-        borderRadius: '1.5rem',
+        background: darkMode ? '#282828' : '#ffffff', // Gris más cálido en dark mode
+        borderRadius: '1.75rem', // Consistente con las tarjetas
         padding: '2.5rem 2.5rem',
         minHeight: '300px',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'flex-start',
-        boxShadow: darkMode ? '0 1px 6px rgba(0,0,0,0.4)' : '0 1px 6px rgba(0,0,0,0.04)',
+        boxShadow: darkMode ? '0 4px 15px rgba(0,0,0,0.5)' : '0 4px 15px rgba(0,0,0,0.08)', // Sombra ajustada
+        border: darkMode ? '1px solid rgba(255,255,255,0.05)' : 'none', // Borde sutil en dark mode
       }}>
         <KnowledgeList
           key={user.id + activeCard}
@@ -245,7 +265,7 @@ export default function StorelyBrainPage() {
           userId={user.id}
           onItemDeleted={() => refetch()}
         />
-        <div style={{ marginTop: '2rem' }}>
+        <div style={{ marginTop: '2.5rem' }}> {/* Más espacio sobre el botón */}
           <AddInfoButton
             storeKey={activeCard}
             onInfoAdded={() => {

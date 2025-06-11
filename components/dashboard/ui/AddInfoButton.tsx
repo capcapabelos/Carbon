@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { FileText, Link, Upload } from 'lucide-react';
+import { FileText, Link, Upload, X } from 'lucide-react'; // Import X icon
 import '@/components/dashboard/ui/AddInfoButton.css';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
@@ -28,9 +28,9 @@ export default function AddInfoButton({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const options = [
-    { key: 'text', label: t('addInfo.addTextManually'), icon: <FileText size={18} /> },
-    { key: 'link', label: t('addInfo.addWebLink'), icon: <Link size={18} /> },
-    { key: 'file', label: t('addInfo.uploadFile'), icon: <Upload size={18} /> },
+    { key: 'snippet', label: t('addInfo.addTextManually'), icon: <FileText size={20} /> }, // Renamed key to 'snippet' for consistency with image
+    { key: 'website', label: t('addInfo.addWebLink'), icon: <Link size={20} /> },   // Renamed key to 'website'
+    { key: 'file', label: t('addInfo.uploadFile'), icon: <Upload size={20} /> },
   ];
 
   const handleSubmit = async () => {
@@ -40,18 +40,18 @@ export default function AddInfoButton({
     }
 
     setIsSubmitting(true);
-    const currentUserId = user.id; // Obtenemos el ID de usuario real de Clerk
+    const currentUserId = user.id;
 
     try {
-      if (selectedOption === 'text' && textInput) {
+      if (selectedOption === 'snippet' && textInput) { // Changed to 'snippet'
         await fetch('/api/brain/items', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            userId: currentUserId, // <--- ¡Enviamos el userId!
+            userId: currentUserId,
             storeKey,
             folderId: folderId || null,
-            type: 'text',
+            type: 'text', // Backend still expects 'text'
             content: textInput,
             title: '',
             fileUrl: null,
@@ -59,15 +59,15 @@ export default function AddInfoButton({
         });
       }
 
-      if (selectedOption === 'link' && linkInput) {
+      if (selectedOption === 'website' && linkInput) { // Changed to 'website'
         await fetch('/api/brain/items', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            userId: currentUserId, // <--- ¡Enviamos el userId!
+            userId: currentUserId,
             storeKey,
             folderId: folderId || null,
-            type: 'link',
+            type: 'link', // Backend still expects 'link'
             content: linkInput,
             title: '',
             fileUrl: null,
@@ -78,7 +78,7 @@ export default function AddInfoButton({
       if (selectedOption === 'file' && file) {
         const formData = new FormData();
         formData.append('file', file);
-        formData.append('userId', currentUserId); // <--- ¡Enviamos el userId!
+        formData.append('userId', currentUserId);
         formData.append('storeKey', storeKey);
         formData.append('type', 'file');
         if (folderId) formData.append('folderId', folderId);
@@ -107,11 +107,10 @@ export default function AddInfoButton({
   if (!isLoaded) {
     return (
       <button
-        className="add-button"
-        style={{ backgroundColor: '#999', color: '#fff', cursor: 'not-allowed' }}
+        className={`add-info-btn ${darkMode ? 'dark-mode' : ''} loading`}
         disabled
       >
-        Cargando usuario...
+        {t('addInfo.loadingUser')}
       </button>
     );
   }
@@ -119,12 +118,11 @@ export default function AddInfoButton({
   if (!user) {
     return (
       <button
-        className="add-button"
-        style={{ backgroundColor: '#999', color: '#fff', cursor: 'not-allowed' }}
+        className={`add-info-btn ${darkMode ? 'dark-mode' : ''} disabled`}
         disabled
-        title="Inicia sesión para añadir información"
+        title={t('addInfo.loginToAddInfo')}
       >
-        + Add info manually
+        + {t('Add Info')}
       </button>
     );
   }
@@ -132,125 +130,123 @@ export default function AddInfoButton({
   return (
     <>
       <button
-        className="add-button"
+        className={`add-info-btn ${darkMode ? 'dark-mode' : ''}`}
         onClick={() => setIsOpen(true)}
-        style={{ backgroundColor: '#371866', color: '#fff' }}
       >
-        + Add info manually
+        + {t('Add Knowledge')}
       </button>
 
       {isOpen && (
         <div
           className="modal-overlay"
-          onClick={() => setIsOpen(false)}
-          style={{ backgroundColor: 'rgba(0, 0, 0, 0.5)' }}
+          onClick={() => {
+            setIsOpen(false);
+            setSelectedOption(null); // Reset selected option when closing
+          }}
         >
           <div
-            className="modal"
+            className={`modal ${darkMode ? 'dark-mode' : ''}`}
             onClick={(e) => e.stopPropagation()}
-            style={{
-              backgroundColor: darkMode ? '#1c1c1c' : '#fff',
-              color: darkMode ? '#f4f4f5' : '#111',
-              boxShadow: darkMode ? '0 8px 30px rgba(0,0,0,0.5)' : '0 8px 30px rgba(0,0,0,0.1)',
-            }}
           >
+            <button className="modal-close-btn" onClick={() => {
+              setIsOpen(false);
+              setSelectedOption(null); // Reset selected option when closing
+            }}>
+              <X size={20} />
+            </button>
+
             {!selectedOption ? (
-              <div>
-                <h2 className="modal-title">{t('addInfo.whatToAdd')}</h2>
-                <div className="option-list">
-                  {options.map(({ key, label, icon }) => (
+              <div className="modal-content">
+                <h2 className="modal-title">{t('Drop knowledge')}</h2> {/* Changed title */}
+                <div className="option-tabs"> {/* Use tabs for options */}
+                  {options.map(({ key, label }) => ( // Remove icon here, add to active tab
                     <button
                       key={key}
-                      className="option-button"
+                      className={`option-tab ${selectedOption === key ? 'active' : ''}`}
                       onClick={() => setSelectedOption(key)}
-                      style={{
-                        backgroundColor: darkMode ? '#2a2a2a' : '#f9f9f9',
-                        color: darkMode ? '#eee' : '#111',
-                      }}
                     >
-                      {icon}
-                      <span>{label}</span>
+                      {label}
                     </button>
                   ))}
                 </div>
+                {/* Dynamically render content based on selectedOption, even if not selected via tabs yet */}
+                <div className="tab-content-area">
+                    {/* Render content based on which tab is active */}
+                    {selectedOption === 'snippet' && (
+                        <textarea
+                            className={`input-field textarea-field ${darkMode ? 'dark-mode' : ''}`}
+                            placeholder={t('addInfo.typeContentPlaceholder')}
+                            value={textInput}
+                            onChange={(e) => setTextInput(e.target.value)}
+                        />
+                    )}
+                    {selectedOption === 'website' && (
+                        <input
+                            type="url"
+                            className={`input-field ${darkMode ? 'dark-mode' : ''}`}
+                            placeholder="https://ejemplo.com"
+                            value={linkInput}
+                            onChange={(e) => setLinkInput(e.target.value)}
+                        />
+                    )}
+                    {selectedOption === 'file' && (
+                        <input
+                            type="file"
+                            className={`input-field file-input ${darkMode ? 'dark-mode' : ''}`}
+                            onChange={(e) => setFile(e.target.files?.[0] || null)}
+                        />
+                    )}
+                </div>
               </div>
             ) : (
-              <div>
-                <button
-                  className="back-button"
-                  onClick={() => setSelectedOption(null)}
-                  style={{ color: darkMode ? '#ccc' : '#333' }}
-                >
-                  ← {t('addInfo.back')}
-                </button>
-
-                {selectedOption === 'text' && (
-                  <>
-                    <h3>{t('addInfo.addText')}</h3>
-                    <textarea
-                      className="textarea"
-                      placeholder={t('addInfo.typeContentPlaceholder')}
-                      value={textInput}
-                      onChange={(e) => setTextInput(e.target.value)}
-                      style={{
-                        backgroundColor: darkMode ? '#2a2a2a' : '#fff',
-                        color: darkMode ? '#eee' : '#111',
-                        border: `1px solid ${darkMode ? '#555' : '#ccc'}`,
-                      }}
-                    />
-                  </>
-                )}
-
-                {selectedOption === 'link' && (
-                  <>
-                    <h3>{t('addInfo.addLink')}</h3>
-                    <input
-                      type="url"
-                      className="input"
-                      placeholder="https://ejemplo.com"
-                      value={linkInput}
-                      onChange={(e) => setLinkInput(e.target.value)}
-                      style={{
-                        backgroundColor: darkMode ? '#2a2a2a' : '#fff',
-                        color: darkMode ? '#eee' : '#111',
-                        border: `1px solid ${darkMode ? '#555' : '#ccc'}`,
-                      }}
-                    />
-                  </>
-                )}
-
-                {selectedOption === 'file' && (
-                  <>
-                    <h3>{t('addInfo.uploadFileTitle')}</h3>
-                    <input
-                      type="file"
-                      className="input"
-                      onChange={(e) => setFile(e.target.files?.[0] || null)}
-                      style={{
-                        backgroundColor: darkMode ? '#2a2a2a' : '#fff',
-                        color: darkMode ? '#eee' : '#111',
-                        border: `1px solid ${darkMode ? '#555' : '#ccc'}`,
-                      }}
-                    />
-                  </>
-                )}
-
-                <button
-                  className="add-button"
-                  style={{
-                    marginTop: '1rem',
-                    backgroundColor: isSubmitting ? '#999' : '#371866',
-                    color: '#fff',
-                    cursor: isSubmitting ? 'not-allowed' : 'pointer',
-                    opacity: isSubmitting ? 0.7 : 1,
-                  }}
-                  onClick={handleSubmit}
-                  disabled={isSubmitting}
-                >
-                  {isSubmitting ? t('addInfo.saving') : t('addInfo.share')}
-                </button>
+              <div className="modal-content">
+                <div className="option-tabs">
+                    {options.map(({ key, label }) => (
+                        <button
+                            key={key}
+                            className={`option-tab ${selectedOption === key ? 'active' : ''}`}
+                            onClick={() => setSelectedOption(key)}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </div>
+                <div className="tab-content-area">
+                    {selectedOption === 'snippet' && (
+                        <textarea
+                            className={`input-field textarea-field ${darkMode ? 'dark-mode' : ''}`}
+                            placeholder={t('addInfo.typeContentPlaceholder')}
+                            value={textInput}
+                            onChange={(e) => setTextInput(e.target.value)}
+                        />
+                    )}
+                    {selectedOption === 'website' && (
+                        <input
+                            type="url"
+                            className={`input-field ${darkMode ? 'dark-mode' : ''}`}
+                            placeholder="https://ejemplo.com"
+                            value={linkInput}
+                            onChange={(e) => setLinkInput(e.target.value)}
+                        />
+                    )}
+                    {selectedOption === 'file' && (
+                        <input
+                            type="file"
+                            className={`input-field file-input ${darkMode ? 'dark-mode' : ''}`}
+                            onChange={(e) => setFile(e.target.files?.[0] || null)}
+                        />
+                    )}
+                </div>
               </div>
             )}
+
+            <button
+              className={`submit-btn ${isSubmitting ? 'submitting' : ''} ${darkMode ? 'dark-mode' : ''}`}
+              onClick={handleSubmit}
+              disabled={isSubmitting || (selectedOption === 'snippet' && !textInput) || (selectedOption === 'website' && !linkInput) || (selectedOption === 'file' && !file)}
+            >
+              {isSubmitting ? t('addInfo.saving') : t('Submit Knowledge')} {/* Changed text */}
+            </button>
           </div>
         </div>
       )}
