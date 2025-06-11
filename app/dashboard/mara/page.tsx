@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { Send, Plus } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
-import { summarizeMessage } from '@/utils/summarize';
+import { summarizeMessage } from '@/lib/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import HistoryItem from '@/components/dashboard/HistoryItem';
 import { useDarkMode } from '@/context/DarkModeContext';

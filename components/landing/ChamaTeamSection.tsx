@@ -33,7 +33,7 @@ const chamas =  [
     name: 'KAI',
     role: 'Chatbot Expert',
     description: 'Interacts with customers on your store, answering FAQs and boosting conversions.',
-    video: '/videos/kai.webm',
+    video: '/avatars/tariq.mp4',
     poster: '/posters/kai.jpg',
   },
   {

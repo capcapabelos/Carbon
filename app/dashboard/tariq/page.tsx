@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { Send, Plus, Sparkles } from 'lucide-react'; // Importamos Sparkles para un toque visual
-import { summarizeMessage } from '@/utils/summarize';
+import { summarizeMessage } from '@/lib/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';

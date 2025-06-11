@@ -44,7 +44,7 @@ export default function AddInfoButton({
 
     try {
       if (selectedOption === 'snippet' && textInput) { // Changed to 'snippet'
-        await fetch('/api/brain/items', {
+        await fetch('/api/brain', { // ✅ MODIFICADO AQUÍ
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -60,7 +60,7 @@ export default function AddInfoButton({
       }
 
       if (selectedOption === 'website' && linkInput) { // Changed to 'website'
-        await fetch('/api/brain/items', {
+        await fetch('/api/brain', { // ✅ MODIFICADO AQUÍ
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -83,7 +83,7 @@ export default function AddInfoButton({
         formData.append('type', 'file');
         if (folderId) formData.append('folderId', folderId);
 
-        await fetch('/api/brain/items', {
+        await fetch('/api/brain', { // ✅ MODIFICADO AQUÍ
           method: 'POST',
           body: formData,
         });

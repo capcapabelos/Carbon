@@ -1,6 +1,14 @@
 import type { NextConfig } from 'next';
+// No necesitas next-transpile-modules si serverExternalPackages funciona correctamente.
+// Si sigues teniendo problemas con pdf-parse o mammoth después de esta corrección,
+// entonces podemos volver a considerar next-transpile-modules.
 
 const nextConfig: NextConfig = {
+  // ✅ Para Next.js 15.x, serverExternalPackages va AQUÍ directamente
+  serverExternalPackages: [
+    'pdf-parse',
+    'mammoth',
+  ],
   async headers() {
     return [
       {
@@ -43,4 +51,6 @@ const nextConfig: NextConfig = {
   },
 };
 
+// Elimina el "withTM" si ya no lo vas a usar porque serverExternalPackages ya está en la raíz
+// Si lo necesitas, re-introduce withTM. Pero primero, prueba esto.
 export default nextConfig;
