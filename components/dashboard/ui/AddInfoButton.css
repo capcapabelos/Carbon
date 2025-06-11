@@ -267,3 +267,35 @@
 .tab-content-area {
     margin-top: 1.5rem; /* Space between tabs and content */
 }
+
+.saving-animation {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.saving-animation .dot {
+  animation: blink-animation 1.4s infinite linear;
+  animation-fill-mode: both;
+}
+
+.saving-animation .dot-1 {
+  animation-delay: 0s;
+}
+
+.saving-animation .dot-2 {
+  animation-delay: 0.2s;
+}
+
+.saving-animation .dot-3 {
+  animation-delay: 0.4s;
+}
+
+@keyframes blink-animation {
+  0%, 75%, 100% {
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+}
