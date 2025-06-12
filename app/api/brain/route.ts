@@ -4,7 +4,7 @@ import { v4 as uuidv4 } from 'uuid';
 import pool from '@/lib/db/client';
 import { saveBrainEmbedding } from '@/lib/brain/saveEmbedding';
 import { extractTextFromFileBuffer } from '@/lib/utils/fileProcessing';
-import { supabaseAdmin } from '@/lib/supabase/server';
+import { supabaseAdmin } from '@/lib/supabase/server'; // Asegúrate de que esto está importado correctamente
 
 // ✅ FUNCIÓN GET para /api/brain
 export async function GET(req: NextRequest) {
@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// ✅ FUNCIÓN POST para /api/brain (Mueve toda la lógica de tu items/route.ts aquí)
+// ✅ FUNCIÓN POST para /api/brain
 export async function POST(req: NextRequest) {
   try {
     const contentType = req.headers.get('content-type');
@@ -41,13 +41,14 @@ export async function POST(req: NextRequest) {
       id: uuidv4(),
       createdAt: new Date().toISOString(),
       position: 0,
-      fileUrl: null,
-      content: '',
+      fileUrl: null, // Se establecerá con el path del Storage si es un archivo
+      content: '', // Se establecerá con el texto o contenido del archivo
+      title: '', // Se establecerá con el título personalizado o nombre del archivo
     };
 
     let userIdFromRequest: string | null = null;
     let extractedFileContent: string | null = null;
-    let fileUrl: string | null = null; // Para la URL final del archivo en Storage
+    // fileUrl ya no se usa para almacenar la URL pública aquí, sino el path relativo del Storage
 
     if (isJson) {
       const body = await req.json();
@@ -60,14 +61,15 @@ export async function POST(req: NextRequest) {
         type: body.type,
         title: body.title || '',
         content: body.content || '',
-        fileUrl: body.fileUrl || null,
+        fileUrl: body.fileUrl || null, // Para enlaces, esto podría ser la URL completa
         source: body.source || null,
         category: body.category || null,
       });
-    } else if (isForm) {
+    } else if (isForm) { // Lógica para subida de archivos
       const formData = await req.formData();
       userIdFromRequest = formData.get('userId') as string;
       const file = formData.get('file') as File;
+      const customTitle = formData.get('title') as string; // Obtén el título personalizado del formData
 
       if (!file) {
         return NextResponse.json({ error: 'File not provided' }, { status: 400 });
@@ -75,44 +77,43 @@ export async function POST(req: NextRequest) {
 
       const fileBuffer = Buffer.from(await file.arrayBuffer());
       const mimetype = file.type;
-      const fileName = `${userIdFromRequest}/${uuidv4()}-${file.name}`;
+      // Define el path en Supabase Storage (userId/UUID-originalFileName)
+      // ESTE ES EL PATH REAL DEL ARCHIVO DENTRO DEL BUCKET, QUE SE GUARDARÁ EN DB
+      const fileNameInStorage = `${userIdFromRequest}/${uuidv4()}-${file.name}`;
 
       const { data: uploadData, error: uploadError } = await supabaseAdmin.storage
-        .from('knowledge-files')
-        .upload(fileName, fileBuffer, {
+        .from('knowledge-files') // Asegúrate de que este es el nombre de tu bucket
+        .upload(fileNameInStorage, fileBuffer, {
           contentType: mimetype,
           upsert: true,
         });
 
       if (uploadError) {
-        console.error('❌ Error uploading file to Supabase Storage:', uploadError);
+        console.error('❌ Error al subir archivo a Supabase Storage:', uploadError);
         return NextResponse.json({ error: 'Failed to upload file' }, { status: 500 });
       }
 
-      fileUrl = supabaseAdmin.storage
-        .from('knowledge-files')
-        .getPublicUrl(fileName).data.publicUrl;
-
       try {
+        // Extrae el texto del archivo para los embeddings
         extractedFileContent = await extractTextFromFileBuffer(fileBuffer, mimetype);
-        if (extractedFileContent) { // Añadido check
-            console.log("✅ Texto extraído del archivo:", extractedFileContent.slice(0, 200) + '...');
+        if (extractedFileContent) {
+            console.log("✅ Texto extraído del archivo (primeros 200 chars):", extractedFileContent.slice(0, 200) + '...');
         } else {
             console.log("⚠️ No se pudo extraer texto del archivo.");
         }
       } catch (error) {
-        console.error('❌ Error during text extraction:', error);
-        return NextResponse.json({ error: 'Failed to process file content for embeddings' }, { status: 500 });
+        console.error('❌ Error durante la extracción de texto:', error);
+        // Si falla la extracción, aún podemos guardar el archivo y su título, pero sin embeddings
       }
 
       Object.assign(newItem, {
-        userId: formData.get('userId'),
+        userId: userIdFromRequest,
         storeKey: formData.get('storeKey'),
         folderId: formData.get('folderId') || null,
         type: 'file',
-        title: file.name,
-        content: '',
-        fileUrl: fileUrl,
+        title: customTitle || file.name, // Usa el título personalizado, o el nombre del archivo como fallback
+        content: extractedFileContent || '', // El contenido es el texto extraído del archivo
+        fileUrl: fileNameInStorage, // <<<--- CAMBIO CLAVE: Guarda el path directo del archivo dentro del bucket
         source: formData.get('source') || null,
         category: formData.get('category') || null,
       });
@@ -125,7 +126,6 @@ export async function POST(req: NextRequest) {
       console.error('❌ Error: userId no proporcionado en la petición POST.');
       return NextResponse.json({ success: false, error: 'User ID is required' }, { status: 400 });
     }
-    newItem.userId = userIdFromRequest;
 
     // ✅ Guardar en brain_items
     await pool.query(
@@ -141,7 +141,7 @@ export async function POST(req: NextRequest) {
         newItem.type,
         newItem.title,
         newItem.content,
-        newItem.fileUrl,
+        newItem.fileUrl, // Aquí se inserta el path del archivo o null
         newItem.createdAt,
         newItem.position,
         newItem.folderId,
@@ -151,8 +151,9 @@ export async function POST(req: NextRequest) {
     );
 
     // ✅ Guardar embeddings
-    if (newItem.type === 'text' || newItem.type === 'link' || (newItem.type === 'file' && extractedFileContent && extractedFileContent.length > 0)) { // Asegurar content para file
-      const contentToEmbed = newItem.type === 'file' ? extractedFileContent! : newItem.content;
+    // Solo si hay contenido que procesar y es de un tipo elegible para embeddings
+    if ((newItem.type === 'text' || newItem.type === 'link' || newItem.type === 'file') && newItem.content && newItem.content.length > 0) {
+      const contentToEmbed = newItem.content;
       const assistantIds = ['sofia', 'mara', 'ciro', 'tariq', 'echo', 'thalia'];
 
       for (const assistantId of assistantIds) {
@@ -168,11 +169,13 @@ export async function POST(req: NextRequest) {
           category: newItem.category,
         });
       }
+    } else {
+        console.warn('⚠️ No se generarán embeddings: Contenido vacío o tipo no elegible para embeddings.');
     }
 
     return NextResponse.json({ success: true, item: newItem });
   } catch (err) {
-    console.error('❌ Error processing request:', err);
+    console.error('❌ Error processing POST request:', err);
     return NextResponse.json({ success: false, error: 'Failed to process item' }, { status: 500 });
   }
 }

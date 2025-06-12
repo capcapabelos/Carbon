@@ -9,17 +9,17 @@ import styles from './ChamaCarousel.module.css'
 
 const chamas =  [
   {
-    name: 'NOVA',
+    name: 'Tariq',
     role: 'Product Analyzer',
     description: 'Discovers trends, competitor prices, and tells you if your product is already being sold.',
-    video: '/videos/nova.webm',
+    video: '/avatars/tariq.mp4',
     poster: '/posters/nova.jpg',
   },
   {
-    name: 'LUX',
+    name: 'Sofía',
     role: 'Copywriting Assistant',
     description: 'Creates compelling descriptions and ad texts for your products, instantly.',
-    video: '/videos/lux.webm',
+    video: '/avatars/sofia.mp4',
     poster: '/posters/lux.jpg',
   },
   {
@@ -30,10 +30,10 @@ const chamas =  [
     poster: '/posters/zeno.jpg',
   },
   {
-    name: 'KAI',
+    name: 'Tariq',
     role: 'Chatbot Expert',
     description: 'Interacts with customers on your store, answering FAQs and boosting conversions.',
-    video: '/avatars/tariq.mp4',
+    video: '/avatars/tariq.m4',
     poster: '/posters/kai.jpg',
   },
   {

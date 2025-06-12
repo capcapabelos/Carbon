@@ -24,8 +24,9 @@ import {
 } from '@dnd-kit/sortable';
 
 import { CSS } from '@dnd-kit/utilities';
-import { motion, AnimatePresence } from 'framer-motion'; // IMPORT MOTION HERE
+import { motion, AnimatePresence } from 'framer-motion';
 
+// DEFINICIÓN DE filterOptions MOVIDA FUERA DEL COMPONENTE para accesibilidad
 const filterOptions = ['all', 'text', 'link', 'file'] as const;
 type FilterType = (typeof filterOptions)[number];
 
@@ -62,15 +63,24 @@ const KnowledgeList = forwardRef(function KnowledgeList(
 
   const fetchData = async () => {
     setLoading(true);
-    const res = await fetch(`/api/brain?storeKey=${storeKey}&userId=${userId}`);
-    const data = await res.json();
-    if (data.items) {
-      const ordered = [...data.items].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-      setItems(ordered);
-    } else {
-      setItems([]);
+    try {
+      const res = await fetch(`/api/brain?storeKey=${storeKey}&userId=${userId}`);
+      if (!res.ok) {
+        throw new Error(`HTTP error! status: ${res.status}`);
+      }
+      const data = await res.json();
+      if (data.items) {
+        const ordered = [...data.items].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+        setItems(ordered);
+      } else {
+        setItems([]);
+      }
+    } catch (error) {
+      console.error('Error fetching knowledge items:', error);
+      // Podrías añadir un estado de error en la UI aquí si lo necesitas
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   useEffect(() => {
@@ -82,25 +92,35 @@ const KnowledgeList = forwardRef(function KnowledgeList(
   }));
 
   const handleDelete = async (id: string) => {
-    // Capture the current items state for potential rollback
+    // Captura el estado actual de los ítems para una posible reversión optimista
     const originalItems = items;
+    // Optimistic UI update: Elimina el ítem de la UI inmediatamente
     setItems(prev => prev.filter(i => i.id !== id));
-    // Call onItemDeleted immediately for optimistic UI update
+    // Notifica que un ítem ha sido eliminado (ej. para actualizar un contador)
     if (onItemDeleted) onItemDeleted();
 
-    const res = await fetch(`/api/brain/${id}`, { method: 'DELETE' });
+    try {
+      const res = await fetch(`/api/brain/${id}`, { method: 'DELETE' });
 
-    if (!res.ok) {
-      console.error('❌ Delete failed with status:', res.status);
-      setItems(originalItems); // Revert to the snapshot
-      // If onItemDeleted is meant to reflect *successful* deletion, you might call it conditionally here
-      // However, the prompt implies it should decrement the counter, so calling it optimistically is generally desired.
-      // If the counter needs to be precisely in sync with backend, you might refetch the entire count here.
-    } else {
-      console.log('✅ Item deleted');
-      // No need to call onItemDeleted again here if it was called optimistically
+      if (!res.ok) {
+        // Si la solicitud falla, revertir la UI a su estado original
+        console.error('❌ Error al eliminar el ítem con status:', res.status);
+        setItems(originalItems); // Revertir a la instantánea original
+        // Podrías también re-llamar a onItemDeleted si este callback solo debe ocurrir en éxito.
+        // Pero dado que se pide que 'verifique que se esté haciendo bien el fetch al eliminar',
+        // y el patrón es optimista, la reversión es clave.
+        alert('Hubo un error al eliminar el elemento. Por favor, inténtalo de nuevo.'); // Notificación al usuario
+      } else {
+        console.log('✅ Ítem eliminado correctamente del backend:', id);
+        // No necesitamos hacer nada más aquí, ya que la UI se actualizó optimísticamente
+      }
+    } catch (error) {
+      console.error('❌ Error en la red o desconocido al eliminar el ítem:', error);
+      setItems(originalItems); // Revertir la UI en caso de error de red
+      alert('Error de conexión al eliminar el elemento. Por favor, revisa tu conexión.'); // Notificación al usuario
     }
   };
+
 
   const handleDragEnd = async (event: DragEndEvent) => {
     const { active, over } = event;
@@ -109,33 +129,33 @@ const KnowledgeList = forwardRef(function KnowledgeList(
     const oldIndex = items.findIndex(item => item.id === active.id);
     const newIndex = items.findIndex(item => item.id === over.id);
 
-    // Capture original items before optimistic reorder
+    // Captura los ítems originales antes de la reordenación optimista
     const originalItems = items;
     const reordered = arrayMove(items, oldIndex, newIndex);
-    setItems(reordered);
+    setItems(reordered); // Actualiza la UI optimísticamente
 
     const payload = reordered.map((item, index) => ({
       id: item.id,
       position: index,
     }));
 
-    // Send the reorder request
-    fetch('/api/brain/reorder', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items: payload }),
-    })
-    .then(response => {
+    try {
+      const response = await fetch('/api/brain/reorder', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: payload }),
+      });
+
       if (!response.ok) {
-          throw new Error(`HTTP error! status: ${response.status}`);
+        throw new Error(`HTTP error! status: ${response.status}`);
       }
-      return response.json();
-    })
-    .catch(error => {
-      console.error('Failed to reorder items:', error);
-      setItems(originalItems); // Revert UI if reorder fails
-      // You might want to show a toast/notification to the user here
-    });
+      await response.json(); // Consumir la respuesta
+      console.log('✅ Reordenación exitosa.');
+    } catch (error) {
+      console.error('❌ Falló la reordenación de ítems:', error);
+      setItems(originalItems); // Revertir la UI si la reordenación falla en el backend
+      alert('Hubo un error al reordenar los elementos. Por favor, inténtalo de nuevo.'); // Notificación al usuario
+    }
   };
 
   const filteredItems = filter === 'all' ? items : items.filter(i => i.type === filter);
@@ -183,12 +203,8 @@ const KnowledgeList = forwardRef(function KnowledgeList(
                 ? (darkMode ? '0 2px 8px rgba(255,255,255,0.08)' : '0 2px 8px rgba(0,0,0,0.08)')
                 : 'none',
             }}
-            // Framer-motion's whileHover for a cleaner approach
-            // Note: If this button is NOT a motion.button, you'd use onMouseEnter/onMouseLeave for hover
-            // For now, assuming it's not a motion.button, manual hover or CSS Module/Styled Components is needed.
-            // Keeping it simple with manual onMouseEnter/onMouseLeave for this example:
             onMouseEnter={(e) => {
-              if (filter !== option) { // Apply hover only if not active
+              if (filter !== option) {
                 e.currentTarget.style.opacity = '0.9';
                 e.currentTarget.style.transform = 'scale(1.02)';
               }
@@ -223,7 +239,7 @@ const KnowledgeList = forwardRef(function KnowledgeList(
           flexDirection: 'column',
           gap: '1rem',
           // Custom scrollbar properties passed via inline style
-          //@ts-ignore
+          // @ts-ignore
           '--scrollbar-thumb-color': darkMode ? '#555' : '#ccc',
           '--scrollbar-track-color': 'transparent',
           '--scrollbar-width': '6px',
@@ -266,9 +282,8 @@ const KnowledgeList = forwardRef(function KnowledgeList(
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
             <SortableContext items={filteredItems.map(i => i.id)} strategy={verticalListSortingStrategy}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                <AnimatePresence> {/* Add AnimatePresence here */}
+                <AnimatePresence>
                   {filteredItems.map(item => (
-                    // Pass darkMode as a prop to SortableItem
                     <SortableItem key={item.id} item={item} onDelete={handleDelete} darkMode={darkMode} />
                   ))}
                 </AnimatePresence>
@@ -291,7 +306,7 @@ function SortableItem({ item, onDelete, darkMode }: { item: BrainItem; onDelete:
   const iconColor = darkMode ? '#B0B0B0' : '#666666';
 
   return (
-    <motion.div // motion.div is now imported
+    <motion.div
       ref={setNodeRef}
       style={{
         transform: CSS.Transform.toString(transform),
@@ -303,7 +318,7 @@ function SortableItem({ item, onDelete, darkMode }: { item: BrainItem; onDelete:
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
-        cursor: 'default', // Default cursor for the entire div, grab for handle
+        cursor: 'default',
         boxShadow: darkMode ? '0 2px 10px rgba(0,0,0,0.3)' : '0 2px 10px rgba(0,0,0,0.05)',
         border: darkMode ? '1px solid rgba(255,255,255,0.05)' : '1px solid #EDEDED',
         position: 'relative',
@@ -312,8 +327,8 @@ function SortableItem({ item, onDelete, darkMode }: { item: BrainItem; onDelete:
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -10 }}
-      layout // This prop enables smooth layout transitions for reordering
-      whileHover={{ // Use whileHover for the hover effect
+      layout
+      whileHover={{
         boxShadow: darkMode ? '0 4px 12px rgba(0,0,0,0.4)' : '0 4px 12px rgba(0,0,0,0.08)',
         scale: 1.005,
       }}
@@ -331,7 +346,7 @@ function SortableItem({ item, onDelete, darkMode }: { item: BrainItem; onDelete:
           opacity: 0.4,
           cursor: 'grab',
         }}
-        {...listeners} // Apply listeners to this specific handle
+        {...listeners}
       >
         <span style={{ width: '4px', height: '4px', borderRadius: '50%', background: iconColor }}></span>
         <span style={{ width: '4px', height: '4px', borderRadius: '50%', background: iconColor }}></span>
@@ -343,9 +358,10 @@ function SortableItem({ item, onDelete, darkMode }: { item: BrainItem; onDelete:
           display: 'flex',
           gap: '1rem',
           alignItems: 'center',
-          marginLeft: '1.5rem', // Offset for the drag handle dots
+          marginLeft: '1.5rem', // Offset para el handle de arrastre
+          flexGrow: 1, // Permite que este div ocupe el espacio disponible
+          minWidth: 0, // CRUCIAL para que el ellipsis funcione correctamente dentro de un flex item
         }}
-        // Removed `cursor: 'grab'` from here as it's now on the handle
       >
         {item.type === 'text' && <FileText size={20} color={iconColor} />}
         {item.type === 'link' && <Link size={20} color={iconColor} />}
@@ -354,7 +370,7 @@ function SortableItem({ item, onDelete, darkMode }: { item: BrainItem; onDelete:
           title={item.title || item.content}
           style={{
             fontSize: '1rem',
-            maxWidth: 'calc(100% - 120px)', // Adjust max-width as needed, considering padding and button
+            maxWidth: '100%', // El span ahora puede usar el 100% del espacio disponible de su padre (que es flexGrow:1)
             whiteSpace: 'nowrap',
             overflow: 'hidden',
             textOverflow: 'ellipsis',
@@ -383,14 +399,13 @@ function SortableItem({ item, onDelete, darkMode }: { item: BrainItem; onDelete:
           color: darkMode ? '#A0A0A0' : '#888888',
           transition: 'color 0.2s ease, transform 0.2s ease',
         }}
-        // Use onMouseEnter/onMouseLeave for the button's hover state
         onMouseEnter={(e) => {
-          e.currentTarget.style.color = '#EF4444'; // Red on hover
-          e.currentTarget.style.transform = 'scale(1.1)'; // Slight pop effect
+          e.currentTarget.style.color = '#EF4444';
+          e.currentTarget.style.transform = 'scale(1.1)';
         }}
         onMouseLeave={(e) => {
-          e.currentTarget.style.color = darkMode ? '#A0A0A0' : '#888888'; // Revert color
-          e.currentTarget.style.transform = 'scale(1)'; // Revert scale
+          e.currentTarget.style.color = darkMode ? '#A0A0A0' : '#888888';
+          e.currentTarget.style.transform = 'scale(1)';
         }}
       >
         <Trash2 size={18} />
