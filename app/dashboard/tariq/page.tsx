@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Sparkles } from 'lucide-react'; // Importamos Sparkles para un toque visual
+import { Send, Plus, Sparkles, Check } from 'lucide-react'; // Importamos Sparkles y Check para el tick
 import { summarizeMessage } from '@/lib/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -29,6 +29,9 @@ export default function TariqPage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const messageRefs = useMessageRefs(messages.length);
 
+  // Estado para manejar la animación del tick en el botón "Guardar en Brain"
+  const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
+
   // Colores y gradientes de Tariq
   const tariqGradient = 'linear-gradient(135deg, #4f73e5, #a447e7)'; // Azul a Morado
   const primaryColor = '#FFD600'; // Amarillo Vibrante (para acentos y modo claro)
@@ -48,34 +51,53 @@ export default function TariqPage() {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, loading]);
 
-  const saveToBrain = async (text: string) => {
-    if (!user || !user.id) return;
+  const saveToBrain = async (text: string, messageIndex: number) => {
+    if (!user || !user.id) {
+      console.error('Error: Usuario no autenticado o ID no disponible para guardar en Brain.');
+      return;
+    }
+
+    // Activa la animación del tick
+    setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: true }));
 
     const body = {
       userId: user.id,
-      storeKey,
-      type: 'text',
-      title: '',
+      storeKey: storeKey, // Aseguramos que se envía 'blue'
+      type: 'text', // Los mensajes del chat son de tipo texto
+      title: `Mensaje de Tariq - ${new Date().toLocaleTimeString()}`, // Título por defecto
       content: text,
-      source: 'chat-tariq',
+      source: 'chat-tariq', // Fuente específica para Tariq
       category: null,
+      fileUrl: null, // No aplica para mensajes de texto
+      position: 0, // Por defecto
+      createdAt: new Date().toISOString(), // Fecha de creación
     };
 
     try {
-      const res = await fetch('/api/brain/items', {
+      // ✅ CAMBIO CLAVE: Cambiar el endpoint a /api/brain
+      const res = await fetch('/api/brain', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
 
-      const data = await res.json();
+      // Es crucial parsear la respuesta JSON del servidor
+      const data = await res.json(); 
+
       if (data.success) {
         console.log('✅ Guardado en Brain:', text);
       } else {
         console.error('❌ Error guardando en Brain:', data.error);
+        // Puedes agregar una notificación visual de error si lo deseas
       }
     } catch (err) {
-      console.error('❌ Error de red al guardar en Brain:', err);
+      console.error('❌ Error de red o al procesar la respuesta al guardar en Brain:', err);
+      // Notificación de error de red
+    } finally {
+      // Desactiva la animación del tick después de un breve momento
+      setTimeout(() => {
+        setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: false }));
+      }, 800); // Duración de la animación del tick
     }
   };
 
@@ -350,7 +372,7 @@ export default function TariqPage() {
                 onClick={() => {
                   if (inputRef.current) {
                     inputRef.current.value = suggestion;
-                    handleSubmit({ preventDefault: () => {} } as React.FormEvent);
+                    handleSubmit({ preventDefault: () => { } } as React.FormEvent);
                   }
                 }}
                 style={{
@@ -416,15 +438,15 @@ export default function TariqPage() {
               <MarkdownMessage text={msg.text} />
               {msg.from !== 'user' && (
                 <button
-                  onClick={() => saveToBrain(msg.text)}
+                  onClick={() => saveToBrain(msg.text, i)} // Pasa el índice del mensaje
                   title="Guardar en Brain"
                   style={{
                     position: 'absolute',
                     bottom: '-8px', // Position below the bubble
                     right: msg.from === 'tariq' ? '-8px' : 'auto', // Adjust for right positioning
                     left: msg.from === 'tariq' ? 'auto' : '-8px', // Adjust for left positioning
-                    backgroundColor: darkMode ? '#3a475a' : '#e0e5ea',
-                    color: darkMode ? '#a0aec0' : '#718096',
+                    backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'), // Verde cuando se guarda
+                    color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'), // Blanco cuando se guarda
                     borderRadius: '50%',
                     padding: '6px',
                     display: 'flex',
@@ -434,12 +456,13 @@ export default function TariqPage() {
                     cursor: 'pointer',
                     boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
                     transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
+                    transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)', // Efecto de escala al guardar
                   }}
-                  onMouseDown={e => (e.currentTarget.style.transform = 'scale(0.9)')}
-                  onMouseUp={e => (e.currentTarget.style.transform = 'scale(1)')}
-                  onMouseLeave={e => (e.currentTarget.style.transform = 'scale(1)')}
+                  onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(0.9)')}
+                  onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
+                  onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
                 >
-                  <Plus size={16} />
+                  {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />} {/* Cambia el icono */}
                 </button>
               )}
             </div>
