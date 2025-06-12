@@ -1,16 +1,13 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus } from 'lucide-react'; // Importamos Plus aquí
-import ReactMarkdown from 'react-markdown';
+import { Send, Plus, Sparkles } from 'lucide-react'; // Importamos Sparkles para un toque visual
 import { summarizeMessage } from '@/lib/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
-import HistoryItem from '@/components/dashboard/HistoryItem';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
-
 
 export default function ThaliaPage() {
   const { darkMode } = useDarkMode();
@@ -32,29 +29,35 @@ export default function ThaliaPage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const messageRefs = useMessageRefs(messages.length);
 
-  const primaryColor = '#D946EF';
-  const gradient = 'linear-gradient(135deg, #4f73e5, #a447e7)';
-  const userBubbleColor = darkMode ? gradient : primaryColor;
-  // Colores del asistente para burbujas y texto
-  const assistantBubbleColor = darkMode ? '#2b2b2e' : '#fff';
-  const assistantTextColor = darkMode ? '#f0f0f0' : '#333';
+  // Colores y gradientes de Thalia (basados en Tariq, pero en morado)
+  const primaryColor = '#8a2be2'; // Morado principal, similar al secondary de Tariq pero ahora el primario de Thalia
+  const thaliaGradient = 'linear-gradient(135deg, #7b3fe8, #d946ef)'; // Un gradiente vibrante de morado
+  const accentColorLightMode = '#D946EF'; // Morado más claro para acentos en modo claro
 
+  // Colores dinámicos basados en el modo oscuro (adaptados de Tariq)
+  const userBubbleBg = thaliaGradient; // Las burbujas del usuario siempre con el gradiente de Thalia
+  const userBubbleText = '#fff';
+  const assistantBubbleBg = darkMode ? '#2d3748' : '#f0f4f8'; // Azul grisáceo oscuro / Gris claro
+  const assistantBubbleText = darkMode ? '#e2e8f0' : '#2d3748'; // Blanco grisáceo / Azul grisáceo oscuro
+  const pageBg = darkMode ? '#1a202c' : '#f8fbfc'; // Fondo más oscuro / Fondo muy claro
+  const sidebarBg = darkMode ? thaliaGradient : 'linear-gradient(135deg, #e0b0ff, #f3e5ff)'; // Gradiente inverso para sidebar claro
+  const textColor = darkMode ? '#e2e8f0' : '#2d3748';
+  const borderColor = darkMode ? '#4a5568' : '#cbd5e0'; // Bordes sutiles
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, loading]);
 
-  // Función para guardar en el Brain
   const saveToBrain = async (text: string) => {
     if (!user || !user.id) return;
 
     const body = {
       userId: user.id,
-      storeKey, // Utiliza la storeKey 'blue'
+      storeKey,
       type: 'text',
       title: '',
       content: text,
-      source: 'chat-thalia', // Fuente específica para Thalia
+      source: 'chat-thalia',
       category: null,
     };
 
@@ -75,7 +78,6 @@ export default function ThaliaPage() {
       console.error('❌ Error de red al guardar en Brain:', err);
     }
   };
-
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -123,10 +125,7 @@ export default function ThaliaPage() {
 
   const handleNewChat = () => {
     setMessages([
-      {
-        from: 'thalia',
-        text: t('thaliaPage.initialGreeting', { assistantName: assistantName }),
-      },
+      { from: 'thalia', text: t('thaliaPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
   };
@@ -140,20 +139,19 @@ export default function ThaliaPage() {
     }
   };
 
-  // --- Manejo de estados de carga o no autenticación al inicio del render ---
   if (!isLoaded) {
     return (
       <div style={{
         display: 'flex',
-        height: 'calc(100vh - 2rem)',
-        margin: '1rem',
-        background: darkMode ? '#0f0f11' : '#fff',
+        height: '100vh',
+        background: pageBg,
         fontFamily: `'Inter', 'Segoe UI', sans-serif`,
-        color: darkMode ? '#f2f2f2' : '#111',
+        color: textColor,
         borderRadius: '1rem',
         overflow: 'hidden',
         justifyContent: 'center',
         alignItems: 'center',
+        transition: 'background 0.3s ease, color 0.3s ease',
       }}>
         Cargando asistente...
       </div>
@@ -164,15 +162,15 @@ export default function ThaliaPage() {
     return (
       <div style={{
         display: 'flex',
-        height: 'calc(100vh - 2rem)',
-        margin: '1rem',
-        background: darkMode ? '#0f0f11' : '#fff',
+        height: '100vh',
+        background: pageBg,
         fontFamily: `'Inter', 'Segoe UI', sans-serif`,
-        color: darkMode ? '#f2f2f2' : '#111',
+        color: textColor,
         borderRadius: '1rem',
         overflow: 'hidden',
         justifyContent: 'center',
         alignItems: 'center',
+        transition: 'background 0.3s ease, color 0.3s ease',
       }}>
         {t('thaliaPage.notAuthenticated')}
       </div>
@@ -183,26 +181,27 @@ export default function ThaliaPage() {
     <div
       style={{
         display: 'flex',
-        height: 'calc(100vh - 2rem)',
-        margin: '1rem',
-        background: darkMode ? '#0f0f11' : '#fff',
-        color: darkMode ? '#f2f2f2' : '#111',
+        height: '100vh',
+        background: pageBg,
+        color: textColor,
         fontFamily: `'Inter', 'Segoe UI', sans-serif`,
         borderRadius: '1rem',
         overflow: 'hidden',
         transition: 'background 0.3s ease, color 0.3s ease',
-        boxShadow: '0 4px 30px rgba(0,0,0,0.2)',
+        boxShadow: '0 8px 30px rgba(0,0,0,0.2)',
       }}
     >
       {/* Sidebar */}
       <aside
         style={{
           width: '300px',
-          background: darkMode ? gradient : primaryColor,
-          color: '#fff',
+          background: sidebarBg,
+          color: darkMode ? '#fff' : '#2d3748',
           padding: '2rem 1.5rem',
           display: 'flex',
           flexDirection: 'column',
+          borderRight: darkMode ? '1px solid #2d3748' : '1px solid #e2e8f0',
+          transition: 'background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
         }}
       >
         <div>
@@ -210,38 +209,51 @@ export default function ThaliaPage() {
             style={{
               width: '100%',
               height: '160px',
-              backgroundColor: '#faf5ff',
-              borderRadius: '1rem',
+              backgroundColor: darkMode ? '#2d3748' : '#fff',
+              borderRadius: '1.25rem',
               marginBottom: '1.5rem',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               fontWeight: 600,
-              color: primaryColor,
+              fontSize: '1.1rem',
+              color: darkMode ? '#a0aec0' : '#4a5568',
+              boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
+              transition: 'background-color 0.3s ease, color 0.3s ease',
             }}
           >
-            [ Thalia Image ]
+            [ Thalia Image Placeholder ]
           </div>
 
-          <h2 style={{ fontSize: '1.5rem', fontWeight: 700, marginBottom: '0.25rem' }}>Thalia</h2>
-          <p style={{ fontSize: '0.95rem', opacity: 0.9 }}>{t('thaliaPage.assistantRole')}</p>
+          <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem', color: darkMode ? '#fff' : '#2d3748' }}>Thalia</h2>
+          <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5, color: darkMode ? '#e2e8f0' : '#4a5568' }}>
+            {t('thaliaPage.assistantRole')}
+          </p>
 
           <button
             onClick={handleNewChat}
             style={{
               marginTop: '2rem',
               marginBottom: '1rem',
-              padding: '0.6rem 1rem',
-              background: '#fff',
-              color: primaryColor,
+              padding: '0.8rem 1.25rem',
+              background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff',
+              color: darkMode ? '#fff' : primaryColor, // Usar primaryColor para el texto en light mode
               borderRadius: '0.75rem',
-              border: 'none',
+              border: `1px solid ${darkMode ? '#4a5568' : accentColorLightMode}`, // Usar accentColorLightMode para el borde en light mode
               fontWeight: 600,
               cursor: 'pointer',
               width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '0.5rem',
+              transition: 'all 0.2s ease',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
             }}
+            onMouseEnter={e => e.currentTarget.style.transform = 'translateY(-2px)'}
+            onMouseLeave={e => e.currentTarget.style.transform = 'translateY(0)'}
           >
-            {t('thaliaPage.newChatButton')}
+            <Sparkles size={18} /> {t('thaliaPage.newChatButton')}
           </button>
         </div>
 
@@ -250,46 +262,123 @@ export default function ThaliaPage() {
             flex: 1,
             marginTop: '2rem',
             overflowY: 'auto',
+            paddingRight: '0.5rem',
             scrollbarWidth: 'thin',
-            paddingRight: '0.25rem',
+            scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
           }}
         >
-          <h4 style={{ fontSize: '0.9rem', fontWeight: 700, marginBottom: '0.5rem' }}>{t('thaliaPage.historyTitle')}</h4>
-          {historyItems.length === 0 ? (
-            <p style={{ opacity: 0.7, fontSize: '0.85rem' }}>{t('thaliaPage.noChatHistory')}</p>
-          ) : (
-            historyItems.map((item, idx) => (
-              <HistoryItem key={idx} summary={item.summary} onClick={() => scrollToMessage(item.index)} />
-            ))
-          )}
+          <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1rem', color: darkMode ? '#e2e8f0' : '#2d3748' }}>{t('thaliaPage.historyTitle')}</h4>
+          <ul style={{ listStyle: 'none', padding: 0 }}>
+            {historyItems.map((item, idx) => (
+              <li key={idx} style={{ marginBottom: '0.75rem' }}>
+                <button
+                  onClick={() => scrollToMessage(item.index)}
+                  style={{
+                    display: 'block',
+                    width: '100%',
+                    textAlign: 'left',
+                    padding: '0.6rem 0.75rem',
+                    background: 'none',
+                    border: 'none',
+                    borderRadius: '0.5rem',
+                    color: darkMode ? '#a0aec0' : '#4a5568',
+                    fontSize: '0.875rem',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    transition: 'background-color 0.2s ease, color 0.2s ease',
+                  }}
+                  onMouseEnter={e => {
+                    e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
+                    e.currentTarget.style.color = darkMode ? '#fff' : '#000';
+                  }}
+                  onMouseLeave={e => {
+                    e.currentTarget.style.backgroundColor = 'transparent';
+                    e.currentTarget.style.color = darkMode ? '#a0aec0' : '#4a5568';
+                  }}
+                >
+                  {item.summary}
+                </button>
+              </li>
+            ))}
+            {historyItems.length === 0 && (
+              <p style={{ fontSize: '0.875rem', color: darkMode ? '#a0aec0' : '#718096' }}>
+                {t('thaliaPage.noHistory')}
+              </p>
+            )}
+          </ul>
         </div>
       </aside>
 
-      {/* Chat Main Section */}
+      {/* Main chat */}
       <section
         style={{
           flex: 1,
           display: 'flex',
           flexDirection: 'column',
-          padding: '2rem',
-          background: darkMode ? '#1a1a1d' : '#faf5ff',
+          padding: '2.5rem 3rem',
+          background: pageBg,
           transition: 'background 0.3s ease',
         }}
       >
-        <div style={{ flexShrink: 0 }}>
+        <div style={{ flexShrink: 0, marginBottom: '2rem' }}>
           <h1
             style={{
-              fontSize: '2.2rem',
+              fontSize: '2.8rem',
               fontWeight: 800,
-              marginBottom: '0.25rem',
-              color: darkMode ? '#fff' : '#2b2b2b',
+              marginBottom: '0.5rem',
+              color: darkMode ? '#fff' : '#2d3748',
+              letterSpacing: '-0.03em',
             }}
           >
             {t('thaliaPage.welcomeGreeting', { assistantName: assistantName })}
           </h1>
-          <p style={{ fontSize: '1.1rem', color: darkMode ? '#ccc' : '#555' }}>
+          <p style={{ fontSize: '1.2rem', color: darkMode ? '#a0aec0' : '#555', lineHeight: 1.6 }}>
             {t('thaliaPage.howCanIHelp')}
           </p>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginTop: '1.5rem' }}>
+            {[
+              t('thaliaPage.suggestion1'),
+              t('thaliaPage.suggestion2'),
+              t('thaliaPage.suggestion3'),
+              t('thaliaPage.suggestion4'),
+            ].map((suggestion, idx) => (
+              <button
+                key={idx}
+                onClick={() => {
+                  if (inputRef.current) {
+                    inputRef.current.value = suggestion;
+                    handleSubmit({ preventDefault: () => { } } as React.FormEvent);
+                  }
+                }}
+                style={{
+                  backgroundColor: darkMode ? '#2d3748' : '#fff',
+                  border: `1px solid ${borderColor}`,
+                  borderRadius: '1.5rem',
+                  padding: '0.75rem 1.25rem',
+                  fontSize: '0.95rem',
+                  cursor: 'pointer',
+                  color: darkMode ? '#e2e8f0' : '#4a5568',
+                  boxShadow: '0 2px 5px rgba(0,0,0,0.05)',
+                  transition: 'all 0.2s ease',
+                }}
+                onMouseEnter={e => {
+                  e.currentTarget.style.transform = 'translateY(-2px)';
+                  e.currentTarget.style.boxShadow = '0 4px 10px rgba(0,0,0,0.1)';
+                  e.currentTarget.style.borderColor = accentColorLightMode; // Highlight with Thalia's accent color
+                }}
+                onMouseLeave={e => {
+                  e.currentTarget.style.transform = 'translateY(0)';
+                  e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)';
+                  e.currentTarget.style.borderColor = borderColor;
+                }}
+              >
+                {suggestion}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div
@@ -297,12 +386,13 @@ export default function ThaliaPage() {
           style={{
             flex: 1,
             overflowY: 'auto',
-            marginTop: '2rem',
-            paddingRight: '0.5rem',
+            paddingRight: '1rem',
             display: 'flex',
             flexDirection: 'column',
             gap: '1rem',
             scrollbarWidth: 'thin',
+            scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
+            paddingBottom: '1rem',
           }}
         >
           {messages.map((msg, i) => (
@@ -311,42 +401,41 @@ export default function ThaliaPage() {
               ref={messageRefs[i]}
               style={{
                 alignSelf: msg.from === 'user' ? 'flex-end' : 'flex-start',
-                background:
-                  msg.from === 'user'
-                    ? userBubbleColor
-                    : darkMode
-                      ? '#2b2b2e'
-                      : '#fff',
-                color: msg.from === 'user' ? '#fff' : darkMode ? '#f0f0f0' : '#333',
-                padding: '0.75rem 1rem',
-                borderRadius: '1rem',
-                borderTopLeftRadius: msg.from === 'user' ? '1rem' : '0.25rem',
-                borderTopRightRadius: msg.from === 'user' ? '0.25rem' : '1rem',
-                maxWidth: '70%',
-                boxShadow: '0 2px 6px rgba(0,0,0,0.05)',
-                position: 'relative', // Necesario para posicionar el botón
+                background: msg.from === 'user' ? userBubbleBg : assistantBubbleBg,
+                color: msg.from === 'user' ? userBubbleText : assistantBubbleText,
+                padding: '1rem 1.25rem',
+                borderRadius: '1.25rem',
+                borderTopLeftRadius: msg.from === 'user' ? '1.25rem' : '0.5rem',
+                borderTopRightRadius: msg.from === 'user' ? '0.5rem' : '1.25rem',
+                maxWidth: '75%',
+                boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
+                position: 'relative',
+                transition: 'all 0.2s ease',
               }}
             >
               <MarkdownMessage text={msg.text} />
-              {msg.from !== 'user' && ( // Solo muestra el botón para mensajes del asistente
+              {msg.from !== 'user' && (
                 <button
                   onClick={() => saveToBrain(msg.text)}
                   title="Guardar en Brain"
                   style={{
                     position: 'absolute',
-                    top: '8px',
-                    right: '-36px', // Ajusta si es necesario para el diseño de Thalia
-                    backgroundColor: darkMode ? '#3a3a3a' : '#eee', // Puedes ajustar estos colores
-                    borderRadius: '999px',
-                    padding: '4px',
+                    bottom: '-8px',
+                    right: msg.from === 'thalia' ? '-8px' : 'auto',
+                    left: msg.from === 'thalia' ? 'auto' : '-8px',
+                    backgroundColor: darkMode ? '#3a475a' : '#e0e5ea',
+                    color: darkMode ? '#a0aec0' : '#718096',
+                    borderRadius: '50%',
+                    padding: '6px',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     border: 'none',
                     cursor: 'pointer',
-                    transition: 'transform 0.2s ease',
+                    boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
+                    transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
                   }}
-                  onMouseDown={e => (e.currentTarget.style.transform = 'scale(0.85)')}
+                  onMouseDown={e => (e.currentTarget.style.transform = 'scale(0.9)')}
                   onMouseUp={e => (e.currentTarget.style.transform = 'scale(1)')}
                   onMouseLeave={e => (e.currentTarget.style.transform = 'scale(1)')}
                 >
@@ -360,20 +449,22 @@ export default function ThaliaPage() {
             <div
               style={{
                 alignSelf: 'flex-start',
-                background: darkMode ? '#2b2b2e' : '#fff',
-                color: darkMode ? '#eee' : '#333',
-                padding: '0.75rem 1rem',
-                borderRadius: '1rem',
+                background: assistantBubbleBg,
+                color: assistantBubbleText,
+                padding: '0.75rem 1.25rem',
+                borderRadius: '1.25rem',
+                borderTopLeftRadius: '0.5rem',
                 maxWidth: '50%',
                 boxShadow: '0 2px 6px rgba(0,0,0,0.05)',
                 display: 'flex',
-                gap: '0.3rem',
+                gap: '0.5rem',
+                alignItems: 'center',
               }}
             >
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.2s' }} />
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.4s' }} />
-              <style>{`@keyframes bounce { 0% { transform: translateY(0); } 100% { transform: translateY(-5px); } }`}</style>
+              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
+              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.2s' }} />
+              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.4s' }} />
+              <style>{`@keyframes bounce { 0% { transform: translateY(0); opacity: 0.7; } 100% { transform: translateY(-6px); opacity: 1; } }`}</style>
             </div>
           )}
         </div>
@@ -381,12 +472,13 @@ export default function ThaliaPage() {
         <form
           onSubmit={handleSubmit}
           style={{
-            padding: '1rem 0 1.25rem',
+            padding: '1.5rem 0',
             display: 'flex',
             gap: '1rem',
             alignItems: 'center',
-            backgroundColor: darkMode ? '#1a1a1d' : '#faf5ff',
-            borderTop: darkMode ? '1px solid #333' : '1px solid #e4e4e4',
+            backgroundColor: pageBg,
+            borderTop: `1px solid ${borderColor}`,
+            transition: 'background-color 0.3s ease, border-color 0.3s ease',
           }}
         >
           <input
@@ -396,31 +488,47 @@ export default function ThaliaPage() {
             disabled={loading}
             style={{
               flex: 1,
-              padding: '1rem 1.25rem',
-              borderRadius: '1rem',
-              border: '1px solid',
-              borderColor: darkMode ? '#444' : '#ccc',
-              fontSize: '1rem',
-              backgroundColor: darkMode ? '#2b2b2e' : '#fff',
-              color: darkMode ? '#eee' : '#000',
+              padding: '1.25rem 1.5rem',
+              borderRadius: '2rem',
+              border: `1px solid ${borderColor}`,
+              fontSize: '1.05rem',
+              backgroundColor: darkMode ? '#2d3748' : '#fff',
+              color: textColor,
+              boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)',
+              transition: 'all 0.2s ease',
+              outline: 'none',
+            }}
+            onFocus={e => {
+              e.target.style.borderColor = accentColorLightMode;
+              e.target.style.boxShadow = `0 0 0 3px ${accentColorLightMode}40`;
+            }}
+            onBlur={e => {
+              e.target.style.borderColor = borderColor;
+              e.target.style.boxShadow = 'inset 0 1px 3px rgba(0,0,0,0.05)';
             }}
           />
           <button
             type="submit"
             disabled={loading}
             style={{
-              backgroundColor: userBubbleColor,
+              background: thaliaGradient,
               color: '#fff',
               border: 'none',
-              padding: '0.75rem',
-              borderRadius: '9999px',
+              padding: '1rem',
+              borderRadius: '50%',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               cursor: loading ? 'not-allowed' : 'pointer',
+              boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+              transition: 'all 0.2s ease',
             }}
+            onMouseEnter={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
+            onMouseLeave={e => { if (!loading) e.currentTarget.style.transform = 'scale(1)'; }}
+            onMouseDown={e => { if (!loading) e.currentTarget.style.transform = 'scale(0.95)'; }}
+            onMouseUp={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
           >
-            <Send size={20} />
+            <Send size={22} />
           </button>
         </form>
       </section>

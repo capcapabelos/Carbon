@@ -11,7 +11,7 @@ import { useCallback } from 'react';
 // Importar los estilos del carrusel para estas cards
 import carouselStyles from '@/styles/DashboardCardsCarousel.module.css';
 // Importar los estilos generales del dashboard para el CTA
-import dashboardStyles from '@/styles/dashboard.module.css'; // Mantener si otras partes de la página usan estos estilos
+import dashboardStyles from '@/styles/dashboard.module.css';
 
 
 interface AgentCard {
@@ -20,6 +20,7 @@ interface AgentCard {
   role: string;
   tagline: string;
   // Propiedades para los degradados, se usarán directamente en el estilo inline
+  // Esto está bien si quieres que los gradientes de las tarjetas sean fijos y no dependan del dark/light mode
   gradientStart: string;
   gradientEnd: string;
   imageSrc: string;
@@ -83,22 +84,24 @@ const cards: AgentCard[] = [
 ];
 
 export default function DashboardHome() {
-  const { darkMode } = useDarkMode();
+  const { darkMode } = useDarkMode(); // Sigue siendo útil para aplicar la clase 'dark-mode' al body
 
   const [emblaRef, emblaApi] = useEmblaCarousel({ loop: true, slidesToScroll: 1 });
 
   const scrollPrev = useCallback(() => emblaApi?.scrollPrev(), [emblaApi]);
   const scrollNext = useCallback(() => emblaApi?.scrollNext(), [emblaApi]);
 
-  // Colores para el fondo de la sección del carrusel según el modo oscuro
-  const sectionBgColor = darkMode ? '#121212' : '#ffffff'; // Gris oscuro para dark mode, blanco para light
-  const ctaBgColor = darkMode ? '#1A1A1A' : '#f0f4f8'; // Gris oscuro para dark, blanco claro para light
-  const ctaTextColor = darkMode ? '#f4f4f5' : '#333'; // Texto blanco para dark, oscuro para light
+  // ELIMINAR estas variables, los estilos ahora se manejan con CSS Modules y variables CSS
+  // const sectionBgColor = darkMode ? '#121212' : '#ffffff';
+  // const ctaBgColor = darkMode ? '#1A1A1A' : '#f0f4f8';
+  // const ctaTextColor = darkMode ? '#f4f4f5' : '#333';
 
   return (
     <div
       className={carouselStyles.carouselSection}
-      style={{ backgroundColor: sectionBgColor }} // Aplicar el color de fondo dinámico a toda la sección del carrusel
+      // ELIMINAR style={{ backgroundColor: sectionBgColor }}
+      // El color de fondo principal de la sección ahora es gestionado por el body
+      // o un contenedor superior que usa las variables globales.
     >
       <h1 className={carouselStyles.sectionTitle}>
         Unlock Your Potential
@@ -112,7 +115,7 @@ export default function DashboardHome() {
                 <Link href={`/dashboard/${card.name}`} passHref>
                   <div
                     className={carouselStyles.card}
-                    // Aplicar el degradado directamente usando style
+                    // APLICAR el gradiente fijo para cada tarjeta individualmente con style inline
                     style={{ background: `linear-gradient(135deg, ${card.gradientStart}, ${card.gradientEnd})` }}
                     aria-label={`Go to ${card.label}'s dashboard`}
                   >
@@ -146,15 +149,12 @@ export default function DashboardHome() {
       {/* Sección de Call to Action */}
       <div
         className={dashboardStyles.callToActionSection}
+        // ELIMINAR los estilos inline, ahora se manejan por dashboard.module.css y variables globales
         style={{
-          backgroundColor: ctaBgColor,
-          color: ctaTextColor,
-          marginTop: '3rem', // Espacio superior
-          marginBottom: '2rem', // Espacio inferior
-          width: 'calc(100% - 2rem)', // Ocupa casi todo el ancho disponible del carouselSection
-          maxWidth: '800px', // Limita el ancho como en dashboard.module.css
-          marginLeft: 'auto', // Centrado
-          marginRight: 'auto', // Centrado
+           marginTop: '3rem', // Mantener si necesitas un margen superior fijo desde el componente
+           marginBottom: '2rem', // Mantener si necesitas un margen inferior fijo desde el componente
+           marginLeft: 'auto', // Para centrar el CTA
+           marginRight: 'auto', // Para centrar el CTA
         }}
       >
         <p>

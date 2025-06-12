@@ -2,7 +2,7 @@
 .carouselSection {
   padding: 4rem 1rem;
   /* El background-color se manejará directamente en el componente React para el dark mode */
-  color: #f4f4f5; /* Color de texto predeterminado para el contenido general de la sección */
+  /* No se necesita color: #f4f4f5 aquí, el color del body ya se maneja globalmente. */
   overflow: hidden;
   position: relative;
   /* max-width y margin auto para centrar la sección completa, incluyendo botones */
@@ -14,24 +14,22 @@
 /* Título de la sección */
 .sectionTitle {
   text-align: center;
-  font-size: clamp(2.5rem, 5vw, 4.5rem); /* Tomado de dashboard.module.css .heroTitle */
-  font-weight: 800;
+  font-size: clamp(1.8rem, 3.5vw, 2.8rem); /* MÁS PEQUEÑO Y DISCRETO */
+  font-weight: 600; /* Menos negrita */
   line-height: 1.2;
-  letter-spacing: -0.04em;
-  /* El color del título se manejará con el degradado del page.tsx */
-  background: linear-gradient(45deg, #8A2BE2, #FF1493); /* Degradado del título, ajustado para ser visible */
+  letter-spacing: -0.02em; /* Tighter letter spacing */
+  /* El color del título ahora usa las variables globales de gradiente */
+  background: linear-gradient(45deg, var(--gradient-start), var(--gradient-end)); /* Usa las variables globales */
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
-  margin-bottom: 3rem; /* Espacio debajo del título */
+  margin-bottom: 3rem; /* Espacio debajo del título (mantengo el que tenías si te funciona) */
   padding: 0 1rem;
-  text-shadow: 0 4px 8px rgba(0, 0, 0, 0.1); /* Sombra sutil */
+  text-shadow: none; /* Elimina la sombra para un look más discreto */
 }
 
 /* Estilos de Embla Carousel */
 .embla {
   position: relative;
-  /* max-width: 1200px; ya lo tiene carouselSection */
-  /* margin: 0 auto; ya lo tiene carouselSection */
   padding: 0 40px; /* Espacio para los botones de navegación laterales */
 }
 
@@ -66,7 +64,7 @@
   justify-content: space-between;
   height: 380px; /* Altura fija de dashboard.module.css */
   padding: 2rem;
-  border-radius: 1.5rem;
+  border-radius: 1.5rem; /* Mantengo 1.5rem porque no usas la variable en este archivo */
   overflow: hidden;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1), 0 0 15px rgba(0, 0, 0, 0.05);
   transition: transform 0.3s ease, box-shadow 0.3s ease, background-color 0.3s ease; /* Transiciones suaves */
@@ -170,25 +168,22 @@
   font-size: 1.5rem;
   z-index: 10;
   transition: background-color 0.3s ease, color 0.3s ease, transform 0.3s ease; /* Transición para color */
+  background-color: var(--carousel-arrow-bg); /* Usa la variable global */
+  color: var(--carousel-arrow-color); /* Usa la variable global */
 }
 
-/* Colores de las flechas dinámicos para modo oscuro/claro */
 .prev {
   left: 0;
-  background-color: rgba(0, 0, 0, 0.3); /* Un poco más oscuro para que se vea en claro */
-  color: #fff;
 }
 
 .next {
   right: 0;
-  background-color: rgba(0, 0, 0, 0.3); /* Un poco más oscuro para que se vea en claro */
-  color: #fff;
 }
 
 /* Hover de las flechas */
 .prev:hover,
 .next:hover {
-  background-color: rgba(0, 0, 0, 0.5); /* Más oscuro al pasar el ratón */
+  background-color: var(--carousel-arrow-hover-bg); /* Usa la variable global */
   transform: translateY(-50%) scale(1.1);
 }
 
@@ -212,7 +207,7 @@
     font-size: 1.2rem;
   }
   .sectionTitle {
-    font-size: 2.5rem;
+    font-size: clamp(1.5rem, 6vw, 2.5rem); /* Ajusta aún más para móviles */
   }
   .card {
     height: 350px; /* Ajusta la altura de las cards en móviles */
