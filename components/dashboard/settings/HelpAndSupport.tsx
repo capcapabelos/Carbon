@@ -15,8 +15,8 @@ export default function HelpAndSupportSettings() {
     },
     {
       id: 2,
-      question: "What integrations are available for my e-commerce platform?",
-      answer: "We support integrations with Shopify, WooCommerce, and Magento. Go to 'Connections' in settings to link your store."
+      question: "What integrations are available",
+      answer: "We support integrations "
     },
     {
       id: 3,
@@ -29,7 +29,7 @@ export default function HelpAndSupportSettings() {
     {
       id: 1,
       title: "Getting Started with AI Product Recommendations",
-      summary: "A step-by-step guide to setting up and optimizing AI-powered product recommendations for your store."
+      summary: "A step-by-step guide to setting up and optimizing AI-powered product recommendations ."
     },
     {
       id: 2,
@@ -38,8 +38,8 @@ export default function HelpAndSupportSettings() {
     },
     {
       id: 3,
-      title: "Integrating Your Store with Our Platform",
-      summary: "Detailed instructions for connecting Shopify, WooCommerce, or Magento to unlock AI features."
+      title: "Integrating ",
+      summary: "Detailed instructions "
     },
   ];
 
@@ -160,7 +160,7 @@ export default function HelpAndSupportSettings() {
       {/* 4. Glosario de Términos */}
       <div style={commonSectionStyle}>
         <h4 style={sectionTitleStyle}>Glossary of Terms</h4>
-        <p style={textStyle}>Understand key technical and AI/e-commerce specific terminology used in the application.</p>
+        <p style={textStyle}>Understand key technical </p>
         <a href="/help/glossary" style={linkStyle(darkMode)}>View Glossary</a>
       </div>
 
@@ -184,7 +184,7 @@ export default function HelpAndSupportSettings() {
       <div style={commonSectionStyle}>
         <h4 style={sectionTitleStyle}>Best Practices & Guides</h4>
         <p style={textStyle}>
-          Discover tips and strategies to leverage our AI functionalities for optimal online business performance.
+          Discover tips and strategies to leverage our AI functionalities 
         </p>
         <a href="/help/best-practices" style={linkStyle(darkMode)}>Explore Best Practices</a>
       </div>
@@ -233,7 +233,7 @@ export default function HelpAndSupportSettings() {
       <div style={commonSectionStyle}>
         <h4 style={sectionTitleStyle}>Our Blog</h4>
         <p style={textStyle}>
-          Read relevant content on e-commerce trends, AI insights, and marketing strategies.
+          Read relevant content  AI insights, and marketing strategies.
         </p>
         <a href="https://your-company-blog-url.com" target="_blank" rel="noopener noreferrer" style={linkStyle(darkMode)}>
           Visit Our Blog (External Link)

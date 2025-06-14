@@ -34,7 +34,7 @@ export default function ConnectionsSettings() {
     {
       id: 'shopify',
       name: 'Shopify',
-      description: 'Connect your Shopify store to sync product data, orders, and customer information for AI analysis and automation.',
+      description: '',
       logo: '/logos/shopify-white.png', // Assuming white logo works for both modes or you handle dynamic loading
       status: 'connected', // 'connected', 'disconnected', 'error', 'pending'
       lastSuccessfulConnection: '2025-06-04T10:30:00Z',
@@ -43,7 +43,7 @@ export default function ConnectionsSettings() {
     {
       id: 'linkedin',
       name: 'Linkedin',
-      description: 'Impulsa tu presencia en LinkedIn: publica con IA, automatiza mensajes y genera más oportunidades de negocio de forma inteligente.',
+      description: '',
       logo: '/logos/linkedin.png', // Assuming white logo works for both modes or you handle dynamic loading
       status: 'pending',
       lastSuccessfulConnection: null,
@@ -52,7 +52,7 @@ export default function ConnectionsSettings() {
     {
       id: 'amazon',
       name: 'Amazon Seller Central',
-      description: 'Sync your Amazon sales data to optimize listings, manage inventory, and track performance.',
+      description: '',
       logo: '/logos/amazon.png',
       status: 'disconnected',
       lastSuccessfulConnection: '2025-05-20T14:00:00Z',
@@ -61,7 +61,7 @@ export default function ConnectionsSettings() {
     {
       id: 'facebook',
       name: 'Facebook Ads',
-      description: 'Connect your Facebook Ads account to analyze campaign performance and automate ad management.',
+      description: '.',
       logo: '/logos/facebook.png',
       status: 'connected',
       lastSuccessfulConnection: '2025-06-03T09:15:00Z',
@@ -70,7 +70,7 @@ export default function ConnectionsSettings() {
     {
       id: 'instagram',
       name: 'Instagram Business',
-      description: 'Manage your Instagram presence, schedule posts, and analyze engagement.',
+      description: '',
       logo: '/logos/instagram.png',
       status: 'error',
       lastSuccessfulConnection: '2025-06-01T11:00:00Z',
@@ -79,7 +79,7 @@ export default function ConnectionsSettings() {
     {
       id: 'gmail',
       name: 'Gmail',
-      description: 'Integrate Gmail for automated email responses, customer service insights, and communication tracking.',
+      description: '',
       logo: '/logos/gmail.png',
       // Estado de Gmail basado en la variable de estado real
       status: gmailConnected ? 'connected' : 'disconnected',
@@ -89,7 +89,7 @@ export default function ConnectionsSettings() {
     {
       id: 'drive',
       name: 'Google Drive',
-      description: 'Access and manage files in Google Drive for content creation and data storage.',
+      description: '',
       logo: '/logos/drive.png',
       status: 'connected',
       lastSuccessfulConnection: '2025-06-02T13:00:00Z',
@@ -98,7 +98,7 @@ export default function ConnectionsSettings() {
     {
       id: 'notion',
       name: 'Notion',
-      description: 'Connect Notion to streamline your workflows and manage documentation.',
+      description: '',
       logo: '/logos/notion.png',
       status: 'disconnected',
       lastSuccessfulConnection: '2025-05-15T09:00:00Z',

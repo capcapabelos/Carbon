@@ -30,8 +30,8 @@ const cards: AgentCard[] = [
   {
     name: 'sofia',
     label: 'Sofía',
-    role: 'AI Marketer',
-    tagline: 'Ignites campaigns, drives growth.',
+    role: '',
+    tagline: '',
     gradientStart: '#f83600', // Red-Orange
     gradientEnd: '#f9d423',
     imageSrc: '/images/agents/sofia-icon.png',
@@ -39,8 +39,8 @@ const cards: AgentCard[] = [
   {
     name: 'echo',
     label: 'Echo',
-    role: 'Data Analyst',
-    tagline: 'Uncovers insights from complex data.',
+    role: '',
+    tagline: '',
     gradientStart: '#0A4A0A', // Verde Oscuro
     gradientEnd: '#6DD86D', // Verde Claro
     imageSrc: '/images/agents/echo-icon.png',
@@ -48,8 +48,8 @@ const cards: AgentCard[] = [
   {
     name: 'ciro',
     label: 'Ciro',
-    role: 'SEO Assistant',
-    tagline: 'Optimizes content for search success.',
+    role: '',
+    tagline: '',
     gradientStart: '#00c6ff', // Azul Claro
     gradientEnd: '#0072ff', // Azul Oscuro
     imageSrc: '/images/agents/ciro-icon.png',
@@ -57,8 +57,8 @@ const cards: AgentCard[] = [
   {
     name: 'tariq',
     label: 'Tariq',
-    role: 'Customer Support',
-    tagline: 'Provides instant, intelligent assistance.',
+    role: '',
+    tagline: '',
     gradientStart: '#FFA500', // Naranja
     gradientEnd: '#FFD700', // Amarillo
     imageSrc: '/images/agents/tariq-icon.png',
@@ -66,8 +66,8 @@ const cards: AgentCard[] = [
   {
     name: 'mara',
     label: 'Mara',
-    role: 'Copywriter',
-    tagline: 'Crafts compelling, engaging narratives.',
+    role: '',
+    tagline: '',
     gradientStart: '#1cd8d2', // Verde Azulado
     gradientEnd: '#93edc7', // Verde Claro
     imageSrc: '/images/agents/mara-icon.png',
@@ -75,8 +75,8 @@ const cards: AgentCard[] = [
   {
     name: 'thalia',
     label: 'Thalia',
-    role: 'Ops Manager',
-    tagline: 'Streamlines operations, boosts efficiency.',
+    role: '',
+    tagline: '',
     gradientStart: '#7f00ff', // Púrpura
     gradientEnd: '#e100ff', // Magenta
     imageSrc: '/images/agents/thalia-icon.png',
@@ -158,7 +158,7 @@ export default function DashboardHome() {
         }}
       >
         <p>
-          Explore how each AI agent can transform your workflows and drive unprecedented results.
+          example
         </p>
       </div>
     </div>

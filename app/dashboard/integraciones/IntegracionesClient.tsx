@@ -294,7 +294,7 @@ export default function IntegracionesClient() {
     {
       id: 'shopify',
       name: 'Shopify',
-      description: 'Sincroniza productos, pedidos y clientes para optimizar tu tienda y automatizar tareas con IA.',
+      description: '',
       logo: '/logos/shopify-white.png',
       isConnected: false,
       connectPath: '/api/shopify/auth',
@@ -302,7 +302,7 @@ export default function IntegracionesClient() {
     {
       id: 'amazon-seller-central',
       name: 'Amazon Seller Central',
-      description: 'Gestiona tu inventario, precios y listings con IA para mejorar tus ventas en Amazon.',
+      description: '',
       logo: '/logos/amazon.png',
       isConnected: false,
       connectPath: '/api/amazon/auth',
@@ -310,7 +310,7 @@ export default function IntegracionesClient() {
     {
       id: 'linkedin',
       name: 'LinkedIn',
-      description: 'Impulsa tu presencia en LinkedIn: publica con IA, automatiza mensajes y genera más oportunidades.',
+      description: '',
       logo: '/logos/linkedin.png',
       isConnected: true, // Esto probablemente se verificaría con un fetch real
       connectPath: '/api/linkedin/auth',
@@ -318,7 +318,7 @@ export default function IntegracionesClient() {
     {
       id: 'facebook-ads',
       name: 'Facebook Ads',
-      description: 'Conecta tu cuenta de Facebook Ads para analizar, optimizar y crear campañas publicitarias con IA.',
+      description: '',
       logo: '/logos/facebook.png',
       isConnected: true, // Esto probablemente se verificaría con un fetch real
       connectPath: '/api/facebookads/auth',
@@ -326,7 +326,7 @@ export default function IntegracionesClient() {
     {
       id: 'instagram',
       name: 'Instagram',
-      description: 'Programa publicaciones, analiza métricas y gestiona interacciones con IA para crecer en Instagram.',
+      description: '',
       logo: '/logos/instagram.png',
       isConnected: false, // Esto probablemente se verificaría con un fetch real
       connectPath: '/api/instagram/auth',
@@ -334,7 +334,7 @@ export default function IntegracionesClient() {
     {
       id: 'gmail',
       name: 'Gmail',
-      description: 'Automatiza la gestión de correos, clasifica mensajes y redacta respuestas con la ayuda de la IA.',
+      description: '',
       logo: '/logos/gmail.png',
       isConnected: gmailConnected, // Usa el estado dinámico de Gmail
       connectPath: '/api/integrations/gmail/auth',
@@ -342,7 +342,7 @@ export default function IntegracionesClient() {
     {
       id: 'google-drive',
       name: 'Google Drive',
-      description: 'Organiza tus archivos, genera documentos y encuentra información rápidamente con el poder de la IA.',
+      description: '',
       logo: '/logos/drive.png',
       isConnected: false, // Esto probablemente se verificaría con un fetch real
       connectPath: '/api/drive/auth',
@@ -350,7 +350,7 @@ export default function IntegracionesClient() {
     {
       id: 'notion',
       name: 'Notion',
-      description: 'Estructura tu conocimiento, automatiza flujos de trabajo y crea contenido con la asistencia de la IA.',
+      description: '',
       logo: '/logos/notion.png',
       isConnected: notionConnected, // MODIFICACIÓN PARA NOTION: Usa el estado dinámico de Notion
       connectPath: '/api/integrations/notion/auth',

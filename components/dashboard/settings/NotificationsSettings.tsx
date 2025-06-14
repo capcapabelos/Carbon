@@ -55,7 +55,7 @@ export default function NotificationsSettings() {
         urgentPredictions: {
           enabled: true,
           channels: { email: true, inApp: true, push: true, slack: false },
-          description: 'Predicciones con Alta Urgencia: Stock bajo inminente, riesgo de abandono de carrito elevado.',
+          description: 'Predicciones con Alta Urgencia: ',
         },
         aiFailures: {
           enabled: true,
@@ -66,27 +66,27 @@ export default function NotificationsSettings() {
     },
     aiSuggestions: {
       title: 'AI Suggestions & Optimizations',
-      description: 'Actionable recommendations from AI to improve e-commerce performance.',
+      description: '',
       types: {
         productRecommendations: {
           enabled: true,
           channels: { email: true, inApp: true, push: false, slack: false },
-          description: 'Recomendaciones de Productos/Contenido: La IA sugiere cambios para mejorar conversiones.',
+          description: '.',
         },
         dynamicPricing: {
           enabled: false,
           channels: { email: true, inApp: true, push: false, slack: false },
-          description: 'Ajustes de Precios Dinámicos: La IA propone cambios de precios basados en la competencia o la demanda.',
+          description: '',
         },
         customerSegmentation: {
           enabled: true,
           channels: { email: true, inApp: true, push: false, slack: false },
-          description: 'Oportunidades de Segmentación de Clientes: La IA identifica nuevos segmentos o mejoras en los existentes.',
+          description: '',
         },
         marketingCampaigns: {
           enabled: true,
           channels: { email: true, inApp: true, push: false, slack: true },
-          description: 'Sugerencias de Campañas de Marketing: Basado en el análisis de datos de clientes y productos.',
+          description: '',
         },
       },
     },
@@ -107,7 +107,7 @@ export default function NotificationsSettings() {
         marketTrends: {
           enabled: true,
           channels: { email: true, inApp: false, push: false, slack: false },
-          description: 'Tendencias del Mercado: La IA identifica tendencias emergentes relevantes para el e-commerce.',
+          description: '',
         },
       },
     },
@@ -115,10 +115,10 @@ export default function NotificationsSettings() {
 
   // State for notification history
   const [notificationHistory, setNotificationHistory] = useState<NotificationHistoryItem[]>([
-    { id: '1', type: 'Performance Anomaly', message: 'Sales dropped by 15% in the last 24 hours.', timestamp: '2025-06-04 10:30 AM', read: false },
-    { id: '2', type: 'Urgent Prediction', message: 'Product A is predicted to be out of stock in 2 days.', timestamp: '2025-06-03 09:00 AM', read: true },
+    { id: '1', type: 'Performance Anomaly', message: 'Sales dropped by 15% ', timestamp: '2025-06-04 10:30 AM', read: false },
+    { id: '2', type: 'Urgent Prediction', message: 'Product A ', timestamp: '2025-06-03 09:00 AM', read: true },
     { id: '3', type: 'AI Suggestion', message: 'Consider optimizing ad spend for Product B based on current ROI.', timestamp: '2025-06-02 03:45 PM', read: true },
-    { id: '4', type: 'Daily Summary', message: 'Your daily e-commerce summary report is ready.', timestamp: '2025-06-02 08:00 AM', read: true },
+    { id: '4', type: 'Daily Summary', message: 'Your daily  summary report is ready.', timestamp: '2025-06-02 08:00 AM', read: true },
   ]);
 
   const [historySearchTerm, setHistorySearchTerm] = useState('');

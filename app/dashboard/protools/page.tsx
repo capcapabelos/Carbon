@@ -5,25 +5,25 @@ export default function ProToolsPage() {
     <main style={styles.main}>
       <header style={styles.header}>
         <h1 style={styles.title}>🛠️ Pro Tools</h1>
-        <p style={styles.subtitle}>Unlock advanced tools to scale your business faster.</p>
+        <p style={styles.subtitle}></p>
       </header>
 
       <section style={styles.grid}>
         <ToolCard
           title="AI Assistant"
-          description="Let an AI handle customer responses, product insights and more."
+          description=""
         />
         <ToolCard
           title="Automation Builder"
-          description="Create workflows that run on autopilot with smart triggers."
+          description=""
         />
         <ToolCard
           title="Gmail Sync"
-          description="Connect your Gmail to scan, summarize, and act on messages instantly."
+          description=""
         />
         <ToolCard
           title="Product Intelligence"
-          description="Detect what products are trending or underperforming, powered by AI."
+          description=""
         />
       </section>
     </main>
