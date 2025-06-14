@@ -4,19 +4,19 @@ import Image from 'next/image'
 
 const reviews = [
   {
-    text: 'StorelyAI saves me hours by automating product descriptions. Absolutely game-changing.',
+    text: '',
     author: 'Ana P., España',
   },
   {
-    text: 'The Chamas are like having an expert team always one step ahead — giving me ideas, fixing blind spots, and keeping my store on track without stress.',
+    text: '',
     author: 'Carlos M., México',
   },
   {
-    text: 'StorelySync saved me hours, I connected Notion and had my content automation up and running in minutes.',
+    text: '',
     author: 'Lucía R., Argentina',
   },
   {
-    text: 'I trusted the Chamas with my campaigns, and they delivered. They optimized everything behind the scenes while I focused on growing my business.',
+    text: '',
     author: 'Marco D., Colombia',
   },
 ]

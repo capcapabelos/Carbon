@@ -34,23 +34,22 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     const loadTranslations = async () => {
       setTranslationsLoaded(false);
       try {
-        // Asegúrate que esta ruta es correcta después de mover la carpeta a 'public'
-        const response = await fetch(`/locales/${language}.json`); // <--- ¡RUTA CORREGIDA!
+        const response = await fetch(`/locales/${language}.json`);
         if (!response.ok) {
+          // Puedes dejar este warning si te ayuda a saber si un idioma no se cargó
           console.warn(`No translations found for ${language}, falling back to 'es'.`);
-          const fallbackResponse = await fetch('/locales/es.json'); // <--- ¡RUTA CORREGIDA!
+          const fallbackResponse = await fetch('/locales/es.json');
           const fallbackData = await fallbackResponse.json();
           setTranslations(fallbackData);
-          setLanguageState('es'); // Establece el idioma a 'es' si no se encuentra el original
+          setLanguageState('es');
         } else {
           const data = await response.json();
           setTranslations(data);
         }
       } catch (error) {
         console.error('Error loading translations:', error);
-        // En caso de error, intentar cargar el idioma por defecto
         try {
-          const fallbackResponse = await fetch('/locales/es.json'); // <--- ¡RUTA CORREGIDA!
+          const fallbackResponse = await fetch('/locales/es.json');
           const fallbackData = await fallbackResponse.json();
           setTranslations(fallbackData);
           setLanguageState('es');
@@ -63,9 +62,8 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     };
 
     loadTranslations();
-  }, [language]); // Vuelve a cargar si el idioma cambia
+  }, [language]);
 
-  // Función para establecer el idioma y persistirlo
   const setLanguage = useCallback((lang: string) => {
     setLanguageState(lang);
     localStorage.setItem('userLanguage', lang);
@@ -73,22 +71,23 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
 
   // Función de traducción
   const t = useCallback((key: string, variables?: Record<string, string | number>): string => {
+    // Aquí puedes comentar o eliminar los console.log de depuración si ya no los necesitas.
+    // console.log(`[DEBUG] Intentando traducir clave: "${key}"`);
+    // console.log('[DEBUG] Objeto de traducciones actual:', translations);
+
     const keys = key.split('.');
     let translatedText: any = translations;
     for (const k of keys) {
       if (translatedText && typeof translatedText === 'object' && k in translatedText) {
         translatedText = translatedText[k];
       } else {
-        // Solo advertir si las traducciones ya están cargadas para evitar spam en consola al inicio
-        if (translationsLoaded) {
-          console.warn(`Translation key "${key}" not found (missing part: "${k}")`);
-        }
+        // --- CAMBIO CLAVE AQUÍ: Hemos eliminado la condición `translationsLoaded`
+        // --- y el `console.warn` para no mostrar avisos cuando no se encuentra una clave.
         return key; // Retorna la clave si no se encuentra la traducción
       }
     }
 
     if (typeof translatedText === 'string') {
-      // Reemplaza variables en la cadena traducida (ej. "Hello, {name}")
       if (variables) {
         for (const varKey in variables) {
           translatedText = translatedText.replace(`{${varKey}}`, String(variables[varKey]));
@@ -97,8 +96,8 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
       return translatedText;
     }
 
-    return key; // Si no es una cadena, devuelve la clave
-  }, [translations, translationsLoaded]); // Añadido translationsLoaded como dependencia
+    return key;
+  }, [translations]); // Quitamos translationsLoaded de las dependencias si no se usa para el warning.
 
   return (
     <LanguageContext.Provider value={{ language, setLanguage, t, translationsLoaded }}>

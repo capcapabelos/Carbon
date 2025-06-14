@@ -85,7 +85,7 @@ export default function ChamaIntroSection() {
             textShadow: '0 2px 4px rgba(0,0,0,0.3)', // Subtle text shadow for depth
           }}
         >
-          Your ecommerce, powered by Chamas.
+         example
         </h2>
 
         <p
@@ -98,9 +98,7 @@ export default function ChamaIntroSection() {
             fontWeight: 400, // Standard font weight for readability
           }}
         >
-          The Chamas are your 24/7 AI team, automating content, engagement, and
-          operations with precision, so your business grows even when you're
-          offline.
+          example
         </p>
       </div>
     </section>

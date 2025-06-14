@@ -40,7 +40,7 @@ export default function ChamaFeatureSection() {
           position: 'relative',
         }}
       >
-        One AI. Infinite capabilities.
+        example
       </h2>
 
       {/* 🔝 CARD PRINCIPAL */}
@@ -77,10 +77,10 @@ export default function ChamaFeatureSection() {
         {/* Texto (lado derecho) */}
         <div style={{ flex: '1 1 500px', color: 'white' }}>
           <h3 style={{ fontSize: '2rem', marginBottom: '1rem' }}>
-            One Chama. Infinite Possibilities.
+            example
           </h3>
           <p style={{ fontSize: '1.1rem', lineHeight: 1.6, color: '#ccc' }}>
-            Each Storely module is more than smart, it’s designed to understand your business, automate complete workflows, and improve with every interaction. From analyzing your catalog to generating content and insights, the Chamas think, act, and evolve. The more you share, the better they perform.
+            example
           </p>
         </div>
       </div>
@@ -99,33 +99,33 @@ export default function ChamaFeatureSection() {
       >
         {[
           {
-            title: 'Smart Integrations',
-            desc: 'Connect Storely with your favorite platforms in seconds.',
+            title: '',
+            desc: '',
             img: '/placeholders/card1.png',
           },
           {
-            title: 'Automated Workflows',
-            desc: 'Trigger actions and insights without lifting a finger.',
+            title: '',
+            desc: '',
             img: '/placeholders/card2.png',
           },
           {
-            title: 'Data-Driven Copy',
-            desc: 'Generate product texts based on real analytics.',
+            title: '',
+            desc: '',
             img: '/placeholders/card3.png',
           },
           {
-            title: 'Customer Insights',
-            desc: 'Understand behavior and improve decision making.',
+            title: '',
+            desc: '',
             img: '/placeholders/card4.png',
           },
           {
-            title: 'Visual Optimization',
-            desc: 'Let AI pick the best images and layouts for your brand.',
+            title: '',
+            desc: '',
             img: '/placeholders/card5.png',
           },
           {
-            title: '24/7 Assistance',
-            desc: 'Chamas work while you sleep, ensuring full coverage.',
+            title: '',
+            desc: '',
             img: '/placeholders/card6.png',
           },
         ].map((card, i) => (

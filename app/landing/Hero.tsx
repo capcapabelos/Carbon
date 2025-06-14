@@ -101,7 +101,7 @@ export default function NewHero() {
             // textTransform: 'uppercase',
           }}
         >
-          Transform your ecommerce with{' '}
+          example{' '}
           {isMobile ? <br /> : null}
           <span
             style={{
@@ -113,7 +113,7 @@ export default function NewHero() {
               textShadow: '0px 4px 12px rgba(255, 255, 200, 0.35), 0px 0px 30px rgba(255, 252, 71, 0.4)',
             }}
           >
-            AI-powered intelligence.
+            example
           </span>
         </h1>
 
@@ -130,7 +130,7 @@ export default function NewHero() {
             fontWeight: 400,
           }}
         >
-          Smart. Adaptable. Unstoppable. Optimize your business with your team of Chamas.
+          example
         </p>
 
         <button
