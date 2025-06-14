@@ -48,7 +48,7 @@ export default function NewCTA() {
           maxWidth: '700px',
         }}
       >
-        Ready to grow your business?
+        Ready to grow ?
       </h2>
 
       <button
