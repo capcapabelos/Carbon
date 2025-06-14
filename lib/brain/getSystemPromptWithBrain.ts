@@ -1,4 +1,6 @@
+// lib/brain/getSystemPromptWithBrain.ts
 import { searchRelevantChunks } from './searchRelevantChunks';
+import { refineContext } from './refineContext'; // <--- NUEVA IMPORTACIÓN
 import pool from '@/lib/db/client';
 
 type ToneType = 'friendly' | 'professional' | 'playful' | 'direct';
@@ -17,8 +19,8 @@ export async function getSystemPromptWithBrain({
   detailed = true,
   userId,
   prompt,
-  topK = 2,
-  maxCharPerChunk = 350,
+  topK = 2, // <--- Configurado a 2 para pasar 2 chunks al extractor de contexto
+  maxCharPerChunk = 540, // <--- Este ahora es el límite de caracteres para el CONTEXTO FINAL REFINADO (aprox. 135 tokens)
   toneInstructions = defaultToneInstructions,
   isFirstMessage = false,
 }: {
@@ -33,11 +35,12 @@ export async function getSystemPromptWithBrain({
   toneInstructions?: Record<string, string>;
   isFirstMessage?: boolean;
 }) {
-  const brainChunks = await searchRelevantChunks({
+  // Primero, buscamos los chunks más relevantes (ahora pueden ser 1 o 2, o más si ajustas topK)
+  const { chunks: brainChunks, queryEmbedding } = await searchRelevantChunks({
     userId,
     assistantId,
     query: prompt,
-    topK,
+    topK, // Usará el topK configurado aquí (ej. 2)
   });
 
   // --- DEBUGGING START ---
@@ -64,10 +67,8 @@ export async function getSystemPromptWithBrain({
   const accountContent: string | null = accountChunk?.rows?.[0]?.content ?? null;
   console.log(`[getSystemPromptWithBrain] accountContent: "${accountContent}"`); // <-- LOG CRÍTICO
 
-  // ****** ¡¡¡CAMBIO CLAVE AQUÍ!!! ****** (ya deberías tener esta lógica, pero la mantenemos para los logs)
   const accountLines = [];
   if (accountContent && isFirstMessage) {
-    // Dividir la cadena por los nombres de los campos seguidos de ':'
     const parts = accountContent.split(/(Full name:|Store name:|Email:|Role:|Industry:)/g);
 
     for (let i = 0; i < parts.length; i++) {
@@ -82,28 +83,26 @@ export async function getSystemPromptWithBrain({
     }
   }
   console.log("[getSystemPromptWithBrain] accountLines generated:", accountLines); // <-- LOG CRÍTICO
-  // ************ FIN CAMBIO ************
   // --- DEBUGGING END ---
 
-  const brainLines = brainChunks.map(chunk => {
-    const content = chunk.content.trim();
-    const shortened =
-      content.length > maxCharPerChunk
-        ? content.slice(0, maxCharPerChunk).replace(/\s\S*$/, '') + '…'
-        : content;
-
-    const meta = [
-      chunk.type ? `(${chunk.type})` : '',
-      chunk.category ? `[${chunk.category}]` : '',
-      chunk.source ? `«${chunk.source}»` : '',
-    ]
-      .filter(Boolean)
-      .join(' ');
-
-    return `- ${meta ? meta + ': ' : ''}${shortened}`;
+  // NUEVO: Refinar los chunks obtenidos usando gpt-3.5-turbo para extraer solo lo relevante
+  const refinedBrainContext = await refineContext({
+    query: prompt,
+    chunks: brainChunks,
+    maxOutputTokens: maxCharPerChunk / 4, // Convertimos caracteres a tokens para la extracción
   });
 
-  const promptChunks = [...accountLines, ...brainLines]; // Asegúrate de que accountLines esté al principio si es lo que quieres
+  // Construimos brainLines a partir del contexto refinado.
+  // Si refinedBrainContext puede contener múltiples líneas (por el '\n' que añadimos en refineContext),
+  // las separamos para que cada una tenga su propio bullet point.
+  const brainLines = refinedBrainContext
+    ? refinedBrainContext
+        .split('\n')
+        .filter(line => line.trim().length > 0)
+        .map(line => `- (información relevante): ${line.trim()}`) // Usamos un prefijo claro
+    : [];
+
+  const promptChunks = [...accountLines, ...brainLines];
 
   const introPrompt = isFirstMessage
     ? `${toneInstructions[tone] || toneInstructions.friendly}
@@ -112,8 +111,8 @@ ${detailed
         ? 'Provide detailed, structured responses with relevant examples or steps.'
         : 'Keep responses short, clear, and action-oriented.'}
 
-Use the user’s stored knowledge when relevant:`
-    : 'Relevant context:';
+Usa el conocimiento del usuario cuando sea relevante:` // Texto ajustado para la extracción
+    : 'Contexto relevante:'; // Texto ajustado para la extracción
 
   const formattedPrompt = `
 You are ${capitalize(assistantId)}, ${roleDescription}.
@@ -121,7 +120,7 @@ You are ${capitalize(assistantId)}, ${roleDescription}.
 ${introPrompt}
 ${promptChunks.join('\n')}
 
-${isFirstMessage ? 'Always prioritize accuracy and clarity based on the user’s own data.' : ''}
+${isFirstMessage ? 'Siempre prioriza la precisión y la claridad basándote en los datos del usuario.' : ''}
   `.trim();
 
   console.log('🧠 Prompt generado:\n', formattedPrompt);

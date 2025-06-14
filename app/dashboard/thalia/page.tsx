@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Sparkles } from 'lucide-react'; // Importamos Sparkles para un toque visual
+import { Send, Plus, Sparkles, Check } from 'lucide-react'; // Importamos Check y Sparkles
 import { summarizeMessage } from '@/lib/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -29,6 +29,9 @@ export default function ThaliaPage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const messageRefs = useMessageRefs(messages.length);
 
+  // ESTADO PARA LA ANIMACIÓN DEL TICK (COPIADO DE SOFIA)
+  const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
+
   // Colores y gradientes de Thalia (basados en Tariq, pero en morado)
   const primaryColor = '#8a2be2'; // Morado principal, similar al secondary de Tariq pero ahora el primario de Thalia
   const thaliaGradient = 'linear-gradient(135deg, #7b3fe8, #d946ef)'; // Un gradiente vibrante de morado
@@ -48,21 +51,31 @@ export default function ThaliaPage() {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, loading]);
 
-  const saveToBrain = async (text: string) => {
-    if (!user || !user.id) return;
+  // FUNCIÓN saveToBrain CON ANIMACIÓN (ADAPTADA DE SOFIA)
+  const saveToBrain = async (text: string, messageIndex: number) => { // Recibe messageIndex
+    if (!user || !user.id) {
+      console.error('Error: Usuario no autenticado o ID no disponible para guardar en Brain.');
+      return;
+    }
+
+    // Activa la animación del tick inmediatamente
+    setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: true }));
 
     const body = {
       userId: user.id,
       storeKey,
       type: 'text',
-      title: '',
+      title: `Mensaje de Thalia - ${new Date().toLocaleTimeString()}`, // Título específico de Thalia
       content: text,
-      source: 'chat-thalia',
+      source: 'chat-thalia', // Fuente específica para Thalia
       category: null,
+      fileUrl: null, // No aplica para mensajes de texto
+      position: 0, // Por defecto
+      createdAt: new Date().toISOString(), // Fecha de creación
     };
 
     try {
-      const res = await fetch('/api/brain/items', {
+      const res = await fetch('/api/brain', { // CORREGIDO: A /api/brain
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -73,9 +86,16 @@ export default function ThaliaPage() {
         console.log('✅ Guardado en Brain:', text);
       } else {
         console.error('❌ Error guardando en Brain:', data.error);
+        // Puedes agregar una notificación visual de error si lo deseas
       }
     } catch (err) {
-      console.error('❌ Error de red al guardar en Brain:', err);
+      console.error('❌ Error de red o al procesar la respuesta al guardar en Brain:', err);
+      // Notificación de error de red
+    } finally {
+      // Desactiva la animación del tick después de un breve momento
+      setTimeout(() => {
+        setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: false }));
+      }, 800); // Duración de la animación del tick (800ms)
     }
   };
 
@@ -111,6 +131,9 @@ export default function ThaliaPage() {
         setMessages(prev => [...prev, { from: 'thalia', text: data.output }]);
         if (value.length > 8) {
           const summary = summarizeMessage(value);
+          // Nota: El índice de la historia debe apuntar al mensaje original del usuario que generó la respuesta
+          // Esto puede requerir un ajuste si la lógica de summarizeMessage/historyItems es más compleja.
+          // Por ahora, se mantiene la lógica existente.
           setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
         }
       } else {
@@ -128,6 +151,7 @@ export default function ThaliaPage() {
       { from: 'thalia', text: t('thaliaPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
+    setSaveAnimationStatus({}); // Limpiar estado de animación al iniciar nuevo chat
   };
 
   const scrollToMessage = (index: number) => {
@@ -414,17 +438,18 @@ export default function ThaliaPage() {
               }}
             >
               <MarkdownMessage text={msg.text} />
-              {msg.from !== 'user' && (
+              {msg.from !== 'user' && ( // Solo muestra el botón para mensajes del asistente
                 <button
-                  onClick={() => saveToBrain(msg.text)}
+                  onClick={() => saveToBrain(msg.text, i)} // PASA EL ÍNDICE DEL MENSAJE
                   title="Guardar en Brain"
                   style={{
                     position: 'absolute',
                     bottom: '-8px',
                     right: msg.from === 'thalia' ? '-8px' : 'auto',
                     left: msg.from === 'thalia' ? 'auto' : '-8px',
-                    backgroundColor: darkMode ? '#3a475a' : '#e0e5ea',
-                    color: darkMode ? '#a0aec0' : '#718096',
+                    // ESTILOS DE ANIMACIÓN DEL TICK (COPIADO DE SOFIA)
+                    backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'), // Verde cuando se guarda
+                    color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'), // Blanco cuando se guarda
                     borderRadius: '50%',
                     padding: '6px',
                     display: 'flex',
@@ -434,12 +459,13 @@ export default function ThaliaPage() {
                     cursor: 'pointer',
                     boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
                     transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
+                    transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)', // Efecto de escala al guardar
                   }}
-                  onMouseDown={e => (e.currentTarget.style.transform = 'scale(0.9)')}
-                  onMouseUp={e => (e.currentTarget.style.transform = 'scale(1)')}
-                  onMouseLeave={e => (e.currentTarget.style.transform = 'scale(1)')}
+                  onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(0.9)')}
+                  onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
+                  onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
                 >
-                  <Plus size={16} />
+                  {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />} {/* CAMBIA EL ICONO */}
                 </button>
               )}
             </div>

@@ -1,3 +1,4 @@
+// lib/brain/searchRelevantChunks.ts
 import OpenAI from 'openai';
 import { sql } from '@vercel/postgres';
 
@@ -14,7 +15,7 @@ type SearchInput = {
   allowedTypes?: ('text' | 'link' | 'file')[];
 };
 
-type ChunkWithVector = {
+export type ChunkWithVector = { // Exportamos este tipo para que refineContext.ts pueda usarlo
   content: string;
   similarity: number;
   embedding: number[];
@@ -24,15 +25,21 @@ type ChunkWithVector = {
   estimated_tokens: number | null;
 };
 
+// Nuevo tipo de retorno para incluir el embedding de la query
+export type SearchResult = {
+  chunks: ChunkWithVector[];
+  queryEmbedding: number[];
+}
+
 export async function searchRelevantChunks({
   userId,
   assistantId,
   query,
-  topK = 10,
+  topK = 2, // <--- Ajustado a 2 por defecto para la extracción (se puede sobreescribir desde getSystemPromptWithBrain)
   similarityThreshold = 0.85,
   allowedTypes = ['text', 'link', 'file'],
-}: SearchInput): Promise<ChunkWithVector[]> {
-  if (!query || query.length < 3) return [];
+}: SearchInput): Promise<SearchResult> { // <--- Tipo de retorno actualizado
+  if (!query || query.length < 3) return { chunks: [], queryEmbedding: [] }; // Retorna el objeto completo
 
   const embeddingRes = await openai.embeddings.create({
     model: 'text-embedding-3-small',
@@ -45,6 +52,7 @@ export async function searchRelevantChunks({
     userId,
     assistantId,
     query,
+    topK, // Añadimos topK al log
     queryEmbeddingPreview: queryEmbedding.slice(0, 5),
   });
 
@@ -62,56 +70,58 @@ export async function searchRelevantChunks({
       AND e.type = ANY(${allowedTypesFormatted}::text[])
       AND (p.allowed IS NULL OR p.allowed = true)
     ORDER BY similarity DESC
-    LIMIT 30;
+    LIMIT 30; -- <--- Mantenemos un límite alto para tener suficientes candidatos antes del filtrado
   `;
 
   let filtered = rows.filter(r => r.similarity >= similarityThreshold);
 
-  if (filtered.length > 20) {
+  // Lógica de ajuste de threshold: Si hay demasiados resultados muy similares, ajusta el umbral.
+  // Esto ayuda a controlar la cantidad de chunks que llegan a la fase final de selección/extracción.
+  if (filtered.length > topK + 5) { // Si tenemos muchos más de los que queremos (ej. topK=2, si hay >7), ajusta.
     similarityThreshold = Math.min(similarityThreshold + 0.05, 0.95);
-    filtered = filtered.filter(r => r.similarity >= similarityThreshold);
-    console.log(`⚠️ Threshold ajustado a ${similarityThreshold} por saturación`);
+    filtered = rows.filter(r => r.similarity >= similarityThreshold); // Volvemos a filtrar con el nuevo umbral
+    console.log(`⚠️ Threshold ajustado a ${similarityThreshold} por saturación. Nuevo filtrado: ${filtered.length} rows.`);
   }
 
-  const topCandidates = filtered.slice(0, 10); // 🧠 Solo procesamos los 10 más similares
-  const final: ChunkWithVector[] = [];
-  const seenBaseTexts = new Set<string>();
+  const finalChunks: ChunkWithVector[] = [];
+  const seenContent = new Set<string>(); // Para deduplicación básica por contenido
 
-  for (const row of topCandidates) {
-    const embedding = JSON.parse(row.embedding);
+  // Iteramos sobre los chunks filtrados y tomamos los topK solicitados, deduplicando
+  for (const row of filtered) { // Iteramos sobre todos los filtrados para encontrar los topK únicos
+    // Si ya alcanzamos el topK deseado, o si ya tenemos 2 y el topK es 2 (por ejemplo)
+    if (finalChunks.length >= topK) {
+        break;
+    }
+
+    // Asegurarnos de que el embedding se parsea correctamente si viene como string
+    const embedding = typeof row.embedding === 'string' ? JSON.parse(row.embedding) : row.embedding;
+
     const candidate: ChunkWithVector = {
       content: row.content,
       similarity: row.similarity,
-      embedding,
+      embedding: embedding,
       type: row.type,
       category: row.category,
       source: row.source,
       estimated_tokens: row.estimated_tokens,
     };
 
-    const baseText = candidate.content
-      .toLowerCase()
-      .replace(/[^\w\s]/g, '')
-      .slice(0, 50);
-
-    const isDuplicate =
-      final.some(existing => {
-        const cos = cosineSimilarity(candidate.embedding, existing.embedding);
-        const jac = jaccardSimilarity(candidate.content, existing.content);
-        const sameStart = candidate.content.slice(0, 30) === existing.content.slice(0, 30);
-        return cos > 0.85 || jac > 0.5 || sameStart;
-      }) || seenBaseTexts.has(baseText);
-
-    if (!isDuplicate) {
-      final.push(candidate);
-      seenBaseTexts.add(baseText);
+    // Deduplicación basada en el contenido completo del chunk
+    if (!seenContent.has(candidate.content)) {
+      finalChunks.push(candidate);
+      seenContent.add(candidate.content);
     }
-
-    if (final.length >= 2) break; // ⚡ Solo queremos hasta 2
   }
 
-  console.log(`✅ Retrieved: ${rows.length} rows → ${filtered.length} filtered → ${final.length} final chunks`);
-  return final;
+  // Ordenamos los chunks finales por similitud para la fase de refinamiento (aunque ya vienen ordenados de la DB)
+  finalChunks.sort((a, b) => b.similarity - a.similarity);
+
+  console.log(`✅ Retrieved: ${rows.length} rows → ${filtered.length} filtered → ${finalChunks.length} final candidates for extraction`);
+  
+  return {
+    chunks: finalChunks,
+    queryEmbedding: queryEmbedding // Devolvemos también el embedding de la query
+  };
 }
 
 function cosineSimilarity(a: number[], b: number[]): number {
