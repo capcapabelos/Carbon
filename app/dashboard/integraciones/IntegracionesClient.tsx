@@ -28,6 +28,7 @@ export default function IntegracionesClient() {
 
   const [shop, setShop] = useState('');
   const [gmailConnected, setGmailConnected] = useState(false);
+  const [gmailLastUsed, setGmailLastUsed] = useState(null);
   // MODIFICACIÓN PARA NOTION: Estado de conexión de Notion
   const [notionConnected, setNotionConnected] = useState(false);
   const [notionMessage, setNotionMessage] = useState(''); // Para mostrar mensajes específicos de Notion
@@ -47,10 +48,10 @@ export default function IntegracionesClient() {
 
     // Función para limpiar los parámetros de la URL
     const cleanUrlParams = () => {
-        if (searchParams.has('code') || searchParams.has('status') || searchParams.has('message')) {
-            console.log('🧹 Limpiando URL de parámetros...');
-            window.history.replaceState({}, '', '/dashboard/integraciones');
-        }
+      if (searchParams.has('code') || searchParams.has('status') || searchParams.has('message')) {
+        console.log('🧹 Limpiando URL de parámetros...');
+        window.history.replaceState({}, '', '/dashboard/integraciones');
+      }
     };
 
     // MODIFICACIÓN PARA NOTION: Verificación del estado de conexión de Notion
@@ -171,19 +172,19 @@ export default function IntegracionesClient() {
 
     // Lógica para determinar qué callback ejecutar o qué estado verificar
     if (searchParams.has('code') && searchParams.get('state')) { // Asumiendo que Gmail usa 'state' y 'code'
-        console.log('🚨 Posible callback de Gmail.');
-        handleGmailOAuthCallback();
+      console.log('🚨 Posible callback de Gmail.');
+      handleGmailOAuthCallback();
     } else if (searchParams.has('status') && searchParams.has('message')) { // MODIFICACIÓN PARA NOTION: Detecta callback de Notion
-        console.log('🚨 Posible callback de Notion.');
-        handleNotionOAuthCallback();
+      console.log('🚨 Posible callback de Notion.');
+      handleNotionOAuthCallback();
     } else {
-        // Si no hay callbacks, verificar estados de ambas integraciones
-        checkGmailStatus();
-        checkNotionStatus(); // MODIFICACIÓN PARA NOTION
+      // Si no hay callbacks, verificar estados de ambas integraciones
+      checkGmailStatus();
+      checkNotionStatus(); // MODIFICACIÓN PARA NOTION
     }
   }, [isLoaded, userId, code, status, message, searchParams]); // Añadir status y message a las dependencias
 
-  const handleDisconnectGmail = async () => {
+  const handleDisconnectGmailNew = async () => {
     if (!userId) {
       alert("User not authenticated.");
       return;
@@ -244,14 +245,80 @@ export default function IntegracionesClient() {
     }
   };
 
-  const handleConnectGmail = () => {
-    if (userId) {
-      window.location.href = `/api/integrations/gmail/auth?state=${userId}`;
-    } else {
+  const handleConnectGmail = async () => {
+    if (!userId) {
       console.warn("userId not available. Cannot initiate Gmail OAuth.");
       alert("Usuario no autenticado. No se puede iniciar la conexión con Gmail.");
+      return;
+    }
+    try {
+      // Initiate OAuth flow
+      const response = await fetch('/api/connections/gmail/oauth', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ userId }),
+      });
+
+      if (response.ok) {
+        const { authUrl } = await response.json();
+        console.log(authUrl);
+        window.location.href = authUrl; // Redirect to Google OAuth
+      } else {
+        throw new Error('Failed to initiate OAuth');
+      }
+    } catch (error) {
+      console.error('Error connecting Gmail:', error);
+      alert('Error al conectar con Gmail');
     }
   };
+
+  const handleDisconnectGmail = async () => {
+    try {
+      const response = await fetch('/api/connections/gmail', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (response.ok) {
+        // Update local state
+        setGmailConnected(false);
+        // Optionally refresh connection status
+        fetchConnectionStatus();
+      } else {
+        throw new Error('Failed to disconnect');
+      }
+    } catch (error) {
+      console.error('Error disconnecting Gmail:', error);
+      alert('Error al desconectar Gmail');
+    }
+  };
+
+  const fetchConnectionStatus = async () => {
+    try {
+      const response = await fetch('/api/connections/gmail');
+      if (response.ok) {
+        const data = await response.json();
+        setGmailConnected(data.connected);
+        setGmailLastUsed(data.last_used_at);
+      }
+    } catch (error) {
+      console.error('Error fetching connection status:', error);
+    }
+  };
+
+  // Call this on component mount
+  useEffect(() => {
+    if (userId) {
+      fetchConnectionStatus();
+    }
+  }, [userId]);
+
+  //       window.location.href = `/api/integrations/gmail/auth?state=${userId}`;
+
 
   // MODIFICACIÓN PARA NOTION: Handler para conectar Notion
   const handleConnectNotion = () => {
@@ -365,7 +432,7 @@ export default function IntegracionesClient() {
           return { ...integration, isConnected: gmailConnected };
         }
         if (integration.id === 'notion') { // MODIFICACIÓN PARA NOTION
-            return { ...integration, isConnected: notionConnected };
+          return { ...integration, isConnected: notionConnected };
         }
         return integration;
       })
@@ -459,25 +526,25 @@ export default function IntegracionesClient() {
                     </button>
                   )
                 ) : integration.id === 'notion' ? ( // MODIFICACIÓN PARA NOTION: Renderizado condicional para Notion
-                    notionConnected ? (
-                        <div className={styles.connectedState}>
-                            <p className={styles.connectedText}>✅ Conectado</p>
-                            <button
-                                onClick={handleDisconnectNotion}
-                                className={`${styles.button} ${styles.disconnectButton}`}
-                            >
-                                Desconectar
-                            </button>
-                            {/* Puedes añadir un botón para una acción de prueba de Notion aquí si lo deseas */}
-                        </div>
-                    ) : (
-                        <button
-                            onClick={handleConnectNotion}
-                            className={`${styles.button} ${styles.connectButton}`}
-                        >
-                            Conectar Notion
-                        </button>
-                    )
+                  notionConnected ? (
+                    <div className={styles.connectedState}>
+                      <p className={styles.connectedText}>✅ Conectado</p>
+                      <button
+                        onClick={handleDisconnectNotion}
+                        className={`${styles.button} ${styles.disconnectButton}`}
+                      >
+                        Desconectar
+                      </button>
+                      {/* Puedes añadir un botón para una acción de prueba de Notion aquí si lo deseas */}
+                    </div>
+                  ) : (
+                    <button
+                      onClick={handleConnectNotion}
+                      className={`${styles.button} ${styles.connectButton}`}
+                    >
+                      Conectar Notion
+                    </button>
+                  )
                 ) : integration.isConnected ? (
                   <span className={styles.connectedStatus}>
                     Conectado
@@ -563,24 +630,24 @@ export default function IntegracionesClient() {
                     </button>
                   )
                 ) : integration.id === 'notion' ? ( // MODIFICACIÓN PARA NOTION: Renderizado condicional para Notion
-                    notionConnected ? (
-                        <div className={styles.connectedStateSmall}>
-                            <p className={styles.connectedTextSmall}>✅ Conectado</p>
-                            <button
-                                onClick={handleDisconnectNotion}
-                                className={`${styles.buttonSmall} ${styles.disconnectButtonSmall}`}
-                            >
-                                Desconectar
-                            </button>
-                        </div>
-                    ) : (
-                        <button
-                            onClick={handleConnectNotion}
-                            className={`${styles.buttonSmall} ${styles.connectButtonSmall}`}
-                        >
-                            Conectar Notion
-                        </button>
-                    )
+                  notionConnected ? (
+                    <div className={styles.connectedStateSmall}>
+                      <p className={styles.connectedTextSmall}>✅ Conectado</p>
+                      <button
+                        onClick={handleDisconnectNotion}
+                        className={`${styles.buttonSmall} ${styles.disconnectButtonSmall}`}
+                      >
+                        Desconectar
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={handleConnectNotion}
+                      className={`${styles.buttonSmall} ${styles.connectButtonSmall}`}
+                    >
+                      Conectar Notion
+                    </button>
+                  )
                 ) : integration.isConnected ? (
                   <span className={styles.connectedStatusSmall}>
                     Conectado

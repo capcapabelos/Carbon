@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'; // Importa useEffect
 import Image from 'next/image';
 import { useDarkMode } from '@/context/DarkModeContext';
+import { useUser } from '@clerk/nextjs';
 import styles from '@/components/dashboard/ui/ConnectionsSettings.module.css'; // Adjust path if needed
 
 // Define an interface for your integration objects for better type safety
@@ -17,16 +18,31 @@ interface Integration {
 }
 
 export default function ConnectionsSettings() {
+  const { isLoaded, user } = useUser();
+  const userId = user?.id;
   const { darkMode } = useDarkMode();
   const [gmailConnected, setGmailConnected] = useState(false); // 1. Estado real para Gmail
+  const [isReconnecting, setIsReconnecting] = useState(false); // 1. Estado real para Gmail
 
-  // 1. useEffect para saber si Gmail está conectado
+  console.log('🔍 userId:', userId);
+
+  // 1. useEffect to check if Gmail is connected
   useEffect(() => {
-    fetch('/api/integrations/gmail/status')
-      .then(res => res.json())
-      .then(data => setGmailConnected(data.connected))
-      .catch(error => console.error("Error fetching Gmail status:", error));
-  }, []);
+    const checkGmailStatus = async () => {
+      try {
+        const res = await fetch(`/api/integrations/gmail/status?userId=${userId}`);
+        const data = await res.json();
+        console.log(data);
+        setGmailConnected(data.connected);
+      } catch (error) {
+        console.error("Error fetching Gmail status:", error);
+      }
+    };
+    if (userId) {
+      checkGmailStatus();
+    }
+
+  }, [userId]);
 
   // Dummy data for integrations. In a real app, this would come from an API.
   // 2. Reemplaza el objeto Gmail en initialIntegrations
@@ -116,11 +132,11 @@ export default function ConnectionsSettings() {
       prevIntegrations.map(integration =>
         integration.id === 'gmail'
           ? {
-              ...integration,
-              status: gmailConnected ? 'connected' : 'disconnected',
-              lastSuccessfulConnection: gmailConnected ? new Date().toISOString() : null,
-              lastError: null,
-            }
+            ...integration,
+            status: gmailConnected ? 'connected' : 'disconnected',
+            lastSuccessfulConnection: gmailConnected ? new Date().toISOString() : null,
+            lastError: null,
+          }
           : integration
       )
     );
@@ -162,7 +178,7 @@ export default function ConnectionsSettings() {
     if (window.confirm('Are you sure you want to disconnect this integration?')) {
       if (id === 'gmail') {
         try {
-          await fetch('/api/integrations/gmail/status', { method: 'DELETE' });
+          await fetch(`/api/integrations/gmail/disconnect?userId=${userId}`, { method: 'DELETE', });
           setGmailConnected(false); // Actualiza el estado local
           setSelectedIntegration(null); // Cierra la vista detallada
           // No es necesario window.location.reload() si actualizas el estado local correctamente
@@ -182,23 +198,74 @@ export default function ConnectionsSettings() {
   };
 
   // 3. Reemplaza handleReconnect con lógica real para Gmail
-  const handleReconnect = (id: string) => {
-    if (id === 'gmail') {
-      window.location.href = '/api/integrations/gmail/auth'; // Redirige para la autenticación
+  const handleReconnect = async (id: string) => {
+    if (!userId) {
+      console.warn("userId not available. Cannot initiate Gmail OAuth.");
+      alert("User not authenticated. Cannot connect to Gmail.");
       return;
     }
 
-    // lógica mock para el resto
-    setIntegrations(integrations.map(i =>
-      i.id === id ? { ...i, status: 'connected', lastSuccessfulConnection: new Date().toISOString(), lastError: null } : i
-    ));
-    setSelectedIntegration(null);
+    try {
+      // Show loading state if needed (add to your component state)
+      setIsReconnecting(true);
+
+      // Initiate OAuth flow - using your existing connect endpoint
+      const response = await fetch(`/api/integrations/gmail/connect`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ userId }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const { authUrl } = await response.json();
+
+      console.log(authUrl);
+
+      // Store the current URL to return after OAuth flow
+      sessionStorage.setItem('preOAuthUrl', window.location.href);
+
+      // Redirect to Google OAuth
+      window.location.href = authUrl;
+
+    } catch (error) {
+      console.error('Error reconnecting Gmail:', error);
+      alert('Error connecting to Gmail. Please try again.');
+    } finally {
+      setIsReconnecting(false);
+    }
   };
 
   // Handler for testing connection (se mantiene igual, es mock)
-  const handleTestConnection = (id: string) => {
+  const handleTestConnection = async (id: string) => {
     // Simulate a test connection. In a real app, this would be an API call.
-    alert(`Testing connection for ${integrations.find(int => int.id === id)?.name}... (Simulated Success!)`);
+
+    if (id !== 'gmail') alert(`Testing connection for ${integrations.find(int => int.id === id)?.name}... (Simulated Success!)`); // Only handle Gmail for now
+
+    try {
+      const response = await fetch('/api/integrations/gmail/test', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ userId }), // Make sure you have currentUserId available
+      });
+
+      const data = await response.json();
+
+      if (response.ok) {
+        alert(`Connection test successful! Connected to: ${data.email}`);
+      } else {
+        throw new Error(data.message || 'Connection test failed');
+      }
+    } catch (error) {
+      console.error('Connection test error:', error);
+      alert(`Connection test failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
   };
 
   // Helper function to format date

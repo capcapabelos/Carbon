@@ -1,61 +1,49 @@
+// app/api/integrations/gmail/status/route.ts
 import { NextResponse } from 'next/server';
+import { query } from '@/lib/db';
 
-export async function POST(request: Request) {
+export async function GET(request: Request) {
   try {
-    const { userId } = await request.json();
+    const { searchParams } = new URL(request.url);
+    const userId = searchParams.get('userId');
 
     if (!userId) {
-      return NextResponse.json({ message: 'User ID is required' }, { status: 400 });
+      return NextResponse.json(
+        { message: 'User ID is required' },
+        { status: 400 }
+      );
     }
 
-    // --- Lógica REAL para verificar la conexión de Gmail ---
-    // Aquí es donde deberías consultar tu base de datos para ver si el
-    // 'userId' tiene credenciales de Gmail (por ejemplo, tokens de acceso/refresh)
-    // almacenadas y válidas.
+    const result = await query(
+      'SELECT access_token, refresh_token, expires_at, last_used_at FROM api_connections WHERE user_id = $1 AND service_type = $2',
+      [userId, 'gmail']
+    );
 
-    // Por ahora, SIMULAREMOS el estado de conexión para que no dé error.
-    // Cambia 'false' por tu lógica real (por ejemplo, buscar en DB).
-    const isConnected = false; // Asume que no está conectado por defecto para pruebas
-    // await new Promise(resolve => setTimeout(resolve, 500)); // Opcional: simular latencia de red
+    if (result.rows.length === 0) {
+      return NextResponse.json({ connected: false });
+    }
 
-    // --------------------------------------------------------
+    const connection = result.rows[0];
+    const isExpired = connection.expires_at && new Date(connection.expires_at) < new Date();
 
-    return NextResponse.json({ connected: isConnected }, { status: 200 });
-
+    return NextResponse.json({
+      connected: !!connection.access_token && !isExpired,
+      lastUsed: connection.last_used_at,
+      expiresAt: connection.expires_at
+    });
   } catch (error) {
-    console.error('Error in Gmail status POST handler:', error);
-    return NextResponse.json({ message: 'Internal server error' }, { status: 500 });
+    console.error('Error checking Gmail connection:', error);
+    return NextResponse.json(
+      { message: 'Failed to check connection status' },
+      { status: 500 }
+    );
   }
 }
 
-export async function DELETE(request: Request) {
-  try {
-    const { userId } = await request.json();
-
-    if (!userId) {
-      return NextResponse.json({ message: 'User ID is required' }, { status: 400 });
-    }
-
-    // --- Lógica REAL para desconectar Gmail ---
-    // Aquí es donde deberías eliminar las credenciales de Gmail (tokens)
-    // asociadas a este 'userId' de tu base de datos.
-
-    // Por ahora, SIMULAREMOS la desconexión.
-    console.log(`Simulating Gmail disconnection for userId: ${userId}`);
-    // await new Promise(resolve => setTimeout(resolve, 500)); // Opcional: simular latencia
-
-    // ------------------------------------------
-
-    return NextResponse.json({ message: 'Gmail disconnected successfully' }, { status: 200 });
-
-  } catch (error) {
-    console.error('Error in Gmail status DELETE handler:', error);
-    return NextResponse.json({ message: 'Internal server error' }, { status: 500 });
-  }
+// Explicitly declare other unsupported methods
+export async function POST() {
+  return NextResponse.json(
+    { message: 'Method not allowed' },
+    { status: 405 }
+  );
 }
-
-// Puedes añadir otros métodos HTTP si tu cliente los necesita, por ejemplo GET.
-// export async function GET(request: Request) {
-//   // Lógica para GET si es necesario, aunque POST se usa para enviar userId en el cuerpo
-//   return NextResponse.json({ message: 'GET not implemented for Gmail status, use POST' }, { status: 405 });
-// }

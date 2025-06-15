@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -37,6 +37,20 @@ export default function SettingsPage() {
   const { t } = useLanguage();
   const router = useRouter();
 
+  useEffect(() => {
+    const searchParams = new URLSearchParams(window.location.search);
+    const tab = searchParams.get('tab');
+    const gmailConnected = searchParams.get('gmail_connected');
+
+    if (tab) {
+      setActiveSection(tab);
+    }
+    if (gmailConnected === 'true') {
+      console.log('Gmail successfully connected!');
+      // Show a toast, alert, or any other action here
+    }
+  }, []);
+
   const renderSection = () => {
     switch (activeSection) {
       case 'general': return <GeneralSettings />;
@@ -60,20 +74,20 @@ export default function SettingsPage() {
   return (
     <div style={{ display: 'flex', gap: '2rem', minHeight: '100%' }}>
       <aside
-  style={{
-    minWidth: '200px',
-    padding: '1.5rem',
-    backgroundColor: darkMode ? '#1a1a1a' : '#fff',
-    borderRadius: '12px',
-    boxShadow: '0 2px 12px rgba(0, 0, 0, 0.06)',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '1rem',
-    height: '100vh',
-    position: 'sticky',
-    top: 0,
-  }}
->
+        style={{
+          minWidth: '200px',
+          padding: '1.5rem',
+          backgroundColor: darkMode ? '#1a1a1a' : '#fff',
+          borderRadius: '12px',
+          boxShadow: '0 2px 12px rgba(0, 0, 0, 0.06)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '1rem',
+          height: '100vh',
+          position: 'sticky',
+          top: 0,
+        }}
+      >
         <h2 style={{ fontSize: '1.2rem', fontWeight: '600', marginBottom: '1rem', color: darkMode ? '#f4f4f5' : '#111' }}>
           {t('Settings')}
         </h2>
