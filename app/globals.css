@@ -1,3 +1,5 @@
+/* globals.css */
+
 /* === Reset básico === */
 * {
   margin: 0;
@@ -50,6 +52,20 @@ textarea,
 select {
   font: inherit;
   outline: none;
+  /* Estilos base para inputs para que se adapten al tema */
+  background-color: var(--input-bg-color);
+  color: var(--color-text-main);
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.2);
 }
 
 /* === Scrollbar personalizada (opcional) === */
@@ -69,12 +85,66 @@ select {
 /* === Root variables y Modo Oscuro === */
 /* Variables por defecto (Light Mode) */
 :root {
-  --primary: #6f3ff5; /* Un púrpura vibrante para acentos */
-  --background: #ffffff; /* Fondo principal claro */
-  --foreground: #111111; /* Texto principal oscuro */
-  --radius: 12px; /* Radio de borde general */
+  /* Colores principales */
+  --primary: #6f3ff5; /* Púrpura vibrante, tu acento principal */
+  --primary-rgb: 111, 63, 245; /* RGB para el color primario */
+  --color-primary-hover: #5d33d9; /* Ligeramente más oscuro para hover */
 
-  /* Colores dinámicos del sidebar/elementos */
+  --color-danger: #dc3545; /* Rojo de peligro */
+  --color-danger-hover: #c82333;
+  --color-danger-rgb: 220, 53, 69; /* RGB para el color peligro */
+
+  --color-success: #28a745; /* Verde para acciones de éxito */
+  --color-success-rgb: 40, 167, 69;
+
+  /* Colores de texto */
+  --color-text-main: #111111; /* Texto principal oscuro (para body) */
+  --text-color-primary: #1a202c; /* Títulos y texto importante de componentes */
+  --text-color-secondary: #4a5568; /* Texto secundario y descripciones */
+
+  /* Colores de fondo */
+  --color-background-main: #f8f9fa; /* Fondo principal del cuerpo (un blanco muy suave) */
+  --card-bg-light: #ffffff; /* Fondo de tarjetas/secciones */
+  --input-bg-color: #ffffff; /* Fondo para inputs */
+
+  /* Bordes y separadores */
+  --border-color-light: #e9ecef; /* Gris muy claro para bordes (light) */
+  --border-color-dark: #ced4da; /* Un gris ligeramente más oscuro para contrastes sutiles en light */
+
+  /* Sombras */
+  --shadow-default: 0 6px 15px rgba(0, 0, 0, 0.08); /* Sombra suave para secciones/cards */
+  --shadow-hover: 0 10px 25px rgba(0, 0, 0, 0.12); /* Sombra al hover */
+
+  /* Tipografía */
+  --font-family-base: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-size-base: 1rem;
+  --line-height-base: 1.6;
+  --font-size-hero: 3.5rem; /* Título principal */
+  --font-size-h3: 1.8rem; /* Subtítulos */
+  --font-size-p: 0.95rem; /* Párrafos y texto general */
+  --font-weight-bold: 700;
+  --font-weight-extrabold: 800;
+
+  /* Espaciado */
+  --spacing-xs: 0.5rem;
+  --spacing-sm: 1rem;
+  --spacing-md: 1.5rem;
+  --spacing-lg: 2.5rem;
+  --spacing-xl: 4rem;
+
+  /* Radios de borde */
+  --radius: 12px; /* Radio de borde general para elementos pequeños/medios */
+  --radius-sm: 8px; /* Radio de borde pequeño, por ejemplo para inputs */
+  --border-radius-card: 1.5rem; /* Radio de borde para tarjetas grandes */
+
+  /* Transiciones */
+  --transition-ease: 0.3s ease;
+
+  /* Scrollbar */
+  --scrollbar-thumb-color: #ccc;
+  --scrollbar-thumb-hover-color: #999;
+
+  /* Otros colores dinámicos (mantener si son usados en otros componentes) */
   --blue: #2196f3;
   --lavender: #b388ff;
   --green: #4caf50;
@@ -82,206 +152,51 @@ select {
   --gray: #9ca3af;
   --orange: #f57c00;
 
-  /* Variables del dashboard refinado (Light Mode) */
-  --color-primary: #8e44ad; /* Un color primario general */
-  --color-background-main: #ffffff; /* Fondo principal del cuerpo (para body) */
-  --color-text-main: #111111; /* Texto principal del cuerpo (para body) */
-
-  /* Variables de texto, fondo y sombras para componentes (ej. dashboard cards, CTA) */
-  --text-color-primary: #1a202c; /* Títulos y texto importante (ej. heroTitle) */
-  --text-color-secondary: #4a5568; /* Texto secundario */
-
-  --card-bg-light: #ffffff; /* Fondo de tarjeta base (si aplica) */
-  --card-shadow-light: rgba(0, 0, 0, 0.1); /* Sombra de tarjeta general */
-  --card-hover-shadow-light: rgba(0, 0, 0, 0.2); /* Sombra de tarjeta al hover */
-  --card-title-color: #fff; /* Color del título de tarjeta (asume fondo oscuro de tarjeta) */
-  --card-text-color: rgba(255, 255, 255, 0.8); /* Color del texto de tarjeta */
-  --card-tagline-color: #fff; /* Color del tagline de tarjeta */
-
-  --cta-bg: #f0f4f8; /* Fondo del CTA */
-  --cta-text-color: #333; /* Texto del CTA */
-
-  --gradient-start: #3f51b5; /* Inicio del gradiente para títulos/elementos */
-  --gradient-end: #2196f3; /* Fin del gradiente para títulos/elementos */
-
-  /* Variables de espaciado */
-  --spacing-xs: 0.5rem;
-  --spacing-sm: 1rem;
-  --spacing-md: 1.5rem;
-  --spacing-lg: 2.5rem;
-  --spacing-xl: 4rem;
-
-  /* Variables de tipografía */
-  --font-size-hero: 3.5rem;
-  --font-size-h3: 1.8rem;
-  --font-size-p: 0.95rem;
-  --font-weight-bold: 700;
-  --font-weight-extrabold: 800;
-
-  /* Variables de bordes y sombras */
-  --border-radius-card: 1.5rem;
-  --shadow-default: 0 12px 24px rgba(0, 0, 0, 0.1);
-  --shadow-hover: 0 16px 32px rgba(0, 0, 0, 0.3);
-
-  /* Variables de transición */
-  --transition-ease: 0.3s ease;
-
-  /* Gradientes de tarjetas específicos (pueden seguir en dashboard.module.css o aquí si son globales) */
-  --gradient-sofia: linear-gradient(135deg, #FF8A00, #FFB347);
-  --gradient-echo: linear-gradient(135deg, #28A745, #21DB5F);
-  --gradient-ciro: linear-gradient(135deg, #1E3C72, #2A5298);
-  --gradient-tariq: linear-gradient(135deg, #FBD786, #F8B500);
-  --gradient-mara: linear-gradient(135deg, #A020F0, #DDA0DD);
-  --gradient-thalia: linear-gradient(135deg, #7F00FF, #E100FF);
-
-  /* Scrollbar */
-  --scrollbar-thumb-color: #ccc;
-  --scrollbar-thumb-hover-color: #999;
+  /* Gradientes (para títulos o elementos hero) */
+  --gradient-start: #3f51b5; /* Azul medio */
+  --gradient-end: #2196f3; /* Azul más claro */
 }
 
 /* Estilos de Modo Oscuro */
 body[data-theme='dark'] {
+  /* Colores de texto en dark mode */
+  --color-text-main: #e0e0e0;
+  --text-color-primary: #e2e8f0;
+  --text-color-secondary: #a0aec0;
+
+  /* Colores de fondo en dark mode */
   --color-background-main: #1a1a2e; /* Fondo principal oscuro (azul marino) */
-  --color-text-main: #e0e0e0; /* Texto principal claro */
+  --card-bg-light: #2d3748; /* Fondo de tarjetas/secciones en dark mode */
+  --input-bg-color: #3d4554; /* Fondo para inputs en dark mode */
 
-  --text-color-primary: #e2e8f0; /* Títulos y texto importante en dark mode */
-  --text-color-secondary: #a0aec0; /* Texto secundario en dark mode */
+  /* Bordes y separadores en dark mode */
+  --border-color-light: #3a3a4a; /* Border en dark mode */
+  --border-color-dark: #555; /* Un gris más oscuro para contraste en dark mode */
 
-  --card-bg-light: #2d3748; /* Fondo de tarjeta en dark mode */
-  --card-shadow-light: rgba(0, 0, 0, 0.3); /* Sombra de tarjeta en dark mode */
-  --card-hover-shadow-light: rgba(0, 0, 0, 0.5); /* Sombra de tarjeta al hover en dark mode */
-  --card-title-color: #fff; /* Color del título de tarjeta en dark mode */
-  --card-text-color: rgba(255, 255, 255, 0.9); /* Color del texto de tarjeta en dark mode */
-  --card-tagline-color: #fff; /* Color del tagline de tarjeta en dark mode */
+  /* Sombras en dark mode */
+  --shadow-default: 0 6px 15px rgba(0, 0, 0, 0.3);
+  --shadow-hover: 0 10px 25px rgba(0, 0, 0, 0.45);
 
-  --cta-bg: #2d3748; /* Fondo del CTA en dark mode */
-  --cta-text-color: #e2e8f0; /* Texto del CTA en dark mode */
+  /* Gradientes en dark mode */
+  --gradient-start: #6366f1; /* Morado-azul */
+  --gradient-end: #8b5cf6; /* Morado-violeta */
 
-  --gradient-start: #6366f1; /* Inicio del gradiente para títulos/elementos en dark mode */
-  --gradient-end: #8b5cf6; /* Fin del gradiente para títulos/elementos en dark mode */
-
-  /* Scrollbar */
+  /* Scrollbar en dark mode */
   --scrollbar-thumb-color: #555;
   --scrollbar-thumb-hover-color: #777;
 
-  /* Sobrescrituras directas de estilos para elementos específicos del dashboard en dark mode */
-  /* NO DEBEN USARSE SELECTORES .module.css aquí */
-  /* Estos son los bloques que tenías en dashboard.module.css y que debes mover aquí */
-  .wrapper { /* Ojo: Si .wrapper es una clase de CSS Module, esto no se aplicará. */
-             /* Se aplicará si .wrapper es una clase global definida en un lugar accesible. */
-             /* Si 'wrapper' es solo un nombre de clase en dashboard.module.css, */
-             /* NO debe estar aquí. */
-             /* El error del 'pure selector' es porque 'wrapper' es local. */
-             /* Si quieres aplicar el background al wrapper, el wrapper DEBE ser una clase global */
-             /* o tener un estilo inline o la clase CSS Module debe usar las variables directamente. */
-    background-color: var(--color-background-main); /* Usar la variable principal del body */
-  }
+  /* Ajustes de colores primarios y de peligro en dark mode para mejor contraste */
+  --primary: #9d7dfd; /* Un púrpura más claro para dark mode */
+  --primary-rgb: 157, 125, 253;
+  --color-primary-hover: #8e6ee8;
 
-  /* Los siguientes bloques **NO** deben estar aquí si .card, .cardHeader, .callToActionSection
-     son clases de CSS Modules (como indica tu archivo `dashboard.module.css`).
-     Si lo pones aquí, Vercel seguirá quejándose de "pure selector".
+  --color-danger: #ef4444; /* Un rojo que contraste mejor en oscuro */
+  --color-danger-hover: #dc2626;
+  --color-danger-rgb: 239, 68, 68;
 
-     **La solución es que .card, .cardHeader, etc., en `dashboard.module.css`**
-     **usen directamente las variables que definimos en `:root` y `body[data-theme='dark']`.**
-     **No necesitas redeclarar el selector entero aquí.**
-  */
+  --color-success: #4ade80; /* Verde más brillante en oscuro */
+  --color-success-rgb: 74, 222, 128;
 
-  /* ESTOS BLOQUES DE ABAJO NO DEBEN ESTAR AQUÍ SI SON CLASES DE CSS MODULES */
-  /* Los dejo comentados para que veas cuáles NO debes poner aquí. */
-
-  /*
-  .card {
-    box-shadow: 0 10px 30px var(--card-shadow-light), 0 0 15px rgba(0, 0, 0, 0.2);
-  }
-  .card:hover {
-    box-shadow: 0 15px 40px var(--card-hover-shadow-light), 0 0 20px rgba(0, 0, 0, 0.3);
-  }
-
-  .cardHeader h3,
-  .cardHeader p,
-  .cardHeader .tagline {
-    color: #fff;
-  }
-
-  .callToActionSection {
-    background-color: var(--cta-bg);
-    box-shadow: 0 5px 20px rgba(0, 0, 0, 0.2);
-  }
-
-  .callToActionSection p {
-    color: var(--cta-text-color);
-  }
-  */
+  /* NO DEBEN HABER SELECTORES DE CLASES ESPECÍFICAS DE MÓDULOS AQUÍ */
+  /* Por ejemplo, .card o .wrapper. Estos deben usar las variables directamente en su respectivo .module.css */
 }
-
-/* --- */
-
-/* IMPORTANTE:
-   En `dashboard.module.css`, no debes tener ningún selector que empiece con `:root`
-   o `body[data-theme='dark']`.
-
-   En su lugar, tus clases de `dashboard.module.css` deben referenciar directamente
-   las variables CSS definidas en este `globals.css`.
-
-   Ejemplo de cómo debería quedar `dashboard.module.css` (partes relevantes):
-
-   .wrapper {
-     max-width: 1200px;
-     margin: 0 auto;
-     padding: 4rem 2rem;
-     min-height: calc(100vh - var(--header-height, 0px) - var(--footer-height, 0px));
-     display: flex;
-     flex-direction: column;
-     gap: 3rem;
-     align-items: center;
-     // YA NO NECESITAS background-color: var(--background-color); AQUÍ
-     // porque el background del body ya lo gestiona `globals.css`
-   }
-
-   .heroTitle {
-     font-size: clamp(2.5rem, 5vw, 4.5rem);
-     font-weight: 800;
-     text-align: center;
-     line-height: 1.2;
-     letter-spacing: -0.04em;
-     color: var(--text-color-primary); // Utiliza la variable global
-     text-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
-     background: linear-gradient(45deg, var(--gradient-start), var(--gradient-end)); // Variables globales
-     -webkit-background-clip: text;
-     -webkit-text-fill-color: transparent;
-     margin-bottom: 2rem;
-   }
-
-   .card {
-     // ... otras propiedades ...
-     box-shadow: 0 10px 30px var(--card-shadow-light), 0 0 15px rgba(0, 0, 0, 0.05); // Variable global
-     // ...
-   }
-   .card:hover {
-     // ...
-     box-shadow: 0 15px 40px var(--card-hover-shadow-light), 0 0 20px rgba(0, 0, 0, 0.1); // Variable global
-   }
-
-   .cardHeader h3 {
-     color: var(--card-title-color); // Variable global
-   }
-   .cardHeader p {
-     color: var(--card-text-color); // Variable global
-   }
-   .cardHeader .tagline {
-     color: var(--card-tagline-color); // Variable global
-   }
-
-   .callToActionSection {
-     // ...
-     background-color: var(--cta-bg); // Variable global
-     box-shadow: 0 5px 20px rgba(0, 0, 0, 0.08); // Si tienes una variable para esto, úsala
-   }
-   .callToActionSection p {
-     color: var(--cta-text-color); // Variable global
-   }
-
-   Así es como las clases de tu `dashboard.module.css` tomarán automáticamente los valores
-   correctos de las variables CSS globales, que a su vez cambian cuando `data-theme='dark'`
-   se aplica al `body`.
-*/

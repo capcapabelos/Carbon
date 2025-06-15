@@ -1,206 +1,268 @@
 /* components/dashboard/ui/BillingSettings.module.css */
 
 .container {
-  padding: 2rem;
+  padding: var(--spacing-lg); /* Usamos la variable global para el padding */
   max-width: 1000px;
   margin: 0 auto;
+  /* El color de fondo y texto del container se hereda directamente del body
+     o de las secciones individuales, no necesita un estilo aquí. */
 }
 
 .title {
-  font-size: 2rem;
-  margin-bottom: 1.5rem;
+  font-size: var(--font-size-hero); /* Usamos una variable global para un título impactante */
+  margin-bottom: var(--spacing-md);
   text-align: center;
-}
-
-.title.dark {
-  color: #f4f4f5;
-}
-
-.title.light {
-  color: #111;
+  font-weight: var(--font-weight-extrabold);
+  /* El color se hereda automáticamente de --color-text-main o se aplica por el gradiente */
+  line-height: 1.2; /* Ajuste para mejor legibilidad en títulos grandes */
+  /* Si quieres que el título de BillingSettings tenga el gradiente: */
+  background: linear-gradient(45deg, var(--gradient-start), var(--gradient-end));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
 .description {
-  margin-bottom: 2.5rem;
+  margin-bottom: var(--spacing-lg); /* Un poco más de espacio para la descripción */
   text-align: center;
-}
-
-.description.dark {
-  color: #ccc;
-}
-
-.description.light {
-  color: #555;
+  font-size: var(--font-size-p); /* Tamaño de párrafo global */
+  color: var(--text-color-secondary); /* Color secundario para descripciones */
 }
 
 .section {
-  padding: 2rem;
-  border-radius: 0.5rem;
-  margin-bottom: 2rem;
+  padding: var(--spacing-lg);
+  border-radius: var(--border-radius-card); /* Radio de borde global para coherencia */
+  margin-bottom: var(--spacing-lg);
+  background-color: var(--card-bg-light); /* Fondo de sección/tarjeta global */
+  box-shadow: var(--shadow-default); /* Sombra predeterminada global */
+  transition: box-shadow var(--transition-ease), transform var(--transition-ease); /* Transición suave al interactuar */
 }
 
-.section.light {
-  background-color: #ffffff;
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
-  color: #111;
-}
-
-.section.dark {
-  background-color: #2d2d30;
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
-  color: #f4f4f5;
+.section:hover {
+  box-shadow: var(--shadow-hover); /* Sombra de hover global */
+  transform: translateY(-3px); /* Sutil elevación al pasar el ratón */
 }
 
 .subTitle {
-  font-size: 1.25rem;
-  margin-bottom: 1rem;
-  padding-bottom: 0.5rem;
-}
-
-.subTitle.light {
-  color: #333;
-  border-bottom: 1px solid #eee;
-}
-
-.subTitle.dark {
-  color: #e0e0e0;
-  border-bottom: 1px solid #444;
+  font-size: var(--font-size-h3); /* Usamos una variable global para subtítulos */
+  margin-bottom: var(--spacing-sm);
+  padding-bottom: var(--spacing-xs);
+  border-bottom: 1px solid var(--border-color-light); /* Borde dinámico global */
+  color: var(--text-color-primary); /* Color de texto primario global */
 }
 
 .text {
-  margin-bottom: 0.5rem;
-}
-
-.text.light {
-  color: #555;
-}
-
-.text.dark {
-  color: #ccc;
+  margin-bottom: var(--spacing-xs);
+  font-size: var(--font-size-p);
+  color: var(--text-color-secondary); /* Texto secundario para contenido general */
 }
 
 .button {
-  padding: 0.75rem 1.5rem;
-  border-radius: 0.25rem;
+  padding: var(--spacing-sm) var(--spacing-md); /* Padding más flexible */
+  border-radius: var(--radius); /* Radio de borde global para botones */
   border: none;
   cursor: pointer;
-  font-size: 1rem;
-  transition: background-color 0.2s ease;
-  color: #ffffff; /* Common color for all buttons */
+  font-size: var(--font-size-p);
+  font-weight: var(--font-weight-bold);
+  transition: background-color var(--transition-ease), transform 0.2s ease, box-shadow var(--transition-ease);
+  color: white; /* El texto del botón debe ser siempre blanco o muy claro */
+  text-transform: uppercase; /* Darle un toque moderno y profesional */
+  letter-spacing: 0.05em;
+  display: inline-flex; /* Para centrar contenido si fuera necesario o iconos */
+  align-items: center;
+  justify-content: center;
+}
+
+.button:hover {
+  transform: translateY(-2px); /* Efecto sutil al pasar el ratón */
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+}
+
+.button:active {
+  transform: translateY(0); /* Vuelve a la posición original al hacer clic */
+  box-shadow: none;
 }
 
 .button.primary {
-  background-color: #007bff;
+  background-color: var(--primary); /* Usamos tu variable --primary global */
+  box-shadow: 0 4px 8px rgba(0, 123, 255, 0.2); /* Sombra ligera para el botón primario */
 }
 
 .button.primary:hover {
-  background-color: #0056b3;
+  background-color: var(--color-primary-hover); /* Usamos la variable de hover */
+  filter: brightness(1.05); /* Ligeramente más brillante en hover, en vez de color exacto */
 }
 
 .button.danger {
-  background-color: #dc3545;
+  background-color: var(--color-danger); /* Usamos la variable global de peligro */
+  box-shadow: 0 4px 8px rgba(220, 53, 69, 0.2);
 }
 
 .button.danger:hover {
-  background-color: #c82333;
+  background-color: var(--color-danger-hover); /* Usamos la variable de hover de peligro */
+}
+
+/* Nuevo estilo para el botón de "Remove" tipo ghost */
+.button.ghostDanger {
+  background-color: transparent; /* Fondo transparente */
+  border: 1px solid var(--color-danger); /* Borde de color de peligro */
+  color: var(--color-danger); /* Texto de color de peligro */
+  box-shadow: none; /* Sin sombra por defecto */
+}
+
+.button.ghostDanger:hover {
+  background-color: rgba(var(--color-danger-rgb), 0.1); /* Fondo sutil al pasar el ratón */
+  color: var(--color-danger-hover); /* Oscurecer un poco el texto en hover */
+  transform: translateY(-1px); /* Sutil elevación */
+  box-shadow: 0 2px 5px rgba(var(--color-danger-rgb), 0.2); /* Sombra suave */
+}
+
+.button.ghostDanger:active {
+  background-color: rgba(var(--color-danger-rgb), 0.2);
+  transform: translateY(0);
+  box-shadow: none;
 }
 
 /* Specific styles for smaller buttons used in payment methods */
 .button.small {
-  padding: 0.5rem 1rem;
+  padding: calc(var(--spacing-xs) + 0.2rem) var(--spacing-sm); /* Ajuste más fino */
+  font-size: 0.875rem; /* Ligeramente más pequeño */
 }
 
 .link {
   text-decoration: none;
+  font-weight: var(--font-weight-bold);
+  transition: color var(--transition-ease), text-decoration var(--transition-ease);
+  color: var(--primary); /* Usamos tu color primario global para enlaces */
 }
 
-.link.light {
-  color: #007bff;
-}
-
-.link.light:hover {
+.link:hover {
   text-decoration: underline;
-}
-
-.link.dark {
-  color: #88bfff;
-}
-
-.link.dark:hover {
-  text-decoration: underline;
+  color: var(--color-primary-hover); /* Usar el hover del primario para el enlace */
 }
 
 .usageGraphPlaceholder {
-  height: 100px;
+  height: 120px; /* Un poco más alto para mejor visualización */
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 0.25rem;
-  margin-top: 1rem;
-}
-
-.usageGraphPlaceholder.light {
-  background: #f0f0f0;
-}
-
-.usageGraphPlaceholder.dark {
-  background: #3a3a3a;
+  border-radius: var(--radius); /* Radio de borde global */
+  margin-top: var(--spacing-md);
+  font-size: var(--font-size-p);
+  color: var(--text-color-secondary);
+  background-color: var(--border-color-light); /* Usamos un color de borde para un fondo sutil */
+  border: 1px dashed var(--border-color-dark); /* Borde punteado para indicar que es un placeholder */
 }
 
 .paymentMethodItem {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0.75rem 0;
+  padding: var(--spacing-sm) 0;
+  border-bottom: 1px solid var(--border-color-light); /* Borde dinámico global */
+  transition: background-color var(--transition-ease);
 }
 
-.paymentMethodItem.light {
-  border-bottom: 1px solid #eee;
+.paymentMethodItem:last-child {
+  border-bottom: none; /* Eliminar borde del último elemento */
 }
 
-.paymentMethodItem.dark {
-  border-bottom: 1px solid #3a3a3a;
+.paymentMethodItem:hover {
+  background-color: rgba(var(--primary-rgb), 0.05); /* Un hover muy sutil usando el RGB del primario */
 }
 
 .invoiceTable {
   width: 100%;
   border-collapse: collapse;
+  margin-top: var(--spacing-md);
+  background-color: var(--card-bg-light); /* Fondo de la tabla igual que las secciones */
+  border-radius: var(--radius);
+  overflow: hidden; /* Asegura que los bordes redondeados se apliquen bien */
+  box-shadow: var(--shadow-default);
 }
 
 .invoiceTable th,
 .invoiceTable td {
-  padding: 0.75rem;
+  padding: var(--spacing-sm) var(--spacing-md); /* Padding generoso en celdas */
   text-align: left;
+  border-bottom: 1px solid var(--border-color-light); /* Borde de celda dinámico */
+  color: var(--text-color-secondary); /* Color de texto secundario para celdas */
 }
 
 .invoiceTable th {
-  font-weight: bold;
+  font-weight: var(--font-weight-bold);
+  color: var(--text-color-primary); /* Color de texto primario para encabezados */
+  background-color: var(--border-color-light); /* Fondo más claro para encabezados */
+  text-transform: uppercase;
+  font-size: 0.9rem;
+  letter-spacing: 0.03em;
 }
 
-.invoiceTable tr.headerRow.light {
-  background: #f8f8f8;
+.invoiceTable tr:last-child td {
+  border-bottom: none; /* Eliminar el borde de la última fila */
 }
 
-.invoiceTable tr.headerRow.dark {
-  background: #3a3a3a;
+.invoiceTable tr.headerRow th {
+  /* Se adapta con background-color: var(--border-color-light); definido arriba */
 }
 
-.invoiceTable th.light {
-  color: #111;
-}
+/* Consideraciones para responsividad */
+@media (max-width: 768px) {
+  .container {
+    padding: var(--spacing-md);
+  }
 
-.invoiceTable th.dark {
-  color: #f4f4f5;
-}
+  .title {
+    font-size: clamp(2rem, 8vw, var(--font-size-hero));
+  }
 
-.invoiceTable tr {
-  border-bottom: 1px solid;
-}
+  .section {
+    padding: var(--spacing-md);
+  }
 
-.invoiceTable tr.light {
-  border-color: #eee;
-}
+  .paymentMethodItem {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-xs);
+  }
 
-.invoiceTable tr.dark {
-  border-color: #3a3a3a;
+  .paymentMethodItem > div {
+    display: flex;
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .invoiceTable {
+    display: block;
+    overflow-x: auto; /* Permite scroll horizontal en tablas en pantallas pequeñas */
+    white-space: nowrap; /* Evita que el contenido de las celdas se envuelva */
+  }
+
+  .invoiceTable thead, .invoiceTable tbody, .invoiceTable th, .invoiceTable td, .invoiceTable tr {
+    display: block; /* Para "apilar" la tabla */
+  }
+
+  .invoiceTable th {
+    text-align: right; /* Alinea los encabezados a la derecha para emparejar valores */
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+
+  .invoiceTable td {
+    border-bottom: none;
+    position: relative;
+    padding-left: 50%; /* Espacio para el "encabezado" simulado */
+    text-align: right;
+  }
+
+  /* Crea encabezados "falsos" para las celdas en móvil */
+  .invoiceTable td::before {
+    content: attr(data-label); /* Usa un atributo data-label en el HTML */
+    position: absolute;
+    left: 0;
+    width: 45%;
+    padding-left: var(--spacing-sm);
+    font-weight: var(--font-weight-bold);
+    text-align: left;
+    color: var(--text-color-primary);
+  }
 }

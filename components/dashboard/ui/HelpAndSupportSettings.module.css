@@ -1,0 +1,184 @@
+/* components/dashboard/ui/HelpAndSupportSettings.module.css */
+
+.container {
+  padding: var(--spacing-lg);
+  max-width: 900px; /* Mantener el ancho original para este componente */
+  margin: 0 auto;
+}
+
+.title {
+  font-size: var(--font-size-hero);
+  margin-bottom: var(--spacing-md);
+  text-align: center;
+  font-weight: var(--font-weight-extrabold);
+  line-height: 1.2;
+  background: linear-gradient(45deg, var(--gradient-start), var(--gradient-end));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.description {
+  margin-bottom: var(--spacing-lg);
+  text-align: center;
+  font-size: var(--font-size-p);
+  color: var(--text-color-secondary);
+}
+
+.section {
+  background-color: var(--card-bg-light);
+  padding: var(--spacing-lg);
+  border-radius: var(--border-radius-card);
+  box-shadow: var(--shadow-default);
+  margin-bottom: var(--spacing-lg);
+  transition: box-shadow var(--transition-ease), transform var(--transition-ease);
+}
+
+.section:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-hover);
+}
+
+.subTitle {
+  font-size: var(--font-size-h3);
+  margin-bottom: var(--spacing-sm);
+  color: var(--text-color-primary);
+  border-bottom: 1px solid var(--border-color-light);
+  padding-bottom: var(--spacing-xs);
+}
+
+.text {
+  color: var(--text-color-secondary); /* General text color for descriptions and answers */
+  margin-bottom: var(--spacing-sm); /* Consistent margin bottom */
+}
+
+.link {
+  color: var(--primary);
+  text-decoration: none;
+  font-weight: var(--font-weight-bold);
+  margin-bottom: var(--spacing-xs); /* Reduced margin for list of links */
+  display: inline-block; /* Changed to inline-block for better spacing with others */
+  transition: color var(--transition-ease), text-decoration var(--transition-ease), transform 0.2s ease;
+}
+
+.link:hover {
+  text-decoration: underline;
+  color: var(--color-primary-hover);
+  transform: translateX(5px); /* Subtle slide effect on hover */
+}
+
+/* Button styles (reusing patterns from other components) */
+.button {
+  padding: 0.75rem 1.5rem;
+  border-radius: var(--radius);
+  border: none;
+  cursor: pointer;
+  font-size: var(--font-size-p);
+  font-weight: var(--font-weight-bold);
+  transition: background-color var(--transition-ease), transform 0.2s ease, box-shadow var(--transition-ease);
+  color: white;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: var(--spacing-sm); /* Default top margin for buttons */
+}
+
+.button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+}
+
+.button:active {
+  transform: translateY(0);
+  box-shadow: none;
+}
+
+.buttonPrimary {
+  background-color: var(--primary);
+  box-shadow: 0 4px 8px rgba(var(--primary-rgb), 0.2);
+}
+
+.buttonPrimary:hover {
+  background-color: var(--color-primary-hover);
+  filter: brightness(1.05);
+}
+
+/* Input and Textarea styles */
+.inputField {
+  width: 100%;
+  padding: var(--spacing-sm); /* Consistent padding */
+  margin-bottom: var(--spacing-sm); /* Consistent margin bottom */
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color-dark); /* Use darker border for better contrast */
+  background-color: var(--input-bg-color);
+  color: var(--color-text-main);
+  font-size: var(--font-size-p);
+  box-sizing: border-box; /* Ensures padding is included in element's total width */
+  transition: border-color var(--transition-ease), background-color var(--transition-ease), box-shadow var(--transition-ease);
+}
+
+.inputField:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.2);
+  outline: none; /* Remove default outline */
+}
+
+.textareaField {
+  min-height: 120px; /* Slightly taller textarea for more input */
+  resize: vertical;
+}
+
+/* FAQ and Knowledge Article Item styles */
+.faqArticleItem {
+  margin-bottom: var(--spacing-md); /* Consistent spacing between items */
+  padding: var(--spacing-sm);
+  border: 1px solid var(--border-color-light); /* Lighter border for these items */
+  border-radius: var(--radius-sm);
+  background-color: var(--border-color-light); /* Slightly off-white/grey background */
+  transition: background-color var(--transition-ease), border-color var(--transition-ease), box-shadow var(--transition-ease);
+}
+
+.faqArticleItem:hover {
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    background-color: rgba(var(--primary-rgb), 0.05); /* Very subtle highlight on hover */
+    border-color: var(--primary); /* Highlight border on hover */
+}
+
+.faqArticleTitle {
+  color: var(--text-color-primary); /* Primary text color for titles */
+  font-size: 1.05rem; /* Slightly larger font for clarity */
+  font-weight: var(--font-weight-bold);
+  margin-bottom: var(--spacing-xs);
+}
+
+.faqArticleSummary {
+  color: var(--text-color-secondary); /* Secondary text color for summaries */
+  font-size: 0.9rem;
+  margin-bottom: var(--spacing-xs); /* Space before the "Read more" link */
+}
+
+/* === Responsiveness === */
+@media (max-width: 768px) {
+  .container {
+    padding: var(--spacing-md);
+  }
+
+  .title {
+    font-size: clamp(2rem, 8vw, var(--font-size-hero));
+  }
+
+  .section {
+    padding: var(--spacing-md);
+  }
+
+  .button {
+    width: 100%; /* Full width buttons on small screens */
+    margin-right: 0;
+  }
+
+  .inputField,
+  .textareaField {
+    padding: var(--spacing-xs); /* Smaller padding for inputs on mobile */
+  }
+}

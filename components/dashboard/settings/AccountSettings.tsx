@@ -2,10 +2,10 @@
 
 import { useDarkMode } from '@/context/DarkModeContext';
 import styles from '@/components/dashboard/ui/AccountSettings.module.css';
-import { useState, useEffect } from 'react'; // Importar useEffect
+import { useState, useEffect } from 'react';
 import { useAuth, useUser } from '@clerk/nextjs';
-import { motion, useAnimation } from 'framer-motion'; // Importar motion y useAnimation
-import { useInView } from 'react-intersection-observer'; // Importar useInView
+import { motion, useAnimation } from 'framer-motion';
+import { useInView } from 'react-intersection-observer';
 
 export default function AccountSettings() {
   const { darkMode } = useDarkMode();
@@ -23,19 +23,19 @@ export default function AccountSettings() {
   const [isPasswordChanging, setIsPasswordChanging] = useState(false);
   const [isDomainSaving, setIsDomainSaving] = useState(false);
 
-  // --- Framer Motion integration ---
-  const controls = useAnimation(); // Hook para controlar animaciones manualmente
-  const { ref, inView } = useInView({ // Hook para detectar si el elemento está en la vista
-    triggerOnce: true, // La animación solo se activa una vez cuando entra en la vista
-    threshold: 0.1, // El 10% del elemento debe estar visible para activar
+  // --- Integración Framer Motion ---
+  const controls = useAnimation();
+  const { ref, inView } = useInView({
+    triggerOnce: true,
+    threshold: 0.1,
   });
 
   useEffect(() => {
     if (inView) {
-      controls.start('visible'); // Inicia la animación 'visible'
+      controls.start('visible');
     }
   }, [controls, inView]);
-  // --- End Framer Motion integration ---
+  // --- Fin Integración Framer Motion ---
 
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -43,7 +43,7 @@ export default function AccountSettings() {
     setIsSaving(true);
 
     if (!userId) {
-      console.error('❌ No Clerk userId found. Cannot save account settings.');
+      console.error('❌ No se encontró el userId de Clerk. No se pueden guardar los ajustes de la cuenta.');
       setIsSaving(false);
       return;
     }
@@ -57,7 +57,7 @@ export default function AccountSettings() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId: userId,
-          storeKey: 'purple',
+          storeKey: 'purple', // Se mantiene 'purple' como está en tu código original
           type: 'text',
           title,
           content,
@@ -66,11 +66,11 @@ export default function AccountSettings() {
           category: 'profile',
         }),
       });
-      console.log('✅ Account settings saved successfully.');
-      // Optional: Add a success message to the user
+      console.log('✅ Ajustes de cuenta guardados exitosamente.');
+      // Opcional: Añadir un mensaje de éxito al usuario
     } catch (err) {
-      console.error('❌ Error saving account information:', err);
-      // Optional: Add an error message to the user
+      console.error('❌ Error al guardar la información de la cuenta:', err);
+      // Opcional: Añadir un mensaje de error al usuario
     } finally {
       setIsSaving(false);
     }
@@ -81,19 +81,21 @@ export default function AccountSettings() {
     setIsPasswordChanging(true);
 
     if (!user) {
-      console.error('❌ User object not found. Cannot change password.');
+      console.error('❌ Objeto de usuario no encontrado. No se puede iniciar el cambio de contraseña.');
       setIsPasswordChanging(false);
       return;
     }
 
     try {
-      console.log('🔗 Initiating Clerk password change flow...');
-      await new Promise(resolve => setTimeout(resolve, 1500)); // Simulate API call
-      console.log('✅ Password change initiated successfully (Clerk managed).');
+      console.log('🔗 Redirigiendo al perfil de usuario de Clerk para el cambio de contraseña...');
+      // ¡Aquí está el cambio! Redirige a tu ruta interna del perfil de usuario
+      window.location.assign('/user-profile');
+      console.log('✅ Redirección a /user-profile iniciada.');
     } catch (err) {
-      console.error('❌ Error initiating password change:', err);
+      console.error('❌ Error durante la redirección para el cambio de contraseña:', err);
     } finally {
-      setIsPasswordChanging(false);
+      // Como estamos redirigiendo fuera de este componente, no necesitamos establecer
+      // isPasswordChanging(false) inmediatamente aquí.
     }
   };
 
@@ -102,7 +104,7 @@ export default function AccountSettings() {
     setIsDomainSaving(true);
 
     if (!userId) {
-      console.error('❌ No Clerk userId found. Cannot save custom domain.');
+      console.error('❌ No se encontró el userId de Clerk. No se puede guardar el dominio personalizado.');
       setIsDomainSaving(false);
       return;
     }
@@ -116,7 +118,7 @@ export default function AccountSettings() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId: userId,
-          storeKey: 'purple',
+          storeKey: 'purple', // Se mantiene 'purple' como está en tu código original
           type: 'text',
           title,
           content,
@@ -125,9 +127,9 @@ export default function AccountSettings() {
           category: 'domain',
         }),
       });
-      console.log('✅ Custom domain saved successfully.');
+      console.log('✅ Dominio personalizado guardado exitosamente.');
     } catch (err) {
-      console.error('❌ Error saving custom domain:', err);
+      console.error('❌ Error al guardar el dominio personalizado:', err);
     } finally {
       setIsDomainSaving(false);
     }
@@ -135,68 +137,68 @@ export default function AccountSettings() {
 
   return (
     <motion.div
-      ref={ref} // Asignar la referencia al contenedor principal
+      ref={ref}
       className={`${styles.container} ${darkMode ? styles.dark : ''}`}
-      variants={{ // Definir las variantes de animación
-        hidden: { opacity: 0, y: 50 }, // Estado inicial (oculto)
-        visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: 'easeOut' } }, // Estado visible (animado)
+      variants={{
+        hidden: { opacity: 0, y: 50 },
+        visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: 'easeOut' } },
       }}
-      initial="hidden" // Empezar en el estado 'hidden'
-      animate={controls} // Usar los controles para iniciar la animación
+      initial="hidden"
+      animate={controls}
     >
-      {/* Account Settings Section */}
-      <h3 className={styles.title}>Account</h3>
+      {/* Sección de Ajustes de Cuenta */}
+      <h3 className={styles.title}>Cuenta</h3>
       <p className={styles.description}>
-        Manage your identity, store info, and business settings to personalize your AI assistants.
+        Gestiona tu identidad, información de la tienda y configuración del negocio para personalizar tus asistentes de IA.
       </p>
 
       <form className={styles.form} onSubmit={handleSaveProfile}>
         <div className={styles.field}>
-          <label htmlFor="fullName">Full name</label>
+          <label htmlFor="fullName">Nombre Completo</label>
           <input
             id="fullName"
-            placeholder="e.g. Clara Gómez"
+            placeholder="Ej. Clara Gómez"
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
           />
         </div>
 
         <div className={styles.field}>
-          <label htmlFor="storeName">Store or Brand name</label>
+          <label htmlFor="storeName">Nombre de la Tienda o Marca</label>
           <input
             id="storeName"
-            placeholder="e.g. Lunática Shop"
+            placeholder="Ej. Lunática Shop"
             value={storeName}
             onChange={(e) => setStoreName(e.target.value)}
           />
         </div>
 
         <div className={styles.field}>
-          <label htmlFor="email">Email</label>
+          <label htmlFor="email">Correo Electrónico</label>
           <input
             id="email"
             type="email"
-            placeholder="your@email.com"
+            placeholder="tu@email.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />
         </div>
 
         <div className={styles.field}>
-          <label htmlFor="role">Your role</label>
+          <label htmlFor="role">Tu Rol</label>
           <select id="role" value={role} onChange={(e) => setRole(e.target.value)}>
-            <option value="owner">Owner</option>
+            <option value="owner">Propietario</option>
             <option value="marketing">Marketing</option>
-            <option value="designer">Designer</option>
-            <option value="support">Support</option>
+            <option value="designer">Diseñador</option>
+            <option value="support">Soporte</option>
           </select>
         </div>
 
         <div className={styles.field}>
-          <label htmlFor="industry">Industry</label>
+          <label htmlFor="industry">Industria</label>
           <input
             id="industry"
-            placeholder="e.g. fashion, tech..."
+            placeholder="Ej. moda, tecnología..."
             value={industry}
             onChange={(e) => setIndustry(e.target.value)}
           />
@@ -204,48 +206,47 @@ export default function AccountSettings() {
 
         <div className={styles.actions}>
           <button type="submit" disabled={isSaving || !userId} style={{ opacity: isSaving || !userId ? 0.6 : 1 }}>
-            {isSaving ? 'Saving...' : 'Save Changes'}
+            {isSaving ? 'Guardando...' : 'Guardar Cambios'}
           </button>
         </div>
       </form>
 
-      {/* Separator para estilos */}
+      {/* Separador */}
       <div style={{ borderTop: `1px solid ${darkMode ? '#333' : '#eee'}`, margin: '40px 0' }} />
 
-      {/* Password Change Section */}
-      <h3 className={styles.title}>Password & Security</h3>
+      {/* Sección de Cambio de Contraseña */}
+      <h3 className={styles.title}>Contraseña y Seguridad</h3>
       <p className={styles.description}>
-        Update your password to keep your account secure.
+        Actualiza tu contraseña para mantener tu cuenta segura.
       </p>
 
       <form className={styles.form} onSubmit={handleChangePassword}>
         <div className={styles.field}>
           <button type="submit" disabled={isPasswordChanging || !user} style={{ opacity: isPasswordChanging || !user ? 0.6 : 1 }}>
-            {isPasswordChanging ? 'Redirecting...' : 'Change Password via Clerk'}
+            {isPasswordChanging ? 'Redirigiendo...' : 'Cambiar Contraseña vía Clerk'}
           </button>
         </div>
         <p className={styles.note}>
-          Clicking "Change Password via Clerk" will direct you to Clerk's secure portal to update your credentials.
+          Al hacer clic en "Cambiar Contraseña vía Clerk" serás dirigido a tu perfil de usuario para actualizar tus credenciales.
         </p>
       </form>
 
-      {/* Separator para estilos */}
+      {/* Separador */}
       <div style={{ borderTop: `1px solid ${darkMode ? '#333' : '#eee'}`, margin: '40px 0' }} />
 
-
-      {/* Custom Domain Section */}
-      <h3 className={styles.title}>Custom Domain</h3>
+      {/* Sección de Dominio Personalizado */}
+      <h3 className={styles.title}>Dominio Personalizado</h3>
       <p className={styles.description}>
-        Add your custom domain to personalize your AI assistant's access point.
+        Añade tu dominio personalizado para personalizar el punto de acceso de tu asistente de IA.
       </p>
 
       <form className={styles.form} onSubmit={handleSaveDomain}>
         <div className={styles.field}>
-          <label htmlFor="customDomain">Your Domain</label>
+          <label htmlFor="customDomain">Tu Dominio</label>
           <input
             id="customDomain"
             type="text"
-            placeholder="e.g. mycompany.com"
+            placeholder="Ej. miempresa.com"
             value={customDomain}
             onChange={(e) => setCustomDomain(e.target.value)}
           />
@@ -253,12 +254,11 @@ export default function AccountSettings() {
 
         <div className={styles.actions}>
           <button type="submit" disabled={isDomainSaving || !userId} style={{ opacity: isDomainSaving || !userId ? 0.6 : 1 }}>
-            {isDomainSaving ? 'Saving Domain...' : 'Save Domain'}
+            {isDomainSaving ? 'Guardando Dominio...' : 'Guardar Dominio'}
           </button>
         </div>
         <p className={styles.note}>
-          After saving, please ensure your DNS settings are correctly configured to point to our servers.
-          Consult our documentation for more details.
+          Después de guardar, asegúrate de que la configuración de tu DNS esté correctamente configurada para apuntar a nuestros servidores. Consulta nuestra documentación para más detalles.
         </p>
       </form>
     </motion.div>

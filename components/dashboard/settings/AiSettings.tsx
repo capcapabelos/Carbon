@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Check, Ban, FileText } from "lucide-react";
 import { useDarkMode } from "@/context/DarkModeContext";
 import { useUser } from "@clerk/nextjs"; // <--- ¡Importamos useUser de Clerk!
+import styles from "@/components/dashboard/ui/AiSettings.module.css"; // Importamos el nuevo módulo CSS
 
 const ASSISTANTS = [
   { id: "sofia", name: "Sofía", color: "#bb86fc" },
@@ -79,44 +80,37 @@ export default function AiSettings() {
   // Manejo de carga o no autenticación al inicio del render
   if (!isLoaded) {
     return (
-      <div style={{ padding: "2rem", textAlign: "center", color: darkMode ? "#fff" : "#111" }}>
-        Cargando configuración de IA...
+      <div className={styles.messageContainer}>
+        <p className={styles.messageText}>Cargando configuración de IA...</p>
       </div>
     );
   }
 
   if (!user) {
     return (
-      <div style={{ padding: "2rem", textAlign: "center", color: darkMode ? "#fff" : "#111" }}>
-        Por favor, inicia sesión para configurar tus asistentes de IA.
+      <div className={styles.messageContainer}>
+        <h3 className={styles.messageTitle}>Acceso Restringido</h3>
+        <p className={styles.messageText}>
+          Por favor, inicia sesión para configurar tus asistentes de IA.
+        </p>
       </div>
     );
   }
 
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: "2rem",
-        height: "100%",
-        maxHeight: "calc(100vh - 100px)",
-        color: darkMode ? "#fff" : "#111",
-      }}
-    >
-      {/* Tone */}
-      <div>
-        <h3 style={{ fontSize: "1.25rem", fontWeight: 600 }}>Assistant tone</h3>
+    <div className={styles.container}>
+      <h2 className={styles.pageTitle}>AI Settings</h2>
+      <p className={styles.pageDescription}>
+        Personaliza el comportamiento de tus asistentes de IA y gestiona su acceso al contenido.
+      </p>
+
+      {/* Tone Settings */}
+      <div className={styles.settingsSection}>
+        <h3 className={styles.sectionTitle}>Assistant Tone</h3>
         <select
           value={tone}
           onChange={(e) => setTone(e.target.value)}
-          style={{
-            marginTop: "0.5rem",
-            padding: "0.5rem",
-            borderRadius: "6px",
-            border: "1px solid #ccc",
-            fontWeight: 500,
-          }}
+          className={styles.toneSelect}
         >
           <option value="friendly">Friendly</option>
           <option value="professional">Professional</option>
@@ -126,22 +120,16 @@ export default function AiSettings() {
       </div>
 
       {/* Brain Access */}
-      <div style={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" }}>
-        <h3 style={{ fontSize: "1.25rem", fontWeight: 600 }}>Brain Content Restrictions</h3>
+      <div className={`${styles.settingsSection}`} style={{ flex: 1, display: "flex", flexDirection: "column" }}>
+        <h3 className={styles.sectionTitle}>Brain Content Restrictions</h3>
 
-        <div style={{ display: "flex", gap: "0.5rem", margin: "1rem 0" }}>
+        <div className={styles.assistantSelector}>
           {ASSISTANTS.map((a) => (
             <button
               key={a.id}
               onClick={() => setAssistantId(a.id)}
-              style={{
-                padding: "0.4rem 0.8rem",
-                borderRadius: "6px",
-                background: darkMode ? "#111" : "#f3f3f3",
-                border: assistantId === a.id ? `2px solid ${a.color}` : "1px solid #444",
-                color: darkMode ? "#fff" : "#000",
-                fontWeight: 500,
-              }}
+              className={`${styles.assistantButton} ${assistantId === a.id ? styles.active : ''}`}
+              style={{ '--active-color': a.color } as React.CSSProperties} /* Pasa el color como CSS variable */
             >
               {a.name}
             </button>
@@ -152,42 +140,22 @@ export default function AiSettings() {
           placeholder="Search content..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          style={{
-            padding: "0.5rem",
-            width: "100%",
-            background: darkMode ? "#111" : "#fff",
-            border: "1px solid #333",
-            borderRadius: "6px",
-            color: darkMode ? "#fff" : "#111",
-            marginBottom: "0.75rem",
-          }}
+          className={styles.searchInput}
         />
 
-        <div style={{ flex: 1, overflowY: "auto", paddingRight: "0.25rem" }}>
+        <div className={styles.brainItemsList}>
           {loading ? (
-            <p style={{ textAlign: "center", color: darkMode ? "#aaa" : "#888" }}>
+            <p className={styles.loadingMessage}>
               Cargando items del brain...
             </p>
           ) : filteredItems.length === 0 ? (
-            <p style={{ textAlign: "center", color: darkMode ? "#aaa" : "#888" }}>
+            <p className={styles.noResultsMessage}>
               No se encontraron items del brain con estos filtros o para este asistente.
             </p>
           ) : (
             filteredItems.map((item) => (
-              <div
-                key={item.id}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  background: darkMode ? "#1e1e1e" : "#f5f5f5",
-                  padding: "0.75rem 1rem",
-                  borderRadius: "8px",
-                  border: "1px solid #333",
-                  marginBottom: "0.5rem",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <div key={item.id} className={styles.brainItem}>
+                <div className={styles.brainItemContent}>
                   <FileText size={18} />
                   <span>{item.title}</span>
                 </div>
@@ -211,18 +179,7 @@ export default function AiSettings() {
                       }),
                     });
                   }}
-                  style={{
-                    padding: "0.25rem 0.5rem",
-                    background: item.allowed ? "#33cc3322" : "#cc333322",
-                    color: item.allowed ? "#33cc33" : "#cc3333",
-                    borderRadius: "6px",
-                    border: "1px solid #444",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "0.25rem",
-                    fontWeight: 500,
-                    cursor: "pointer",
-                  }}
+                  className={`${styles.toggleActionButton} ${item.allowed ? styles.allowed : styles.restricted}`}
                 >
                   {item.allowed ? <Check size={16} /> : <Ban size={16} />}
                   {item.allowed ? "Allow" : "Restrict"}

@@ -1,0 +1,376 @@
+/* components/dashboard/ui/SecuritySettings.module.css */
+
+.container {
+  padding: var(--spacing-lg);
+  max-width: 1000px; /* Ancho consistente con Billing/Connections */
+  margin: 0 auto;
+}
+
+.title {
+  font-size: var(--font-size-hero);
+  margin-bottom: var(--spacing-md);
+  text-align: center;
+  font-weight: var(--font-weight-extrabold);
+  line-height: 1.2;
+  background: linear-gradient(45deg, var(--gradient-start), var(--gradient-end));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.description {
+  margin-bottom: var(--spacing-lg);
+  text-align: center;
+  font-size: var(--font-size-p);
+  color: var(--text-color-secondary);
+}
+
+.section {
+  background-color: var(--card-bg-light);
+  padding: var(--spacing-lg);
+  border-radius: var(--border-radius-card);
+  box-shadow: var(--shadow-default);
+  margin-bottom: var(--spacing-lg);
+  transition: box-shadow var(--transition-ease), transform var(--transition-ease);
+}
+
+.section:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-hover);
+}
+
+/* Specific style for the account deletion section */
+.deleteAccountSection {
+  border: 1px solid var(--color-danger); /* Use danger color for border */
+  box-shadow: 0 0 15px rgba(var(--color-danger-rgb), 0.2); /* Soft shadow with danger color */
+}
+
+.subTitle {
+  font-size: var(--font-size-h3);
+  margin-bottom: var(--spacing-sm);
+  color: var(--text-color-primary);
+  border-bottom: 1px solid var(--border-color-light);
+  padding-bottom: var(--spacing-xs);
+}
+
+/* Adjusted for danger subtitle in delete account section */
+.subTitleDanger {
+  color: var(--color-danger);
+  border-bottom-color: var(--color-danger);
+}
+
+.text {
+  color: var(--text-color-secondary); /* General text color for descriptions */
+}
+
+.label {
+  color: var(--text-color-primary); /* Bold labels for information */
+  font-weight: var(--font-weight-bold);
+  margin-right: var(--spacing-xs);
+}
+
+.value {
+  color: var(--text-color-secondary); /* Value text color */
+}
+
+/* Button styles (reusing patterns from other components) */
+.button {
+  padding: 0.75rem 1.5rem;
+  border-radius: var(--radius);
+  border: none;
+  cursor: pointer;
+  font-size: var(--font-size-p);
+  font-weight: var(--font-weight-bold);
+  transition: background-color var(--transition-ease), transform 0.2s ease, box-shadow var(--transition-ease);
+  color: white;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: var(--spacing-sm); /* Default top margin for buttons */
+  margin-right: var(--spacing-sm); /* Default right margin for multiple buttons */
+}
+
+.button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+}
+
+.button:active {
+  transform: translateY(0);
+  box-shadow: none;
+}
+
+.buttonPrimary {
+  background-color: var(--primary);
+  box-shadow: 0 4px 8px rgba(var(--primary-rgb), 0.2);
+}
+
+.buttonPrimary:hover {
+  background-color: var(--color-primary-hover);
+  filter: brightness(1.05);
+}
+
+.buttonDanger {
+  background-color: var(--color-danger);
+  box-shadow: 0 4px 8px rgba(var(--color-danger-rgb), 0.2);
+}
+
+.buttonDanger:hover {
+  background-color: var(--color-danger-hover);
+}
+
+.link {
+  color: var(--primary);
+  text-decoration: none;
+  transition: color var(--transition-ease), text-decoration var(--transition-ease);
+  font-weight: var(--font-weight-bold);
+}
+
+.link:hover {
+  text-decoration: underline;
+  color: var(--color-primary-hover);
+}
+
+/* Table styles (Activity Log) */
+.activityTable {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: var(--spacing-md);
+  /* Background and shadow managed by .section */
+}
+
+.activityTable th,
+.activityTable td {
+  text-align: left;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-bottom: 1px solid var(--border-color-light);
+  color: var(--text-color-secondary);
+}
+
+.activityTable th {
+  font-weight: var(--font-weight-bold);
+  color: var(--text-color-primary);
+  background-color: var(--border-color-light); /* Lighter background for headers */
+  text-transform: uppercase;
+  font-size: 0.9rem;
+  letter-spacing: 0.03em;
+}
+
+/* Specific table cell colors */
+.activityTable td {
+  color: var(--text-color-secondary);
+}
+
+/* List item styles (Connected Devices, App Permissions) */
+.listItem {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--spacing-sm);
+  padding: var(--spacing-sm);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color-light);
+  background-color: var(--border-color-light); /* A slightly lighter background than section */
+  transition: background-color var(--transition-ease), border-color var(--transition-ease), box-shadow var(--transition-ease);
+}
+
+.listItem:hover {
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    background-color: rgba(var(--primary-rgb), 0.05); /* Very subtle highlight on hover */
+    border-color: var(--primary); /* Highlight border on hover */
+}
+
+.listItem div:first-child {
+  flex-grow: 1; /* Allow content to take available space */
+}
+
+/* Styles for current device indicator */
+.currentDeviceIndicator {
+  color: var(--primary); /* Use primary color for "Current Session" text */
+  font-weight: var(--font-weight-bold);
+}
+
+/* === Modal Styles (Vanguardista) === */
+.modalOverlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.75);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 1000;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: fadeIn 0.3s ease-out forwards; /* Fade in animation */
+}
+
+.modalContent {
+  background-color: var(--card-bg-light);
+  padding: var(--spacing-xl); /* More generous padding */
+  border-radius: var(--border-radius-card);
+  box-shadow: var(--shadow-hover); /* Stronger shadow for modal */
+  max-width: 520px; /* Slightly larger modal */
+  width: 90%;
+  text-align: center;
+  color: var(--color-text-main);
+  border: 1px solid var(--border-color-dark);
+  position: relative;
+  animation: slideIn 0.3s ease-out forwards; /* Slide in animation */
+}
+
+.modalTitle {
+  font-size: var(--font-size-h3);
+  font-weight: var(--font-weight-extrabold);
+  margin-bottom: var(--spacing-sm);
+  color: var(--text-color-primary);
+}
+
+.modalMessage {
+  font-size: 1.15rem; /* Slightly larger text */
+  color: var(--text-color-secondary);
+  margin-bottom: var(--spacing-lg); /* More space */
+  line-height: var(--line-height-base);
+}
+
+.modalActions {
+  display: flex;
+  justify-content: center;
+  gap: var(--spacing-md); /* Consistent gap */
+  margin-top: var(--spacing-lg);
+}
+
+.modalButton {
+  padding: 0.8rem 2rem;
+  border-radius: var(--radius);
+  border: none;
+  cursor: pointer;
+  font-size: var(--font-size-p);
+  font-weight: var(--font-weight-bold);
+  transition: background-color var(--transition-ease), transform 0.1s ease-in-out, box-shadow var(--transition-ease);
+}
+
+.modalButton:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
+}
+
+.modalButton:active {
+  transform: translateY(0);
+  box-shadow: none;
+}
+
+.modalConfirmButton {
+  background-color: var(--color-danger);
+  color: white;
+}
+
+.modalConfirmButton:hover {
+  background-color: var(--color-danger-hover);
+}
+
+.modalCancelButton {
+  background-color: var(--border-color-dark); /* Use a neutral grey for cancel */
+  color: var(--text-color-primary); /* Darker text for contrast */
+}
+
+.modalCancelButton:hover {
+  filter: brightness(1.1); /* Slightly brighter on hover */
+}
+
+.modalInfoButton {
+  background-color: var(--primary);
+  color: white;
+}
+
+.modalInfoButton:hover {
+  background-color: var(--color-primary-hover);
+}
+
+/* Animations */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideIn {
+  from { transform: translateY(-50px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+/* === Responsiveness === */
+@media (max-width: 768px) {
+  .container {
+    padding: var(--spacing-md);
+  }
+
+  .title {
+    font-size: clamp(2rem, 8vw, var(--font-size-hero));
+  }
+
+  .section {
+    padding: var(--spacing-md);
+  }
+
+  .activityTable {
+    display: block;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+
+  .activityTable thead, .activityTable tbody, .activityTable th, .activityTable td, .activityTable tr {
+    display: block;
+  }
+
+  .activityTable th {
+    text-align: right;
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+
+  .activityTable td {
+    border-bottom: none;
+    position: relative;
+    padding-left: 50%;
+    text-align: right;
+  }
+
+  .activityTable td::before {
+    content: attr(data-label);
+    position: absolute;
+    left: 0;
+    width: 45%;
+    padding-left: var(--spacing-sm);
+    font-weight: var(--font-weight-bold);
+    text-align: left;
+    color: var(--text-color-primary);
+  }
+
+  .listItem {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-xs);
+  }
+
+  .listItem button {
+    width: 100%; /* Full width buttons for small screens */
+    margin-top: var(--spacing-sm);
+    margin-right: 0;
+  }
+
+  .modalContent {
+    padding: var(--spacing-md); /* Reduced padding for smaller screens */
+  }
+
+  .modalActions {
+    flex-direction: column; /* Stack buttons in modal */
+    gap: var(--spacing-sm);
+  }
+
+  .modalButton {
+    width: 100%;
+  }
+}
