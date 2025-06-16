@@ -18,7 +18,11 @@
   text-align: center;
   font-weight: var(--font-weight-extrabold);
   line-height: 1.2;
-  background: linear-gradient(45deg, var(--gradient-start), var(--gradient-end));
+  background: linear-gradient(
+    45deg,
+    var(--gradient-start),
+    var(--gradient-end)
+  );
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   padding-bottom: var(--spacing-xs); /* Pequeño padding para el gradiente */
@@ -30,7 +34,6 @@
   font-size: var(--font-size-p);
   color: var(--text-color-secondary);
 }
-
 
 /* Títulos de sección */
 .sectionTitle {
@@ -73,7 +76,8 @@
   background-position: right 0.75rem center;
   background-size: 1.25em auto;
   cursor: pointer;
-  transition: border-color var(--transition-ease), background-color var(--transition-ease), box-shadow var(--transition-ease);
+  transition: border-color var(--transition-ease),
+    background-color var(--transition-ease), box-shadow var(--transition-ease);
 }
 
 .toneSelect:focus {
@@ -105,9 +109,10 @@
 /* Estilo para el botón de asistente activo */
 .assistantButton.active {
   border-width: 2px; /* Borde más grueso para el activo */
-  background-color: rgba(var(--primary-rgb), 0.1); /* Fondo sutil con color primario */
-  color: var(--primary); /* Texto del color primario */
-  box-shadow: 0 0 0 2px rgba(var(--primary-rgb), 0.3); /* Anillo de foco sutil */
+  background-color: var(--active-color); /* Usa la variable CSS para el color de fondo */
+  color: #ffffff; /* Texto blanco para contraste con los colores vivos */
+  box-shadow: 0 0 0 2px var(--active-color); /* Anillo de foco sutil */
+  border-color: var(--active-color); /* Borde del color activo */
 }
 
 /* Efecto hover general para los botones de asistente */
@@ -127,7 +132,8 @@
   border-radius: var(--radius); /* Más redondeado para un look moderno */
   color: var(--color-text-main);
   margin-bottom: var(--spacing-md); /* Espaciado consistente */
-  transition: border-color var(--transition-ease), box-shadow var(--transition-ease);
+  transition: border-color var(--transition-ease),
+    box-shadow var(--transition-ease);
 }
 
 .searchInput:focus {
@@ -241,7 +247,6 @@
   font-size: var(--font-size-p);
   color: var(--text-color-secondary);
 }
-
 
 /* === Responsiveness === */
 @media (max-width: 768px) {

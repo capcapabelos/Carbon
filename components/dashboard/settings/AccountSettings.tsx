@@ -52,12 +52,13 @@ export default function AccountSettings() {
     const title = `Full name: ${fullName || '—'}, Role: ${role}, Industry: ${industry || '—'}`;
 
     try {
-      await fetch('/api/brain/items', {
+      // Ruta de API actualizada a /api/brain
+      await fetch('/api/brain', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId: userId,
-          storeKey: 'purple', // Se mantiene 'purple' como está en tu código original
+          storeKey: 'blue', // ¡Cambiado a 'blue' por defecto!
           type: 'text',
           title,
           content,
@@ -66,7 +67,7 @@ export default function AccountSettings() {
           category: 'profile',
         }),
       });
-      console.log('✅ Ajustes de cuenta guardados exitosamente.');
+      console.log('✅ Ajustes de cuenta guardados exitosamente en la card blue.');
       // Opcional: Añadir un mensaje de éxito al usuario
     } catch (err) {
       console.error('❌ Error al guardar la información de la cuenta:', err);
@@ -88,7 +89,7 @@ export default function AccountSettings() {
 
     try {
       console.log('🔗 Redirigiendo al perfil de usuario de Clerk para el cambio de contraseña...');
-      // ¡Aquí está el cambio! Redirige a tu ruta interna del perfil de usuario
+      // Redirige a tu ruta interna del perfil de usuario
       window.location.assign('/user-profile');
       console.log('✅ Redirección a /user-profile iniciada.');
     } catch (err) {
@@ -113,12 +114,13 @@ export default function AccountSettings() {
     const title = `User Domain: ${customDomain || '—'}`;
 
     try {
-      await fetch('/api/brain/items', {
+      // Ruta de API actualizada a /api/brain
+      await fetch('/api/brain', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId: userId,
-          storeKey: 'purple', // Se mantiene 'purple' como está en tu código original
+          storeKey: 'blue', // ¡Cambiado a 'blue' por defecto!
           type: 'text',
           title,
           content,
@@ -127,7 +129,7 @@ export default function AccountSettings() {
           category: 'domain',
         }),
       });
-      console.log('✅ Dominio personalizado guardado exitosamente.');
+      console.log('✅ Dominio personalizado guardado exitosamente en la card blue.');
     } catch (err) {
       console.error('❌ Error al guardar el dominio personalizado:', err);
     } finally {
