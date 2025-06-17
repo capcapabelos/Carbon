@@ -1,31 +1,114 @@
 /* @/styles/dashboard.module.css */
 
-/* Call to Action Section */
+/* --- Call to Action Section --- */
 .callToActionSection {
+  /* Box Model & Layout */
+  width: 100%;
+  max-width: 900px; /* Incrementamos ligeramente el max-width para pantallas grandes */
+  margin: 0 auto; /* Centrar el bloque CTA en su contenedor */
+  padding: clamp(2rem, 5vw, 4rem) clamp(1.5rem, 4vw, 3rem); /* Espaciado interno fluido y responsivo */
+  box-sizing: border-box; /* Asegurar que padding no añada ancho extra */
+
+  /* Estilos Visuales */
+  background-color: var(--cta-bg, #f0f4f8); /* Fondo dinámico con fallback */
+  border-radius: var(--border-radius-card, 12px); /* Bordes redondeados con fallback */
+  box-shadow: var(--shadow-elevation-medium, 0 8px 30px rgba(0, 0, 0, 0.08)); /* Sombra más pronunciada pero elegante con fallback */
   text-align: center;
-  padding: 3rem 1.5rem;
-  background-color: var(--cta-bg); /* Fondo dinámico usando variable global */
-  border-radius: var(--border-radius-card); /* Usar la variable global */
-  box-shadow: 0 5px 20px rgba(0, 0, 0, 0.08); /* Sombra estándar */
-  width: 100%; /* Ensure it takes full width of wrapper */
-  max-width: 800px; /* Limit width for readability */
+  display: flex; /* Usar Flexbox para alinear el contenido internamente */
+  flex-direction: column; /* Apilar elementos verticalmente */
+  justify-content: center; /* Centrar contenido verticalmente */
+  align-items: center; /* Centrar contenido horizontalmente */
+
+  /* Transiciones Suaves (para futuras interacciones o estados) */
+  transition: all 0.3s ease-in-out; /* Transiciones elegantes para propiedades cambiantes */
+}
+
+/* Innovación: Hover sutil para un toque de interactividad */
+.callToActionSection:hover {
+  transform: translateY(-3px); /* Pequeño levantamiento al pasar el ratón */
+  box-shadow: var(--shadow-elevation-large, 0 12px 40px rgba(0, 0, 0, 0.12)); /* Sombra más intensa al pasar el ratón */
 }
 
 .callToActionSection p {
-  font-size: clamp(1.1rem, 2vw, 1.4rem); /* Responsive font size */
-  color: var(--cta-text-color); /* Color de texto dinámico usando variable global */
-  line-height: 1.6;
-  max-width: 600px;
-  margin: 0 auto;
+  /* Tipografía Responsiva y Legible */
+  font-size: clamp(1.1rem, 2.5vw, 1.55rem); /* Rango de tamaño de fuente más amplio y fluido */
+  color: var(--cta-text-color, #334155); /* Color de texto con fallback */
+  line-height: 1.7; /* Mayor interlineado para mejor legibilidad */
+  max-width: 700px; /* Aumentamos el max-width para el texto en pantallas grandes */
+  margin: 0 auto 1.5rem auto; /* Centrar párrafo y añadir margen inferior */
   font-weight: 500;
+  letter-spacing: -0.01em; /* Ajuste sutil del espaciado entre letras para mejor óptica */
+  text-rendering: optimizeLegibility; /* Optimización de renderizado de texto */
 }
 
-/* Media Queries de dashboard.module.css si tienes */
-@media (max-width: 768px) {
+/* Innovación: Estilos para el texto resaltado dentro del párrafo (si se necesitara) */
+.callToActionSection p strong {
+  font-weight: 700;
+  color: var(--cta-highlight-color, #1a202c); /* Un color más oscuro para resaltar */
+}
+
+/* --- Media Queries Avanzadas y Adaptativas --- */
+
+/* Pantallas muy pequeñas (móviles en orientación retrato) */
+@media (max-width: 480px) {
   .callToActionSection {
-    padding: 2rem 1rem;
+    padding: clamp(1.5rem, 6vw, 2rem) clamp(1rem, 5vw, 1.5rem);
+    border-radius: var(--border-radius-card-sm, 8px); /* Bordes ligeramente menos pronunciados */
   }
+
   .callToActionSection p {
-    font-size: clamp(1rem, 3.5vw, 1.2rem);
+    font-size: clamp(1rem, 4vw, 1.1rem);
+    line-height: 1.6;
+    margin-bottom: 1rem;
   }
 }
+
+/* Innovación: Breakpoint para tabletas en orientación retrato (o dispositivos intermedios) */
+@media (min-width: 481px) and (max-width: 768px) {
+  .callToActionSection {
+    padding: clamp(2rem, 4vw, 3rem) clamp(1.5rem, 3.5vw, 2.5rem);
+  }
+
+  .callToActionSection p {
+    font-size: clamp(1.05rem, 2.8vw, 1.3rem);
+    line-height: 1.65;
+  }
+}
+
+/* Innovación: Breakpoint para pantallas grandes (desktops y laptops) */
+@media (min-width: 1024px) {
+  .callToActionSection {
+    padding: clamp(3rem, 4vw, 5rem) clamp(2.5rem, 3vw, 4rem);
+    max-width: 1000px; /* Permitir que sea un poco más ancho en pantallas muy grandes */
+  }
+
+  .callToActionSection p {
+    font-size: clamp(1.2rem, 1.8vw, 1.7rem);
+    max-width: 800px; /* Mayor ancho para el texto */
+  }
+}
+
+/* Innovación: Estilos para modos de accesibilidad (e.g., alto contraste) */
+@media (prefers-contrast: high) {
+  .callToActionSection {
+    box-shadow: 0 0 0 2px var(--high-contrast-border, black); /* Borde claro en alto contraste */
+  }
+}
+
+/* Innovación: Animaciones sutiles al cargar el componente (opcional, requiere JS para trigger) */
+/*
+.callToActionSection.is-loaded {
+  animation: fadeInScaleUp 0.6s ease-out forwards;
+}
+
+@keyframes fadeInScaleUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+*/

@@ -5,9 +5,9 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser, useAuth } from '@clerk/nextjs';
 import { useRouter } from 'next/navigation';
 import React from 'react';
-import { motion, AnimatePresence } from 'framer-motion'; // Import motion for animations
-import styles from '@/components/dashboard/ui/SecuritySettings.module.css'; // Correct import for CSS Module
-import Link from 'next/link'; // <--- ADD THIS IMPORT STATEMENT
+import { motion, AnimatePresence } from 'framer-motion';
+import styles from '@/components/dashboard/ui/SecuritySettings.module.css';
+import Link from 'next/link';
 
 export default function SecuritySettings() {
   const { darkMode } = useDarkMode();
@@ -105,6 +105,8 @@ export default function SecuritySettings() {
       "¡Atención! Vas a cerrar sesión en **todos** los dispositivos, incluyendo el actual. ¿Deseas continuar?",
       "confirm",
       async () => {
+        // Keep only the current device in the list for simulation purposes, if needed.
+        // For a real scenario, you might clear all devices from the backend.
         setConnectedDevices(connectedDevices.filter(device => device.current));
         try {
           await signOut();
@@ -193,7 +195,7 @@ export default function SecuritySettings() {
           Añade una capa extra de seguridad a tu cuenta. Requiere un código de tu dispositivo móvil además de tu contraseña.
         </p>
 
-        <div style={{ display: 'flex', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+        <div className={styles.infoRow}> {/* Nueva clase para la fila de info */}
           <span className={styles.label}>Estado:</span>
           <span className={styles.value} style={{ color: user?.twoFactorEnabled ? 'var(--color-success)' : 'var(--color-danger)' }}>
             {user?.twoFactorEnabled ? 'Habilitado' : 'Deshabilitado'}
@@ -201,23 +203,23 @@ export default function SecuritySettings() {
         </div>
 
         <div>
-          <p className={styles.text} style={{ marginBottom: '1rem' }}>
+          <p className={styles.text}>
             Para activar, desactivar o gestionar los códigos de recuperación de 2FA, dirígete directamente a tu perfil de usuario.
           </p>
           <button className={`${styles.button} ${styles.buttonPrimary}`} onClick={handleManage2FA}>
             Gestionar 2FA
           </button>
           {recoveryCodes.length > 0 && (
-            <div style={{ marginTop: '1.5rem', borderTop: '1px dashed var(--border-color-light)', paddingTop: '1.5rem' }}>
-              <p className={styles.label} style={{ marginBottom: '0.5rem' }}>Tus códigos de recuperación:</p>
-              <ul style={{ listStyleType: 'none', paddingLeft: 0, margin: 0, display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <div className={styles.recoveryCodesContainer}> {/* Clase para el contenedor de códigos */}
+              <p className={styles.label}>Tus códigos de recuperación:</p>
+              <ul className={styles.recoveryCodesList}> {/* Clase para la lista de códigos */}
                 {recoveryCodes.map((code, index) => (
-                  <li key={index} className={styles.value} style={{ backgroundColor: darkMode ? '#333' : '#f0f0f0', padding: '0.5rem 1rem', borderRadius: '5px', fontFamily: 'monospace' }}>
+                  <li key={index} className={styles.recoveryCodeItem}> {/* Clase para cada código */}
                     {code}
                   </li>
                 ))}
               </ul>
-              <button className={`${styles.button} ${styles.buttonPrimary}`} onClick={handleGenerateNewRecoveryCodes} style={{ marginTop: '1.5rem' }}>
+              <button className={`${styles.button} ${styles.buttonPrimary}`} onClick={handleGenerateNewRecoveryCodes}>
                 Generar Nuevos Códigos
               </button>
             </div>
@@ -236,15 +238,15 @@ export default function SecuritySettings() {
         <p className={styles.text}>
           Revisa un historial de acciones importantes en tu cuenta, incluyendo inicios de sesión y cambios clave.
         </p>
-        <div style={{ overflowX: 'auto', borderRadius: '8px', border: '1px solid var(--border-color-light)' }}>
+        <div className={styles.tableWrapper}> {/* Wrapper para controlar el overflow de la tabla */}
           <table className={styles.activityTable}>
             <thead>
               <tr>
-                <th className={styles.th} data-label="Fecha/Hora">Fecha/Hora</th>
-                <th className={styles.th} data-label="Acción">Acción</th>
-                <th className={styles.th} data-label="Usuario">Usuario</th>
-                <th className={styles.th} data-label="Dirección IP">Dirección IP</th>
-                <th className={styles.th} data-label="Detalles">Detalles</th>
+                <th className={styles.th}>Fecha/Hora</th>
+                <th className={styles.th}>Acción</th>
+                <th className={styles.th}>Usuario</th>
+                <th className={styles.th}>Dirección IP</th>
+                <th className={styles.th}>Detalles</th>
               </tr>
             </thead>
             <tbody>
@@ -260,7 +262,7 @@ export default function SecuritySettings() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={5} className={styles.td} style={{ textAlign: 'center', padding: '2rem' }}>No hay actividad reciente para mostrar.</td>
+                  <td colSpan={5} className={styles.tdNoData}>No hay actividad reciente para mostrar.</td>
                 </tr>
               )}
             </tbody>
@@ -279,34 +281,38 @@ export default function SecuritySettings() {
         <p className={styles.text}>
           Visualiza y gestiona las sesiones activas en tu cuenta. Puedes cerrar sesión en dispositivos individuales.
         </p>
-        <ul style={{ listStyleType: 'none', paddingLeft: 0, margin: 0 }}>
+        <ul className={styles.listContainer}> {/* Clase para el ul de listas */}
           {connectedDevices.length > 0 ? (
             connectedDevices.map((device) => (
               <li key={device.id} className={styles.listItem}>
-                <div>
-                  <span className={styles.label}>Tipo de Dispositivo:</span>
-                  <span className={styles.value}>{device.type} {device.current && <span className={styles.currentDeviceIndicator}>(Sesión Actual)</span>}</span>
-                  <br />
-                  <span className={styles.label}>Ubicación:</span>
-                  <span className={styles.value}>{device.location}</span>
-                  <br />
-                  <span className={styles.label}>Última Actividad:</span>
-                  <span className={styles.value}>{device.lastActivity}</span>
+                <div className={styles.listItemContent}> {/* Nuevo div para el contenido */}
+                  <div className={styles.listItemDetail}>
+                    <span className={styles.label}>Tipo de Dispositivo:</span>
+                    <span className={styles.value}>{device.type} {device.current && <span className={styles.currentDeviceIndicator}>(Sesión Actual)</span>}</span>
+                  </div>
+                  <div className={styles.listItemDetail}>
+                    <span className={styles.label}>Ubicación:</span>
+                    <span className={styles.value}>{device.location}</span>
+                  </div>
+                  <div className={styles.listItemDetail}>
+                    <span className={styles.label}>Última Actividad:</span>
+                    <span className={styles.value}>{device.lastActivity}</span>
+                  </div>
                 </div>
                 {!device.current && (
-                  <button className={`${styles.button} ${styles.buttonDanger}`} onClick={() => handleRevokeDevice(device.id)}>
+                  <button className={`${styles.button} ${styles.buttonDanger} ${styles.listItemButton}`} onClick={() => handleRevokeDevice(device.id)}>
                     Cerrar Sesión
                   </button>
                 )}
               </li>
             ))
           ) : (
-            <li className={styles.listItem} style={{ justifyContent: 'center' }}>
-              <p className={styles.value} style={{ textAlign: 'center', margin: 0 }}>No hay dispositivos conectados.</p>
+            <li className={styles.listItemEmpty}> {/* Clase para mensaje de lista vacía */}
+              <p className={styles.value}>No hay dispositivos conectados.</p>
             </li>
           )}
         </ul>
-        <button className={`${styles.button} ${styles.buttonDanger}`} onClick={handleRevokeAllDevices} style={{ width: '100%' }}>
+        <button className={`${styles.button} ${styles.buttonDanger} ${styles.fullWidthButton}`} onClick={handleRevokeAllDevices}> {/* Clase para botón de ancho completo */}
           Cerrar Sesión en Todos los Dispositivos
         </button>
       </motion.div>
@@ -322,25 +328,28 @@ export default function SecuritySettings() {
         <p className={styles.text}>
           Revisa y revoca el acceso de aplicaciones de terceros que se han conectado a tu cuenta vía OAuth.
         </p>
-        <ul style={{ listStyleType: 'none', paddingLeft: 0, margin: 0 }}>
+        <ul className={styles.listContainer}> {/* Clase para el ul de listas */}
           {appPermissions.length > 0 ? (
             appPermissions.map((app) => (
               <li key={app.id} className={styles.listItem}>
-                <div>
-                  <span className={styles.label}>Aplicación:</span>
-                  <span className={styles.value}>{app.name}</span>
-                  <br />
-                  <span className={styles.label}>Acceso:</span>
-                  <span className={styles.value}>{app.access}</span>
+                <div className={styles.listItemContent}> {/* Nuevo div para el contenido */}
+                  <div className={styles.listItemDetail}>
+                    <span className={styles.label}>Aplicación:</span>
+                    <span className={styles.value}>{app.name}</span>
+                  </div>
+                  <div className={styles.listItemDetail}>
+                    <span className={styles.label}>Acceso:</span>
+                    <span className={styles.value}>{app.access}</span>
+                  </div>
                 </div>
-                <button className={`${styles.button} ${styles.buttonDanger}`} onClick={() => handleRevokeAppPermission(app.id)}>
+                <button className={`${styles.button} ${styles.buttonDanger} ${styles.listItemButton}`} onClick={() => handleRevokeAppPermission(app.id)}>
                   Revocar Acceso
                 </button>
               </li>
             ))
           ) : (
-            <li className={styles.listItem} style={{ justifyContent: 'center' }}>
-              <p className={styles.value} style={{ textAlign: 'center', margin: 0 }}>No hay aplicaciones de terceros conectadas.</p>
+            <li className={styles.listItemEmpty}> {/* Clase para mensaje de lista vacía */}
+              <p className={styles.value}>No hay aplicaciones de terceros conectadas.</p>
             </li>
           )}
         </ul>
@@ -357,8 +366,8 @@ export default function SecuritySettings() {
         <p className={styles.text}>
           Accede a nuestra política de privacidad y términos de servicio para entender mejor cómo gestionamos tus datos.
         </p>
-        <ul style={{ listStyleType: 'none', paddingLeft: 0, margin: 0, marginTop: '1rem' }}>
-          <li style={{ marginBottom: '0.75rem' }}>
+        <ul className={styles.legalLinksList}> {/* Nueva clase para la lista de enlaces */}
+          <li>
             <Link
               href="/legal/privacy-policy"
               onClick={(e) => { e.preventDefault(); router.push('/legal/privacy-policy'); }}
@@ -392,7 +401,7 @@ export default function SecuritySettings() {
         <p className={styles.text}>
           ¡Cuidado! Esta acción es **irreversible**. Eliminará permanentemente tu cuenta y todos los datos asociados a ella.
         </p>
-        <button className={`${styles.button} ${styles.buttonDanger}`} onClick={handleDeleteAccount}>
+        <button className={`${styles.button} ${styles.buttonDanger} ${styles.fullWidthButton}`} onClick={handleDeleteAccount}> {/* Clase para botón de ancho completo */}
           Eliminar Mi Cuenta
         </button>
       </motion.div>
@@ -417,21 +426,7 @@ export default function SecuritySettings() {
               {/* Optional close button for modal (top right corner) */}
               <button
                 onClick={handleModalClose}
-                style={{
-                  position: 'absolute',
-                  top: '1rem',
-                  right: '1rem',
-                  background: 'none',
-                  border: 'none',
-                  color: darkMode ? 'var(--text-color-secondary)' : '#888',
-                  cursor: 'pointer',
-                  fontSize: '1.5rem',
-                  lineHeight: 1,
-                  padding: '0.2rem',
-                  borderRadius: '50%',
-                  transition: 'background-color 0.2s ease, color 0.2s ease',
-                  zIndex: 10, // Ensure it's clickable
-                }}
+                className={styles.modalCloseButton}
               >
                 &times;
               </button>
