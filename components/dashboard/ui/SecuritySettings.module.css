@@ -1,5 +1,3 @@
-/* components/dashboard/ui/SecuritySettings.module.css */
-
 .container {
   padding: var(--spacing-lg);
   max-width: 1000px; /* Ancho consistente con Billing/Connections */
