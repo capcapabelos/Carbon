@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Sparkles, Check } from 'lucide-react'; // Importamos Sparkles y Check para el tick
+import { Send, Plus, Sparkles, Check, Menu, ArrowLeft } from 'lucide-react'; // Importamos Sparkles, Check, Menu, ArrowLeft
 import { summarizeMessage } from '@/lib/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -15,7 +15,7 @@ export default function TariqPage() {
   const { t } = useLanguage();
 
   const assistantName = "Tariq";
-  const storeKey = 'blue'; // Usando 'blue' como el storeKey para todos los asistentes
+  const storeKey = 'blue';
 
   const [messages, setMessages] = useState([
     {
@@ -29,8 +29,9 @@ export default function TariqPage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const messageRefs = useMessageRefs(messages.length);
 
-  // Estado para manejar la animación del tick en el botón "Guardar en Brain"
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
+  const [isMobile, setIsMobile] = useState(false); // New state to track mobile size
+  const [showMobileSidebar, setShowMobileSidebar] = useState(false); // New state for mobile sidebar visibility
 
   // Colores y gradientes de Tariq
   const tariqGradient = 'linear-gradient(135deg, #4f73e5, #a447e7)'; // Azul a Morado
@@ -47,6 +48,23 @@ export default function TariqPage() {
   const textColor = darkMode ? '#e2e8f0' : '#2d3748';
   const borderColor = darkMode ? '#4a5568' : '#cbd5e0'; // Bordes sutiles
 
+  // --- Effect for Mobile View Detection ---
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(max-width: 767px)');
+    const handleMediaQueryChange = (event: MediaQueryListEvent) => {
+      setIsMobile(event.matches);
+      if (!event.matches) {
+        setShowMobileSidebar(false); // Hide sidebar if transitioning to desktop
+      }
+    };
+
+    setIsMobile(mediaQuery.matches);
+    mediaQuery.addEventListener('change', handleMediaQueryChange);
+    return () => {
+      mediaQuery.removeEventListener('change', handleMediaQueryChange);
+    };
+  }, []); // Run only once on mount
+
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, loading]);
@@ -57,47 +75,41 @@ export default function TariqPage() {
       return;
     }
 
-    // Activa la animación del tick
     setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: true }));
 
     const body = {
       userId: user.id,
-      storeKey: storeKey, // Aseguramos que se envía 'blue'
-      type: 'text', // Los mensajes del chat son de tipo texto
-      title: `Mensaje de Tariq - ${new Date().toLocaleTimeString()}`, // Título por defecto
+      storeKey: storeKey,
+      type: 'text',
+      title: `Mensaje de ${assistantName} - ${new Date().toLocaleTimeString()}`,
       content: text,
-      source: 'chat-tariq', // Fuente específica para Tariq
+      source: `chat-${assistantName.toLowerCase()}`,
       category: null,
-      fileUrl: null, // No aplica para mensajes de texto
-      position: 0, // Por defecto
-      createdAt: new Date().toISOString(), // Fecha de creación
+      fileUrl: null,
+      position: 0,
+      createdAt: new Date().toISOString(),
     };
 
     try {
-      // ✅ CAMBIO CLAVE: Cambiar el endpoint a /api/brain
       const res = await fetch('/api/brain', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
 
-      // Es crucial parsear la respuesta JSON del servidor
-      const data = await res.json(); 
+      const data = await res.json();
 
       if (data.success) {
         console.log('✅ Guardado en Brain:', text);
       } else {
         console.error('❌ Error guardando en Brain:', data.error);
-        // Puedes agregar una notificación visual de error si lo deseas
       }
     } catch (err) {
       console.error('❌ Error de red o al procesar la respuesta al guardar en Brain:', err);
-      // Notificación de error de red
     } finally {
-      // Desactiva la animación del tick después de un breve momento
       setTimeout(() => {
         setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: false }));
-      }, 800); // Duración de la animación del tick
+      }, 800);
     }
   };
 
@@ -107,18 +119,18 @@ export default function TariqPage() {
     if (!value) return;
 
     if (!isLoaded || !user || !user.id) {
-      setMessages(prev => [...prev, { from: 'tariq', text: t('tariqPage.authError') }]);
-      console.error('Error: Usuario no autenticado o ID no disponible para Tariq.');
+      setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: t('tariqPage.authError') }]);
+      console.error(`Error: Usuario no autenticado o ID no disponible para ${assistantName}.`);
       return;
     }
     const currentUserId = user.id;
 
+    const prevHistory = messages.slice(-4).filter(m => m.from === 'user' || m.from === assistantName.toLowerCase())
+      .map(m => ({ role: m.from === 'user' ? 'user' : 'assistant', content: m.text }));
+
     const userMessage = { from: 'user', text: value };
     setMessages(prev => [...prev, userMessage]);
     if (inputRef.current) inputRef.current.value = '';
-
-    const prevHistory = messages.slice(-4).filter(m => m.from === 'user' || m.from === 'tariq')
-      .map(m => ({ role: m.from === 'user' ? 'user' : 'assistant', content: m.text }));
 
     setLoading(true);
     try {
@@ -130,16 +142,16 @@ export default function TariqPage() {
 
       const data = await res.json();
       if (data.output) {
-        setMessages(prev => [...prev, { from: 'tariq', text: data.output }]);
+        setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: data.output }]);
         if (value.length > 8) {
           const summary = summarizeMessage(value);
           setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
         }
       } else {
-        setMessages(prev => [...prev, { from: 'tariq', text: t('tariqPage.processError') }]);
+        setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: t('tariqPage.processError') }]);
       }
     } catch {
-      setMessages(prev => [...prev, { from: 'tariq', text: t('tariqPage.contactError') }]);
+      setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: t('tariqPage.contactError') }]);
     } finally {
       setLoading(false);
     }
@@ -147,9 +159,12 @@ export default function TariqPage() {
 
   const handleNewChat = () => {
     setMessages([
-      { from: 'tariq', text: t('tariqPage.initialGreeting', { assistantName: assistantName }) },
+      { from: assistantName.toLowerCase(), text: t('tariqPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
+    if (isMobile) {
+      setShowMobileSidebar(false); // Close sidebar after starting new chat on mobile
+    }
   };
 
   const scrollToMessage = (index: number) => {
@@ -158,9 +173,13 @@ export default function TariqPage() {
     if (messageElement && container) {
       const relativeOffset = messageElement.offsetTop - container.offsetTop;
       container.scrollTo({ top: relativeOffset - 40, behavior: 'smooth' });
+      if (isMobile) {
+        setShowMobileSidebar(false); // Close sidebar after clicking history item on mobile
+      }
     }
   };
 
+  // Conditional rendering for loading and not authenticated states
   if (!isLoaded) {
     return (
       <div style={{
@@ -207,25 +226,86 @@ export default function TariqPage() {
         background: pageBg,
         color: textColor,
         fontFamily: `'Inter', 'Segoe UI', sans-serif`,
-        borderRadius: '1rem',
+        borderRadius: isMobile ? '0' : '1rem', // No border radius on mobile for full screen
         overflow: 'hidden',
-        transition: 'background 0.3s ease, color 0.3s ease',
-        boxShadow: '0 8px 30px rgba(0,0,0,0.2)',
+        transition: 'background 0.3s ease, color 0.3s ease, border-radius 0.3s ease',
+        boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', // No shadow on mobile
+        flexDirection: isMobile ? 'column' : 'row', // Stack vertically on mobile
       }}
     >
-      {/* Sidebar */}
+      {/* Mobile Header (Conditional) */}
+      {isMobile && !showMobileSidebar && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '1rem',
+            backgroundColor: darkMode ? '#1a202c' : '#f8fbfc', // Match pageBg
+            borderBottom: darkMode ? '1px solid #2d3748' : '1px solid #e2e8f0',
+            flexShrink: 0,
+          }}
+        >
+          <button
+            onClick={() => setShowMobileSidebar(true)}
+            aria-label="Open chat history"
+            style={{
+              background: 'none',
+              border: 'none',
+              color: textColor,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+            }}
+          >
+            <Menu size={24} />
+            <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{assistantName}</span>
+          </button>
+          {/* Optional: Add a profile picture or more controls here */}
+        </div>
+      )}
+
+      {/* Sidebar (Conditional Rendering and Positioning for Mobile) */}
       <aside
         style={{
-          width: '300px',
+          width: isMobile ? '100%' : '300px', // Full width on mobile
+          height: isMobile ? '100vh' : '100%', // Full height on mobile
+          position: isMobile ? 'fixed' : 'relative', // Fixed on mobile, relative on desktop
+          top: 0,
+          left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0', // Slide in/out
           background: sidebarBg,
           color: darkMode ? '#fff' : '#2d3748',
           padding: '2rem 1.5rem',
           display: 'flex',
           flexDirection: 'column',
-          borderRight: darkMode ? '1px solid #2d3748' : '1px solid #e2e8f0',
-          transition: 'background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
+          borderRight: isMobile ? 'none' : (darkMode ? '1px solid #2d3748' : '1px solid #e2e8f0'), // No border on mobile sidebar
+          transition: 'left 0.3s ease, background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
+          zIndex: 100, // Ensure sidebar is on top on mobile
         }}
       >
+        {/* Mobile Sidebar Header */}
+        {isMobile && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
+            <button
+              onClick={() => setShowMobileSidebar(false)}
+              aria-label="Close chat history"
+              style={{
+                background: 'none',
+                border: 'none',
+                color: darkMode ? '#fff' : '#2d3748',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+              }}
+            >
+              <ArrowLeft size={24} />
+              <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{t('tariqPage.historyTitle')}</span>
+            </button>
+          </div>
+        )}
+
         <div>
           <div
             style={{
@@ -247,7 +327,7 @@ export default function TariqPage() {
             [ Tariq Image Placeholder ]
           </div>
 
-          <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem', color: darkMode ? '#fff' : '#2d3748' }}>Tariq</h2>
+          <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem', color: darkMode ? '#fff' : '#2d3748' }}>{assistantName}</h2>
           <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5, color: darkMode ? '#e2e8f0' : '#4a5568' }}>
             {t('tariqPage.assistantRole')}
           </p>
@@ -286,7 +366,7 @@ export default function TariqPage() {
             overflowY: 'auto',
             paddingRight: '0.5rem',
             scrollbarWidth: 'thin',
-            scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`, // Custom scrollbar
+            scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
           }}
         >
           <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1rem', color: darkMode ? '#e2e8f0' : '#2d3748' }}>{t('tariqPage.historyTitle')}</h4>
@@ -337,84 +417,90 @@ export default function TariqPage() {
       <section
         style={{
           flex: 1,
-          display: 'flex',
+          display: isMobile && showMobileSidebar ? 'none' : 'flex', // Hide chat section if mobile sidebar is open
           flexDirection: 'column',
-          padding: '2.5rem 3rem', // Increased padding for more space
+          padding: isMobile ? '1rem' : '2.5rem 3rem', // Reduced padding for mobile, original for desktop
+          paddingTop: isMobile ? '1rem' : '2.5rem', // Adjust top padding for mobile header, original for desktop
           background: pageBg,
           transition: 'background 0.3s ease',
+          width: isMobile ? '100%' : 'auto', // Full width on mobile
         }}
       >
-        <div style={{ flexShrink: 0, marginBottom: '2rem' }}>
-          <h1
-            style={{
-              fontSize: '2.8rem', // Larger font size for main greeting
-              fontWeight: 800,
-              marginBottom: '0.5rem',
-              color: darkMode ? '#fff' : '#2d3748',
-              letterSpacing: '-0.03em', // Slightly tighter letter spacing
-            }}
-          >
-            {t('tariqPage.welcomeGreeting', { assistantName: assistantName })}
-          </h1>
-          <p style={{ fontSize: '1.2rem', color: darkMode ? '#a0aec0' : '#555', lineHeight: 1.6 }}>
-            {t('tariqPage.howCanIHelp')}
-          </p>
+        {/* Welcome Section (hidden on mobile for full chat experience) */}
+        {!isMobile && (
+          <div style={{ flexShrink: 0, marginBottom: '2rem' }}>
+            <h1
+              style={{
+                fontSize: '2.8rem',
+                fontWeight: 800,
+                marginBottom: '0.5rem',
+                color: darkMode ? '#fff' : '#2d3748',
+                letterSpacing: '-0.03em',
+              }}
+            >
+              {t('tariqPage.welcomeGreeting', { assistantName: assistantName })}
+            </h1>
+            <p style={{ fontSize: '1.2rem', color: darkMode ? '#a0aec0' : '#555', lineHeight: 1.6 }}>
+              {t('tariqPage.howCanIHelp')}
+            </p>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginTop: '1.5rem' }}>
-            {[
-              t('tariqPage.suggestion1'),
-              t('tariqPage.suggestion2'),
-              t('tariqPage.suggestion3'),
-              t('tariqPage.suggestion4'),
-            ].map((suggestion, idx) => (
-              <button
-                key={idx}
-                onClick={() => {
-                  if (inputRef.current) {
-                    inputRef.current.value = suggestion;
-                    handleSubmit({ preventDefault: () => { } } as React.FormEvent);
-                  }
-                }}
-                style={{
-                  backgroundColor: darkMode ? '#2d3748' : '#fff',
-                  border: `1px solid ${borderColor}`, // Lighter border for suggestions
-                  borderRadius: '1.5rem', // More rounded corners
-                  padding: '0.75rem 1.25rem',
-                  fontSize: '0.95rem',
-                  cursor: 'pointer',
-                  color: darkMode ? '#e2e8f0' : '#4a5568',
-                  boxShadow: '0 2px 5px rgba(0,0,0,0.05)',
-                  transition: 'all 0.2s ease',
-                }}
-                onMouseEnter={e => {
-                  e.currentTarget.style.transform = 'translateY(-2px)';
-                  e.currentTarget.style.boxShadow = '0 4px 10px rgba(0,0,0,0.1)';
-                  e.currentTarget.style.borderColor = primaryColor;
-                }}
-                onMouseLeave={e => {
-                  e.currentTarget.style.transform = 'translateY(0)';
-                  e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)';
-                  e.currentTarget.style.borderColor = borderColor;
-                }}
-              >
-                {suggestion}
-              </button>
-            ))}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginTop: '1.5rem' }}>
+              {[
+                t('tariqPage.suggestion1'),
+                t('tariqPage.suggestion2'),
+                t('tariqPage.suggestion3'),
+                t('tariqPage.suggestion4'),
+              ].map((suggestion, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => {
+                    if (inputRef.current) {
+                      inputRef.current.value = suggestion;
+                      handleSubmit({ preventDefault: () => { } } as React.FormEvent);
+                    }
+                  }}
+                  style={{
+                    backgroundColor: darkMode ? '#2d3748' : '#fff',
+                    border: `1px solid ${borderColor}`,
+                    borderRadius: '1.5rem',
+                    padding: '0.75rem 1.25rem',
+                    fontSize: '0.95rem',
+                    cursor: 'pointer',
+                    color: darkMode ? '#e2e8f0' : '#4a5568',
+                    boxShadow: '0 2px 5px rgba(0,0,0,0.05)',
+                    transition: 'all 0.2s ease',
+                  }}
+                  onMouseEnter={e => {
+                    e.currentTarget.style.transform = 'translateY(-2px)';
+                    e.currentTarget.style.boxShadow = '0 4px 10px rgba(0,0,0,0.1)';
+                    e.currentTarget.style.borderColor = primaryColor;
+                  }}
+                  onMouseLeave={e => {
+                    e.currentTarget.style.transform = 'translateY(0)';
+                    e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)';
+                    e.currentTarget.style.borderColor = borderColor;
+                  }}
+                >
+                  {suggestion}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
+        {/* Chat Messages Container */}
         <div
           ref={scrollRef}
           style={{
             flex: 1,
             overflowY: 'auto',
-            paddingRight: '1rem', // Increased padding for scrollbar
+            paddingRight: isMobile ? '0' : '1rem', // No right padding on mobile
+            paddingBottom: '1rem',
             display: 'flex',
             flexDirection: 'column',
             gap: '1rem',
             scrollbarWidth: 'thin',
             scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
-            paddingBottom: '1rem', // Padding at the bottom of the chat history
           }}
         >
           {messages.map((msg, i) => (
@@ -425,28 +511,28 @@ export default function TariqPage() {
                 alignSelf: msg.from === 'user' ? 'flex-end' : 'flex-start',
                 background: msg.from === 'user' ? userBubbleBg : assistantBubbleBg,
                 color: msg.from === 'user' ? userBubbleText : assistantBubbleText,
-                padding: '1rem 1.25rem',
-                borderRadius: '1.25rem', // More rounded bubbles
-                borderTopLeftRadius: msg.from === 'user' ? '1.25rem' : '0.5rem', // Unique corner for conversation flow
+                padding: '0.75rem 1rem', // Slightly smaller padding for bubbles on mobile
+                borderRadius: '1.25rem',
+                borderTopLeftRadius: msg.from === 'user' ? '1.25rem' : '0.5rem',
                 borderTopRightRadius: msg.from === 'user' ? '0.5rem' : '1.25rem',
-                maxWidth: '75%', // Slightly wider bubbles
+                maxWidth: isMobile ? '85%' : '75%', // Wider bubbles on mobile
                 boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
                 position: 'relative',
                 transition: 'all 0.2s ease',
+                fontSize: isMobile ? '0.95rem' : 'inherit', // Slightly smaller text on mobile
               }}
             >
               <MarkdownMessage text={msg.text} />
               {msg.from !== 'user' && (
                 <button
-                  onClick={() => saveToBrain(msg.text, i)} // Pasa el índice del mensaje
+                  onClick={() => saveToBrain(msg.text, i)}
                   title="Guardar en Brain"
                   style={{
                     position: 'absolute',
-                    bottom: '-8px', // Position below the bubble
-                    right: msg.from === 'tariq' ? '-8px' : 'auto', // Adjust for right positioning
-                    left: msg.from === 'tariq' ? 'auto' : '-8px', // Adjust for left positioning
-                    backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'), // Verde cuando se guarda
-                    color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'), // Blanco cuando se guarda
+                    bottom: '-8px',
+                    right: '-8px', // Always on the right for assistant bubbles
+                    backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'),
+                    color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'),
                     borderRadius: '50%',
                     padding: '6px',
                     display: 'flex',
@@ -456,13 +542,13 @@ export default function TariqPage() {
                     cursor: 'pointer',
                     boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
                     transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
-                    transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)', // Efecto de escala al guardar
+                    transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)',
                   }}
                   onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(0.9)')}
                   onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
                   onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
                 >
-                  {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />} {/* Cambia el icono */}
+                  {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />}
                 </button>
               )}
             </div>
@@ -477,10 +563,10 @@ export default function TariqPage() {
                 padding: '0.75rem 1.25rem',
                 borderRadius: '1.25rem',
                 borderTopLeftRadius: '0.5rem',
-                maxWidth: '50%',
+                maxWidth: isMobile ? '85%' : '50%', // Wider on mobile, consistent with other assistant bubbles
                 boxShadow: '0 2px 6px rgba(0,0,0,0.05)',
                 display: 'flex',
-                gap: '0.5rem', // Increased gap for dots
+                gap: '0.5rem',
                 alignItems: 'center',
               }}
             >
@@ -492,16 +578,19 @@ export default function TariqPage() {
           )}
         </div>
 
+        {/* Input Form */}
         <form
           onSubmit={handleSubmit}
           style={{
-            padding: '1.5rem 0', // Increased padding for form area
+            flexShrink: 0,
+            padding: '1rem 0', // Adjusted padding for mobile
             display: 'flex',
-            gap: '1rem',
+            gap: '0.75rem', // Slightly smaller gap for mobile
             alignItems: 'center',
             backgroundColor: pageBg,
             borderTop: `1px solid ${borderColor}`,
             transition: 'background-color 0.3s ease, border-color 0.3s ease',
+            width: '100%',
           }}
         >
           <input
@@ -511,10 +600,10 @@ export default function TariqPage() {
             disabled={loading}
             style={{
               flex: 1,
-              padding: '1.25rem 1.5rem', // Larger input field
-              borderRadius: '2rem', // More rounded input
+              padding: '1rem 1.25rem', // Adjusted padding for input on mobile
+              borderRadius: '2rem',
               border: `1px solid ${borderColor}`,
-              fontSize: '1.05rem',
+              fontSize: '1rem', // Slightly smaller font size for input on mobile
               backgroundColor: darkMode ? '#2d3748' : '#fff',
               color: textColor,
               boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)',
@@ -523,7 +612,7 @@ export default function TariqPage() {
             }}
             onFocus={e => {
               e.target.style.borderColor = primaryColor;
-              e.target.style.boxShadow = `0 0 0 3px ${primaryColor}40`; // Subtle focus ring
+              e.target.style.boxShadow = `0 0 0 3px ${primaryColor}40`;
             }}
             onBlur={e => {
               e.target.style.borderColor = borderColor;
@@ -534,10 +623,10 @@ export default function TariqPage() {
             type="submit"
             disabled={loading}
             style={{
-              background: tariqGradient, // Gradient for the send button
+              background: tariqGradient,
               color: '#fff',
               border: 'none',
-              padding: '1rem',
+              padding: '0.8rem', // Adjusted padding for send button on mobile
               borderRadius: '50%',
               display: 'flex',
               alignItems: 'center',
@@ -551,7 +640,7 @@ export default function TariqPage() {
             onMouseDown={e => { if (!loading) e.currentTarget.style.transform = 'scale(0.95)'; }}
             onMouseUp={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
           >
-            <Send size={22} />
+            <Send size={20} /> {/* Slightly smaller icon on mobile */}
           </button>
         </form>
       </section>
