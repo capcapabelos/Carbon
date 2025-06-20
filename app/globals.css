@@ -115,6 +115,11 @@ select:focus {
   --shadow-default: 0 6px 15px rgba(0, 0, 0, 0.08); /* Sombra suave para secciones/cards */
   --shadow-hover: 0 10px 25px rgba(0, 0, 0, 0.12); /* Sombra al hover */
 
+  /* CTA Specific Colors (Light Mode) */
+  --cta-bg-color: var(--card-bg-light); /* Utiliza el color de tarjeta claro */
+  --cta-text-color: var(--text-color-primary); /* Utiliza el color de texto primario */
+  --cta-highlight-color: var(--primary); /* El púrpura primario para el resalte */
+
   /* Tipografía */
   --font-family-base: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --font-size-base: 1rem;
@@ -177,6 +182,11 @@ body[data-theme='dark'] {
   --shadow-default: 0 6px 15px rgba(0, 0, 0, 0.3);
   --shadow-hover: 0 10px 25px rgba(0, 0, 0, 0.45);
 
+  /* CTA Specific Colors (Dark Mode) - NUEVAS VARIABLES CON TOQUE VANGUARDISTA */
+  --cta-bg-color: #1f2937; /* Un gris azulado oscuro, ligeramente distinto al fondo de la tarjeta */
+  --cta-text-color: #cbd5e1; /* Texto claro */
+  --cta-highlight-color: #8b5cf6; /* Tu --gradient-end en dark mode para un acento vibrante */
+
   /* Gradientes en dark mode */
   --gradient-start: #6366f1; /* Morado-azul */
   --gradient-end: #8b5cf6; /* Morado-violeta */
@@ -196,7 +206,68 @@ body[data-theme='dark'] {
 
   --color-success: #4ade80; /* Verde más brillante en oscuro */
   --color-success-rgb: 74, 222, 128;
+}
 
-  /* NO DEBEN HABER SELECTORES DE CLASES ESPECÍFICAS DE MÓDULOS AQUÍ */
-  /* Por ejemplo, .card o .wrapper. Estos deben usar las variables directamente en su respectivo .module.css */
+/* Acceso para JavaScript para aplicar el tema */
+/* This rule targets the <body> when its parent <html> has data-theme='dark' */
+/* It ensures that if the 'data-theme' attribute is set on <html>, body styles also apply. */
+/* No need for CSS rules here, it's just a selector for consistency if you set data-theme on <html> */
+html[data-theme='dark'] body {
+  /* You can add specific overrides here if needed, but variables should handle most cases */
+}
+
+/* Accessibility: High contrast mode */
+@media (prefers-contrast: high) {
+  :root {
+    /* High contrast for light mode */
+    --color-background-main: white;
+    --color-text-main: black;
+    --text-color-primary: black;
+    --text-color-secondary: #333;
+    --card-bg-light: white;
+    --input-bg-color: white;
+    --border-color-light: black;
+    --border-color-dark: black;
+    --shadow-default: none;
+    --shadow-hover: none;
+    --cta-bg-color: white;
+    --cta-text-color: black;
+    --cta-highlight-color: #0000ff; /* Bright blue for emphasis */
+    --scrollbar-thumb-color: black;
+    --scrollbar-thumb-hover-color: #333;
+    --primary: #0000ff; /* Ensure primary is distinct */
+  }
+
+  body[data-theme='dark'] {
+    /* High contrast for dark mode */
+    --color-background-main: black;
+    --color-text-main: white;
+    --text-color-primary: white;
+    --text-color-secondary: #ccc;
+    --card-bg-light: black;
+    --input-bg-color: black;
+    --border-color-light: white;
+    --border-color-dark: white;
+    --shadow-default: none;
+    --shadow-hover: none;
+    --cta-bg-color: black;
+    --cta-text-color: white;
+    --cta-highlight-color: #00ffff; /* Bright cyan for emphasis */
+    --scrollbar-thumb-color: white;
+    --scrollbar-thumb-hover-color: #ccc;
+    --primary: #00ffff; /* Ensure primary is distinct */
+  }
+  
+  /* Ensure borders are explicit in high contrast */
+  .callToActionSection {
+    border: 2px solid var(--color-text-main);
+  }
+  .callToActionSection:hover {
+    border-color: var(--primary);
+    transform: none; /* Disable transform for stability in high contrast */
+    box-shadow: none;
+  }
+  .callToActionSection p strong {
+    text-shadow: none; /* Remove text shadow for better legibility */
+  }
 }

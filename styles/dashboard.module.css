@@ -1,50 +1,252 @@
 /* @/styles/dashboard.module.css */
 
+/* --- Sección de Carrusel de Agentes --- */
+.carouselSection {
+  padding: var(--spacing-xl) var(--spacing-md); /* Espaciado generoso */
+  max-width: 1400px; /* Ancho máximo para la sección */
+  margin: 0 auto; /* Centrar la sección */
+  text-align: center;
+  position: relative; /* Para posicionar flechas de navegación */
+}
+
+.sectionTitle {
+  font-size: clamp(2rem, 5vw, 3.5rem); /* Título responsivo */
+  font-weight: var(--font-weight-extrabold);
+  margin-bottom: var(--spacing-xl);
+  color: var(--text-color-primary); /* Color de texto que se adapta */
+  letter-spacing: -0.03em; /* Ajuste sutil para un look moderno */
+}
+
+/* --- Embla Carousel Contenedor --- */
+.embla {
+  overflow: hidden;
+  position: relative; /* Para los botones de navegación */
+  margin-bottom: var(--spacing-lg);
+}
+
+.viewport {
+  overflow: hidden;
+  /* padding: 0 var(--spacing-md);  Ajusta el padding si quieres que las tarjetas no toquen los bordes */
+}
+
+.container {
+  display: flex;
+  touch-action: pan-y;
+  margin-left: calc(var(--spacing-md) * -1); /* Elimina el margen negativo del slide */
+}
+
+.slide {
+  flex: 0 0 100%; /* Por defecto, cada slide ocupa el 100% */
+  min-width: 0;
+  padding-left: var(--spacing-md); /* Espaciado entre slides */
+  display: flex; /* Para centrar el contenido de la tarjeta si es necesario */
+  justify-content: center;
+  align-items: center;
+}
+
+/* Responsive slide width for smaller screens (e.g., 2 slides per view) */
+@media (min-width: 600px) {
+  .slide {
+    flex: 0 0 50%; /* Dos tarjetas por vista */
+  }
+}
+
+/* Responsive slide width for larger screens (e.g., 3 slides per view) */
+@media (min-width: 900px) {
+  .slide {
+    flex: 0 0 33.333%; /* Tres tarjetas por vista */
+  }
+}
+
+/* Responsive slide width for very large screens (e.g., 4 slides per view) */
+@media (min-width: 1200px) {
+  .slide {
+    flex: 0 0 25%; /* Cuatro tarjetas por vista */
+  }
+}
+
+
+/* --- Card de Agente --- */
+.card {
+  width: 100%;
+  height: 300px; /* Altura fija para consistencia */
+  display: flex;
+  flex-direction: column;
+  justify-content: center; /* Centra el contenido a lo largo del eje principal (vertical) */
+  align-items: center;   /* Centra el contenido a lo largo del eje transversal (horizontal) */
+  padding: var(--spacing-lg);
+  border-radius: var(--border-radius-card); /* Bordes redondeados grandes */
+  box-shadow: var(--shadow-default); /* Sombra predeterminada */
+  color: white; /* Texto blanco sobre gradiente */
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.2); /* Sombra sutil para el texto */
+  transition: all 0.3s ease-out; /* Mantenemos una transición general si otras propiedades cambian */
+  cursor: pointer;
+  overflow: hidden; /* Asegura que el contenido no se desborde */
+  position: relative; /* Para cualquier efecto pseudo */
+}
+
+/* Hover effect para las tarjetas de agente (se mantiene) */
+.card:hover {
+  transform: translateY(-8px) scale(1.02); /* Efecto de levantamiento y ligero crecimiento */
+  box-shadow: var(--shadow-hover); /* Sombra más pronunciada al hover */
+}
+
+
+.cardHeader {
+  text-align: center;
+  /* margin-bottom: var(--spacing-sm); */ /* Ajusta o elimina si el centrado es suficiente */
+}
+
+.cardHeader h3 {
+  font-size: var(--font-size-h3); /* Tamaño de título para el agente */
+  font-weight: var(--font-weight-bold);
+  margin-bottom: var(--spacing-xs);
+  line-height: 1.2;
+}
+
+.cardHeader p {
+  font-size: var(--font-size-p);
+  opacity: 0.9;
+}
+
+.tagline {
+  font-style: italic;
+  font-size: 0.85rem;
+  margin-top: var(--spacing-xs);
+  opacity: 0.7;
+}
+
+.cardImage {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100px; /* Tamaño del contenedor de imagen */
+  height: 100px;
+  border-radius: 50%; /* Circular */
+  background-color: rgba(255, 255, 255, 0.15); /* Fondo semitransparente para la imagen */
+  backdrop-filter: blur(5px); /* Efecto de cristal esmerilado */
+  -webkit-backdrop-filter: blur(5px); /* Para compatibilidad con Safari */
+  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+  overflow: hidden;
+  margin-top: var(--spacing-sm);
+}
+
+.agentImage {
+  width: 100%;
+  height: 100%;
+  object-fit: contain; /* Asegura que la imagen se ajuste */
+}
+
+/* --- Botones de Navegación del Carrusel --- */
+.prev,
+.next {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  background-color: rgba(var(--primary-rgb), 0.8); /* Usa el color primario con transparencia */
+  color: white;
+  border-radius: 50%;
+  width: 45px;
+  height: 45px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-size: 1.8rem;
+  font-weight: bold;
+  box-shadow: var(--shadow-default);
+  z-index: 10;
+  transition:
+    background-color 0.3s ease,
+    transform 0.2s ease,
+    box-shadow 0.3s ease;
+}
+
+.prev {
+  left: var(--spacing-md);
+}
+
+.next {
+  right: var(--spacing-md);
+}
+
+.prev:hover,
+.next:hover {
+  background-color: var(--color-primary-hover);
+  transform: translateY(-50%) scale(1.1);
+  box-shadow: var(--shadow-hover);
+}
+
+/* Ocultar botones en pantallas muy pequeñas si no son necesarios */
+@media (max-width: 768px) {
+  .prev,
+  .next {
+    width: 40px;
+    height: 40px;
+    font-size: 1.5rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .prev, .next {
+    display: none; /* Ocultar en móviles si el swipe es suficiente */
+  }
+}
+
+---
+
 /* --- Call to Action Section --- */
 .callToActionSection {
   /* Box Model & Layout */
   width: 100%;
-  max-width: 900px; /* Incrementamos ligeramente el max-width para pantallas grandes */
-  margin: 0 auto; /* Centrar el bloque CTA en su contenedor */
-  padding: clamp(2rem, 5vw, 4rem) clamp(1.5rem, 4vw, 3rem); /* Espaciado interno fluido y responsivo */
-  box-sizing: border-box; /* Asegurar que padding no añada ancho extra */
+  max-width: 900px;
+  margin: var(--spacing-xl) auto;
+  padding: clamp(2rem, 5vw, 4rem) clamp(1.5rem, 4vw, 3rem);
+  box-sizing: border-box;
 
   /* Estilos Visuales */
-  background-color: var(--cta-bg, #f0f4f8); /* Fondo dinámico con fallback */
-  border-radius: var(--border-radius-card, 12px); /* Bordes redondeados con fallback */
-  box-shadow: var(--shadow-elevation-medium, 0 8px 30px rgba(0, 0, 0, 0.08)); /* Sombra más pronunciada pero elegante con fallback */
-  text-align: center;
-  display: flex; /* Usar Flexbox para alinear el contenido internamente */
-  flex-direction: column; /* Apilar elementos verticalmente */
-  justify-content: center; /* Centrar contenido verticalmente */
-  align-items: center; /* Centrar contenido horizontalmente */
+  background-color: var(--cta-bg-color);
+  border-radius: var(--border-radius-card);
+  box-shadow: var(--shadow-default);
+  text-align: center; /* This centers block-level content and inline content that is inside the container */
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  border: 1px solid var(--border-color-light);
 
-  /* Transiciones Suaves (para futuras interacciones o estados) */
-  transition: all 0.3s ease-in-out; /* Transiciones elegantes para propiedades cambiantes */
+  /* --- CAMBIO: Eliminar la transición de hover aquí --- */
+  transition: border-color 0.3s ease; /* Mantener la transición solo si hay otros cambios, ej. borde */
 }
 
-/* Innovación: Hover sutil para un toque de interactividad */
+/* --- CAMBIO: Eliminar el efecto hover de transformación y sombra --- */
 .callToActionSection:hover {
-  transform: translateY(-3px); /* Pequeño levantamiento al pasar el ratón */
-  box-shadow: var(--shadow-elevation-large, 0 12px 40px rgba(0, 0, 0, 0.12)); /* Sombra más intensa al pasar el ratón */
+  transform: none; /* Eliminar cualquier transformación al pasar el ratón */
+  box-shadow: var(--shadow-default); /* Asegurar que la sombra vuelve a su estado normal */
+  border-color: var(--border-color-light); /* Asegurar que el color del borde vuelve a su estado normal */
 }
+/* --- FIN CAMBIO --- */
 
 .callToActionSection p {
   /* Tipografía Responsiva y Legible */
-  font-size: clamp(1.1rem, 2.5vw, 1.55rem); /* Rango de tamaño de fuente más amplio y fluido */
-  color: var(--cta-text-color, #334155); /* Color de texto con fallback */
-  line-height: 1.7; /* Mayor interlineado para mejor legibilidad */
-  max-width: 700px; /* Aumentamos el max-width para el texto en pantallas grandes */
-  margin: 0 auto 1.5rem auto; /* Centrar párrafo y añadir margen inferior */
+  font-size: clamp(1.1rem, 2.5vw, 1.55rem);
+  color: var(--cta-text-color);
+  line-height: 1.7;
+  max-width: 700px;
+  margin: 0 auto 1.5rem auto; /* Centrar el párrafo horizontalmente y añadir margen inferior */
   font-weight: 500;
-  letter-spacing: -0.01em; /* Ajuste sutil del espaciado entre letras para mejor óptica */
-  text-rendering: optimizeLegibility; /* Optimización de renderizado de texto */
+  letter-spacing: -0.01em;
+  text-rendering: optimizeLegibility;
+  /* --- CAMBIO: Asegurar que el texto dentro del párrafo esté centrado --- */
+  text-align: center;
+  /* --- FIN CAMBIO --- */
 }
 
-/* Innovación: Estilos para el texto resaltado dentro del párrafo (si se necesitara) */
+/* Estilos para el texto resaltado dentro del párrafo */
 .callToActionSection p strong {
-  font-weight: 700;
-  color: var(--cta-highlight-color, #1a202c); /* Un color más oscuro para resaltar */
+  font-weight: var(--font-weight-bold);
+  color: var(--cta-highlight-color);
+  text-shadow: 0 0 8px rgba(var(--primary-rgb), 0.3);
+  transition: color 0.3s ease-out, text-shadow 0.3s ease-out;
 }
 
 /* --- Media Queries Avanzadas y Adaptativas --- */
@@ -53,7 +255,8 @@
 @media (max-width: 480px) {
   .callToActionSection {
     padding: clamp(1.5rem, 6vw, 2rem) clamp(1rem, 5vw, 1.5rem);
-    border-radius: var(--border-radius-card-sm, 8px); /* Bordes ligeramente menos pronunciados */
+    border-radius: var(--radius-sm);
+    margin: var(--spacing-lg) auto;
   }
 
   .callToActionSection p {
@@ -61,12 +264,18 @@
     line-height: 1.6;
     margin-bottom: 1rem;
   }
+
+  .sectionTitle {
+    font-size: clamp(1.8rem, 8vw, 2.5rem);
+    margin-bottom: var(--spacing-lg);
+  }
 }
 
-/* Innovación: Breakpoint para tabletas en orientación retrato (o dispositivos intermedios) */
+/* Breakpoint para tabletas en orientación retrato (o dispositivos intermedios) */
 @media (min-width: 481px) and (max-width: 768px) {
   .callToActionSection {
     padding: clamp(2rem, 4vw, 3rem) clamp(1.5rem, 3.5vw, 2.5rem);
+    margin: var(--spacing-xl) auto;
   }
 
   .callToActionSection p {
@@ -75,40 +284,32 @@
   }
 }
 
-/* Innovación: Breakpoint para pantallas grandes (desktops y laptops) */
+/* Breakpoint para pantallas grandes (desktops y laptops) */
 @media (min-width: 1024px) {
   .callToActionSection {
     padding: clamp(3rem, 4vw, 5rem) clamp(2.5rem, 3vw, 4rem);
-    max-width: 1000px; /* Permitir que sea un poco más ancho en pantallas muy grandes */
+    max-width: 1000px;
+    margin: var(--spacing-xl) auto;
   }
 
   .callToActionSection p {
     font-size: clamp(1.2rem, 1.8vw, 1.7rem);
-    max-width: 800px; /* Mayor ancho para el texto */
+    max-width: 800px;
   }
 }
 
-/* Innovación: Estilos para modos de accesibilidad (e.g., alto contraste) */
+/* Estilos para modos de accesibilidad (e.g., alto contraste) */
 @media (prefers-contrast: high) {
   .callToActionSection {
-    box-shadow: 0 0 0 2px var(--high-contrast-border, black); /* Borde claro en alto contraste */
+    border: 2px solid var(--color-text-main);
+    box-shadow: none;
+  }
+  .callToActionSection:hover {
+    border-color: var(--color-text-main); /* Mantener el borde original */
+    transform: none;
+    box-shadow: none;
+  }
+  .callToActionSection p strong {
+    text-shadow: none;
   }
 }
-
-/* Innovación: Animaciones sutiles al cargar el componente (opcional, requiere JS para trigger) */
-/*
-.callToActionSection.is-loaded {
-  animation: fadeInScaleUp 0.6s ease-out forwards;
-}
-
-@keyframes fadeInScaleUp {
-  from {
-    opacity: 0;
-    transform: translateY(20px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-*/

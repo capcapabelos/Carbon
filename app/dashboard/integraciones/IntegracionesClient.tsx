@@ -5,7 +5,7 @@ import Image from 'next/image';
 import styles from '@/styles/integrations.module.css';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
-import { useSearchParams } from 'next/navigation';
+import { useSearchParams, useRouter } from 'next/navigation'; // <-- Importamos useRouter aquí
 
 // Define a type for integration data
 interface Integration {
@@ -25,6 +25,8 @@ export default function IntegracionesClient() {
   const code = searchParams.get('code'); // 'code' from Notion or Gmail
   const status = searchParams.get('status'); // 'status' from Notion callback
   const message = searchParams.get('message'); // 'message' from Notion callback
+
+  const router = useRouter(); // <-- Inicializamos useRouter aquí
 
   const [shop, setShop] = useState('');
   const [gmailConnected, setGmailConnected] = useState(false);
@@ -616,7 +618,10 @@ export default function IntegracionesClient() {
         <p className={styles.requestIntegrationDescription}>
           Estamos en constante expansión. Sugiere nuevas integraciones que te gustaría ver y nos pondremos a trabajar en ello.
         </p>
-        <button className={styles.suggestButton}>
+        <button
+          className={styles.suggestButton}
+          onClick={() => router.push('/dashboard/sugerencias')} // <-- ¡Aquí está el cambio!
+        >
           Sugerir Integración
         </button>
       </section>

@@ -13,8 +13,20 @@ const navItems = [
   { icon: <Home size={20} />, path: '/dashboard', activeColor: '#007BFF', labelKey: 'dashboard.homeLink' },
   { icon: <Brain size={20} />, path: '/dashboard/ia', activeColor: '#FF6EC7', labelKey: 'dashboard.aiLink' },
   { icon: <Plug size={20} />, path: '/dashboard/integraciones', activeColor: '#FF8C00', labelKey: 'dashboard.integrationsLink' },
-  { icon: <Rocket size={20} />, path: '/dashboard/protools', activeColor: '#FFD700', labelKey: 'dashboard.protoolsLink' },
-  { icon: <BarChart size={20} />, path: '/dashboard/analytics', activeColor: '#6A0DAD', labelKey: 'dashboard.analyticsLink' },
+  {
+    icon: <Rocket size={20} />,
+    path: '/dashboard/protools',
+    //@ts-ignore
+    activeColor: (darkMode) => (darkMode ? '#FFD700' : '#B8860B'), // Dorado más oscuro para lightmode
+    labelKey: 'dashboard.protoolsLink'
+  },
+  {
+    icon: <BarChart size={20} />,
+    path: '/dashboard/analytics',
+    //@ts-ignore
+    activeColor: (darkMode) => (darkMode ? '#9370DB' : '#6A0DAD'), // Morado más luminoso para darkmode
+    labelKey: 'dashboard.analyticsLink'
+  },
 ];
 
 const colorCycle = ['#1DA1F2', '#F6E27F', '#228B22', '#FF784F', '#9B59B6', '#FF6F61'];
@@ -73,8 +85,13 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
         ? pathname === '/dashboard'
         : pathname.startsWith(item.path);
     });
-    setActiveColor(current?.activeColor || 'gray');
-  }, [pathname]);
+    // Dynamically set activeColor based on darkMode if it's a function
+    if (current?.activeColor) {
+      setActiveColor(typeof current.activeColor === 'function' ? current.activeColor(darkMode) : current.activeColor);
+    } else {
+      setActiveColor('gray');
+    }
+  }, [pathname, darkMode]); // Added darkMode to dependency array
 
   useEffect(() => {
     if (isMobile) {
@@ -134,11 +151,13 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
                   ? pathname === '/dashboard'
                   : pathname.startsWith(item.path);
 
-              const iconColor = isActive
-                ? item.activeColor
-                : darkMode
-                ? '#ccc'
-                : '#888';
+              // Determine icon color based on isActive and darkMode, handling function type for activeColor
+              let iconColor;
+              if (isActive) {
+                iconColor = typeof item.activeColor === 'function' ? item.activeColor(darkMode) : item.activeColor;
+              } else {
+                iconColor = darkMode ? '#ccc' : '#888';
+              }
 
               return (
                 <Link
@@ -194,8 +213,8 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
               color: pathname.startsWith('/dashboard/settings')
                 ? '#555'
                 : darkMode
-                ? '#ccc'
-                : '#888',
+                  ? '#ccc'
+                  : '#888',
               transition: 'color 0.2s ease-in-out',
               display: 'flex',
               justifyContent: 'center',
