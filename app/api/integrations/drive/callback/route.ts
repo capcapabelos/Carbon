@@ -42,12 +42,13 @@ export async function GET(request: Request) {
 
     // Store tokens in database
     await query(
-      `INSERT INTO api_connections (user_id, service_type, access_token, refresh_token, expires_at)
-       VALUES ($1, 'drive', $2, $3, $4)
+      `INSERT INTO api_connections (user_id, service_type, connection_status, access_token, refresh_token, expires_at)
+       VALUES ($1, 'drive','connected', $2, $3, $4)
        ON CONFLICT (user_id, service_type) 
        DO UPDATE SET 
          access_token = EXCLUDED.access_token,
          refresh_token = EXCLUDED.refresh_token,
+         connection_status = EXCLUDED.connection_status,
          expires_at = EXCLUDED.expires_at,
          updated_at = NOW()`,
       [

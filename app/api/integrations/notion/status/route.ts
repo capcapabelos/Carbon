@@ -16,29 +16,34 @@ export async function GET(request: Request) {
     }
 
     const result = await query(
-      'SELECT access_token, refresh_token, expires_at, last_used_at FROM api_connections WHERE user_id = $1 AND service_type = $2',
+      'SELECT access_token, refresh_token, expires_at,connection_status, last_used_at FROM api_connections WHERE user_id = $1 AND service_type = $2',
       [userId, 'notion']
     );
 
     if (result.rows.length === 0) {
-      return NextResponse.json({ connected: false });
+      return NextResponse.json({
+        connected: 'disconnected',
+        lastUsed: null,
+        expiresAt: null
+      });
     }
 
-   const connection = result.rows[0];
+    const connection = result.rows[0];
     const isExpired = connection.expires_at && new Date(connection.expires_at) < new Date();
     const connected = (connection.connection_status === 'connected' && !isExpired);
-    
+
     return NextResponse.json({
-      connected: (isExpired) ? 'pending' : connected ? 'connected' : connection.connection_status,
+      connected: (isExpired) ? 'pending' : connected ? 'connected' : (connection.connection_status || 'disconnected'),
       lastUsed: connection.last_used_at,
       expiresAt: connection.expires_at
     });
   } catch (error) {
     console.error('Error checking Gmail connection:', error);
-    return NextResponse.json(
-      { message: 'Failed to check connection status' },
-      { status: 500 }
-    );
+    return NextResponse.json({
+      connected: 'disconnected',
+      lastUsed: null,
+      expiresAt: null
+    });
   }
 }
 

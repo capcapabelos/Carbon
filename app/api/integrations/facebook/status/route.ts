@@ -9,29 +9,38 @@ export async function GET(request: Request) {
   try {
     const result = await query(
       `SELECT 
-         access_token,refresh_token,
-         last_used_at
+         access_token,refresh_token,connection_status,
+         last_used_at,expires_at
        FROM api_connections 
        WHERE user_id = $1 AND service_type = 'facebook'`,
       [userId]
     );
+
+    if (result.rows.length === 0) {
+      return NextResponse.json({
+        connected: 'disconnected',
+        lastUsed: null,
+        expiresAt: null
+      });
+    }
 
     const connection = result.rows[0];
     const isExpired = connection.expires_at && new Date(connection.expires_at) < new Date();
     const connected = (connection.connection_status === 'connected' && !isExpired);
 
     return NextResponse.json({
-      connected: (isExpired) ? 'pending' : connected ? 'connected' : connection.connection_status,
+      connected: (isExpired) ? 'pending' : connected ? 'connected' : (connection.connection_status || 'disconnected'),
       access_token: result.rows[0]?.access_token,
       refresh_token: result.rows[0]?.refresh_token,
       lastUsed: result.rows[0]?.last_used_at
     });
   } catch (error) {
     console.log(error);
-    return NextResponse.json(
-      { connected: false, error: 'Database error' },
-      { status: 500 }
-    );
+    return NextResponse.json({
+      connected: 'disconnected',
+      lastUsed: null,
+      expiresAt: null
+    });
   }
 }
 

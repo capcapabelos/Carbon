@@ -15,7 +15,8 @@ interface Integration {
   name: string;
   description: string;
   logo: string;
-  isConnected: boolean;
+  connected: string;
+  error?: string;
   connectPath: string;
   loading: boolean;
 }
@@ -34,7 +35,7 @@ export default function IntegracionesClient() {
   // 🔐 Evita doble fetch para los callbacks de OAuth (Gmail y Notion)
   const codeProcessed = useRef(false);
 
-  const { gmail, shopify, facebook, notion, drive, instagram, linkedin, amazon } = useIntegrationStatus(userId ?? '');
+  const { gmail, shopify, facebook, notion, drive, instagram, linkedin, calendar } = useIntegrationStatus(userId ?? '');
 
   const handleSendGmailEmail = async () => {
     if (!userId) {
@@ -141,25 +142,28 @@ export default function IntegracionesClient() {
       name: 'Shopify',
       description: '',
       logo: '/logos/shopify-white.png',
-      isConnected: shopify.connected,
+      connected: shopify.connected,
+      error: shopify.error,
       connectPath: '/api/shopify/auth',
       loading: shopify.isLoading
     },
     {
-      id: 'amazon',
+      id: 'calendar',
       name: 'Amazon Seller Central',
       description: '',
       logo: '/logos/amazon.png',
-      isConnected: false,
+      connected: calendar.connected,
+      error: calendar.error,
       connectPath: '/api/amazon/auth',
-      loading: amazon.isLoading
+      loading: calendar.isLoading
     },
     {
       id: 'linkedin',
       name: 'LinkedIn',
       description: '',
       logo: '/logos/linkedin.png',
-      isConnected: false, // Esto probablemente se verificaría con un fetch real
+      connected: linkedin.connected,
+      error: linkedin.error,
       connectPath: '/api/linkedin/auth',
       loading: linkedin.isLoading
     },
@@ -168,7 +172,8 @@ export default function IntegracionesClient() {
       name: 'Facebook Ads',
       description: '',
       logo: '/logos/facebook.png',
-      isConnected: facebook.connected, // Esto probablemente se verificaría con un fetch real
+      connected: facebook.connected,
+      error: facebook.error,
       connectPath: '/api/facebookads/auth',
       loading: facebook.isLoading
     },
@@ -177,7 +182,8 @@ export default function IntegracionesClient() {
       name: 'Instagram',
       description: '',
       logo: '/logos/instagram.png',
-      isConnected: instagram.connected, // Esto probablemente se verificaría con un fetch real
+      connected: instagram.connected,
+      error: instagram.error,
       connectPath: '/api/instagram/auth',
       loading: instagram.isLoading
     },
@@ -186,7 +192,8 @@ export default function IntegracionesClient() {
       name: 'Gmail',
       description: '',
       logo: '/logos/gmail.png',
-      isConnected: gmail.connected, // Usa el estado dinámico de Gmail
+      connected: gmail.connected,
+      error: gmail.error,
       connectPath: '/api/integrations/gmail/auth',
       loading: gmail.isLoading
     },
@@ -195,7 +202,8 @@ export default function IntegracionesClient() {
       name: 'Google Drive',
       description: '',
       logo: '/logos/drive.png',
-      isConnected: drive.connected, // Esto probablemente se verificaría con un fetch real
+      connected: drive.connected,
+      error: drive.error,
       connectPath: '/api/drive/auth',
       loading: drive.isLoading
     },
@@ -204,7 +212,8 @@ export default function IntegracionesClient() {
       name: 'Notion',
       description: '',
       logo: '/logos/notion.png',
-      isConnected: notion.connected, // MODIFICACIÓN PARA NOTION: Usa el estado dinámico de Notion
+      connected: notion.connected,
+      error: notion.error,
       connectPath: '/api/integrations/notion/auth',
       loading: notion.isLoading
     },
@@ -215,53 +224,75 @@ export default function IntegracionesClient() {
     setIntegrations(prevIntegrations =>
       prevIntegrations.map(integration => {
         if (integration.id === 'gmail') {
-          return { ...integration, isConnected: gmail.connected, loading: gmail.isLoading };
+          return { ...integration, connected: gmail.connected, loading: gmail.isLoading, error: gmail.error };
         }
         if (integration.id === 'notion') { // MODIFICACIÓN PARA NOTION
-          return { ...integration, isConnected: notion.connected, loading: notion.isLoading };
+          return { ...integration, connected: notion.connected, loading: notion.isLoading, error: notion.error };
         }
         if (integration.id === 'facebook') { // MODIFICACIÓN PARA NOTION
-          return { ...integration, isConnected: facebook.connected, loading: facebook.isLoading };
+          return { ...integration, connected: facebook.connected, loading: facebook.isLoading, error: facebook.error };
         }
         if (integration.id === 'drive') { // MODIFICACIÓN PARA NOTION
-          return { ...integration, isConnected: drive.connected, loading: drive.isLoading };
+          return { ...integration, connected: drive.connected, loading: drive.isLoading, error: drive.error };
         }
         if (integration.id === 'shopify') { // MODIFICACIÓN PARA NOTION
-          return { ...integration, isConnected: shopify.connected, loading: shopify.isLoading };
+          return { ...integration, connected: shopify.connected, loading: shopify.isLoading, error: shopify.error };
         }
         if (integration.id === 'instagram') { // MODIFICACIÓN PARA NOTION
-          return { ...integration, isConnected: instagram.connected, loading: instagram.isLoading };
+          return { ...integration, connected: instagram.connected, loading: instagram.isLoading, error: instagram.error };
         }
         if (integration.id === 'linkedin') { // MODIFICACIÓN PARA NOTION
-          return { ...integration, isConnected: linkedin.connected, loading: linkedin.isLoading };
+          return { ...integration, connected: linkedin.connected, error: linkedin.error, loading: linkedin.isLoading };
         }
-        if (integration.id === 'amazon') { // MODIFICACIÓN PARA NOTION
-          return { ...integration, isConnected: amazon.connected, loading: amazon.isLoading };
+        if (integration.id === 'calendar') { // MODIFICACIÓN PARA NOTION
+          return { ...integration, connected: calendar.connected, loading: calendar.isLoading, error: calendar.error };
         }
         return integration;
       })
     );
-  }, [gmail, notion, facebook, drive, shopify, instagram, amazon, linkedin]); // Añadir notionConnected a las dependencias
+  }, [gmail, notion, facebook, drive, shopify, instagram, calendar, linkedin]); // Añadir notionConnected a las dependencias
 
 
-  const handleConnectIntegration = (integrationId: string) => {
+  const handleConnectIntegration = async (integrationId: string) => {
+    console.log(integrationId);
     const integration = integrations.find(int => int.id === integrationId);
     if (!integration) return;
 
-    if (integration.id === 'shopify') {
-      if (!shop.endsWith('.myshopify.com')) {
-        alert('Dominio de Shopify inválido. Debe terminar en .myshopify.com');
-        return;
-      }
-      window.location.href = `${integration.connectPath}?shop=${shop}`;
-    } else if (integration.id === 'gmail') {
-      // handleConnectGmail();
-    } else if (integration.id === 'notion') { // MODIFICACIÓN PARA NOTION: Nueva condición para Notion
-      // handleConnectNotion();
-    } else {
-      // Para otras integraciones genéricas, usa su connectPath directamente
-      window.location.href = integration.connectPath;
+    if (integrationId === 'notion') {
+      const redirectUri = `${window.location.origin}/api/integrations/notion/callback`
+
+      window.location.href = `https://api.notion.com/v1/oauth/authorize?
+    client_id=${process.env.NEXT_PUBLIC_NOTION_CLIENT_ID}&redirect_uri=${redirectUri}&response_type=code&owner=user&state=${userId}`.replace(/\s+/g, '');
+      return;
     }
+
+    // Show loading state if needed (add to your component state)
+    if (integrationId === 'shopify') {
+      window.location.href = `/api/integrations/shopify/connect?userId=${userId}&shop=prueba-storely.myshopify.com`;
+      return;
+    }
+    // Initiate OAuth flow - using your existing connect endpoint
+    const response = await fetch(`/api/integrations/${integrationId}/connect`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ userId }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+
+    const { authUrl } = await response.json();
+
+    console.log(authUrl);
+
+    // Store the current URL to return after OAuth flow
+    sessionStorage.setItem('preOAuthUrl', window.location.href);
+    // Para otras integraciones genéricas, usa su connectPath directamente
+    window.location.href = authUrl;
+
   };
 
   return (
@@ -305,7 +336,7 @@ export default function IntegracionesClient() {
               <p className={styles.integrationDescription}>{integration.description}</p>
               <div className={styles.integrationActions}>
                 {
-                  integration.loading ? <Spinner color='blue' /> : integration.isConnected ? (
+                  integration.loading ? <Spinner color='blue' /> : integration.connected === 'connected' ? (
                     <span className={styles.connectedStatus}>
                       Conectado
                     </span>
@@ -354,12 +385,12 @@ export default function IntegracionesClient() {
               <h3 className={styles.integrationNameSmall}>{integration.name}</h3>
               <p className={styles.integrationDescriptionSmall}>{integration.description}</p>
               <div className={styles.integrationActions}>
-                {integration.loading ? <Spinner color='blue' /> : integration.isConnected ? (
+                {integration.loading ? <Spinner color='blue' /> : integration.connected === 'connected' ? (
                   <span className={styles.connectedStatusSmall}>
                     Conectado
                   </span>
                 ) : <button
-                  onClick={() => { }}
+                  onClick={() => handleConnectIntegration(integration.id)}
                   className={`${styles.buttonSmall} ${styles.connectButtonSmall}`}
                 >
                   Conectar {integration.name}

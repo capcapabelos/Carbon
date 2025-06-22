@@ -34,7 +34,7 @@ export default function ConnectionsSettings() {
       name: 'Shopify',
       description: '',
       logo: '/logos/shopify-white.png', // Assuming white logo works for both modes or you handle dynamic loading
-      status: shopify.connected ? 'connected' : 'disconnected',// 'connected', 'disconnected', 'error', 'pending'
+      status: shopify.connected,// 'connected', 'disconnected', 'error', 'pending'
       lastSuccessfulConnection: '2025-06-04T10:30:00Z',
       lastError: null,
     },
@@ -43,7 +43,7 @@ export default function ConnectionsSettings() {
       name: 'Linkedin',
       description: '',
       logo: '/logos/linkedin.png', // Assuming white logo works for both modes or you handle dynamic loading
-      status: linkedin.connected ? 'connected' : 'disconnected',
+      status: linkedin.connected,
       lastSuccessfulConnection: null,
       lastError: null,
     },
@@ -61,7 +61,7 @@ export default function ConnectionsSettings() {
       name: 'Facebook Ads',
       description: '.',
       logo: '/logos/facebook.png',
-      status: facebook.connected ? 'connected' : 'disconnected',
+      status: facebook.connected,
       lastSuccessfulConnection: '2025-06-03T09:15:00Z',
       lastError: null,
     },
@@ -70,7 +70,7 @@ export default function ConnectionsSettings() {
       name: 'Instagram Business',
       description: '',
       logo: '/logos/instagram.png',
-      status: instagram.connected ? 'connected' : 'disconnected',
+      status: instagram.connected,
       lastSuccessfulConnection: '2025-06-01T11:00:00Z',
       lastError: 'Invalid API Key',
     },
@@ -80,7 +80,7 @@ export default function ConnectionsSettings() {
       description: '',
       logo: '/logos/gmail.png',
       // Estado de Gmail basado en la variable de estado real
-      status: gmail.connected ? 'connected' : 'disconnected',
+      status: gmail.connected,
       lastSuccessfulConnection: gmail.connected ? new Date().toISOString() : null, // Puedes ajustar esto para que tome la fecha real del backend
       lastError: null,
     },
@@ -89,7 +89,7 @@ export default function ConnectionsSettings() {
       name: 'Google Drive',
       description: '',
       logo: '/logos/drive.png',
-      status: drive.connected ? 'connected' : 'disconnected',
+      status: drive.connected,
       lastSuccessfulConnection: '2025-06-02T13:00:00Z',
       lastError: null,
     },
@@ -98,7 +98,7 @@ export default function ConnectionsSettings() {
       name: 'Notion',
       description: '',
       logo: '/logos/notion.png',
-      status: notion.connected ? 'connected' : 'disconnected',
+      status: notion.connected,
       lastSuccessfulConnection: '2025-05-15T09:00:00Z',
       lastError: null,
     },
@@ -116,9 +116,9 @@ export default function ConnectionsSettings() {
         if (integration.id === 'gmail') {
           return {
             ...integration,
-            status: calendar?.connected,
+            status: gmail.connected,
             lastSuccessfulConnection: gmail.connected ? new Date().toISOString() : null,
-            lastError: null,
+            lastError: gmail.error,
           };
         }
 
@@ -126,9 +126,10 @@ export default function ConnectionsSettings() {
         if (integration.id === 'drive') {
           return {
             ...integration,
-            status: calendar?.connected,
+            status: drive.connected,
+            error: drive.error,
             lastSuccessfulConnection: drive?.connected ? new Date().toISOString() : null,
-            lastError: null,
+            lastError: drive.error,
           };
         }
 
@@ -136,9 +137,9 @@ export default function ConnectionsSettings() {
         if (integration.id === 'instagram') {
           return {
             ...integration,
-            status: calendar?.connected,
+            status: instagram?.connected,
             lastSuccessfulConnection: instagram?.connected ? new Date().toISOString() : null,
-            lastError: null,
+            lastError: instagram.error,
           };
         }
 
@@ -146,25 +147,25 @@ export default function ConnectionsSettings() {
         if (integration.id === 'notion') {
           return {
             ...integration,
-            status: calendar?.connected,
+            status: notion?.connected,
             lastSuccessfulConnection: notion.connected ? new Date().toISOString() : null,
-            lastError: null,
+            lastError: notion.error,
           };
         }
         if (integration.id === 'shopify') {
           return {
             ...integration,
-            status: calendar?.connected,
+            status: shopify?.connected,
             lastSuccessfulConnection: shopify.connected ? new Date().toISOString() : null,
-            lastError: null,
+            lastError: shopify.error,
           };
         }
         if (integration.id === 'facebook') {
           return {
             ...integration,
-            status: calendar?.connected,
+            status: facebook?.connected,
             lastSuccessfulConnection: facebook?.connected ? new Date().toISOString() : null,
-            lastError: null,
+            lastError: facebook.error,
           };
         }
         if (integration.id === 'calendar') {

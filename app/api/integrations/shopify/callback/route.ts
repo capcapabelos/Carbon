@@ -5,7 +5,7 @@ import { query } from '@/lib/db';
 export async function GET(request: Request) {
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL;
   try {
-    
+
     const { searchParams } = new URL(request.url);
     const code = searchParams.get('code');
     const shop = searchParams.get('shop');
@@ -33,11 +33,12 @@ export async function GET(request: Request) {
     // Store in Neon
     await query(
       `INSERT INTO api_connections 
-       (user_id, service_type, access_token, last_used_at) 
-       VALUES ($1, 'shopify', $2, NOW())
+       (user_id, service_type,connection_status, access_token, last_used_at) 
+       VALUES ($1, 'shopify', 'connected', $2, NOW())
        ON CONFLICT (user_id, service_type) 
        DO UPDATE SET 
          access_token = EXCLUDED.access_token,
+        connection_status = EXCLUDED.connection_status,
          last_used_at = NOW()`,
       [state, JSON.stringify({ access_token, shop, scopes: scope.split(',') })]
     );
@@ -45,7 +46,7 @@ export async function GET(request: Request) {
     const redirectUrl = new URL('/dashboard/settings', baseUrl);
     redirectUrl.searchParams.set('shopify_connected', 'true');
     redirectUrl.searchParams.set('tab', 'connections');
-    
+
     return NextResponse.redirect(redirectUrl.toString());
   } catch (error) {
     const redirectUrl = new URL('/dashboard/settings', baseUrl);

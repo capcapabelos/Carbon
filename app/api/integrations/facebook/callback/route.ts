@@ -37,18 +37,24 @@ export async function GET(request: Request) {
 
     const { access_token, expires_in } = resp;
 
-    // Store in Neon
-    await query(
-      `INSERT INTO api_connections 
-       (user_id, service_type, access_token, last_used_at) 
-       VALUES ($1, 'facebook', $2, NOW())
-       ON CONFLICT (user_id, service_type) 
-       DO UPDATE SET 
-         access_token = EXCLUDED.access_token,
-         last_used_at = NOW()`,
-      [state, access_token]
-    );
+    try {
+      const result = await query(
+        `INSERT INTO api_connections 
+     (user_id, service_type, connection_status, access_token, last_used_at) 
+     VALUES ($1, 'facebook', 'connected', $2, NOW())
+     ON CONFLICT (user_id, service_type) 
+     DO UPDATE SET 
+       access_token = EXCLUDED.access_token,
+       connection_status = EXCLUDED.connection_status,
+       last_used_at = NOW()`,
+        [state, access_token]
+      );
 
+      console.log('Update result:', result.rowCount, 'rows affected');
+    } catch (error) {
+      console.error('Database update failed:', error);
+      throw error; // Or handle gracefully
+    }
     const redirectUrl = new URL('/dashboard/settings', baseUrl);
     redirectUrl.searchParams.set('facebook_connected', 'true');
     redirectUrl.searchParams.set('tab', 'connections');

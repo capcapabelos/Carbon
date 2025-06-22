@@ -40,11 +40,12 @@ export async function GET(request: Request) {
     // Store in Neon
     await query(
       `INSERT INTO api_connections 
-       (user_id, service_type, access_token, last_used_at) 
-       VALUES ($1, 'instagram', $2, NOW())
+       (user_id, service_type, connection_status, access_token, last_used_at) 
+       VALUES ($1, 'instagram', 'connected', $2, NOW())
        ON CONFLICT (user_id, service_type) 
        DO UPDATE SET 
          access_token = EXCLUDED.access_token,
+         connection_status = EXCLUDED.connection_status,
          last_used_at = NOW()`,
       [state, access_token]
     );
