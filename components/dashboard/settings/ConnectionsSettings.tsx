@@ -5,6 +5,7 @@ import Image from 'next/image';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
 import styles from '@/components/dashboard/ui/ConnectionsSettings.module.css'; // Adjust path if needed
+import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
 
 // Define an interface for your integration objects for better type safety
 interface Integration {
@@ -14,35 +15,16 @@ interface Integration {
   logo: string;
   status: 'connected' | 'disconnected' | 'error' | 'pending';
   lastSuccessfulConnection: string | null;
-  lastError: string | null;
+  lastError?: string | null;
 }
 
 export default function ConnectionsSettings() {
   const { isLoaded, user } = useUser();
   const userId = user?.id;
   const { darkMode } = useDarkMode();
-  const [gmailConnected, setGmailConnected] = useState(false); // 1. Estado real para Gmail
+  const { gmail, shopify, facebook, notion, drive, instagram, linkedin, calendar, refetch } = useIntegrationStatus(userId ?? '');
+
   const [isReconnecting, setIsReconnecting] = useState(false); // 1. Estado real para Gmail
-
-  console.log('🔍 userId:', userId);
-
-  // 1. useEffect to check if Gmail is connected
-  useEffect(() => {
-    const checkGmailStatus = async () => {
-      try {
-        const res = await fetch(`/api/integrations/gmail/status?userId=${userId}`);
-        const data = await res.json();
-        console.log(data);
-        setGmailConnected(data.connected);
-      } catch (error) {
-        console.error("Error fetching Gmail status:", error);
-      }
-    };
-    if (userId) {
-      checkGmailStatus();
-    }
-
-  }, [userId]);
 
   // Dummy data for integrations. In a real app, this would come from an API.
   // 2. Reemplaza el objeto Gmail en initialIntegrations
@@ -52,7 +34,7 @@ export default function ConnectionsSettings() {
       name: 'Shopify',
       description: '',
       logo: '/logos/shopify-white.png', // Assuming white logo works for both modes or you handle dynamic loading
-      status: 'connected', // 'connected', 'disconnected', 'error', 'pending'
+      status: shopify.connected ? 'connected' : 'disconnected',// 'connected', 'disconnected', 'error', 'pending'
       lastSuccessfulConnection: '2025-06-04T10:30:00Z',
       lastError: null,
     },
@@ -61,25 +43,25 @@ export default function ConnectionsSettings() {
       name: 'Linkedin',
       description: '',
       logo: '/logos/linkedin.png', // Assuming white logo works for both modes or you handle dynamic loading
-      status: 'pending',
+      status: linkedin.connected ? 'connected' : 'disconnected',
       lastSuccessfulConnection: null,
       lastError: null,
     },
     {
-      id: 'amazon',
-      name: 'Amazon Seller Central',
+      id: 'calendar',
+      name: 'Google Calendar',
       description: '',
       logo: '/logos/amazon.png',
-      status: 'disconnected',
+      status: calendar.connected,
       lastSuccessfulConnection: '2025-05-20T14:00:00Z',
-      lastError: null,
+      lastError: calendar.error,
     },
     {
       id: 'facebook',
       name: 'Facebook Ads',
       description: '.',
       logo: '/logos/facebook.png',
-      status: 'connected',
+      status: facebook.connected ? 'connected' : 'disconnected',
       lastSuccessfulConnection: '2025-06-03T09:15:00Z',
       lastError: null,
     },
@@ -88,7 +70,7 @@ export default function ConnectionsSettings() {
       name: 'Instagram Business',
       description: '',
       logo: '/logos/instagram.png',
-      status: 'error',
+      status: instagram.connected ? 'connected' : 'disconnected',
       lastSuccessfulConnection: '2025-06-01T11:00:00Z',
       lastError: 'Invalid API Key',
     },
@@ -98,8 +80,8 @@ export default function ConnectionsSettings() {
       description: '',
       logo: '/logos/gmail.png',
       // Estado de Gmail basado en la variable de estado real
-      status: gmailConnected ? 'connected' : 'disconnected',
-      lastSuccessfulConnection: gmailConnected ? new Date().toISOString() : null, // Puedes ajustar esto para que tome la fecha real del backend
+      status: gmail.connected ? 'connected' : 'disconnected',
+      lastSuccessfulConnection: gmail.connected ? new Date().toISOString() : null, // Puedes ajustar esto para que tome la fecha real del backend
       lastError: null,
     },
     {
@@ -107,7 +89,7 @@ export default function ConnectionsSettings() {
       name: 'Google Drive',
       description: '',
       logo: '/logos/drive.png',
-      status: 'connected',
+      status: drive.connected ? 'connected' : 'disconnected',
       lastSuccessfulConnection: '2025-06-02T13:00:00Z',
       lastError: null,
     },
@@ -116,7 +98,7 @@ export default function ConnectionsSettings() {
       name: 'Notion',
       description: '',
       logo: '/logos/notion.png',
-      status: 'disconnected',
+      status: notion.connected ? 'connected' : 'disconnected',
       lastSuccessfulConnection: '2025-05-15T09:00:00Z',
       lastError: null,
     },
@@ -129,18 +111,74 @@ export default function ConnectionsSettings() {
   // Vuelve a actualizar el estado de Gmail en 'integrations' cuando 'gmailConnected' cambie
   useEffect(() => {
     setIntegrations(prevIntegrations =>
-      prevIntegrations.map(integration =>
-        integration.id === 'gmail'
-          ? {
+      prevIntegrations.map(integration => {
+        // Update Gmail status
+        if (integration.id === 'gmail') {
+          return {
             ...integration,
-            status: gmailConnected ? 'connected' : 'disconnected',
-            lastSuccessfulConnection: gmailConnected ? new Date().toISOString() : null,
+            status: calendar?.connected,
+            lastSuccessfulConnection: gmail.connected ? new Date().toISOString() : null,
             lastError: null,
-          }
-          : integration
-      )
+          };
+        }
+
+        // Update Gmail status
+        if (integration.id === 'drive') {
+          return {
+            ...integration,
+            status: calendar?.connected,
+            lastSuccessfulConnection: drive?.connected ? new Date().toISOString() : null,
+            lastError: null,
+          };
+        }
+
+        // Update Gmail status
+        if (integration.id === 'instagram') {
+          return {
+            ...integration,
+            status: calendar?.connected,
+            lastSuccessfulConnection: instagram?.connected ? new Date().toISOString() : null,
+            lastError: null,
+          };
+        }
+
+        // Update Notion status
+        if (integration.id === 'notion') {
+          return {
+            ...integration,
+            status: calendar?.connected,
+            lastSuccessfulConnection: notion.connected ? new Date().toISOString() : null,
+            lastError: null,
+          };
+        }
+        if (integration.id === 'shopify') {
+          return {
+            ...integration,
+            status: calendar?.connected,
+            lastSuccessfulConnection: shopify.connected ? new Date().toISOString() : null,
+            lastError: null,
+          };
+        }
+        if (integration.id === 'facebook') {
+          return {
+            ...integration,
+            status: calendar?.connected,
+            lastSuccessfulConnection: facebook?.connected ? new Date().toISOString() : null,
+            lastError: null,
+          };
+        }
+        if (integration.id === 'calendar') {
+          return {
+            ...integration,
+            status: calendar?.connected,
+            lastSuccessfulConnection: calendar?.connected ? new Date().toISOString() : null,
+            lastError: null,
+          };
+        }
+        return integration;
+      })
     );
-  }, [gmailConnected]);
+  }, [facebook, gmail, drive, shopify, notion, instagram, calendar, linkedin]);
 
   // Helper function to get status CSS class
   const getStatusClass = (status: Integration['status']) => {
@@ -179,15 +217,44 @@ export default function ConnectionsSettings() {
       if (id === 'gmail') {
         try {
           await fetch(`/api/integrations/gmail/disconnect?userId=${userId}`, { method: 'DELETE', });
-          setGmailConnected(false); // Actualiza el estado local
           setSelectedIntegration(null); // Cierra la vista detallada
           // No es necesario window.location.reload() si actualizas el estado local correctamente
         } catch (error) {
           console.error("Error disconnecting Gmail:", error);
           // Puedes añadir lógica para mostrar un mensaje de error al usuario
         }
+        refetch();
         return;
       }
+      if (id === 'notion') {
+        try {
+          await fetch(`/api/integrations/notion/disconnect?userId=${userId}`, { method: 'DELETE', });
+          // setNotionStatus({
+          //   connected: false,
+          //   workspace: '',
+          //   lastUsed: null,
+          //   isLoading: false
+          // }); // Actualiza el estado local
+          setSelectedIntegration(null); // Cierra la vista detallada
+          // No es necesario window.location.reload() si actualizas el estado local correctamente
+        } catch (error) {
+          console.error("Error disconnecting notion:", error);
+          // Puedes añadir lógica para mostrar un mensaje de error al usuario
+        }
+        refetch();
+        return;
+      }
+      try {
+        await fetch(`/api/integrations/${id}/disconnect?userId=${userId}`, { method: 'DELETE', });
+        // setStatus({ ...status, [id]: { connected: false } }); // Actualiza el estado local
+        setSelectedIntegration(null); // Cierra la vista detallada
+        // No es necesario window.location.reload() si actualizas el estado local correctamente
+      } catch (error) {
+        console.error("Error disconnecting: " + id, error);
+        // Puedes añadir lógica para mostrar un mensaje de error al usuario
+      }
+      refetch();
+
 
       // lógica mock para el resto
       setIntegrations(integrations.map(i =>
@@ -206,11 +273,23 @@ export default function ConnectionsSettings() {
     }
 
     try {
+
+      if (id === 'notion') {
+        const redirectUri = `${window.location.origin}/api/integrations/notion/callback`
+
+        window.location.href = `https://api.notion.com/v1/oauth/authorize?
+    client_id=${process.env.NEXT_PUBLIC_NOTION_CLIENT_ID}&redirect_uri=${redirectUri}&response_type=code&owner=user&state=${userId}`.replace(/\s+/g, '');
+        return;
+      }
+
       // Show loading state if needed (add to your component state)
       setIsReconnecting(true);
-
+      if (id === 'shopify') {
+        window.location.href = `/api/integrations/shopify/connect?userId=${userId}&shop=prueba-storely.myshopify.com`;
+        return;
+      }
       // Initiate OAuth flow - using your existing connect endpoint
-      const response = await fetch(`/api/integrations/gmail/connect`, {
+      const response = await fetch(`/api/integrations/${id}/connect`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -233,8 +312,8 @@ export default function ConnectionsSettings() {
       window.location.href = authUrl;
 
     } catch (error) {
-      console.error('Error reconnecting Gmail:', error);
-      alert('Error connecting to Gmail. Please try again.');
+      console.error(`Error reconnecting ${id}:`, error);
+      alert(`Error connecting to ${id}. Please try again.`);
     } finally {
       setIsReconnecting(false);
     }
@@ -243,22 +322,27 @@ export default function ConnectionsSettings() {
   // Handler for testing connection (se mantiene igual, es mock)
   const handleTestConnection = async (id: string) => {
     // Simulate a test connection. In a real app, this would be an API call.
-
-    if (id !== 'gmail') alert(`Testing connection for ${integrations.find(int => int.id === id)?.name}... (Simulated Success!)`); // Only handle Gmail for now
-
+    if (id !== 'gmail' && id !== 'notion' && id !== 'shopify' && id !== 'facebook' && id !== 'drive') {
+      alert(`Testing connection for ${integrations.find(int => int.id === id)?.name}... (Simulated Success!)`); // Only handle Gmail for now
+      return
+    }
     try {
-      const response = await fetch('/api/integrations/gmail/test', {
+
+      let reqData = { userId };
+      if (id === 'shopify') {
+        reqData.shop = 'prueba-storely.myshopify.com';
+      }
+      const response = await fetch(`/api/integrations/${id}/test`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ userId }), // Make sure you have currentUserId available
+        body: JSON.stringify(reqData), // Make sure you have currentUserId available
       });
 
       const data = await response.json();
-
       if (response.ok) {
-        alert(`Connection test successful! Connected to: ${data.email}`);
+        alert(`Connection test successful! Connected to: ${data.email || id}`);
       } else {
         throw new Error(data.message || 'Connection test failed');
       }
@@ -328,12 +412,12 @@ export default function ConnectionsSettings() {
                       >
                         Disconnect
                       </button>
-                      <button
+                      {/* <button
                         className={`${styles.button} ${styles.secondary}`}
                         onClick={(e) => { e.stopPropagation(); handleTestConnection(integration.id); }}
                       >
                         Test
-                      </button>
+                      </button> */}
                     </>
                   )}
                   {(integration.status === 'disconnected' || integration.status === 'error' || integration.status === 'pending') && (
