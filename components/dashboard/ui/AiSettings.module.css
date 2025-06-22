@@ -145,11 +145,34 @@
 /* Contenedor de lista de ítems del brain */
 .brainItemsList {
   flex: 1; /* Permite que la lista ocupe el espacio restante */
-  overflow-y: auto; /* Scroll vertical si es necesario */
+  /* --- MODIFICACIONES PARA EL SCROLL --- */
+  max-height: 400px; /* Altura máxima antes de que aparezca el scroll. Ajusta este valor según necesites. */
+  overflow-y: auto; /* Habilita el scroll vertical cuando el contenido excede la altura máxima */
   padding-right: var(--spacing-xs); /* Espacio para el scrollbar */
+  /* Estilos para navegadores basados en Firefox */
+  scrollbar-width: thin;
+  scrollbar-color: var(--primary) var(--border-color-light); /* Color del "pulgar" y del "track" */
+  /* --- FIN MODIFICACIONES PARA EL SCROLL --- */
+
   border-radius: var(--radius); /* Consistencia con otros elementos */
   background-color: var(--border-color-light); /* Fondo sutil para la lista */
   padding: var(--spacing-sm);
+}
+
+/* Estilos para navegadores basados en Webkit (Chrome, Safari, Edge) */
+.brainItemsList::-webkit-scrollbar {
+  width: 8px; /* Ancho de la barra de scroll */
+}
+
+.brainItemsList::-webkit-scrollbar-track {
+  background: var(--border-color-light); /* Color de fondo de la pista de la barra de scroll */
+  border-radius: 10px;
+}
+
+.brainItemsList::-webkit-scrollbar-thumb {
+  background-color: var(--primary); /* Color del "pulgar" de la barra de scroll */
+  border-radius: 10px;
+  border: 2px solid var(--border-color-light); /* Borde alrededor del pulgar para un efecto flotante */
 }
 
 .loadingMessage,

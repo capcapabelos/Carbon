@@ -107,6 +107,15 @@ select:focus {
   --card-bg-light: #ffffff; /* Fondo de tarjetas/secciones */
   --input-bg-color: #ffffff; /* Fondo para inputs */
 
+  /* NUEVA VARIABLE PARA EL FONDO DEL CARD DE LA RACHA (COLOR CREMA/BEIGE FIJO) */
+  --color-streak-card-bg: #fdfaf3; /* Este es un beige claro similar al de la imagen #F8F5EC */
+
+  /* NUEVAS VARIABLES PARA EL CALENDARIO DE RACHA - LIGHT MODE */
+  --primary-duo-color: #f57c00; /* Naranja fuego vibrante, como el de Duolingo */
+  --calendar-inactive-bg: #e0e0e0; /* Un gris claro para días inactivos/futuros */
+  --calendar-inactive-text: #666666; /* Un gris oscuro para el texto de días inactivos */
+
+
   /* Bordes y separadores */
   --border-color-light: #e9ecef; /* Gris muy claro para bordes (light) */
   --border-color-dark: #ced4da; /* Un gris ligeramente más oscuro para contrastes sutiles en light */
@@ -173,6 +182,14 @@ body[data-theme='dark'] {
   --color-background-main: #1a1a2e; /* Fondo principal oscuro (azul marino) */
   --card-bg-light: #2d3748; /* Fondo de tarjetas/secciones en dark mode */
   --input-bg-color: #3d4554; /* Fondo para inputs en dark mode */
+
+  /* MANTENEMOS EL MISMO COLOR PARA EL CARD DE LA RACHA EN DARK MODE */
+  --color-streak-card-bg: #fdfaf3; /* El mismo beige claro */
+
+  /* NUEVAS VARIABLES PARA EL CALENDARIO DE RACHA EN DARK MODE */
+  --primary-duo-color: #f57c00; /* Mantenemos el mismo naranja vibrante para el fuego en dark mode */
+  --calendar-inactive-bg: rgba(255, 255, 255, 0.15); /* Un gris translúcido para días inactivos en dark mode */
+  --calendar-inactive-text: #a0aec0; /* Texto más claro para días inactivos en dark mode */
 
   /* Bordes y separadores en dark mode */
   --border-color-light: #3a3a4a; /* Border en dark mode */
@@ -257,7 +274,7 @@ html[data-theme='dark'] body {
     --scrollbar-thumb-hover-color: #ccc;
     --primary: #00ffff; /* Ensure primary is distinct */
   }
-  
+
   /* Ensure borders are explicit in high contrast */
   .callToActionSection {
     border: 2px solid var(--color-text-main);
