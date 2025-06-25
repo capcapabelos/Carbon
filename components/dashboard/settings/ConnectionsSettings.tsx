@@ -329,7 +329,7 @@ export default function ConnectionsSettings() {
     }
     try {
 
-      let reqData = { userId };
+      let reqData: Record<string, any> = { userId };
       if (id === 'shopify') {
         reqData.shop = 'prueba-storely.myshopify.com';
       }
