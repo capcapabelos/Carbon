@@ -13,7 +13,7 @@ interface Integration {
   name: string;
   description: string;
   logo: string;
-  status: 'connected' | 'disconnected' | 'error' | 'pending';
+  status: 'connected' | 'disconnected' | 'error' | 'pending' | 'loading';
   lastSuccessfulConnection: string | null;
   lastError?: string | null;
 }
