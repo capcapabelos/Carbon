@@ -5,9 +5,12 @@ import Image from 'next/image';
 import styles from '@/styles/integrations.module.css';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
-import { useSearchParams } from 'next/navigation';
+
+import { useSearchParams, useRouter } from 'next/navigation'; // <-- Importamos useRouter aquí
+
 import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
 import Spinner from '@/components/Spinner';
+
 
 // Define a type for integration data
 interface Integration {
@@ -15,8 +18,10 @@ interface Integration {
   name: string;
   description: string;
   logo: string;
-  connected: string;
-  error?: string;
+  // CAMBIO 1: El tipo 'connected' debe coincidir con el del hook
+  connected: 'connected' | 'disconnected' | 'error' | 'pending' | 'loading';
+  // CAMBIO 2: La propiedad 'error' ahora puede ser 'string' o 'null'
+  error?: string | null;
   connectPath: string;
   loading: boolean;
 }
@@ -26,6 +31,8 @@ export default function IntegracionesClient() {
   const { isLoaded, user } = useUser();
   const userId = user?.id;
   const searchParams = useSearchParams();
+
+  const router = useRouter(); // <-- Inicializamos useRouter aquí
 
   const [shop, setShop] = useState('');
   const [gmailLastUsed, setGmailLastUsed] = useState(null);
@@ -149,12 +156,12 @@ export default function IntegracionesClient() {
     },
     {
       id: 'calendar',
-      name: 'Amazon Seller Central',
+      name: 'Calendar',
       description: '',
-      logo: '/logos/amazon.png',
+      logo: '/logos/calendar.png',
       connected: calendar.connected,
       error: calendar.error,
-      connectPath: '/api/amazon/auth',
+      connectPath: '/api/calendar/auth',
       loading: calendar.isLoading
     },
     {
@@ -358,7 +365,8 @@ export default function IntegracionesClient() {
                         Conectar {integration.name}
                       </button>
                     </div>
-                  )}
+                  )
+                }
               </div>
             </div>
           ))}
@@ -407,7 +415,10 @@ export default function IntegracionesClient() {
         <p className={styles.requestIntegrationDescription}>
           Estamos en constante expansión. Sugiere nuevas integraciones que te gustaría ver y nos pondremos a trabajar en ello.
         </p>
-        <button className={styles.suggestButton}>
+        <button
+          className={styles.suggestButton}
+          onClick={() => router.push('/dashboard/sugerencias')} // <-- ¡Aquí está el cambio!
+        >
           Sugerir Integración
         </button>
       </section>
