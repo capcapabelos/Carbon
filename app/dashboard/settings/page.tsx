@@ -1,3 +1,4 @@
+// SettingsPage.tsx
 'use client';
 
 import { useState, useEffect } from 'react';
@@ -6,7 +7,7 @@ import Link from 'next/link'; // Keep Link if you ever use it for actual routing
 import {
   User, LifeBuoy, Bell, Shield, HardDrive, Plug, Brain, Settings as SettingsIcon, Menu as MenuIcon, X as CloseIcon
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion'; // Import motion for animations
+import { motion, AnimatePresence, Variants } from 'framer-motion'; // <-- CAMBIO AQUÍ: Importa 'Variants' de 'framer-motion'
 
 import AccountSettings from '@/components/dashboard/settings/AccountSettings';
 import AiSettings from '@/components/dashboard/settings/AiSettings';
@@ -41,6 +42,7 @@ export default function SettingsPage() {
   const router = useRouter(); // router not directly used but kept for context
   const windowWidth = useWindowWidth(); // Get window width for responsiveness
 
+
   // Define breakpoints for responsiveness
   const isMobile = windowWidth < 768; // For small screens (phones)
   const isTablet = windowWidth >= 768 && windowWidth < 1024; // For tablets
@@ -54,6 +56,22 @@ export default function SettingsPage() {
   }, [isDesktop, isSidebarOpen]);
 
   // Function to render the active settings component
+
+  useEffect(() => {
+    const searchParams = new URLSearchParams(window.location.search);
+    const tab = searchParams.get('tab');
+    const gmailConnected = searchParams.get('gmail_connected');
+
+    if (tab) {
+      setActiveSection(tab);
+    }
+    if (gmailConnected === 'true') {
+      console.log('Gmail successfully connected!');
+      // Show a toast, alert, or any other action here
+    }
+  }, []);
+
+
   const renderSection = () => {
     switch (activeSection) {
       case 'general': return <GeneralSettings />;
@@ -91,8 +109,9 @@ export default function SettingsPage() {
     }
   };
 
+
   // Variants for Framer Motion sidebar animation
-  const sidebarVariants = {
+  const sidebarVariants: Variants = { // <-- CAMBIO AQUÍ: Añade la anotación de tipo 'Variants'
     open: { x: 0, opacity: 1, transition: { type: "spring", stiffness: 300, damping: 30 } },
     closed: { x: '-100%', opacity: 0, transition: { type: "spring", stiffness: 300, damping: 30 } },
   };
@@ -171,11 +190,16 @@ export default function SettingsPage() {
               flexDirection: 'column',
               gap: '0.75rem', // Slightly tighter gap for nav items
               height: isDesktop ? 'auto' : 'calc(100vh - 120px)', // Flexible height on desktop, constrained on mobile
-              position: isDesktop ? 'sticky' : 'fixed', // Sticky on desktop, fixed on mobile
-              top: isDesktop ? '2rem' : '70px', // Align with page top on desktop, below header on mobile
-              left: isDesktop ? 'unset' : (isSidebarOpen ? '1.5rem' : '-100%'), // Dynamic left for mobile off-canvas
-              right: isDesktop ? 'unset' : (isSidebarOpen ? '1.5rem' : 'unset'), // For centering on mobile if needed
-              zIndex: 30, // Higher z-index for fixed sidebar
+              // position: isDesktop ? 'sticky' : 'fixed', // Sticky on desktop, fixed on mobile
+              // top: isDesktop ? '2rem' : '70px', // Align with page top on desktop, below header on mobile
+              // left: isDesktop ? 'unset' : (isSidebarOpen ? '1.5rem' : '-100%'), // Dynamic left for mobile off-canvas
+              // right: isDesktop ? 'unset' : (isSidebarOpen ? '1.5rem' : 'unset'), // For centering on mobile if needed
+              // Modificaciones para posición y zIndex para evitar conflicto con la barra de navegación del Dashboard
+              position: isDesktop ? 'sticky' : 'fixed',
+              top: isDesktop ? '2rem' : 'var(--dashboard-header-height, 70px)', // Ajuste para el header del dashboard
+              left: isDesktop ? 'unset' : (isSidebarOpen ? '1.5rem' : '-100%'),
+              right: isDesktop ? 'unset' : 'auto', // Asegúrate de que no haya un 'right' que lo empuje
+              zIndex: isDesktop ? 30 : (isSidebarOpen ? 50 : 0), // Mayor z-index para el sidebar fijo en móvil
               overflowY: 'auto', // Scrollable if content overflows
               border: darkMode ? '1px solid #333' : '1px solid #e0e0e0', // Subtle border
             }}
@@ -216,14 +240,17 @@ export default function SettingsPage() {
                     transition: 'background 0.2s ease, color 0.2s ease, transform 0.1s ease', // Added transform for subtle press effect
                     textAlign: 'left', // Ensure text aligns left
                     boxShadow: activeSection === item.path && darkMode ? '0 2px 8px rgba(0,0,0,0.3)' : 'none',
-                    //@ts-ignore // Subtle shadow for active item in dark mode
-                    '&:hover': {
+                    // @ts-ignore // Subtle shadow for active item in dark mode
+                    // Los estilos de '&:hover' y '&:active' no se pueden aplicar directamente en el objeto 'style' de React/JSX
+                    // Estos deberían ir en un archivo CSS modular (como settings.module.css) o con librerías como Emotion/Styled Components.
+                    // Los he comentado para evitar el error de TS.
+                    /* '&:hover': {
                       background: darkMode ? '#2d2d2d' : '#f0f2f5', // Hover effect
                       color: darkMode ? '#fff' : '#333',
                     },
                     '&:active': {
-                        transform: 'scale(0.98)', // Subtle click effect
-                    }
+                      transform: 'scale(0.98)', // Subtle click effect
+                    } */
                   }}
                 >
                   {item.icon}
