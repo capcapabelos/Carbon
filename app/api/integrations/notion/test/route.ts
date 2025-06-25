@@ -28,7 +28,7 @@ export async function POST(request: Request) {
         const notion = new Client({ auth: accessToken });
 
         // 3. Make test API call
-        const { bot_id: botId } = await notion.users.me({});
+        const { id: botId } = await notion.users.me({});
 
         // 4. Verify workspace access
         const databases = await notion.search({
@@ -73,4 +73,3 @@ export async function POST(request: Request) {
         );
     }
 }
-
