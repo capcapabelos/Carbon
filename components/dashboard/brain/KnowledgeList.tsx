@@ -91,35 +91,34 @@ const KnowledgeList = forwardRef(function KnowledgeList(
     refetch: fetchData,
   }));
 
-  const handleDelete = async (id: string) => {
-    // Captura el estado actual de los ítems para una posible reversión optimista
-    const originalItems = items;
-    // Optimistic UI update: Elimina el ítem de la UI inmediatamente
-    setItems(prev => prev.filter(i => i.id !== id));
-    // Notifica que un ítem ha sido eliminado (ej. para actualizar un contador)
-    if (onItemDeleted) onItemDeleted();
+const handleDelete = async (id: string) => {
+    const originalItems = items;
+    setItems(prev => prev.filter(i => i.id !== id));
+    // Comentario: onItemDeleted debería reflejar el estado _después_ de la eliminación optimista.
+    // Si este callback actualiza un contador, ya debería considerar el ítem eliminado.
+    // Si necesitas que el contador sepa el total de ítems restantes, deberías pasarlo como argumento,
+    // o el padre debería tener su propia lógica de recuento.
 
-    try {
-      const res = await fetch(`/api/brain/${id}`, { method: 'DELETE' });
+    try {
+      const res = await fetch(`/api/brain/${id}`, { method: 'DELETE' });
 
-      if (!res.ok) {
-        // Si la solicitud falla, revertir la UI a su estado original
-        console.error('❌ Error al eliminar el ítem con status:', res.status);
-        setItems(originalItems); // Revertir a la instantánea original
-        // Podrías también re-llamar a onItemDeleted si este callback solo debe ocurrir en éxito.
-        // Pero dado que se pide que 'verifique que se esté haciendo bien el fetch al eliminar',
-        // y el patrón es optimista, la reversión es clave.
-        alert('Hubo un error al eliminar el elemento. Por favor, inténtalo de nuevo.'); // Notificación al usuario
-      } else {
-        console.log('✅ Ítem eliminado correctamente del backend:', id);
-        // No necesitamos hacer nada más aquí, ya que la UI se actualizó optimísticamente
-      }
-    } catch (error) {
-      console.error('❌ Error en la red o desconocido al eliminar el ítem:', error);
-      setItems(originalItems); // Revertir la UI en caso de error de red
-      alert('Error de conexión al eliminar el elemento. Por favor, revisa tu conexión.'); // Notificación al usuario
-    }
-  };
+      if (!res.ok) {
+        console.error('❌ Error al eliminar el ítem con status:', res.status);
+        setItems(originalItems); // Revertir la UI
+        alert('Hubo un error al eliminar el elemento. Por favor, inténtalo de nuevo.');
+      } else {
+        console.log('✅ Ítem eliminado correctamente del backend:', id);
+        // ¡AQUÍ ESTÁ EL CAMBIO CLAVE!
+        // Después de la eliminación exitosa, refetch para asegurar la consistencia.
+        await fetchData(); // Dispara un fetch para actualizar el estado del componente
+        if (onItemDeleted) onItemDeleted(); // Llama a esto _después_ de que fetchData haya actualizado el estado interno
+      }
+    } catch (error) {
+      console.error('❌ Error en la red o desconocido al eliminar el ítem:', error);
+      setItems(originalItems); // Revertir la UI
+      alert('Error de conexión al eliminar el elemento. Por favor, revisa tu conexión.');
+    }
+  };
 
 
   const handleDragEnd = async (event: DragEndEvent) => {

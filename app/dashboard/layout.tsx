@@ -3,19 +3,30 @@
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { Home, Brain, Settings, Plug, Moon, Sun, Rocket, BarChart } from 'lucide-react'; // Added Rocket, BarChart
+import { Home, Brain, Settings, Plug, Moon, Sun, Rocket, BarChart, Menu, X } from 'lucide-react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { UserButton } from '@clerk/nextjs';
 import { useIsEmbedded } from '@/hooks/useIsEmbedded';
 
-// Updated navItems with new icons and specific active colors for each
 const navItems = [
-  { icon: <Home size={20} />, path: '/dashboard', activeColor: '#007BFF', labelKey: 'dashboard.homeLink' }, // Blue
-  { icon: <Brain size={20} />, path: '/dashboard/ia', activeColor: '#FF6EC7', labelKey: 'dashboard.aiLink' }, // Pink
-  { icon: <Plug size={20} />, path: '/dashboard/integraciones', activeColor: '#FF8C00', labelKey: 'dashboard.integrationsLink' }, // Orange
-  { icon: <Rocket size={20} />, path: '/dashboard/protools', activeColor: '#FFD700', labelKey: 'dashboard.protoolsLink' }, // Gold for ProTools
-  { icon: <BarChart size={20} />, path: '/dashboard/analytics', activeColor: '#6A0DAD', labelKey: 'dashboard.analyticsLink' }, // Dark Purple for Analytics
+  { icon: <Home size={20} />, path: '/dashboard', activeColor: '#007BFF', labelKey: 'dashboard.homeLink' },
+  { icon: <Brain size={20} />, path: '/dashboard/ia', activeColor: '#FF6EC7', labelKey: 'dashboard.aiLink' },
+  { icon: <Plug size={20} />, path: '/dashboard/integraciones', activeColor: '#FF8C00', labelKey: 'dashboard.integrationsLink' },
+  {
+    icon: <Rocket size={20} />,
+    path: '/dashboard/protools',
+    //@ts-ignore
+    activeColor: (darkMode) => (darkMode ? '#FFD700' : '#B8860B'), // Dorado más oscuro para lightmode
+    labelKey: 'dashboard.protoolsLink'
+  },
+  {
+    icon: <BarChart size={20} />,
+    path: '/dashboard/analytics',
+    //@ts-ignore
+    activeColor: (darkMode) => (darkMode ? '#9370DB' : '#6A0DAD'), // Morado más luminoso para darkmode
+    labelKey: 'dashboard.analyticsLink'
+  },
 ];
 
 const colorCycle = ['#1DA1F2', '#F6E27F', '#228B22', '#FF784F', '#9B59B6', '#FF6F61'];
@@ -30,11 +41,30 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { t } = useLanguage();
   const isEmbedded = useIsEmbedded();
 
-  const [activeColor, setActiveColor] = useState('gray'); // This state is from the original code, kept for consistency.
-  const [sColor, setSColor] = useState(0); // This state is from the original code, but not directly used for the "S" color in the provided style.
+  const [activeColor, setActiveColor] = useState('gray');
+  const [sColor, setSColor] = useState(0);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
 
   useEffect(() => {
-    // This ensures the 'dark' class is applied or removed from the body based on darkMode state.
+    const mediaQuery = window.matchMedia('(max-width: 767px)');
+
+    const handleMediaQueryChange = (event: MediaQueryListEvent) => {
+      setIsMobile(event.matches);
+      if (!event.matches) {
+        setIsSidebarOpen(false);
+      }
+    };
+
+    setIsMobile(mediaQuery.matches);
+    mediaQuery.addEventListener('change', handleMediaQueryChange);
+
+    return () => {
+      mediaQuery.removeEventListener('change', handleMediaQueryChange);
+    };
+  }, []);
+
+  useEffect(() => {
     if (darkMode) {
       document.body.classList.add('dark');
     } else {
@@ -43,7 +73,6 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
   }, [darkMode]);
 
   useEffect(() => {
-    // This interval changes the color of the 'S' logo periodically.
     const interval = setInterval(() => {
       setSColor((prev) => (prev + 1) % colorCycle.length);
     }, 1000);
@@ -51,16 +80,28 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    // Updates the activeColor state based on the current pathname.
-    // While the icon coloring directly uses isActive and item.activeColor,
-    // this useEffect and state variable are part of the original component logic.
     const current = navItems.find((item) => {
       return item.path === '/dashboard'
         ? pathname === '/dashboard'
         : pathname.startsWith(item.path);
     });
-    setActiveColor(current?.activeColor || 'gray');
-  }, [pathname]);
+    // Dynamically set activeColor based on darkMode if it's a function
+    if (current?.activeColor) {
+      setActiveColor(typeof current.activeColor === 'function' ? current.activeColor(darkMode) : current.activeColor);
+    } else {
+      setActiveColor('gray');
+    }
+  }, [pathname, darkMode]); // Added darkMode to dependency array
+
+  useEffect(() => {
+    if (isMobile) {
+      setIsSidebarOpen(false);
+    }
+  }, [pathname, isMobile]);
+
+  const toggleSidebar = () => {
+    setIsSidebarOpen(!isSidebarOpen);
+  };
 
   return (
     <div style={{ display: 'flex', minHeight: '100vh', overflowX: 'hidden' }}>
@@ -71,16 +112,16 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           height: '100vh',
           position: 'fixed',
           top: 0,
-          left: 0,
+          left: isMobile ? (isSidebarOpen ? '0' : '-80px') : '0',
           backgroundColor: darkMode ? '#1a1a1a' : '#fff',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          justifyContent: 'space-between', // Keeps top and bottom sections separated
+          justifyContent: 'space-between',
           padding: '1.5rem 0',
           boxShadow: '2px 0 5px rgba(0, 0, 0, 0.03)',
           zIndex: 50,
-          transition: 'background 0.3s ease',
+          transition: 'left 0.3s ease, background 0.3s ease',
         }}
       >
         {/* Top section: S logo and Navigation Icons */}
@@ -95,7 +136,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
               WebkitBackgroundClip: 'text',
               WebkitTextFillColor: 'transparent',
               textShadow: '0 1px 3px rgba(0,0,0,0.2)',
-              marginBottom: '2rem', // Spacing below 'S'
+              marginBottom: '2rem',
               transition: 'all 0.5s ease-in-out',
             }}
           >
@@ -105,18 +146,18 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           {/* Navigation icons moved to the top, under 'S' */}
           <nav style={{ display: 'flex', flexDirection: 'column', gap: '2rem', alignItems: 'center' }}>
             {navItems.map((item) => {
-              // Determine if the current path matches the item's path
               const isActive =
                 item.path === '/dashboard'
                   ? pathname === '/dashboard'
                   : pathname.startsWith(item.path);
 
-              // Calculate icon color based on active state and dark mode
-              const iconColor = isActive
-                ? item.activeColor // Use the specific activeColor defined for the item
-                : darkMode
-                ? '#ccc' // Light gray for inactive icons in dark mode
-                : '#888'; // Dark gray for inactive icons in light mode
+              // Determine icon color based on isActive and darkMode, handling function type for activeColor
+              let iconColor;
+              if (isActive) {
+                iconColor = typeof item.activeColor === 'function' ? item.activeColor(darkMode) : item.activeColor;
+              } else {
+                iconColor = darkMode ? '#ccc' : '#888';
+              }
 
               return (
                 <Link
@@ -124,14 +165,13 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
                   href={item.path}
                   style={{
                     color: iconColor,
-                    transition: 'color 0.3s ease', // Smooth transition for color changes
+                    transition: 'color 0.3s ease',
                     display: 'flex',
                     justifyContent: 'center',
                     alignItems: 'center',
                     width: '100%',
                     height: '40px',
                   }}
-                  // Utilizando t() para traducir el título y la etiqueta de accesibilidad
                   title={t(item.labelKey)}
                   aria-label={t(item.labelKey)}
                 >
@@ -145,11 +185,11 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
         {/* Bottom section: Dark mode toggle, Settings, UserButton */}
         <div
           style={{
-            marginBottom: '4rem', // Spacing from the bottom of the sidebar
+            marginBottom: '4rem',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
-            gap: '1rem', // Spacing between items in this section
+            gap: '1rem',
           }}
         >
           {/* Dark Mode Toggle Button */}
@@ -160,7 +200,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
               background: 'none',
               border: 'none',
               cursor: 'pointer',
-              color: darkMode ? '#f4f4f5' : '#333', // Color changes based on dark mode
+              color: darkMode ? '#f4f4f5' : '#333',
             }}
           >
             {darkMode ? <Sun size={20} /> : <Moon size={20} />}
@@ -170,19 +210,18 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           <Link
             href="/dashboard/settings"
             style={{
-              color: pathname.startsWith('/dashboard/settings') // If current path starts with settings
-                ? '#555' // Darker gray when active/on settings page
+              color: pathname.startsWith('/dashboard/settings')
+                ? '#555'
                 : darkMode
-                ? '#ccc' // Light gray for inactive in dark mode
-                : '#888', // Dark gray for inactive in light mode
-              transition: 'color 0.2s ease-in-out', // Smooth transition for color changes
+                  ? '#ccc'
+                  : '#888',
+              transition: 'color 0.2s ease-in-out',
               display: 'flex',
               justifyContent: 'center',
               alignItems: 'center',
               width: '100%',
               height: '40px',
             }}
-            // Utilizando t() para traducir el título y la etiqueta de accesibilidad
             title={t('dashboard.settingsLink')}
             aria-label={t('dashboard.settingsLink')}
           >
@@ -198,23 +237,61 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
+      {/* Overlay for mobile sidebar */}
+      {isMobile && isSidebarOpen && (
+        <div
+          onClick={toggleSidebar}
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.5)',
+            zIndex: 49,
+          }}
+        />
+      )}
+
+      {/* Hamburger menu for mobile */}
+      {isMobile && (
+        <button
+          onClick={toggleSidebar}
+          style={{
+            position: 'fixed',
+            top: '1rem',
+            left: '1rem',
+            background: 'none',
+            border: 'none',
+            color: darkMode ? '#f4f4f5' : '#333',
+            zIndex: 60,
+          }}
+          aria-label={isSidebarOpen ? "Close sidebar" : "Open sidebar"}
+        >
+          {isSidebarOpen ? <X size={24} /> : <Menu size={24} />}
+        </button>
+      )}
+
       {/* Main Content Area */}
       <main
         style={{
-          marginLeft: '80px', // Offset for the sidebar width
+          marginLeft: isMobile ? '0' : '80px',
           flex: 1,
-          padding: '2rem',
-          paddingBottom: '4rem',
+          // Replaced 'padding' with explicit properties
+          paddingTop: isMobile ? '1rem' : '2rem',
+          paddingRight: isMobile ? '1rem' : '2rem',
+          paddingLeft: isMobile ? '1rem' : '2rem',
+          paddingBottom: '4rem', // This remains consistent
           minHeight: '100vh',
           position: 'relative',
-          overflow: 'hidden', // Crucial for border-radius to be visible
-          backgroundColor: darkMode ? '#121212' : '#f1f3f5', // Background color based on dark mode
-          color: darkMode ? '#f4f4f5' : '#111', // Text color based on dark mode
-          borderTopLeftRadius: '1rem',
+          overflow: 'hidden',
+          backgroundColor: darkMode ? '#121212' : '#f1f3f5',
+          color: darkMode ? '#f4f4f5' : '#111',
+          borderTopLeftRadius: isMobile && isSidebarOpen ? '0' : '1rem',
           borderTopRightRadius: '1rem',
           borderBottomLeftRadius: '1rem',
           borderBottomRightRadius: '1rem',
-          transition: 'background 0.3s ease, color 0.3s ease, border-radius 0.3s ease', // Smooth transitions
+          transition: 'margin-left 0.3s ease, background 0.3s ease, color 0.3s ease, border-radius 0.3s ease',
         }}
       >
         {/* Decorative background gradient for main content */}
@@ -231,11 +308,11 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
             opacity: 0.2,
             zIndex: 0,
             pointerEvents: 'none',
-            borderTopLeftRadius: '1rem',
+            borderTopLeftRadius: isMobile && isSidebarOpen ? '0' : '1rem',
             borderTopRightRadius: '1rem',
-            borderBottomLeftRadius: '1rem', // Ensure consistent border-radius
-            borderBottomRightRadius: '1rem', // Ensure consistent border-radius
-            transition: 'background 0.3s ease, border-radius 0.3s ease', // Smooth transitions
+            borderBottomLeftRadius: '1rem',
+            borderBottomRightRadius: '1rem',
+            transition: 'background 0.3s ease, border-radius 0.3s ease',
           }}
         />
 
@@ -243,9 +320,9 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
         <div
           style={{
             position: 'relative',
-            zIndex: 1, // Ensure content is above the gradient background
+            zIndex: 1,
             maxWidth: '1280px',
-            margin: '0 auto', // Center the content
+            margin: '0 auto',
             width: '100%',
           }}
         >

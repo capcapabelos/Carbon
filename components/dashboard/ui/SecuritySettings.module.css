@@ -1,0 +1,526 @@
+/* @/components/dashboard/ui/SecuritySettings.module.css */
+
+/* --- Base & Global Adjustments (NO MOVER AQUI SELECTORES DE ETIQUETAS) --- */
+/*
+  Nota: selectores como html, body, button, input, table, th, td, tr
+  DEBEN estar en `globals.css` como ya lo tienes.
+  Aquí solo clases específicas del módulo.
+*/
+
+/* --- Container & Global Structure --- */
+.container {
+  /* Uso de clamp para un padding fluido que se adapta a pantallas muy pequeñas */
+  padding: clamp(var(--spacing-sm, 1rem), 5vw, var(--spacing-lg, 3rem));
+  max-width: 1000px; /* Ancho consistente con Billing/Connections */
+  margin: 0 auto;
+}
+
+/* --- Typography: Title & Description --- */
+.title {
+  /* clamp() para un tamaño de fuente dinámico y adaptable */
+  font-size: clamp(2rem, 7vw, var(--font-size-hero, 3.5rem)); /* Ajustado para ser más pequeño en móviles */
+  margin-bottom: clamp(var(--spacing-sm, 1rem), 3vw, var(--spacing-md, 1.5rem)); /* Margen inferior fluido */
+  text-align: center;
+  font-weight: var(--font-weight-extrabold, 800);
+  line-height: 1.15; /* Ligeramente más ajustado para títulos */
+  background: linear-gradient(45deg, var(--gradient-start, #3f51b5), var(--gradient-end, #2196f3));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  word-break: break-word; /* Evitar que palabras largas desborden */
+  hyphens: auto; /* Permitir guiones automáticos para mejor ajuste */
+}
+
+.description {
+  margin-bottom: clamp(var(--spacing-md, 1.5rem), 5vw, var(--spacing-lg, 3rem)); /* Margen inferior fluido */
+  text-align: center;
+  font-size: clamp(0.95rem, 2.8vw, var(--font-size-p, 1.1rem)); /* Más control en móviles */
+  color: var(--text-color-secondary, #6b7280);
+  line-height: 1.6;
+  max-width: 700px; /* Limitar ancho para legibilidad en pantallas grandes */
+  margin-left: auto; /* Centrar con max-width */
+  margin-right: auto;
+}
+
+/* --- Section Styling --- */
+.section {
+  background-color: var(--card-bg-light, #ffffff);
+  padding: clamp(var(--spacing-md, 1.5rem), 5vw, var(--spacing-lg, 3rem)); /* Padding fluido */
+  border-radius: var(--border-radius-card, 1.5rem);
+  box-shadow: var(--shadow-default, 0 6px 15px rgba(0, 0, 0, 0.08));
+  margin-bottom: clamp(var(--spacing-md, 1.5rem), 5vw, var(--spacing-lg, 3rem)); /* Margen inferior fluido */
+  transition: box-shadow var(--transition-ease, 0.3s ease), transform var(--transition-ease, 0.3s ease);
+  /* Asegurar que el contenido dentro no se desborde */
+  overflow: hidden;
+}
+
+.section:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-hover, 0 10px 25px rgba(0, 0, 0, 0.12));
+}
+
+/* Specific style for the account deletion section */
+.deleteAccountSection {
+  border: 1px solid var(--color-danger, #dc3545); /* Use danger color for border */
+  box-shadow: 0 0 15px rgba(var(--color-danger-rgb, 220, 53, 69), 0.2); /* Soft shadow with danger color */
+}
+
+/* --- Subtitle & Text Elements --- */
+.subTitle {
+  font-size: clamp(1.2rem, 4vw, var(--font-size-h3, 1.8rem)); /* Fluido */
+  margin-bottom: clamp(var(--spacing-xs, 0.5rem), 2vw, var(--spacing-sm, 1rem)); /* Fluido */
+  color: var(--text-color-primary, #1a202c);
+  border-bottom: 1px solid var(--border-color-light, #e9ecef);
+  padding-bottom: var(--spacing-xs, 0.5rem);
+  word-break: break-word; /* Prevenir desbordamiento en títulos largos */
+}
+
+/* Adjusted for danger subtitle in delete account section */
+.subTitleDanger {
+  color: var(--color-danger, #dc3545);
+  border-bottom-color: var(--color-danger, #dc3545);
+}
+
+.text {
+  color: var(--text-color-secondary, #4a5568); /* General text color for descriptions */
+  font-size: clamp(0.9rem, 2.5vw, var(--font-size-p, 0.95rem)); /* Más control en móviles */
+  line-height: 1.6;
+}
+
+.label {
+  color: var(--text-color-primary, #1a202c); /* Bold labels for information */
+  font-weight: var(--font-weight-bold, 700);
+  margin-right: var(--spacing-xs, 0.5rem);
+  font-size: clamp(0.9rem, 2.5vw, var(--font-size-p, 0.95rem)); /* Fluido */
+}
+
+.value {
+  color: var(--text-color-secondary, #4a5568); /* Value text color */
+  font-size: clamp(0.9rem, 2.5vw, var(--font-size-p, 0.95rem)); /* Fluido */
+  word-break: break-all; /* Para valores largos como hashes o IDs */
+}
+
+/* --- Button Styles (solo clases) --- */
+.button {
+  padding: clamp(0.6rem, 2vw, 0.75rem) clamp(1rem, 3vw, 1.5rem); /* Padding fluido */
+  border-radius: var(--radius, 12px);
+  /* border: none; (Ya en globals.css para botones) */
+  cursor: pointer;
+  font-size: clamp(0.85rem, 2.5vw, var(--font-size-p, 0.95rem)); /* Fluido */
+  font-weight: var(--font-weight-bold, 700);
+  transition: background-color var(--transition-ease, 0.3s ease), transform 0.2s ease, box-shadow var(--transition-ease, 0.3s ease);
+  color: white;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: var(--spacing-sm, 1rem); /* Default top margin for buttons */
+  /* margin-right se ajustará en modalActions y listItem para flexibilidad */
+  text-decoration: none; /* Asegurar que no haya subrayado si se usa como enlace */
+}
+
+.button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+}
+
+.button:active {
+  transform: translateY(0);
+  box-shadow: none;
+}
+
+.buttonPrimary {
+  background-color: var(--primary, #6f3ff5);
+  box-shadow: 0 4px 8px rgba(var(--primary-rgb, 111, 63, 245), 0.2);
+}
+
+.buttonPrimary:hover {
+  background-color: var(--color-primary-hover, #5d33d9);
+  filter: brightness(1.05);
+}
+
+.buttonDanger {
+  background-color: var(--color-danger, #dc3545);
+  box-shadow: 0 4px 8px rgba(var(--color-danger-rgb, 220, 53, 69), 0.2);
+}
+
+.buttonDanger:hover {
+  background-color: var(--color-danger-hover, #c82333);
+}
+
+.link {
+  color: var(--primary, #6f3ff5);
+  text-decoration: none;
+  transition: color var(--transition-ease, 0.3s ease), text-decoration var(--transition-ease, 0.3s ease);
+  font-weight: var(--font-weight-bold, 700);
+  font-size: clamp(0.9rem, 2.5vw, var(--font-size-p, 0.95rem)); /* Fluido */
+}
+
+.link:hover {
+  text-decoration: underline;
+  color: var(--color-primary-hover, #5d33d9);
+}
+
+/* --- Table styles (Activity Log) --- */
+.activityTable {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: var(--spacing-md, 1.5rem);
+  /* Asegura que la tabla no se desborde horizontalmente por defecto */
+  display: block; /* Permite overflow-x en móviles */
+  overflow-x: auto; /* Habilita el scroll horizontal en pantallas estrechas */
+  -webkit-overflow-scrolling: touch; /* Suaviza el scroll en iOS */
+  /* Añadir un sutil borde en el lado derecho para indicar que hay más contenido */
+  border-right: 1px solid var(--border-color-light, #e9ecef);
+}
+
+/* Estilos de encabezado y celda base (ya manejados por CSS Modules) */
+.activityTable th,
+.activityTable td {
+  text-align: left;
+  padding: var(--spacing-sm, 1rem) var(--spacing-md, 1.5rem);
+  border-bottom: 1px solid var(--border-color-light, #e9ecef);
+  color: var(--text-color-secondary, #4a5568);
+  min-width: 120px; /* Un ancho mínimo razonable para el contenido */
+  white-space: nowrap; /* Evitar que el texto se rompa en varias líneas por defecto */
+}
+
+.activityTable th {
+  font-weight: var(--font-weight-bold, 700);
+  color: var(--text-color-primary, #1a202c);
+  background-color: var(--border-color-light, #f8f9fa); /* Lighter background for headers */
+  text-transform: uppercase;
+  font-size: clamp(0.75rem, 2vw, 0.9rem); /* Fluido para encabezados */
+  letter-spacing: 0.03em;
+  position: sticky; /* Encabezados pegajosos al hacer scroll horizontal */
+  left: 0;
+  z-index: 1; /* Asegurar que estén por encima del contenido */
+  background-color: var(--border-color-light, #f8f9fa); /* Fondo para el encabezado sticky */
+}
+
+/* Specific table cell colors */
+.activityTable td {
+  color: var(--text-color-secondary, #4a5568);
+}
+
+/* List item styles (Connected Devices, App Permissions) */
+.listItem {
+  display: flex;
+  /* Flex-wrap para que los elementos se apilen en pantallas estrechas */
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center; /* Alineación por defecto para pantallas grandes */
+  margin-bottom: var(--spacing-sm, 1rem);
+  padding: var(--spacing-sm, 1rem);
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--border-color-light, #e9ecef);
+  background-color: var(--border-color-light, #f8f9fa); /* A slightly lighter background than section */
+  transition: background-color var(--transition-ease, 0.3s ease), border-color var(--transition-ease, 0.3s ease), box-shadow var(--transition-ease, 0.3s ease);
+}
+
+.listItem:hover {
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    background-color: rgba(var(--primary-rgb, 111, 63, 245), 0.05); /* Very subtle highlight on hover */
+    border-color: var(--primary, #6f3ff5); /* Highlight border on hover */
+}
+
+.listItem div:first-child {
+  flex-grow: 1; /* Allow content to take available space */
+  /* Asegurar que el texto dentro no se desborde y se ajuste */
+  min-width: 0; /* Permite que el contenido se encoja correctamente */
+  word-break: break-word; /* Romper palabras largas si es necesario */
+}
+
+/* Styles for current device indicator */
+.currentDeviceIndicator {
+  color: var(--primary, #6f3ff5); /* Use primary color for "Current Session" text */
+  font-weight: var(--font-weight-bold, 700);
+  font-size: clamp(0.85rem, 2.5vw, 0.95rem); /* Fluido */
+}
+
+/* === Modal Styles (Vanguardista) === */
+.modalOverlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.75);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 1000;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: fadeIn 0.3s ease-out forwards;
+}
+
+.modalContent {
+  background-color: var(--card-bg-light, #ffffff);
+  padding: clamp(var(--spacing-md, 1.5rem), 6vw, var(--spacing-xl, 3rem)); /* Padding fluido y generoso */
+  border-radius: var(--border-radius-card, 1.5rem);
+  box-shadow: var(--shadow-hover, 0 10px 25px rgba(0, 0, 0, 0.12));
+  max-width: 520px;
+  width: 90%; /* Ajuste para asegurar que siempre haya margen */
+  margin: 1rem; /* Asegurar un margen en pantallas muy pequeñas */
+  text-align: center;
+  color: var(--color-text-main, #111111);
+  border: 1px solid var(--border-color-dark, #ced4da);
+  position: relative;
+  animation: slideIn 0.3s ease-out forwards;
+  /* Permitir scroll interno si el contenido es demasiado largo */
+  max-height: 90vh; /* Limitar la altura para evitar desbordamiento */
+  overflow-y: auto; /* Habilitar scroll vertical si es necesario */
+  -webkit-overflow-scrolling: touch;
+}
+
+.modalTitle {
+  font-size: clamp(1.4rem, 5vw, var(--font-size-h3, 1.8rem)); /* Fluido */
+  font-weight: var(--font-weight-extrabold, 800);
+  margin-bottom: clamp(var(--spacing-xs, 0.5rem), 2vw, var(--spacing-sm, 1rem)); /* Fluido */
+  color: var(--text-color-primary, #1a202c);
+  word-break: break-word; /* Prevenir desbordamiento */
+}
+
+.modalMessage {
+  font-size: clamp(1rem, 3.5vw, 1.15rem); /* Fluido y legible */
+  color: var(--text-color-secondary, #4a5568);
+  margin-bottom: clamp(var(--spacing-sm, 1rem), 4vw, var(--spacing-lg, 2.5rem)); /* Más espacio fluido */
+  line-height: var(--line-height-base, 1.6);
+}
+
+.modalActions {
+  display: flex;
+  justify-content: center;
+  /* Cambiar a columna en pantallas muy pequeñas y apilar */
+  flex-direction: column; /* Valor por defecto para móviles */
+  gap: var(--spacing-sm, 1rem); /* Espaciado fluido */
+  margin-top: clamp(var(--spacing-sm, 1rem), 4vw, var(--spacing-lg, 2.5rem));
+}
+
+.modalButton {
+  padding: clamp(0.7rem, 2.5vw, 0.8rem) clamp(1.5rem, 5vw, 2rem); /* Padding fluido */
+  border-radius: var(--radius, 12px);
+  /* border: none; (Ya en globals.css para botones) */
+  cursor: pointer;
+  font-size: clamp(0.9rem, 2.8vw, var(--font-size-p, 0.95rem)); /* Fluido */
+  font-weight: var(--font-weight-bold, 700);
+  transition: background-color var(--transition-ease, 0.3s ease), transform 0.1s ease-in-out, box-shadow var(--transition-ease, 0.3s ease);
+  width: 100%; /* Botones de ancho completo por defecto en modal para móviles */
+}
+
+.modalButton:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
+}
+
+.modalButton:active {
+  transform: translateY(0);
+  box-shadow: none;
+}
+
+.modalConfirmButton {
+  background-color: var(--color-danger, #dc3545);
+  color: white;
+}
+
+.modalConfirmButton:hover {
+  background-color: var(--color-danger-hover, #c82333);
+}
+
+.modalCancelButton {
+  background-color: var(--border-color-dark, #ced4da); /* Neutral grey for cancel */
+  color: var(--text-color-primary, #1a202c); /* Darker text for contrast */
+}
+
+.modalCancelButton:hover {
+  filter: brightness(1.1); /* Slightly brighter on hover */
+}
+
+.modalInfoButton {
+  background-color: var(--primary, #6f3ff5);
+  color: white;
+}
+
+.modalInfoButton:hover {
+  background-color: var(--color-primary-hover, #5d33d9);
+}
+
+/* Animations */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideIn {
+  from { transform: translateY(-50px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+/* --- Media Queries Avanzadas para una Responsividad Fina --- */
+
+/* Ajustes específicos para pantallas pequeñas (smartphones en vertical, hasta ~480px) */
+@media (max-width: 480px) {
+  .container {
+    padding: clamp(var(--spacing-xs, 0.75rem), 4vw, var(--spacing-sm, 1rem)); /* Padding muy ajustado */
+  }
+
+  .section {
+    padding: clamp(var(--spacing-sm, 1rem), 4vw, var(--spacing-md, 1.5rem)); /* Padding de sección más compacto */
+  }
+
+  /* List item se adapta con flex-wrap, pero los botones pueden necesitar ancho completo */
+  .listItem {
+    flex-direction: column; /* Apilar elementos de lista */
+    align-items: flex-start; /* Alinear texto a la izquierda */
+    gap: var(--spacing-xs, 0.5rem);
+  }
+
+  .listItem .button { /* Ojo: selector específico para botones dentro de listItem */
+    width: 100%; /* Botones de acción en listas a ancho completo */
+    margin-top: var(--spacing-sm, 1rem);
+    margin-right: 0;
+  }
+}
+
+/* Tabletas y pantallas medias (481px a 768px) */
+@media (min-width: 481px) and (max-width: 768px) {
+  .container {
+    padding: var(--spacing-md, 1.5rem);
+  }
+
+  .modalContent {
+    width: 80%; /* Un poco más de ancho en tabletas */
+    margin: 2rem auto;
+  }
+
+  .modalActions {
+    flex-direction: row; /* Volver a botones en línea si hay espacio */
+    flex-wrap: wrap; /* Permitir que los botones se envuelvan si no caben */
+    justify-content: center;
+    gap: var(--spacing-sm, 1rem);
+  }
+
+  .modalButton {
+    width: auto; /* Ancho automático para botones en línea */
+    min-width: 120px; /* Un mínimo para que sean clickables */
+  }
+}
+
+
+/* Re-introducción de la lógica de tabla adaptable a lista para pantallas pequeñas */
+/* Esta técnica requiere un atributo `data-label` en tus celdas `<td>` en el HTML.
+   Ejemplo: `<td data-label="Acción">Cerrar sesión</td>`
+*/
+@media (max-width: 768px) {
+  /* No uses 'display: block' en thead, tbody, tr directamente, ya que los módulos CSS no las transforman.
+     En su lugar, ajusta los estilos de tabla para que cada 'tr' se comporte como un bloque,
+     y las 'th'/'td' dentro de 'tr' se adapten. */
+
+  /* Ocultar el thead visualmente pero mantenerlo para lectores de pantalla */
+  .activityTable thead {
+    border: 0;
+    clip: rect(0 0 0 0);
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    padding: 0;
+    position: absolute;
+    width: 1px;
+  }
+
+  .activityTable tr {
+    display: block; /* Cada fila se convierte en un bloque */
+    margin-bottom: var(--spacing-md, 1.5rem);
+    border: 1px solid var(--border-color-light, #e9ecef);
+    border-radius: var(--radius-sm, 8px);
+    background-color: var(--card-bg-light, #ffffff);
+    box-shadow: var(--shadow-default, 0 2px 5px rgba(0, 0, 0, 0.03));
+  }
+
+  .activityTable td {
+    display: block; /* Cada celda se convierte en un bloque */
+    text-align: right; /* Alineación del valor a la derecha */
+    border-bottom: 1px solid var(--border-color-light, #e9ecef); /* Separador entre "filas" de datos */
+    padding-left: 50%; /* Espacio para el label */
+    position: relative;
+    font-size: clamp(0.9rem, 2.5vw, 0.95rem); /* Fluido */
+    padding: var(--spacing-xs, 0.5rem) var(--spacing-sm, 1rem);
+  }
+
+  .activityTable td:last-child {
+    border-bottom: 0; /* No hay borde en la última celda de cada "fila" de datos */
+  }
+
+  .activityTable td::before {
+    /* Mostrar el label de la columna */
+    content: attr(data-label);
+    position: absolute;
+    left: 0;
+    width: 48%; /* Espacio para el label */
+    padding-left: var(--spacing-sm, 1rem);
+    font-weight: var(--font-weight-bold, 700);
+    text-align: left;
+    color: var(--text-color-primary, #1a202c);
+    white-space: normal; /* Permitir que el label se envuelva si es muy largo */
+  }
+}
+
+/* Desktop y pantallas grandes (min-width: 769px) */
+@media (min-width: 769px) {
+  /* Restablecer estilos de tabla para desktop si fueron modificados para móvil */
+  .activityTable {
+    display: table; /* Volver a display de tabla normal */
+    overflow-x: visible; /* No hay scroll horizontal */
+    border-right: none; /* Quitar borde derecho */
+  }
+
+  .activityTable th,
+  .activityTable td {
+    white-space: normal; /* Permitir que el texto se envuelva normalmente */
+    min-width: auto; /* Eliminar min-width */
+  }
+
+  .activityTable thead {
+    display: table-header-group; /* Mostrar el thead */
+    position: static; /* No pegajoso en desktop */
+  }
+
+  .activityTable tr {
+    display: table-row; /* Cada fila vuelve a ser una fila de tabla */
+    border: none;
+    background-color: transparent;
+    box-shadow: none;
+  }
+
+  .activityTable td {
+    text-align: left; /* Alineación por defecto */
+    padding-left: var(--spacing-md, 1.5rem); /* Padding normal */
+  }
+
+  .activityTable td::before {
+    content: none; /* Ocultar los labels de datos */
+  }
+
+  /* Modal actions: en desktop, los botones vuelven a ser horizontales */
+  .modalActions {
+    flex-direction: row;
+    gap: var(--spacing-md, 1.5rem);
+  }
+
+  .modalButton {
+    width: auto; /* Ancho automático */
+  }
+}
+
+/* Innovación: Ajustes para accesibilidad - reduce motion */
+@media (prefers-reduced-motion: reduce) {
+  .section,
+  .button,
+  .modalOverlay,
+  .modalContent,
+  .modalButton {
+    transition: none !important; /* Deshabilitar transiciones y animaciones */
+    animation: none !important;
+  }
+}

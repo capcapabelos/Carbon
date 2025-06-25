@@ -19,8 +19,8 @@ export default function IntegrationSection() {
             <img src="/logos/linkedin.png" alt="Linkedin" />
             <img src="/logos/gmail.png" alt="Gmail" />
             <img src="/logos/facebook.png" alt="Meta" />
-            <img src="/logos/amazon.png" alt="Amazon" />
-            <img src="/logos/notion.png" alt="Notion" />
+            <img src="/logos/calendar.png" alt="Calendar" className="logo-lg" />
+            <img src="/logos/notion.png" alt="Notion" className="logo-lg" />
             <img src="/logos/drive.png" alt="Google Drive" />
             <img src="/logos/instagram.png" alt="Instagram" />
           </div>
@@ -96,6 +96,10 @@ export default function IntegrationSection() {
           transition: transform 0.2s ease, opacity 0.2s ease;
         }
 
+        .integration-logos-grid img.logo-lg {
+          height: 60px; /* Tamaño más grande para Calendar y Notion */
+        }
+
         .integration-logos-grid img:hover {
           transform: scale(1.08);
           opacity: 1;
@@ -127,6 +131,10 @@ export default function IntegrationSection() {
 
           .integration-logos-grid img {
             height: 44px;
+          }
+
+          .integration-logos-grid img.logo-lg {
+            height: 52px; /* Tamaño más grande para Calendar y Notion en móvil */
           }
 
           .image-placeholder {

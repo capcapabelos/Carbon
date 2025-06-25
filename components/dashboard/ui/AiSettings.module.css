@@ -1,0 +1,322 @@
+/* components/dashboard/ui/AiSettings.module.css */
+
+.container {
+  padding: var(--spacing-lg);
+  max-width: 1000px; /* Consistente con otros settings */
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg); /* Espaciado generoso entre secciones */
+  min-height: calc(100vh - 100px); /* Asegura que el contenedor tenga altura */
+  color: var(--color-text-main); /* Color de texto principal global */
+}
+
+/* Título principal del componente */
+.pageTitle {
+  font-size: var(--font-size-hero); /* El más grande y llamativo */
+  margin-bottom: var(--spacing-md);
+  text-align: center;
+  font-weight: var(--font-weight-extrabold);
+  line-height: 1.2;
+  background: linear-gradient(
+    45deg,
+    var(--gradient-start),
+    var(--gradient-end)
+  );
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  padding-bottom: var(--spacing-xs); /* Pequeño padding para el gradiente */
+}
+
+.pageDescription {
+  margin-bottom: var(--spacing-lg);
+  text-align: center;
+  font-size: var(--font-size-p);
+  color: var(--text-color-secondary);
+}
+
+/* Títulos de sección */
+.sectionTitle {
+  font-size: var(--font-size-h3); /* Subtítulos consistentes */
+  font-weight: var(--font-weight-bold);
+  color: var(--text-color-primary);
+  margin-bottom: var(--spacing-md);
+  padding-bottom: var(--spacing-xs);
+  border-bottom: 1px solid var(--border-color-light); /* Separador sutil */
+}
+
+/* Contenedor general para las secciones */
+.settingsSection {
+  background-color: var(--card-bg-light);
+  padding: var(--spacing-lg);
+  border-radius: var(--border-radius-card);
+  box-shadow: var(--shadow-default);
+  transition: box-shadow var(--transition-ease), transform var(--transition-ease);
+}
+
+.settingsSection:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-hover);
+}
+
+/* Estilo para el selector de tono */
+.toneSelect {
+  margin-top: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color-dark);
+  background-color: var(--input-bg-color);
+  color: var(--color-text-main);
+  font-weight: var(--font-weight-bold);
+  font-size: var(--font-size-p);
+  appearance: none; /* Remove default arrow */
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke-width='1.5' stroke='%234a5568'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='m19.5 8.25-7.5 7.5-7.5-7.5' /%3E%3C/svg%3E"); /* Custom SVG arrow */
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 1.25em auto;
+  cursor: pointer;
+  transition: border-color var(--transition-ease),
+    background-color var(--transition-ease), box-shadow var(--transition-ease);
+}
+
+.toneSelect:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.2);
+}
+
+/* Controles de asistente (botones) */
+.assistantSelector {
+  display: flex;
+  flex-wrap: wrap; /* Permitir que los botones se envuelvan */
+  gap: var(--spacing-xs);
+  margin: var(--spacing-md) 0; /* Espaciado alrededor */
+}
+
+.assistantButton {
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius); /* Botones más redondeados */
+  background-color: var(--border-color-light); /* Fondo neutro */
+  border: 1px solid var(--border-color-dark);
+  color: var(--text-color-primary);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+  transition: all var(--transition-ease);
+  position: relative; /* Para el ::after si se usa para el indicador activo */
+}
+
+/* Estilo para el botón de asistente activo */
+.assistantButton.active {
+  border-width: 2px; /* Borde más grueso para el activo */
+  background-color: var(--active-color); /* Usa la variable CSS para el color de fondo */
+  color: #ffffff; /* Texto blanco para contraste con los colores vivos */
+  box-shadow: 0 0 0 2px var(--active-color); /* Anillo de foco sutil */
+  border-color: var(--active-color); /* Borde del color activo */
+}
+
+/* Efecto hover general para los botones de asistente */
+.assistantButton:not(.active):hover {
+  background-color: var(--card-bg-light); /* Fondo ligeramente más claro */
+  border-color: var(--primary); /* Resalta el borde con el color primario */
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  transform: translateY(-2px); /* Pequeña elevación */
+}
+
+/* Estilo para el input de búsqueda */
+.searchInput {
+  padding: var(--spacing-sm) var(--spacing-md);
+  width: 100%;
+  background-color: var(--input-bg-color);
+  border: 1px solid var(--border-color-dark);
+  border-radius: var(--radius); /* Más redondeado para un look moderno */
+  color: var(--color-text-main);
+  margin-bottom: var(--spacing-md); /* Espaciado consistente */
+  transition: border-color var(--transition-ease),
+    box-shadow var(--transition-ease);
+}
+
+.searchInput:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.2);
+}
+
+/* Contenedor de lista de ítems del brain */
+.brainItemsList {
+  flex: 1; /* Permite que la lista ocupe el espacio restante */
+  /* --- MODIFICACIONES PARA EL SCROLL --- */
+  max-height: 400px; /* Altura máxima antes de que aparezca el scroll. Ajusta este valor según necesites. */
+  overflow-y: auto; /* Habilita el scroll vertical cuando el contenido excede la altura máxima */
+  padding-right: var(--spacing-xs); /* Espacio para el scrollbar */
+  /* Estilos para navegadores basados en Firefox */
+  scrollbar-width: thin;
+  scrollbar-color: var(--primary) var(--border-color-light); /* Color del "pulgar" y del "track" */
+  /* --- FIN MODIFICACIONES PARA EL SCROLL --- */
+
+  border-radius: var(--radius); /* Consistencia con otros elementos */
+  background-color: var(--border-color-light); /* Fondo sutil para la lista */
+  padding: var(--spacing-sm);
+}
+
+/* Estilos para navegadores basados en Webkit (Chrome, Safari, Edge) */
+.brainItemsList::-webkit-scrollbar {
+  width: 8px; /* Ancho de la barra de scroll */
+}
+
+.brainItemsList::-webkit-scrollbar-track {
+  background: var(--border-color-light); /* Color de fondo de la pista de la barra de scroll */
+  border-radius: 10px;
+}
+
+.brainItemsList::-webkit-scrollbar-thumb {
+  background-color: var(--primary); /* Color del "pulgar" de la barra de scroll */
+  border-radius: 10px;
+  border: 2px solid var(--border-color-light); /* Borde alrededor del pulgar para un efecto flotante */
+}
+
+.loadingMessage,
+.noResultsMessage {
+  text-align: center;
+  color: var(--text-color-secondary);
+  padding: var(--spacing-md);
+  font-style: italic;
+}
+
+/* Estilo para cada ítem del brain */
+.brainItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background-color: var(--card-bg-light); /* Fondo de la tarjeta */
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color-light);
+  margin-bottom: var(--spacing-xs); /* Poco margen entre ítems */
+  transition: all var(--transition-ease);
+}
+
+.brainItem:hover {
+  transform: translateX(5px); /* Deslizamiento sutil al pasar el ratón */
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+  border-color: var(--primary); /* Resaltar el borde */
+}
+
+.brainItemContent {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--text-color-primary); /* Color del texto del item */
+  font-weight: var(--font-weight-medium); /* Ligeramente más negrita */
+}
+
+/* Botón de acción (Allow/Restrict) */
+.toggleActionButton {
+  padding: 0.4rem 0.8rem;
+  border-radius: var(--radius); /* Completamente redondeado */
+  border: none;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+  transition: all var(--transition-ease);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+}
+
+.toggleActionButton.allowed {
+  background-color: rgba(var(--color-success-rgb), 0.15); /* Fondo claro de éxito */
+  color: var(--color-success); /* Texto de éxito */
+  border: 1px solid var(--color-success); /* Borde de éxito */
+}
+
+.toggleActionButton.restricted {
+  background-color: rgba(var(--color-danger-rgb), 0.15); /* Fondo claro de peligro */
+  color: var(--color-danger); /* Texto de peligro */
+  border: 1px solid var(--color-danger); /* Borde de peligro */
+}
+
+.toggleActionButton:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+  filter: brightness(1.1); /* Ligeramente más brillante */
+}
+
+.toggleActionButton:active {
+  transform: translateY(0);
+  box-shadow: none;
+}
+
+/* --- Mensajes de carga/error/login --- */
+.messageContainer {
+  padding: var(--spacing-lg);
+  text-align: center;
+  color: var(--color-text-main);
+  background-color: var(--card-bg-light);
+  border-radius: var(--border-radius-card);
+  box-shadow: var(--shadow-default);
+  margin: var(--spacing-lg) auto;
+  max-width: 600px;
+}
+
+.messageTitle {
+  font-size: var(--font-size-h3);
+  font-weight: var(--font-weight-bold);
+  margin-bottom: var(--spacing-sm);
+  color: var(--text-color-primary);
+}
+
+.messageText {
+  font-size: var(--font-size-p);
+  color: var(--text-color-secondary);
+}
+
+/* === Responsiveness === */
+@media (max-width: 768px) {
+  .container {
+    padding: var(--spacing-md);
+    gap: var(--spacing-md);
+  }
+
+  .pageTitle {
+    font-size: clamp(2rem, 8vw, var(--font-size-hero));
+    margin-bottom: var(--spacing-sm);
+  }
+
+  .pageDescription {
+    margin-bottom: var(--spacing-md);
+  }
+
+  .settingsSection {
+    padding: var(--spacing-md);
+  }
+
+  .sectionTitle {
+    font-size: 1.5rem;
+    margin-bottom: var(--spacing-md);
+  }
+
+  .toneSelect {
+    width: 100%; /* Ocupar todo el ancho en móvil */
+  }
+
+  .assistantSelector {
+    flex-direction: column; /* Apilar botones de asistente */
+    gap: var(--spacing-sm);
+  }
+
+  .assistantButton {
+    width: 100%; /* Ancho completo */
+  }
+
+  .brainItem {
+    flex-direction: column; /* Apilar contenido y botón */
+    align-items: flex-start;
+    gap: var(--spacing-xs);
+  }
+
+  .toggleActionButton {
+    width: 100%; /* Botón de acción a todo ancho */
+    justify-content: center;
+  }
+}

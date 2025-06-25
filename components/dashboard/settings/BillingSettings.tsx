@@ -5,7 +5,11 @@ import styles from '@/components/dashboard/ui/BillingSettings.module.css'; // Im
 
 export default function BillingSettings() {
   const { darkMode } = useDarkMode();
-  const themeClass = darkMode ? styles.dark : styles.light;
+  // La variable themeClass ya no es tan crucial para la mayoría de los estilos
+  // porque el cambio de tema se gestiona principalmente a través de las variables CSS globales
+  // en globals.css y body[data-theme='dark'].
+  // Sin embargo, si tienes algún estilo condicional muy específico no basado en variables,
+  // aún podrías necesitarla, pero para colores y fondos, ya no.
 
   // Basic state for demonstration, you'd likely fetch this data from an API
   const [currentPlan, setCurrentPlan] = useState({
@@ -37,86 +41,102 @@ export default function BillingSettings() {
 
   return (
     <div className={styles.container}>
-      <h3 className={`${styles.title} ${themeClass}`}>Billing Settings</h3>
-      <p className={`${styles.description} ${themeClass}`}>Manage your plan, view invoices, and update payment information.</p>
+      {/* Ya no necesitamos themeClass aquí, el color lo gestiona --color-text-main */}
+      <h3 className={styles.title}>Billing Settings</h3>
+      {/* Ya no necesitamos themeClass aquí, el color lo gestiona --text-color-secondary */}
+      <p className={styles.description}>Manage your plan, view invoices, and update payment information.</p>
 
       {/* Current Plan Information */}
-      <div className={`${styles.section} ${themeClass}`}>
-        <h4 className={`${styles.subTitle} ${themeClass}`}>Your Current Plan</h4>
-        <p className={`${styles.text} ${themeClass}`}>Plan Name: <strong>{currentPlan.name}</strong></p>
-        <p className={`${styles.text} ${themeClass}`}>Features: {currentPlan.features.join(', ')}</p>
-        <p className={`${styles.text} ${themeClass}`}>Next Billing Date: {currentPlan.billingDate}</p>
-        <p className={`${styles.text} ${themeClass}`}>Cost: {currentPlan.cost}</p>
+      {/* La sección se adapta a dark/light a través de --card-bg-light y --shadow-default */}
+      <div className={styles.section}>
+        {/* El subtítulo se adapta a dark/light a través de --text-color-primary y --border-color-light */}
+        <h4 className={styles.subTitle}>Your Current Plan</h4>
+        {/* Los textos se adaptan a dark/light a través de --text-color-secondary */}
+        <p className={styles.text}>Plan Name: <strong>{currentPlan.name}</strong></p>
+        <p className={styles.text}>Features: {currentPlan.features.join(', ')}</p>
+        <p className={styles.text}>Next Billing Date: {currentPlan.billingDate}</p>
+        <p className={styles.text}>Cost: {currentPlan.cost}</p>
         <div style={{ marginTop: '1rem' }}>
-          <p className={`${styles.text} ${themeClass}`}><strong>Current Usage:</strong></p>
-          <p className={`${styles.text} ${themeClass}`}>AI Tokens Used: {currentPlan.currentUsage.aiTokens.used} {currentPlan.currentUsage.aiTokens.limit !== 'Unlimited' && `of ${currentPlan.currentUsage.aiTokens.limit}`}</p>
-          <p className={`${styles.text} ${themeClass}`}>Active Assistants: {currentPlan.currentUsage.activeAssistants.used} of {currentPlan.currentUsage.activeAssistants.limit}</p>
-          {/* Add more detailed usage graphs/metrics here using a charting library */}
-          <div className={`${styles.usageGraphPlaceholder} ${themeClass}`}>
-            <span className={`${styles.text} ${themeClass}`}>[Placeholder for Usage Graphs]</span>
+          <p className={styles.text}><strong>Current Usage:</strong></p>
+          <p className={styles.text}>AI Tokens Used: {currentPlan.currentUsage.aiTokens.used} {currentPlan.currentUsage.aiTokens.limit !== 'Unlimited' && `of ${currentPlan.currentUsage.aiTokens.limit}`}</p>
+          <p className={styles.text}>Active Assistants: {currentPlan.currentUsage.activeAssistants.used} of {currentPlan.currentUsage.activeAssistants.limit}</p>
+          {/* El placeholder se adapta a dark/light a través de --border-color-light y --border-color-dark */}
+          <div className={styles.usageGraphPlaceholder}>
+            {/* El texto dentro del placeholder se adapta a dark/light a través de --text-color-secondary */}
+            <span className={styles.text}>[Placeholder for Usage Graphs]</span>
           </div>
         </div>
         <button className={`${styles.button} ${styles.primary}`} style={{ marginTop: '1.5rem' }}>Change Plan</button>
       </div>
 
       {/* Payment Methods */}
-      <div className={`${styles.section} ${themeClass}`}>
-        <h4 className={`${styles.subTitle} ${themeClass}`}>Payment Methods</h4>
+      <div className={styles.section}>
+        <h4 className={styles.subTitle}>Payment Methods</h4>
         {paymentMethods.length > 0 ? (
           paymentMethods.map((method) => (
-            <div key={method.id} className={`${styles.paymentMethodItem} ${themeClass}`}>
-              <p className={`${styles.text} ${themeClass}`}>{method.type} ending in {method.last4} {method.default && '(Default)'}</p>
+            // El item de método de pago se adapta a dark/light a través de --border-color-light
+            <div key={method.id} className={styles.paymentMethodItem}>
+              {/* El texto se adapta a dark/light a través de --text-color-secondary */}
+              <p className={styles.text}>{method.type} ending in {method.last4} {method.default && '(Default)'}</p>
               <div>
                 <button className={`${styles.button} ${styles.primary} ${styles.small}`} style={{ marginRight: '0.5rem' }}>Edit</button>
-                {!method.default && <button className={`${styles.button} ${styles.danger} ${styles.small}`}>Remove</button>}
+                {!method.default && (
+                  // Aquí aplicamos la clase ghostDanger para el botón Remove
+                  <button className={`${styles.button} ${styles.ghostDanger} ${styles.small}`}>Remove</button>
+                )}
               </div>
             </div>
           ))
         ) : (
-          <p className={`${styles.text} ${themeClass}`}>No payment methods added yet.</p>
+          <p className={styles.text}>No payment methods added yet.</p>
         )}
         <button className={`${styles.button} ${styles.primary}`} style={{ marginTop: '1.5rem' }}>Add New Payment Method</button>
       </div>
 
       {/* Billing Information */}
-      <div className={`${styles.section} ${themeClass}`}>
-        <h4 className={`${styles.subTitle} ${themeClass}`}>Billing Information</h4>
-        <p className={`${styles.text} ${themeClass}`}>Address: {billingInfo.address}</p>
-        <p className={`${styles.text} ${themeClass}`}>VAT ID: {billingInfo.vatId}</p>
-        <p className={`${styles.text} ${themeClass}`}>Name on Invoice: {billingInfo.nameOnInvoice}</p>
+      <div className={styles.section}>
+        <h4 className={styles.subTitle}>Billing Information</h4>
+        <p className={styles.text}>Address: {billingInfo.address}</p>
+        <p className={styles.text}>VAT ID: {billingInfo.vatId}</p>
+        <p className={styles.text}>Name on Invoice: {billingInfo.nameOnInvoice}</p>
         <button className={`${styles.button} ${styles.primary}`} style={{ marginTop: '1.5rem' }}>Update Billing Info</button>
       </div>
 
       {/* Payment History / Invoices */}
-      <div className={`${styles.section} ${themeClass}`}>
-        <h4 className={`${styles.subTitle} ${themeClass}`}>Payment History / Invoices</h4>
+      <div className={styles.section}>
+        <h4 className={styles.subTitle}>Payment History / Invoices</h4>
         {invoices.length > 0 ? (
+          // La tabla y sus elementos se adaptan a dark/light a través de las variables
           <table className={styles.invoiceTable}>
             <thead>
-              <tr className={`${styles.headerRow} ${themeClass}`}>
-                <th className={themeClass}>Invoice ID</th>
-                <th className={themeClass}>Date</th>
-                <th className={themeClass}>Amount</th>
-                <th className={themeClass}>Status</th>
-                <th className={themeClass}>Actions</th>
+              {/* La fila de encabezado se adapta a dark/light a través de --border-color-light (usado como background) */}
+              <tr className={styles.headerRow}>
+                {/* Los th se adaptan a dark/light a través de --text-color-primary y --border-color-light (usado como background) */}
+                <th>Invoice ID</th>
+                <th>Date</th>
+                <th>Amount</th>
+                <th>Status</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               {invoices.map((invoice) => (
-                <tr key={invoice.id} className={themeClass}>
-                  <td className={`${styles.text} ${themeClass}`}>{invoice.id}</td>
-                  <td className={`${styles.text} ${themeClass}`}>{invoice.date}</td>
-                  <td className={`${styles.text} ${themeClass}`}>{invoice.amount}</td>
-                  <td className={`${styles.text} ${themeClass}`}>{invoice.status}</td>
+                // Las filas de la tabla y sus celdas se adaptan a dark/light a través de las variables
+                <tr key={invoice.id}>
+                  <td className={styles.text}>{invoice.id}</td>
+                  <td className={styles.text}>{invoice.date}</td>
+                  <td className={styles.text}>{invoice.amount}</td>
+                  <td className={styles.text}>{invoice.status}</td>
                   <td>
-                    <a href={invoice.downloadUrl} target="_blank" rel="noopener noreferrer" className={`${styles.link} ${themeClass}`}>Download PDF</a>
+                    {/* El enlace se adapta a dark/light a través de --primary */}
+                    <a href={invoice.downloadUrl} target="_blank" rel="noopener noreferrer" className={styles.link}>Download PDF</a>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         ) : (
-          <p className={`${styles.text} ${themeClass}`}>No invoices found.</p>
+          <p className={styles.text}>No invoices found.</p>
         )}
       </div>
     </div>

@@ -13,7 +13,7 @@ interface Integration {
   name: string;
   description: string;
   logo: string;
-  status: 'connected' | 'disconnected' | 'error' | 'pending';
+  status: 'connected' | 'disconnected' | 'error' | 'pending' | 'loading';
   lastSuccessfulConnection: string | null;
   lastError?: string | null;
 }
@@ -329,7 +329,7 @@ export default function ConnectionsSettings() {
     }
     try {
 
-      let reqData = { userId };
+      let reqData: Record<string, any> = { userId };
       if (id === 'shopify') {
         reqData.shop = 'prueba-storely.myshopify.com';
       }

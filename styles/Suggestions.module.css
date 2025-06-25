@@ -1,0 +1,265 @@
+/*
+ * styles/Suggestions.module.css
+ *
+ * Módulo CSS para la página de sugerencias.
+ * Define estilos específicos para el formulario de sugerencias,
+ * asegurando coherencia con las variables globales y buena experiencia de usuario.
+ */
+
+.suggestionsContainer {
+  max-width: 800px;
+  margin: var(--spacing-xl) auto;
+  padding: var(--spacing-lg);
+  background-color: var(--card-bg-light);
+  border-radius: var(--border-radius-card);
+  box-shadow: var(--shadow-default);
+  color: var(--text-color-primary);
+  transition: background-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+.title {
+  font-size: var(--font-size-h3);
+  color: var(--primary);
+  text-align: center;
+  margin-bottom: var(--spacing-md);
+  font-weight: var(--font-weight-bold);
+  /* Un sutil degradado para el título principal, usando tus variables */
+  background: linear-gradient(90deg, var(--gradient-start), var(--gradient-end));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  text-fill-color: transparent;
+}
+
+.description {
+  text-align: center;
+  margin-bottom: var(--spacing-lg);
+  color: var(--text-color-secondary);
+  line-height: var(--line-height-base);
+  font-size: var(--font-size-p);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+
+.formGroup {
+  margin-bottom: var(--spacing-sm);
+}
+
+.label {
+  display: block;
+  margin-bottom: var(--spacing-xs);
+  font-weight: var(--font-weight-bold);
+  color: var(--text-color-primary);
+  font-size: var(--font-size-p);
+}
+
+.input,
+.textarea,
+.select {
+  width: 100%;
+  padding: var(--spacing-sm);
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius-sm);
+  background-color: var(--input-bg-color);
+  color: var(--color-text-main);
+  font-size: var(--font-size-p);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.input:focus,
+.textarea:focus,
+.select:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.2);
+}
+
+.textarea {
+  min-height: 120px;
+  resize: vertical; /* Permite redimensionar solo verticalmente */
+}
+
+.select {
+  /* Elimina el estilo predeterminado del navegador para un aspecto más consistente */
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='%236f3ff5'%3E%3Cpath fill-rule='evenodd' d='M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z' clip-rule='evenodd'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 0.8em 0.8em;
+  padding-right: 2.5rem; /* Espacio para el icono */
+}
+
+.errorText {
+  color: var(--color-danger);
+  font-size: 0.875rem;
+  margin-top: var(--spacing-xs);
+}
+
+.submitButton {
+  padding: var(--spacing-sm) var(--spacing-md);
+  background-color: var(--primary);
+  color: white;
+  border-radius: var(--radius-sm);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+  transition: background-color 0.2s ease, transform 0.2s ease;
+  align-self: flex-end; /* Alinea el botón a la derecha */
+}
+
+.submitButton:hover {
+  background-color: var(--color-primary-hover);
+  transform: translateY(-2px);
+}
+
+.submitButton:disabled {
+  background-color: var(--border-color-dark);
+  cursor: not-allowed;
+  opacity: 0.7;
+  transform: none;
+}
+
+/* Sección de sugerencias existentes (ejemplo) */
+.existingSuggestions {
+  margin-top: var(--spacing-xl);
+  padding-top: var(--spacing-lg);
+  border-top: 1px solid var(--border-color-light);
+}
+
+.existingSuggestionsTitle {
+  font-size: var(--font-size-h3);
+  color: var(--primary);
+  text-align: center;
+  margin-bottom: var(--spacing-md);
+}
+
+.suggestionCard {
+  background-color: var(--card-bg-light);
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius);
+  padding: var(--spacing-md);
+  margin-bottom: var(--spacing-sm);
+  box-shadow: var(--shadow-default);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, background-color 0.3s ease;
+}
+
+.suggestionCard:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-hover);
+}
+
+.suggestionHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--spacing-xs);
+}
+
+.suggestionCategory {
+  font-size: 0.9rem;
+  background-color: var(--primary);
+  color: white;
+  padding: 0.3rem 0.8rem;
+  border-radius: var(--radius-sm);
+  font-weight: var(--font-weight-bold);
+}
+
+.suggestionStatus {
+  font-size: 0.85rem;
+  color: var(--text-color-secondary);
+}
+
+.suggestionContent {
+  color: var(--color-text-main);
+  line-height: var(--line-height-base);
+  margin-bottom: var(--spacing-sm);
+}
+
+.suggestionActions {
+  display: flex;
+  gap: var(--spacing-sm);
+  justify-content: flex-end;
+}
+
+.voteButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.4rem 0.8rem;
+  border: 1px solid var(--border-color-dark);
+  border-radius: var(--radius-sm);
+  background-color: var(--input-bg-color);
+  color: var(--text-color-primary);
+  font-weight: var(--font-weight-bold);
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+
+.voteButton:hover {
+  background-color: var(--primary);
+  border-color: var(--primary);
+  color: white;
+  transform: translateY(-1px);
+}
+
+.voteButton svg {
+  fill: currentColor; /* Usa el color del texto para el SVG */
+  width: 16px;
+  height: 16px;
+}
+
+.commentButton {
+  padding: 0.4rem 0.8rem;
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--text-color-secondary);
+  transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+.commentButton:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+
+/* Media Queries para responsividad */
+@media (max-width: 768px) {
+  .suggestionsContainer {
+    margin: var(--spacing-lg) var(--spacing-md);
+    padding: var(--spacing-md);
+  }
+
+  .title {
+    font-size: 2rem;
+  }
+
+  .description {
+    font-size: 0.9rem;
+  }
+
+  .submitButton {
+    align-self: stretch; /* Ocupa todo el ancho en móviles */
+  }
+}
+
+@media (max-width: 480px) {
+  .suggestionsContainer {
+    padding: var(--spacing-sm);
+  }
+
+  .title {
+    font-size: 1.75rem;
+  }
+
+  .form {
+    gap: var(--spacing-sm);
+  }
+
+  .suggestionActions {
+    flex-direction: column;
+    gap: var(--spacing-xs);
+  }
+}

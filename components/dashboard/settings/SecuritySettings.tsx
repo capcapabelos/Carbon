@@ -1,347 +1,456 @@
 'use client';
-import { useState } from 'react';
+
+import { useState, useEffect } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
-// Import React if you're using React.CSSProperties, which is a good practice for TypeScript
-import React from 'react'; 
+import { useUser, useAuth } from '@clerk/nextjs';
+import { useRouter } from 'next/navigation';
+import React from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import styles from '@/components/dashboard/ui/SecuritySettings.module.css';
+import Link from 'next/link';
 
 export default function SecuritySettings() {
   const { darkMode } = useDarkMode();
+  const { user, isLoaded } = useUser();
+  const { signOut } = useAuth();
+  const router = useRouter();
 
-  // State for demonstration purposes - in a real app, this would come from an API
-  // FIX 3: Explicitly type the useState for arrays
-  const [is2FAEnabled, setIs2FAEnabled] = useState<boolean>(false);
-  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]); // Explicitly define as string array
+  // Component local states
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+
+  // States for confirmation/message modal
+  const [showModal, setShowModal] = useState(false);
+  const [modalMessage, setModalMessage] = useState('');
+  const [modalTitle, setModalTitle] = useState('');
+  const [modalType, setModalType] = useState<'info' | 'confirm'>('info');
+  const [modalAction, setModalAction] = useState<(() => void) | null>(null);
+
+  // --- SIMULATED DATA (for demonstration purposes) ---
   const [activityLog, setActivityLog] = useState<
     Array<{ id: number; date: string; action: string; user: string; ip: string; details: string }>
   >([
     { id: 1, date: '2025-06-05 10:30', action: 'Successful login', user: 'self', ip: '192.168.1.1', details: 'Via Chrome on Windows' },
     { id: 2, date: '2025-06-04 14:00', action: 'Changed password', user: 'self', ip: '192.168.1.5', details: 'From mobile device' },
     { id: 3, date: '2025-06-03 09:15', action: 'AI feature usage', user: 'self', ip: '192.168.1.10', details: 'Generated report XYZ' },
+    { id: 4, date: '2025-06-02 18:45', action: 'Password reset request', user: 'self', ip: '203.0.113.12', details: 'Via forgot password link' },
+    { id: 5, date: '2025-06-01 07:00', action: 'Profile update', user: 'self', ip: '192.168.1.8', details: 'Updated email address' },
   ]);
+
   const [connectedDevices, setConnectedDevices] = useState<
     Array<{ id: number; type: string; location: string; lastActivity: string; current: boolean }>
   >([
     { id: 1, type: 'Desktop (Chrome on Windows)', location: 'A Coruña, Spain', lastActivity: 'Just now', current: true },
     { id: 2, type: 'Mobile (Safari on iOS)', location: 'Madrid, Spain', lastActivity: '2 hours ago', current: false },
+    { id: 3, type: 'Tablet (Android App)', location: 'Barcelona, Spain', lastActivity: '1 day ago', current: false },
   ]);
+
   const [appPermissions, setAppPermissions] = useState<
     Array<{ id: number; name: string; access: string }>
   >([
     { id: 1, name: 'Third-Party Analytics', access: 'Read-only access to usage data' },
     { id: 2, name: 'Marketing Automation Tool', access: 'Access to email and name' },
+    { id: 3, name: 'Integration Service X', access: 'Full access to user profile and data' },
   ]);
 
-  const handleToggle2FA = () => {
-    setIs2FAEnabled(!is2FAEnabled);
-    if (!is2FAEnabled) {
-      // Simulate generating recovery codes
-      // FIX 3: This array is now correctly typed as string[]
-      setRecoveryCodes(['CODE-ABC-123', 'CODE-DEF-456', 'CODE-GHI-789']);
-    } else {
-      setRecoveryCodes([]);
+  // --- Modal Functions ---
+  const showCustomModal = (title: string, message: string, type: 'info' | 'confirm' = 'info', action: (() => void) | null = null) => {
+    setModalTitle(title);
+    setModalMessage(message);
+    setModalType(type);
+    setModalAction(() => action);
+    setShowModal(true);
+  };
+
+  const handleModalConfirm = () => {
+    if (modalAction) {
+      modalAction();
     }
+    setShowModal(false);
+    setModalAction(null);
+  };
+
+  const handleModalClose = () => {
+    setShowModal(false);
+    setModalAction(null);
+  };
+
+  // --- Logic Functions ---
+
+  const handleManage2FA = () => {
+    router.push('/user-profile');
+    showCustomModal('Redirección Externa', 'Redirigiendo a tu perfil de usuario para gestionar la Autenticación de Dos Factores. Por favor, vuelve aquí cuando termines.');
   };
 
   const handleGenerateNewRecoveryCodes = () => {
-    // In a real app, this would call an API
-    alert('New recovery codes generated (simulated). Please save them securely!');
-    // FIX 3: This array is now correctly typed as string[]
-    setRecoveryCodes(['NEW-CODE-111', 'NEW-CODE-222', 'NEW-CODE-333']);
+    showCustomModal('Códigos de Recuperación', 'Se han generado nuevos códigos de recuperación (simulado). ¡Guárdalos de forma segura y en un lugar secreto!', 'info', () => {
+      setRecoveryCodes(['NEW-CODE-ALPHA-456', 'NEW-CODE-BETA-789', 'NEW-CODE-GAMMA-123']);
+    });
   };
 
-  // FIX 2: Explicitly type 'id' as number
   const handleRevokeDevice = (id: number) => {
-    setConnectedDevices(connectedDevices.filter(device => device.id !== id));
+    showCustomModal(
+      "Confirmar Cierre de Sesión",
+      "¿Estás seguro de que quieres cerrar la sesión de este dispositivo? El usuario deberá volver a iniciar sesión en él.",
+      "confirm",
+      () => {
+        setConnectedDevices(connectedDevices.filter(device => device.id !== id));
+        showCustomModal('Acción Realizada', 'Sesión cerrada en el dispositivo (simulado).');
+      }
+    );
   };
 
   const handleRevokeAllDevices = () => {
-    const confirmRevoke = confirm("Are you sure you want to log out from all other devices?");
-    if (confirmRevoke) {
-      setConnectedDevices(connectedDevices.filter(device => device.current)); // Keep only the current device
-      alert('Logged out from all other devices.');
-    }
+    showCustomModal(
+      "Confirmar Cierre General",
+      "¡Atención! Vas a cerrar sesión en **todos** los dispositivos, incluyendo el actual. ¿Deseas continuar?",
+      "confirm",
+      async () => {
+        // Keep only the current device in the list for simulation purposes, if needed.
+        // For a real scenario, you might clear all devices from the backend.
+        setConnectedDevices(connectedDevices.filter(device => device.current));
+        try {
+          await signOut();
+          showCustomModal('Cierre de Sesión Completo', 'Has cerrado sesión en todos los demás dispositivos y en tu sesión actual. Serás redirigido.');
+          router.push('/');
+        } catch (error) {
+          console.error('Error al cerrar sesión en todos los dispositivos:', error);
+          showCustomModal('Error', `No se pudo cerrar sesión en todos los dispositivos: ${error instanceof Error ? error.message : String(error)}.`);
+        }
+      }
+    );
   };
 
-  // FIX 2: Explicitly type 'id' as number
   const handleRevokeAppPermission = (id: number) => {
-    setAppPermissions(appPermissions.filter(app => app.id !== id));
+    showCustomModal(
+      "Revocar Acceso de Aplicación",
+      "¿Estás seguro de que quieres revocar el acceso a esta aplicación de terceros? Esto podría afectar su funcionalidad.",
+      "confirm",
+      () => {
+        setAppPermissions(appPermissions.filter(app => app.id !== id));
+        showCustomModal('Acción Realizada', 'Acceso de la aplicación revocado exitosamente.');
+      }
+    );
   };
 
   const handleDeleteAccount = () => {
-    const confirmDelete = confirm("Are you absolutely sure you want to delete your account? This action cannot be undone.");
-    if (confirmDelete) {
-      // In a real app, this would trigger an API call to delete the account
-      alert('Account deletion initiated (simulated).');
-    }
+    showCustomModal(
+      "¡PELIGRO: Eliminar Cuenta Permanentemente!",
+      "Esta acción es irreversible y eliminará permanentemente tu cuenta y todos los datos asociados a ella. No hay vuelta atrás. Por favor, confirma tu decisión.",
+      "confirm",
+      async () => {
+        if (user) {
+          try {
+            await user.delete();
+            showCustomModal('Cuenta Eliminada', 'Tu cuenta ha sido eliminada de forma permanente. Redirigiendo...');
+            router.push('/');
+          } catch (error) {
+            console.error('Error al eliminar la cuenta:', error);
+            showCustomModal('Error', `No se pudo eliminar tu cuenta: ${error instanceof Error ? error.message : String(error)}. Por favor, inténtalo de nuevo más tarde.`);
+          }
+        } else {
+          showCustomModal('Error', 'No hay un usuario autenticado para proceder con la eliminación.');
+        }
+      }
+    );
   };
 
-  // FIX 1: Explicitly type the style objects as React.CSSProperties
-  const commonSectionStyle: React.CSSProperties = {
-    marginBottom: '2.5rem',
-    padding: '1.5rem',
-    borderRadius: '0.5rem',
-    border: darkMode ? '1px solid #333' : '1px solid #eee',
-    backgroundColor: darkMode ? '#1a1a1a' : '#fff',
-    boxShadow: darkMode ? '0 4px 6px rgba(0,0,0,0.3)' : '0 4px 6px rgba(0,0,0,0.05)',
-  };
+  // --- Component Rendering ---
 
-  const sectionTitleStyle: React.CSSProperties = {
-    fontSize: '1.25rem',
-    marginBottom: '1rem',
-    color: darkMode ? '#f4f4f5' : '#111',
-    borderBottom: darkMode ? '1px solid #444' : '1px solid #ddd',
-    paddingBottom: '0.5rem',
-  };
-
-  const labelStyle: React.CSSProperties = {
-    color: darkMode ? '#ccc' : '#333',
-    fontWeight: 'bold',
-    marginRight: '0.5rem',
-  };
-
-  const valueStyle: React.CSSProperties = {
-    color: darkMode ? '#aaa' : '#555',
-  };
-
-  // FIX 1: Explicitly type the style object as React.CSSProperties
-  const buttonStyle = (danger = false): React.CSSProperties => ({
-    padding: '0.6rem 1.2rem',
-    borderRadius: '0.375rem',
-    border: 'none',
-    cursor: 'pointer',
-    marginTop: '0.5rem',
-    fontSize: '0.9rem',
-    fontWeight: '600',
-    backgroundColor: danger ? (darkMode ? '#ef4444' : '#dc2626') : (darkMode ? '#3b82f6' : '#2563eb'),
-    color: '#fff',
-    transition: 'background-color 0.2s ease-in-out',
-    marginRight: '0.75rem',
-    // Note: Inline style objects do not support pseudo-classes like :hover directly.
-    // For hover effects, you would typically use CSS modules or a styling library like Emotion/Styled Components.
-    // The commented out '&:hover' below will not work as inline style.
-    // '&:hover': {
-    //   backgroundColor: danger ? (darkMode ? '#dc2626' : '#b91c1c') : (darkMode ? '#2563eb' : '#1d4ed8'),
-    // },
-  });
-
-  const tableStyle: React.CSSProperties = {
-    width: '100%',
-    borderCollapse: 'collapse',
-    marginTop: '1rem',
-  };
-
-  const thStyle: React.CSSProperties = {
-    textAlign: 'left',
-    padding: '0.75rem',
-    borderBottom: darkMode ? '1px solid #444' : '1px solid #eee',
-    color: darkMode ? '#f4f4f5' : '#333',
-    backgroundColor: darkMode ? '#222' : '#f9f9f9',
-  };
-
-  const tdStyle: React.CSSProperties = {
-    textAlign: 'left',
-    padding: '0.75rem',
-    borderBottom: darkMode ? '1px solid #333' : '1px solid #eee',
-    color: darkMode ? '#ccc' : '#555',
-  };
-
-  // FIX 1: Explicitly type the style object as React.CSSProperties
-  const titleStyle = (dark: boolean): React.CSSProperties => ({ fontSize: '1.5rem', marginBottom: '1rem', color: dark ? '#f4f4f5' : '#111' });
-  const descStyle = (dark: boolean): React.CSSProperties => ({ color: dark ? '#ccc' : '#555', marginBottom: '2rem' });
-  // FIX 1: Explicitly type the style object as React.CSSProperties
-  const linkStyle = (dark: boolean): React.CSSProperties => ({
-    color: dark ? '#3b82f6' : '#2563eb',
-    textDecoration: 'none',
-    // '&:hover': { textDecoration: 'underline' } // This also won't work in inline styles
-  });
-
+  if (!isLoaded) {
+    return (
+      <div className={styles.container}>
+        <p className={styles.text} style={{ textAlign: 'center' }}>Cargando configuración de seguridad...</p>
+      </div>
+    );
+  }
 
   return (
-    <div style={{ padding: '2rem' }}>
-      <h3 style={titleStyle(darkMode)}>Security</h3>
-      <p style={descStyle(darkMode)}>Control password, 2FA, and other security measures for your account.</p>
+    <div className={styles.container}>
+      <motion.h3
+        className={styles.title}
+        initial={{ opacity: 0, y: -20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5, ease: "easeOut" }}
+      >
+        Seguridad de la Cuenta
+      </motion.h3>
+      <motion.p
+        className={styles.description}
+        initial={{ opacity: 0, y: -10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.2, duration: 0.5, ease: "easeOut" }}
+      >
+        Gestiona y fortalece la seguridad de tu cuenta con estas opciones avanzadas.
+      </motion.p>
 
       {/* Two-Factor Authentication (2FA) */}
-      <div style={commonSectionStyle}>
-        <h4 style={sectionTitleStyle}>Two-Factor Authentication (2FA)</h4>
-        <p style={{ color: darkMode ? '#aaa' : '#555', marginBottom: '1rem' }}>
-          Add an extra layer of security to your account by enabling 2FA.
-          This requires a code from your mobile device in addition to your password for login.
+      <motion.div
+        className={styles.section}
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.3, duration: 0.5, ease: "easeOut" }}
+      >
+        <h4 className={styles.subTitle}>Autenticación de Dos Factores (2FA)</h4>
+        <p className={styles.text}>
+          Añade una capa extra de seguridad a tu cuenta. Requiere un código de tu dispositivo móvil además de tu contraseña.
         </p>
 
-        <div style={{ display: 'flex', alignItems: 'center', marginBottom: '1rem' }}>
-          <span style={labelStyle}>Status:</span>
-          <span style={{ ...valueStyle, color: is2FAEnabled ? '#22c55e' : '#ef4444' }}>
-            {is2FAEnabled ? 'Enabled' : 'Disabled'}
+        <div className={styles.infoRow}> {/* Nueva clase para la fila de info */}
+          <span className={styles.label}>Estado:</span>
+          <span className={styles.value} style={{ color: user?.twoFactorEnabled ? 'var(--color-success)' : 'var(--color-danger)' }}>
+            {user?.twoFactorEnabled ? 'Habilitado' : 'Deshabilitado'}
           </span>
         </div>
 
-        {!is2FAEnabled ? (
-          <div>
-            <p style={{ color: darkMode ? '#ccc' : '#555', marginBottom: '1rem' }}>
-              To enable 2FA, you can use an authenticator app (like Google Authenticator), SMS, or email.
-            </p>
-            <button style={buttonStyle()} onClick={handleToggle2FA}>
-              Enable 2FA
-            </button>
-          </div>
-        ) : (
-          <div>
-            <p style={{ color: darkMode ? '#ccc' : '#555', marginBottom: '0.75rem' }}>
-              2FA is currently active. You can manage your settings below.
-            </p>
-            <div style={{ marginBottom: '1rem' }}>
-              <span style={labelStyle}>Recovery Codes:</span>
-              {recoveryCodes.length > 0 ? (
-                <ul style={{ listStyleType: 'none', paddingLeft: 0 }}>
-                  {recoveryCodes.map((code, index) => (
-                    <li key={index} style={{ ...valueStyle, marginBottom: '0.25rem' }}>{code}</li>
-                  ))}
-                </ul>
-              ) : (
-                <span style={valueStyle}>No recovery codes generated yet.</span>
-              )}
+        <div>
+          <p className={styles.text}>
+            Para activar, desactivar o gestionar los códigos de recuperación de 2FA, dirígete directamente a tu perfil de usuario.
+          </p>
+          <button className={`${styles.button} ${styles.buttonPrimary}`} onClick={handleManage2FA}>
+            Gestionar 2FA
+          </button>
+          {recoveryCodes.length > 0 && (
+            <div className={styles.recoveryCodesContainer}> {/* Clase para el contenedor de códigos */}
+              <p className={styles.label}>Tus códigos de recuperación:</p>
+              <ul className={styles.recoveryCodesList}> {/* Clase para la lista de códigos */}
+                {recoveryCodes.map((code, index) => (
+                  <li key={index} className={styles.recoveryCodeItem}> {/* Clase para cada código */}
+                    {code}
+                  </li>
+                ))}
+              </ul>
+              <button className={`${styles.button} ${styles.buttonPrimary}`} onClick={handleGenerateNewRecoveryCodes}>
+                Generar Nuevos Códigos
+              </button>
             </div>
-            <button style={buttonStyle()} onClick={handleGenerateNewRecoveryCodes}>
-              Generate New Recovery Codes
-            </button>
-            <button style={buttonStyle(true)} onClick={handleToggle2FA}>
-              Disable 2FA
-            </button>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      </motion.div>
 
       {/* Activity Log / Audit Log */}
-      <div style={commonSectionStyle}>
-        <h4 style={sectionTitleStyle}>Activity Log</h4>
-        <p style={{ color: darkMode ? '#aaa' : '#555', marginBottom: '1rem' }}>
-          Review important actions taken on your account, including logins and setting changes.
+      <motion.div
+        className={styles.section}
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.4, duration: 0.5, ease: "easeOut" }}
+      >
+        <h4 className={styles.subTitle}>Registro de Actividad Reciente</h4>
+        <p className={styles.text}>
+          Revisa un historial de acciones importantes en tu cuenta, incluyendo inicios de sesión y cambios clave.
         </p>
-        <div style={{ overflowX: 'auto' }}>
-          <table style={tableStyle}>
+        <div className={styles.tableWrapper}> {/* Wrapper para controlar el overflow de la tabla */}
+          <table className={styles.activityTable}>
             <thead>
               <tr>
-                <th style={thStyle}>Date/Time</th>
-                <th style={thStyle}>Action</th>
-                <th style={thStyle}>User</th>
-                <th style={thStyle}>IP Address</th>
-                <th style={thStyle}>Details</th>
+                <th className={styles.th}>Fecha/Hora</th>
+                <th className={styles.th}>Acción</th>
+                <th className={styles.th}>Usuario</th>
+                <th className={styles.th}>Dirección IP</th>
+                <th className={styles.th}>Detalles</th>
               </tr>
             </thead>
             <tbody>
-              {activityLog.map((entry) => (
-                <tr key={entry.id}>
-                  <td style={tdStyle}>{entry.date}</td>
-                  <td style={tdStyle}>{entry.action}</td>
-                  <td style={tdStyle}>{entry.user}</td>
-                  <td style={tdStyle}>{entry.ip}</td>
-                  <td style={tdStyle}>{entry.details}</td>
+              {activityLog.length > 0 ? (
+                activityLog.map((entry) => (
+                  <tr key={entry.id}>
+                    <td className={styles.td} data-label="Fecha/Hora">{entry.date}</td>
+                    <td className={styles.td} data-label="Acción">{entry.action}</td>
+                    <td className={styles.td} data-label="Usuario">{entry.user === 'self' ? (user ? user.fullName || user.username || user.id : 'N/A') : entry.user}</td>
+                    <td className={styles.td} data-label="Dirección IP">{entry.ip}</td>
+                    <td className={styles.td} data-label="Detalles">{entry.details}</td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={5} className={styles.tdNoData}>No hay actividad reciente para mostrar.</td>
                 </tr>
-              ))}
+              )}
             </tbody>
           </table>
         </div>
-        {/* You could add filters and search functionality here */}
-        {/* <div style={{ marginTop: '1rem' }}>
-          <input type="text" placeholder="Filter by action..." style={{ padding: '0.5rem', marginRight: '0.5rem', borderRadius: '0.25rem', border: `1px solid ${darkMode ? '#555' : '#ddd'}`, backgroundColor: darkMode ? '#333' : '#fff', color: darkMode ? '#eee' : '#333' }} />
-          <button style={buttonStyle()}>Search</button>
-        </div> */}
-      </div>
+      </motion.div>
 
       {/* Connected Devices */}
-      <div style={commonSectionStyle}>
-        <h4 style={sectionTitleStyle}>Connected Devices</h4>
-        <p style={{ color: darkMode ? '#aaa' : '#555', marginBottom: '1rem' }}>
-          Manage devices currently logged into your account.
+      <motion.div
+        className={styles.section}
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.5, duration: 0.5, ease: "easeOut" }}
+      >
+        <h4 className={styles.subTitle}>Dispositivos Conectados</h4>
+        <p className={styles.text}>
+          Visualiza y gestiona las sesiones activas en tu cuenta. Puedes cerrar sesión en dispositivos individuales.
         </p>
-        <ul style={{ listStyleType: 'none', paddingLeft: 0 }}>
-          {connectedDevices.map((device) => (
-            <li key={device.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', padding: '0.75rem', borderRadius: '0.375rem', border: darkMode ? '1px solid #444' : '1px solid #eee', backgroundColor: darkMode ? '#222' : '#fcfcfc' }}>
-              <div>
-                <span style={labelStyle}>Device Type:</span>
-                <span style={valueStyle}>{device.type} {device.current && '(Current Session)'}</span>
-                <br />
-                <span style={labelStyle}>Location:</span>
-                <span style={valueStyle}>{device.location}</span>
-                <br />
-                <span style={labelStyle}>Last Activity:</span>
-                <span style={valueStyle}>{device.lastActivity}</span>
-              </div>
-              {!device.current && (
-                <button style={buttonStyle(true)} onClick={() => handleRevokeDevice(device.id)}>
-                  Log Out
-                </button>
-              )}
+        <ul className={styles.listContainer}> {/* Clase para el ul de listas */}
+          {connectedDevices.length > 0 ? (
+            connectedDevices.map((device) => (
+              <li key={device.id} className={styles.listItem}>
+                <div className={styles.listItemContent}> {/* Nuevo div para el contenido */}
+                  <div className={styles.listItemDetail}>
+                    <span className={styles.label}>Tipo de Dispositivo:</span>
+                    <span className={styles.value}>{device.type} {device.current && <span className={styles.currentDeviceIndicator}>(Sesión Actual)</span>}</span>
+                  </div>
+                  <div className={styles.listItemDetail}>
+                    <span className={styles.label}>Ubicación:</span>
+                    <span className={styles.value}>{device.location}</span>
+                  </div>
+                  <div className={styles.listItemDetail}>
+                    <span className={styles.label}>Última Actividad:</span>
+                    <span className={styles.value}>{device.lastActivity}</span>
+                  </div>
+                </div>
+                {!device.current && (
+                  <button className={`${styles.button} ${styles.buttonDanger} ${styles.listItemButton}`} onClick={() => handleRevokeDevice(device.id)}>
+                    Cerrar Sesión
+                  </button>
+                )}
+              </li>
+            ))
+          ) : (
+            <li className={styles.listItemEmpty}> {/* Clase para mensaje de lista vacía */}
+              <p className={styles.value}>No hay dispositivos conectados.</p>
             </li>
-          ))}
+          )}
         </ul>
-        <button style={buttonStyle(true)} onClick={handleRevokeAllDevices}>
-          Log Out From All Devices
+        <button className={`${styles.button} ${styles.buttonDanger} ${styles.fullWidthButton}`} onClick={handleRevokeAllDevices}> {/* Clase para botón de ancho completo */}
+          Cerrar Sesión en Todos los Dispositivos
         </button>
-      </div>
+      </motion.div>
 
       {/* Application Permissions */}
-      <div style={commonSectionStyle}>
-        <h4 style={sectionTitleStyle}>Application Permissions</h4>
-        <p style={{ color: darkMode ? '#aaa' : '#555', marginBottom: '1rem' }}>
-          Review and revoke access for third-party applications connected to your account via OAuth.
+      <motion.div
+        className={styles.section}
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.6, duration: 0.5, ease: "easeOut" }}
+      >
+        <h4 className={styles.subTitle}>Permisos de Aplicación</h4>
+        <p className={styles.text}>
+          Revisa y revoca el acceso de aplicaciones de terceros que se han conectado a tu cuenta vía OAuth.
         </p>
-        {appPermissions.length > 0 ? (
-          <ul style={{ listStyleType: 'none', paddingLeft: 0 }}>
-            {appPermissions.map((app) => (
-              <li key={app.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', padding: '0.75rem', borderRadius: '0.375rem', border: darkMode ? '1px solid #444' : '1px solid #eee', backgroundColor: darkMode ? '#222' : '#fcfcfc' }}>
-                <div>
-                  <span style={labelStyle}>Application:</span>
-                  <span style={valueStyle}>{app.name}</span>
-                  <br />
-                  <span style={labelStyle}>Access:</span>
-                  <span style={valueStyle}>{app.access}</span>
+        <ul className={styles.listContainer}> {/* Clase para el ul de listas */}
+          {appPermissions.length > 0 ? (
+            appPermissions.map((app) => (
+              <li key={app.id} className={styles.listItem}>
+                <div className={styles.listItemContent}> {/* Nuevo div para el contenido */}
+                  <div className={styles.listItemDetail}>
+                    <span className={styles.label}>Aplicación:</span>
+                    <span className={styles.value}>{app.name}</span>
+                  </div>
+                  <div className={styles.listItemDetail}>
+                    <span className={styles.label}>Acceso:</span>
+                    <span className={styles.value}>{app.access}</span>
+                  </div>
                 </div>
-                <button style={buttonStyle(true)} onClick={() => handleRevokeAppPermission(app.id)}>
-                  Revoke Access
+                <button className={`${styles.button} ${styles.buttonDanger} ${styles.listItemButton}`} onClick={() => handleRevokeAppPermission(app.id)}>
+                  Revocar Acceso
                 </button>
               </li>
-            ))}
-          </ul>
-        ) : (
-          <p style={valueStyle}>No third-party applications connected.</p>
-        )}
-      </div>
+            ))
+          ) : (
+            <li className={styles.listItemEmpty}> {/* Clase para mensaje de lista vacía */}
+              <p className={styles.value}>No hay aplicaciones de terceros conectadas.</p>
+            </li>
+          )}
+        </ul>
+      </motion.div>
 
-      {/* Privacy Policy and Terms of Service */}
-      <div style={commonSectionStyle}>
-        <h4 style={sectionTitleStyle}>Legal Documents</h4>
-        <p style={{ color: darkMode ? '#aaa' : '#555', marginBottom: '1rem' }}>
-          Access our legal documents for more information on how we handle your data and our terms of service.
+      {/* Legal Documents (Privacy Policy and Terms of Service) */}
+      <motion.div
+        className={styles.section}
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.7, duration: 0.5, ease: "easeOut" }}
+      >
+        <h4 className={styles.subTitle}>Documentos Legales</h4>
+        <p className={styles.text}>
+          Accede a nuestra política de privacidad y términos de servicio para entender mejor cómo gestionamos tus datos.
         </p>
-        <ul style={{ listStyleType: 'none', paddingLeft: 0 }}>
-          <li style={{ marginBottom: '0.5rem' }}>
-            <a href="/privacy-policy" style={linkStyle(darkMode)}>Privacy Policy</a>
+        <ul className={styles.legalLinksList}> {/* Nueva clase para la lista de enlaces */}
+          <li>
+            <Link
+              href="/legal/privacy-policy"
+              onClick={(e) => { e.preventDefault(); router.push('/legal/privacy-policy'); }}
+              className={styles.link}
+            >
+              Política de Privacidad
+            </Link>
           </li>
           <li>
-            <a href="/terms-of-service" style={linkStyle(darkMode)}>Terms of Service</a>
+            <Link
+              href="/legal/terms"
+              onClick={(e) => { e.preventDefault(); router.push('/legal/terms'); }}
+              className={styles.link}
+            >
+              Términos de Servicio
+            </Link>
           </li>
         </ul>
-      </div>
+      </motion.div>
 
       {/* Account Deletion */}
-      <div style={{ ...commonSectionStyle, borderColor: darkMode ? '#ef4444' : '#dc2626' }}>
-        <h4 style={{ ...sectionTitleStyle, color: darkMode ? '#ef4444' : '#dc2626', borderBottomColor: darkMode ? '#ef4444' : '#dc2626' }}>
-          Delete Account
+      <motion.div
+        className={`${styles.section} ${styles.deleteAccountSection}`}
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.8, duration: 0.5, ease: "easeOut" }}
+      >
+        <h4 className={`${styles.subTitle} ${styles.subTitleDanger}`}>
+          Eliminar Cuenta Permanentemente
         </h4>
-        <p style={{ color: darkMode ? '#aaa' : '#555', marginBottom: '1rem' }}>
-          Permanently delete your account and all associated data. This action cannot be undone.
+        <p className={styles.text}>
+          ¡Cuidado! Esta acción es **irreversible**. Eliminará permanentemente tu cuenta y todos los datos asociados a ella.
         </p>
-        <button style={buttonStyle(true)} onClick={handleDeleteAccount}>
-          Delete My Account
+        <button className={`${styles.button} ${styles.buttonDanger} ${styles.fullWidthButton}`} onClick={handleDeleteAccount}> {/* Clase para botón de ancho completo */}
+          Eliminar Mi Cuenta
         </button>
-      </div>
+      </motion.div>
+
+      {/* Modern Custom Modal with Framer Motion */}
+      <AnimatePresence>
+        {showModal && (
+          <motion.div
+            className={styles.modalOverlay}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+          >
+            <motion.div
+              className={styles.modalContent}
+              initial={{ y: -50, opacity: 0, scale: 0.95 }}
+              animate={{ y: 0, opacity: 1, scale: 1 }}
+              exit={{ y: 50, opacity: 0, scale: 0.95 }}
+              transition={{ duration: 0.3, ease: "easeOut" }}
+            >
+              {/* Optional close button for modal (top right corner) */}
+              <button
+                onClick={handleModalClose}
+                className={styles.modalCloseButton}
+              >
+                &times;
+              </button>
+
+              <h3 className={styles.modalTitle}>{modalTitle}</h3>
+              <p className={styles.modalMessage}>{modalMessage}</p>
+              {modalType === 'confirm' ? (
+                <div className={styles.modalActions}>
+                  <button className={`${styles.modalButton} ${styles.modalCancelButton}`} onClick={handleModalClose}>
+                    Cancelar
+                  </button>
+                  <button className={`${styles.modalButton} ${styles.modalConfirmButton}`} onClick={handleModalConfirm}>
+                    Confirmar
+                  </button>
+                </div>
+              ) : (
+                <button className={`${styles.modalButton} ${styles.modalInfoButton}`} onClick={handleModalClose}>
+                  Entendido
+                </button>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
-
-// FIX 1: Explicitly type the functions returning CSSProperties
-const titleStyle = (dark: boolean): React.CSSProperties => ({ fontSize: '1.5rem', marginBottom: '1rem', color: dark ? '#f4f4f5' : '#111' });
-const descStyle = (dark: boolean): React.CSSProperties => ({ color: dark ? '#ccc' : '#555', marginBottom: '2rem' });
-const linkStyle = (dark: boolean): React.CSSProperties => ({ color: dark ? '#3b82f6' : '#2563eb', textDecoration: 'none' }); // Removed hover effect as it's not supported inline

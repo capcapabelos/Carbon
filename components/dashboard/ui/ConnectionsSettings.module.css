@@ -1,153 +1,152 @@
 /* components/dashboard/ui/ConnectionsSettings.module.css */
 
 .container {
-  padding: 2rem;
+  padding: var(--spacing-lg); /* Usamos la variable global para el padding */
   max-width: 1000px;
   margin: 0 auto;
+  /* El color de fondo y texto del container se hereda directamente del body. */
 }
 
 .title {
-  font-size: 2rem;
-  margin-bottom: 1.5rem;
+  font-size: var(--font-size-hero); /* Usamos la variable global para un título impactante */
+  margin-bottom: var(--spacing-md);
   text-align: center;
+  font-weight: var(--font-weight-extrabold);
+  line-height: 1.2;
+  /* El color del título se puede heredar de --color-text-main o aplicar un gradiente */
+  background: linear-gradient(45deg, var(--gradient-start), var(--gradient-end));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
-.title.dark {
-  color: #f4f4f5;
-}
-
-.title.light {
-  color: #111;
-}
+/* Las clases .title.dark y .title.light ya no son necesarias aquí. */
 
 .description {
-  margin-bottom: 2.5rem;
+  margin-bottom: var(--spacing-lg); /* Un poco más de espacio para la descripción */
   text-align: center;
+  font-size: var(--font-size-p); /* Tamaño de párrafo global */
+  color: var(--text-color-secondary); /* Color secundario para descripciones */
 }
 
-.description.dark {
-  color: #ccc;
-}
-
-.description.light {
-  color: #555;
-}
+/* Las clases .description.dark y .description.light ya no son necesarias. */
 
 .section {
-  background-color: #ffffff;
-  padding: 2rem;
-  border-radius: 0.5rem;
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
-  margin-bottom: 2rem;
-  color: #111;
+  background-color: var(--card-bg-light); /* Fondo de sección/tarjeta global */
+  padding: var(--spacing-lg);
+  border-radius: var(--border-radius-card); /* Radio de borde global para coherencia */
+  box-shadow: var(--shadow-default); /* Sombra predeterminada global */
+  margin-bottom: var(--spacing-lg);
+  transition: box-shadow var(--transition-ease), transform var(--transition-ease);
+  /* El color del texto principal de la sección se heredará de --color-text-main */
 }
 
-.section.dark {
-  background-color: #2d2d30;
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
-  color: #f4f4f5;
+.section:hover {
+  transform: translateY(-3px); /* Sutil elevación al pasar el ratón */
+  box-shadow: var(--shadow-hover); /* Sombra de hover global */
 }
+
+/* Las clases .section.dark ya no son necesarias. */
 
 .subTitle {
-  font-size: 1.5rem;
-  margin-bottom: 1.5rem;
-  color: #333;
-  border-bottom: 1px solid #eee;
-  padding-bottom: 0.75rem;
+  font-size: var(--font-size-h3); /* Usamos la variable global para subtítulos */
+  margin-bottom: var(--spacing-sm); /* Ajustado para consistencia */
+  color: var(--text-color-primary); /* Color de texto primario global */
+  border-bottom: 1px solid var(--border-color-light); /* Borde dinámico global */
+  padding-bottom: var(--spacing-xs); /* Ajustado para consistencia */
 }
 
-.subTitle.dark {
-  color: #e0e0e0;
-  border-bottom: 1px solid #444;
-}
+/* La clase .subTitle.dark ya no es necesaria. */
 
 .connectionsGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 1.5rem;
+  gap: var(--spacing-md); /* Usamos la variable global para el gap */
 }
 
 .connectionCard {
-  border: 1px solid #eee;
-  border-radius: 0.5rem;
-  padding: 1.5rem;
+  border: 1px solid var(--border-color-light); /* Borde dinámico global */
+  border-radius: var(--radius); /* Radio de borde general */
+  padding: var(--spacing-md); /* Padding consistente */
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  transition: all 0.2s ease-in-out;
+  transition: all var(--transition-ease);
+  background-color: var(--card-bg-light); /* Fondo de la tarjeta, usa la misma variable que la sección */
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05); /* Sombra más sutil por defecto */
 }
 
-.connectionCard.light {
-  background-color: #fcfcfc;
-  border-color: #eee;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
-}
-
-.connectionCard.dark {
-  background-color: #3a3a3a;
-  border-color: #444;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-}
+/* Las clases .connectionCard.light y .connectionCard.dark ya no son necesarias. */
 
 .connectionCard:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 6px 12px rgba(0, 0, 0, 0.15);
+  transform: translateY(-5px); /* Un poco más de elevación para destacar */
+  box-shadow: var(--shadow-hover); /* Sombra de hover global para las tarjetas */
+  border-color: var(--primary); /* Resaltar el borde en hover con el color primario */
 }
 
-.connectionCard.dark:hover {
-  box-shadow: 0 6px 12px rgba(0, 0, 0, 0.4);
-}
+/* La clase .connectionCard.dark:hover ya no es necesaria. */
 
 .connectionHeader {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  margin-bottom: 1rem;
+  gap: var(--spacing-sm); /* Espaciado global */
+  margin-bottom: var(--spacing-sm);
 }
 
 .connectionLogo {
-  width: 48px;
-  height: 48px;
+  width: 56px; /* Un poco más grande para mayor impacto */
+  height: 56px;
   object-fit: contain;
+  border-radius: var(--radius-sm); /* Ligeramente redondeado */
+  padding: 0.25rem; /* Pequeño padding si el logo tiene fondo propio */
+  background-color: var(--border-color-light); /* Un fondo sutil para el logo */
 }
 
 .appName {
-  font-size: 1.25rem;
-  font-weight: bold;
+  font-size: 1.35rem; /* Un poco más grande y legible */
+  font-weight: var(--font-weight-bold);
+  color: var(--text-color-primary); /* Color de texto primario para nombres de apps */
 }
 
 .connectionStatus {
   display: flex;
   align-items: center;
-  font-size: 0.9rem;
-  margin-bottom: 0.5rem;
+  font-size: 0.95rem; /* Ligeramente más grande */
+  margin-bottom: var(--spacing-xs);
+  font-weight: var(--font-weight-bold); /* Darle más peso al status */
 }
 
 .statusIndicator {
-  width: 10px;
-  height: 10px;
+  width: 12px; /* Un poco más grande */
+  height: 12px;
   border-radius: 50%;
-  margin-right: 0.5rem;
+  margin-right: var(--spacing-xs);
+  flex-shrink: 0; /* Asegura que no se encoja */
 }
 
 .statusIndicator.connected {
-  background-color: #28a745; /* Green */
+  background-color: var(--color-success); /* Verde global */
 }
 
 .statusIndicator.disconnected {
-  background-color: #dc3545; /* Red */
+  background-color: var(--color-danger); /* Rojo global */
 }
 
 .statusIndicator.attention {
-  background-color: #ffc107; /* Yellow */
+  background-color: #ffc107; /* Amarillo de advertencia, puedes añadir a globales si lo usas mucho */
+}
+
+.statusText {
+  /* El color del texto del estado lo asignaremos directamente al indicador,
+     o podemos usar la misma variable para el texto si es deseado */
+  /* color: inherit; */ /* Por defecto, hereda el color del parent, si no se especifica */
 }
 
 .statusText.connected {
-  color: #28a745;
+  color: var(--color-success);
 }
 
 .statusText.disconnected {
-  color: #dc3545;
+  color: var(--color-danger);
 }
 
 .statusText.attention {
@@ -156,91 +155,159 @@
 
 .connectionMeta {
   font-size: 0.85rem;
-  color: #777;
-  margin-bottom: 1rem;
+  color: var(--text-color-secondary); /* Color secundario global */
+  margin-bottom: var(--spacing-sm); /* Espaciado consistente */
 }
 
-.connectionMeta.dark {
-  color: #bbb;
-}
+/* La clase .connectionMeta.dark ya no es necesaria. */
 
 .lastActivity {
   font-size: 0.9rem;
-  margin-bottom: 1rem;
-  border-top: 1px solid #eee;
-  padding-top: 1rem;
+  margin-bottom: var(--spacing-sm); /* Espaciado consistente */
+  border-top: 1px solid var(--border-color-light); /* Separador dinámico global */
+  padding-top: var(--spacing-sm); /* Espaciado consistente */
+  color: var(--text-color-secondary); /* Color secundario para el texto */
 }
 
-.lastActivity.dark {
-  border-top: 1px solid #555;
-}
+/* La clase .lastActivity.dark ya no es necesaria. */
 
 .lastActivity span {
-  font-weight: bold;
+  font-weight: var(--font-weight-bold);
+  color: var(--text-color-primary); /* Hace el valor resaltado más legible */
 }
 
 .cardActions {
   display: flex;
-  gap: 0.75rem;
+  gap: var(--spacing-xs); /* Espaciado consistente entre botones */
   margin-top: auto; /* Pushes buttons to the bottom */
-  padding-top: 1rem;
-  border-top: 1px solid #eee; /* Separator for actions */
+  padding-top: var(--spacing-sm);
+  border-top: 1px solid var(--border-color-light); /* Separador para acciones */
 }
 
-.cardActions.dark {
-  border-top: 1px solid #555;
-}
+/* La clase .cardActions.dark ya no es necesaria. */
 
+/* Los estilos de los botones ya están definidos en BillingSettings y pueden ser más globales si se repiten mucho.
+   Por ahora, los mantenemos aquí con variables globales. */
 .button {
-  padding: 0.6rem 1.2rem;
-  border-radius: 0.25rem;
+  padding: 0.75rem 1.5rem; /* Un poco más de padding para que sean cómodos */
+  border-radius: var(--radius); /* Radio de borde general */
   border: none;
   cursor: pointer;
-  font-size: 0.9rem;
-  transition: background-color 0.2s ease;
-  flex-grow: 1;
+  font-size: var(--font-size-p); /* Tamaño de fuente global para botones */
+  font-weight: var(--font-weight-bold);
+  transition: background-color var(--transition-ease), transform 0.2s ease, box-shadow var(--transition-ease);
+  color: white; /* Color del texto del botón */
+  flex-grow: 1; /* Para que los botones se expandan */
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+}
+
+.button:active {
+  transform: translateY(0);
+  box-shadow: none;
 }
 
 .button.primary {
-  background-color: #007bff;
-  color: #ffffff;
+  background-color: var(--primary);
+  box-shadow: 0 4px 8px rgba(var(--primary-rgb), 0.2);
 }
 
 .button.primary:hover {
-  background-color: #0056b3;
+  background-color: var(--color-primary-hover);
+  filter: brightness(1.05);
 }
 
 .button.danger {
-  background-color: #dc3545;
-  color: #ffffff;
+  background-color: var(--color-danger);
+  box-shadow: 0 4px 8px rgba(var(--color-danger-rgb), 0.2);
 }
 
 .button.danger:hover {
-  background-color: #c82333;
+  background-color: var(--color-danger-hover);
 }
 
 .button.secondary {
-  background-color: #6c757d;
-  color: #ffffff;
+  background-color: var(--text-color-secondary); /* Usa un color de texto secundario para el botón secundario */
+  color: white; /* Blanco para el texto */
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
 }
 
 .button.secondary:hover {
-  background-color: #5a6268;
+  background-color: #5a6268; /* Un gris ligeramente más oscuro para el hover */
+  filter: brightness(1.1);
+}
+
+/* Para la acción "Connect" específica, que podría ser un primary button */
+.button.connect {
+  /* Podría ser simplemente .button.primary */
+  background-color: var(--color-success); /* Verde para la acción de conectar */
+  box-shadow: 0 4px 8px rgba(var(--color-success-rgb), 0.2);
+}
+
+.button.connect:hover {
+  background-color: var(--color-success); /* Mantener el color */
+  filter: brightness(1.05); /* Ligeramente más brillante */
 }
 
 /* For permission sections later if needed */
 .permissionsList {
   list-style: none;
   padding-left: 0;
-  margin-top: 0.5rem;
+  margin-top: var(--spacing-xs);
 }
 
 .permissionsList li {
   font-size: 0.85rem;
   margin-bottom: 0.2rem;
-  color: #666;
+  color: var(--text-color-secondary); /* Color secundario global */
 }
 
-.permissionsList.dark li {
-  color: #bbb;
+/* La clase .permissionsList.dark li ya no es necesaria. */
+
+/* === Responsividad === */
+@media (max-width: 768px) {
+  .container {
+    padding: var(--spacing-md);
+  }
+
+  .title {
+    font-size: clamp(2rem, 8vw, var(--font-size-hero));
+  }
+
+  .section {
+    padding: var(--spacing-md);
+  }
+
+  .connectionsGrid {
+    grid-template-columns: 1fr; /* Una columna en móvil */
+  }
+
+  .connectionCard {
+    padding: var(--spacing-md);
+  }
+
+  .connectionLogo {
+    width: 48px;
+    height: 48px;
+  }
+
+  .appName {
+    font-size: 1.15rem;
+  }
+
+  .cardActions {
+    flex-direction: column; /* Botones apilados en móvil */
+  }
+
+  .button {
+    width: 100%; /* Botones de ancho completo */
+  }
 }
