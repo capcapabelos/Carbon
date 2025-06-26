@@ -51,7 +51,7 @@ export default function ConnectionsSettings() {
       id: 'calendar',
       name: 'Google Calendar',
       description: '',
-      logo: '/logos/amazon.png',
+      logo: '/logos/calendar.png',
       status: calendar.connected,
       lastSuccessfulConnection: '2025-05-20T14:00:00Z',
       lastError: calendar.error,

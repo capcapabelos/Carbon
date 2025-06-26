@@ -197,15 +197,15 @@
 }
 
 .file-input {
-    /* Style file input for better visual */
-    background-color: #f9f9f9;
-    padding: 0.75rem;
-    cursor: pointer;
+  /* Style file input for better visual */
+  background-color: #f9f9f9;
+  padding: 0.75rem;
+  cursor: pointer;
 }
 
 .file-input.dark-mode {
-    background-color: #2a2a2a;
-    color: #eee;
+  background-color: #2a2a2a;
+  color: #eee;
 }
 
 
@@ -265,7 +265,7 @@
 
 /* Content area for tabs */
 .tab-content-area {
-    margin-top: 1.5rem; /* Space between tabs and content */
+  margin-top: 1.5rem; /* Space between tabs and content */
 }
 
 .saving-animation {
@@ -297,5 +297,19 @@
   }
   25% {
     opacity: 1;
+  }
+}
+
+/* Responsive adjustments for smaller screens */
+@media (max-width: 600px) { /* You can adjust this breakpoint as needed */
+  .option-tabs {
+    flex-direction: column; /* Stack buttons vertically */
+    gap: 0.5rem; /* Add some space between stacked buttons */
+    padding: 0.5rem; /* Adjust padding for the stacked layout */
+  }
+
+  .option-tab {
+    width: 100%; /* Make each button take full width */
+    margin: 0; /* Remove horizontal margin if any */
   }
 }
