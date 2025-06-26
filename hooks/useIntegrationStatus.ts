@@ -113,6 +113,7 @@ export function useIntegrationStatus(userId: string) {
                     error: data.instagram.error || null,
                     isLoading: false
                 });
+                console.log(data.linkedin);
                 setLinkedin({
                     connected: data.linkedin.connected as IntegrationStatus['connected'],
                     lastUsed: data.linkedin.lastUsed ? new Date(data.linkedin.lastUsed) : null,

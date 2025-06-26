@@ -43,7 +43,7 @@ export default function ConnectionsSettings() {
       name: 'Linkedin',
       description: '',
       logo: '/logos/linkedin.png', // Assuming white logo works for both modes or you handle dynamic loading
-      status: linkedin.connected,
+      status: linkedin?.connected,
       lastSuccessfulConnection: null,
       lastError: null,
     },
@@ -176,10 +176,20 @@ export default function ConnectionsSettings() {
             lastError: null,
           };
         }
+         if (integration.id === 'linkedin') {
+          return {
+            ...integration,
+            status: linkedin?.connected,
+            lastSuccessfulConnection: linkedin?.connected ? new Date().toISOString() : null,
+            lastError: null,
+          };
+        }
         return integration;
       })
     );
   }, [facebook, gmail, drive, shopify, notion, instagram, calendar, linkedin]);
+
+  console.log(integrations)
 
   // Helper function to get status CSS class
   const getStatusClass = (status: Integration['status']) => {
@@ -277,7 +287,6 @@ export default function ConnectionsSettings() {
 
       if (id === 'notion') {
         const redirectUri = `${window.location.origin}/api/integrations/notion/callback`
-
         window.location.href = `https://api.notion.com/v1/oauth/authorize?
     client_id=${process.env.NEXT_PUBLIC_NOTION_CLIENT_ID}&redirect_uri=${redirectUri}&response_type=code&owner=user&state=${userId}`.replace(/\s+/g, '');
         return;
@@ -297,7 +306,7 @@ export default function ConnectionsSettings() {
         },
         body: JSON.stringify({ userId }),
       });
-
+      console.log(response);
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
       }
