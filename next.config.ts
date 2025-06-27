@@ -1,4 +1,4 @@
-// next.config.js
+// next.config.ts
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
@@ -13,7 +13,7 @@ const nextConfig: NextConfig = {
         headers: [
           {
             key: 'X-Frame-Options',
-            value: 'ALLOWALL', // Considera ALLOW-FROM https://admin.shopify.com si quieres más seguridad
+            value: 'ALLOWALL', // Permite embeber en Shopify Admin
           },
           {
             key: 'Content-Security-Policy',
