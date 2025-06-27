@@ -7,7 +7,8 @@ import { Home, Brain, Settings, Plug, Moon, Sun, Rocket, BarChart, Menu, X } fro
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { UserButton } from '@clerk/nextjs';
-import { useIsEmbedded } from '@/hooks/useIsEmbedded';
+// La importación de useIsEmbedded se mantiene, pero la condición de renderizado para UserButton se elimina.
+import { useIsEmbedded } from '@/hooks/useIsEmbedded'; 
 
 const navItems = [
   { icon: <Home size={20} />, path: '/dashboard', activeColor: '#007BFF', labelKey: 'dashboard.homeLink' },
@@ -39,7 +40,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { darkMode, toggleDarkMode } = useDarkMode();
   const { t } = useLanguage();
-  const isEmbedded = useIsEmbedded();
+  const isEmbedded = useIsEmbedded(); // Se mantiene la llamada al hook por si se usa en otro lugar, pero no para la condición del UserButton.
 
   const [activeColor, setActiveColor] = useState('gray');
   const [sColor, setSColor] = useState(0);
@@ -228,12 +229,10 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
             <Settings size={20} />
           </Link>
 
-          {/* User Button (Clerk) - only shown if not embedded */}
-          {!isEmbedded && (
-            <div style={{ marginTop: '1rem' }}>
-              <UserButton afterSignOutUrl="/sign-in" />
-            </div>
-          )}
+          {/* User Button (Clerk) - NOW ALWAYS SHOWN */}
+          <div style={{ marginTop: '1rem' }}>
+            <UserButton afterSignOutUrl="/sign-in" />
+          </div>
         </div>
       </aside>
 
