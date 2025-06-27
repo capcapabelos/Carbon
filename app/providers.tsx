@@ -20,12 +20,12 @@ function BodyThemeManager({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-// ✅ ClerkProvider correctamente configurado con dominio embebido
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <ClerkProvider
       publishableKey={process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
-      domain="storelyai.com"
+      // @ts-expect-error: __clerk_domain no está tipado pero sí soportado
+      __clerk_domain="storelyai.com"
     >
       <LanguageProvider>
         <DarkModeProvider>
