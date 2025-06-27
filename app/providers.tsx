@@ -1,4 +1,3 @@
-// app/providers.tsx
 'use client';
 
 import { useEffect } from 'react';
@@ -7,28 +6,30 @@ import { LanguageProvider } from '@/context/LanguageContext';
 import { DarkModeProvider, useDarkMode } from '@/context/DarkModeContext';
 import LanguageSetter from './LanguageSetter';
 
-// Envoltura para manejar el atributo `data-theme` en el body según contexto
-function BodyThemeManager({ children }: { children: React.ReactNode }) { // Renombré para claridad
+function BodyThemeManager({ children }: { children: React.ReactNode }) {
   const { darkMode } = useDarkMode();
 
   useEffect(() => {
     if (darkMode) {
-      document.body.setAttribute('data-theme', 'dark'); // <-- ¡Cambio aquí!
+      document.body.setAttribute('data-theme', 'dark');
     } else {
-      document.body.removeAttribute('data-theme'); // <-- ¡Cambio aquí!
+      document.body.removeAttribute('data-theme');
     }
   }, [darkMode]);
 
   return <>{children}</>;
 }
 
-// Componente principal de proveedores
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
-    <ClerkProvider>
+    <ClerkProvider
+      publishableKey={process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
+      // @ts-expect-error __clerk_domain no está tipado, pero es válido
+      __clerk_domain="storelyai.com"
+    >
       <LanguageProvider>
         <DarkModeProvider>
-          <BodyThemeManager> {/* <-- Usar el nuevo nombre del componente */}
+          <BodyThemeManager>
             <LanguageSetter>
               {children}
             </LanguageSetter>
