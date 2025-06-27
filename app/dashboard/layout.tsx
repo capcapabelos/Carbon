@@ -6,9 +6,8 @@ import { useEffect, useState } from 'react';
 import { Home, Brain, Settings, Plug, Moon, Sun, Rocket, BarChart, Menu, X } from 'lucide-react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { UserButton } from '@clerk/nextjs';
-// La importación de useIsEmbedded se mantiene, pero la condición de renderizado para UserButton se elimina.
-import { useIsEmbedded } from '@/hooks/useIsEmbedded'; 
+import { UserButton, useUser, useSession } from '@clerk/nextjs'; // <-- Asegúrate de que useUser y useSession estén importados
+import { useIsEmbedded } from '@/hooks/useIsEmbedded';
 
 const navItems = [
   { icon: <Home size={20} />, path: '/dashboard', activeColor: '#007BFF', labelKey: 'dashboard.homeLink' },
@@ -40,7 +39,10 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { darkMode, toggleDarkMode } = useDarkMode();
   const { t } = useLanguage();
-  const isEmbedded = useIsEmbedded(); // Se mantiene la llamada al hook por si se usa en otro lugar, pero no para la condición del UserButton.
+  const isEmbedded = useIsEmbedded(); // Se mantiene por si se usa en otras partes del layout
+
+  const { isLoaded: userLoaded, isSignedIn, user } = useUser(); // <-- Estado de usuario de Clerk
+  const { isLoaded: sessionLoaded, session } = useSession(); // <-- Estado de sesión de Clerk
 
   const [activeColor, setActiveColor] = useState('gray');
   const [sColor, setSColor] = useState(0);
@@ -103,6 +105,35 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
   const toggleSidebar = () => {
     setIsSidebarOpen(!isSidebarOpen);
   };
+
+  // --- CONSOLE.LOGS DE DEPURACIÓN CLAVE ---
+  useEffect(() => {
+    console.log('--- Clerk Session/User State (DashboardLayout) ---');
+    console.log('UserButton is always rendered (no isEmbedded condition)');
+    console.log('Current Pathname:', pathname);
+    console.log('useIsEmbedded hook result:', isEmbedded); // Muestra el valor del hook isEmbedded
+    console.log('userLoaded (Clerk):', userLoaded);
+    console.log('isSignedIn (Clerk):', isSignedIn);
+    if (isSignedIn && user) {
+      console.log('Clerk User ID:', user.id);
+      console.log('Clerk User Email:', user.primaryEmailAddress?.emailAddress);
+      console.log('Clerk User Auth Methods:', user.externalAccounts.map(ea => ea.provider) || 'None');
+    } else if (userLoaded && !isSignedIn) {
+      console.log('User is loaded but NOT signed in.');
+    } else {
+      console.log('User is NOT loaded yet (Clerk is still initializing).');
+    }
+    console.log('sessionLoaded (Clerk):', sessionLoaded);
+    if (sessionLoaded && session) {
+      console.log('Clerk Session ID:', session.id);
+      console.log('Clerk Session Status:', session.status);
+    } else {
+      console.log('Clerk Session is NOT loaded yet.');
+    }
+    console.log('--------------------------------------------------');
+  }, [userLoaded, isSignedIn, user, sessionLoaded, session, pathname, isEmbedded]); // Asegúrate de incluir todas las dependencias
+  // --- FIN CONSOLE.LOGS DE DEPURACIÓN CLAVE ---
+
 
   return (
     <div style={{ display: 'flex', minHeight: '100vh', overflowX: 'hidden' }}>
@@ -229,10 +260,24 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
             <Settings size={20} />
           </Link>
 
-          {/* User Button (Clerk) - NOW ALWAYS SHOWN */}
-          <div style={{ marginTop: '1rem' }}>
-            <UserButton afterSignOutUrl="/sign-in" />
-          </div>
+          {/* User Button (Clerk) - AHORA SIEMPRE SE MUESTRA SI LA SESIÓN ESTÁ CARGADA E INICIADA */}
+          {userLoaded ? ( // Solo renderiza si Clerk ha cargado el estado del usuario
+            isSignedIn ? ( // Y si el usuario está logueado
+              <div style={{ marginTop: '1rem' }}>
+                <UserButton afterSignOutUrl="/sign-in" />
+              </div>
+            ) : (
+              // Este es un placeholder opcional para depuración si no está logueado
+              <div style={{ marginTop: '1rem', color: darkMode ? '#f4f4f5' : '#333', fontSize: '0.8rem', textAlign: 'center' }}>
+                {/* <p>No logueado</p> */}
+              </div>
+            )
+          ) : (
+            // Este es un placeholder opcional mientras Clerk carga el usuario
+            <div style={{ marginTop: '1rem', color: darkMode ? '#f4f4f5' : '#333', fontSize: '0.8rem', textAlign: 'center' }}>
+              {/* <p>Cargando sesión...</p> */}
+            </div>
+          )}
         </div>
       </aside>
 
