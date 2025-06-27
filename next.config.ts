@@ -13,17 +13,17 @@ const nextConfig: NextConfig = {
         headers: [
           {
             key: 'X-Frame-Options',
-            value: 'ALLOWALL', // 🔓 Permite que Shopify embeba la app. Considera 'ALLOW-FROM https://admin.shopify.com' para más seguridad si es posible.
+            value: 'ALLOWALL', // Considera ALLOW-FROM https://admin.shopify.com si quieres más seguridad
           },
           {
             key: 'Content-Security-Policy',
             value: `
               default-src 'self';
-              script-src 'self' 'unsafe-inline' https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com ${process.env.NODE_ENV === 'development' ? "'unsafe-eval'" : ''};
-              connect-src 'self' https://*.clerk.accounts.dev https://*.clerk.com;
-              frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com;
+              script-src 'self' 'unsafe-inline' https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storelyai.com ${process.env.NODE_ENV === 'development' ? "'unsafe-eval'" : ''};
+              connect-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storelyai.com;
+              frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storelyai.com;
               frame-ancestors https://admin.shopify.com https://*.myshopify.com;
-              img-src 'self' data: blob: https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com;
+              img-src 'self' data: blob: https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storelyai.com;
               style-src 'self' 'unsafe-inline';
               font-src 'self';
               object-src 'none';
@@ -32,7 +32,7 @@ const nextConfig: NextConfig = {
               block-all-mixed-content;
               upgrade-insecure-requests;
               worker-src blob:;
-            `.replace(/\s+/g, ' ').trim(), // Esto elimina los saltos de línea y espacios extra
+            `.replace(/\s+/g, ' ').trim(),
           },
           {
             key: 'X-Content-Type-Options',
