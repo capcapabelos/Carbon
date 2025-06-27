@@ -26,7 +26,7 @@ const chamas =  [
     name: 'Mara',
     role: '',
     description: '',
-    video: '/avatars/maa.mp4',
+    video: '/avatars/mara.mp4',
     poster: '/posters/mara.jpg',
   },
   {
