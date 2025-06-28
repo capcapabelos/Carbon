@@ -438,53 +438,8 @@ export default function TariqPage() {
                 letterSpacing: '-0.03em',
               }}
             >
-              {t('tariqPage.welcomeGreeting', { assistantName: assistantName })}
+              {t('tariqPage.initialGreeting', { assistantName: assistantName })}
             </h1>
-            <p style={{ fontSize: '1.2rem', color: darkMode ? '#a0aec0' : '#555', lineHeight: 1.6 }}>
-              {t('tariqPage.howCanIHelp')}
-            </p>
-
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginTop: '1.5rem' }}>
-              {[
-                t('tariqPage.suggestion1'),
-                t('tariqPage.suggestion2'),
-                t('tariqPage.suggestion3'),
-                t('tariqPage.suggestion4'),
-              ].map((suggestion, idx) => (
-                <button
-                  key={idx}
-                  onClick={() => {
-                    if (inputRef.current) {
-                      inputRef.current.value = suggestion;
-                      handleSubmit({ preventDefault: () => { } } as React.FormEvent);
-                    }
-                  }}
-                  style={{
-                    backgroundColor: darkMode ? '#2d3748' : '#fff',
-                    border: `1px solid ${borderColor}`,
-                    borderRadius: '1.5rem',
-                    padding: '0.75rem 1.25rem',
-                    fontSize: '0.95rem',
-                    cursor: 'pointer',
-                    color: darkMode ? '#e2e8f0' : '#4a5568',
-                    boxShadow: '0 2px 5px rgba(0,0,0,0.05)',
-                    transition: 'all 0.2s ease',
-                  }}
-                  onMouseEnter={e => {
-                    e.currentTarget.style.transform = 'translateY(-2px)';
-                    e.currentTarget.style.boxShadow = '0 4px 10px rgba(0,0,0,0.1)';
-                    e.currentTarget.style.borderColor = primaryColor;
-                  }}
-                  onMouseLeave={e => {
-                    e.currentTarget.style.transform = 'translateY(0)';
-                    e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)';
-                    e.currentTarget.style.borderColor = borderColor;
-                  }}
-                >
-                  {suggestion}
-                </button>
-              ))}
-            </div>
           </div>
         )}
 

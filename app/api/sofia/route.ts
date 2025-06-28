@@ -1,3 +1,4 @@
+// app/api/assistant/sofia/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { askSofia } from '@/lib/ai/clients/askSofia';
 import { detectSofiaIntent } from '@/lib/ai/intent/sofia';
@@ -5,7 +6,7 @@ import { sql } from '@vercel/postgres';
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 
 export async function POST(req: NextRequest) {
-  const { prompt, userId, history } = await req.json();
+  const { prompt, userId, history } = await req.json(); // `history` es el array de mensajes previos
 
   if (!prompt) {
     return NextResponse.json({ error: 'Missing prompt' }, { status: 400 });
@@ -29,23 +30,37 @@ export async function POST(req: NextRequest) {
       detailed = rows[0].detailed ?? detailed;
     }
   } catch (err) {
-    console.warn('⚠️ No assistant_settings found for user:', err);
+    console.warn('⚠️ No assistant_settings found for user:', err); // Cambiado a un mensaje más genérico
   }
 
-  // 🔍 Evitar recalcular prompt para mensajes triviales
+  // 🔍 Detectar si el mensaje es trivial
   const isTrivialPrompt = /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(prompt.trim());
-  const isFirstMessage = !history || history.length === 0;
+
+  // ✅ CLAVE: Calcula la longitud del historial de chat
+  // Si history es null/undefined, significa que es la primera interacción (longitud 0)
+  const chatHistoryLength = history ? history.length : 0;
 
   let systemPrompt = '';
-  if (isFirstMessage || !isTrivialPrompt) {
+
+  // Genera el systemPrompt dinámico
+  // Solo lo generamos si el prompt del usuario no es trivial.
+  // La lógica de si es el "primer mensaje" para el saludo reside ahora completamente en getSystemPromptWithBrain.
+  if (!isTrivialPrompt) {
     systemPrompt = await getSystemPromptWithBrain({
-      assistantId: 'sofia',
+      assistantId: 'sofia', // Asegúrate de que este ID coincida con el nombre del asistente
       roleDescription: 'an AI marketing assistant for ecommerce stores',
       tone: tone as 'friendly' | 'professional' | 'playful' | 'direct',
       detailed,
       userId,
       prompt,
+      isFirstMessage: chatHistoryLength === 0, // isFirstMessage es true solo si chatHistoryLength es 0
+      chatHistoryLength: chatHistoryLength, // ✅ Pasa la longitud del historial
+      accountStoreKey: 'blue', // Asegúrate de que esta sea la storeKey correcta para tus settings
     });
+  } else {
+    // Para prompts triviales, podemos dar un system prompt mínimo sin contexto del brain
+    // Esto es para ahorrar tokens en interacciones como "gracias" o "ok".
+    systemPrompt = `You are Sofia, an AI marketing assistant for ecommerce stores. Use a warm, friendly and helpful tone.`;
   }
 
   console.log('📡 systemPrompt generado:\n', systemPrompt);

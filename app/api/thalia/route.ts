@@ -1,3 +1,4 @@
+// app/api/assistant/thalia/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { askThalia } from '@/lib/ai/clients/askThalia';
 import { detectThaliaIntent } from '@/lib/ai/intent/thalia';
@@ -5,7 +6,7 @@ import { sql } from '@vercel/postgres';
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 
 export async function POST(req: NextRequest) {
-  const { prompt, userId, history } = await req.json();
+  const { prompt, userId, history } = await req.json(); // `history` es el array de mensajes previos
 
   if (!prompt) {
     return NextResponse.json({ error: 'Missing prompt' }, { status: 400 });
@@ -32,36 +33,35 @@ export async function POST(req: NextRequest) {
     console.warn('⚠️ No assistant_settings found for Thalia:', err);
   }
 
-  // 💬 Detectar si es el primer mensaje y si el prompt es trivial
+  // 💬 Detectar si el mensaje es trivial
   const isTrivialPrompt = /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(prompt.trim());
-  const isFirstMessage = !history || history.length === 0;
+
+  // ✅ CLAVE: Calcula la longitud del historial de chat
+  // Si history es null/undefined, significa que es la primera interacción (longitud 0)
+  const chatHistoryLength = history ? history.length : 0;
 
   let systemPrompt = '';
 
-  if (isFirstMessage) {
-    // 👉 Solo incluir info de Account Settings al inicio
+  // Genera el systemPrompt dinámico
+  // Se genera si el prompt del usuario no es trivial.
+  // La lógica de si es el "primer mensaje" para el saludo reside ahora completamente en getSystemPromptWithBrain,
+  // y la info de cuenta y chunks del brain se incluyen según la lógica de getSystemPromptWithBrain.
+  if (!isTrivialPrompt) {
     systemPrompt = await getSystemPromptWithBrain({
-      assistantId: 'thalia',
+      assistantId: 'thalia', // Asegúrate de que este ID coincida con el nombre del asistente
       roleDescription: 'an AI assistant specialized in ecommerce operations and management',
       tone: tone as 'friendly' | 'professional' | 'playful' | 'direct',
       detailed,
       userId,
       prompt,
-      isFirstMessage: true,
-      topK: 0, // NO buscar en el Brain
+      isFirstMessage: chatHistoryLength === 0, // isFirstMessage es true solo si chatHistoryLength es 0
+      chatHistoryLength: chatHistoryLength, // ✅ Pasa la longitud del historial
+      accountStoreKey: 'blue', // Asegúrate de que esta sea la storeKey correcta para tus settings
     });
-  } else if (!isTrivialPrompt) {
-    // 👉 Para mensajes normales, buscar chunks del Brain
-    systemPrompt = await getSystemPromptWithBrain({
-      assistantId: 'thalia',
-      roleDescription: 'an AI assistant specialized in ecommerce operations and management',
-      tone: tone as 'friendly' | 'professional' | 'playful' | 'direct',
-      detailed,
-      userId,
-      prompt,
-      isFirstMessage: false,
-      topK: 2, // Buscar hasta 2 chunks
-    });
+  } else {
+    // Para prompts triviales, podemos dar un system prompt mínimo sin contexto del brain
+    // Esto es para ahorrar tokens en interacciones como "gracias" o "ok".
+    systemPrompt = `You are Thalia, an AI assistant specialized in ecommerce operations and management. Use a warm, friendly and helpful tone.`;
   }
 
   console.log('📡 systemPrompt generado:\n', systemPrompt);

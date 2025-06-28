@@ -5,19 +5,18 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import styles from '@/components/dashboard/ui/GeneralSettings.module.css';
 import { useUser } from '@clerk/nextjs';
-import { motion, useAnimationControls } from 'framer-motion'; // Importar motion y useAnimationControls
-import { useInView } from 'react-intersection-observer'; // Importar useInView
+import { motion, useAnimationControls } from 'framer-motion';
+import { useInView } from 'react-intersection-observer';
 
 const GeneralSettings = () => {
   const { darkMode, toggleDarkMode } = useDarkMode();
   const { language, setLanguage, t, translationsLoaded } = useLanguage();
   const { user, isLoaded } = useUser();
 
-  // --- Framer Motion: Para animar la entrada del componente ---
-  const controls = useAnimationControls(); // Usamos useAnimationControls directamente
-  const { ref, inView } = useInView({ // Hook para detectar si el elemento está en la vista
-    triggerOnce: true, // La animación solo se activa una vez
-    threshold: 0.1, // El 10% del elemento debe estar visible
+  const controls = useAnimationControls();
+  const { ref, inView } = useInView({
+    triggerOnce: true,
+    threshold: 0.1,
   });
 
   useEffect(() => {
@@ -25,9 +24,14 @@ const GeneralSettings = () => {
       controls.start('visible');
     }
   }, [controls, inView]);
-  // --- Fin Framer Motion ---
 
-  const [storeKey, setStoreKey] = useState('purple');
+  // ✅ CAMBIO 1: storeKey inicializado a 'blue'
+  const [storeKey, setStoreKey] = useState('blue');
+
+  // Nuevos estados para información personal del usuario
+  const [userName, setUserName] = useState(user?.fullName || user?.firstName || ''); // Desde Clerk
+  const [userRole, setUserRole] = useState('owner'); // Valor por defecto o cargado
+  const [userIndustry, setUserIndustry] = useState(''); // Valor por defecto o cargado
 
   const [workspaceName, setWorkspaceName] = useState('Mi Tienda Online SaaS');
   const [timezone, setTimezone] = useState('Europe/London (GMT+01:00)');
@@ -40,20 +44,51 @@ const GeneralSettings = () => {
     setInterfaceTheme(darkMode ? 'Dark' : 'Light');
   }, [darkMode]);
 
+  // Actualiza userName si el usuario de Clerk cambia o se carga
+  useEffect(() => {
+    if (isLoaded && user) {
+      setUserName(user.fullName || user.firstName || '');
+      // Aquí podrías cargar userRole y userIndustry si los tuvieras guardados previamente
+      // en el brain, similar a como carga los otros settings.
+    }
+  }, [isLoaded, user]);
+
+
   useEffect(() => {
     // Lógica para cargar ajustes del usuario (si los hubiera en el backend, vinculados al userId)
-    // Asegúrate de que user.id esté disponible antes de intentar cargar datos específicos del usuario.
-    /*
-    if (isLoaded && user?.id) {
-      const loadUserSettings = async () => {
-        // Ahora el GET endpoint necesita el userId en los query params
-        // const response = await fetch(`/api/brain?userId=${user.id}&storeKey=${storeKey}`);
-        // ...
-      };
-      loadUserSettings();
-    }
-    */
-  }, [isLoaded, user?.id, storeKey]); // Añade storeKey como dependencia si loadUserSettings lo usa
+    // Ahora cargaría todos los campos (workspaceName, userName, userRole, userIndustry, etc.)
+    // de un único item con source = 'general-settings'
+    const loadUserSettings = async () => {
+      if (isLoaded && user?.id) {
+        try {
+          const response = await fetch(`/api/brain?userId=${user.id}&storeKey=${storeKey}`);
+          if (response.ok) {
+            const data = await response.json();
+            const settingsItem = data.items.find((item: any) => item.source === 'general-settings' && item.type === 'text');
+            if (settingsItem && settingsItem.content) {
+              const parsedContent = JSON.parse(settingsItem.content);
+              setWorkspaceName(parsedContent.workspaceName || 'Mi Tienda Online SaaS');
+              setUserName(parsedContent.userName || user?.fullName || user?.firstName || '');
+              setUserRole(parsedContent.userRole || 'owner');
+              setUserIndustry(parsedContent.userIndustry || '');
+              setTimezone(parsedContent.timezone || 'Europe/London (GMT+01:00)');
+              setLanguage(parsedContent.language || 'es'); // Asumiendo que el contexto de idioma tiene un setLanguage
+              setInterfaceTheme(parsedContent.interfaceTheme || (darkMode ? 'Dark' : 'Light'));
+              if ((parsedContent.interfaceTheme === 'Dark' && !darkMode) || (parsedContent.interfaceTheme === 'Light' && darkMode)) {
+                toggleDarkMode(); // Asegura que el tema visual se sincronice con el cargado
+              }
+            }
+          } else {
+            console.error('Error loading user settings:', data.error);
+          }
+        } catch (error) {
+          console.error('Network error loading user settings:', error);
+        }
+      }
+    };
+    loadUserSettings();
+  }, [isLoaded, user?.id, storeKey, darkMode, toggleDarkMode, setLanguage]); // Asegúrate de incluir todas las dependencias necesarias
+
 
   const handleLanguageChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const newLanguage = e.target.value;
@@ -79,31 +114,39 @@ const GeneralSettings = () => {
       return;
     }
 
+    // ✅ CAMBIO 3: Incluir todos los nuevos campos en settingsData
     const settingsData = {
       workspaceName,
+      userName, // Nuevo
+      userRole, // Nuevo
+      userIndustry, // Nuevo
       language,
       timezone,
       interfaceTheme,
     };
 
     const contentToSave = JSON.stringify(settingsData);
-    const titleToSave = `General Settings for ${workspaceName} (User: ${user.id})`;
+    // Un título que sea único y descriptivo para el "item" en el brain
+    const titleToSave = `User Settings for ${user.id}`;
     const categoryToSave = 'settings';
     const typeToSave = 'text';
+    const sourceToSave = 'general-settings'; // ✅ Asegura que el 'source' sea consistente
 
     try {
-      const response = await fetch('/api/brain/items', {
+      // ✅ CAMBIO 4: Apuntar a la ruta correcta /api/brain
+      const response = await fetch('/api/brain', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          userId: user.id, // <--- ¡Aquí pasamos el ID REAL del usuario de Clerk!
-          storeKey,
+          userId: user.id,
+          storeKey, // Ahora es 'blue'
           title: titleToSave,
           content: contentToSave,
           category: categoryToSave,
           type: typeToSave,
+          source: sourceToSave, // ✅ Usar el source definido
         }),
       });
 
@@ -112,6 +155,7 @@ const GeneralSettings = () => {
       if (response.ok) {
         setMessage(t('generalSettings.successMessage'));
         console.log('Ajustes guardados en el Brain AI:', data.item);
+        // Opcional: Recargar la página o actualizar el estado global si es necesario
       } else {
         setMessage(`${t('generalSettings.errorMessage')} ${data.error || 'Desconocido'}`);
         console.error('Error al guardar ajustes:', data.error);
@@ -141,16 +185,15 @@ const GeneralSettings = () => {
   }
 
   return (
-    // ¡Aquí se aplica Framer Motion al contenedor principal!
     <motion.div
-      ref={ref} // Asigna la referencia para detectar la visibilidad
+      ref={ref}
       className={`${styles.container} ${darkMode ? styles.dark : styles.light}`}
-      variants={{ // Define las variantes de animación
-        hidden: { opacity: 0, y: 50 }, // Estado inicial (oculto y ligeramente abajo)
-        visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: 'easeOut' } }, // Estado visible (animado)
+      variants={{
+        hidden: { opacity: 0, y: 50 },
+        visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: 'easeOut' } },
       }}
-      initial="hidden" // Comienza en el estado 'hidden'
-      animate={controls} // Usa los controles para iniciar la animación cuando es visible
+      initial="hidden"
+      animate={controls}
     >
       <h1 className={`${styles.title} ${darkMode ? styles.dark : styles.light}`}>
         {t('generalSettings.title')}
@@ -160,6 +203,52 @@ const GeneralSettings = () => {
       </p>
 
       <div className="space-y-6">
+        {/* NUEVO: Campo para Nombre del Usuario */}
+        <div className={styles.formGroup}>
+          <label htmlFor="userName" className={`${styles.label} ${darkMode ? styles.dark : styles.light}`}>
+            {t('generalSettings.userNameLabel') || 'Tu Nombre Completo'}
+          </label>
+          <input
+            type="text"
+            id="userName"
+            className={`${styles.input} ${darkMode ? styles.dark : styles.light}`}
+            value={userName}
+            onChange={(e) => setUserName(e.target.value)}
+            placeholder={user?.fullName || ''} // Sugerir el nombre de Clerk
+          />
+        </div>
+
+        {/* NUEVO: Campo para Rol del Usuario */}
+        <div className={styles.formGroup}>
+          <label htmlFor="userRole" className={`${styles.label} ${darkMode ? styles.dark : styles.light}`}>
+            {t('generalSettings.userRoleLabel') || 'Tu Rol en la Empresa'}
+          </label>
+          <input
+            type="text"
+            id="userRole"
+            className={`${styles.input} ${darkMode ? styles.dark : styles.light}`}
+            value={userRole}
+            onChange={(e) => setUserRole(e.target.value)}
+            placeholder="Ej: Owner, Marketing Manager, Developer"
+          />
+        </div>
+
+        {/* NUEVO: Campo para Industria del Usuario */}
+        <div className={styles.formGroup}>
+          <label htmlFor="userIndustry" className={`${styles.label} ${darkMode ? styles.dark : styles.light}`}>
+            {t('generalSettings.userIndustryLabel') || 'Industria de tu Negocio'}
+          </label>
+          <input
+            type="text"
+            id="userIndustry"
+            className={`${styles.input} ${darkMode ? styles.dark : styles.light}`}
+            value={userIndustry}
+            onChange={(e) => setUserIndustry(e.target.value)}
+            placeholder="Ej: Moda, Tecnología, Alimentación"
+          />
+        </div>
+
+        {/* Existing fields below */}
         <div className={styles.formGroup}>
           <label htmlFor="workspaceName" className={`${styles.label} ${darkMode ? styles.dark : styles.light}`}>
             {t('generalSettings.workspaceNameLabel')}
@@ -220,11 +309,10 @@ const GeneralSettings = () => {
       </div>
 
       {message && (
-        // ¡Aquí se aplica Framer Motion al mensaje!
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -10 }} // Animación de salida (necesita AnimatePresence si se va a desmontar)
+          exit={{ opacity: 0, y: -10 }}
           transition={{ duration: 0.3 }}
           className={`mt-6 p-3 rounded-md text-center ${message.includes('Error') ? 'bg-red-600' : 'bg-green-600'} text-white`}
         >
