@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { query } from '@/lib/db';
+import { query } from '@/lib/db'; // Asumo que esta ruta es correcta
 
 // app/api/integrations/notion/callback/route.ts
 export async function GET(request: Request) {
@@ -10,16 +10,20 @@ export async function GET(request: Request) {
 
         const CLIENT_ID = process.env.NEXT_PUBLIC_NOTION_CLIENT_ID;
         const CLIENT_SECRET = process.env.NOTION_CLIENT_SECRET;
-        // La REDIRECT_URI debe seguir apuntando a la URI que Notion espera redirigir,
-        // que es http://localhost:3000/api/integraciones/notion/callback (la base sin [...path])
-        const REDIRECT_URI = process.env.NEXT_PUBLIC_NOTION_REDIRECT_URI;
+        const REDIRECT_URI = process.env.NEXT_PUBLIC_NOTION_REDIRECT_URI; // Lee el valor de la ENV
 
+        // LOG CRÍTICO: La URL de redirección EXACTA que se usará en la solicitud de token
+        console.log('DEBUG: Valor de NEXT_PUBLIC_NOTION_CLIENT_ID (leído):', CLIENT_ID ? 'Configurado' : 'FALTA');
+        console.log('DEBUG: Valor de NOTION_CLIENT_SECRET (leído):', CLIENT_SECRET ? 'Configurado' : 'FALTA');
+        console.log('DEBUG: REDIRECT_URI utilizada en el intercambio de token (CALLBACK):', REDIRECT_URI); // Muestra el valor de la ENV
 
         if (!CLIENT_ID || !CLIENT_SECRET) {
+            console.error('ERROR: Notion client credentials not configured. CLIENT_ID or CLIENT_SECRET missing.');
             throw new Error('Notion client credentials not configured');
         }
 
         if (!code || !state) {
+            console.error('ERROR: Code or state missing from Notion callback.');
             return NextResponse.redirect('/settings?error=invalid_request');
         }
 
@@ -32,49 +36,54 @@ export async function GET(request: Request) {
             body: JSON.stringify({
                 grant_type: 'authorization_code',
                 code: code,
-                redirect_uri: REDIRECT_URI // Asegúrate de que esta sea la URI *registrada* en Notion
+                redirect_uri: REDIRECT_URI // Asegúrate de que esta sea la URI *registrada* en Notion y la misma que en auth.ts
             })
         });
 
         const data = await response.json();
-        ///dashboard/settings?gmail_connected=true&tab=connections
-
+        
         if (!response.ok) {
-            console.error('Error al intercambiar código por token con Notion:', data);
-            return NextResponse.redirect(new URL(`/dashboard/settings?status=error&tab=connections&message=${encodeURIComponent(data.error_description || 'Unknown Notion API error during token exchange')}`, request.url));
+            console.error('DEBUG: Error al intercambiar código por token con Notion:', data);
+            // Si la respuesta no es OK, `data` contendrá el error de Notion
+            const errorMessage = data.error_description || data.error || 'Unknown Notion API error during token exchange';
+            console.error('DEBUG: Mensaje de error de Notion API:', errorMessage);
+            return NextResponse.redirect(new URL(`/dashboard/settings?status=error&tab=connections&message=${encodeURIComponent(`Error de conexión con Notion: ${errorMessage}`)}`, request.url));
         }
 
-        console.log(data);
+        console.log('DEBUG: Datos de token de Notion obtenidos:', data);
 
         const { access_token, workspace_id, workspace_name, bot_id } = data;
 
-        console.log('Notion Access Token obtenido:', access_token);
-        console.log('Notion Workspace ID:', workspace_id);
-        console.log('Notion Workspace Name:', workspace_name);
-        console.log('Notion Bot ID:', bot_id);
-        console.log('Notion State (recibido):', state);
-        // TODO: Implementar la lógica para guardar estos tokens en tu DB
-        console.log('--- Finalizando app/api/integrations/notion/[...callback_path]/route.ts con éxito ---');
+        console.log('DEBUG: Notion Access Token obtenido:', access_token ? 'Sí' : 'No');
+        console.log('DEBUG: Notion Workspace ID:', workspace_id);
+        console.log('DEBUG: Notion Workspace Name:', workspace_name);
+        console.log('DEBUG: Notion Bot ID:', bot_id);
+        console.log('DEBUG: Notion State (recibido):', state);
+        
+        // Asumo que 'query' y la base de datos están configuradas correctamente
         await query(
             `INSERT INTO api_connections (user_id, service_type,connection_status, access_token, refresh_token, expires_at)
-       VALUES ($1, 'notion', 'connected', $2, $3, $4)
-       ON CONFLICT (user_id, service_type) 
-       DO UPDATE SET 
-         access_token = EXCLUDED.access_token,
-         refresh_token = EXCLUDED.refresh_token,
-         connection_status = EXCLUDED.connection_status,
-         expires_at = EXCLUDED.expires_at,
-         updated_at = NOW()`,
+            VALUES ($1, 'notion', 'connected', $2, $3, $4)
+            ON CONFLICT (user_id, service_type) 
+            DO UPDATE SET 
+            access_token = EXCLUDED.access_token,
+            refresh_token = EXCLUDED.refresh_token,
+            connection_status = EXCLUDED.connection_status,
+            expires_at = EXCLUDED.expires_at,
+            updated_at = NOW()`,
             [
-                state,
+                state, // Asumiendo que 'state' es el user_id
                 access_token,
-                null,
-                null
+                null, // Notion no siempre devuelve refresh_token para integraciones de bot
+                null  // Notion tokens a menudo no expiran para bots, o la expiración se gestiona de otra forma
             ]
         );
+        console.log('DEBUG: Datos de conexión de Notion guardados en DB.');
+        console.log('--- DEBUG: Finalizando app/api/integrations/notion/callback/route.ts con éxito ---');
+
         return NextResponse.redirect(new URL(`/dashboard/settings?status=success&tab=connections&message=${encodeURIComponent(`Notion conectado con éxito para ${workspace_name}!`)}`, request.url));
     } catch (error) {
-        console.error('Notion callback failed:', error);
+        console.error('DEBUG: Notion callback falló inesperadamente:', error);
         return NextResponse.redirect(
             `/settings?error=notion_error&message=${error instanceof Error ? error.message : 'unknown_error'
             }`
