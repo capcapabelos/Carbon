@@ -4,9 +4,10 @@ import { askCiro } from '@/lib/ai/clients/askCiro';
 import { detectCiroIntent } from '@/lib/ai/intent/ciro';
 import { sql } from '@vercel/postgres';
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
+import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory'; // ✅ IMPORTAMOS AQUÍ
 
 export async function POST(req: NextRequest) {
-  const { prompt, userId, history } = await req.json(); // `history` es el array de mensajes previos
+  const { prompt, userId, history } = await req.json(); // `history` es el array de mensajes "crudo" del cliente (ej. hasta 10 mensajes)
 
   if (!prompt) {
     return NextResponse.json({ error: 'Missing prompt' }, { status: 400 });
@@ -30,15 +31,38 @@ export async function POST(req: NextRequest) {
       detailed = rows[0].detailed ?? detailed;
     }
   } catch (err) {
-    console.warn('No assistant_settings found for Ciro:', err);
+    console.warn('⚠️ No assistant_settings found for Ciro:', err); // Mensaje específico para Ciro
   }
 
   // 🔍 Detectar si el prompt es irrelevante (ej. "gracias", "ok", etc.)
   const isTrivialPrompt = /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(prompt.trim());
 
-  // ✅ CLAVE: Calcula la longitud del historial de chat
-  // Si history es null/undefined, significa que es la primera interacción (longitud 0)
-  const chatHistoryLength = history ? history.length : 0;
+  // ✅ CLAVE: Calcula la longitud del historial de chat, contando solo mensajes de usuario
+  // userMessagesInHistory se calcula a partir del historial crudo recibido del cliente.
+  const userMessagesInHistory = history ? history.filter((msg: any) => msg.role === 'user').length : 0;
+  const chatHistoryLength = userMessagesInHistory; // Este es el conteo de QUERYS del usuario
+  // --------------------------------------------------------
+
+  // ✅ NUEVA LÓGICA DE RESUMEN "PAPILLA" EN EL BACKEND:
+  let finalHistoryForLLM: { role: string; content: string }[] = [];
+  
+  // Si no es un prompt trivial Y hay historial recibido del cliente
+  if (!isTrivialPrompt && history && history.length > 0) {
+      // Si el historial tiene más de 2 mensajes (U, A, U), ya lo consideramos apto para "papilla"
+      // Esto significa que si el historial es solo [U1, A1], se envía tal cual (history.length === 2)
+      // Pero si es [U1, A1, U2] o más, se resumirá.
+      if (history.length > 2) {
+          console.log(`💬 API: Historial de ${history.length} mensajes recibido. Resumiendo a "papilla" para Ciro...`);
+          finalHistoryForLLM = await summarizeChatHistory(history);
+          console.log('✅ API: Historial FINAL "papilla" para Ciro:', finalHistoryForLLM);
+      } else {
+          // Si el historial es 1 o 2 mensajes (ej. [U1] o [U1, A1]), se pasa tal cual.
+          finalHistoryForLLM = history; // Pasa el historial corto directamente
+          console.log('✅ API: Historial para Ciro enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
+      }
+  }
+  // Si isTrivialPrompt es true, finalHistoryForLLM seguirá siendo [], lo cual es correcto.
+
 
   let systemPrompt = '';
 
@@ -54,7 +78,7 @@ export async function POST(req: NextRequest) {
       userId,
       prompt,
       isFirstMessage: chatHistoryLength === 0, // isFirstMessage es true solo si chatHistoryLength es 0
-      chatHistoryLength: chatHistoryLength, // ✅ Pasa la longitud del historial
+      chatHistoryLength: chatHistoryLength, // ✅ Pasa la longitud del historial ajustado
       accountStoreKey: 'blue', // Asegúrate de que esta sea la storeKey correcta para tus settings
     });
   } else {
@@ -64,10 +88,11 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const output = await askCiro(prompt, intent, history, systemPrompt);
+    // ✅ Pasa el historial PROCESADO (potencialmente resumido)
+    const output = await askCiro(prompt, intent, finalHistoryForLLM, systemPrompt);
     return NextResponse.json({ output, tool: intent.tool, model: intent.model });
   } catch (err) {
-    console.error('Ciro API error:', err);
+    console.error('❌ Ciro API error:', err); // Mensaje de error específico para Ciro
     return NextResponse.json({ error: 'AI request failed' }, { status: 500 });
   }
 }

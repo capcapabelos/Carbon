@@ -23,7 +23,7 @@ export async function getSystemPromptWithBrain({
   maxCharPerChunk = 540,
   toneInstructions = defaultToneInstructions,
   isFirstMessage = false, // Se mantiene para compatibilidad, pero la lógica principal ahora usa chatHistoryLength
-  chatHistoryLength = 0, // ✅ CLAVE: Longitud del historial de chat
+  chatHistoryLength = 0, // ✅ CLAVE: Longitud del historial de chat (número de mensajes de usuario previos)
   accountStoreKey = 'blue', // Asegúrate de que esta sea la storeKey donde guardas la info de la cuenta
 }: {
   assistantId: string;
@@ -36,7 +36,7 @@ export async function getSystemPromptWithBrain({
   maxCharPerChunk?: number;
   toneInstructions?: Record<string, string>;
   isFirstMessage?: boolean;
-  chatHistoryLength?: number; // ✅ CLAVE: Tipo para el nuevo parámetro
+  chatHistoryLength?: number;
   accountStoreKey?: string;
 }) {
   // ✅ DEBUGGING: Verifica el chatHistoryLength que recibe la función
@@ -50,49 +50,51 @@ export async function getSystemPromptWithBrain({
     topK,
   });
 
-  // --- Lógica de recuperación de la información de la cuenta (SIEMPRE ACTIVA) ---
-  let accountChunk = null;
-  try {
-    // La información de la cuenta se busca SIEMPRE, ya que es contexto esencial del usuario.
-    accountChunk = await pool.query(
-      `SELECT content FROM brain_items
-        WHERE user_id = $1 AND store_key = $2 AND source = 'general-settings'
-        ORDER BY created_at DESC LIMIT 1`,
-      [userId, accountStoreKey]
-    );
-    console.log("[getSystemPromptWithBrain] accountChunk fetched:", accountChunk.rows);
-  } catch (dbError) {
-    console.error("[getSystemPromptWithBrain] Error fetching accountChunk:", dbError);
-  }
-
-  const accountContent: string | null = accountChunk?.rows?.[0]?.content ?? null;
-  console.log(`[getSystemPromptWithBrain] accountContent: "${accountContent}"`);
-
-  const accountLines = [];
-  if (accountContent) { // Si hay contenido de cuenta
+  let accountLines: string[] = []; // Inicializamos vacío
+  // --- Lógica para recuperar y procesar la información de la cuenta SOLO si es la primera interacción ---
+  if (chatHistoryLength === 0) { // Solo si es el primer mensaje de usuario en la conversación
+    let accountChunk = null;
     try {
-      const parsedContent = JSON.parse(accountContent);
+      // La información de la cuenta se busca SIEMPRE, ya que es contexto esencial del usuario.
+      accountChunk = await pool.query(
+        `SELECT content FROM brain_items
+          WHERE user_id = $1 AND store_key = $2 AND source = 'general-settings'
+          ORDER BY created_at DESC LIMIT 1`,
+        [userId, accountStoreKey]
+      );
+      console.log("[getSystemPromptWithBrain] accountChunk fetched:", accountChunk.rows);
+    } catch (dbError) {
+      console.error("[getSystemPromptWithBrain] Error fetching accountChunk:", dbError);
+    }
 
-      if (parsedContent.workspaceName) {
-        accountLines.push(`- El nombre de la tienda del usuario es: "${parsedContent.workspaceName}"`);
-      }
-      if (parsedContent.userName) {
-        accountLines.push(`- El nombre del usuario es: "${parsedContent.userName}"`);
-      }
-      if (parsedContent.userRole) {
-        accountLines.push(`- El rol del usuario es: "${parsedContent.userRole}"`);
-      }
-      if (parsedContent.userIndustry) {
-        accountLines.push(`- La industria del negocio del usuario es: "${parsedContent.userIndustry}"`);
-      }
+    const accountContent: string | null = accountChunk?.rows?.[0]?.content ?? null;
+    console.log(`[getSystemPromptWithBrain] accountContent: "${accountContent}"`);
 
-    } catch (e) {
-      console.error("Error parsing accountContent JSON:", e);
-      accountLines.push(`- Información de cuenta disponible (formato inesperado): ${accountContent.slice(0, 100)}...`);
+    if (accountContent) { // Si hay contenido de cuenta
+      try {
+        const parsedContent = JSON.parse(accountContent);
+
+        if (parsedContent.workspaceName) {
+          accountLines.push(`- El nombre de la tienda del usuario es: "${parsedContent.workspaceName}"`);
+        }
+        if (parsedContent.userName) {
+          accountLines.push(`- El nombre del usuario es: "${parsedContent.userName}"`);
+        }
+        if (parsedContent.userRole) {
+          accountLines.push(`- El rol del usuario es: "${parsedContent.userRole}"`);
+        }
+        if (parsedContent.userIndustry) {
+          accountLines.push(`- La industria del negocio del usuario es: "${parsedContent.userIndustry}"`);
+        }
+
+      } catch (e) {
+        console.error("Error parsing accountContent JSON:", e);
+        accountLines.push(`- Información de cuenta disponible (formato inesperado): ${accountContent.slice(0, 100)}...`);
+      }
     }
   }
   console.log("[getSystemPromptWithBrain] accountLines generated:", accountLines);
-  // --- Fin de la lógica de recuperación de información de la cuenta ---
+  // --- Fin de la lógica condicional de recuperación de información de la cuenta ---
 
 
   // Refinar los chunks obtenidos usando gpt-3.5-turbo para extraer solo lo relevante
@@ -109,32 +111,34 @@ export async function getSystemPromptWithBrain({
         .map(line => `- (información relevante): ${line.trim()}`)
     : [];
 
-  const promptChunks = [...accountLines, ...brainLines];
+  const promptChunks = [...accountLines, ...brainLines]; // accountLines solo estará aquí si chatHistoryLength era 0
 
   // ✅ LÓGICA CLAVE: `introPrompt` DINÁMICO SEGÚN LA FASE DE LA CONVERSACIÓN
   let dynamicPersonalizationInstructions = '';
   // `chatHistoryLength === 0` significa el primer mensaje del usuario
   if (chatHistoryLength === 0) { // Si es la PRIMERA interacción del usuario
       dynamicPersonalizationInstructions = `
-      ¡**Es CRUCIAL que utilices la información del usuario proporcionada (especialmente el nombre de su tienda y su nombre completo, si está disponible) para personalizar tus respuestas!**
+      ¡**Utiliza la indormacion del usurio para dar tu primera respuesta como saludo cordial y actitud proactiva porque tu estas para ayudarle con su tienda.**
 
-      **EN TU PRIMERA RESPUESTA (solo la primera de la conversación), saluda al usuario por su nombre.** Por ejemplo, si el nombre del usuario es "Víctor", tu primera respuesta podría comenzar con: "¡Hola Víctor! ". Después de saludar, puedes mencionar el nombre de su tienda si es natural para contextualizar tu ayuda con un tono profesional, por ejemplo: "... ¿Cómo puedo ayudarte a optimizar la tienda lunacoruna hoy?".
+      
       `;
   } else { // Para cualquier interacción posterior a la primera (chatHistoryLength >= 1)
+      // Modificación: Reducimos las instrucciones para las interacciones posteriores
       dynamicPersonalizationInstructions = `
-      Utiliza la información del usuario proporcionada (nombre, nombre de tienda, rol, industria) de forma sutil y natural, **solo cuando sea relevante para la consulta o para mantener el contexto de la conversación.** Evita la repetición del nombre o de la tienda si no aportan valor a la respuesta. Tu objetivo es ser útil y no repetitivo.
+      Mantén el enfoque en la consulta actual y proporciona respuestas útiles y bien estructuradas. Sé siempre **conciso y breve**, limitando tus respuestas a la información esencial y directa
+      
       `;
   }
 
   const introPrompt = `${toneInstructions[tone] || toneInstructions.friendly}
 
 ${detailed
-    ? 'Proporciona respuestas detalladas y estructuradas con ejemplos o pasos relevantes.'
-    : 'Mantén las respuestas cortas, claras y orientadas a la acción.'}
+    ? ''
+    : ''}
 
 ${dynamicPersonalizationInstructions.trim()}
 
-Contexto relevante sobre el usuario y su negocio:`;
+Contexto relevante sobre el usuario y su negocio:`; // Esta línea se mantiene, pero promptChunks controla el contenido real.
 
   const formattedPrompt = `
 You are ${capitalize(assistantId)}, ${roleDescription}.

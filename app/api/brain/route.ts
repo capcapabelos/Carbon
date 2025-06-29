@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import pool from '@/lib/db/client';
 import { saveBrainEmbedding } from '@/lib/brain/saveEmbedding';
-import { extractTextFromFileBuffer } from '@/lib/utils/fileProcessing';
+import { extractTextFromFileBuffer } from '@/lib/ai/utils/fileProcessing';
 import { supabaseAdmin } from '@/lib/supabase/server'; // Asegúrate de que esto está importado correctamente
 
 // ✅ FUNCIÓN GET para /api/brain

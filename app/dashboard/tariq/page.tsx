@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { Send, Plus, Sparkles, Check, Menu, ArrowLeft } from 'lucide-react'; // Importamos Sparkles, Check, Menu, ArrowLeft
-import { summarizeMessage } from '@/lib/utils/summarize';
+import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
@@ -125,7 +125,7 @@ export default function TariqPage() {
     }
     const currentUserId = user.id;
 
-    const prevHistory = messages.slice(-4).filter(m => m.from === 'user' || m.from === assistantName.toLowerCase())
+    const prevHistory = messages.slice(-10).filter(m => m.from === 'user' || m.from === assistantName.toLowerCase())
       .map(m => ({ role: m.from === 'user' ? 'user' : 'assistant', content: m.text }));
 
     const userMessage = { from: 'user', text: value };
