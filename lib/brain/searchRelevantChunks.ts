@@ -1,4 +1,3 @@
-// lib/brain/searchRelevantChunks.ts
 import OpenAI from 'openai';
 import { sql } from '@vercel/postgres';
 
@@ -58,6 +57,10 @@ export async function searchRelevantChunks({
 
   const allowedTypesFormatted = `{"${allowedTypes.join('","')}"}`;
 
+  // ✅ CAMBIO CRÍTICO: Reducimos el LIMIT de 30 a (topK * 3 + 2) para tener un margen razonable
+  // Si topK es 2, buscará LIMIT 8. Si es 5, buscará LIMIT 17.
+  const limitForSearch = topK * 3 + 2; 
+
   const { rows } = await sql`
     SELECT e.content, e.document_id, e.embedding, e.type, e.category, e.source, e.estimated_tokens,
       1 - (e.embedding <#> ${`[${queryEmbedding.join(',')}]`}) AS similarity
@@ -70,7 +73,7 @@ export async function searchRelevantChunks({
       AND e.type = ANY(${allowedTypesFormatted}::text[])
       AND (p.allowed IS NULL OR p.allowed = true)
     ORDER BY similarity DESC
-    LIMIT 30; -- <--- Mantenemos un límite alto para tener suficientes candidatos antes del filtrado
+    LIMIT ${limitForSearch}; -- ✅ Aquí está el cambio
   `;
 
   let filtered = rows.filter(r => r.similarity >= similarityThreshold);

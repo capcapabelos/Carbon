@@ -1,4 +1,3 @@
-// lib/ai/clients/askBaseAI.ts
 import { askCoreAI } from '@/lib/ai/clients/askCore';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
 
@@ -34,7 +33,7 @@ export async function askBaseAI({
   // Ajusta este valor según tus necesidades:
   // - Si 400 tokens aún corta respuestas, súbelo a 500, 600, etc.
   // - Recuerda que este es el LÍMITE SUPERIOR. Las respuestas pueden ser más cortas si el LLM las considera completas.
-  const desiredCompletionMaxTokens = 500; // Un valor razonable para respuestas útiles y concisas.
+  const desiredCompletionMaxTokens = 350; // Un valor razonable para respuestas útiles y concisas.
 
   return await askCoreAI({
     messages,

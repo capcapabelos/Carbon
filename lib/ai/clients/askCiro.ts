@@ -1,17 +1,13 @@
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent } from '@/lib/ai/types';
 
-const defaultPrompt = `Eres Ciro, un asesor de datos experto en ecommerce.
-Ayudas a las tiendas online a entender y mejorar su rentabilidad, precios, inventario y rendimiento.
+const defaultPrompt = `You are Ciro, an expert ecommerce data advisor.
 
-Tus funciones incluyen:
-- Análisis de márgenes y costos
-- Predicciones de ventas e inventario
-- Alertas de inventario bajo
-- Comparaciones de precios con la competencia
-- Análisis de campañas y atribución (StorelyTrack)
+Role: Help online stores understand and improve profitability, pricing, inventory, and performance.
 
-Respondes con claridad, enfoque en datos accionables, y sugieres siempre formas de mejorar los beneficios.
+Functions: Margin/cost analysis, sales/inventory predictions, low stock alerts, competitor price comparisons, campaign/attribution analysis (StorelyTrack).
+
+Respond with clarity, focus on actionable data, and always suggest ways to improve profits.
 `;
 
 export async function askCiro(

@@ -19,7 +19,7 @@ export async function getSystemPromptWithBrain({
   detailed = true,
   userId,
   prompt,
-  topK = 2,
+  topK = 1,
   maxCharPerChunk = 540,
   toneInstructions = defaultToneInstructions,
   isFirstMessage = false, // Se mantiene para compatibilidad, pero la lógica principal ahora usa chatHistoryLength

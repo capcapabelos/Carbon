@@ -1,4 +1,3 @@
-// lib/brain/refineContext.ts
 import OpenAI from 'openai';
 import { ChunkWithVector } from './searchRelevantChunks'; // Importa el tipo ChunkWithVector
 
@@ -48,38 +47,30 @@ export async function refineContext({
       break;
     }
 
-    // Prepara el prompt para el modelo de extracción
+    // ✅ CAMBIO CLAVE: Prompt del extractor más conciso
     const extractionPrompt = `
-      Eres un asistente experto en la identificación y extracción de información clave.
-      Tu objetivo es encontrar y devolver **solo la información más relevante** del contexto proporcionado en relación directa o indirecta con la pregunta del usuario.
-
+      Extrae SOLO la información clave del CONTEXTO que sea directamente relevante para la PREGUNTA del usuario. Responde SOLO con el texto extraído; si no hay, devuelve vacío.
       CONTEXTO:
       """
       ${context}
       """
-
       PREGUNTA DEL USUARIO: "${query}"
-
-      Por favor, extrae del CONTEXTO la(s) oración(es) o frase(s) que sea(n) más directamente relevante(s) o muy relacionada(s) con la PREGUNTA.
-      Tu respuesta debe ser **SOLO el texto extraído** y nada más. Evita cualquier introducción, comentario o explicación adicional.
-      Si no encuentras información claramente relevante, simplemente responde con una cadena vacía (no digas "no disponible" ni similar).
-
       TEXTO EXTRAÍDO:
-      `;
+    `;
 
     try {
       // Llama a gpt-3.5-turbo para la extracción
       const response = await openai.chat.completions.create({
         model: 'gpt-3.5-turbo', // El modelo más económico para esta tarea
         messages: [{ role: 'user', content: extractionPrompt }],
-        temperature: 0.3, // <--- Aumentado un poco para darle más "libertad" y que no sea tan estricto
+        temperature: 0.3, 
         max_tokens: maxOutputTokens - currentEstimatedTokens, // Limita los tokens de salida del extractor para no exceder el total
       });
 
       let extractedText = response.choices[0].message?.content?.trim() || "";
 
       // Si el modelo devuelve una respuesta vacía o una frase de abstención, la tratamos como tal
-      if (extractedText.length === 0 || extractedText.includes("no disponible") || extractedText.includes("no encontrado")) { // Añadimos más palabras clave si el modelo inventa variaciones
+      if (extractedText.length === 0 || extractedText.includes("no disponible") || extractedText.includes("no encontrado")) { 
         extractedText = "";
       } else {
         // Asegurar que el texto extraído no es demasiado largo por sí solo

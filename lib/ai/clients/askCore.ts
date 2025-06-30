@@ -1,4 +1,3 @@
-// lib/ai/clients/askCore.ts
 import OpenAI from 'openai';
 
 // Asegúrate de que OPENAI_API_KEY esté correctamente configurada en tu .env.local y en producción.
@@ -10,7 +9,7 @@ type AskCoreInput = {
   messages: { role: Role; content: string }[];
   model?: string;
   temperature?: number;
-  max_tokens?: number; // El `max_tokens` que se pasa desde askBaseAI (ej. 500)
+  max_tokens?: number; // El `max_tokens` que se pasa desde askBaseAI (ej. 200)
   debug?: boolean;
 };
 
@@ -18,8 +17,8 @@ export async function askCoreAI({
   messages,
   model = 'gpt-3.5-turbo',
   temperature = 0.7,
-  max_tokens, // `max_tokens` recibido (ej. 500 desde askBaseAI)
-  debug = false,
+  max_tokens, // `max_tokens` recibido (ej. 200 desde askBaseAI)
+  debug = true, // ✅ CAMBIO: Poner debug a true por defecto para tener siempre los logs
 }: AskCoreInput): Promise<string> {
   try {
     // Estas estimaciones son para tu información de depuración, no afectan el uso real de tokens por OpenAI.
