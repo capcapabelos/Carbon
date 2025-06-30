@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { Home, Brain, Settings, Plug, Moon, Sun, Rocket, BarChart, Menu, X } from 'lucide-react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { UserButton, useUser, useSession } from '@clerk/nextjs'; // <-- Asegúrate de que useUser y useSession estén importados
+import { UserButton, useUser, useSession } from '@clerk/nextjs';
 import { useIsEmbedded } from '@/hooks/useIsEmbedded';
 
 const navItems = [
@@ -39,10 +39,10 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { darkMode, toggleDarkMode } = useDarkMode();
   const { t } = useLanguage();
-  const isEmbedded = useIsEmbedded(); // Se mantiene por si se usa en otras partes del layout
+  const isEmbedded = useIsEmbedded();
 
-  const { isLoaded: userLoaded, isSignedIn, user } = useUser(); // <-- Estado de usuario de Clerk
-  const { isLoaded: sessionLoaded, session } = useSession(); // <-- Estado de sesión de Clerk
+  const { isLoaded: userLoaded, isSignedIn, user } = useUser();
+  const { isLoaded: sessionLoaded, session } = useSession();
 
   const [activeColor, setActiveColor] = useState('gray');
   const [sColor, setSColor] = useState(0);
@@ -94,7 +94,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
     } else {
       setActiveColor('gray');
     }
-  }, [pathname, darkMode]); // Added darkMode to dependency array
+  }, [pathname, darkMode]);
 
   useEffect(() => {
     if (isMobile) {
@@ -111,7 +111,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
     console.log('--- Clerk Session/User State (DashboardLayout) ---');
     console.log('UserButton is always rendered (no isEmbedded condition)');
     console.log('Current Pathname:', pathname);
-    console.log('useIsEmbedded hook result:', isEmbedded); // Muestra el valor del hook isEmbedded
+    console.log('useIsEmbedded hook result:', isEmbedded);
     console.log('userLoaded (Clerk):', userLoaded);
     console.log('isSignedIn (Clerk):', isSignedIn);
     if (isSignedIn && user) {
@@ -131,7 +131,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
       console.log('Clerk Session is NOT loaded yet.');
     }
     console.log('--------------------------------------------------');
-  }, [userLoaded, isSignedIn, user, sessionLoaded, session, pathname, isEmbedded]); // Asegúrate de incluir todas las dependencias
+  }, [userLoaded, isSignedIn, user, sessionLoaded, session, pathname, isEmbedded]);
   // --- FIN CONSOLE.LOGS DE DEPURACIÓN CLAVE ---
 
 
@@ -261,8 +261,8 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           </Link>
 
           {/* User Button (Clerk) - AHORA SIEMPRE SE MUESTRA SI LA SESIÓN ESTÁ CARGADA E INICIADA */}
-          {userLoaded ? ( // Solo renderiza si Clerk ha cargado el estado del usuario
-            isSignedIn ? ( // Y si el usuario está logueado
+          {userLoaded ? (
+            isSignedIn ? (
               <div style={{ marginTop: '1rem' }}>
                 <UserButton afterSignOutUrl="/sign-in" />
               </div>
@@ -321,11 +321,10 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
         style={{
           marginLeft: isMobile ? '0' : '80px',
           flex: 1,
-          // Replaced 'padding' with explicit properties
           paddingTop: isMobile ? '1rem' : '2rem',
           paddingRight: isMobile ? '1rem' : '2rem',
           paddingLeft: isMobile ? '1rem' : '2rem',
-          paddingBottom: '4rem', // This remains consistent
+          paddingBottom: '4rem',
           minHeight: '100vh',
           position: 'relative',
           overflow: 'hidden',
@@ -365,9 +364,9 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           style={{
             position: 'relative',
             zIndex: 1,
-            maxWidth: '1280px',
-            margin: '0 auto',
-            width: '100%',
+            // ANTES: maxWidth: '1280px',
+            // ANTES: margin: '0 auto',
+            width: '100%', // Aseguramos que el ancho sea 100% del contenedor padre
           }}
         >
           {children} {/* Render the children components here */}

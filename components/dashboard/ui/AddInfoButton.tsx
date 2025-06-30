@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { FileText, Link, Upload, X, Loader2 } from 'lucide-react'; // Importa Loader2
+import { useState, useCallback } from 'react'; // Importa useCallback
+import { FileText, Link, Upload, X, Loader2, CloudUpload } from 'lucide-react'; // Importa CloudUpload
 import '@/components/dashboard/ui/AddInfoButton.css';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
@@ -27,6 +27,7 @@ export default function AddInfoButton({
   const [file, setFile] = useState<File | null>(null);
   const [titleInput, setTitleInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDragging, setIsDragging] = useState(false); // Nuevo estado para el arrastre
 
   const options = [
     { key: 'snippet', label: t('addInfo.addTextManually'), icon: <FileText size={20} /> },
@@ -106,6 +107,40 @@ export default function AddInfoButton({
       setIsSubmitting(false);
     }
   };
+
+  // Manejadores para arrastrar y soltar
+  const handleDragEnter = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true);
+  }, []);
+
+  const handleDragLeave = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+  }, []);
+
+  const handleDragOver = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  }, []);
+
+  const handleDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      setFile(e.dataTransfer.files[0]);
+    }
+  }, []);
+
+  const handleFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files[0]) {
+      setFile(e.target.files[0]);
+    }
+  }, []);
+
 
   if (!isLoaded) {
     return (
@@ -205,11 +240,42 @@ export default function AddInfoButton({
                   />
                 )}
                 {selectedOption === 'file' && (
-                  <input
-                    type="file"
-                    className={`input-field file-input ${darkMode ? 'dark-mode' : ''}`}
-                    onChange={(e) => setFile(e.target.files?.[0] || null)}
-                  />
+                  <div
+                    className={`file-upload-area ${isDragging ? 'dragging' : ''} ${darkMode ? 'dark-mode' : ''}`}
+                    onDragEnter={handleDragEnter}
+                    onDragLeave={handleDragLeave}
+                    onDragOver={handleDragOver}
+                    onDrop={handleDrop}
+                    onClick={() => document.getElementById('file-input-hidden')?.click()} // Permite clic para abrir el selector de archivos
+                  >
+                    <input
+                      id="file-input-hidden"
+                      type="file"
+                      className="hidden-file-input" // Clase para ocultarlo
+                      onChange={handleFileChange}
+                      accept=".docx,.pdf,.txt" // Tipos de archivo permitidos
+                    />
+                    <CloudUpload size={48} className="upload-icon" />
+                    <p className="upload-text">
+                      {file ? file.name : t('addInfo.clickOrDragFile')}
+                    </p>
+                    {!file && (
+                      <p className="upload-hint">
+                        DOCX, PDF o TXT
+                      </p>
+                    )}
+                    {file && (
+                      <button
+                        className="remove-file-btn"
+                        onClick={(e) => {
+                          e.stopPropagation(); // Evita que se abra el selector de archivos
+                          setFile(null);
+                        }}
+                      >
+                        <X size={16} />
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
@@ -221,7 +287,7 @@ export default function AddInfoButton({
             >
               {isSubmitting ? (
                 <span className="saving-animation">
-                  <Loader2 size={20} className="spinner" /> {/* Aquí usamos el icono de spinner */}
+                  <Loader2 size={20} className="spinner" />
                   {t('addInfo.saving')}
                 </span>
               ) : (

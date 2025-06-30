@@ -196,18 +196,8 @@
   resize: vertical; /* Allow vertical resizing */
 }
 
-.file-input {
-  /* Style file input for better visual */
-  background-color: #f9f9f9;
-  padding: 0.75rem;
-  cursor: pointer;
-}
-
-.file-input.dark-mode {
-  background-color: #2a2a2a;
-  color: #eee;
-}
-
+/* REMOVIDO: .file-input */
+/* El estilo antiguo del input type="file" ya no se usa directamente */
 
 /* Submit Button */
 .submit-btn {
@@ -268,7 +258,7 @@
   margin-top: 1.5rem; /* Space between tabs and content */
 }
 
-/* MODIFICACIONES PARA EL SPINNER */
+/* ESTILOS PARA EL SPINNER (ya estaban) */
 .saving-animation {
   display: flex;
   align-items: center;
@@ -293,19 +283,134 @@
 .saving-animation .dot {
   display: none; /* O puedes eliminarlos del HTML directamente */
 }
-/* FIN MODIFICACIONES PARA EL SPINNER */
+/* FIN ESTILOS PARA EL SPINNER */
 
+/* NUEVOS ESTILOS PARA EL COMPONENTE DE SUBIDA DE ARCHIVOS */
+.file-upload-area {
+  border: 2px dashed #ccc; /* Borde punteado */
+  border-radius: 0.75rem;
+  padding: 2rem;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem; /* Espacio entre elementos internos */
+  position: relative; /* Para el botón de eliminar archivo */
+}
 
-/* Responsive adjustments for smaller screens */
-@media (max-width: 600px) { /* You can adjust this breakpoint as needed */
+.file-upload-area:hover {
+  border-color: #371866; /* Color morado en hover */
+  background-color: #f9f9f9; /* Fondo ligero en hover */
+}
+
+.file-upload-area.dragging {
+  border-color: #371866; /* Borde morado cuando se arrastra */
+  background-color: #e6e0f0; /* Fondo más oscuro cuando se arrastra */
+  box-shadow: 0 0 0 4px rgba(55, 24, 102, 0.2); /* Sombra para indicar activo */
+}
+
+.file-upload-area.dark-mode {
+  background-color: #2a2a2a;
+  border-color: #555;
+  color: #eee;
+}
+
+.file-upload-area.dark-mode:hover {
+  border-color: #9b59b6;
+  background-color: #3a3a3a;
+}
+
+.file-upload-area.dark-mode.dragging {
+  border-color: #9b59b6;
+  background-color: #4a4a4a;
+  box-shadow: 0 0 0 4px rgba(155, 89, 182, 0.3);
+}
+
+.hidden-file-input {
+  display: none; /* Oculta el input de archivo nativo */
+}
+
+.upload-icon {
+  color: #888; /* Color gris para el icono */
+  transition: color 0.3s ease;
+}
+
+.file-upload-area:hover .upload-icon {
+  color: #371866; /* Color morado en hover */
+}
+
+.file-upload-area.dark-mode .upload-icon {
+  color: #bbb;
+}
+
+.file-upload-area.dark-mode:hover .upload-icon {
+  color: #9b59b6;
+}
+
+.upload-text {
+  font-size: 1rem;
+  font-weight: 500;
+  color: #555;
+}
+
+.file-upload-area.dark-mode .upload-text {
+  color: #eee;
+}
+
+.upload-hint {
+  font-size: 0.85rem;
+  color: #888;
+}
+
+.file-upload-area.dark-mode .upload-hint {
+  color: #bbb;
+}
+
+.remove-file-btn {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  background: #f0f0f0;
+  border: none;
+  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: #888;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.remove-file-btn:hover {
+  background-color: #e0e0e0;
+  color: #333;
+}
+
+.file-upload-area.dark-mode .remove-file-btn {
+  background-color: #3a3a3a;
+  color: #bbb;
+}
+
+.file-upload-area.dark-mode .remove-file-btn:hover {
+  background-color: #4a4a4a;
+  color: #eee;
+}
+
+/* Responsive adjustments for smaller screens (ya estaban) */
+@media (max-width: 600px) {
   .option-tabs {
-    flex-direction: column; /* Stack buttons vertically */
-    gap: 0.5rem; /* Add some space between stacked buttons */
-    padding: 0.5rem; /* Adjust padding for the stacked layout */
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.5rem;
   }
 
   .option-tab {
-    width: 100%; /* Make each button take full width */
-    margin: 0; /* Remove horizontal margin if any */
+    width: 100%;
+    margin: 0;
   }
 }
