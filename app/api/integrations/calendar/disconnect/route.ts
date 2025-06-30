@@ -14,7 +14,7 @@ export async function DELETE(request: Request) {
         }
         await query(
             'DELETE FROM api_connections WHERE user_id = $1 AND service_type = $2',
-            [userId, 'calender']
+            [userId, 'calendar']
         );
 
         return NextResponse.json({
@@ -22,7 +22,7 @@ export async function DELETE(request: Request) {
 
         });
     } catch (error) {
-        console.error('Error checking G Calender connection:', error);
+        console.error('Error checking G Calendar connection:', error);
         return NextResponse.json(
             { message: 'Failed to disconnect connection status' },
             { status: 500 }
