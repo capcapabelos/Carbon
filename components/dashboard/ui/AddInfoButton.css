@@ -268,37 +268,33 @@
   margin-top: 1.5rem; /* Space between tabs and content */
 }
 
+/* MODIFICACIONES PARA EL SPINNER */
 .saving-animation {
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 0.5rem; /* Espacio entre el spinner y el texto */
 }
 
+.spinner {
+  animation: spin 1s linear infinite; /* Animación de giro */
+}
+
+@keyframes spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+/* Eliminamos los estilos de los puntos de carga si ya no los necesitas */
 .saving-animation .dot {
-  animation: blink-animation 1.4s infinite linear;
-  animation-fill-mode: both;
+  display: none; /* O puedes eliminarlos del HTML directamente */
 }
+/* FIN MODIFICACIONES PARA EL SPINNER */
 
-.saving-animation .dot-1 {
-  animation-delay: 0s;
-}
-
-.saving-animation .dot-2 {
-  animation-delay: 0.2s;
-}
-
-.saving-animation .dot-3 {
-  animation-delay: 0.4s;
-}
-
-@keyframes blink-animation {
-  0%, 75%, 100% {
-    opacity: 0;
-  }
-  25% {
-    opacity: 1;
-  }
-}
 
 /* Responsive adjustments for smaller screens */
 @media (max-width: 600px) { /* You can adjust this breakpoint as needed */

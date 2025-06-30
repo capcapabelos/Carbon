@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { FileText, Link, Upload, X } from 'lucide-react'; // Import X icon
+import { FileText, Link, Upload, X, Loader2 } from 'lucide-react'; // Importa Loader2
 import '@/components/dashboard/ui/AddInfoButton.css';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
@@ -25,7 +25,7 @@ export default function AddInfoButton({
   const [textInput, setTextInput] = useState('');
   const [linkInput, setLinkInput] = useState('');
   const [file, setFile] = useState<File | null>(null);
-  const [titleInput, setTitleInput] = useState(''); // Nuevo estado para el título
+  const [titleInput, setTitleInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const options = [
@@ -54,7 +54,7 @@ export default function AddInfoButton({
             folderId: folderId || null,
             type: 'text',
             content: textInput,
-            title: titleInput, // Envía el título
+            title: titleInput,
             fileUrl: null,
           }),
         });
@@ -70,7 +70,7 @@ export default function AddInfoButton({
             folderId: folderId || null,
             type: 'link',
             content: linkInput,
-            title: titleInput, // Envía el título
+            title: titleInput,
             fileUrl: null,
           }),
         });
@@ -82,7 +82,7 @@ export default function AddInfoButton({
         formData.append('userId', currentUserId);
         formData.append('storeKey', storeKey);
         formData.append('type', 'file');
-        formData.append('title', titleInput); // Envía el título
+        formData.append('title', titleInput);
         if (folderId) formData.append('folderId', folderId);
 
         await fetch('/api/brain', {
@@ -99,7 +99,7 @@ export default function AddInfoButton({
       setTextInput('');
       setLinkInput('');
       setFile(null);
-      setTitleInput(''); // Reinicia el título
+      setTitleInput('');
     } catch (err) {
       console.error('Error adding info:', err);
     } finally {
@@ -145,7 +145,7 @@ export default function AddInfoButton({
           onClick={() => {
             setIsOpen(false);
             setSelectedOption(null);
-            setTitleInput(''); // Reset title on overlay click
+            setTitleInput('');
           }}
         >
           <div
@@ -155,13 +155,13 @@ export default function AddInfoButton({
             <button className="modal-close-btn" onClick={() => {
               setIsOpen(false);
               setSelectedOption(null);
-              setTitleInput(''); // Reset title on close button click
+              setTitleInput('');
             }}>
               <X size={20} />
             </button>
 
-            <div className="modal-content"> {/* Simplificado, siempre muestra tabs y contenido */}
-              <h2 className="modal-title">{t('Add knowledge')}</h2> {/* Cambiado el título del modal */}
+            <div className="modal-content">
+              <h2 className="modal-title">{t('Add knowledge')}</h2>
               <div className="option-tabs">
                 {options.map(({ key, label }) => (
                   <button
@@ -173,7 +173,7 @@ export default function AddInfoButton({
                   </button>
                 ))}
               </div>
-              {selectedOption && ( // Mostrar el campo de título solo si hay una opción seleccionada
+              {selectedOption && (
                 <div className="title-input-container">
                   <label htmlFor="knowledge-title" className="title-label">Título</label>
                   <input
@@ -217,14 +217,12 @@ export default function AddInfoButton({
             <button
               className={`submit-btn ${isSubmitting ? 'submitting' : ''} ${darkMode ? 'dark-mode' : ''}`}
               onClick={handleSubmit}
-              disabled={isSubmitting || (selectedOption === 'snippet' && !textInput) || (selectedOption === 'website' && !linkInput) || (selectedOption === 'file' && !file) || !selectedOption} // Deshabilita si no hay opción seleccionada
+              disabled={isSubmitting || (selectedOption === 'snippet' && !textInput) || (selectedOption === 'website' && !linkInput) || (selectedOption === 'file' && !file) || !selectedOption}
             >
               {isSubmitting ? (
                 <span className="saving-animation">
+                  <Loader2 size={20} className="spinner" /> {/* Aquí usamos el icono de spinner */}
                   {t('addInfo.saving')}
-                  <span className="dot dot-1">.</span>
-                  <span className="dot dot-2">.</span>
-                  <span className="dot dot-3">.</span>
                 </span>
               ) : (
                 t('Submit Knowledge')
