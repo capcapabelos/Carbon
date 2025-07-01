@@ -1,7 +1,8 @@
 // app/api/connections/gmail/connect/route.ts
 import { NextResponse } from 'next/server';
 import { query } from '@/lib/db';
-import { getOAuthClient } from '@/lib/google-auth';
+// CAMBIO CLAVE: Importa getGmailOAuthClient en lugar de getOAuthClient
+import { getGmailOAuthClient } from '@/lib/google-auth'; // Asegúrate de que esta ruta sea correcta
 
 export async function POST(request: Request) {
     try {
@@ -14,15 +15,16 @@ export async function POST(request: Request) {
             );
         }
 
-        const client = getOAuthClient();
+        // CAMBIO CLAVE: Inicializa el cliente OAuth usando getGmailOAuthClient()
+        const client = getGmailOAuthClient();
 
         const authUrl = client.generateAuthUrl({
             access_type: 'offline',
             scope: [
                 'https://www.googleapis.com/auth/gmail.send',
-                'https://www.googleapis.com/auth/gmail.readonly', // Add this
-                'https://www.googleapis.com/auth/gmail.modify',   // And/or this
-                'email',                                         // Basic profile info
+                'https://www.googleapis.com/auth/gmail.readonly',
+                'https://www.googleapis.com/auth/gmail.modify',
+                'email',
                 'profile'
             ],
             state: userId,
@@ -32,11 +34,11 @@ export async function POST(request: Request) {
         // Store status in database
         await query(
             `INSERT INTO api_connections (user_id, service_type, connection_status)
-                               VALUES ($1, 'gmail', $2)
-                               ON CONFLICT (user_id, service_type) 
-                               DO UPDATE SET 
-                                 connection_status = EXCLUDED.connection_status,
-                                 updated_at = NOW()`,
+             VALUES ($1, 'gmail', $2)
+             ON CONFLICT (user_id, service_type)
+             DO UPDATE SET
+               connection_status = EXCLUDED.connection_status,
+               updated_at = NOW()`,
             [
                 userId,
                 'pending',
@@ -45,9 +47,9 @@ export async function POST(request: Request) {
 
         return NextResponse.json({ authUrl });
     } catch (error) {
-        console.error('OAuth initiation error:', error);
+        console.error('Gmail OAuth initiation error:', error); // Mensaje más específico
         return NextResponse.json(
-            { message: 'Failed to initiate OAuth', error: error instanceof Error ? error.message : 'Unknown error' },
+            { message: 'Failed to initiate Gmail OAuth', error: error instanceof Error ? error.message : 'Unknown error' }, // Mensaje más específico
             { status: 500 }
         );
     }

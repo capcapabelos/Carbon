@@ -1,8 +1,9 @@
 // app/api/integrations/gmail/test/route.ts
 import { NextResponse } from 'next/server';
-import { google } from 'googleapis'; // Add this import
+import { google } from 'googleapis';
 import { query } from '@/lib/db';
-import { getOAuthClient } from '@/lib/google-auth';
+// CAMBIO CLAVE: Importa getGmailOAuthClient en lugar de getOAuthClient
+import { getGmailOAuthClient } from '@/lib/google-auth'; // Asegúrate de que esta ruta sea correcta
 
 export async function POST(request: Request) {
     try {
@@ -18,7 +19,7 @@ export async function POST(request: Request) {
         // Get stored tokens from database
         const result = await query(
             'SELECT access_token, refresh_token FROM api_connections WHERE user_id = $1 AND service_type = $2',
-            [userId, 'gmail']
+            [userId, 'gmail'] // Correcto: service_type es 'gmail'
         );
 
         if (result.rows.length === 0) {
@@ -30,8 +31,8 @@ export async function POST(request: Request) {
 
         const { access_token, refresh_token } = result.rows[0];
 
-        // Initialize OAuth client
-        const client = getOAuthClient();
+        // CAMBIO CLAVE: Inicializa el cliente OAuth usando getGmailOAuthClient()
+        const client = getGmailOAuthClient();
 
         client.setCredentials({
             access_token,
@@ -49,15 +50,14 @@ export async function POST(request: Request) {
         });
 
     } catch (error) {
-        console.error('Connection test failed:', error);
+        console.error('Gmail connection test failed:', error); // Mensaje más específico
         return NextResponse.json(
             {
                 success: false,
-                message: 'Connection test failed',
+                message: 'Gmail connection test failed', // Mensaje más específico
                 error: error instanceof Error ? error.message : 'Unknown error'
             },
             { status: 500 }
         );
     }
 }
-
