@@ -5,10 +5,8 @@ import { detectSofiaIntent } from '@/lib/ai/intent/sofia';
 import { sql } from '@vercel/postgres';
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
-
-// ✅ IMPORTANTE: Se ha eliminado 'export const runtime = "edge";'
-// Esto hará que esta ruta se ejecute en el entorno de Node.js (Serverless Function),
-// el cual soporta el módulo 'crypto' y otras APIs de Node.js.
+// Importamos ChatMessage para usar el tipo correcto
+import type { ChatMessage } from '@/lib/ai/types'; // ✅ Importar ChatMessage
 
 export async function POST(req: NextRequest) {
   const { prompt, userId, history } = await req.json();
@@ -42,23 +40,31 @@ export async function POST(req: NextRequest) {
   const isTrivialPrompt = /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(prompt.trim());
 
   // ✅ CLAVE: Calcula la longitud del historial de chat, contando solo mensajes de usuario
-  const userMessagesInHistory = history ? history.filter((msg: any) => msg.role === 'user').length : 0;
+  // También aseguramos que los roles sean los tipos literales correctos aquí.
+  const processedHistory: ChatMessage[] = history
+    ? history.map((msg: { role: string; content: string }) => ({
+        role: msg.role === 'user' ? 'user' : msg.role === 'assistant' ? 'assistant' : 'system', // ✅ Aserción de tipo literal
+        content: msg.content,
+      }))
+    : [];
+
+  const userMessagesInHistory = processedHistory.filter((msg: ChatMessage) => msg.role === 'user').length;
   const chatHistoryLength = userMessagesInHistory;
   // --------------------------------------------------------
 
   // ✅ NUEVA LÓGICA DE RESUMEN "PAPILLA" EN EL BACKEND:
-  let finalHistoryForLLM: { role: string; content: string }[] = [];
+  let finalHistoryForLLM: ChatMessage[] = []; // ✅ Usar ChatMessage[] directamente
   
   // Si no es un prompt trivial Y hay historial recibido del cliente
-  if (!isTrivialPrompt && history && history.length > 0) {
+  if (!isTrivialPrompt && processedHistory.length > 0) { // Usamos processedHistory
       // Si el historial tiene más de 2 mensajes (U, A, U), ya lo consideramos apto para "papilla"
-      if (history.length > 2) {
-          console.log(`💬 API: Historial de ${history.length} mensajes recibido. Resumiendo a "papilla" para Sofía...`);
-          finalHistoryForLLM = await summarizeChatHistory(history);
+      if (processedHistory.length > 2) {
+          console.log(`💬 API: Historial de ${processedHistory.length} mensajes recibido. Resumiendo a "papilla" para Sofía...`);
+          finalHistoryForLLM = await summarizeChatHistory(processedHistory); // ✅ Pasar processedHistory
           console.log('✅ API: Historial FINAL "papilla" para Sofía:', finalHistoryForLLM);
       } else {
           // Si el historial es 1 o 2 mensajes (ej. [U1] o [U1, A1]), se pasa tal cual.
-          finalHistoryForLLM = history; // Pasa el historial corto directamente
+          finalHistoryForLLM = processedHistory; // ✅ Pasar processedHistory directamente
           console.log('✅ API: Historial para Sofía enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
       }
   }
@@ -93,8 +99,8 @@ export async function POST(req: NextRequest) {
   try {
     // ✅ Pasa el historial PROCESADO (potencialmente resumido)
     // askSofia ahora devolverá un ReadableStream directamente.
-    const stream = await askSofia(prompt, intent, finalHistoryForLLM, systemPrompt);
-
+    const stream = await askSofia(prompt, intent, finalHistoryForLLM, systemPrompt); // ✅ Aquí finalHistoryForLLM ya es ChatMessage[]
+    
     // Devuelve el stream como respuesta.
     return new NextResponse(stream, {
       headers: {
