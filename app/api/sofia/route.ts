@@ -4,10 +4,14 @@ import { askSofia } from '@/lib/ai/clients/askSofia';
 import { detectSofiaIntent } from '@/lib/ai/intent/sofia';
 import { sql } from '@vercel/postgres';
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
-import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory'; // ✅ IMPORTAMOS AQUÍ
+import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
+
+// ✅ IMPORTANTE: Se ha eliminado 'export const runtime = "edge";'
+// Esto hará que esta ruta se ejecute en el entorno de Node.js (Serverless Function),
+// el cual soporta el módulo 'crypto' y otras APIs de Node.js.
 
 export async function POST(req: NextRequest) {
-  const { prompt, userId, history } = await req.json(); // `history` es el array de mensajes "crudo" del cliente (ej. hasta 10 mensajes)
+  const { prompt, userId, history } = await req.json();
 
   if (!prompt) {
     return NextResponse.json({ error: 'Missing prompt' }, { status: 400 });
@@ -39,7 +43,7 @@ export async function POST(req: NextRequest) {
 
   // ✅ CLAVE: Calcula la longitud del historial de chat, contando solo mensajes de usuario
   const userMessagesInHistory = history ? history.filter((msg: any) => msg.role === 'user').length : 0;
-  const chatHistoryLength = userMessagesInHistory; // Ahora esto representa el número de preguntas del usuario.
+  const chatHistoryLength = userMessagesInHistory;
   // --------------------------------------------------------
 
   // ✅ NUEVA LÓGICA DE RESUMEN "PAPILLA" EN EL BACKEND:
@@ -88,8 +92,17 @@ export async function POST(req: NextRequest) {
 
   try {
     // ✅ Pasa el historial PROCESADO (potencialmente resumido)
-    const output = await askSofia(prompt, intent, finalHistoryForLLM, systemPrompt);
-    return NextResponse.json({ output, tool: intent.tool, model: intent.model });
+    // askSofia ahora devolverá un ReadableStream directamente.
+    const stream = await askSofia(prompt, intent, finalHistoryForLLM, systemPrompt);
+
+    // Devuelve el stream como respuesta.
+    return new NextResponse(stream, {
+      headers: {
+        'Content-Type': 'text/plain', // O 'text/event-stream' si usaras SSE, pero para el cliente lo leeremos como texto plano
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+      },
+    });
   } catch (err) {
     console.error('❌ Sofía API error:', err);
     return NextResponse.json({ error: 'AI request failed' }, { status: 500 });

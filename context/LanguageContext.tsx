@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react'; // ✅ Añadido useMemo
 
 // Define el tipo para las traducciones
 type Translations = {
@@ -41,7 +41,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
           const fallbackResponse = await fetch('/locales/es.json');
           const fallbackData = await fallbackResponse.json();
           setTranslations(fallbackData);
-          setLanguageState('es');
+          setLanguageState('es'); // Establece el idioma a 'es' si hay fallback
         } else {
           const data = await response.json();
           setTranslations(data);
@@ -52,7 +52,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
           const fallbackResponse = await fetch('/locales/es.json');
           const fallbackData = await fallbackResponse.json();
           setTranslations(fallbackData);
-          setLanguageState('es');
+          setLanguageState('es'); // Establece el idioma a 'es' si hay error y fallback
         } catch (fallbackError) {
           console.error('Failed to load fallback translations:', fallbackError);
         }
@@ -62,7 +62,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     };
 
     loadTranslations();
-  }, [language]);
+  }, [language]); // Dependencia: `language`
 
   const setLanguage = useCallback((lang: string) => {
     setLanguageState(lang);
@@ -71,18 +71,12 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
 
   // Función de traducción
   const t = useCallback((key: string, variables?: Record<string, string | number>): string => {
-    // Aquí puedes comentar o eliminar los console.log de depuración si ya no los necesitas.
-    // console.log(`[DEBUG] Intentando traducir clave: "${key}"`);
-    // console.log('[DEBUG] Objeto de traducciones actual:', translations);
-
     const keys = key.split('.');
     let translatedText: any = translations;
     for (const k of keys) {
       if (translatedText && typeof translatedText === 'object' && k in translatedText) {
         translatedText = translatedText[k];
       } else {
-        // --- CAMBIO CLAVE AQUÍ: Hemos eliminado la condición `translationsLoaded`
-        // --- y el `console.warn` para no mostrar avisos cuando no se encuentra una clave.
         return key; // Retorna la clave si no se encuentra la traducción
       }
     }
@@ -97,10 +91,17 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     }
 
     return key;
-  }, [translations]); // Quitamos translationsLoaded de las dependencias si no se usa para el warning.
+  }, [translations]); // ✅ Dependencia: `translations`. `t` se recrea solo si las traducciones cambian.
+
+  const contextValue = useMemo(() => ({
+    language,
+    setLanguage,
+    t,
+    translationsLoaded
+  }), [language, setLanguage, t, translationsLoaded]); // ✅ Memoiza el objeto de contexto.
 
   return (
-    <LanguageContext.Provider value={{ language, setLanguage, t, translationsLoaded }}>
+    <LanguageContext.Provider value={contextValue}>
       {children}
     </LanguageContext.Provider>
   );

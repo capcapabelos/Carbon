@@ -2,12 +2,9 @@
 
 import useEmblaCarousel from 'embla-carousel-react'
 import { useCallback } from 'react'
-import Particles from 'react-tsparticles'
-import { loadSlim } from 'tsparticles-slim'
-import type { Engine } from 'tsparticles-engine'
 import styles from './ChamaCarousel.module.css'
 
-const chamas =  [
+const chamas = [
   {
     name: 'Tariq',
     role: '',
@@ -52,54 +49,54 @@ const chamas =  [
   },
 ]
 
-
 export default function ChamaTeamSection() {
   const [emblaRef, emblaApi] = useEmblaCarousel({ loop: true, slidesToScroll: 1 })
 
   const scrollPrev = useCallback(() => emblaApi?.scrollPrev(), [emblaApi])
   const scrollNext = useCallback(() => emblaApi?.scrollNext(), [emblaApi])
 
-  const particlesInit = useCallback(async (engine: Engine) => {
-    await loadSlim(engine)
-  }, [])
-
   return (
-    <section style={{ backgroundColor: '#000', padding: '6rem 1rem', position: 'relative', overflow: 'hidden' }}>
-      <Particles
-        id="tsparticles-chama"
-        init={particlesInit}
-        options={{
-          fullScreen: { enable: false },
-          particles: {
-            number: { value: 40, density: { enable: true, area: 800 } },
-            color: { value: '#ffffff' },
-            shape: { type: 'circle' },
-            opacity: { value: 0.2 },
-            size: { value: 3 },
-            move: {
-              enable: true,
-              speed: 1,
-              direction: 'none',
-              outModes: { default: 'bounce' },
-            },
-          },
-          interactivity: {
-            events: {
-              onHover: { enable: true, mode: 'repulse' },
-              resize: true,
-            },
-            modes: {
-              repulse: { distance: 100 },
-            },
-          },
-        }}
+    <section
+      style={{
+        backgroundColor: '#1B3766', // Color azul extraído de la imagen
+        padding: '4rem 1rem', // Reduced vertical padding
+        position: 'relative',
+        overflow: 'hidden',
+      }}
+    >
+      {/* Puntos en el lado izquierdo */}
+      <div
         style={{
           position: 'absolute',
           top: 0,
           left: 0,
-          width: '100%',
+          width: '50%', // Cubre la mitad izquierda
           height: '100%',
           zIndex: 0,
+          pointerEvents: 'none',
+          backgroundImage: `radial-gradient(circle at 1.5px 1.5px, rgba(255, 255, 255, 0.07) 1.5px, transparent 1.5px)`,
+          backgroundSize: '30px 30px', // Espaciado de los puntos
+          backgroundRepeat: 'repeat',
+          WebkitMaskImage: `linear-gradient(to right, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%)`, // Fade out hacia el centro
+          maskImage: `linear-gradient(to right, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%)`, // Fade out hacia el centro
+        }}
+      />
+
+      {/* Puntos en el lado derecho */}
+      <div
+        style={{
+          position: 'absolute',
+          top: 0,
+          right: 0,
+          width: '50%', // Cubre la mitad derecha
+          height: '100%',
+          zIndex: 0,
+          pointerEvents: 'none',
+          backgroundImage: `radial-gradient(circle at 1.5px 1.5px, rgba(255, 255, 255, 0.07) 1.5px, transparent 1.5px)`,
+          backgroundSize: '30px 30px', // Espaciado de los puntos
+          backgroundRepeat: 'repeat',
+          WebkitMaskImage: `linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%)`, // Fade out hacia el centro
+          maskImage: `linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%)`, // Fade out hacia el centro
         }}
       />
 
@@ -159,8 +156,12 @@ export default function ChamaTeamSection() {
             </div>
           </div>
 
-          <button className={styles.prev} onClick={scrollPrev}>‹</button>
-          <button className={styles.next} onClick={scrollNext}>›</button>
+          <button className={styles.prev} onClick={scrollPrev}>
+            ‹
+          </button>
+          <button className={styles.next} onClick={scrollNext}>
+            ›
+          </button>
         </div>
       </div>
     </section>

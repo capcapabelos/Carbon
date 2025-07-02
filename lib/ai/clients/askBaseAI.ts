@@ -1,43 +1,66 @@
+// lib/ai/clients/askBaseAI.ts
+
 import { askCoreAI } from '@/lib/ai/clients/askCore';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
 
+// Definiciones de sobrecarga
+// 1. Cuando stream es true, retorna ReadableStream
+export async function askBaseAI(input: {
+  prompt: string;
+  intent: AiIntent;
+  systemPrompt: string;
+  history: ChatMessage[];
+  stream: true;
+}): Promise<ReadableStream>;
+
+// 2. Cuando stream es false (o no se especifica), retorna string
+export async function askBaseAI(input: {
+  prompt: string;
+  intent: AiIntent;
+  systemPrompt: string;
+  history: ChatMessage[];
+  stream?: false;
+}): Promise<string>;
+
+// Implementación de la función (debe ser compatible con todas las sobrecargas)
 export async function askBaseAI({
   prompt,
   intent,
   systemPrompt,
-  history = [], // Este `history` ya viene preprocesado de tu route.ts (resumido o slice corto)
+  history = [],
+  stream = false,
 }: {
   prompt: string;
   intent: AiIntent;
   systemPrompt: string;
   history: ChatMessage[];
+  stream?: boolean;
 }) {
   const isGpt4 = intent.model === 'gpt-4';
   const model = isGpt4 ? 'gpt-4' : 'gpt-3.5-turbo';
 
-  // ✅ CAMBIO CRÍTICO: Usamos el `history` tal cual viene, sin más recortes aquí.
-  // Tu `route.ts` ya se encarga de resumirlo a "papilla" o darle el slice adecuado.
   const messages: ChatMessage[] = [
     {
       role: 'system',
-      content: systemPrompt, // ✅ Instrucciones base + contexto del Brain (ya optimizado)
+      content: systemPrompt,
     },
-    ...history, // ✅ Usamos el historial ya procesado por el backend
+    ...history,
     {
       role: 'user',
-      content: prompt, // ✅ Pregunta actual del usuario
+      content: prompt,
     },
   ];
 
-  // ✅ PROPAGAMOS el max_tokens que queremos para la RESPUESTA del LLM.
-  // Ajusta este valor según tus necesidades:
-  // - Si 400 tokens aún corta respuestas, súbelo a 500, 600, etc.
-  // - Recuerda que este es el LÍMITE SUPERIOR. Las respuestas pueden ser más cortas si el LLM las considera completas.
-  const desiredCompletionMaxTokens = 350; // Un valor razonable para respuestas útiles y concisas.
+  const desiredCompletionMaxTokens = 350;
 
-  return await askCoreAI({
+  // askCoreAI ya está modificado para devolver ReadableStream si stream es true
+  // y string si stream es false. La sobrecarga aquí ayuda a TypeScript a entenderlo.
+  const result = await askCoreAI({
     messages,
     model,
-    max_tokens: desiredCompletionMaxTokens, // ✅ Pasamos el límite deseado para la respuesta
+    max_tokens: desiredCompletionMaxTokens,
+    stream: stream,
   });
+
+  return result;
 }
