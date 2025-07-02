@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Check, Sparkles, Menu, ArrowLeft } from 'lucide-react'; // Importamos Check, Sparkles, Menu, ArrowLeft
+import { Send, Plus, Check, Sparkles, Menu, ArrowLeft } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -25,29 +25,31 @@ export default function MaraPage() {
   ]);
   const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
   const [loading, setLoading] = useState(false);
+  // 💡 NUEVO ESTADO: Para el texto del asistente que se está escribiendo en tiempo real
+  const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const messageRefs = useMessageRefs(messages.length);
+  // 💡 AJUSTE: El tamaño de messageRefs debe considerar el mensaje en streaming
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0));
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
-  const [isMobile, setIsMobile] = useState(false); // New state to track mobile size
-  const [showMobileSidebar, setShowMobileSidebar] = useState(false); // New state for mobile sidebar visibility
-
+  const [isMobile, setIsMobile] = useState(false);
+  const [showMobileSidebar, setShowMobileSidebar] = useState(false);
 
   // Colores y gradientes de Mara (Turquesa)
-  const primaryColor = '#00CED1'; // Color turquesa principal
-  const maraGradient = 'linear-gradient(135deg, #00BFFF, #00CED1)'; // Un gradiente vibrante de turquesa
-  const accentColorLightMode = '#40E0D0'; // Un turquesa ligeramente más claro para acentos en modo claro
+  const primaryColor = '#00CED1';
+  const maraGradient = 'linear-gradient(135deg, #00BFFF, #00CED1)';
+  const accentColorLightMode = '#40E0D0';
 
   // Colores dinámicos basados en el modo oscuro
-  const userBubbleBg = maraGradient; // Las burbujas del usuario siempre con el gradiente de Mara
+  const userBubbleBg = maraGradient;
   const userBubbleText = '#fff';
-  const assistantBubbleBg = darkMode ? '#2d3748' : '#f0f4f8'; // Azul grisáceo oscuro / Gris claro
-  const assistantBubbleText = darkMode ? '#e2e8f0' : '#2d3748'; // Blanco grisáceo / Azul grisáceo oscuro
-  const pageBg = darkMode ? '#1a202c' : '#f8fbfc'; // Fondo más oscuro / Fondo muy claro
-  const sidebarBg = darkMode ? maraGradient : 'linear-gradient(135deg, #afeeee, #e0ffff)'; // Gradiente inverso para sidebar claro
+  const assistantBubbleBg = darkMode ? '#2d3748' : '#f0f4f8';
+  const assistantBubbleText = darkMode ? '#e2e8f0' : '#2d3748';
+  const pageBg = darkMode ? '#1a202c' : '#f8fbfc';
+  const sidebarBg = darkMode ? maraGradient : 'linear-gradient(135deg, #afeeee, #e0ffff)';
   const textColor = darkMode ? '#e2e8f0' : '#2d3748';
-  const borderColor = darkMode ? '#4a5568' : '#cbd5e0'; // Bordes sutiles
+  const borderColor = darkMode ? '#4a5568' : '#cbd5e0';
 
   // --- Effect for Mobile View Detection ---
   useEffect(() => {
@@ -55,7 +57,7 @@ export default function MaraPage() {
     const handleMediaQueryChange = (event: MediaQueryListEvent) => {
       setIsMobile(event.matches);
       if (!event.matches) {
-        setShowMobileSidebar(false); // Hide sidebar if transitioning to desktop
+        setShowMobileSidebar(false);
       }
     };
 
@@ -64,11 +66,12 @@ export default function MaraPage() {
     return () => {
       mediaQuery.removeEventListener('change', handleMediaQueryChange);
     };
-  }, []); // Run only once on mount
+  }, []);
 
   useEffect(() => {
+    // 💡 AJUSTE: Incluir streamingAssistantText para un scroll suave mientras se escribe
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
-  }, [messages, loading]);
+  }, [messages, loading, streamingAssistantText]);
 
   // Función para guardar en el Brain
   const saveToBrain = async (text: string, messageIndex: number) => {
@@ -135,25 +138,64 @@ export default function MaraPage() {
     if (inputRef.current) inputRef.current.value = '';
 
     setLoading(true);
+    setStreamingAssistantText(null); // 💡 LIMPIAR: Asegurarse de que no haya texto anterior de streaming
+
+    let accumulatedContent = ''; // 💡 DECLARACIÓN: Fuera del try-catch para alcance
+
     try {
-      const res = await fetch('/api/mara', {
+      const res = await fetch('/api/mara', { // ✅ RUTA CORRECTA: /api/mara
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify({ prompt: value, userId: currentUserId, history: prevHistory }),
       });
 
-      const data = await res.json();
-      if (data.output) {
-        setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: data.output }]);
-        if (value.length > 8) {
-          const summary = summarizeMessage(value);
-          setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
-        }
-      } else {
-        setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: t('maraPage.processError') }]);
+      if (!res.ok || !res.body) {
+        throw new Error(`HTTP error! status: ${res.status}`);
       }
-    } catch {
-      setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: t('maraPage.contactError') }]);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+
+      // Función para leer el stream
+      const readStream = async () => {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          const chunk = decoder.decode(value, { stream: true });
+          accumulatedContent += chunk;
+          setStreamingAssistantText(accumulatedContent); // 💡 ACTUALIZAR: Estado del texto en streaming
+        }
+      };
+
+      await readStream(); // Inicia la lectura del stream
+
+      // 💡 FINALIZAR STREAMING: Añade el mensaje completo al array de mensajes
+      setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: accumulatedContent }]);
+      setStreamingAssistantText(null); // 💡 LIMPIAR: Estado de streaming una vez completado
+
+      if (value.length > 8) {
+        const summary = summarizeMessage(value);
+        setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+      }
+
+    } catch (error) {
+      console.error('Error fetching stream:', error);
+      // 💡 MANEJO DE ERRORES: Añadir mensaje de error si no se acumuló contenido real
+      setMessages(prev => {
+        const newMessages = [...prev];
+        if (!accumulatedContent.trim()) {
+          newMessages.push({ from: assistantName.toLowerCase(), text: t('maraPage.contactError') });
+        } else {
+          // Si llegó algo pero hubo un error, se añade lo que llegó con un mensaje de error parcial
+          newMessages.push({ from: assistantName.toLowerCase(), text: accumulatedContent + "\n\n" + t('maraPage.processErrorPartial') });
+        }
+        return newMessages;
+      });
+      setStreamingAssistantText(null); // Limpiar el estado de streaming incluso con error
     } finally {
       setLoading(false);
     }
@@ -164,8 +206,10 @@ export default function MaraPage() {
       { from: assistantName.toLowerCase(), text: t('maraPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
+    setSaveAnimationStatus({}); // Limpiar estado de animación al iniciar nuevo chat
+    setStreamingAssistantText(null); // 💡 LIMPIAR: También al iniciar nuevo chat
     if (isMobile) {
-      setShowMobileSidebar(false); // Close sidebar after starting new chat on mobile
+      setShowMobileSidebar(false);
     }
   };
 
@@ -176,12 +220,11 @@ export default function MaraPage() {
       const relativeOffset = messageElement.offsetTop - container.offsetTop;
       container.scrollTo({ top: relativeOffset - 40, behavior: 'smooth' });
       if (isMobile) {
-        setShowMobileSidebar(false); // Close sidebar after clicking history item on mobile
+        setShowMobileSidebar(false);
       }
     }
   };
 
-  // Conditional rendering for loading and not authenticated states
   if (!isLoaded) {
     return (
       <div style={{
@@ -220,6 +263,12 @@ export default function MaraPage() {
     );
   }
 
+  // 💡 COMBINAR MENSAJES: Para la renderización
+  const allMessagesToRender = [...messages];
+  if (streamingAssistantText !== null) {
+    allMessagesToRender.push({ from: assistantName.toLowerCase(), text: streamingAssistantText });
+  }
+
   return (
     <div
       style={{
@@ -228,11 +277,11 @@ export default function MaraPage() {
         background: pageBg,
         color: textColor,
         fontFamily: `'Inter', 'Segoe UI', sans-serif`,
-        borderRadius: isMobile ? '0' : '1rem', // No border radius on mobile for full screen
+        borderRadius: isMobile ? '0' : '1rem',
         overflow: 'hidden',
         transition: 'background 0.3s ease, color 0.3s ease, border-radius 0.3s ease',
-        boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', // No shadow on mobile
-        flexDirection: isMobile ? 'column' : 'row', // Stack vertically on mobile
+        boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)',
+        flexDirection: isMobile ? 'column' : 'row',
       }}
     >
       {/* Mobile Header (Conditional) */}
@@ -243,7 +292,7 @@ export default function MaraPage() {
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '1rem',
-            backgroundColor: darkMode ? '#1a202c' : '#f8fbfc', // Match pageBg
+            backgroundColor: darkMode ? '#1a202c' : '#f8fbfc',
             borderBottom: darkMode ? '1px solid #2d3748' : '1px solid #e2e8f0',
             flexShrink: 0,
           }}
@@ -264,26 +313,25 @@ export default function MaraPage() {
             <Menu size={24} />
             <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{assistantName}</span>
           </button>
-          {/* Optional: Add a profile picture or more controls here */}
         </div>
       )}
 
       {/* Sidebar (Conditional Rendering and Positioning for Mobile) */}
       <aside
         style={{
-          width: isMobile ? '100%' : '300px', // Full width on mobile
-          height: isMobile ? '100vh' : '100%', // Full height on mobile
-          position: isMobile ? 'fixed' : 'relative', // Fixed on mobile, relative on desktop
+          width: isMobile ? '100%' : '300px',
+          height: isMobile ? '100vh' : '100%',
+          position: isMobile ? 'fixed' : 'relative',
           top: 0,
-          left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0', // Slide in/out
+          left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
           background: sidebarBg,
           color: darkMode ? '#fff' : '#2d3748',
           padding: '2rem 1.5rem',
           display: 'flex',
           flexDirection: 'column',
-          borderRight: isMobile ? 'none' : (darkMode ? '1px solid #2d3748' : '1px solid #e2e8f0'), // No border on mobile sidebar
+          borderRight: isMobile ? 'none' : (darkMode ? '1px solid #2d3748' : '1px solid #e2e8f0'),
           transition: 'left 0.3s ease, background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
-          zIndex: 100, // Ensure sidebar is on top on mobile
+          zIndex: 100,
         }}
       >
         {/* Mobile Sidebar Header */}
@@ -419,13 +467,13 @@ export default function MaraPage() {
       <section
         style={{
           flex: 1,
-          display: isMobile && showMobileSidebar ? 'none' : 'flex', // Hide chat section if mobile sidebar is open
+          display: isMobile && showMobileSidebar ? 'none' : 'flex',
           flexDirection: 'column',
-          padding: isMobile ? '1rem' : '2.5rem 3rem', // Reduced padding for mobile
-          paddingTop: isMobile ? '1rem' : '2.5rem', // Adjust top padding for mobile header
+          padding: isMobile ? '1rem' : '2.5rem 3rem',
+          paddingTop: isMobile ? '1rem' : '2.5rem',
           background: pageBg,
           transition: 'background 0.3s ease',
-          width: isMobile ? '100%' : 'auto', // Full width on mobile
+          width: isMobile ? '100%' : 'auto',
         }}
       >
         {/* Welcome Section (hidden on mobile for full chat experience) */}
@@ -451,7 +499,7 @@ export default function MaraPage() {
           style={{
             flex: 1,
             overflowY: 'auto',
-            paddingRight: isMobile ? '0' : '1rem', // No right padding on mobile
+            paddingRight: isMobile ? '0' : '1rem',
             paddingBottom: '1rem',
             display: 'flex',
             flexDirection: 'column',
@@ -460,7 +508,8 @@ export default function MaraPage() {
             scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
           }}
         >
-          {messages.map((msg, i) => (
+          {/* 💡 RENDERIZAR: Usa allMessagesToRender */}
+          {allMessagesToRender.map((msg, i) => (
             <div
               key={i}
               ref={messageRefs[i]}
@@ -468,26 +517,27 @@ export default function MaraPage() {
                 alignSelf: msg.from === 'user' ? 'flex-end' : 'flex-start',
                 background: msg.from === 'user' ? userBubbleBg : assistantBubbleBg,
                 color: msg.from === 'user' ? userBubbleText : assistantBubbleText,
-                padding: '0.75rem 1rem', // Slightly smaller padding for bubbles on mobile
+                padding: '0.75rem 1rem',
                 borderRadius: '1.25rem',
                 borderTopLeftRadius: msg.from === 'user' ? '1.25rem' : '0.5rem',
                 borderTopRightRadius: msg.from === 'user' ? '0.5rem' : '1.25rem',
-                maxWidth: isMobile ? '85%' : '75%', // Wider bubbles on mobile
+                maxWidth: isMobile ? '85%' : '75%',
                 boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
                 position: 'relative',
                 transition: 'all 0.2s ease',
-                fontSize: isMobile ? '0.95rem' : 'inherit', // Slightly smaller text on mobile
+                fontSize: isMobile ? '0.95rem' : 'inherit',
               }}
             >
               <MarkdownMessage text={msg.text} />
-              {msg.from !== 'user' && (
+              {/* 💡 CONDICIÓN: Muestra el botón solo si NO es el mensaje en streaming */}
+              {msg.from !== 'user' && msg.text !== streamingAssistantText && (
                 <button
                   onClick={() => saveToBrain(msg.text, i)}
                   title="Guardar en Brain"
                   style={{
                     position: 'absolute',
                     bottom: '-8px',
-                    right: '-8px', // Always on the right for assistant bubbles
+                    right: '-8px',
                     backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'),
                     color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'),
                     borderRadius: '50%',
@@ -511,7 +561,8 @@ export default function MaraPage() {
             </div>
           ))}
 
-          {loading && (
+          {/* 💡 CONDICIÓN: El indicador de carga se muestra SOLO si 'loading' es true Y no hay texto en streaming */}
+          {loading && streamingAssistantText === null && (
             <div
               style={{
                 alignSelf: 'flex-start',
@@ -520,7 +571,7 @@ export default function MaraPage() {
                 padding: '0.75rem 1.25rem',
                 borderRadius: '1.25rem',
                 borderTopLeftRadius: '0.5rem',
-                maxWidth: isMobile ? '85%' : '50%', // Wider on mobile, consistent with other assistant bubbles
+                maxWidth: isMobile ? '85%' : '50%',
                 boxShadow: '0 2px 6px rgba(0,0,0,0.05)',
                 display: 'flex',
                 gap: '0.5rem',
@@ -540,9 +591,9 @@ export default function MaraPage() {
           onSubmit={handleSubmit}
           style={{
             flexShrink: 0,
-            padding: '1rem 0', // Adjusted padding for mobile
+            padding: '1rem 0',
             display: 'flex',
-            gap: '0.75rem', // Slightly smaller gap for mobile
+            gap: '0.75rem',
             alignItems: 'center',
             backgroundColor: pageBg,
             borderTop: `1px solid ${borderColor}`,
@@ -557,10 +608,10 @@ export default function MaraPage() {
             disabled={loading}
             style={{
               flex: 1,
-              padding: '1rem 1.25rem', // Adjusted padding for input on mobile
+              padding: '1rem 1.25rem',
               borderRadius: '2rem',
               border: `1px solid ${borderColor}`,
-              fontSize: '1rem', // Slightly smaller font size for input on mobile
+              fontSize: '1rem',
               backgroundColor: darkMode ? '#2d3748' : '#fff',
               color: textColor,
               boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)',
@@ -583,7 +634,7 @@ export default function MaraPage() {
               background: maraGradient,
               color: '#fff',
               border: 'none',
-              padding: '0.8rem', // Adjusted padding for send button on mobile
+              padding: '0.8rem',
               borderRadius: '50%',
               display: 'flex',
               alignItems: 'center',
@@ -597,7 +648,7 @@ export default function MaraPage() {
             onMouseDown={e => { if (!loading) e.currentTarget.style.transform = 'scale(0.95)'; }}
             onMouseUp={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
           >
-            <Send size={20} /> {/* Slightly smaller icon on mobile */}
+            <Send size={20} />
           </button>
         </form>
       </section>

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Sparkles, Check, Menu, ArrowLeft } from 'lucide-react'; // Importamos Check, Sparkles, Menu, ArrowLeft
+import { Send, Plus, Sparkles, Check, Menu, ArrowLeft } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -25,27 +25,30 @@ export default function ThaliaPage() {
   ]);
   const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
   const [loading, setLoading] = useState(false);
+  // 💡 NUEVO ESTADO: Para el texto del asistente que se está escribiendo en tiempo real
+  const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const messageRefs = useMessageRefs(messages.length);
+  // 💡 AJUSTE: El tamaño de messageRefs debe considerar el mensaje en streaming
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0));
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
-  const [isMobile, setIsMobile] = useState(false); // New state to track mobile size
-  const [showMobileSidebar, setShowMobileSidebar] = useState(false); // New state for mobile sidebar visibility
+  const [isMobile, setIsMobile] = useState(false);
+  const [showMobileSidebar, setShowMobileSidebar] = useState(false);
 
   // Colores y gradientes para una UI limpia, serena y profesional (Morado)
-  const primaryColor = '#8B5CF6'; // Un morado vibrante pero suave
-  const accentColor = darkMode ? '#7C3AED' : '#6D28D9'; // Tono más oscuro para acentos
-  const userBubbleBg = primaryColor; // Las burbujas del usuario con el color primario
+  const primaryColor = '#8B5CF6';
+  const accentColor = darkMode ? '#7C3AED' : '#6D28D9';
+  const userBubbleBg = primaryColor;
   const userBubbleText = '#fff';
 
   // Ajustes de colores para un look más sereno y profesional
-  const assistantBubbleBg = darkMode ? '#262626' : '#E5E7EB'; // Gris oscuro casi negro / Gris muy claro
-  const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151'; // Blanco grisáceo / Gris oscuro
-  const pageBg = darkMode ? '#171717' : '#F9FAFB'; // Fondo muy oscuro / Fondo muy claro
-  const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6'; // Gris ligeramente más claro que el fondo / Gris claro
-  const textColor = darkMode ? '#E0E0E0' : '#374151'; // Texto principal
-  const borderColor = darkMode ? '#333333' : '#D1D5DB'; // Bordes sutiles
+  const assistantBubbleBg = darkMode ? '#262626' : '#E5E7EB';
+  const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
+  const pageBg = darkMode ? '#171717' : '#F9FAFB';
+  const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
+  const textColor = darkMode ? '#E0E0E0' : '#374151';
+  const borderColor = darkMode ? '#333333' : '#D1D5DB';
 
   // --- Effect for Mobile View Detection ---
   useEffect(() => {
@@ -53,7 +56,7 @@ export default function ThaliaPage() {
     const handleMediaQueryChange = (event: MediaQueryListEvent) => {
       setIsMobile(event.matches);
       if (!event.matches) {
-        setShowMobileSidebar(false); // Hide sidebar if transitioning to desktop
+        setShowMobileSidebar(false);
       }
     };
 
@@ -62,29 +65,29 @@ export default function ThaliaPage() {
     return () => {
       mediaQuery.removeEventListener('change', handleMediaQueryChange);
     };
-  }, []); // Run only once on mount
+  }, []);
 
   useEffect(() => {
+    // 💡 AJUSTE: Incluir streamingAssistantText para un scroll suave mientras se escribe
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
-  }, [messages, loading]);
+  }, [messages, loading, streamingAssistantText]);
 
   // FUNCIÓN saveToBrain CON ANIMACIÓN
-  const saveToBrain = async (text: string, messageIndex: number) => { // Recibe messageIndex
+  const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
       console.error('Error: Usuario no autenticado o ID no disponible para guardar en Brain.');
       return;
     }
 
-    // Activa la animación del tick inmediatamente
     setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: true }));
 
     const body = {
       userId: user.id,
       storeKey,
       type: 'text',
-      title: `Mensaje de ${assistantName} - ${new Date().toLocaleTimeString()}`, // Título específico de Thalia
+      title: `Mensaje de ${assistantName} - ${new Date().toLocaleTimeString()}`,
       content: text,
-      source: `chat-${assistantName.toLowerCase()}`, // Fuente específica para Thalia
+      source: `chat-${assistantName.toLowerCase()}`,
       category: null,
       fileUrl: null,
       position: 0,
@@ -92,7 +95,7 @@ export default function ThaliaPage() {
     };
 
     try {
-      const res = await fetch('/api/brain', { // CORREGIDO: A /api/brain
+      const res = await fetch('/api/brain', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -107,10 +110,9 @@ export default function ThaliaPage() {
     } catch (err) {
       console.error('❌ Error de red o al procesar la respuesta al guardar en Brain:', err);
     } finally {
-      // Desactiva la animación del tick después de un breve momento
       setTimeout(() => {
         setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: false }));
-      }, 800); // Duración de la animación del tick (800ms)
+      }, 800);
     }
   };
 
@@ -126,33 +128,72 @@ export default function ThaliaPage() {
     }
     const currentUserId = user.id;
 
+    const prevHistory = messages.slice(-10).filter(m => m.from === 'user' || m.from === assistantName.toLowerCase())
+      .map(m => ({ role: m.from === 'user' ? 'user' : 'assistant', content: m.text }));
+
     const userMessage = { from: 'user', text: value };
     setMessages(prev => [...prev, userMessage]);
     if (inputRef.current) inputRef.current.value = '';
 
-    const prevHistory = messages.slice(-10).filter(m => m.from === 'user' || m.from === assistantName.toLowerCase())
-      .map(m => ({ role: m.from === 'user' ? 'user' : 'assistant', content: m.text }));
-
     setLoading(true);
+    setStreamingAssistantText(null); // 💡 LIMPIAR: Asegurarse de que no haya texto anterior de streaming
+
+    let accumulatedContent = ''; // 💡 DECLARACIÓN: Fuera del try-catch para alcance
+
     try {
-      const res = await fetch('/api/thalia', {
+      const res = await fetch('/api/thalia', { // ✅ RUTA CORRECTA: /api/thalia
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify({ prompt: value, userId: currentUserId, history: prevHistory }),
       });
 
-      const data = await res.json();
-      if (data.output) {
-        setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: data.output }]);
-        if (value.length > 8) {
-          const summary = summarizeMessage(value);
-          setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
-        }
-      } else {
-        setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: t('thaliaPage.processError') }]);
+      if (!res.ok || !res.body) {
+        throw new Error(`HTTP error! status: ${res.status}`);
       }
-    } catch {
-      setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: t('thaliaPage.contactError') }]);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+
+      // Función para leer el stream
+      const readStream = async () => {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          const chunk = decoder.decode(value, { stream: true });
+          accumulatedContent += chunk;
+          setStreamingAssistantText(accumulatedContent); // 💡 ACTUALIZAR: Estado del texto en streaming
+        }
+      };
+
+      await readStream(); // Inicia la lectura del stream
+
+      // 💡 FINALIZAR STREAMING: Añade el mensaje completo al array de mensajes
+      setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: accumulatedContent }]);
+      setStreamingAssistantText(null); // 💡 LIMPIAR: Estado de streaming una vez completado
+
+      if (value.length > 8) {
+        const summary = summarizeMessage(value);
+        setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+      }
+
+    } catch (error) {
+      console.error('Error fetching stream:', error);
+      // 💡 MANEJO DE ERRORES: Añadir mensaje de error si no se acumuló contenido real
+      setMessages(prev => {
+        const newMessages = [...prev];
+        if (!accumulatedContent.trim()) {
+          newMessages.push({ from: assistantName.toLowerCase(), text: t('thaliaPage.contactError') });
+        } else {
+          // Si llegó algo pero hubo un error, se añade lo que llegó con un mensaje de error parcial
+          newMessages.push({ from: assistantName.toLowerCase(), text: accumulatedContent + "\n\n" + t('thaliaPage.processErrorPartial') });
+        }
+        return newMessages;
+      });
+      setStreamingAssistantText(null); // Limpiar el estado de streaming incluso con error
     } finally {
       setLoading(false);
     }
@@ -164,8 +205,9 @@ export default function ThaliaPage() {
     ]);
     setHistoryItems([]);
     setSaveAnimationStatus({}); // Limpiar estado de animación al iniciar nuevo chat
+    setStreamingAssistantText(null); // 💡 LIMPIAR: También al iniciar nuevo chat
     if (isMobile) {
-      setShowMobileSidebar(false); // Close sidebar after starting new chat on mobile
+      setShowMobileSidebar(false);
     }
   };
 
@@ -176,7 +218,7 @@ export default function ThaliaPage() {
       const relativeOffset = messageElement.offsetTop - container.offsetTop;
       container.scrollTo({ top: relativeOffset - 40, behavior: 'smooth' });
       if (isMobile) {
-        setShowMobileSidebar(false); // Close sidebar after clicking history item on mobile
+        setShowMobileSidebar(false);
       }
     }
   };
@@ -219,6 +261,12 @@ export default function ThaliaPage() {
     );
   }
 
+  // 💡 COMBINAR MENSAJES: Para la renderización
+  const allMessagesToRender = [...messages];
+  if (streamingAssistantText !== null) {
+    allMessagesToRender.push({ from: assistantName.toLowerCase(), text: streamingAssistantText });
+  }
+
   return (
     <div
       style={{
@@ -227,11 +275,11 @@ export default function ThaliaPage() {
         background: pageBg,
         color: textColor,
         fontFamily: `'Inter', 'Segoe UI', sans-serif`,
-        borderRadius: isMobile ? '0' : '1rem', // No border radius on mobile for full screen
+        borderRadius: isMobile ? '0' : '1rem',
         overflow: 'hidden',
         transition: 'background 0.3s ease, color 0.3s ease, border-radius 0.3s ease',
-        boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', // No shadow on mobile
-        flexDirection: isMobile ? 'column' : 'row', // Stack vertically on mobile
+        boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)',
+        flexDirection: isMobile ? 'column' : 'row',
       }}
     >
       {/* Mobile Header (Conditional) */}
@@ -242,7 +290,7 @@ export default function ThaliaPage() {
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '1rem',
-            backgroundColor: pageBg, // Match pageBg
+            backgroundColor: pageBg,
             borderBottom: `1px solid ${borderColor}`,
             flexShrink: 0,
           }}
@@ -263,26 +311,25 @@ export default function ThaliaPage() {
             <Menu size={24} />
             <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{assistantName}</span>
           </button>
-          {/* Optional: Add a profile picture or more controls here */}
         </div>
       )}
 
       {/* Sidebar (Conditional Rendering and Positioning for Mobile) */}
       <aside
         style={{
-          width: isMobile ? '100%' : '300px', // Full width on mobile
-          height: isMobile ? '100vh' : '100%', // Full height on mobile
-          position: isMobile ? 'fixed' : 'relative', // Fixed on mobile, relative on desktop
+          width: isMobile ? '100%' : '300px',
+          height: isMobile ? '100vh' : '100%',
+          position: isMobile ? 'fixed' : 'relative',
           top: 0,
-          left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0', // Slide in/out
+          left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
           background: sidebarBg,
           color: textColor,
           padding: '2rem 1.5rem',
           display: 'flex',
           flexDirection: 'column',
-          borderRight: isMobile ? 'none' : `1px solid ${borderColor}`, // No border on mobile sidebar
+          borderRight: isMobile ? 'none' : `1px solid ${borderColor}`,
           transition: 'left 0.3s ease, background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
-          zIndex: 100, // Ensure sidebar is on top on mobile
+          zIndex: 100,
         }}
       >
         {/* Mobile Sidebar Header */}
@@ -312,15 +359,15 @@ export default function ThaliaPage() {
             style={{
               width: '100%',
               height: '160px',
-              backgroundColor: darkMode ? '#262626' : '#FFFFFF', // Blanco o gris muy oscuro
-              borderRadius: '0.75rem', // Bordes más suaves
+              backgroundColor: darkMode ? '#262626' : '#FFFFFF',
+              borderRadius: '0.75rem',
               marginBottom: '1.5rem',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               fontWeight: 600,
               fontSize: '1.1rem',
-              color: darkMode ? '#A0A0A0' : '#6B7280', // Gris suave
+              color: darkMode ? '#A0A0A0' : '#6B7280',
               boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
               transition: 'background-color 0.3s ease, color 0.3s ease',
             }}
@@ -339,10 +386,10 @@ export default function ThaliaPage() {
               marginTop: '2rem',
               marginBottom: '1rem',
               padding: '0.8rem 1.25rem',
-              background: 'none', // Fondo transparente
-              color: primaryColor, // Texto con el color primario
+              background: 'none',
+              color: primaryColor,
               borderRadius: '0.75rem',
-              border: `1px solid ${borderColor}`, // Borde sutil
+              border: `1px solid ${borderColor}`,
               fontWeight: 600,
               cursor: 'pointer',
               width: '100%',
@@ -352,7 +399,7 @@ export default function ThaliaPage() {
               gap: '0.5rem',
               transition: 'all 0.2s ease',
               boxShadow: '0 2px 5px rgba(0,0,0,0.05)',
-              backgroundColor: darkMode ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.02)', // Fondo muy sutil
+              backgroundColor: darkMode ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.02)',
             }}
             onMouseEnter={e => {
               e.currentTarget.style.transform = 'translateY(-2px)';
@@ -425,13 +472,13 @@ export default function ThaliaPage() {
       <section
         style={{
           flex: 1,
-          display: isMobile && showMobileSidebar ? 'none' : 'flex', // Hide chat section if mobile sidebar is open
+          display: isMobile && showMobileSidebar ? 'none' : 'flex',
           flexDirection: 'column',
-          padding: isMobile ? '1rem' : '2.5rem 3rem', // Reduced padding for mobile, original for desktop
-          paddingTop: isMobile ? '1rem' : '2.5rem', // Adjust top padding for mobile header, original for desktop
+          padding: isMobile ? '1rem' : '2.5rem 3rem',
+          paddingTop: isMobile ? '1rem' : '2.5rem',
           background: pageBg,
           transition: 'background 0.3s ease',
-          width: isMobile ? '100%' : 'auto', // Full width on mobile
+          width: isMobile ? '100%' : 'auto',
         }}
       >
         {/* Welcome Section (hidden on mobile for full chat experience) */}
@@ -457,16 +504,17 @@ export default function ThaliaPage() {
           style={{
             flex: 1,
             overflowY: 'auto',
-            paddingRight: isMobile ? '0' : '1rem', // No right padding on mobile
+            paddingRight: isMobile ? '0' : '1rem',
             paddingBottom: '1rem',
             display: 'flex',
             flexDirection: 'column',
-            gap: '0.75rem', // Menor espacio entre burbujas
+            gap: '0.75rem',
             scrollbarWidth: 'thin',
             scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
           }}
         >
-          {messages.map((msg, i) => (
+          {/* 💡 RENDERIZAR: Usa allMessagesToRender */}
+          {allMessagesToRender.map((msg, i) => (
             <div
               key={i}
               ref={messageRefs[i]}
@@ -474,27 +522,28 @@ export default function ThaliaPage() {
                 alignSelf: msg.from === 'user' ? 'flex-end' : 'flex-start',
                 background: msg.from === 'user' ? userBubbleBg : assistantBubbleBg,
                 color: msg.from === 'user' ? userBubbleText : assistantBubbleText,
-                padding: '0.8rem 1.2rem', // Padding más fino
-                borderRadius: '1.2rem', // Bordes más redondeados
-                borderTopLeftRadius: msg.from === 'user' ? '1.2rem' : '0.6rem', // Ligeramente asimétrico
-                borderTopRightRadius: msg.from === 'user' ? '0.6rem' : '1.2rem', // Ligeramente asimétrico
-                maxWidth: isMobile ? '88%' : '70%', // Más ancho en móvil, fino en desktop
-                boxShadow: '0 2px 6px rgba(0,0,0,0.08)', // Sombra más suave
+                padding: '0.8rem 1.2rem',
+                borderRadius: '1.2rem',
+                borderTopLeftRadius: msg.from === 'user' ? '1.2rem' : '0.6rem',
+                borderTopRightRadius: msg.from === 'user' ? '0.6rem' : '1.2rem',
+                maxWidth: isMobile ? '88%' : '70%',
+                boxShadow: '0 2px 6px rgba(0,0,0,0.08)',
                 position: 'relative',
                 transition: 'all 0.2s ease',
-                fontSize: isMobile ? '0.9rem' : '0.95rem', // Texto ligeramente más pequeño
+                fontSize: isMobile ? '0.9rem' : '0.95rem',
               }}
             >
               <MarkdownMessage text={msg.text} />
-              {msg.from !== 'user' && (
+              {/* 💡 CONDICIÓN: Muestra el botón solo si NO es el mensaje en streaming */}
+              {msg.from !== 'user' && msg.text !== streamingAssistantText && (
                 <button
                   onClick={() => saveToBrain(msg.text, i)}
                   title="Guardar en Brain"
                   style={{
                     position: 'absolute',
                     bottom: '-8px',
-                    right: '-8px', // Always on the right for assistant bubbles
-                    backgroundColor: saveAnimationStatus[i] ? '#28A745' : (darkMode ? '#333333' : '#E0E0E0'), // Verde para guardado, gris para normal
+                    right: '-8px',
+                    backgroundColor: saveAnimationStatus[i] ? '#28A745' : (darkMode ? '#333333' : '#E0E0E0'),
                     color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#A0A0A0' : '#718096'),
                     borderRadius: '50%',
                     padding: '6px',
@@ -503,7 +552,7 @@ export default function ThaliaPage() {
                     justifyContent: 'center',
                     border: 'none',
                     cursor: 'pointer',
-                    boxShadow: '0 1px 3px rgba(0,0,0,0.15)', // Sombra más sutil
+                    boxShadow: '0 1px 3px rgba(0,0,0,0.15)',
                     transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
                     transform: saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(1)',
                   }}
@@ -517,7 +566,8 @@ export default function ThaliaPage() {
             </div>
           ))}
 
-          {loading && (
+          {/* 💡 CONDICIÓN: El indicador de carga se muestra SOLO si 'loading' es true Y no hay texto en streaming */}
+          {loading && streamingAssistantText === null && (
             <div
               style={{
                 alignSelf: 'flex-start',
@@ -526,7 +576,7 @@ export default function ThaliaPage() {
                 padding: '0.75rem 1.25rem',
                 borderRadius: '1.2rem',
                 borderTopLeftRadius: '0.6rem',
-                maxWidth: isMobile ? '88%' : '50%', // Wider on mobile, consistent with other assistant bubbles
+                maxWidth: isMobile ? '88%' : '50%',
                 boxShadow: '0 2px 6px rgba(0,0,0,0.05)',
                 display: 'flex',
                 gap: '0.5rem',
@@ -546,9 +596,9 @@ export default function ThaliaPage() {
           onSubmit={handleSubmit}
           style={{
             flexShrink: 0,
-            padding: '1rem 0', // Adjusted padding for mobile
+            padding: '1rem 0',
             display: 'flex',
-            gap: '0.75rem', // Slightly smaller gap for mobile
+            gap: '0.75rem',
             alignItems: 'center',
             backgroundColor: pageBg,
             borderTop: `1px solid ${borderColor}`,
@@ -563,13 +613,13 @@ export default function ThaliaPage() {
             disabled={loading}
             style={{
               flex: 1,
-              padding: '0.9rem 1.25rem', // Ajustado para un look más fino
-              borderRadius: '2.5rem', // Más redondeado para un look moderno
+              padding: '0.9rem 1.25rem',
+              borderRadius: '2.5rem',
               border: `1px solid ${borderColor}`,
-              fontSize: '0.95rem', // Tamaño de fuente sutil
+              fontSize: '0.95rem',
               backgroundColor: darkMode ? '#262626' : '#FFFFFF',
               color: textColor,
-              boxShadow: 'inset 0 1px 4px rgba(0,0,0,0.07)', // Sombra interna sutil
+              boxShadow: 'inset 0 1px 4px rgba(0,0,0,0.07)',
               transition: 'all 0.2s ease',
               outline: 'none',
             }}
@@ -586,10 +636,10 @@ export default function ThaliaPage() {
             type="submit"
             disabled={loading}
             style={{
-              background: primaryColor, // Color de acento
+              background: primaryColor,
               color: '#fff',
               border: 'none',
-              padding: '0.9rem', // Ajustado para un look más fino
+              padding: '0.9rem',
               borderRadius: '50%',
               display: 'flex',
               alignItems: 'center',

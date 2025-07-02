@@ -1,13 +1,21 @@
-// app/api/assistant/thalia/route.ts (aplicar lo mismo a todos los route.ts)
+// app/api/assistant/thalia/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { askThalia } from '@/lib/ai/clients/askThalia';
 import { detectThaliaIntent } from '@/lib/ai/intent/thalia';
 import { sql } from '@vercel/postgres';
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
-import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory'; // Importamos aquí
+import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
+import type { ChatMessage } from '@/lib/ai/types'; // ✅ Importar ChatMessage
+
+// Definimos un tipo local para asegurar que los mensajes que se pasan a summarizeChatHistory
+// solo tengan roles 'user' o 'assistant', como lo espera esa función.
+interface SummarizeMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
 
 export async function POST(req: NextRequest) {
-  const { prompt, userId, history } = await req.json(); // `history` es el array de mensajes "crudo" del cliente (ej. hasta 10 mensajes)
+  const { prompt, userId, history } = await req.json();
 
   if (!prompt) {
     return NextResponse.json({ error: 'Missing prompt' }, { status: 400 });
@@ -35,30 +43,36 @@ export async function POST(req: NextRequest) {
 
   const isTrivialPrompt = /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(prompt.trim());
 
-  let finalHistoryForLLM: { role: string; content: string }[] = [];
-  
-  const userMessagesInHistory = history ? history.filter((msg: any) => msg.role === 'user').length : 0;
-  const chatHistoryLength = userMessagesInHistory;
+  // ✅ PROCESAMIENTO QUIRÚRGICO DEL HISTORIAL:
+  const processedClientHistory: SummarizeMessage[] = history
+    ? history
+        .filter((msg: { role: string; content: string }) => msg.role === 'user' || msg.role === 'assistant')
+        .map((msg: { role: string; content: string }) => ({
+          role: msg.role === 'user' ? 'user' : 'assistant',
+          content: msg.content,
+        }))
+    : [];
 
-  // ✅ NUEVA LÓGICA DE RESUMEN "PAPILLA" EN EL BACKEND:
-  // Si no es un prompt trivial Y hay historial recibido del cliente
-  if (!isTrivialPrompt && history && history.length > 0) {
-      // ✅ Si el historial tiene más de 2 mensajes (U, A, U), ya lo consideramos apto para "papilla"
-      // Esto significa que si el historial es solo [U1, A1], se envía tal cual (history.length === 2)
-      // Pero si es [U1, A1, U2] o más, se resumirá.
-      if (history.length > 2) {
-          console.log(`💬 API: Historial de ${history.length} mensajes recibido. Resumiendo a "papilla" para Thalia...`);
-          finalHistoryForLLM = await summarizeChatHistory(history);
+  const userMessagesInHistory = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
+  const chatHistoryLength = userMessagesInHistory;
+  // --------------------------------------------------------
+
+  // ✅ LÓGICA DE RESUMEN "PAPILLA":
+  let finalHistoryForLLM: ChatMessage[] = [];
+  
+  if (!isTrivialPrompt && processedClientHistory.length > 0) {
+      if (processedClientHistory.length > 2) {
+          console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido. Resumiendo a "papilla" para Thalia...`);
+          finalHistoryForLLM = await summarizeChatHistory(processedClientHistory);
           console.log('✅ API: Historial FINAL "papilla" para Thalia:', finalHistoryForLLM);
       } else {
-          // Si el historial es 1 o 2 mensajes (ej. [U1] o [U1, A1]), se pasa tal cual.
-          // Esto es para la primera interacción (que history.length es 0) o el primer turno completo.
-          finalHistoryForLLM = history; // Pasa el historial corto directamente
+          finalHistoryForLLM = processedClientHistory.map(msg => ({
+            role: msg.role,
+            content: msg.content
+          })) as ChatMessage[];
           console.log('✅ API: Historial para Thalia enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
       }
   }
-  // Si isTrivialPrompt es true, finalHistoryForLLM seguirá siendo [], lo cual es correcto.
-
 
   let systemPrompt = '';
 
@@ -70,8 +84,8 @@ export async function POST(req: NextRequest) {
       detailed,
       userId,
       prompt,
-      isFirstMessage: chatHistoryLength === 0, // isFirstMessage es true solo si chatHistoryLength es 0
-      chatHistoryLength: chatHistoryLength, // Pasa la longitud del historial ajustado
+      isFirstMessage: chatHistoryLength === 0,
+      chatHistoryLength: chatHistoryLength,
       accountStoreKey: 'blue',
     });
   } else {
@@ -79,9 +93,16 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Pasa el historial FINAL y OPTIMIZADO al LLM principal
-    const output = await askThalia(prompt, intent, finalHistoryForLLM, systemPrompt);
-    return NextResponse.json({ output, tool: intent.tool, model: intent.model });
+    // 💡 CAMBIO CLAVE: askThalia ahora devolverá un ReadableStream directamente.
+    const stream = await askThalia(prompt, intent, finalHistoryForLLM, systemPrompt);
+    
+    return new NextResponse(stream, {
+      headers: {
+        'Content-Type': 'text/plain',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+      },
+    });
   } catch (err) {
     console.error('❌ Thalia API error:', err);
     return NextResponse.json({ error: 'AI request failed' }, { status: 500 });

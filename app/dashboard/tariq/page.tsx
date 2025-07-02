@@ -25,28 +25,27 @@ export default function TariqPage() {
   ]);
   const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
   const [loading, setLoading] = useState(false);
+  // 💡 NUEVO ESTADO: Para el texto del asistente que se está escribiendo en tiempo real
+  const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const messageRefs = useMessageRefs(messages.length);
+  // 💡 AJUSTE: El tamaño de messageRefs debe considerar el mensaje en streaming
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0));
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
 
   // Colores para una UI limpia, serena y profesional
-  // Color principal para elementos de "amarillo/dorado/arena"
-  const goldAccentColor = '#C5B358'; // Un color dorado más oscuro, como un oro viejo o arena oscura
-
-  // Colores dinámicos basados en el modo oscuro para el resto de la UI
-  // NOTA: 'primaryColor' anterior era para la burbuja del usuario. Ahora la burbuja del usuario usa 'goldAccentColor'.
-  const userBubbleBg = goldAccentColor; // **CAMBIO AQUÍ: Las burbujas del usuario usan el color dorado oscuro**
-  const userBubbleText = '#fff'; // Texto blanco para contraste con el dorado oscuro
-  const assistantBubbleBg = darkMode ? '#262626' : '#E5E7EB'; // Gris oscuro casi negro / Gris muy claro
-  const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151'; // Blanco grisáceo / Gris oscuro
-  const pageBg = darkMode ? '#171717' : '#F9FAFB'; // Fondo muy oscuro / Fondo muy claro
-  const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6'; // Gris ligeramente más claro que el fondo / Gris claro
-  const textColor = darkMode ? '#E0E0E0' : '#374151'; // Texto principal
-  const borderColor = darkMode ? '#333333' : '#D1D5DB'; // Bordes sutiles
+  const goldAccentColor = '#C5B358';
+  const userBubbleBg = goldAccentColor;
+  const userBubbleText = '#fff';
+  const assistantBubbleBg = darkMode ? '#262626' : '#E5E7EB';
+  const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
+  const pageBg = darkMode ? '#171717' : '#F9FAFB';
+  const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
+  const textColor = darkMode ? '#E0E0E0' : '#374151';
+  const borderColor = darkMode ? '#333333' : '#D1D5DB';
 
   // --- Effect for Mobile View Detection ---
   useEffect(() => {
@@ -66,8 +65,9 @@ export default function TariqPage() {
   }, []);
 
   useEffect(() => {
+    // 💡 AJUSTE: Incluir streamingAssistantText para un scroll suave mientras se escribe
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
-  }, [messages, loading]);
+  }, [messages, loading, streamingAssistantText]);
 
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
@@ -133,25 +133,64 @@ export default function TariqPage() {
     if (inputRef.current) inputRef.current.value = '';
 
     setLoading(true);
+    setStreamingAssistantText(null); // 💡 LIMPIAR: Asegurarse de que no haya texto anterior de streaming
+
+    let accumulatedContent = ''; // 💡 DECLARACIÓN: Fuera del try-catch para alcance
+
     try {
-      const res = await fetch('/api/tariq', { // Esta es la URL original de tu código
+      const res = await fetch('/api/tariq', { // ✅ RUTA CORRECTA: /api/tariq
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify({ prompt: value, userId: currentUserId, history: prevHistory }),
       });
 
-      const data = await res.json();
-      if (data.output) {
-        setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: data.output }]);
-        if (value.length > 8) {
-          const summary = summarizeMessage(value);
-          setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
-        }
-      } else {
-        setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: t('tariqPage.processError') }]);
+      if (!res.ok || !res.body) {
+        throw new Error(`HTTP error! status: ${res.status}`);
       }
-    } catch {
-      setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: t('tariqPage.contactError') }]);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+
+      // Función para leer el stream
+      const readStream = async () => {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          const chunk = decoder.decode(value, { stream: true });
+          accumulatedContent += chunk;
+          setStreamingAssistantText(accumulatedContent); // 💡 ACTUALIZAR: Estado del texto en streaming
+        }
+      };
+
+      await readStream(); // Inicia la lectura del stream
+
+      // 💡 FINALIZAR STREAMING: Añade el mensaje completo al array de mensajes
+      setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: accumulatedContent }]);
+      setStreamingAssistantText(null); // 💡 LIMPIAR: Estado de streaming una vez completado
+
+      if (value.length > 8) {
+        const summary = summarizeMessage(value);
+        setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+      }
+
+    } catch (error) {
+      console.error('Error fetching stream:', error);
+      // 💡 MANEJO DE ERRORES: Añadir mensaje de error si no se acumuló contenido real
+      setMessages(prev => {
+        const newMessages = [...prev];
+        if (!accumulatedContent.trim()) {
+          newMessages.push({ from: assistantName.toLowerCase(), text: t('tariqPage.contactError') });
+        } else {
+          // Si llegó algo pero hubo un error, se añade lo que llegó con un mensaje de error parcial
+          newMessages.push({ from: assistantName.toLowerCase(), text: accumulatedContent + "\n\n" + t('tariqPage.processErrorPartial') });
+        }
+        return newMessages;
+      });
+      setStreamingAssistantText(null); // Limpiar el estado de streaming incluso con error
     } finally {
       setLoading(false);
     }
@@ -162,6 +201,7 @@ export default function TariqPage() {
       { from: assistantName.toLowerCase(), text: t('tariqPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
+    setStreamingAssistantText(null); // 💡 LIMPIAR: También al iniciar nuevo chat
     if (isMobile) {
       setShowMobileSidebar(false);
     }
@@ -216,6 +256,12 @@ export default function TariqPage() {
         {t('tariqPage.notAuthenticated')}
       </div>
     );
+  }
+
+  // 💡 COMBINAR MENSAJES: Para la renderización
+  const allMessagesToRender = [...messages];
+  if (streamingAssistantText !== null) {
+    allMessagesToRender.push({ from: assistantName.toLowerCase(), text: streamingAssistantText });
   }
 
   return (
@@ -464,13 +510,14 @@ export default function TariqPage() {
             scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
           }}
         >
-          {messages.map((msg, i) => (
+          {/* 💡 RENDERIZAR: Usa allMessagesToRender */}
+          {allMessagesToRender.map((msg, i) => (
             <div
               key={i}
               ref={messageRefs[i]}
               style={{
                 alignSelf: msg.from === 'user' ? 'flex-end' : 'flex-start',
-                background: msg.from === 'user' ? userBubbleBg : assistantBubbleBg, // **CAMBIO AQUÍ: userBubbleBg a dorado oscuro**
+                background: msg.from === 'user' ? userBubbleBg : assistantBubbleBg,
                 color: msg.from === 'user' ? userBubbleText : assistantBubbleText,
                 padding: '0.8rem 1.2rem',
                 borderRadius: '1.2rem',
@@ -484,7 +531,8 @@ export default function TariqPage() {
               }}
             >
               <MarkdownMessage text={msg.text} />
-              {msg.from !== 'user' && (
+              {/* 💡 CONDICIÓN: Muestra el botón solo si NO es el mensaje en streaming */}
+              {msg.from !== 'user' && msg.text !== streamingAssistantText && (
                 <button
                   onClick={() => saveToBrain(msg.text, i)}
                   title="Guardar en Brain"
@@ -515,7 +563,8 @@ export default function TariqPage() {
             </div>
           ))}
 
-          {loading && (
+          {/* 💡 CONDICIÓN: Indicador de carga SOLO si 'loading' es true Y NO hay texto en streaming */}
+          {loading && streamingAssistantText === null && (
             <div
               style={{
                 alignSelf: 'flex-start',
@@ -572,7 +621,7 @@ export default function TariqPage() {
               outline: 'none',
             }}
             onFocus={e => {
-              e.target.style.borderColor = goldAccentColor; // **CAMBIO AQUÍ: Borde de foco a dorado oscuro**
+              e.target.style.borderColor = goldAccentColor;
               e.target.style.boxShadow = `0 0 0 3px ${goldAccentColor}40, inset 0 1px 4px rgba(0,0,0,0.07)`;
             }}
             onBlur={e => {
@@ -584,7 +633,7 @@ export default function TariqPage() {
             type="submit"
             disabled={loading}
             style={{
-              background: goldAccentColor, // Color de fondo a dorado oscuro
+              background: goldAccentColor,
               color: '#fff',
               border: 'none',
               padding: '0.9rem',

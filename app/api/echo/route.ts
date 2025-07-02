@@ -4,10 +4,18 @@ import { askEcho } from '@/lib/ai/clients/askEcho';
 import { detectEchoIntent } from '@/lib/ai/intent/echo';
 import { sql } from '@vercel/postgres';
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
-import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory'; // ✅ IMPORTAMOS AQUÍ
+import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
+import type { ChatMessage } from '@/lib/ai/types'; // ✅ Importar ChatMessage
+
+// Definimos un tipo local para asegurar que los mensajes que se pasan a summarizeChatHistory
+// solo tengan roles 'user' o 'assistant', como lo espera esa función.
+interface SummarizeMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
 
 export async function POST(req: NextRequest) {
-  const { prompt, userId, history } = await req.json(); // `history` es el array de mensajes "crudo" del cliente (ej. hasta 10 mensajes)
+  const { prompt, userId, history } = await req.json();
 
   if (!prompt) {
     return NextResponse.json({ error: 'Missing prompt' }, { status: 400 });
@@ -15,7 +23,6 @@ export async function POST(req: NextRequest) {
 
   const intent = detectEchoIntent(prompt, true);
 
-  // 🔍 Obtener preferencias del usuario
   let tone = 'friendly';
   let detailed = true;
 
@@ -34,60 +41,68 @@ export async function POST(req: NextRequest) {
     console.warn('⚠️ No assistant_settings found for Echo:', err);
   }
 
-  // 🔍 Detectar si el mensaje es trivial (ej: "gracias", "ok", "👌", etc.)
   const isTrivialPrompt = /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(prompt.trim());
 
-  // ✅ CLAVE: Calcula la longitud del historial de chat, contando solo mensajes de usuario
-  const userMessagesInHistory = history ? history.filter((msg: any) => msg.role === 'user').length : 0;
-  const chatHistoryLength = userMessagesInHistory; // Ahora esto representa el número de preguntas del usuario.
+  // ✅ PROCESAMIENTO QUIRÚRGICO DEL HISTORIAL:
+  const processedClientHistory: SummarizeMessage[] = history
+    ? history
+        .filter((msg: { role: string; content: string }) => msg.role === 'user' || msg.role === 'assistant')
+        .map((msg: { role: string; content: string }) => ({
+          role: msg.role === 'user' ? 'user' : 'assistant',
+          content: msg.content,
+        }))
+    : [];
+
+  const userMessagesInHistory = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
+  const chatHistoryLength = userMessagesInHistory;
   // --------------------------------------------------------
 
-  // ✅ NUEVA LÓGICA DE RESUMEN "PAPILLA" EN EL BACKEND:
-  let finalHistoryForLLM: { role: string; content: string }[] = [];
+  // ✅ LÓGICA DE RESUMEN "PAPILLA":
+  let finalHistoryForLLM: ChatMessage[] = [];
   
-  // Si no es un prompt trivial Y hay historial recibido del cliente
-  if (!isTrivialPrompt && history && history.length > 0) {
-      // Si el historial tiene más de 2 mensajes (U, A, U), ya lo consideramos apto para "papilla"
-      if (history.length > 2) {
-          console.log(`💬 API: Historial de ${history.length} mensajes recibido. Resumiendo a "papilla" para Echo...`);
-          finalHistoryForLLM = await summarizeChatHistory(history);
+  if (!isTrivialPrompt && processedClientHistory.length > 0) {
+      if (processedClientHistory.length > 2) {
+          console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido. Resumiendo a "papilla" para Echo...`);
+          finalHistoryForLLM = await summarizeChatHistory(processedClientHistory);
           console.log('✅ API: Historial FINAL "papilla" para Echo:', finalHistoryForLLM);
       } else {
-          // Si el historial es 1 o 2 mensajes (ej. [U1] o [U1, A1]), se pasa tal cual.
-          finalHistoryForLLM = history; // Pasa el historial corto directamente
+          finalHistoryForLLM = processedClientHistory.map(msg => ({
+            role: msg.role,
+            content: msg.content
+          })) as ChatMessage[];
           console.log('✅ API: Historial para Echo enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
       }
   }
-  // Si isTrivialPrompt es true, finalHistoryForLLM seguirá siendo [], lo cual es correcto.
-
 
   let systemPrompt = '';
 
-  // Genera el systemPrompt dinámico
-  // Solo lo generamos si el prompt del usuario no es trivial.
-  // La lógica de si es el "primer mensaje" para el saludo reside ahora completamente en getSystemPromptWithBrain.
   if (!isTrivialPrompt) {
     systemPrompt = await getSystemPromptWithBrain({
-      assistantId: 'echo', // Asegúrate de que este ID coincida con el nombre del asistente
-      roleDescription: 'a data analyst AI assistant for ecommerce stores', // Rol específico de Echo
+      assistantId: 'echo',
+      roleDescription: 'a data analyst AI assistant for ecommerce stores',
       tone: tone as 'friendly' | 'professional' | 'playful' | 'direct',
       detailed,
       userId,
       prompt,
-      isFirstMessage: chatHistoryLength === 0, // isFirstMessage es true solo si chatHistoryLength es 0
-      chatHistoryLength: chatHistoryLength, // ✅ Pasa la longitud del historial ajustado
-      accountStoreKey: 'blue', // Asegúrate de que esta sea la storeKey correcta para tus settings
+      isFirstMessage: chatHistoryLength === 0,
+      chatHistoryLength: chatHistoryLength,
+      accountStoreKey: 'blue',
     });
   } else {
-    // Para prompts triviales, podemos dar un system prompt mínimo sin contexto del brain
-    // Esto es para ahorrar tokens en interacciones como "gracias" o "ok".
     systemPrompt = `You are Echo, a data analyst AI assistant for ecommerce stores. Use a warm, friendly and helpful tone.`;
   }
 
   try {
-    // ✅ Pasa el historial PROCESADO (potencialmente resumido)
-    const output = await askEcho(prompt, intent, finalHistoryForLLM, systemPrompt);
-    return NextResponse.json({ output, tool: intent.tool, model: intent.model });
+    // 💡 CAMBIO CLAVE: askEcho ahora devolverá un ReadableStream directamente.
+    const stream = await askEcho(prompt, intent, finalHistoryForLLM, systemPrompt);
+    
+    return new NextResponse(stream, {
+      headers: {
+        'Content-Type': 'text/plain',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+      },
+    });
   } catch (err) {
     console.error('❌ Echo API error:', err);
     return NextResponse.json({ error: 'AI request failed' }, { status: 500 });
