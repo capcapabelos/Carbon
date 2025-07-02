@@ -7,6 +7,15 @@ import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
 import type { ChatMessage } from '@/lib/ai/types'; // Importar ChatMessage
 
+// Asegurarse de que el tipo Message del summarizeChatHistory
+// esté alineado con lo que se le pasa.
+// Si no quieres modificar summarizeChatHistory.ts para añadir 'system'
+// entonces el historial que le pasas NO debe tener 'system'.
+interface SummarizeMessage { // ✅ NUEVO TIPO LOCAL
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export async function POST(req: NextRequest) {
   const { prompt, userId, history } = await req.json();
 
@@ -39,41 +48,41 @@ export async function POST(req: NextRequest) {
   const isTrivialPrompt = /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(prompt.trim());
 
   // ✅ CLAVE: Procesar el historial recibido del cliente y asegurar los tipos.
-  // IMPORTANTE: Filtrar los mensajes de 'system' antes de pasarlos para resumen
-  // o para contar la longitud del historial de chat conversacional.
-  const processedHistory: ChatMessage[] = history
-    ? history.map((msg: { role: string; content: string }) => ({
-        // Aseguramos que el role sea uno de los tipos literales esperados
-        role: msg.role === 'user' ? 'user' : msg.role === 'assistant' ? 'assistant' : 'system',
-        content: msg.content,
-      }))
+  // Filtramos y TRASFORMAMOS el historial para que coincida con el tipo esperado por summarizeChatHistory.
+  const processedClientHistory: SummarizeMessage[] = history
+    ? history
+        .filter((msg: { role: string; content: string }) => msg.role === 'user' || msg.role === 'assistant') // ✅ Primero filtramos
+        .map((msg: { role: string; content: string }) => ({
+          role: msg.role === 'user' ? 'user' : 'assistant', // ✅ Luego mapeamos para asegurar el tipo literal
+          content: msg.content,
+        }))
     : [];
 
-  // ✅ Filtramos para `summarizeChatHistory` y `chatHistoryLength`
-  // Solo los mensajes de 'user' y 'assistant' son relevantes para el historial conversacional.
-  const conversationalHistory = processedHistory.filter(
-    (msg) => msg.role === 'user' || msg.role === 'assistant'
-  );
-
-  const userMessagesInHistory = conversationalHistory.filter((msg: ChatMessage) => msg.role === 'user').length;
+  const userMessagesInHistory = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
   const chatHistoryLength = userMessagesInHistory;
   // --------------------------------------------------------
 
   // ✅ NUEVA LÓGICA DE RESUMEN "PAPILLA" EN EL BACKEND:
+  // finalHistoryForLLM sigue siendo ChatMessage[] porque se pasará a askSofia (que sí soporta 'system')
   let finalHistoryForLLM: ChatMessage[] = [];
   
-  // Si no es un prompt trivial Y hay historial conversacional
-  if (!isTrivialPrompt && conversationalHistory.length > 0) {
-      // Si el historial conversacional tiene más de 2 mensajes (U, A, U), ya lo consideramos apto para "papilla"
-      if (conversationalHistory.length > 2) {
-          console.log(`💬 API: Historial de ${conversationalHistory.length} mensajes conversacionales recibido. Resumiendo a "papilla" para Sofía...`);
-          // ✅ Pasamos solo el historial conversacional a summarizeChatHistory
-          // Aquí summarizeChatHistory recibirá el tipo correcto (sin 'system' roles)
-          finalHistoryForLLM = await summarizeChatHistory(conversationalHistory);
+  // Si no es un prompt trivial Y hay historial para resumir
+  if (!isTrivialPrompt && processedClientHistory.length > 0) { // Usamos processedClientHistory aquí
+      // Si el historial tiene más de 2 mensajes (U, A, U), ya lo consideramos apto para "papilla"
+      if (processedClientHistory.length > 2) {
+          console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido. Resumiendo a "papilla" para Sofía...`);
+          // ✅ Pasamos solo el historial conversacional a summarizeChatHistory.
+          // El resultado de summarizeChatHistory es Message[], lo cual es asignable a ChatMessage[]
+          // (ya que ChatMessage es un superconjunto de Message).
+          finalHistoryForLLM = await summarizeChatHistory(processedClientHistory); // ✅ Pasar processedClientHistory
           console.log('✅ API: Historial FINAL "papilla" para Sofía:', finalHistoryForLLM);
       } else {
           // Si el historial es 1 o 2 mensajes (ej. [U1] o [U1, A1]), se pasa tal cual.
-          finalHistoryForLLM = conversationalHistory; // ✅ Pasamos el historial conversacional directamente
+          // Aquí necesitamos mapear explícitamente para asegurar que el tipo sea ChatMessage[]
+          finalHistoryForLLM = processedClientHistory.map(msg => ({
+            role: msg.role, // Esto será 'user' o 'assistant'
+            content: msg.content
+          })) as ChatMessage[]; // ✅ Aserción para asegurar que finalHistoryForLLM sea ChatMessage[]
           console.log('✅ API: Historial para Sofía enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
       }
   }
@@ -83,8 +92,6 @@ export async function POST(req: NextRequest) {
   let systemPrompt = '';
 
   // Genera el systemPrompt dinámico
-  // Solo lo generamos si el prompt del usuario no es trivial.
-  // La lógica de si es el "primer mensaje" para el saludo reside ahora completamente en getSystemPromptWithBrain.
   if (!isTrivialPrompt) {
     systemPrompt = await getSystemPromptWithBrain({
       assistantId: 'sofia',
