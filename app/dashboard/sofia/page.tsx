@@ -25,11 +25,10 @@ export default function SofiaPage() {
   ]);
   const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
   const [loading, setLoading] = useState(false);
-  // 💡 NUEVO ESTADO: Para el texto del asistente que se está escribiendo en tiempo real
   const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0)); // Ajustar el tamaño para los refs
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0));
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
@@ -69,7 +68,7 @@ export default function SofiaPage() {
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
-  }, [messages, loading, streamingAssistantText]); // Incluir streamingAssistantText para scroll en tiempo real
+  }, [messages, loading, streamingAssistantText]);
 
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
@@ -137,6 +136,8 @@ export default function SofiaPage() {
     setLoading(true);
     setStreamingAssistantText(null); // Asegurarse de que no haya texto anterior de streaming
 
+    let accumulatedContent = ''; // ✅ MOVIDO: Declarado aquí para que sea accesible en el catch
+
     try {
       const res = await fetch('/api/sofia', {
         method: 'POST',
@@ -152,8 +153,7 @@ export default function SofiaPage() {
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      let accumulatedContent = '';
-
+      
       // Función para leer el stream
       const readStream = async () => {
         while (true) {
@@ -185,8 +185,8 @@ export default function SofiaPage() {
       // Si hay un error, añadimos un mensaje de error si no se llegó a acumular nada
       setMessages(prev => {
         const newMessages = [...prev];
-        // Si el streamingAssistantText está vacío (no llegó nada) o es null, añade un mensaje de error
-        if (!accumulatedContent) { // Usamos accumulatedContent aquí para verificar si algo llegó
+        // Si accumulatedContent está vacío (no llegó nada) o solo es whitespace, añade un mensaje de error
+        if (!accumulatedContent.trim()) { // ✅ Usamos .trim() para verificar si hay contenido real
           newMessages.push({ from: assistantName.toLowerCase(), text: t('sofiaPage.contactError') });
         } else {
           // Si llegó algo pero hubo un error, se añadirá lo que llegó
