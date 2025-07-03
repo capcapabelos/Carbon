@@ -4,6 +4,8 @@
 
 import { NextResponse } from 'next/server';
 import { query } from '@/lib/db'; // Asegúrate de que esta ruta a tu función de consulta de DB sea correcta
+import { google } from 'googleapis';
+import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'
 
 // Lista DEFINITIVA de todos los tipos de servicio/integración que manejas
 // Esta lista debe ser consistente con las 'id' que usas en el frontend
@@ -63,18 +65,38 @@ export async function GET(request: Request) {
     for (const serviceType of SERVICE_TYPES) {
       const connection = connectionsMap.get(serviceType);
 
-      if (connection) { // Si encontramos una conexión en la DB para este serviceType
-        const isExpired = connection.expires_at && new Date(connection.expires_at) < new Date();
-        const connectedStatus = (connection.connection_status === 'connected' && !isExpired);
+      if (!connection) continue;
 
-        allIntegrationStatuses[serviceType] = {
-          connected: (isExpired) ? 'pending' : (connectedStatus ? 'connected' : (connection.connection_status || 'disconnected')),
-          lastUsed: connection.last_used_at,
-          expiresAt: connection.expires_at,
-          // Puedes añadir connection.error si quieres propagar errores específicos de la DB
-          // error: connection.error || null
-        };
+      let expires_at = connection.expires_at ? new Date(connection.expires_at) : null;
+      const isExpiringSoon = expires_at && (expires_at.getTime() - Date.now() < 5 * 60 * 1000); // less than 5 mins
+      let connection_status = connection.connection_status;
+
+      if (isExpiringSoon && connection.refresh_token) {
+        // console.log('isExpiringSoon', serviceType);
+        const { accessToken, expiresAt } = await refreshAccessToken(serviceType, connection.refresh_token);
+        // console.log('Renewed Token', accessToken, expiresAt, new Date());
+        expires_at = expiresAt;
+        connection_status = 'connected';
+        await query(
+          `UPDATE api_connections SET access_token = $1,connection_status = $2, expires_at = to_timestamp($3) WHERE user_id = $4 AND service_type = $5`,
+          [accessToken, connection_status, Math.floor(expiresAt.getTime() / 1000), userId, serviceType]
+        );
+        // console.log('isExpired 0', serviceType, isExpired, expires_at);
+
       }
+      // console.log(connection_status);
+      const isExpired = expires_at && new Date(expires_at) < new Date();
+      const connectedStatus = (connection_status === 'connected' && !isExpired);
+      // console.log('isExpired 1', serviceType, isExpired, connectedStatus);
+
+      allIntegrationStatuses[serviceType] = {
+        connected: isExpired ? 'pending' : (connectedStatus ? 'connected' : (connection.connection_status || 'disconnected')),
+        lastUsed: connection.last_used_at,
+        expiresAt: expires_at?.toISOString() ?? '',
+        // Puedes añadir connection.error si quieres propagar errores específicos de la DB
+        // error: connection.error || null
+      };
+
       // Si no hay 'connection', ya está en 'disconnected' por la inicialización previa
     }
 
