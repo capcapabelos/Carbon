@@ -13,13 +13,27 @@ export default function NewLandingLayout() {
   return (
     <div>
       <NewNavbar />
-      <main>
-        <NewHero /> 
-        <ChamaIntroSection />        {/* 👈 esto debe estar */}
+      <main
+        // ¡¡¡AQUÍ ES DONDE DEBEMOS ELIMINAR EL FONDO NEGRO!!!
+        style={{
+          // Elimina la línea 'background-color: rgb(0, 0, 0);' o 'background-color: #000;'
+          // O cualquier propiedad 'background' que tenga un valor sólido como rgb(0,0,0)
+          // Si tiene otras propiedades aquí, mantenlas, pero borra solo la del background.
+          // Por ejemplo, si tienes esto:
+          // background: 'rgb(0,0,0)',
+          // position: 'relative',
+          // height: '100vh',
+          // width: '100vw',
+          // ...
+          // Simplemente borra la línea que define el 'background' o 'background-color'.
+        }}
+      >
+        <NewHero />
+        <ChamaIntroSection /> {/* 👈 esto debe estar */}
         <ChamaTeamSection />
         <ChamaFeatureSection /> {/* 👈 nueva sección con los Chamas */}
         <ImageBannerSection />
-        <IntegrationSection /> 
+        <IntegrationSection />
         <TestimonialsSection />
         <NewCTA />
         <Footer />

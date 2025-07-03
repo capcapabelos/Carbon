@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Check, Sparkles, Menu, ArrowLeft } from 'lucide-react'; // Importamos Check, Sparkles, Menu, ArrowLeft
+import { Send, Plus, Check, Sparkles, Menu, ArrowLeft } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -25,28 +25,30 @@ export default function EchoPage() {
   ]);
   const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
   const [loading, setLoading] = useState(false);
+  // 💡 NUEVO ESTADO: Para el texto del asistente que se está escribiendo en tiempo real
+  const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const messageRefs = useMessageRefs(messages.length);
+  // 💡 AJUSTE: El tamaño de messageRefs debe considerar el mensaje en streaming
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0));
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
-  const [isMobile, setIsMobile] = useState(false); // New state to track mobile size
-  const [showMobileSidebar, setShowMobileSidebar] = useState(false); // New state for mobile sidebar visibility
+  const [isMobile, setIsMobile] = useState(false);
+  const [showMobileSidebar, setShowMobileSidebar] = useState(false);
 
-  // Colores y gradientes de Echo (Verde)
-  const primaryColor = '#22C55E'; // Color verde principal
-  const echoGradient = 'linear-gradient(135deg, #10B981, #22C55E)'; // Un gradiente vibrante de verde
-  const accentColorLightMode = '#15803D'; // Un verde ligeramente más oscuro para acentos en modo claro
-
-  // Colores dinámicos basados en el modo oscuro
-  const userBubbleBg = echoGradient; // Las burbujas del usuario siempre con el gradiente de Echo
+  // Colores y gradientes para una UI limpia, serena y profesional (Verde)
+  const primaryColor = '#10B981';
+  const accentColor = darkMode ? '#059669' : '#047857';
+  const userBubbleBg = primaryColor;
   const userBubbleText = '#fff';
-  const assistantBubbleBg = darkMode ? '#2d3748' : '#f0f4f8'; // Azul grisáceo oscuro / Gris claro
-  const assistantBubbleText = darkMode ? '#e2e8f0' : '#2d3748'; // Blanco grisáceo / Azul grisáceo oscuro
-  const pageBg = darkMode ? '#1a202c' : '#f8fbfc'; // Fondo más oscuro / Fondo muy claro
-  const sidebarBg = darkMode ? echoGradient : 'linear-gradient(135deg, #BBF7D0, #DCFCE7)'; // Gradiente inverso para sidebar claro
-  const textColor = darkMode ? '#e2e8f0' : '#2d3748';
-  const borderColor = darkMode ? '#4a5568' : '#cbd5e0'; // Bordes sutiles
+
+  // Ajustes de colores para un look más sereno y profesional
+  const assistantBubbleBg = darkMode ? '#262626' : '#E5E7EB';
+  const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
+  const pageBg = darkMode ? '#171717' : '#F9FAFB';
+  const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
+  const textColor = darkMode ? '#E0E0E0' : '#374151';
+  const borderColor = darkMode ? '#333333' : '#D1D5DB';
 
   // --- Effect for Mobile View Detection ---
   useEffect(() => {
@@ -54,7 +56,7 @@ export default function EchoPage() {
     const handleMediaQueryChange = (event: MediaQueryListEvent) => {
       setIsMobile(event.matches);
       if (!event.matches) {
-        setShowMobileSidebar(false); // Hide sidebar if transitioning to desktop
+        setShowMobileSidebar(false);
       }
     };
 
@@ -63,11 +65,12 @@ export default function EchoPage() {
     return () => {
       mediaQuery.removeEventListener('change', handleMediaQueryChange);
     };
-  }, []); // Run only once on mount
+  }, []);
 
   useEffect(() => {
+    // 💡 AJUSTE: Incluir streamingAssistantText para un scroll suave mientras se escribe
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
-  }, [messages, loading]);
+  }, [messages, loading, streamingAssistantText]);
 
   // Función para guardar en el Brain
   const saveToBrain = async (text: string, messageIndex: number) => {
@@ -126,33 +129,72 @@ export default function EchoPage() {
     }
     const currentUserId = user.id;
 
+    const prevHistory = messages.slice(-10).filter(m => m.from === 'user' || m.from === assistantName.toLowerCase())
+      .map(m => ({ role: m.from === 'user' ? 'user' : 'assistant', content: m.text }));
+
     const userMessage = { from: 'user', text: value };
     setMessages(prev => [...prev, userMessage]);
     if (inputRef.current) inputRef.current.value = '';
 
-    const prevHistory = messages.slice(-10).filter(m => m.from === 'user' || m.from === assistantName.toLowerCase())
-      .map(m => ({ role: m.from === 'user' ? 'user' : 'assistant', content: m.text }));
-
     setLoading(true);
+    setStreamingAssistantText(null); // 💡 LIMPIAR: Asegurarse de que no haya texto anterior de streaming
+
+    let accumulatedContent = ''; // 💡 DECLARACIÓN: Fuera del try-catch para alcance
+
     try {
-      const res = await fetch('/api/echo', {
+      const res = await fetch('/api/echo', { // ✅ RUTA CORRECTA: /api/echo
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify({ prompt: value, userId: currentUserId, history: prevHistory }),
       });
 
-      const data = await res.json();
-      if (data.output) {
-        setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: data.output }]);
-        if (value.length > 8) {
-          const summary = summarizeMessage(value);
-          setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
-        }
-      } else {
-        setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: t('echoPage.processError') }]);
+      if (!res.ok || !res.body) {
+        throw new Error(`HTTP error! status: ${res.status}`);
       }
-    } catch {
-      setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: t('echoPage.contactError') }]);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+
+      // Función para leer el stream
+      const readStream = async () => {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          const chunk = decoder.decode(value, { stream: true });
+          accumulatedContent += chunk;
+          setStreamingAssistantText(accumulatedContent); // 💡 ACTUALIZAR: Estado del texto en streaming
+        }
+      };
+
+      await readStream(); // Inicia la lectura del stream
+
+      // 💡 FINALIZAR STREAMING: Añade el mensaje completo al array de mensajes
+      setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: accumulatedContent }]);
+      setStreamingAssistantText(null); // 💡 LIMPIAR: Estado de streaming una vez completado
+
+      if (value.length > 8) {
+        const summary = summarizeMessage(value);
+        setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+      }
+
+    } catch (error) {
+      console.error('Error fetching stream:', error);
+      // 💡 MANEJO DE ERRORES: Añadir mensaje de error si no se acumuló contenido real
+      setMessages(prev => {
+        const newMessages = [...prev];
+        if (!accumulatedContent.trim()) {
+          newMessages.push({ from: assistantName.toLowerCase(), text: t('echoPage.contactError') });
+        } else {
+          // Si llegó algo pero hubo un error, se añade lo que llegó con un mensaje de error parcial
+          newMessages.push({ from: assistantName.toLowerCase(), text: accumulatedContent + "\n\n" + t('echoPage.processErrorPartial') });
+        }
+        return newMessages;
+      });
+      setStreamingAssistantText(null); // Limpiar el estado de streaming incluso con error
     } finally {
       setLoading(false);
     }
@@ -163,8 +205,10 @@ export default function EchoPage() {
       { from: assistantName.toLowerCase(), text: t('echoPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
+    setSaveAnimationStatus({}); // Limpiar estado de animación al iniciar nuevo chat
+    setStreamingAssistantText(null); // 💡 LIMPIAR: También al iniciar nuevo chat
     if (isMobile) {
-      setShowMobileSidebar(false); // Close sidebar after starting new chat on mobile
+      setShowMobileSidebar(false);
     }
   };
 
@@ -175,12 +219,11 @@ export default function EchoPage() {
       const relativeOffset = messageElement.offsetTop - container.offsetTop;
       container.scrollTo({ top: relativeOffset - 40, behavior: 'smooth' });
       if (isMobile) {
-        setShowMobileSidebar(false); // Close sidebar after clicking history item on mobile
+        setShowMobileSidebar(false);
       }
     }
   };
 
-  // Conditional rendering for loading and not authenticated states
   if (!isLoaded) {
     return (
       <div style={{
@@ -219,6 +262,12 @@ export default function EchoPage() {
     );
   }
 
+  // 💡 COMBINAR MENSAJES: Para la renderización
+  const allMessagesToRender = [...messages];
+  if (streamingAssistantText !== null) {
+    allMessagesToRender.push({ from: assistantName.toLowerCase(), text: streamingAssistantText });
+  }
+
   return (
     <div
       style={{
@@ -227,11 +276,11 @@ export default function EchoPage() {
         background: pageBg,
         color: textColor,
         fontFamily: `'Inter', 'Segoe UI', sans-serif`,
-        borderRadius: isMobile ? '0' : '1rem', // No border radius on mobile for full screen
+        borderRadius: isMobile ? '0' : '1rem',
         overflow: 'hidden',
         transition: 'background 0.3s ease, color 0.3s ease, border-radius 0.3s ease',
-        boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', // No shadow on mobile
-        flexDirection: isMobile ? 'column' : 'row', // Stack vertically on mobile
+        boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)',
+        flexDirection: isMobile ? 'column' : 'row',
       }}
     >
       {/* Mobile Header (Conditional) */}
@@ -242,8 +291,8 @@ export default function EchoPage() {
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '1rem',
-            backgroundColor: darkMode ? '#1a202c' : '#f8fbfc', // Match pageBg
-            borderBottom: darkMode ? '1px solid #2d3748' : '1px solid #e2e8f0',
+            backgroundColor: pageBg,
+            borderBottom: `1px solid ${borderColor}`,
             flexShrink: 0,
           }}
         >
@@ -263,26 +312,25 @@ export default function EchoPage() {
             <Menu size={24} />
             <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{assistantName}</span>
           </button>
-          {/* Optional: Add a profile picture or more controls here */}
         </div>
       )}
 
       {/* Sidebar (Conditional Rendering and Positioning for Mobile) */}
       <aside
         style={{
-          width: isMobile ? '100%' : '300px', // Full width on mobile
-          height: isMobile ? '100vh' : '100%', // Full height on mobile
-          position: isMobile ? 'fixed' : 'relative', // Fixed on mobile, relative on desktop
+          width: isMobile ? '100%' : '300px',
+          height: isMobile ? '100vh' : '100%',
+          position: isMobile ? 'fixed' : 'relative',
           top: 0,
-          left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0', // Slide in/out
+          left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
           background: sidebarBg,
-          color: darkMode ? '#fff' : '#2d3748',
+          color: textColor,
           padding: '2rem 1.5rem',
           display: 'flex',
           flexDirection: 'column',
-          borderRight: isMobile ? 'none' : (darkMode ? '1px solid #2d3748' : '1px solid #e2e8f0'), // No border on mobile sidebar
+          borderRight: isMobile ? 'none' : `1px solid ${borderColor}`,
           transition: 'left 0.3s ease, background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
-          zIndex: 100, // Ensure sidebar is on top on mobile
+          zIndex: 100,
         }}
       >
         {/* Mobile Sidebar Header */}
@@ -294,7 +342,7 @@ export default function EchoPage() {
               style={{
                 background: 'none',
                 border: 'none',
-                color: darkMode ? '#fff' : '#2d3748',
+                color: textColor,
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
@@ -312,24 +360,24 @@ export default function EchoPage() {
             style={{
               width: '100%',
               height: '160px',
-              backgroundColor: darkMode ? '#2d3748' : '#fff',
-              borderRadius: '1.25rem',
+              backgroundColor: darkMode ? '#262626' : '#FFFFFF',
+              borderRadius: '0.75rem',
               marginBottom: '1.5rem',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               fontWeight: 600,
               fontSize: '1.1rem',
-              color: darkMode ? '#a0aec0' : '#4a5568',
-              boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
+              color: darkMode ? '#A0A0A0' : '#6B7280',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
               transition: 'background-color 0.3s ease, color 0.3s ease',
             }}
           >
             [ Echo Image Placeholder ]
           </div>
 
-          <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem', color: darkMode ? '#fff' : '#2d3748' }}>{assistantName}</h2>
-          <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5, color: darkMode ? '#e2e8f0' : '#4a5568' }}>
+          <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem', color: textColor }}>{assistantName}</h2>
+          <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5, color: textColor }}>
             {t('echoPage.assistantRole')}
           </p>
 
@@ -339,10 +387,10 @@ export default function EchoPage() {
               marginTop: '2rem',
               marginBottom: '1rem',
               padding: '0.8rem 1.25rem',
-              background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff',
-              color: darkMode ? '#fff' : primaryColor,
+              background: 'none',
+              color: primaryColor,
               borderRadius: '0.75rem',
-              border: `1px solid ${darkMode ? '#4a5568' : accentColorLightMode}`,
+              border: `1px solid ${borderColor}`,
               fontWeight: 600,
               cursor: 'pointer',
               width: '100%',
@@ -351,10 +399,17 @@ export default function EchoPage() {
               justifyContent: 'center',
               gap: '0.5rem',
               transition: 'all 0.2s ease',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
+              boxShadow: '0 2px 5px rgba(0,0,0,0.05)',
+              backgroundColor: darkMode ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.02)',
             }}
-            onMouseEnter={e => e.currentTarget.style.transform = 'translateY(-2px)'}
-            onMouseLeave={e => e.currentTarget.style.transform = 'translateY(0)'}
+            onMouseEnter={e => {
+              e.currentTarget.style.transform = 'translateY(-2px)';
+              e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)';
+            }}
+            onMouseLeave={e => {
+              e.currentTarget.style.transform = 'translateY(0)';
+              e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)';
+            }}
           >
             <Sparkles size={18} /> {t('echoPage.newChatButton')}
           </button>
@@ -367,10 +422,10 @@ export default function EchoPage() {
             overflowY: 'auto',
             paddingRight: '0.5rem',
             scrollbarWidth: 'thin',
-            scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
+            scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
           }}
         >
-          <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1rem', color: darkMode ? '#e2e8f0' : '#2d3748' }}>{t('echoPage.historyTitle')}</h4>
+          <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1rem', color: textColor }}>{t('echoPage.historyTitle')}</h4>
           <ul style={{ listStyle: 'none', padding: 0 }}>
             {historyItems.map((item, idx) => (
               <li key={idx} style={{ marginBottom: '0.75rem' }}>
@@ -384,7 +439,7 @@ export default function EchoPage() {
                     background: 'none',
                     border: 'none',
                     borderRadius: '0.5rem',
-                    color: darkMode ? '#a0aec0' : '#4a5568',
+                    color: textColor,
                     fontSize: '0.875rem',
                     cursor: 'pointer',
                     whiteSpace: 'nowrap',
@@ -394,11 +449,11 @@ export default function EchoPage() {
                   }}
                   onMouseEnter={e => {
                     e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
-                    e.currentTarget.style.color = darkMode ? '#fff' : '#000';
+                    e.currentTarget.style.color = darkMode ? '#FFFFFF' : '#1F2937';
                   }}
                   onMouseLeave={e => {
                     e.currentTarget.style.backgroundColor = 'transparent';
-                    e.currentTarget.style.color = darkMode ? '#a0aec0' : '#4a5568';
+                    e.currentTarget.style.color = textColor;
                   }}
                 >
                   {item.summary}
@@ -406,7 +461,7 @@ export default function EchoPage() {
               </li>
             ))}
             {historyItems.length === 0 && (
-              <p style={{ fontSize: '0.875rem', color: darkMode ? '#a0aec0' : '#718096' }}>
+              <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
                 {t('echoPage.noHistory')}
               </p>
             )}
@@ -418,13 +473,13 @@ export default function EchoPage() {
       <section
         style={{
           flex: 1,
-          display: isMobile && showMobileSidebar ? 'none' : 'flex', // Hide chat section if mobile sidebar is open
+          display: isMobile && showMobileSidebar ? 'none' : 'flex',
           flexDirection: 'column',
-          padding: isMobile ? '1rem' : '2.5rem 3rem', // Reduced padding for mobile
-          paddingTop: isMobile ? '1rem' : '2.5rem', // Adjust top padding for mobile header
+          padding: isMobile ? '1rem' : '2.5rem 3rem',
+          paddingTop: isMobile ? '1rem' : '2.5rem',
           background: pageBg,
           transition: 'background 0.3s ease',
-          width: isMobile ? '100%' : 'auto', // Full width on mobile
+          width: isMobile ? '100%' : 'auto',
         }}
       >
         {/* Welcome Section (hidden on mobile for full chat experience) */}
@@ -435,7 +490,7 @@ export default function EchoPage() {
                 fontSize: '2.8rem',
                 fontWeight: 800,
                 marginBottom: '0.5rem',
-                color: darkMode ? '#fff' : '#2d3748',
+                color: textColor,
                 letterSpacing: '-0.03em',
               }}
             >
@@ -450,16 +505,17 @@ export default function EchoPage() {
           style={{
             flex: 1,
             overflowY: 'auto',
-            paddingRight: isMobile ? '0' : '1rem', // No right padding on mobile
+            paddingRight: isMobile ? '0' : '1rem',
             paddingBottom: '1rem',
             display: 'flex',
             flexDirection: 'column',
-            gap: '1rem',
+            gap: '0.75rem',
             scrollbarWidth: 'thin',
-            scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
+            scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
           }}
         >
-          {messages.map((msg, i) => (
+          {/* 💡 RENDERIZAR: Usa allMessagesToRender */}
+          {allMessagesToRender.map((msg, i) => (
             <div
               key={i}
               ref={messageRefs[i]}
@@ -467,28 +523,29 @@ export default function EchoPage() {
                 alignSelf: msg.from === 'user' ? 'flex-end' : 'flex-start',
                 background: msg.from === 'user' ? userBubbleBg : assistantBubbleBg,
                 color: msg.from === 'user' ? userBubbleText : assistantBubbleText,
-                padding: '0.75rem 1rem', // Slightly smaller padding for bubbles on mobile
-                borderRadius: '1.25rem',
-                borderTopLeftRadius: msg.from === 'user' ? '1.25rem' : '0.5rem',
-                borderTopRightRadius: msg.from === 'user' ? '0.5rem' : '1.25rem',
-                maxWidth: isMobile ? '85%' : '75%', // Wider bubbles on mobile
-                boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
+                padding: '0.8rem 1.2rem',
+                borderRadius: '1.2rem',
+                borderTopLeftRadius: msg.from === 'user' ? '1.2rem' : '0.6rem',
+                borderTopRightRadius: msg.from === 'user' ? '0.6rem' : '1.2rem',
+                maxWidth: isMobile ? '88%' : '70%',
+                boxShadow: '0 2px 6px rgba(0,0,0,0.08)',
                 position: 'relative',
                 transition: 'all 0.2s ease',
-                fontSize: isMobile ? '0.95rem' : 'inherit', // Slightly smaller text on mobile
+                fontSize: isMobile ? '0.9rem' : '0.95rem',
               }}
             >
               <MarkdownMessage text={msg.text} />
-              {msg.from !== 'user' && (
+              {/* 💡 CONDICIÓN: Muestra el botón solo si NO es el mensaje en streaming */}
+              {msg.from !== 'user' && msg.text !== streamingAssistantText && (
                 <button
                   onClick={() => saveToBrain(msg.text, i)}
                   title="Guardar en Brain"
                   style={{
                     position: 'absolute',
                     bottom: '-8px',
-                    right: '-8px', // Always on the right for assistant bubbles
-                    backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'),
-                    color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'),
+                    right: '-8px',
+                    backgroundColor: saveAnimationStatus[i] ? '#28A745' : (darkMode ? '#333333' : '#E0E0E0'),
+                    color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#A0A0A0' : '#718096'),
                     borderRadius: '50%',
                     padding: '6px',
                     display: 'flex',
@@ -496,13 +553,13 @@ export default function EchoPage() {
                     justifyContent: 'center',
                     border: 'none',
                     cursor: 'pointer',
-                    boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
+                    boxShadow: '0 1px 3px rgba(0,0,0,0.15)',
                     transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
-                    transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)',
+                    transform: saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(1)',
                   }}
-                  onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(0.9)')}
-                  onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
-                  onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
+                  onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(0.95)')}
+                  onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(1)')}
+                  onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(1)')}
                 >
                   {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />}
                 </button>
@@ -510,26 +567,27 @@ export default function EchoPage() {
             </div>
           ))}
 
-          {loading && (
+          {/* 💡 CONDICIÓN: El indicador de carga se muestra SOLO si 'loading' es true Y no hay texto en streaming */}
+          {loading && streamingAssistantText === null && (
             <div
               style={{
                 alignSelf: 'flex-start',
                 background: assistantBubbleBg,
                 color: assistantBubbleText,
                 padding: '0.75rem 1.25rem',
-                borderRadius: '1.25rem',
-                borderTopLeftRadius: '0.5rem',
-                maxWidth: isMobile ? '85%' : '50%', // Wider on mobile, consistent with other assistant bubbles
+                borderRadius: '1.2rem',
+                borderTopLeftRadius: '0.6rem',
+                maxWidth: isMobile ? '88%' : '50%',
                 boxShadow: '0 2px 6px rgba(0,0,0,0.05)',
                 display: 'flex',
                 gap: '0.5rem',
                 alignItems: 'center',
               }}
             >
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.2s' }} />
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.4s' }} />
-              <style>{`@keyframes bounce { 0% { transform: translateY(0); opacity: 0.7; } 100% { transform: translateY(-6px); opacity: 1; } }`}</style>
+              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
+              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.2s' }} />
+              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.4s' }} />
+              <style>{`@keyframes bounce { 0% { transform: translateY(0); opacity: 0.7; } 100% { transform: translateY(-4px); opacity: 1; } }`}</style>
             </div>
           )}
         </div>
@@ -539,9 +597,9 @@ export default function EchoPage() {
           onSubmit={handleSubmit}
           style={{
             flexShrink: 0,
-            padding: '1rem 0', // Adjusted padding for mobile
+            padding: '1rem 0',
             display: 'flex',
-            gap: '0.75rem', // Slightly smaller gap for mobile
+            gap: '0.75rem',
             alignItems: 'center',
             backgroundColor: pageBg,
             borderTop: `1px solid ${borderColor}`,
@@ -556,33 +614,33 @@ export default function EchoPage() {
             disabled={loading}
             style={{
               flex: 1,
-              padding: '1rem 1.25rem', // Adjusted padding for input on mobile
-              borderRadius: '2rem',
+              padding: '0.9rem 1.25rem',
+              borderRadius: '2.5rem',
               border: `1px solid ${borderColor}`,
-              fontSize: '1rem', // Slightly smaller font size for input on mobile
-              backgroundColor: darkMode ? '#2d3748' : '#fff',
+              fontSize: '0.95rem',
+              backgroundColor: darkMode ? '#262626' : '#FFFFFF',
               color: textColor,
-              boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)',
+              boxShadow: 'inset 0 1px 4px rgba(0,0,0,0.07)',
               transition: 'all 0.2s ease',
               outline: 'none',
             }}
             onFocus={e => {
               e.target.style.borderColor = primaryColor;
-              e.target.style.boxShadow = `0 0 0 3px ${primaryColor}40`;
+              e.target.style.boxShadow = `0 0 0 3px ${primaryColor}40, inset 0 1px 4px rgba(0,0,0,0.07)`;
             }}
             onBlur={e => {
               e.target.style.borderColor = borderColor;
-              e.target.style.boxShadow = 'inset 0 1px 3px rgba(0,0,0,0.05)';
+              e.target.style.boxShadow = 'inset 0 1px 4px rgba(0,0,0,0.07)';
             }}
           />
           <button
             type="submit"
             disabled={loading}
             style={{
-              background: echoGradient,
+              background: primaryColor,
               color: '#fff',
               border: 'none',
-              padding: '0.8rem', // Adjusted padding for send button on mobile
+              padding: '0.9rem',
               borderRadius: '50%',
               display: 'flex',
               alignItems: 'center',
@@ -596,7 +654,7 @@ export default function EchoPage() {
             onMouseDown={e => { if (!loading) e.currentTarget.style.transform = 'scale(0.95)'; }}
             onMouseUp={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
           >
-            <Send size={20} /> {/* Slightly smaller icon on mobile */}
+            <Send size={20} />
           </button>
         </form>
       </section>

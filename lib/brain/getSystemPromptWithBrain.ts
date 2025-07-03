@@ -118,7 +118,7 @@ export async function getSystemPromptWithBrain({
   // `chatHistoryLength === 0` significa el primer mensaje del usuario
   if (chatHistoryLength === 0) { // Si es la PRIMERA interacción del usuario
       dynamicPersonalizationInstructions = `
-      ¡**Utiliza la indormacion del usurio para dar tu primera respuesta como saludo cordial y actitud proactiva porque tu estas para ayudarle con su tienda.**
+      ¡**Utiliza la indormacion del usurio para dar tu primera respuesta como saludo cordial y actitud proactiva.**
 
       
       `;

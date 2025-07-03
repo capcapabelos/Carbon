@@ -1,5 +1,5 @@
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
-import type { AiIntent } from '@/lib/ai/types';
+import type { AiIntent, ChatMessage } from '@/lib/ai/types';
 
 const defaultPrompt = `You are Mara, a growth-focused AI strategist for ecommerce businesses.
 
@@ -16,13 +16,15 @@ Job: Help store owners make better decisions and grow. Be clear and decisive.
 export async function askMara(
   prompt: string,
   intent: AiIntent,
-  history: any[] = [],
+  history: ChatMessage[] = [], // ✅ Asegurar que history sea ChatMessage[] aquí
   systemPrompt: string = defaultPrompt
-) {
+): Promise<ReadableStream> { // 💡 CAMBIO: Ahora devuelve un ReadableStream
+  // askBaseAI ahora estará configurado para devolver un ReadableStream
   return await askBaseAI({
     prompt,
     intent,
     systemPrompt,
     history,
+    stream: true, // ✅ Nuevo parámetro para indicar que queremos streaming
   });
 }

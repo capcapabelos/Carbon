@@ -4,10 +4,18 @@ import { askMara } from '@/lib/ai/clients/askMara';
 import { detectMaraIntent } from '@/lib/ai/intent/mara';
 import { sql } from '@vercel/postgres';
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
-import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory'; // ✅ IMPORTAMOS AQUÍ
+import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
+import type { ChatMessage } from '@/lib/ai/types'; // ✅ Importar ChatMessage
+
+// Definimos un tipo local para asegurar que los mensajes que se pasan a summarizeChatHistory
+// solo tengan roles 'user' o 'assistant', como lo espera esa función.
+interface SummarizeMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
 
 export async function POST(req: NextRequest) {
-  const { prompt, userId, history } = await req.json(); // `history` es el array de mensajes "crudo" del cliente (ej. hasta 10 mensajes)
+  const { prompt, userId, history } = await req.json();
 
   if (!prompt) {
     return NextResponse.json({ error: 'Missing prompt' }, { status: 400 });
@@ -15,7 +23,6 @@ export async function POST(req: NextRequest) {
 
   const intent = detectMaraIntent(prompt, true);
 
-  // 🔍 Obtener ajustes del usuario
   let tone = 'friendly';
   let detailed = true;
 
@@ -34,32 +41,38 @@ export async function POST(req: NextRequest) {
     console.warn('⚠️ No assistant_settings found for Mara:', err);
   }
 
-  // 🔍 Detectar si el mensaje es trivial
   const isTrivialPrompt = /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(prompt.trim());
 
-  // ✅ CLAVE: Calcula la longitud del historial de chat, contando solo mensajes de usuario
-  const userMessagesInHistory = history ? history.filter((msg: any) => msg.role === 'user').length : 0;
-  const chatHistoryLength = userMessagesInHistory; // Ahora esto representa el número de preguntas del usuario.
+  // ✅ PROCESAMIENTO QUIRÚRGICO DEL HISTORIAL:
+  const processedClientHistory: SummarizeMessage[] = history
+    ? history
+        .filter((msg: { role: string; content: string }) => msg.role === 'user' || msg.role === 'assistant')
+        .map((msg: { role: string; content: string }) => ({
+          role: msg.role === 'user' ? 'user' : 'assistant',
+          content: msg.content,
+        }))
+    : [];
+
+  const userMessagesInHistory = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
+  const chatHistoryLength = userMessagesInHistory;
   // --------------------------------------------------------
 
-  // ✅ NUEVA LÓGICA DE RESUMEN "PAPILLA" EN EL BACKEND:
-  let finalHistoryForLLM: { role: string; content: string }[] = [];
+  // ✅ LÓGICA DE RESUMEN "PAPILLA":
+  let finalHistoryForLLM: ChatMessage[] = [];
   
-  // Si no es un prompt trivial Y hay historial recibido del cliente
-  if (!isTrivialPrompt && history && history.length > 0) {
-      // Si el historial tiene más de 2 mensajes (U, A, U), ya lo consideramos apto para "papilla"
-      if (history.length > 2) {
-          console.log(`💬 API: Historial de ${history.length} mensajes recibido. Resumiendo a "papilla" para Mara...`);
-          finalHistoryForLLM = await summarizeChatHistory(history);
+  if (!isTrivialPrompt && processedClientHistory.length > 0) {
+      if (processedClientHistory.length > 2) {
+          console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido. Resumiendo a "papilla" para Mara...`);
+          finalHistoryForLLM = await summarizeChatHistory(processedClientHistory);
           console.log('✅ API: Historial FINAL "papilla" para Mara:', finalHistoryForLLM);
       } else {
-          // Si el historial es 1 o 2 mensajes (ej. [U1] o [U1, A1]), se pasa tal cual.
-          finalHistoryForLLM = history; // Pasa el historial corto directamente
+          finalHistoryForLLM = processedClientHistory.map(msg => ({
+            role: msg.role,
+            content: msg.content
+          })) as ChatMessage[];
           console.log('✅ API: Historial para Mara enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
       }
   }
-  // Si isTrivialPrompt es true, finalHistoryForLLM seguirá siendo [], lo cual es correcto.
-
 
   let systemPrompt = '';
 
@@ -72,22 +85,23 @@ export async function POST(req: NextRequest) {
       userId,
       prompt,
       isFirstMessage: chatHistoryLength === 0,
-      chatHistoryLength: chatHistoryLength, // Pasamos el valor ajustado
+      chatHistoryLength: chatHistoryLength,
       accountStoreKey: 'blue',
     });
   } else {
     systemPrompt = `You are Mara, an AI copywriter for ecommerce stores. Use a warm, friendly and helpful tone.`;
   }
 
-  // console.log('📡 systemPrompt generado:\n', systemPrompt); // Puedes comentar esto si ya no lo necesitas
-
   try {
-    // ✅ Pasa el historial PROCESADO (potencialmente resumido)
-    const output = await askMara(prompt, intent, finalHistoryForLLM, systemPrompt);
-    return NextResponse.json({
-      output,
-      tool: intent.tool,
-      model: intent.model,
+    // 💡 CAMBIO CLAVE: askMara ahora devolverá un ReadableStream directamente.
+    const stream = await askMara(prompt, intent, finalHistoryForLLM, systemPrompt);
+    
+    return new NextResponse(stream, {
+      headers: {
+        'Content-Type': 'text/plain',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+      },
     });
   } catch (err) {
     console.error('❌ Mara API error:', err);

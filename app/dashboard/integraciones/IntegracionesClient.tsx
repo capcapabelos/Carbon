@@ -408,20 +408,6 @@ export default function IntegracionesClient() {
           ))}
         </div>
       </section>
-
-      {/* Request New Integration Section */}
-      <section className={styles.requestIntegrationSection}>
-        <h2 className={styles.requestIntegrationTitle}>¿No encuentras la integración que necesitas?</h2>
-        <p className={styles.requestIntegrationDescription}>
-          Estamos en constante expansión. Sugiere nuevas integraciones que te gustaría ver y nos pondremos a trabajar en ello.
-        </p>
-        <button
-          className={styles.suggestButton}
-          onClick={() => router.push('/dashboard/sugerencias')} // <-- ¡Aquí está el cambio!
-        >
-          Sugerir Integración
-        </button>
-      </section>
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
-import type { AiIntent } from '@/lib/ai/types';
+import type { AiIntent, ChatMessage } from '@/lib/ai/types';
 
 const defaultPrompt = `You are Thalia, a creative AI specialized in ecommerce product presentation, branding, and visual optimization.
 
@@ -15,13 +15,15 @@ You're a UI/UX ecommerce designer powered by AI.
 export async function askThalia(
   prompt: string,
   intent: AiIntent,
-  history: any[] = [],
+  history: ChatMessage[] = [], // ✅ Asegurar que history sea ChatMessage[] aquí
   systemPrompt: string = defaultPrompt
-) {
+): Promise<ReadableStream> { // 💡 CAMBIO: Ahora devuelve un ReadableStream
+  // askBaseAI ahora estará configurado para devolver un ReadableStream
   return await askBaseAI({
     prompt,
     intent,
     systemPrompt,
     history,
+    stream: true, // ✅ Nuevo parámetro para indicar que queremos streaming
   });
 }
