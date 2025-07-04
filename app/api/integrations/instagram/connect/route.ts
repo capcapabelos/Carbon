@@ -6,7 +6,7 @@ const facebookConfig = {
   clientId: process.env.FACEBOOK_APP_ID,
   clientSecret: process.env.FACEBOOK_APP_SECRET,
   redirectUri: process.env.INSTAGRAM_REDIRECT_URI,
-  scopes: ['instagram_basic']
+  scopes: []
 };
 
 export async function POST(request: Request) {
