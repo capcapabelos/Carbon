@@ -125,7 +125,7 @@ export async function getSystemPromptWithBrain({
   } else { // Para cualquier interacción posterior a la primera (chatHistoryLength >= 1)
       // Modificación: Reducimos las instrucciones para las interacciones posteriores
       dynamicPersonalizationInstructions = `
-      Mantén el enfoque en la consulta actual y proporciona respuestas útiles y bien estructuradas. Sé siempre **conciso y breve**, limitando tus respuestas a la información esencial y directa
+      Mantén el enfoque en la consulta actual y proporciona respuestas útiles y bien estructuradas. Tu tienes que hacer el trabajo. Sé  **conciso y orientado a las soluciones**, Sé ambicioso, tu objetivo es que el negocio del usurio crezca.
       
       `;
   }
