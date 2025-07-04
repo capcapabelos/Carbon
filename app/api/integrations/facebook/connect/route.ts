@@ -6,7 +6,7 @@ const facebookConfig = {
   clientId: process.env.FACEBOOK_APP_ID,
   clientSecret: process.env.FACEBOOK_APP_SECRET,
   redirectUri: process.env.FACEBOOK_REDIRECT_URI,
-  scopes: ['ads_read', 'ads_management', 'business_management', 'pages_show_list', 'email', 'public_profile']
+  scopes: ['email', 'public_profile']
 };
 
 export async function POST(request: Request) {
