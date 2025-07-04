@@ -51,7 +51,7 @@ export async function askBaseAI({
     },
   ];
 
-  const desiredCompletionMaxTokens = 350;
+  const desiredCompletionMaxTokens = 600;
 
   // askCoreAI ya está modificado para devolver ReadableStream si stream es true
   // y string si stream es false. La sobrecarga aquí ayuda a TypeScript a entenderlo.

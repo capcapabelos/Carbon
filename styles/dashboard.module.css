@@ -216,11 +216,11 @@
 .callToActionSection p {
   font-size: clamp(1.1rem, 2.5vw, 1.55rem);
   color: var(--cta-text-color);
-  line-height: 1.7;
+  line-height: 1.8; /* Ajuste para mayor espaciado entre líneas */
   max-width: 700px;
-  margin: 0 auto 1.5rem auto;
+  margin: 0 auto 2rem auto; /* Ajuste para mayor margen inferior */
   font-weight: 500;
-  letter-spacing: -0.01em;
+  letter-spacing: 0.02em; /* Nuevo: Espaciado de letras sutil */
   text-rendering: optimizeLegibility;
   text-align: center;
 }
@@ -291,70 +291,70 @@
 
 /* --- NUEVOS ESTILOS PARA LA RACHA DIARIA --- */
 .streakContainer {
-    position: absolute;
-    top: var(--spacing-lg); /* Un poco más de espacio arriba, usa tu variable de espaciado */
-    right: var(--spacing-lg); /* Un poco más de espacio a la derecha */
-    z-index: 100; /* Asegúrate de que esté por encima de casi todo */
-    background-color: var(--background-secondary); /* Usa tu color de fondo secundario */
-    padding: var(--spacing-sm) var(--spacing-md); /* Padding interno */
-    border-radius: 20px; /* Bordes redondeados para forma de pílula */
-    box-shadow: var(--shadow-default); /* Sombra suave para que destaque */
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-xs); /* Espacio entre el icono y el número */
-    border: 1px solid var(--border-color-light); /* Borde sutil */
-    transition: background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
-    cursor: pointer; /* Indicar que es interactivo */
+  position: absolute;
+  top: var(--spacing-lg); /* Un poco más de espacio arriba, usa tu variable de espaciado */
+  right: var(--spacing-lg); /* Un poco más de espacio a la derecha */
+  z-index: 100; /* Asegúrate de que esté por encima de casi todo */
+  background-color: var(--background-secondary); /* Usa tu color de fondo secundario */
+  padding: var(--spacing-sm) var(--spacing-md); /* Padding interno */
+  border-radius: 20px; /* Bordes redondeados para forma de pílula */
+  box-shadow: var(--shadow-default); /* Sombra suave para que destaque */
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs); /* Espacio entre el icono y el número */
+  border: 1px solid var(--border-color-light); /* Borde sutil */
+  transition: background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+  cursor: pointer; /* Indicar que es interactivo */
 }
 
 /* Opcional: efecto hover para la racha */
 .streakContainer:hover {
-    box-shadow: var(--shadow-hover);
-    transform: translateY(-2px); /* Ligeramente levantado */
+  box-shadow: var(--shadow-hover);
+  transform: translateY(-2px); /* Ligeramente levantado */
 }
 
 .streakInfo {
-    display: flex;
-    align-items: center;
-    font-size: 1.1rem; /* Tamaño del texto */
-    font-weight: var(--font-weight-bold);
-    color: var(--text-color-primary); /* Color del texto, se adapta al tema */
+  display: flex;
+  align-items: center;
+  font-size: 1.1rem; /* Tamaño del texto */
+  font-weight: var(--font-weight-bold);
+  color: var(--text-color-primary); /* Color del texto, se adapta al tema */
 }
 
 /* Los colores de la llama se pasan directamente como props en el TSX,
-   así que estas reglas CSS para .streakIcon ya no son estrictamente necesarias
-   para el color, pero pueden definir tamaño o transiciones si las quitas del JSX.
+  así que estas reglas CSS para .streakIcon ya no son estrictamente necesarias
+  para el color, pero pueden definir tamaño o transiciones si las quitas del JSX.
 */
 .streakIcon {
-    /* Puedes mantener el tamaño aquí o pasarlo como prop, como ya lo haces. */
-    /* width: 24px; */
-    /* height: 24px; */
-    /* Transición si quieres que el color del icono cambie suavemente al cambiar el tema */
-    transition: color 0.3s ease, fill 0.3s ease;
+  /* Puedes mantener el tamaño aquí o pasarlo como prop, como ya lo haces. */
+  /* width: 24px; */
+  /* height: 24px; */
+  /* Transición si quieres que el color del icono cambie suavemente al cambiar el tema */
+  transition: color 0.3s ease, fill 0.3s ease;
 }
 
 /* Asegurarte de que el color del texto de la racha se adapte al modo oscuro/claro */
 /* Esta regla es redundante si --text-color-primary ya se adapta */
 /* [data-theme='dark'] .streakInfo {
-    color: var(--text-color-primary);
+  color: var(--text-color-primary);
 } */
 
 /* NO ES NECESARIO si pasas color y fill como props en el TSX */
 /* [data-theme='dark'] .streakIcon {
-    color: #FFD700;
-    fill: #FFA500;
+  color: #FFD700;
+  fill: #FFA500;
 } */
 
 /* Ajustes para pantallas pequeñas */
 @media (max-width: 480px) {
-    .streakContainer {
-        top: var(--spacing-md);
-        right: var(--spacing-md);
-        padding: var(--spacing-xs) var(--spacing-sm);
-        font-size: 0.9rem;
-    }
-    .streakIcon {
-        width: 20px; /* Icono un poco más pequeño en móviles */
-        height: 20px;
-    }
+  .streakContainer {
+    top: var(--spacing-md);
+    right: var(--spacing-md);
+    padding: var(--spacing-xs) var(--spacing-sm);
+    font-size: 0.9rem;
+  }
+  .streakIcon {
+    width: 20px; /* Icono un poco más pequeño en móviles */
+    height: 20px;
+  }
 }
