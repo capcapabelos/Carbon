@@ -1,4 +1,4 @@
-// app/api/integrations/gmail/callback/route.ts
+// app/api/integrations/gmail/callback/route.ts  (renómbralo a instagram si aplica)
 import { NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 
@@ -35,28 +35,17 @@ export async function GET(request: Request) {
       throw new Error(`Failed to get access_token: ${JSON.stringify(tokenData)}`);
     }
 
-    // 2️⃣ Llama a Graph API /me para obtener id y username de Instagram
-    // ⚠️ Nota: Debes usar el Instagram Business Account ID asociado a la Página de Facebook
-    const profileResponse = await fetch(`https://graph.facebook.com/v12.0/me?fields=id,username&access_token=${access_token}`);
-    const profileData = await profileResponse.json();
-
-    const { id, username } = profileData;
-
-    console.log('Instagram profile data:', profileData);
-
-    // 3️⃣ Guarda en la DB
+    // 2️⃣ Guarda solo el token
     await query(
       `INSERT INTO api_connections 
-       (user_id, service_type, connection_status, access_token, profile_id, profile_username, last_used_at) 
-       VALUES ($1, 'instagram', 'connected', $2, $3, $4, NOW())
+       (user_id, service_type, connection_status, access_token, last_used_at) 
+       VALUES ($1, 'instagram', 'connected', $2, NOW())
        ON CONFLICT (user_id, service_type) 
        DO UPDATE SET 
          access_token = EXCLUDED.access_token,
-         profile_id = EXCLUDED.profile_id,
-         profile_username = EXCLUDED.profile_username,
          connection_status = EXCLUDED.connection_status,
          last_used_at = NOW()`,
-      [state, access_token, id || '', username || '']
+      [state, access_token]
     );
 
     const redirectUrl = new URL('/dashboard/settings', baseUrl);
