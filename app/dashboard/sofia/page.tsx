@@ -9,8 +9,7 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
-import type { ChatMessage, Role, ContentPart } from '@/lib/ai/types'; // Asegúrate de que ChatMessage tenga 'role: Role' y 'content: string | ContentPart[]'
-
+import type { ChatMessage, Role, ContentPart } from '@/lib/ai/types'; 
 
 interface ChatMessageWithFile extends ChatMessage {
   fileAttachment?: {
@@ -50,12 +49,10 @@ export default function SofiaPage() {
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const [attachedFilePreview, setAttachedFilePreview] = useState<string | null>(null);
 
-  // Colores y gradientes de Sofía (Naranja)
   const primaryColor = '#FF5722';
   const sofiaGradient = 'linear-gradient(135deg, #FF7043, #FF9800)';
   const accentColorLightMode = '#EA580C';
 
-  // Colores dinámicos basados en el modo oscuro
   const userBubbleBg = sofiaGradient;
   const userBubbleText = '#fff';
   const assistantBubbleBg = darkMode ? '#2d3748' : '#f0f4f8';
@@ -68,7 +65,6 @@ export default function SofiaPage() {
   const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
 
 
-  // --- Effect for Mobile View Detection ---
   useEffect(() => {
     const mediaQuery = window.matchMedia('(max-width: 767px)');
     const handleMediaQueryChange = (event: MediaQueryListEvent) => {
@@ -146,7 +142,6 @@ export default function SofiaPage() {
     const file = e.target.files?.[0];
     if (file) {
       setAttachedFile(file);
-      // Generar una previsualización si es una imagen
       if (file.type.startsWith('image/')) {
         const reader = new FileReader();
         reader.onloadend = () => {
@@ -154,7 +149,7 @@ export default function SofiaPage() {
         };
         reader.readAsDataURL(file);
       } else {
-        setAttachedFilePreview(null); // No hay preview para otros tipos (PDF, DOCX)
+        setAttachedFilePreview(null);
       }
       console.log('Archivo adjunto:', file.name, file.type);
     } else {
@@ -178,7 +173,7 @@ export default function SofiaPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const value = inputRef.current?.value.trim(); // Esto es el texto del input de usuario
+    const value = inputRef.current?.value.trim();
 
     if (!value && !attachedFile) return;
 
@@ -189,16 +184,15 @@ export default function SofiaPage() {
     }
     const currentUserId = user.id;
 
-    // ⭐ CREAR EL OBJETO DE MENSAJE DEL USUARIO CON LA INFORMACIÓN DEL ARCHIVO
     let userMessage: ChatMessageWithFile;
     if (attachedFile) {
         userMessage = {
             role: 'user',
-            content: value || '', // Puede ser solo el archivo sin texto, o el texto adjunto
+            content: value || '',
             fileAttachment: {
                 name: attachedFile.name,
                 type: attachedFile.type,
-                previewUrl: attachedFilePreview || undefined, // Solo para imágenes
+                previewUrl: attachedFilePreview || undefined,
             }
         };
     } else {
@@ -208,9 +202,8 @@ export default function SofiaPage() {
         };
     }
 
-    setMessages(prev => [...prev, userMessage]); // Añadir el mensaje al chat
+    setMessages(prev => [...prev, userMessage]);
 
-    // Limpiar el input de texto y los estados de archivo
     if (inputRef.current) inputRef.current.value = '';
     setAttachedFile(null);
     setAttachedFilePreview(null);
@@ -222,11 +215,11 @@ export default function SofiaPage() {
 
     try {
       const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-        .map(m => ({ role: m.role, content: getMessageText(m) })); // Pasa solo el string de contenido
+        .map(m => ({ role: m.role, content: getMessageText(m) }));
 
 
       const body: { prompt: string; userId: string; history: any[]; file?: { base64: string; name: string; type: string; }; } = {
-        prompt: value, // 'prompt' siempre es el texto del input
+        prompt: value || '', // ⭐ CORRECCIÓN APLICADA: Asegura que 'value' sea string, no string | undefined
         userId: currentUserId,
         history: prevHistory,
       };
