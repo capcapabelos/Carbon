@@ -1,4 +1,3 @@
-// app/api/assistant/sofia/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { askSofia } from '@/lib/ai/clients/askSofia';
 import { detectSofiaIntent } from '@/lib/ai/intent/sofia';
@@ -11,19 +10,34 @@ import type { ChatMessage } from '@/lib/ai/types'; // Importar ChatMessage
 // esté alineado con lo que se le pasa.
 // Si no quieres modificar summarizeChatHistory.ts para añadir 'system'
 // entonces el historial que le pasas NO debe tener 'system'.
-interface SummarizeMessage { // ✅ NUEVO TIPO LOCAL
+interface SummarizeMessage {
   role: 'user' | 'assistant';
   content: string;
 }
 
-export async function POST(req: NextRequest) {
-  const { prompt, userId, history } = await req.json();
+// ⭐ NUEVA INTERFAZ PARA EL BODY DE LA SOLICITUD CON ARCHIVO
+interface SofiaRequest {
+  prompt: string;
+  userId: string;
+  history: ChatMessage[]; // Mantenemos ChatMessage para el historial general
+  file?: { // Opcional, si se adjunta un archivo
+    base64: string;
+    name: string;
+    type: string;
+  };
+}
 
-  if (!prompt) {
-    return NextResponse.json({ error: 'Missing prompt' }, { status: 400 });
+export async function POST(req: NextRequest) {
+  const { prompt, userId, history, file } = await req.json() as SofiaRequest; // ⭐ Casteamos el body con la nueva interfaz
+
+  if (!prompt && !file) { // ⭐ Validamos que haya prompt O archivo
+    return NextResponse.json({ error: 'Missing prompt or file' }, { status: 400 });
   }
 
-  const intent = detectSofiaIntent(prompt, true);
+  // Si hay un archivo y no hay prompt, podemos crear un prompt por defecto
+  const effectivePrompt = prompt || (file ? `Analiza este ${file.type.split('/')[0]} adjunto llamado "${file.name}".` : 'Hola.');
+
+  const intent = detectSofiaIntent(effectivePrompt, true);
 
   // 🔍 Buscar configuración del usuario para Sofía
   let tone = 'friendly';
@@ -44,16 +58,16 @@ export async function POST(req: NextRequest) {
     console.warn('⚠️ No assistant_settings found for Sofia:', err);
   }
 
-  // 🔍 Detectar si el mensaje es trivial
-  const isTrivialPrompt = /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(prompt.trim());
+  // 🔍 Detectar si el mensaje es trivial (ahora solo si no hay archivo adjunto)
+  const isTrivialPrompt = !file && /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(effectivePrompt.trim());
 
   // ✅ CLAVE: Procesar el historial recibido del cliente y asegurar los tipos.
   // Filtramos y TRASFORMAMOS el historial para que coincida con el tipo esperado por summarizeChatHistory.
   const processedClientHistory: SummarizeMessage[] = history
     ? history
-        .filter((msg: { role: string; content: string }) => msg.role === 'user' || msg.role === 'assistant') // ✅ Primero filtramos
-        .map((msg: { role: string; content: string }) => ({
-          role: msg.role === 'user' ? 'user' : 'assistant', // ✅ Luego mapeamos para asegurar el tipo literal
+        .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
+        .map((msg: ChatMessage) => ({
+          role: msg.role === 'user' ? 'user' : 'assistant',
           content: msg.content,
         }))
     : [];
@@ -63,31 +77,24 @@ export async function POST(req: NextRequest) {
   // --------------------------------------------------------
 
   // ✅ NUEVA LÓGICA DE RESUMEN "PAPILLA" EN EL BACKEND:
-  // finalHistoryForLLM sigue siendo ChatMessage[] porque se pasará a askSofia (que sí soporta 'system')
   let finalHistoryForLLM: ChatMessage[] = [];
-  
+
   // Si no es un prompt trivial Y hay historial para resumir
-  if (!isTrivialPrompt && processedClientHistory.length > 0) { // Usamos processedClientHistory aquí
+  if (!isTrivialPrompt && processedClientHistory.length > 0) {
       // Si el historial tiene más de 2 mensajes (U, A, U), ya lo consideramos apto para "papilla"
       if (processedClientHistory.length > 2) {
           console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido. Resumiendo a "papilla" para Sofía...`);
-          // ✅ Pasamos solo el historial conversacional a summarizeChatHistory.
-          // El resultado de summarizeChatHistory es Message[], lo cual es asignable a ChatMessage[]
-          // (ya que ChatMessage es un superconjunto de Message).
-          finalHistoryForLLM = await summarizeChatHistory(processedClientHistory); // ✅ Pasar processedClientHistory
+          finalHistoryForLLM = await summarizeChatHistory(processedClientHistory);
           console.log('✅ API: Historial FINAL "papilla" para Sofía:', finalHistoryForLLM);
       } else {
           // Si el historial es 1 o 2 mensajes (ej. [U1] o [U1, A1]), se pasa tal cual.
-          // Aquí necesitamos mapear explícitamente para asegurar que el tipo sea ChatMessage[]
           finalHistoryForLLM = processedClientHistory.map(msg => ({
-            role: msg.role, // Esto será 'user' o 'assistant'
+            role: msg.role,
             content: msg.content
-          })) as ChatMessage[]; // ✅ Aserción para asegurar que finalHistoryForLLM sea ChatMessage[]
+          })) as ChatMessage[];
           console.log('✅ API: Historial para Sofía enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
       }
   }
-  // Si isTrivialPrompt es true, finalHistoryForLLM seguirá siendo [], lo cual es correcto.
-
 
   let systemPrompt = '';
 
@@ -99,7 +106,7 @@ export async function POST(req: NextRequest) {
       tone: tone as 'friendly' | 'professional' | 'playful' | 'direct',
       detailed,
       userId,
-      prompt,
+      prompt: effectivePrompt, // ⭐ Usamos effectivePrompt para el systemPrompt
       isFirstMessage: chatHistoryLength === 0,
       chatHistoryLength: chatHistoryLength,
       accountStoreKey: 'blue',
@@ -111,8 +118,9 @@ export async function POST(req: NextRequest) {
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 
   try {
-    const stream = await askSofia(prompt, intent, finalHistoryForLLM, systemPrompt);
-    
+    // ⭐ CAMBIO CLAVE: Pasamos el objeto 'file' a askSofia
+    const stream = await askSofia(effectivePrompt, intent, finalHistoryForLLM, systemPrompt, file);
+
     return new NextResponse(stream, {
       headers: {
         'Content-Type': 'text/plain',

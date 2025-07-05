@@ -1,13 +1,32 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Check, Sparkles, Menu, ArrowLeft } from 'lucide-react';
+import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, FileText, Image, FileSpreadsheet } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
+
+// ⭐ Re-importamos ChatMessage si está centralizado en '@/lib/ai/types'
+// Si no, la definición local de ChatMessage y Role se mantiene para este archivo.
+// Asumo que ya tienes Role, ContentPart y ChatMessage actualizados en '@/lib/ai/types'
+// Si no es así, descomenta y usa las definiciones de abajo para que este archivo compile.
+
+// type Role = 'system' | 'user' | 'assistant';
+// interface ChatMessage {
+//   from: Role;
+//   text: string;
+// }
+
+interface ChatMessageWithFile extends ChatMessage {
+  fileAttachment?: { // Información del archivo adjunto para mostrar en el UI
+    name: string;
+    type: string;
+    previewUrl?: string; // URL Base64 para imágenes o icono para documentos
+  };
+}
 
 export default function SofiaPage() {
   const { darkMode } = useDarkMode();
@@ -17,7 +36,7 @@ export default function SofiaPage() {
   const assistantName = "Sofía";
   const storeKey = 'blue';
 
-  const [messages, setMessages] = useState([
+  const [messages, setMessages] = useState<ChatMessageWithFile[]>([
     {
       from: 'sofia',
       text: t('sofiaPage.initialGreeting', { assistantName: assistantName }),
@@ -27,12 +46,18 @@ export default function SofiaPage() {
   const [loading, setLoading] = useState(false);
   const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0));
+  // Los messageRefs ahora deben contar los *bloques* generados por el mensaje
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.from === 'user' && m.fileAttachment).length));
+
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
+  const [showAttachModal, setShowAttachModal] = useState(false);
+  const [attachedFile, setAttachedFile] = useState<File | null>(null);
+  const [attachedFilePreview, setAttachedFilePreview] = useState<string | null>(null);
 
   // Colores y gradientes de Sofía (Naranja)
   const primaryColor = '#FF5722';
@@ -48,6 +73,9 @@ export default function SofiaPage() {
   const sidebarBg = darkMode ? sofiaGradient : 'linear-gradient(135deg, #FFDAB9, #FFE4B5)';
   const textColor = darkMode ? '#e2e8f0' : '#2d3748';
   const borderColor = darkMode ? '#4a5568' : '#cbd5e0';
+  const modalBg = darkMode ? '#2d3748' : '#fff';
+  const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
+
 
   // --- Effect for Mobile View Detection ---
   useEffect(() => {
@@ -114,10 +142,48 @@ export default function SofiaPage() {
     }
   };
 
+  const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setAttachedFile(file);
+      // Generar una previsualización si es una imagen
+      if (file.type.startsWith('image/')) {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          setAttachedFilePreview(reader.result as string);
+        };
+        reader.readAsDataURL(file);
+      } else {
+        setAttachedFilePreview(null); // No hay preview para otros tipos (PDF, DOCX)
+      }
+      console.log('Archivo adjunto:', file.name, file.type);
+    } else {
+      setAttachedFile(null);
+      setAttachedFilePreview(null);
+    }
+  };
+
+  const handleAttachFile = (fileType: 'image' | 'document') => {
+    setShowAttachModal(false);
+
+    if (fileInputRef.current) {
+      switch (fileType) {
+        case 'image':
+          fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
+          break;
+        case 'document':
+          fileInputRef.current.accept = '.pdf,.doc,.docx,.txt,.csv,.xlsx';
+          break;
+      }
+      fileInputRef.current.click();
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const value = inputRef.current?.value.trim();
-    if (!value) return;
+
+    if (!value && !attachedFile) return;
 
     if (!isLoaded || !user || !user.id) {
       setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: t('sofiaPage.authError') }]);
@@ -126,25 +192,69 @@ export default function SofiaPage() {
     }
     const currentUserId = user.id;
 
-    const prevHistory = messages.slice(-10).filter(m => m.from === 'user' || m.from === assistantName.toLowerCase())
-      .map(m => ({ role: m.from === 'user' ? 'user' : 'assistant', content: m.text }));
+    // ⭐ CREAR EL OBJETO DE MENSAJE DEL USUARIO CON LA INFORMACIÓN DEL ARCHIVO
+    let userMessage: ChatMessageWithFile;
+    if (attachedFile) {
+        userMessage = {
+            from: 'user',
+            text: value || '', // Puede ser solo el archivo sin texto
+            fileAttachment: {
+                name: attachedFile.name,
+                type: attachedFile.type,
+                previewUrl: attachedFilePreview || undefined, // Solo para imágenes
+            }
+        };
+    } else {
+        userMessage = {
+            from: 'user',
+            text: value,
+        };
+    }
 
-    const userMessage = { from: 'user', text: value };
-    setMessages(prev => [...prev, userMessage]);
+    setMessages(prev => [...prev, userMessage]); // Añadir el mensaje al chat
+
+    // Limpiar el input de texto y los estados de archivo
     if (inputRef.current) inputRef.current.value = '';
+    setAttachedFile(null);
+    setAttachedFilePreview(null);
 
     setLoading(true);
-    setStreamingAssistantText(null); // Asegurarse de que no haya texto anterior de streaming
+    setStreamingAssistantText(null);
 
-    let accumulatedContent = ''; // ✅ MOVIDO: Declarado aquí para que sea accesible en el catch
+    let accumulatedContent = '';
 
     try {
+      const prevHistory = messages.slice(-10).filter(m => m.from === 'user' || m.from === assistantName.toLowerCase())
+        .map(m => ({ role: m.from === 'user' ? 'user' : 'assistant', content: m.text }));
+
+      const body: { prompt: string; userId: string; history: any[]; file?: { base64: string; name: string; type: string; }; } = {
+        prompt: value,
+        userId: currentUserId,
+        history: prevHistory,
+      };
+
+      if (attachedFile) {
+        const reader = new FileReader();
+        const base64Promise = new Promise<string>((resolve, reject) => {
+          reader.onloadend = () => resolve(reader.result as string);
+          reader.onerror = reject;
+          reader.readAsDataURL(attachedFile);
+        });
+        const base64File = await base64Promise;
+
+        body.file = {
+          base64: base64File,
+          name: attachedFile.name,
+          type: attachedFile.type,
+        };
+      }
+
       const res = await fetch('/api/sofia', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ prompt: value, userId: currentUserId, history: prevHistory }),
+        body: JSON.stringify(body),
       });
 
       if (!res.ok || !res.body) {
@@ -153,8 +263,7 @@ export default function SofiaPage() {
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      
-      // Función para leer el stream
+
       const readStream = async () => {
         while (true) {
           const { done, value } = await reader.read();
@@ -163,38 +272,32 @@ export default function SofiaPage() {
           }
           const chunk = decoder.decode(value, { stream: true });
           accumulatedContent += chunk;
-          setStreamingAssistantText(accumulatedContent); // Actualiza el estado del texto en streaming
+          setStreamingAssistantText(accumulatedContent);
         }
       };
 
-      await readStream(); // Inicia la lectura del stream
+      await readStream();
 
-      // Cuando el stream ha terminado, añade el mensaje completo al array de mensajes
       setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: accumulatedContent }]);
-      setStreamingAssistantText(null); // Limpiar el estado de streaming
+      setStreamingAssistantText(null);
 
-      // Solo resumimos el mensaje del USUARIO
-      if (value.length > 8) {
+      if (value && value.length > 8) {
         const summary = summarizeMessage(value);
-        // El índice es el de la burbuja del usuario. messages.length antes de añadir el mensaje de Sofía.
         setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
       }
 
     } catch (error) {
       console.error('Error fetching stream:', error);
-      // Si hay un error, añadimos un mensaje de error si no se llegó a acumular nada
       setMessages(prev => {
         const newMessages = [...prev];
-        // Si accumulatedContent está vacío (no llegó nada) o solo es whitespace, añade un mensaje de error
-        if (!accumulatedContent.trim()) { // ✅ Usamos .trim() para verificar si hay contenido real
+        if (!accumulatedContent.trim()) {
           newMessages.push({ from: assistantName.toLowerCase(), text: t('sofiaPage.contactError') });
         } else {
-          // Si llegó algo pero hubo un error, se añadirá lo que llegó
           newMessages.push({ from: assistantName.toLowerCase(), text: accumulatedContent + "\n\n" + t('sofiaPage.processErrorPartial') });
         }
         return newMessages;
       });
-      setStreamingAssistantText(null); // Limpiar el estado de streaming incluso con error
+      setStreamingAssistantText(null);
     } finally {
       setLoading(false);
     }
@@ -205,7 +308,9 @@ export default function SofiaPage() {
       { from: assistantName.toLowerCase(), text: t('sofiaPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
-    setStreamingAssistantText(null); // Limpiar también al iniciar nuevo chat
+    setStreamingAssistantText(null);
+    setAttachedFile(null);
+    setAttachedFilePreview(null);
     if (isMobile) {
       setShowMobileSidebar(false);
     }
@@ -223,7 +328,6 @@ export default function SofiaPage() {
     }
   };
 
-  // Conditional rendering for loading and not authenticated states
   if (!isLoaded) {
     return (
       <div style={{
@@ -262,12 +366,10 @@ export default function SofiaPage() {
     );
   }
 
-  // Combinar mensajes existentes y el mensaje en streaming para la renderización
   const allMessagesToRender = [...messages];
   if (streamingAssistantText !== null) {
     allMessagesToRender.push({ from: assistantName.toLowerCase(), text: streamingAssistantText });
   }
-
 
   return (
     <div
@@ -497,65 +599,135 @@ export default function SofiaPage() {
             paddingBottom: '1rem',
             display: 'flex',
             flexDirection: 'column',
-            gap: '1rem',
+            gap: '1rem', // ⭐ Separación entre CADA BLOQUE (adjunto, texto, respuesta IA)
             scrollbarWidth: 'thin',
             scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
           }}
         >
-          {/* 💡 CAMBIO CLAVE: Renderiza los mensajes completos */}
           {allMessagesToRender.map((msg, i) => (
-            <div
-              key={i}
-              ref={messageRefs[i]}
-              style={{
-                alignSelf: msg.from === 'user' ? 'flex-end' : 'flex-start',
-                background: msg.from === 'user' ? userBubbleBg : assistantBubbleBg,
-                color: msg.from === 'user' ? userBubbleText : assistantBubbleText,
-                padding: '0.75rem 1rem',
-                borderRadius: '1.25rem',
-                borderTopLeftRadius: msg.from === 'user' ? '1.25rem' : '0.5rem',
-                borderTopRightRadius: msg.from === 'user' ? '0.5rem' : '1.25rem',
-                maxWidth: isMobile ? '85%' : '75%',
-                boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
-                position: 'relative',
-                transition: 'all 0.2s ease',
-                fontSize: isMobile ? '0.95rem' : 'inherit',
-              }}
-            >
-              <MarkdownMessage text={msg.text} />
-              {/* 💡 CAMBIO CLAVE: Muestra el botón solo si el mensaje NO es el que se está streameando */}
-              {msg.from !== 'user' && msg.text !== streamingAssistantText && (
-                <button
-                  onClick={() => saveToBrain(msg.text, i)}
-                  title="Guardar en Brain"
+            <> {/* Fragmento para agrupar los posibles múltiples elementos por mensaje */}
+              {/* ⭐ Bloque para el adjunto (IMAGEN o DOCUMENTO) */}
+              {msg.from === 'user' && msg.fileAttachment && (
+                <div
+                  key={`file-${i}`} // Key único para este bloque
+                  ref={messageRefs[i * 2]} // Referencia para el bloque del adjunto
                   style={{
-                    position: 'absolute',
-                    bottom: '-8px',
-                    right: '-8px',
-                    backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'),
-                    color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'),
-                    borderRadius: '50%',
-                    padding: '6px',
+                    alignSelf: 'flex-end', // Siempre a la derecha para mensajes de usuario
+                    maxWidth: isMobile ? '85%' : '300px', // Ancho máximo para la tarjeta de adjunto
+                    width: 'fit-content', // Ajustar al contenido
                     display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    border: 'none',
-                    cursor: 'pointer',
-                    boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
-                    transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
-                    transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)',
+                    flexDirection: 'column', // Contenido en columna para imagen y texto/icono
+                    borderRadius: '0.75rem',
+                    overflow: 'hidden',
+                    // ⭐ ESTILOS DE LA "TARJETA" DEL ADJUNTO
+                    backgroundColor: msg.fileAttachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
+                    padding: msg.fileAttachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
+                    boxShadow: msg.fileAttachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
+                    border: msg.fileAttachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
+                    // ⭐ QUITAMOS MARGEN INFERIOR AQUÍ, LA SEPARACIÓN ES EL GAP DEL PADRE
                   }}
-                  onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(0.9)')}
-                  onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
-                  onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
                 >
-                  {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />}
-                </button>
+                  {msg.fileAttachment.previewUrl && msg.fileAttachment.type.startsWith('image/') ? (
+                    <img
+                      src={msg.fileAttachment.previewUrl}
+                      alt={`Archivo adjunto: ${msg.fileAttachment.name}`}
+                      style={{
+                        maxWidth: '100%', // Se adapta al contenedor del adjunto
+                        maxHeight: '180px',
+                        width: 'auto',
+                        height: 'auto',
+                        display: 'block',
+                        borderRadius: '0.4rem',
+                        objectFit: 'contain',
+                        boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
+                        border: 'none',
+                        // ⭐ Margen interno si hay texto debajo
+                        marginBottom: msg.text.trim().length > 0 ? '0.5rem' : '0',
+                      }}
+                    />
+                  ) : (
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.75rem',
+                      flexGrow: 1,
+                      color: textColor,
+                      fontSize: '0.9rem',
+                    }}>
+                      {msg.fileAttachment.type.includes('pdf') ? (
+                        <FileText size={24} color={primaryColor} />
+                      ) : msg.fileAttachment.type.includes('spreadsheet') || msg.fileAttachment.type.includes('excel') ? (
+                        <FileSpreadsheet size={24} color="#27AE60" />
+                      ) : msg.fileAttachment.type.includes('word') || msg.fileAttachment.type.includes('document') ? (
+                        <FileText size={24} color="#2196F3" />
+                      ) : (
+                        <Paperclip size={24} color={primaryColor} />
+                      )}
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {msg.fileAttachment.name}
+                      </span>
+                    </div>
+                  )}
+                </div>
               )}
-            </div>
+
+              {/* ⭐ Bloque para el texto del mensaje (BURBUJA NORMAL) */}
+              {/* Se renderiza solo si hay texto O si no hay adjunto (para mensajes de solo texto) */}
+              {(msg.text.trim().length > 0 || !msg.fileAttachment) && (
+                <div
+                  key={`text-${i}`} // Key único para este bloque
+                  ref={msg.from === 'user' && msg.fileAttachment ? messageRefs[i * 2 + 1] : messageRefs[i]} // Ajuste de referencia
+                  style={{
+                    alignSelf: msg.from === 'user' ? 'flex-end' : 'flex-start',
+                    background: msg.from === 'user' ? userBubbleBg : assistantBubbleBg,
+                    color: msg.from === 'user' ? userBubbleText : assistantBubbleText,
+                    padding: '0.75rem 1rem',
+                    borderRadius: '1.25rem',
+                    borderTopLeftRadius: msg.from === 'user' ? '1.25rem' : '0.5rem',
+                    borderTopRightRadius: msg.from === 'user' ? '0.5rem' : '1.25rem',
+                    maxWidth: isMobile ? '85%' : '75%',
+                    boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
+                    position: 'relative', // Para el botón de guardar
+                    transition: 'all 0.2s ease',
+                    fontSize: isMobile ? '0.95rem' : 'inherit',
+                    // ⭐ QUITAMOS TODOS LOS MARGENES INTERNOS AQUÍ, USAMOS EL GAP DEL PADRE PARA LA SEPARACIÓN ENTRE BLOQUES
+                  }}
+                >
+                  <MarkdownMessage text={msg.text} />
+                  {/* Botón de guardar en Brain (solo para mensajes del asistente) */}
+                  {msg.from !== 'user' && msg.text !== streamingAssistantText && (
+                    <button
+                      onClick={() => saveToBrain(msg.text, i)}
+                      title="Guardar en Brain"
+                      style={{
+                        position: 'absolute',
+                        bottom: '-8px',
+                        right: '-8px',
+                        backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'),
+                        color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'),
+                        borderRadius: '50%',
+                        padding: '6px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        border: 'none',
+                        cursor: 'pointer',
+                        boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
+                        transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
+                        transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)',
+                      }}
+                      onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(0.9)')}
+                      onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
+                      onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
+                    >
+                      {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />}
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
           ))}
 
-          {/* 💡 CAMBIO CLAVE: El indicador de carga se muestra SOLO si 'loading' es true Y no hay texto en streaming */}
           {loading && streamingAssistantText === null && (
             <div
               style={{
@@ -592,8 +764,92 @@ export default function SofiaPage() {
             borderTop: `1px solid ${borderColor}`,
             transition: 'background-color 0.3s ease, border-color 0.3s ease',
             width: '100%',
+            position: 'relative',
           }}
         >
+          <input
+            type="file"
+            ref={fileInputRef}
+            onChange={onFileChange}
+            style={{ display: 'none' }}
+          />
+
+          <button
+            type="button"
+            onClick={() => setShowAttachModal(!showAttachModal)}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: textColor,
+              padding: '0.5rem',
+              borderRadius: '50%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              transition: 'background-color 0.2s ease',
+              marginRight: '0.5rem',
+            }}
+            onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+            onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+            title="Adjuntar archivo"
+          >
+            <Paperclip size={24} />
+          </button>
+
+          {attachedFile && (
+            <div style={{
+              position: 'absolute',
+              bottom: 'calc(100% + 15px)',
+              left: '1rem',
+              backgroundColor: modalBg,
+              border: `1px solid ${modalBorder}`,
+              borderRadius: '0.75rem',
+              padding: '0.75rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.75rem',
+              zIndex: 102,
+              boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
+              animation: 'fadeInUp 0.3s forwards',
+              maxWidth: 'calc(100% - 2rem)',
+            }}>
+              {attachedFilePreview ? (
+                <img src={attachedFilePreview} alt="Preview" style={{ width: '40px', height: '40px', objectFit: 'cover', borderRadius: '0.5rem' }} />
+              ) : (
+                <FileText size={24} style={{ flexShrink: 0, color: primaryColor }} />
+              )}
+              <span style={{
+                flexGrow: 1,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                fontSize: '0.9rem',
+                color: textColor,
+              }}>
+                {attachedFile.name}
+              </span>
+              <button
+                type="button"
+                onClick={() => { setAttachedFile(null); setAttachedFilePreview(null); }}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: textColor,
+                  cursor: 'pointer',
+                  padding: '0.2rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderRadius: '50%',
+                }}
+                title="Eliminar adjunto"
+              >
+                <Plus size={16} style={{ transform: 'rotate(45deg)' }} />
+              </button>
+            </div>
+          )}
+
           <input
             ref={inputRef}
             name="msg"
@@ -643,6 +899,82 @@ export default function SofiaPage() {
           >
             <Send size={20} />
           </button>
+
+          {showAttachModal && (
+            <div
+              style={{
+                position: 'absolute',
+                bottom: 'calc(100% + 10px)',
+                left: isMobile ? '1rem' : '4rem',
+                backgroundColor: modalBg,
+                border: `1px solid ${modalBorder}`,
+                borderRadius: '0.75rem',
+                boxShadow: '0 4px 15px rgba(0,0,0,0.2)',
+                padding: '1rem',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.75rem',
+                zIndex: 101,
+                minWidth: '180px',
+                transition: 'all 0.2s ease',
+                opacity: 0,
+                animation: 'fadeInUp 0.3s forwards',
+              }}
+            >
+              <style>{`
+                @keyframes fadeInUp {
+                  from {
+                    opacity: 0;
+                    transform: translateY(10px);
+                  }
+                  to {
+                    opacity: 1;
+                    transform: translateY(0);
+                  }
+                }
+              `}</style>
+              <button
+                onClick={() => handleAttachFile('image')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                  padding: '0.7rem 1rem',
+                  borderRadius: '0.5rem',
+                  border: 'none',
+                  background: 'none',
+                  color: textColor,
+                  fontSize: '1rem',
+                  cursor: 'pointer',
+                  transition: 'background-color 0.2s ease',
+                }}
+                onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+                onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+              >
+                <Image size={20} /> Imágenes
+              </button>
+              <button
+                onClick={() => handleAttachFile('document')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                  padding: '0.7rem 1rem',
+                  borderRadius: '0.5rem',
+                  border: 'none',
+                  background: 'none',
+                  color: textColor,
+                  fontSize: '1rem',
+                  cursor: 'pointer',
+                  transition: 'background-color 0.2s ease',
+                }}
+                onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+                onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+              >
+                <FileText size={20} /> Documentos
+              </button>
+            </div>
+          )}
         </form>
       </section>
     </div>
