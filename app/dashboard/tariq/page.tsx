@@ -1,8 +1,7 @@
-// app/dashboard/tariq/page.tsx
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, FileText, Image, FileSpreadsheet } from 'lucide-react';
+import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, FileText, Image, FileSpreadsheet, XCircle } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -36,10 +35,11 @@ export default function TariqPage() {
   const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
   const [loading, setLoading] = useState(false);
   const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0));
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachment).length));
+
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
@@ -48,9 +48,11 @@ export default function TariqPage() {
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const [attachedFilePreview, setAttachedFilePreview] = useState<string | null>(null);
 
-  const goldAccentColor = '#C5B358';
-  const userBubbleBg = goldAccentColor;
+  const primaryColor = '#C5B358';
+  const accentColor = darkMode ? '#B8A04D' : '#AF9D4E';
+  const userBubbleBg = primaryColor;
   const userBubbleText = '#fff';
+
   const assistantBubbleBg = darkMode ? '#262626' : '#E5E7EB';
   const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
   const pageBg = darkMode ? '#171717' : '#F9FAFB';
@@ -60,6 +62,7 @@ export default function TariqPage() {
   const modalBg = darkMode ? '#2d3748' : '#fff';
   const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
 
+
   useEffect(() => {
     const mediaQuery = window.matchMedia('(max-width: 767px)');
     const handleMediaQueryChange = (event: MediaQueryListEvent) => {
@@ -68,6 +71,7 @@ export default function TariqPage() {
         setShowMobileSidebar(false);
       }
     };
+
     setIsMobile(mediaQuery.matches);
     mediaQuery.addEventListener('change', handleMediaQueryChange);
     return () => {
@@ -76,20 +80,24 @@ export default function TariqPage() {
   }, []);
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+    if (scrollRef.current) {
+      scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+    }
   }, [messages, loading, streamingAssistantText]);
 
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
-      console.error('Error: Usuario no autenticado o ID no disponible para guardar en Brain.');
+      console.error('Error: User not authenticated or ID not available to save to Brain.');
       return;
     }
+
     setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: true }));
+
     const body = {
       userId: user.id,
       storeKey: storeKey,
       type: 'text',
-      title: `Mensaje de ${assistantName} - ${new Date().toLocaleTimeString()}`,
+      title: `Message from ${assistantName} - ${new Date().toLocaleTimeString()}`,
       content: text,
       source: `chat-${assistantName.toLowerCase()}`,
       category: null,
@@ -97,20 +105,23 @@ export default function TariqPage() {
       position: 0,
       createdAt: new Date().toISOString(),
     };
+
     try {
       const res = await fetch('/api/brain', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
+
       const data = await res.json();
+
       if (data.success) {
-        console.log('✅ Guardado en Brain:', text);
+        console.log('✅ Saved to Brain:', text);
       } else {
-        console.error('❌ Error guardando en Brain:', data.error);
+        console.error('❌ Error saving to Brain:', data.error);
       }
     } catch (err) {
-      console.error('❌ Error de red o al procesar la respuesta al guardar en Brain:', err);
+      console.error('❌ Network error or error processing response when saving to Brain:', err);
     } finally {
       setTimeout(() => {
         setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: false }));
@@ -131,7 +142,7 @@ export default function TariqPage() {
       } else {
         setAttachedFilePreview(null);
       }
-      console.log('Archivo adjunto:', file.name, file.type);
+      console.log('Attached file:', file.name, file.type);
     } else {
       setAttachedFile(null);
       setAttachedFilePreview(null);
@@ -140,6 +151,7 @@ export default function TariqPage() {
 
   const handleAttachFile = (fileType: 'image' | 'document') => {
     setShowAttachModal(false);
+
     if (fileInputRef.current) {
       switch (fileType) {
         case 'image':
@@ -162,7 +174,7 @@ export default function TariqPage() {
 
     if (!isLoaded || !user || !user.id) {
       setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('tariqPage.authError') }]);
-      console.error(`Error: Usuario no autenticado o ID no disponible para ${assistantName}.`);
+      console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
       return;
     }
     const currentUserId = user.id;
@@ -183,7 +195,7 @@ export default function TariqPage() {
       } else {
         contentParts.push({
           type: 'text',
-          text: `[Archivo adjunto: ${attachedFile.name}, tipo: ${attachedFile.type}]`
+          text: `[Attached file: ${attachedFile.name}, type: ${attachedFile.type}]`
         });
       }
       userMessage = {
@@ -304,6 +316,7 @@ export default function TariqPage() {
     ]);
     setHistoryItems([]);
     setSaveAnimationStatus({});
+    setStreamingAssistantText(null);
     setAttachedFile(null);
     setAttachedFilePreview(null);
     if (isMobile) {
@@ -417,6 +430,7 @@ export default function TariqPage() {
       <aside
         style={{
           width: isMobile ? '100%' : '300px',
+          minWidth: isMobile ? '100%' : '280px',
           height: isMobile ? '100vh' : '100%',
           position: isMobile ? 'fixed' : 'relative',
           top: 0,
@@ -429,8 +443,12 @@ export default function TariqPage() {
           borderRight: isMobile ? 'none' : `1px solid ${borderColor}`,
           transition: 'left 0.3s ease, background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
           zIndex: 100,
+          boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none',
+          flexShrink: 0,
+          overflowY: isMobile ? 'auto' : 'hidden',
         }}
       >
+        {/* Mobile Sidebar Header */}
         {isMobile && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
             <button
@@ -452,13 +470,14 @@ export default function TariqPage() {
           </div>
         )}
 
+        {/* Sidebar Content */}
         <div>
           <div
             style={{
               width: '100%',
               height: '160px',
               backgroundColor: darkMode ? '#262626' : '#FFFFFF',
-              borderRadius: '0.75rem',
+              borderRadius: '1.25rem',
               marginBottom: '1.5rem',
               display: 'flex',
               alignItems: 'center',
@@ -466,7 +485,7 @@ export default function TariqPage() {
               fontWeight: 600,
               fontSize: '1.1rem',
               color: darkMode ? '#A0A0A0' : '#6B7280',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
+              boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
               transition: 'background-color 0.3s ease, color 0.3s ease',
             }}
           >
@@ -484,10 +503,10 @@ export default function TariqPage() {
               marginTop: '2rem',
               marginBottom: '1rem',
               padding: '0.8rem 1.25rem',
-              background: 'none',
-              color: goldAccentColor,
+              background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff',
+              color: darkMode ? '#fff' : primaryColor,
               borderRadius: '0.75rem',
-              border: `1px solid ${borderColor}`,
+              border: `1px solid ${darkMode ? '#4a5568' : accentColor}`,
               fontWeight: 600,
               cursor: 'pointer',
               width: '100%',
@@ -496,8 +515,8 @@ export default function TariqPage() {
               justifyContent: 'center',
               gap: '0.5rem',
               transition: 'all 0.2s ease',
-              boxShadow: '0 2px 5px rgba(0,0,0,0.05)',
-              backgroundColor: darkMode ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.02)',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
+              userSelect: 'none',
             }}
             onMouseEnter={e => {
               e.currentTarget.style.transform = 'translateY(-2px)';
@@ -512,6 +531,7 @@ export default function TariqPage() {
           </button>
         </div>
 
+        {/* History Section within Sidebar */}
         <div
           style={{
             flex: 1,
@@ -543,6 +563,7 @@ export default function TariqPage() {
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                     transition: 'background-color 0.2s ease, color 0.2s ease',
+                    userSelect: 'none',
                   }}
                   onMouseEnter={e => {
                     e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
@@ -566,17 +587,20 @@ export default function TariqPage() {
         </div>
       </aside>
 
-      {/* Main chat */}
+      {/* Main Chat Section (Flexible and Content Scrollable) */}
       <section
         style={{
           flex: 1,
           display: isMobile && showMobileSidebar ? 'none' : 'flex',
           flexDirection: 'column',
-          padding: isMobile ? '1rem' : '2.5rem 3rem',
+          padding: '2.5rem 3rem',
           paddingTop: isMobile ? '1rem' : '2.5rem',
           background: pageBg,
           transition: 'background 0.3s ease',
-          width: '100%',
+          width: isMobile ? '100%' : 'auto',
+          minWidth: 0,
+          overflow: 'hidden',
+          position: 'relative',
         }}
       >
         {/* Welcome Section (hidden on mobile for full chat experience) */}
@@ -596,7 +620,7 @@ export default function TariqPage() {
           </div>
         )}
 
-        {/* Chat Messages Container */}
+        {/* Chat Messages Container (THE ONLY SCROLLABLE PART) */}
         <div
           ref={scrollRef}
           style={{
@@ -606,13 +630,27 @@ export default function TariqPage() {
             paddingBottom: '1rem',
             display: 'flex',
             flexDirection: 'column',
-            gap: '0.75rem',
+            gap: '1rem',
             scrollbarWidth: 'thin',
             scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+            WebkitOverflowScrolling: 'touch',
           }}
         >
           {allMessagesToRender.map((msg, i) => (
-            <div key={`message-block-${i}`} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            // Container for each message (bubble + attachment if exists)
+            <div
+              key={`message-block-${i}`}
+              ref={messageRefs[i]}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.5rem',
+                alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                maxWidth: isMobile ? '90%' : '75%',
+                width: 'fit-content',
+              }}
+            >
+              {/* Block for attachment (IMAGE or DOCUMENT) */}
               {msg.role === 'user' && msg.fileAttachment && (
                 <div
                   style={{
@@ -632,7 +670,7 @@ export default function TariqPage() {
                   {msg.fileAttachment.previewUrl && msg.fileAttachment.type.startsWith('image/') ? (
                     <img
                       src={msg.fileAttachment.previewUrl}
-                      alt={`Archivo adjunto: ${msg.fileAttachment.name}`}
+                      alt={`Attached file: ${msg.fileAttachment.name}`}
                       style={{
                         maxWidth: '100%',
                         maxHeight: '180px',
@@ -654,14 +692,15 @@ export default function TariqPage() {
                       color: textColor,
                       fontSize: '0.9rem',
                     }}>
+                      {/* Specific icons for documents: Keep FileText and FileSpreadsheet imported for this */}
                       {msg.fileAttachment.type.includes('pdf') ? (
-                        <FileText size={24} color={goldAccentColor} />
+                        <FileText size={24} color={primaryColor} />
                       ) : msg.fileAttachment.type.includes('spreadsheet') || msg.fileAttachment.type.includes('excel') ? (
                         <FileSpreadsheet size={24} color="#27AE60" />
                       ) : msg.fileAttachment.type.includes('word') || msg.fileAttachment.type.includes('document') ? (
                         <FileText size={24} color="#2196F3" />
                       ) : (
-                        <Paperclip size={24} color={goldAccentColor} />
+                        <Paperclip size={24} color={primaryColor} />
                       )}
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {msg.fileAttachment.name}
@@ -671,29 +710,31 @@ export default function TariqPage() {
                 </div>
               )}
 
-              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as {text:string}).text).join('')).trim().length > 0 || !msg.fileAttachment) && ( // Muestra si hay texto O si no hay adjunto
+              {/* Block for message text (NORMAL BUBBLE) */}
+              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !msg.fileAttachment) && (
                 <div
                   ref={messageRefs[i]}
                   style={{
                     alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
                     background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
                     color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
-                    padding: '0.8rem 1.2rem',
-                    borderRadius: '1.2rem',
-                    borderTopLeftRadius: msg.role === 'user' ? '1.2rem' : '0.6rem',
-                    borderTopRightRadius: msg.role === 'user' ? '0.6rem' : '1.2rem',
-                    maxWidth: isMobile ? '88%' : '70%',
-                    boxShadow: '0 2px 6px rgba(0,0,0,0.08)',
+                    padding: '0.75rem 1rem',
+                    borderRadius: '1.25rem',
+                    borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
+                    borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
+                    maxWidth: isMobile ? '85%' : '75%',
+                    boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
                     position: 'relative',
                     transition: 'all 0.2s ease',
-                    fontSize: isMobile ? '0.9rem' : '0.95rem',
+                    fontSize: isMobile ? '0.95rem' : 'inherit',
+                    wordBreak: 'break-word',
                   }}
                 >
                   <MarkdownMessage
                     text={
                       typeof msg.content === 'string'
                         ? msg.content
-                        : msg.content.filter(part => part.type === 'text').map(part => (part as {text: string}).text).join('')
+                        : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
                     }
                   />
                   {msg.role !== 'user' && (
@@ -701,16 +742,16 @@ export default function TariqPage() {
                       onClick={() => saveToBrain(
                         typeof msg.content === 'string'
                           ? msg.content
-                          : msg.content.filter(part => part.type === 'text').map(part => (part as {text: string}).text).join(''),
+                          : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(''),
                         i
                       )}
-                      title="Guardar en Brain"
+                      title="Save to Brain"
                       style={{
                         position: 'absolute',
                         bottom: '-8px',
                         right: '-8px',
-                        backgroundColor: saveAnimationStatus[i] ? '#28A745' : (darkMode ? '#333333' : '#E0E0E0'),
-                        color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#A0A0A0' : '#718096'),
+                        backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'),
+                        color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'),
                         borderRadius: '50%',
                         padding: '6px',
                         display: 'flex',
@@ -718,13 +759,14 @@ export default function TariqPage() {
                         justifyContent: 'center',
                         border: 'none',
                         cursor: 'pointer',
-                        boxShadow: '0 1px 3px rgba(0,0,0,0.15)',
+                        boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
                         transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
-                        transform: saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(1)',
+                        transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)',
+                        userSelect: 'none',
                       }}
-                      onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(0.95)')}
-                      onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(1)')}
-                      onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(1)')}
+                      onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(0.9)')}
+                      onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
+                      onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
                     >
                       {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />}
                     </button>
@@ -734,6 +776,7 @@ export default function TariqPage() {
             </div>
           ))}
 
+          {/* Typing Indicator */}
           {loading && streamingAssistantText === null && (
             <div
               style={{
@@ -741,9 +784,9 @@ export default function TariqPage() {
                 background: assistantBubbleBg,
                 color: assistantBubbleText,
                 padding: '0.75rem 1.25rem',
-                borderRadius: '1.2rem',
-                borderTopLeftRadius: '0.6rem',
-                maxWidth: isMobile ? '88%' : '50%',
+                borderRadius: '1.25rem',
+                borderTopLeftRadius: '0.5rem',
+                maxWidth: isMobile ? '85%' : '50%',
                 boxShadow: '0 2px 6px rgba(0,0,0,0.05)',
                 display: 'flex',
                 gap: '0.5rem',
@@ -751,29 +794,33 @@ export default function TariqPage() {
                 justifyContent: 'center',
               }}
             >
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.2s' }} />
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.4s' }} />
-              <style>{`@keyframes bounce { 0% { transform: translateY(0); opacity: 0.7; } 100% { transform: translateY(-4px); opacity: 1; } }`}</style>
+              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
+              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.2s' }} />
+              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.4s' }} />
+              <style>{`@keyframes bounce { 0% { transform: translateY(0); opacity: 0.7; } 100% { transform: translateY(-6px); opacity: 1; } }`}</style>
             </div>
           )}
         </div>
 
+        {/* Input Form (Always visible at the bottom) */}
         <form
           onSubmit={handleSubmit}
           style={{
             flexShrink: 0,
             padding: '1rem 0',
             display: 'flex',
-            gap: '0.75rem',
-            alignItems: 'center',
+            flexDirection: 'column',
+            gap: '0.5rem',
+            alignItems: 'flex-start',
             backgroundColor: pageBg,
             borderTop: `1px solid ${borderColor}`,
             transition: 'background-color 0.3s ease, border-color 0.3s ease',
             width: '100%',
             position: 'relative',
+            marginTop: 'auto',
           }}
         >
+          {/* Hidden file input */}
           <input
             type="file"
             ref={fileInputRef}
@@ -781,57 +828,37 @@ export default function TariqPage() {
             style={{ display: 'none' }}
           />
 
-          <button
-            type="button"
-            onClick={() => setShowAttachModal(!showAttachModal)}
-            style={{
-              background: 'none',
-              border: 'none',
-              color: textColor,
-              padding: '0.5rem',
-              borderRadius: '50%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-              transition: 'background-color 0.2s ease',
-              marginRight: '0.5rem',
-            }}
-            onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-            onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-            title="Adjuntar archivo"
-          >
-            <Paperclip size={24} />
-          </button>
-
+          {/* Attached file preview (if any) */}
           {attachedFile && (
             <div style={{
-              position: 'absolute',
-              bottom: 'calc(100% + 15px)',
-              left: '1rem',
-              backgroundColor: modalBg,
-              border: `1px solid ${modalBorder}`,
-              borderRadius: '0.75rem',
-              padding: '0.75rem',
               display: 'flex',
               alignItems: 'center',
-              gap: '0.75rem',
-              zIndex: 102,
-              boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
-              animation: 'fadeInUp 0.3s forwards',
-              maxWidth: 'calc(100% - 2rem)',
+              padding: '0.4rem 0.6rem',
+              gap: '0.5rem',
+              backgroundColor: darkMode ? '#2d3748' : '#fff',
+              border: `1px solid ${modalBorder}`,
+              borderRadius: '0.5rem',
+              maxWidth: isMobile ? '80%' : '350px',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
+              transition: 'all 0.2s ease',
             }}>
-              {attachedFilePreview ? (
-                <img src={attachedFilePreview} alt="Preview" style={{ width: '40px', height: '40px', objectFit: 'cover', borderRadius: '0.5rem' }} />
+              {attachedFilePreview && attachedFile.type.startsWith('image/') ? (
+                <img src={attachedFilePreview} alt="Preview" style={{
+                  width: '24px',
+                  height: '24px',
+                  objectFit: 'cover',
+                  borderRadius: '0.25rem',
+                  flexShrink: 0
+                }} />
               ) : (
-                <FileText size={24} style={{ flexShrink: 0, color: goldAccentColor }} />
+                <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
               )}
               <span style={{
                 flexGrow: 1,
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
-                fontSize: '0.9rem',
+                fontSize: '0.8rem',
                 color: textColor,
               }}>
                 {attachedFile.name}
@@ -844,35 +871,132 @@ export default function TariqPage() {
                   border: 'none',
                   color: textColor,
                   cursor: 'pointer',
-                  padding: '0.2rem',
+                  padding: '0.1rem',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   borderRadius: '50%',
+                  flexShrink: 0,
+                  userSelect: 'none',
                 }}
                 title="Eliminar adjunto"
               >
-                <Plus size={16} style={{ transform: 'rotate(45deg)' }} />
+                <XCircle size={14} />
               </button>
             </div>
           )}
 
+          {/* Text input and action buttons container */}
+          <div style={{ display: 'flex', width: '100%', gap: '0.75rem', alignItems: 'flex-end' }}>
+            {/* Attach button */}
+            <button
+              type="button"
+              onClick={() => setShowAttachModal(!showAttachModal)}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: textColor,
+                padding: '0.6rem',
+                borderRadius: '50%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                transition: 'background-color 0.2s ease',
+                flexShrink: 0,
+                userSelect: 'none',
+              }}
+              onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+              onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+              title="Adjuntar archivo"
+            >
+              <Paperclip size={24} />
+            </button>
+
+            {/* Message input textarea */}
+            <textarea
+              ref={inputRef}
+              name="msg"
+              placeholder={t('tariqPage.typeQuestionPlaceholder')}
+              disabled={loading}
+              rows={1}
+              style={{
+                flex: 1,
+                padding: '1rem 1.25rem',
+                borderRadius: '1.5rem',
+                border: `1px solid ${borderColor}`,
+                fontSize: '1rem',
+                backgroundColor: darkMode ? '#2d3748' : '#fff',
+                color: textColor,
+                boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)',
+                transition: 'all 0.2s ease',
+                outline: 'none',
+                resize: 'none',
+                minHeight: '2.8rem',
+                maxHeight: '150px',
+                overflowY: 'auto',
+                scrollbarWidth: 'thin',
+                scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
+              }}
+              onFocus={e => {
+                e.target.style.borderColor = primaryColor;
+                e.target.style.boxShadow = `0 0 0 3px ${primaryColor}40`;
+              }}
+              onBlur={e => {
+                e.target.style.borderColor = borderColor;
+                e.target.style.boxShadow = 'inset 0 1px 3px rgba(0,0,0,0.05)';
+              }}
+              onInput={(e) => {
+                const target = e.target as HTMLTextAreaElement;
+                target.style.height = 'auto';
+                target.style.height = `${target.scrollHeight}px`;
+              }}
+            />
+            {/* Send button */}
+            <button
+              type="submit"
+              disabled={loading}
+              style={{
+                background: primaryColor,
+                color: '#fff',
+                border: 'none',
+                padding: '0.8rem',
+                borderRadius: '50%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: loading ? 'not-allowed' : 'pointer',
+                boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+                transition: 'all 0.2s ease',
+                flexShrink: 0,
+                userSelect: 'none',
+              }}
+              onMouseEnter={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseLeave={e => { if (!loading) e.currentTarget.style.transform = 'scale(1)'; }}
+              onMouseDown={e => { if (!loading) e.currentTarget.style.transform = 'scale(0.95)'; }}
+              onMouseUp={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
+            >
+              <Send size={20} />
+            </button>
+          </div>
+
+          {/* Attach modal (absolute positioning relative to form) */}
           {showAttachModal && (
             <div
               style={{
                 position: 'absolute',
                 bottom: 'calc(100% + 10px)',
-                left: isMobile ? '1rem' : '4rem',
+                left: '0',
                 backgroundColor: modalBg,
                 border: `1px solid ${modalBorder}`,
                 borderRadius: '0.75rem',
                 boxShadow: '0 4px 15px rgba(0,0,0,0.2)',
-                padding: '1rem',
+                padding: '0.75rem',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.75rem',
+                gap: '0.5rem',
                 zIndex: 101,
-                minWidth: '180px',
+                minWidth: '160px',
                 transition: 'all 0.2s ease',
                 opacity: 0,
                 animation: 'fadeInUp 0.3s forwards',
@@ -896,92 +1020,24 @@ export default function TariqPage() {
                   display: 'flex',
                   alignItems: 'center',
                   gap: '0.75rem',
-                  padding: '0.7rem 1rem',
+                  padding: '0.6rem 0.8rem',
                   borderRadius: '0.5rem',
                   border: 'none',
                   background: 'none',
                   color: textColor,
-                  fontSize: '1rem',
+                  fontSize: '0.95rem',
                   cursor: 'pointer',
                   transition: 'background-color 0.2s ease',
+                  userSelect: 'none',
                 }}
                 onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
                 onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
               >
                 <Image size={20} /> Imágenes
               </button>
-              <button
-                onClick={() => handleAttachFile('document')}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.75rem',
-                  padding: '0.7rem 1rem',
-                  borderRadius: '0.5rem',
-                  border: 'none',
-                  background: 'none',
-                  color: textColor,
-                  fontSize: '1rem',
-                  cursor: 'pointer',
-                  transition: 'background-color 0.2s ease',
-                }}
-                onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-                onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-              >
-                <FileText size={20} /> Documentos
-              </button>
+              {/* Document button removed as per last instruction */}
             </div>
           )}
-
-          <input
-            ref={inputRef}
-            name="msg"
-            placeholder={t('tariqPage.typeQuestionPlaceholder')}
-            disabled={loading}
-            style={{
-              flex: 1,
-              padding: '0.9rem 1.25rem',
-              borderRadius: '2.5rem',
-              border: `1px solid ${borderColor}`,
-              fontSize: '0.95rem',
-              backgroundColor: darkMode ? '#262626' : '#FFFFFF',
-              color: textColor,
-              boxShadow: 'inset 0 1px 4px rgba(0,0,0,0.07)',
-              transition: 'all 0.2s ease',
-              outline: 'none',
-            }}
-            onFocus={e => {
-              e.target.style.borderColor = goldAccentColor;
-              e.target.style.boxShadow = `0 0 0 3px ${goldAccentColor}40, inset 0 1px 4px rgba(0,0,0,0.07)`;
-            }}
-            onBlur={e => {
-              e.target.style.borderColor = borderColor;
-              e.target.style.boxShadow = 'inset 0 1px 4px rgba(0,0,0,0.07)';
-            }}
-          />
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              background: goldAccentColor,
-              color: '#fff',
-              border: 'none',
-              padding: '0.9rem',
-              borderRadius: '50%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: loading ? 'not-allowed' : 'pointer',
-              boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
-              transition: 'all 0.2s ease',
-            }}
-            onMouseEnter={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
-            onMouseLeave={e => { if (!loading) e.currentTarget.style.transform = 'scale(1)'; }}
-            onMouseDown={e => { if (!loading) e.currentTarget.style.transform = 'scale(0.95)'; }}
-            onMouseUp={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
-          >
-            <Send size={20} />
-          </button>
         </form>
       </section>
     </div>
