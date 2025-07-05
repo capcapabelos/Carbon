@@ -5,13 +5,14 @@ import { detectCiroIntent } from '@/lib/ai/intent/ciro';
 import { sql } from '@vercel/postgres';
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
-import type { ChatMessage, ContentPart } from '@/lib/ai/types'; // ⭐ Importamos ContentPart y ChatMessage
+// ⭐ CLAVE: Importa 'Role' aquí también
+import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types'; 
 
-// Asegurarse de que el tipo Message del summarizeChatHistory
-// esté alineado con lo que se le pasa.
+// Definimos un tipo local para asegurar que los mensajes que se pasan a summarizeChatHistory
+// solo tengan roles 'user' o 'assistant', como lo espera esa función.
 interface SummarizeMessage {
   role: 'user' | 'assistant';
-  content: string; // Esto debe seguir siendo 'string' para summarizeChatHistory
+  content: string;
 }
 
 // ⭐ NUEVA INTERFAZ PARA EL BODY DE LA SOLICITUD CON ARCHIVO
