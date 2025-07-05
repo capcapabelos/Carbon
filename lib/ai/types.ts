@@ -1,4 +1,6 @@
-export type Role = 'system' | 'user' | 'assistant';
+// '@/lib/ai/types.ts'
+
+export type Role = 'system' | 'user' | 'assistant' | 'sofia'; // ⭐ Added 'sofia' here
 
 // ⭐ NUEVO TIPO: Define las partes de contenido para mensajes multimodales
 export type ContentPart =
@@ -13,7 +15,7 @@ export type ContentPart =
 
 // ⭐ ACTUALIZADO: ChatMessage ahora permite 'content' como string o un array de ContentPart
 export type ChatMessage = {
-  role: Role;
+  role: Role; // The 'role' property uses the updated Role type
   content: string | ContentPart[]; // El contenido puede ser texto plano o un array de partes (texto + imagen)
 };
 
