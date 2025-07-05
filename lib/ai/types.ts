@@ -1,7 +1,7 @@
 // lib/ai/types.ts
-// Asegúrate de que este archivo esté SINCronizado con las últimas definiciones.
+// Este archivo es el corazón del sistema de tipos. ¡Asegúrate de que esté actualizado!
 
-export type Role = 'system' | 'user' | 'assistant' | 'sofia' | 'ciro' | 'echo'; // ⭐ Asegúrate de que 'echo' esté aquí
+export type Role = 'system' | 'user' | 'assistant' | 'sofia' | 'ciro' | 'echo' | 'mara'; // ⭐ ¡Añadido 'mara' aquí!
 
 // Unión discriminada para el contenido multimodal
 export type ContentPart =
