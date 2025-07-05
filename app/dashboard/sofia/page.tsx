@@ -8,7 +8,7 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
-import { ChatMessage } from '@/lib/ai/types'; // ⭐ IMPORTE AGREGADO AQUÍ
+import { ChatMessage } from '@/lib/ai/types'; // Ensure ChatMessage is imported and has 'from' property defined
 
 interface ChatMessageWithFile extends ChatMessage {
   fileAttachment?: { // Información del archivo adjunto para mostrar en el UI
@@ -28,7 +28,7 @@ export default function SofiaPage() {
 
   const [messages, setMessages] = useState<ChatMessageWithFile[]>([
     {
-      from: 'sofia',
+      from: 'sofia', // This 'from' property is now valid because ChatMessage defines it.
       text: t('sofiaPage.initialGreeting', { assistantName: assistantName }),
     },
   ]);
