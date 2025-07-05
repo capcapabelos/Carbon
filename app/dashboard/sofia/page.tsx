@@ -8,9 +8,11 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
-import { ChatMessage } from '@/lib/ai/types'; // Ensure ChatMessage is imported and has 'from' property defined
+import { ChatMessage, Role, ContentPart } from '@/lib/ai/types'; // Import Role and ContentPart as well
 
+// Adjusted to extend the updated ChatMessage structure
 interface ChatMessageWithFile extends ChatMessage {
+  // ChatMessage already has 'role' and 'content'
   fileAttachment?: { // Información del archivo adjunto para mostrar en el UI
     name: string;
     type: string;
@@ -28,8 +30,8 @@ export default function SofiaPage() {
 
   const [messages, setMessages] = useState<ChatMessageWithFile[]>([
     {
-      from: 'sofia', // This 'from' property is now valid because ChatMessage defines it.
-      text: t('sofiaPage.initialGreeting', { assistantName: assistantName }),
+      role: 'sofia', // Changed 'from' to 'role'
+      content: t('sofiaPage.initialGreeting', { assistantName: assistantName }), // Changed 'text' to 'content'
     },
   ]);
   const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
@@ -39,7 +41,7 @@ export default function SofiaPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   // Los messageRefs ahora deben contar los *bloques* generados por el mensaje
-  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.from === 'user' && m.fileAttachment).length));
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachment).length));
 
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
@@ -176,7 +178,7 @@ export default function SofiaPage() {
     if (!value && !attachedFile) return;
 
     if (!isLoaded || !user || !user.id) {
-      setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: t('sofiaPage.authError') }]);
+      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('sofiaPage.authError') }]); // Changed 'from' to 'role' and 'text' to 'content'
       console.error(`Error: Usuario no autenticado o ID no disponible para ${assistantName}.`);
       return;
     }
@@ -185,20 +187,43 @@ export default function SofiaPage() {
     // ⭐ CREAR EL OBJETO DE MENSAJE DEL USUARIO CON LA INFORMACIÓN DEL ARCHIVO
     let userMessage: ChatMessageWithFile;
     if (attachedFile) {
-        userMessage = {
-            from: 'user',
-            text: value || '', // Puede ser solo el archivo sin texto
-            fileAttachment: {
-                name: attachedFile.name,
-                type: attachedFile.type,
-                previewUrl: attachedFilePreview || undefined, // Solo para imágenes
-            }
-        };
+      // If there's an attached file, content becomes an array of ContentPart
+      const fileContentPart: ContentPart = {
+        type: attachedFile.type.startsWith('image/') ? 'image_url' : 'text', // Simple check for image, extend as needed
+        image_url: attachedFile.type.startsWith('image/') ? { url: attachedFilePreview || '' } : undefined, // Only for images
+        text: attachedFile.type.startsWith('image/') ? undefined : `Archivo adjunto: ${attachedFile.name}`, // Text for documents
+      };
+
+      const contentParts: ContentPart[] = [];
+      if (value) {
+        contentParts.push({ type: 'text', text: value });
+      }
+      if (attachedFile.type.startsWith('image/')) {
+        contentParts.push({
+          type: 'image_url',
+          image_url: { url: attachedFilePreview || '' }
+        });
+      } else {
+        contentParts.push({
+          type: 'text',
+          text: `[Archivo adjunto: ${attachedFile.name}]` // Placeholder for non-image files
+        });
+      }
+
+      userMessage = {
+        role: 'user',
+        content: contentParts, // Content is now an array of parts
+        fileAttachment: {
+          name: attachedFile.name,
+          type: attachedFile.type,
+          previewUrl: attachedFilePreview || undefined, // Only for images
+        }
+      };
     } else {
-        userMessage = {
-            from: 'user',
-            text: value,
-        };
+      userMessage = {
+        role: 'user',
+        content: value, // Content is plain string
+      };
     }
 
     setMessages(prev => [...prev, userMessage]); // Añadir el mensaje al chat
@@ -214,8 +239,14 @@ export default function SofiaPage() {
     let accumulatedContent = '';
 
     try {
-      const prevHistory = messages.slice(-10).filter(m => m.from === 'user' || m.from === assistantName.toLowerCase())
-        .map(m => ({ role: m.from === 'user' ? 'user' : 'assistant', content: m.text }));
+      // Adjust history mapping to use 'role' and 'content'
+      const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+        .map(m => ({
+          role: m.role,
+          // If content is an array, extract text parts for history to avoid issues with non-text models
+          content: typeof m.content === 'string' ? m.content : m.content.filter(part => part.type === 'text').map(part => (part as {text: string}).text).join(' '),
+        }));
+
 
       const body: { prompt: string; userId: string; history: any[]; file?: { base64: string; name: string; type: string; }; } = {
         prompt: value,
@@ -268,9 +299,10 @@ export default function SofiaPage() {
 
       await readStream();
 
-      setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: accumulatedContent }]);
+      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]); // Changed 'from' to 'role' and 'text' to 'content'
       setStreamingAssistantText(null);
 
+      // Summarize the user's prompt (original text value)
       if (value && value.length > 8) {
         const summary = summarizeMessage(value);
         setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
@@ -281,9 +313,9 @@ export default function SofiaPage() {
       setMessages(prev => {
         const newMessages = [...prev];
         if (!accumulatedContent.trim()) {
-          newMessages.push({ from: assistantName.toLowerCase(), text: t('sofiaPage.contactError') });
+          newMessages.push({ role: assistantName.toLowerCase() as Role, content: t('sofiaPage.contactError') }); // Changed 'from' to 'role' and 'text' to 'content'
         } else {
-          newMessages.push({ from: assistantName.toLowerCase(), text: accumulatedContent + "\n\n" + t('sofiaPage.processErrorPartial') });
+          newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t('sofiaPage.processErrorPartial') }); // Changed 'from' to 'role' and 'text' to 'content'
         }
         return newMessages;
       });
@@ -295,7 +327,7 @@ export default function SofiaPage() {
 
   const handleNewChat = () => {
     setMessages([
-      { from: assistantName.toLowerCase(), text: t('sofiaPage.initialGreeting', { assistantName: assistantName }) },
+      { role: assistantName.toLowerCase() as Role, content: t('sofiaPage.initialGreeting', { assistantName: assistantName }) }, // Changed 'from' to 'role' and 'text' to 'content'
     ]);
     setHistoryItems([]);
     setStreamingAssistantText(null);
@@ -358,7 +390,7 @@ export default function SofiaPage() {
 
   const allMessagesToRender = [...messages];
   if (streamingAssistantText !== null) {
-    allMessagesToRender.push({ from: assistantName.toLowerCase(), text: streamingAssistantText });
+    allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: streamingAssistantText }); // Changed 'from' to 'role' and 'text' to 'content'
   }
 
   return (
@@ -597,7 +629,7 @@ export default function SofiaPage() {
           {allMessagesToRender.map((msg, i) => (
             <> {/* Fragmento para agrupar los posibles múltiples elementos por mensaje */}
               {/* ⭐ Bloque para el adjunto (IMAGEN o DOCUMENTO) */}
-              {msg.from === 'user' && msg.fileAttachment && (
+              {msg.role === 'user' && msg.fileAttachment && ( // Changed msg.from to msg.role
                 <div
                   key={`file-${i}`} // Key único para este bloque
                   ref={messageRefs[i * 2]} // Referencia para el bloque del adjunto
@@ -632,7 +664,7 @@ export default function SofiaPage() {
                         boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
                         border: 'none',
                         // ⭐ Margen interno si hay texto debajo
-                        marginBottom: msg.text.trim().length > 0 ? '0.5rem' : '0',
+                        marginBottom: (typeof msg.content === 'string' ? msg.content : '').trim().length > 0 ? '0.5rem' : '0', // Adjusted to check text content
                       }}
                     />
                   ) : (
@@ -663,18 +695,19 @@ export default function SofiaPage() {
 
               {/* ⭐ Bloque para el texto del mensaje (BURBUJA NORMAL) */}
               {/* Se renderiza solo si hay texto O si no hay adjunto (para mensajes de solo texto) */}
-              {(msg.text.trim().length > 0 || !msg.fileAttachment) && (
+              {/* Added a helper function to extract text for rendering */}
+              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as {text:string}).text).join('')).trim().length > 0 || !msg.fileAttachment) && (
                 <div
                   key={`text-${i}`} // Key único para este bloque
-                  ref={msg.from === 'user' && msg.fileAttachment ? messageRefs[i * 2 + 1] : messageRefs[i]} // Ajuste de referencia
+                  ref={msg.role === 'user' && msg.fileAttachment ? messageRefs[i * 2 + 1] : messageRefs[i]} // Adjusted ref based on role
                   style={{
-                    alignSelf: msg.from === 'user' ? 'flex-end' : 'flex-start',
-                    background: msg.from === 'user' ? userBubbleBg : assistantBubbleBg,
-                    color: msg.from === 'user' ? userBubbleText : assistantBubbleText,
+                    alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', // Changed msg.from to msg.role
+                    background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg, // Changed msg.from to msg.role
+                    color: msg.role === 'user' ? userBubbleText : assistantBubbleText, // Changed msg.from to msg.role
                     padding: '0.75rem 1rem',
                     borderRadius: '1.25rem',
-                    borderTopLeftRadius: msg.from === 'user' ? '1.25rem' : '0.5rem',
-                    borderTopRightRadius: msg.from === 'user' ? '0.5rem' : '1.25rem',
+                    borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem', // Changed msg.from to msg.role
+                    borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem', // Changed msg.from to msg.role
                     maxWidth: isMobile ? '85%' : '75%',
                     boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
                     position: 'relative', // Para el botón de guardar
@@ -683,11 +716,23 @@ export default function SofiaPage() {
                     // ⭐ QUITAMOS TODOS LOS MARGENES INTERNOS AQUÍ, USAMOS EL GAP DEL PADRE PARA LA SEPARACIÓN ENTRE BLOQUES
                   }}
                 >
-                  <MarkdownMessage text={msg.text} />
+                  {/* Ensure MarkdownMessage always receives a string */}
+                  <MarkdownMessage
+                    text={
+                      typeof msg.content === 'string'
+                        ? msg.content
+                        : msg.content.filter(part => part.type === 'text').map(part => (part as {text: string}).text).join('')
+                    }
+                  />
                   {/* Botón de guardar en Brain (solo para mensajes del asistente) */}
-                  {msg.from !== 'user' && msg.text !== streamingAssistantText && (
+                  {msg.role !== 'user' && msg.content !== streamingAssistantText && ( // Changed msg.from to msg.role and msg.text to msg.content
                     <button
-                      onClick={() => saveToBrain(msg.text, i)}
+                      onClick={() => saveToBrain(
+                        typeof msg.content === 'string'
+                          ? msg.content
+                          : msg.content.filter(part => part.type === 'text').map(part => (part as {text: string}).text).join(''),
+                        i
+                      )}
                       title="Guardar en Brain"
                       style={{
                         position: 'absolute',
