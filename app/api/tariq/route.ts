@@ -5,9 +5,7 @@ import { detectTariqIntent } from '@/lib/ai/intent/tariq';
 import { sql } from '@vercel/postgres';
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
-import type { ChatMessage } from '@/lib/ai/types'; // ✅ Importar ChatMessage
-
-// ✅ ELIMINADO: export const runtime = 'edge'; para evitar el error de 'crypto'
+import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types'; // ⭐ Importar Role y ContentPart también
 
 // Definimos un tipo local para asegurar que los mensajes que se pasan a summarizeChatHistory
 // solo tengan roles 'user' o 'assistant', como lo espera esa función.
@@ -16,16 +14,30 @@ interface SummarizeMessage {
   content: string;
 }
 
-export async function POST(req: NextRequest) {
-  const { prompt, userId, history } = await req.json();
+// ⭐ NUEVA INTERFAZ PARA EL BODY DE LA SOLICITUD CON ARCHIVO
+interface TariqRequest {
+  prompt: string;
+  userId: string;
+  history: ChatMessage[]; // Mantenemos ChatMessage para el historial general
+  file?: { // Opcional, si se adjunta un archivo
+    base64: string;
+    name: string;
+    type: string;
+  };
+}
 
-  if (!prompt) {
-    return NextResponse.json({ error: 'Missing prompt' }, { status: 400 });
+export async function POST(req: NextRequest) {
+  const { prompt, userId, history, file } = await req.json() as TariqRequest; // Usamos TariqRequest
+
+  if (!prompt && !file) { // Si no hay prompt ni archivo, es un error
+    return NextResponse.json({ error: 'Missing prompt or file' }, { status: 400 });
   }
 
-  const intent = detectTariqIntent(prompt, true);
+  // Define un prompt efectivo si solo hay un archivo
+  const effectivePrompt = prompt || (file ? `Analiza este ${file.type.split('/')[0]} adjunto llamado "${file.name}".` : 'Hola.');
 
-  // 🔍 Buscar configuración del usuario para Tariq
+  const intent = detectTariqIntent(effectivePrompt, true); // Usa effectivePrompt
+
   let tone = 'friendly';
   let detailed = true;
 
@@ -44,19 +56,31 @@ export async function POST(req: NextRequest) {
     console.warn('⚠️ No assistant_settings found for Tariq:', err);
   }
 
-  // 🧠 Detectar si el mensaje es trivial
-  const isTrivialPrompt = /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(prompt.trim());
+  // ⭐ DETECTAR SI EL MENSAJE ES TRIVIAL (ahora solo si no hay archivo adjunto)
+  const isTrivialPrompt = !file && /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(effectivePrompt.trim());
 
-  // ✅ PROCESAMIENTO QUIRÚRGICO DEL HISTORIAL:
-  // 1. Filtrar solo los roles 'user' y 'assistant'.
-  // 2. Mapear para asegurar el tipo literal 'user' | 'assistant'.
+  // ✅ CLAVE: Procesar el historial recibido del cliente y asegurar los tipos.
+  // Filtramos y TRANSFORAMOS el historial para que coincida con el tipo esperado por summarizeChatHistory.
   const processedClientHistory: SummarizeMessage[] = history
     ? history
-        .filter((msg: { role: string; content: string }) => msg.role === 'user' || msg.role === 'assistant')
-        .map((msg: { role: string; content: string }) => ({
-          role: msg.role === 'user' ? 'user' : 'assistant',
-          content: msg.content,
-        }))
+        .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
+        .map((msg: ChatMessage) => {
+          let textContent: string;
+          // ⭐ LÓGICA DE EXTRACCIÓN DE TEXTO PARA SUMMARIZEMESSAGE
+          if (Array.isArray(msg.content)) {
+            // Si el contenido es un array (multimodal), buscamos la parte de texto
+            const textPart = msg.content.find((part): part is { type: 'text', text: string } => part.type === 'text');
+            textContent = textPart ? textPart.text : ''; // Si no hay texto, será vacío
+          } else {
+            // Si el contenido ya es una cadena, lo usamos directamente
+            textContent = msg.content;
+          }
+
+          return {
+            role: msg.role === 'user' ? 'user' : 'assistant',
+            content: textContent, // Ahora 'content' es definitivamente un string
+          };
+        })
     : [];
 
   const userMessagesInHistory = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
@@ -64,49 +88,52 @@ export async function POST(req: NextRequest) {
   // --------------------------------------------------------
 
   // ✅ LÓGICA DE RESUMEN "PAPILLA":
-  let finalHistoryForLLM: ChatMessage[] = []; // Sigue siendo ChatMessage[] para askTariq/askBaseAI
-  
+  let finalHistoryForLLM: ChatMessage[] = [];
+
+  // Si no es un prompt trivial Y hay historial para resumir
   if (!isTrivialPrompt && processedClientHistory.length > 0) {
+      // Si el historial tiene más de 2 mensajes (U, A, U), ya lo consideramos apto para "papilla"
       if (processedClientHistory.length > 2) {
           console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido. Resumiendo a "papilla" para Tariq...`);
-          // summarizeChatHistory espera SummarizeMessage[], y devuelve Message[] (que es compatible con ChatMessage[])
           finalHistoryForLLM = await summarizeChatHistory(processedClientHistory);
           console.log('✅ API: Historial FINAL "papilla" para Tariq:', finalHistoryForLLM);
       } else {
-          // Si el historial es corto, lo pasamos tal cual, asegurando el tipo ChatMessage[]
-          finalHistoryForLLM = processedClientHistory.map(msg => ({
-            role: msg.role,
-            content: msg.content
-          })) as ChatMessage[];
+          // Si el historial es 1 o 2 mensajes (ej. [U1] o [U1, A1]), se pasa tal cual.
+          finalHistoryForLLM = processedClientHistory.map(msg => {
+            return {
+              role: msg.role as Role, // Aseguramos el tipo Role
+              content: msg.content // Aquí msg.content es string
+            }
+          }) as ChatMessage[]; // Aserción para asegurar que finalHistoryForLLM sea ChatMessage[]
           console.log('✅ API: Historial para Tariq enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
       }
   }
 
   let systemPrompt = '';
 
+  // Genera el systemPrompt dinámico
   if (!isTrivialPrompt) {
     systemPrompt = await getSystemPromptWithBrain({
       assistantId: 'tariq',
-      roleDescription: 'an AI customer support assistant for ecommerce businesses',
+      roleDescription: 'an AI customer support assistant for ecommerce businesses', // ⭐ Ajusta la descripción del rol de Tariq
       tone: tone as 'friendly' | 'professional' | 'playful' | 'direct',
       detailed,
       userId,
-      prompt,
+      prompt: effectivePrompt, // Usa effectivePrompt
       isFirstMessage: chatHistoryLength === 0,
       chatHistoryLength: chatHistoryLength,
       accountStoreKey: 'blue',
     });
   } else {
-    systemPrompt = `You are Tariq, an AI customer support assistant for ecommerce businesses. Use a warm, friendly and helpful tone.`;
+    systemPrompt = `You are Tariq, an AI customer support assistant for ecommerce businesses. Use a warm, friendly and helpful tone.`; // ⭐ Ajusta el prompt trivial
   }
 
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 
   try {
-    // 💡 CAMBIO CLAVE: askTariq ahora devolverá un ReadableStream directamente.
-    const stream = await askTariq(prompt, intent, finalHistoryForLLM, systemPrompt);
-
-    // Devuelve el stream como respuesta.
+    // Pasamos el archivo a askTariq
+    const stream = await askTariq(effectivePrompt, intent, finalHistoryForLLM, systemPrompt, file);
+    
     return new NextResponse(stream, {
       headers: {
         'Content-Type': 'text/plain',

@@ -1,5 +1,6 @@
+// lib/ai/clients/askTariq.ts
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
-import type { AiIntent, ChatMessage } from '@/lib/ai/types';
+import type { AiIntent, ChatMessage, AttachedFile } from '@/lib/ai/types'; // ⭐ Importar AttachedFile
 
 const defaultPrompt = `You are Tariq, an expert content creator and campaign strategist for ecommerce brands.
 
@@ -15,15 +16,16 @@ Responses: 3-8 paragraphs max. End with a closing sentence. Keep clear and conci
 export async function askTariq(
   prompt: string,
   intent: AiIntent,
-  history: ChatMessage[] = [], // ✅ Asegurar que history sea ChatMessage[] aquí
-  systemPrompt: string = defaultPrompt
-): Promise<ReadableStream> { // 💡 CAMBIO: Ahora devuelve un ReadableStream
-  // askBaseAI ahora estará configurado para devolver un ReadableStream
+  history: ChatMessage[] = [],
+  systemPrompt: string = defaultPrompt,
+  file?: AttachedFile // ⭐ NUEVO PARÁMETRO OPCIONAL PARA EL ARCHIVO
+): Promise<ReadableStream> { // Ahora devuelve un ReadableStream
   return await askBaseAI({
     prompt,
     intent,
     systemPrompt,
     history,
-    stream: true, // ✅ Nuevo parámetro para indicar que queremos streaming
+    stream: true, // Indicamos que queremos streaming
+    file, // ⭐ PASAMOS EL ARCHIVO A askBaseAI
   });
 }
