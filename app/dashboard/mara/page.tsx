@@ -580,7 +580,7 @@ export default function MaraPage() {
               <p style={{ fontSize: '0.875rem', color: darkMode ? '#a0aec0' : '#718096' }}>
                 {t('maraPage.noHistory')}
               </p>
-            ))}
+            )}
           </ul>
         </div>
       </aside>
