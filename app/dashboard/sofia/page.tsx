@@ -8,17 +8,7 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
-
-// ⭐ Re-importamos ChatMessage si está centralizado en '@/lib/ai/types'
-// Si no, la definición local de ChatMessage y Role se mantiene para este archivo.
-// Asumo que ya tienes Role, ContentPart y ChatMessage actualizados en '@/lib/ai/types'
-// Si no es así, descomenta y usa las definiciones de abajo para que este archivo compile.
-
-// type Role = 'system' | 'user' | 'assistant';
-// interface ChatMessage {
-//   from: Role;
-//   text: string;
-// }
+import { ChatMessage } from '@/lib/ai/types'; // ⭐ IMPORTE AGREGADO AQUÍ
 
 interface ChatMessageWithFile extends ChatMessage {
   fileAttachment?: { // Información del archivo adjunto para mostrar en el UI
@@ -742,6 +732,7 @@ export default function SofiaPage() {
                 display: 'flex',
                 gap: '0.5rem',
                 alignItems: 'center',
+                justifyContent: 'center', // Alineación para los puntos
               }}
             >
               <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
