@@ -1,7 +1,7 @@
 // lib/ai/types.ts
-// Asegúrate de que este archivo esté SINCronizado con las últimas definiciones que usamos con Sofía.
+// Asegúrate de que este archivo esté SINCronizado con las últimas definiciones.
 
-export type Role = 'system' | 'user' | 'assistant' | 'sofia' | 'ciro'; // ⭐ Asegúrate de que 'ciro' esté aquí
+export type Role = 'system' | 'user' | 'assistant' | 'sofia' | 'ciro' | 'echo'; // ⭐ Asegúrate de que 'echo' esté aquí
 
 // Unión discriminada para el contenido multimodal
 export type ContentPart =

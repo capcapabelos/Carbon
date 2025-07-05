@@ -1,5 +1,6 @@
+// lib/ai/clients/askEcho.ts
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
-import type { AiIntent, ChatMessage } from '@/lib/ai/types';
+import type { AiIntent, ChatMessage, AttachedFile } from '@/lib/ai/types'; // ⭐ Importar AttachedFile
 
 const defaultPrompt = `You are Echo, a specialized AI assistant for customer communication and automation in ecommerce stores.
 
@@ -16,15 +17,16 @@ Respond accordingly to ecommerce cases (lost order, shipping delay, refund).
 export async function askEcho(
   prompt: string,
   intent: AiIntent,
-  history: ChatMessage[] = [], // ✅ Asegurar que history sea ChatMessage[] aquí
-  systemPrompt: string = defaultPrompt
-): Promise<ReadableStream> { // 💡 CAMBIO: Ahora devuelve un ReadableStream
-  // askBaseAI ahora estará configurado para devolver un ReadableStream
+  history: ChatMessage[] = [],
+  systemPrompt: string = defaultPrompt,
+  file?: AttachedFile // ⭐ NUEVO PARÁMETRO OPCIONAL PARA EL ARCHIVO
+): Promise<ReadableStream> { // Ahora devuelve un ReadableStream
   return await askBaseAI({
     prompt,
     intent,
     systemPrompt,
     history,
-    stream: true, // ✅ Nuevo parámetro para indicar que queremos streaming
+    stream: true, // Indicamos que queremos streaming
+    file, // ⭐ PASAMOS EL ARCHIVO A askBaseAI
   });
 }
