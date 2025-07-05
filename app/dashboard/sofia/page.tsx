@@ -12,6 +12,7 @@ import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 
 // Adjusted to extend the updated ChatMessage structure
 interface ChatMessageWithFile extends ChatMessage {
+  // ChatMessage already has 'role' and 'content'
   fileAttachment?: { // Información del archivo adjunto para mostrar en el UI
     name: string;
     type: string;
@@ -613,26 +614,24 @@ export default function SofiaPage() {
           }}
         >
           {allMessagesToRender.map((msg, i) => (
-            <> {/* Fragmento para agrupar los posibles múltiples elementos por mensaje */}
+            // ⭐ CORRECTED: Use a standard <div> with a unique key for the whole message block
+            <div key={`message-block-${i}`} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               {/* ⭐ Bloque para el adjunto (IMAGEN o DOCUMENTO) */}
               {msg.role === 'user' && msg.fileAttachment && (
                 <div
-                  key={`file-${i}`} // Key único para este bloque
-                  ref={messageRefs[i * 2]} // Referencia para el bloque del adjunto
                   style={{
-                    alignSelf: 'flex-end', // Siempre a la derecha para mensajes de usuario
-                    maxWidth: isMobile ? '85%' : '300px', // Ancho máximo para la tarjeta de adjunto
-                    width: 'fit-content', // Ajustar al contenido
+                    alignSelf: 'flex-end',
+                    maxWidth: isMobile ? '85%' : '300px',
+                    width: 'fit-content',
                     display: 'flex',
-                    flexDirection: 'column', // Contenido en columna para imagen y texto/icono
+                    flexDirection: 'column',
                     borderRadius: '0.75rem',
                     overflow: 'hidden',
-                    // ⭐ ESTILOS DE LA "TARJETA" DEL ADJUNTO
                     backgroundColor: msg.fileAttachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
                     padding: msg.fileAttachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
                     boxShadow: msg.fileAttachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
                     border: msg.fileAttachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-                    // ⭐ QUITAMOS MARGEN INFERIOR AQUÍ, LA SEPARACIÓN ES EL GAP DEL PADRE
+                    // marginBottom handled by gap on parent div
                   }}
                 >
                   {msg.fileAttachment.previewUrl && msg.fileAttachment.type.startsWith('image/') ? (
@@ -640,7 +639,7 @@ export default function SofiaPage() {
                       src={msg.fileAttachment.previewUrl}
                       alt={`Archivo adjunto: ${msg.fileAttachment.name}`}
                       style={{
-                        maxWidth: '100%', // Se adapta al contenedor del adjunto
+                        maxWidth: '100%',
                         maxHeight: '180px',
                         width: 'auto',
                         height: 'auto',
@@ -649,8 +648,7 @@ export default function SofiaPage() {
                         objectFit: 'contain',
                         boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
                         border: 'none',
-                        // ⭐ Margen interno si hay texto debajo
-                        marginBottom: (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').length > 0 ? (msg.content.find(p => p.type === 'text') as {text:string}).text : '').trim().length > 0 ? '0.5rem' : '0', // Adjusted to check text content
+                        // marginBottom handled by gap on parent div
                       }}
                     />
                   ) : (
@@ -680,11 +678,9 @@ export default function SofiaPage() {
               )}
 
               {/* ⭐ Bloque para el texto del mensaje (BURBUJA NORMAL) */}
-              {/* Se renderiza solo si hay texto O si no hay adjunto (para mensajes de solo texto) */}
               {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as {text:string}).text).join('')).trim().length > 0 || !msg.fileAttachment) && (
                 <div
-                  key={`text-${i}`} // Key único para este bloque
-                  ref={msg.role === 'user' && msg.fileAttachment ? messageRefs[i * 2 + 1] : messageRefs[i]} // Adjusted ref based on role
+                  ref={messageRefs[i]} // Simplified, assuming messageRefs now corresponds to overall message index
                   style={{
                     alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
                     background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
@@ -695,10 +691,9 @@ export default function SofiaPage() {
                     borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
                     maxWidth: isMobile ? '85%' : '75%',
                     boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
-                    position: 'relative', // Para el botón de guardar
+                    position: 'relative',
                     transition: 'all 0.2s ease',
                     fontSize: isMobile ? '0.95rem' : 'inherit',
-                    // ⭐ QUITAMOS TODOS LOS MARGENES INTERNOS AQUÍ, USAMOS EL GAP DEL PADRE PARA LA SEPARACIÓN ENTRE BLOQUES
                   }}
                 >
                   {/* Ensure MarkdownMessage always receives a string */}
@@ -713,6 +708,7 @@ export default function SofiaPage() {
                   {msg.role !== 'user' && ( // Removed redundant typeof msg.content === 'string' check here
                     <button
                       onClick={() => saveToBrain(
+                        // Explicitly convert content to string for saveToBrain
                         typeof msg.content === 'string'
                           ? msg.content
                           : msg.content.filter(part => part.type === 'text').map(part => (part as {text: string}).text).join(''),
@@ -745,7 +741,7 @@ export default function SofiaPage() {
                   )}
                 </div>
               )}
-            </>
+            </div> // ⭐ END of the wrapping <div> for the message block
           ))}
 
           {loading && streamingAssistantText === null && (

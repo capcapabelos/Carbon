@@ -1,5 +1,7 @@
+// lib/ai/clients/askCiro.ts
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
+import type { AttachedFile } from '@/lib/ai/types'; // Asegúrate de importar AttachedFile
 
 const defaultPrompt = `You are Ciro, an expert ecommerce data advisor.
 
@@ -13,8 +15,9 @@ Respond with clarity, focus on actionable data, and always suggest ways to impro
 export async function askCiro(
   prompt: string,
   intent: AiIntent,
-  history: ChatMessage[] = [], // ✅ Asegurar que history sea ChatMessage[] aquí
-  systemPrompt: string = defaultPrompt
+  history: ChatMessage[] = [],
+  systemPrompt: string = defaultPrompt,
+  file?: AttachedFile // ⭐ NUEVO PARÁMETRO OPCIONAL PARA EL ARCHIVO
 ): Promise<ReadableStream> { // 💡 CAMBIO: Ahora devuelve un ReadableStream
   // askBaseAI ahora estará configurado para devolver un ReadableStream
   return await askBaseAI({
@@ -22,6 +25,7 @@ export async function askCiro(
     intent,
     systemPrompt,
     history,
-    stream: true, // ✅ Nuevo parámetro para indicar que queremos streaming
+    stream: true, // ✅ Indicamos que queremos streaming
+    file, // ⭐ PASAMOS EL ARCHIVO A askBaseAI
   });
 }

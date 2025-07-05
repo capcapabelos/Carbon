@@ -1,33 +1,34 @@
-// '@/lib/ai/types.ts'
+// lib/ai/types.ts
+// Asegúrate de que este archivo esté SINCronizado con las últimas definiciones que usamos con Sofía.
 
-export type Role = 'system' | 'user' | 'assistant' | 'sofia';
+export type Role = 'system' | 'user' | 'assistant' | 'sofia' | 'ciro'; // ⭐ Asegúrate de que 'ciro' esté aquí
 
-// ⭐ CORRECTED ContentPart for Discriminated Union
+// Unión discriminada para el contenido multimodal
 export type ContentPart =
-  | { type: 'text'; text: string; } // When type is 'text', 'text' must exist, 'image_url' must NOT.
+  | { type: 'text'; text: string; }
   | {
-      type: 'image_url'; // When type is 'image_url', 'image_url' must exist, 'text' must NOT.
+      type: 'image_url';
       image_url: {
-        url: string; // Puede ser una URL pública o una Base64 Data URL (ej. "data:image/png;base64,...")
-        detail?: 'auto' | 'low' | 'high'; // Calidad de la imagen para modelos de visión (opcional)
+        url: string; // Puede ser una URL pública o una Base64 Data URL
+        detail?: 'auto' | 'low' | 'high';
       };
     };
 
-// ⭐ ACTUALIZADO: ChatMessage ahora permite 'content' como string o un array de ContentPart
+// Estructura de un mensaje de chat
 export type ChatMessage = {
   role: Role;
-  content: string | ContentPart[];
+  content: string | ContentPart[]; // Puede ser string o array de ContentPart
 };
 
-// ⭐ ACTUALIZADO: AiIntent para incluir el nuevo modelo 'gpt-4o'
+// Intención de la IA, con el modelo gpt-4o para imágenes
 export type AiIntent = {
   tool: string;
-  model?: 'gpt-4' | 'gpt-3.5-turbo' | 'gpt-4o'; // Añadimos 'gpt-4o' como una opción de modelo
+  model?: 'gpt-4' | 'gpt-3.5-turbo' | 'gpt-4o'; // gpt-4o es clave para visión
 };
 
-// ⭐ NUEVO TIPO: Para el archivo adjunto que se envía desde el frontend
+// Tipo para el archivo adjunto desde el frontend
 export interface AttachedFile {
-  base64: string; // La cadena Base64 del archivo
-  name: string;   // El nombre del archivo
-  type: string;   // El tipo MIME del archivo (ej. 'image/png', 'application/pdf')
+  base64: string;
+  name: string;
+  type: string;
 }

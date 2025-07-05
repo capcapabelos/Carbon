@@ -1,13 +1,23 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Check, Sparkles, Menu, ArrowLeft } from 'lucide-react';
+import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, FileText, Image, FileSpreadsheet } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
+import { ChatMessage, Role, ContentPart } from '@/lib/ai/types'; // Asegúrate de importar ChatMessage, Role, ContentPart
+
+// Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
+interface ChatMessageWithFile extends ChatMessage {
+  fileAttachment?: { // Información del archivo adjunto para mostrar en el UI
+    name: string;
+    type: string;
+    previewUrl?: string; // URL Base64 para imágenes o icono para documentos
+  };
+}
 
 export default function CiroPage() {
   const { darkMode } = useDarkMode();
@@ -17,24 +27,27 @@ export default function CiroPage() {
   const assistantName = "Ciro";
   const storeKey = 'blue';
 
-  const [messages, setMessages] = useState([
+  const [messages, setMessages] = useState<ChatMessageWithFile[]>([ // Usamos ChatMessageWithFile
     {
-      from: 'ciro',
-      text: t('ciroPage.initialGreeting', { assistantName: assistantName }),
+      role: 'ciro', // Cambiado de 'from' a 'role'
+      content: t('ciroPage.initialGreeting', { assistantName: assistantName }), // Cambiado de 'text' a 'content'
     },
   ]);
   const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
   const [loading, setLoading] = useState(false);
-  // 💡 NUEVO ESTADO: Para el texto del asistente que se está escribiendo en tiempo real
   const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null); // Ref para el input de archivo
   const scrollRef = useRef<HTMLDivElement>(null);
-  // 💡 AJUSTE: El tamaño de messageRefs debe considerar el mensaje en streaming
-  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0));
+  // Ajustado messageRefs para el nuevo esquema de claves y posibles bloques de archivo
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0)); // Ahora sigue el índice general
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
+  const [showAttachModal, setShowAttachModal] = useState(false); // Estado para el modal de adjuntos
+  const [attachedFile, setAttachedFile] = useState<File | null>(null); // Estado para el archivo adjunto
+  const [attachedFilePreview, setAttachedFilePreview] = useState<string | null>(null); // Estado para la previsualización
 
   // Colores y gradientes para una UI limpia, serena y profesional (Azul)
   const primaryColor = '#3B82F6';
@@ -49,6 +62,9 @@ export default function CiroPage() {
   const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
   const textColor = darkMode ? '#E0E0E0' : '#374151';
   const borderColor = darkMode ? '#333333' : '#D1D5DB';
+  const modalBg = darkMode ? '#2d3748' : '#fff'; // Colores del modal
+  const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
+
 
   // --- Effect for Mobile View Detection ---
   useEffect(() => {
@@ -68,7 +84,6 @@ export default function CiroPage() {
   }, []);
 
   useEffect(() => {
-    // 💡 AJUSTE: Incluir streamingAssistantText para un scroll suave mientras se escribe
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, loading, streamingAssistantText]);
 
@@ -117,37 +132,149 @@ export default function CiroPage() {
     }
   };
 
+  // Manejador para el cambio de archivo
+  const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setAttachedFile(file);
+      // Generar una previsualización si es una imagen
+      if (file.type.startsWith('image/')) {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          setAttachedFilePreview(reader.result as string);
+        };
+        reader.readAsDataURL(file);
+      } else {
+        setAttachedFilePreview(null); // No hay preview para otros tipos (PDF, DOCX)
+      }
+      console.log('Archivo adjunto:', file.name, file.type);
+    } else {
+      setAttachedFile(null);
+      setAttachedFilePreview(null);
+    }
+  };
+
+  // Manejador para el modal de adjuntar archivo
+  const handleAttachFile = (fileType: 'image' | 'document') => {
+    setShowAttachModal(false); // Cierra el modal una vez seleccionado el tipo
+
+    if (fileInputRef.current) {
+      switch (fileType) {
+        case 'image':
+          fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
+          break;
+        case 'document':
+          fileInputRef.current.accept = '.pdf,.doc,.docx,.txt,.csv,.xlsx';
+          break;
+      }
+      fileInputRef.current.click(); // Abre el explorador de archivos
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const value = inputRef.current?.value.trim();
-    if (!value) return;
+    const trimmedValue = value || ''; // Aseguramos que value siempre sea un string
+
+    // Si no hay texto ni archivo, no hacer nada
+    if (!trimmedValue && !attachedFile) return;
 
     if (!isLoaded || !user || !user.id) {
-      setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: t('ciroPage.authError') }]); // ✅ Nombre dinámico
-      console.error(`Error: Usuario no autenticado o ID no disponible para ${assistantName}.`); // ✅ Nombre dinámico
+      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('ciroPage.authError') }]);
+      console.error(`Error: Usuario no autenticado o ID no disponible para ${assistantName}.`);
       return;
     }
     const currentUserId = user.id;
 
-    const prevHistory = messages.slice(-10).filter(m => m.from === 'user' || m.from === assistantName.toLowerCase()) // ✅ Nombre dinámico
-      .map(m => ({ role: m.from === 'user' ? 'user' : 'assistant', content: m.text }));
+    // ⭐ CREAR EL OBJETO DE MENSAJE DEL USUARIO CON LA INFORMACIÓN DEL ARCHIVO
+    let userMessage: ChatMessageWithFile;
+    const contentParts: ContentPart[] = []; // Para construir el contenido multimodal
 
-    const userMessage = { from: 'user', text: value };
-    setMessages(prev => [...prev, userMessage]);
+    if (trimmedValue) {
+      contentParts.push({ type: 'text', text: trimmedValue });
+    }
+
+    if (attachedFile) {
+      if (attachedFile.type.startsWith('image/')) {
+        contentParts.push({
+          type: 'image_url',
+          image_url: { url: attachedFilePreview || '' } // Usamos la URL base64 de la preview
+        });
+      } else {
+        // Para archivos no-imagen, puedes añadir un placeholder de texto
+        contentParts.push({
+          type: 'text',
+          text: `[Archivo adjunto: ${attachedFile.name}, tipo: ${attachedFile.type}]`
+        });
+      }
+      userMessage = {
+        role: 'user',
+        content: contentParts, // El contenido es un array de ContentPart
+        fileAttachment: { // Información para el UI
+          name: attachedFile.name,
+          type: attachedFile.type,
+          previewUrl: attachedFilePreview || undefined,
+        }
+      };
+    } else {
+      // Mensaje solo de texto
+      userMessage = {
+        role: 'user',
+        content: trimmedValue, // El contenido es solo un string
+      };
+    }
+
+    setMessages(prev => [...prev, userMessage]); // Añadir el mensaje al chat
     if (inputRef.current) inputRef.current.value = '';
+    setAttachedFile(null); // Limpiar el archivo adjunto
+    setAttachedFilePreview(null); // Limpiar la previsualización
 
     setLoading(true);
-    setStreamingAssistantText(null); // 💡 LIMPIAR: Asegurarse de que no haya texto anterior de streaming
+    setStreamingAssistantText(null);
 
-    let accumulatedContent = ''; // 💡 DECLARACIÓN: Fuera del try-catch para alcance
+    let accumulatedContent = '';
 
     try {
+      // Procesar historial para el backend: Convertir ContentPart[] a string para summarizeChatHistory
+      const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+        .map(m => ({
+          role: m.role,
+          content: typeof m.content === 'string'
+            ? m.content
+            : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+        }));
+
+      // Preparar el cuerpo de la solicitud para el backend
+      const body: { prompt: string; userId: string; history: any[]; file?: { base64: string; name: string; type: string; }; } = {
+        prompt: trimmedValue, // El texto del prompt principal
+        userId: currentUserId,
+        history: prevHistory,
+      };
+
+      // Si hay archivo adjunto, convertirlo a Base64 y añadirlo al body
+      if (attachedFile) {
+        const reader = new FileReader();
+        const base64Promise = new Promise<string>((resolve, reject) => {
+          reader.onloadend = () => resolve(reader.result as string);
+          reader.onerror = reject;
+          reader.readAsDataURL(attachedFile);
+        });
+        const base64File = await base64Promise;
+
+        body.file = {
+          base64: base64File,
+          name: attachedFile.name,
+          type: attachedFile.type,
+        };
+      }
+
+
       const res = await fetch('/api/ciro', { // ✅ RUTA CORRECTA: /api/ciro
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ prompt: value, userId: currentUserId, history: prevHistory }),
+        body: JSON.stringify(body), // Enviamos el body con el archivo opcional
       });
 
       if (!res.ok || !res.body) {
@@ -157,7 +284,6 @@ export default function CiroPage() {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
 
-      // Función para leer el stream
       const readStream = async () => {
         while (true) {
           const { done, value } = await reader.read();
@@ -166,35 +292,32 @@ export default function CiroPage() {
           }
           const chunk = decoder.decode(value, { stream: true });
           accumulatedContent += chunk;
-          setStreamingAssistantText(accumulatedContent); // 💡 ACTUALIZAR: Estado del texto en streaming
+          setStreamingAssistantText(accumulatedContent);
         }
       };
 
-      await readStream(); // Inicia la lectura del stream
+      await readStream();
 
-      // 💡 FINALIZAR STREAMING: Añade el mensaje completo al array de mensajes
-      setMessages(prev => [...prev, { from: assistantName.toLowerCase(), text: accumulatedContent }]); // ✅ Nombre dinámico
-      setStreamingAssistantText(null); // 💡 LIMPIAR: Estado de streaming una vez completado
+      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+      setStreamingAssistantText(null);
 
-      if (value.length > 8) {
-        const summary = summarizeMessage(value);
+      if (trimmedValue && trimmedValue.length > 8) {
+        const summary = summarizeMessage(trimmedValue);
         setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
       }
 
     } catch (error) {
       console.error('Error fetching stream:', error);
-      // 💡 MANEJO DE ERRORES: Añadir mensaje de error si no se acumuló contenido real
       setMessages(prev => {
         const newMessages = [...prev];
         if (!accumulatedContent.trim()) {
-          newMessages.push({ from: assistantName.toLowerCase(), text: t('ciroPage.contactError') }); // ✅ Nombre dinámico
+          newMessages.push({ role: assistantName.toLowerCase() as Role, content: t('ciroPage.contactError') });
         } else {
-          // Si llegó algo pero hubo un error, se añade lo que llegó con un mensaje de error parcial
-          newMessages.push({ from: assistantName.toLowerCase(), text: accumulatedContent + "\n\n" + t('ciroPage.processErrorPartial') });
+          newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t('ciroPage.processErrorPartial') });
         }
         return newMessages;
       });
-      setStreamingAssistantText(null); // Limpiar el estado de streaming incluso con error
+      setStreamingAssistantText(null);
     } finally {
       setLoading(false);
     }
@@ -202,11 +325,13 @@ export default function CiroPage() {
 
   const handleNewChat = () => {
     setMessages([
-      { from: assistantName.toLowerCase(), text: t('ciroPage.initialGreeting', { assistantName: assistantName }) }, // ✅ Nombre dinámico
+      { role: 'ciro', content: t('ciroPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
-    setSaveAnimationStatus({}); // Limpiar estado de animación al iniciar nuevo chat
-    setStreamingAssistantText(null); // 💡 LIMPIAR: También al iniciar nuevo chat
+    setSaveAnimationStatus({});
+    setStreamingAssistantText(null);
+    setAttachedFile(null); // Limpiar archivo adjunto al nuevo chat
+    setAttachedFilePreview(null); // Limpiar previsualización al nuevo chat
     if (isMobile) {
       setShowMobileSidebar(false);
     }
@@ -224,7 +349,6 @@ export default function CiroPage() {
     }
   };
 
-  // Conditional rendering for loading and not authenticated states
   if (!isLoaded) {
     return (
       <div style={{
@@ -263,10 +387,9 @@ export default function CiroPage() {
     );
   }
 
-  // 💡 COMBINAR MENSAJES: Para la renderización
   const allMessagesToRender = [...messages];
   if (streamingAssistantText !== null) {
-    allMessagesToRender.push({ from: assistantName.toLowerCase(), text: streamingAssistantText });
+    allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: streamingAssistantText });
   }
 
   return (
@@ -510,60 +633,135 @@ export default function CiroPage() {
             paddingBottom: '1rem',
             display: 'flex',
             flexDirection: 'column',
-            gap: '0.75rem',
+            gap: '1rem', // Usamos 1rem para la separación entre mensajes completos
             scrollbarWidth: 'thin',
             scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
           }}
         >
           {/* 💡 RENDERIZAR: Usa allMessagesToRender */}
           {allMessagesToRender.map((msg, i) => (
-            <div
-              key={i}
-              ref={messageRefs[i]}
-              style={{
-                alignSelf: msg.from === 'user' ? 'flex-end' : 'flex-start',
-                background: msg.from === 'user' ? userBubbleBg : assistantBubbleBg,
-                color: msg.from === 'user' ? userBubbleText : assistantBubbleText,
-                padding: '0.8rem 1.2rem',
-                borderRadius: '1.2rem',
-                borderTopLeftRadius: msg.from === 'user' ? '1.2rem' : '0.6rem',
-                borderTopRightRadius: msg.from === 'user' ? '0.6rem' : '1.2rem',
-                maxWidth: isMobile ? '88%' : '70%',
-                boxShadow: '0 2px 6px rgba(0,0,0,0.08)',
-                position: 'relative',
-                transition: 'all 0.2s ease',
-                fontSize: isMobile ? '0.9rem' : '0.95rem',
-              }}
-            >
-              <MarkdownMessage text={msg.text} />
-              {/* 💡 CONDICIÓN: Muestra el botón solo si NO es el mensaje en streaming */}
-              {msg.from !== 'user' && msg.text !== streamingAssistantText && (
-                <button
-                  onClick={() => saveToBrain(msg.text, i)}
-                  title="Guardar en Brain"
+            // ⭐ EL KEY VA EN EL DIV ENVOLTORIO
+            <div key={`message-block-${i}`} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}> {/* Gap entre adjunto y texto si ambos existen */}
+              {/* ⭐ Bloque para el adjunto (IMAGEN o DOCUMENTO) */}
+              {msg.role === 'user' && msg.fileAttachment && (
+                <div
                   style={{
-                    position: 'absolute',
-                    bottom: '-8px',
-                    right: '-8px',
-                    backgroundColor: saveAnimationStatus[i] ? '#28A745' : (darkMode ? '#333333' : '#E0E0E0'),
-                    color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#A0A0A0' : '#718096'),
-                    borderRadius: '50%',
-                    padding: '6px',
+                    alignSelf: 'flex-end', // Siempre a la derecha para mensajes de usuario
+                    maxWidth: isMobile ? '85%' : '300px', // Ancho máximo para la tarjeta de adjunto
+                    width: 'fit-content', // Ajustar al contenido
                     display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    border: 'none',
-                    cursor: 'pointer',
-                    boxShadow: '0 1px 3px rgba(0,0,0,0.15)',
-                    transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
-                    transform: saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(1)',
+                    flexDirection: 'column', // Contenido en columna para imagen y texto/icono
+                    borderRadius: '0.75rem',
+                    overflow: 'hidden',
+                    backgroundColor: msg.fileAttachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
+                    padding: msg.fileAttachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
+                    boxShadow: msg.fileAttachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
+                    border: msg.fileAttachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
                   }}
-                  onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(0.95)')}
-                  onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(1)')}
-                  onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(1)')}
                 >
-                  {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />}
-                </button>
+                  {msg.fileAttachment.previewUrl && msg.fileAttachment.type.startsWith('image/') ? (
+                    <img
+                      src={msg.fileAttachment.previewUrl}
+                      alt={`Archivo adjunto: ${msg.fileAttachment.name}`}
+                      style={{
+                        maxWidth: '100%',
+                        maxHeight: '180px',
+                        width: 'auto',
+                        height: 'auto',
+                        display: 'block',
+                        borderRadius: '0.4rem',
+                        objectFit: 'contain',
+                        boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
+                        border: 'none',
+                      }}
+                    />
+                  ) : (
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.75rem',
+                      flexGrow: 1,
+                      color: textColor,
+                      fontSize: '0.9rem',
+                    }}>
+                      {msg.fileAttachment.type.includes('pdf') ? (
+                        <FileText size={24} color={primaryColor} />
+                      ) : msg.fileAttachment.type.includes('spreadsheet') || msg.fileAttachment.type.includes('excel') ? (
+                        <FileSpreadsheet size={24} color="#27AE60" />
+                      ) : msg.fileAttachment.type.includes('word') || msg.fileAttachment.type.includes('document') ? (
+                        <FileText size={24} color="#2196F3" />
+                      ) : (
+                        <Paperclip size={24} color={primaryColor} />
+                      )}
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {msg.fileAttachment.name}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ⭐ Bloque para el texto del mensaje (BURBUJA NORMAL) */}
+              {(typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as {text:string}).text).join('')).trim().length > 0 && (
+                <div
+                  ref={messageRefs[i]} // Ahora la ref va en el div que contiene el texto del mensaje
+                  style={{
+                    alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                    background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
+                    color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
+                    padding: '0.8rem 1.2rem',
+                    borderRadius: '1.2rem',
+                    borderTopLeftRadius: msg.role === 'user' ? '1.2rem' : '0.6rem',
+                    borderTopRightRadius: msg.role === 'user' ? '0.6rem' : '1.2rem',
+                    maxWidth: isMobile ? '88%' : '70%',
+                    boxShadow: '0 2px 6px rgba(0,0,0,0.08)',
+                    position: 'relative',
+                    transition: 'all 0.2s ease',
+                    fontSize: isMobile ? '0.9rem' : '0.95rem',
+                  }}
+                >
+                  <MarkdownMessage
+                    text={
+                      typeof msg.content === 'string'
+                        ? msg.content
+                        : msg.content.filter(part => part.type === 'text').map(part => (part as {text: string}).text).join('')
+                    }
+                  />
+                  {/* Botón de guardar en Brain (solo para mensajes del asistente) */}
+                  {msg.role !== 'user' && ( // No necesitamos 'typeof msg.content === string' aquí si siempre pasamos un string a saveToBrain
+                    <button
+                      onClick={() => saveToBrain(
+                        typeof msg.content === 'string'
+                          ? msg.content
+                          : msg.content.filter(part => part.type === 'text').map(part => (part as {text: string}).text).join(''),
+                        i
+                      )}
+                      title="Guardar en Brain"
+                      style={{
+                        position: 'absolute',
+                        bottom: '-8px',
+                        right: '-8px',
+                        backgroundColor: saveAnimationStatus[i] ? '#28A745' : (darkMode ? '#333333' : '#E0E0E0'),
+                        color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#A0A0A0' : '#718096'),
+                        borderRadius: '50%',
+                        padding: '6px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        border: 'none',
+                        cursor: 'pointer',
+                        boxShadow: '0 1px 3px rgba(0,0,0,0.15)',
+                        transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
+                        transform: saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(1)',
+                      }}
+                      onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(0.95)')}
+                      onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(1)')}
+                      onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(1)')}
+                    >
+                      {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           ))}
@@ -583,6 +781,7 @@ export default function CiroPage() {
                 display: 'flex',
                 gap: '0.5rem',
                 alignItems: 'center',
+                justifyContent: 'center',
               }}
             >
               <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
@@ -606,8 +805,172 @@ export default function CiroPage() {
             borderTop: `1px solid ${borderColor}`,
             transition: 'background-color 0.3s ease, border-color 0.3s ease',
             width: '100%',
+            position: 'relative',
           }}
         >
+          {/* Input oculto para adjuntar archivo */}
+          <input
+            type="file"
+            ref={fileInputRef}
+            onChange={onFileChange}
+            style={{ display: 'none' }}
+          />
+
+          {/* Botón de adjuntar */}
+          <button
+            type="button"
+            onClick={() => setShowAttachModal(!showAttachModal)}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: textColor,
+              padding: '0.5rem',
+              borderRadius: '50%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              transition: 'background-color 0.2s ease',
+              marginRight: '0.5rem',
+            }}
+            onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+            onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+            title="Adjuntar archivo"
+          >
+            <Paperclip size={24} />
+          </button>
+
+          {/* Modal/Preview de archivo adjunto */}
+          {attachedFile && (
+            <div style={{
+              position: 'absolute',
+              bottom: 'calc(100% + 15px)',
+              left: '1rem',
+              backgroundColor: modalBg,
+              border: `1px solid ${modalBorder}`,
+              borderRadius: '0.75rem',
+              padding: '0.75rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.75rem',
+              zIndex: 102,
+              boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
+              animation: 'fadeInUp 0.3s forwards',
+              maxWidth: 'calc(100% - 2rem)',
+            }}>
+              {attachedFilePreview ? (
+                <img src={attachedFilePreview} alt="Preview" style={{ width: '40px', height: '40px', objectFit: 'cover', borderRadius: '0.5rem' }} />
+              ) : (
+                <FileText size={24} style={{ flexShrink: 0, color: primaryColor }} />
+              )}
+              <span style={{
+                flexGrow: 1,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                fontSize: '0.9rem',
+                color: textColor,
+              }}>
+                {attachedFile.name}
+              </span>
+              <button
+                type="button"
+                onClick={() => { setAttachedFile(null); setAttachedFilePreview(null); }}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: textColor,
+                  cursor: 'pointer',
+                  padding: '0.2rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderRadius: '50%',
+                }}
+                title="Eliminar adjunto"
+              >
+                <Plus size={16} style={{ transform: 'rotate(45deg)' }} />
+              </button>
+            </div>
+          )}
+
+          {/* Modal de selección de tipo de archivo (Imágenes/Documentos) */}
+          {showAttachModal && (
+            <div
+              style={{
+                position: 'absolute',
+                bottom: 'calc(100% + 10px)',
+                left: isMobile ? '1rem' : '4rem',
+                backgroundColor: modalBg,
+                border: `1px solid ${modalBorder}`,
+                borderRadius: '0.75rem',
+                boxShadow: '0 4px 15px rgba(0,0,0,0.2)',
+                padding: '1rem',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.75rem',
+                zIndex: 101,
+                minWidth: '180px',
+                transition: 'all 0.2s ease',
+                opacity: 0,
+                animation: 'fadeInUp 0.3s forwards',
+              }}
+            >
+              <style>{`
+                @keyframes fadeInUp {
+                  from {
+                    opacity: 0;
+                    transform: translateY(10px);
+                  }
+                  to {
+                    opacity: 1;
+                    transform: translateY(0);
+                  }
+                }
+              `}</style>
+              <button
+                onClick={() => handleAttachFile('image')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                  padding: '0.7rem 1rem',
+                  borderRadius: '0.5rem',
+                  border: 'none',
+                  background: 'none',
+                  color: textColor,
+                  fontSize: '1rem',
+                  cursor: 'pointer',
+                  transition: 'background-color 0.2s ease',
+                }}
+                onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+                onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+              >
+                <Image size={20} /> Imágenes
+              </button>
+              <button
+                onClick={() => handleAttachFile('document')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                  padding: '0.7rem 1rem',
+                  borderRadius: '0.5rem',
+                  border: 'none',
+                  background: 'none',
+                  color: textColor,
+                  fontSize: '1rem',
+                  cursor: 'pointer',
+                  transition: 'background-color 0.2s ease',
+                }}
+                onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+                onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+              >
+                <FileText size={20} /> Documentos
+              </button>
+            </div>
+          )}
+
           <input
             ref={inputRef}
             name="msg"
