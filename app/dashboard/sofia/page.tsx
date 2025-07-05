@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
+import React from 'react';
 import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, FileText, Image, FileSpreadsheet } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
@@ -8,17 +9,12 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
+// ⭐ IMPORTACIÓN NECESARIA: Importa ChatMessage desde tu archivo de tipos centralizado
+import type { ChatMessage, Role } from '@/lib/ai/types'; // Asumo que ChatMessage ya incluye 'from: Role'
 
-// ⭐ Re-importamos ChatMessage si está centralizado en '@/lib/ai/types'
-// Si no, la definición local de ChatMessage y Role se mantiene para este archivo.
-// Asumo que ya tienes Role, ContentPart y ChatMessage actualizados en '@/lib/ai/types'
-// Si no es así, descomenta y usa las definiciones de abajo para que este archivo compile.
 
-// type Role = 'system' | 'user' | 'assistant';
-// interface ChatMessage {
-//   from: Role;
-//   text: string;
-// }
+// ⭐ CAMBIO: Eliminamos las definiciones locales de Role y ChatMessage,
+// ya que ahora las importamos.
 
 interface ChatMessageWithFile extends ChatMessage {
   fileAttachment?: { // Información del archivo adjunto para mostrar en el UI
@@ -48,8 +44,7 @@ export default function SofiaPage() {
   const inputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // Los messageRefs ahora deben contar los *bloques* generados por el mensaje
-  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.from === 'user' && m.fileAttachment).length));
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0));
 
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
@@ -163,16 +158,13 @@ export default function SofiaPage() {
     }
   };
 
-  const handleAttachFile = (fileType: 'image' | 'document') => {
+  const handleAttachFile = (fileType: 'image') => {
     setShowAttachModal(false);
 
     if (fileInputRef.current) {
       switch (fileType) {
         case 'image':
           fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
-          break;
-        case 'document':
-          fileInputRef.current.accept = '.pdf,.doc,.docx,.txt,.csv,.xlsx';
           break;
       }
       fileInputRef.current.click();
@@ -605,12 +597,12 @@ export default function SofiaPage() {
           }}
         >
           {allMessagesToRender.map((msg, i) => (
-            <> {/* Fragmento para agrupar los posibles múltiples elementos por mensaje */}
-              {/* ⭐ Bloque para el adjunto (IMAGEN o DOCUMENTO) */}
+            <React.Fragment key={`message-group-${i}`}> {/* Fragment con key única */}
+              {/* Bloque para el adjunto (IMAGEN o DOCUMENTO) */}
               {msg.from === 'user' && msg.fileAttachment && (
                 <div
-                  key={`file-${i}`} // Key único para este bloque
-                  ref={messageRefs[i * 2]} // Referencia para el bloque del adjunto
+                  key={`file-${i}`} // Key única para este bloque
+                  ref={messageRefs[i]} // Asignamos la ref al primer elemento del grupo (adjunto)
                   style={{
                     alignSelf: 'flex-end', // Siempre a la derecha para mensajes de usuario
                     maxWidth: isMobile ? '85%' : '300px', // Ancho máximo para la tarjeta de adjunto
@@ -619,12 +611,10 @@ export default function SofiaPage() {
                     flexDirection: 'column', // Contenido en columna para imagen y texto/icono
                     borderRadius: '0.75rem',
                     overflow: 'hidden',
-                    // ⭐ ESTILOS DE LA "TARJETA" DEL ADJUNTO
                     backgroundColor: msg.fileAttachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
                     padding: msg.fileAttachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
                     boxShadow: msg.fileAttachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
                     border: msg.fileAttachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-                    // ⭐ QUITAMOS MARGEN INFERIOR AQUÍ, LA SEPARACIÓN ES EL GAP DEL PADRE
                   }}
                 >
                   {msg.fileAttachment.previewUrl && msg.fileAttachment.type.startsWith('image/') ? (
@@ -632,7 +622,7 @@ export default function SofiaPage() {
                       src={msg.fileAttachment.previewUrl}
                       alt={`Archivo adjunto: ${msg.fileAttachment.name}`}
                       style={{
-                        maxWidth: '100%', // Se adapta al contenedor del adjunto
+                        maxWidth: '100%',
                         maxHeight: '180px',
                         width: 'auto',
                         height: 'auto',
@@ -641,11 +631,12 @@ export default function SofiaPage() {
                         objectFit: 'contain',
                         boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
                         border: 'none',
-                        // ⭐ Margen interno si hay texto debajo
-                        marginBottom: msg.text.trim().length > 0 ? '0.5rem' : '0',
+                        marginBottom: msg.text.trim().length > 0 ? '0.5rem' : '0', // Margen interno si hay texto debajo
                       }}
                     />
                   ) : (
+                    // Este bloque ahora no se alcanzará con la lógica actual de adjuntos (solo imágenes)
+                    // pero se mantiene por si el backend sigue enviando tipos no-imagen o se reintroduce la lógica.
                     <div style={{
                       display: 'flex',
                       alignItems: 'center',
@@ -671,12 +662,12 @@ export default function SofiaPage() {
                 </div>
               )}
 
-              {/* ⭐ Bloque para el texto del mensaje (BURBUJA NORMAL) */}
-              {/* Se renderiza solo si hay texto O si no hay adjunto (para mensajes de solo texto) */}
-              {(msg.text.trim().length > 0 || !msg.fileAttachment) && (
+              {/* Bloque para el texto del mensaje (BURBUJA NORMAL) */}
+              {/* Se renderiza si hay texto O si no hay adjunto (para mensajes de solo texto) O si es un mensaje de Sofía */}
+              {(msg.text.trim().length > 0 || (!msg.fileAttachment && msg.from === 'user')) || msg.from === 'sofia' && (
                 <div
-                  key={`text-${i}`} // Key único para este bloque
-                  ref={msg.from === 'user' && msg.fileAttachment ? messageRefs[i * 2 + 1] : messageRefs[i]} // Ajuste de referencia
+                  key={`text-${i}`} // Key única para este bloque
+                  // La ref del mensaje original se aplica al primer elemento del grupo (adjunto si existe, sino el texto)
                   style={{
                     alignSelf: msg.from === 'user' ? 'flex-end' : 'flex-start',
                     background: msg.from === 'user' ? userBubbleBg : assistantBubbleBg,
@@ -690,7 +681,6 @@ export default function SofiaPage() {
                     position: 'relative', // Para el botón de guardar
                     transition: 'all 0.2s ease',
                     fontSize: isMobile ? '0.95rem' : 'inherit',
-                    // ⭐ QUITAMOS TODOS LOS MARGENES INTERNOS AQUÍ, USAMOS EL GAP DEL PADRE PARA LA SEPARACIÓN ENTRE BLOQUES
                   }}
                 >
                   <MarkdownMessage text={msg.text} />
@@ -725,7 +715,7 @@ export default function SofiaPage() {
                   )}
                 </div>
               )}
-            </>
+            </React.Fragment>
           ))}
 
           {loading && streamingAssistantText === null && (
@@ -952,26 +942,6 @@ export default function SofiaPage() {
                 onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
               >
                 <Image size={20} /> Imágenes
-              </button>
-              <button
-                onClick={() => handleAttachFile('document')}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.75rem',
-                  padding: '0.7rem 1rem',
-                  borderRadius: '0.5rem',
-                  border: 'none',
-                  background: 'none',
-                  color: textColor,
-                  fontSize: '1rem',
-                  cursor: 'pointer',
-                  transition: 'background-color 0.2s ease',
-                }}
-                onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-                onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-              >
-                <FileText size={20} /> Documentos
               </button>
             </div>
           )}
