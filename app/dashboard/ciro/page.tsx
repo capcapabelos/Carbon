@@ -1,14 +1,15 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, FileText, Image, FileSpreadsheet } from 'lucide-react';
+// Eliminar FileSpreadsheet y FileText si no se usan más allá de las burbujas de mensaje (que ya usan Paperclip)
+import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
-import { ChatMessage, Role, ContentPart } from '@/lib/ai/types'; // Asegúrate de importar ChatMessage, Role, ContentPart
+import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 
 // Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
 interface ChatMessageWithFile extends ChatMessage {
@@ -24,44 +25,44 @@ export default function CiroPage() {
   const { user, isLoaded } = useUser();
   const { t } = useLanguage();
 
-  const assistantName = "Ciro";
+  const assistantName = "Ciro"; // <--- Nombre del asistente: Ciro
   const storeKey = 'blue';
 
-  const [messages, setMessages] = useState<ChatMessageWithFile[]>([ // Usamos ChatMessageWithFile
+  const [messages, setMessages] = useState<ChatMessageWithFile[]>([
     {
-      role: 'ciro', // Cambiado de 'from' a 'role'
-      content: t('ciroPage.initialGreeting', { assistantName: assistantName }), // Cambiado de 'text' a 'content'
+      role: 'ciro', // <--- Rol del asistente
+      content: t('ciroPage.initialGreeting', { assistantName: assistantName }),
     },
   ]);
   const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
   const [loading, setLoading] = useState(false);
   const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null); // Ref para el input de archivo
+  const inputRef = useRef<HTMLTextAreaElement>(null); // <--- Cambiado a HTMLTextAreaElement para consistencia
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // Ajustado messageRefs para el nuevo esquema de claves y posibles bloques de archivo
-  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0)); // Ahora sigue el índice general
+  // messageRefs ajustado para el nuevo esquema de claves y posibles bloques de archivo
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachment).length));
+
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
-  const [showAttachModal, setShowAttachModal] = useState(false); // Estado para el modal de adjuntos
-  const [attachedFile, setAttachedFile] = useState<File | null>(null); // Estado para el archivo adjunto
-  const [attachedFilePreview, setAttachedFilePreview] = useState<string | null>(null); // Estado para la previsualización
+  const [showAttachModal, setShowAttachModal] = useState(false);
+  const [attachedFile, setAttachedFile] = useState<File | null>(null);
+  const [attachedFilePreview, setAttachedFilePreview] = useState<string | null>(null);
 
-  // Colores y gradientes para una UI limpia, serena y profesional (Azul)
-  const primaryColor = '#3B82F6';
-  const accentColor = darkMode ? '#2563EB' : '#1D4ED8';
-  const userBubbleBg = primaryColor;
+  // Colores y gradientes para Ciro (Azul Sereno y Profesional)
+  const primaryColor = '#3B82F6'; // Azul principal
+  const accentColor = darkMode ? '#2563EB' : '#1D4ED8'; // Azul más oscuro para acentos o bordes
+  const userBubbleBg = primaryColor; // Burbuja de usuario en azul sólido
   const userBubbleText = '#fff';
 
-  // Ajustes de colores para un look más sereno y profesional
-  const assistantBubbleBg = darkMode ? '#262626' : '#E5E7EB';
-  const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
-  const pageBg = darkMode ? '#171717' : '#F9FAFB';
-  const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
-  const textColor = darkMode ? '#E0E0E0' : '#374151';
-  const borderColor = darkMode ? '#333333' : '#D1D5DB';
+  const assistantBubbleBg = darkMode ? '#262626' : '#E5E7EB'; // Burbuja asistente: gris oscuro/claro
+  const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151'; // Texto: gris claro/oscuro
+  const pageBg = darkMode ? '#171717' : '#F9FAFB'; // Fondo de página: casi negro/casi blanco
+  const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6'; // Fondo sidebar: gris oscuro/claro
+  const textColor = darkMode ? '#E0E0E0' : '#374151'; // Color de texto general
+  const borderColor = darkMode ? '#333333' : '#D1D5DB'; // Color de bordes
   const modalBg = darkMode ? '#2d3748' : '#fff'; // Colores del modal
   const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
 
@@ -84,7 +85,9 @@ export default function CiroPage() {
   }, []);
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+    if (scrollRef.current) {
+      scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+    }
   }, [messages, loading, streamingAssistantText]);
 
   // Function to save to Brain
@@ -102,7 +105,7 @@ export default function CiroPage() {
       type: 'text',
       title: `Mensaje de ${assistantName} - ${new Date().toLocaleTimeString()}`,
       content: text,
-      source: `chat-${assistantName.toLowerCase()}`, // ✅ Fuente dinámica
+      source: `chat-${assistantName.toLowerCase()}`, // Fuente dinámica
       category: null,
       fileUrl: null,
       position: 0,
@@ -186,7 +189,7 @@ export default function CiroPage() {
     }
     const currentUserId = user.id;
 
-    // ⭐ CREAR EL OBJETO DE MENSAJE DEL USUARIO CON LA INFORMACIÓN DEL ARCHIVO
+    // CREAR EL OBJETO DE MENSAJE DEL USUARIO CON LA INFORMACIÓN DEL ARCHIVO
     let userMessage: ChatMessageWithFile;
     const contentParts: ContentPart[] = []; // Para construir el contenido multimodal
 
@@ -269,7 +272,7 @@ export default function CiroPage() {
       }
 
 
-      const res = await fetch('/api/ciro', { // ✅ RUTA CORRECTA: /api/ciro
+      const res = await fetch('/api/ciro', { // <--- RUTA CORRECTA: /api/ciro
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -396,15 +399,15 @@ export default function CiroPage() {
     <div
       style={{
         display: 'flex',
-        height: '100vh',
+        height: '100vh', // Contenedor principal siempre toma el 100% del viewport
         background: pageBg,
         color: textColor,
         fontFamily: `'Inter', 'Segoe UI', sans-serif`,
         borderRadius: isMobile ? '0' : '1rem',
-        overflow: 'hidden',
+        overflow: 'hidden', // Evita el scroll del layout completo
         transition: 'background 0.3s ease, color 0.3s ease, border-radius 0.3s ease',
         boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)',
-        flexDirection: isMobile ? 'column' : 'row',
+        flexDirection: isMobile ? 'column' : 'row', // Layout responsivo principal
       }}
     >
       {/* Mobile Header (Conditional) */}
@@ -415,7 +418,7 @@ export default function CiroPage() {
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '1rem',
-            backgroundColor: pageBg,
+            backgroundColor: pageBg, // Usa pageBg para mantener la consistencia
             borderBottom: `1px solid ${borderColor}`,
             flexShrink: 0,
           }}
@@ -443,18 +446,22 @@ export default function CiroPage() {
       <aside
         style={{
           width: isMobile ? '100%' : '300px',
-          height: isMobile ? '100vh' : '100%',
+          minWidth: isMobile ? '100%' : '280px', // Min-width para desktop
+          height: isMobile ? '100vh' : '100%', // 100% de la altura del padre (main div)
           position: isMobile ? 'fixed' : 'relative',
           top: 0,
           left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
           background: sidebarBg,
-          color: textColor,
+          color: textColor, // Usa textColor para el texto general
           padding: '2rem 1.5rem',
           display: 'flex',
           flexDirection: 'column',
-          borderRight: isMobile ? 'none' : `1px solid ${borderColor}`,
+          borderRight: isMobile ? 'none' : `1px solid ${borderColor}`, // Border Right
           transition: 'left 0.3s ease, background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
           zIndex: 100,
+          boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none', // Sombra para sidebar móvil
+          flexShrink: 0, // Evita que se encoja
+          overflowY: isMobile ? 'auto' : 'hidden', // Sidebar puede scrollear en móvil si su contenido es largo
         }}
       >
         {/* Mobile Sidebar Header */}
@@ -479,13 +486,14 @@ export default function CiroPage() {
           </div>
         )}
 
+        {/* Sidebar Content */}
         <div>
           <div
             style={{
               width: '100%',
               height: '160px',
               backgroundColor: darkMode ? '#262626' : '#FFFFFF',
-              borderRadius: '0.75rem',
+              borderRadius: '1.25rem', // Ajustado a 1.25rem para consistencia con Sofia
               marginBottom: '1.5rem',
               display: 'flex',
               alignItems: 'center',
@@ -493,7 +501,7 @@ export default function CiroPage() {
               fontWeight: 600,
               fontSize: '1.1rem',
               color: darkMode ? '#A0A0A0' : '#6B7280',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
+              boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
               transition: 'background-color 0.3s ease, color 0.3s ease',
             }}
           >
@@ -511,10 +519,10 @@ export default function CiroPage() {
               marginTop: '2rem',
               marginBottom: '1rem',
               padding: '0.8rem 1.25rem',
-              background: 'none',
-              color: primaryColor,
+              background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff', // Fondo adaptado al modo oscuro/claro
+              color: darkMode ? '#fff' : primaryColor, // Color de texto principal
               borderRadius: '0.75rem',
-              border: `1px solid ${borderColor}`,
+              border: `1px solid ${darkMode ? '#4a5568' : accentColor}`, // Borde con accentColor para consistencia
               fontWeight: 600,
               cursor: 'pointer',
               width: '100%',
@@ -523,8 +531,8 @@ export default function CiroPage() {
               justifyContent: 'center',
               gap: '0.5rem',
               transition: 'all 0.2s ease',
-              boxShadow: '0 2px 5px rgba(0,0,0,0.05)',
-              backgroundColor: darkMode ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.02)',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.05)', // Sombra consistente
+              userSelect: 'none',
             }}
             onMouseEnter={e => {
               e.currentTarget.style.transform = 'translateY(-2px)';
@@ -539,9 +547,10 @@ export default function CiroPage() {
           </button>
         </div>
 
+        {/* History Section within Sidebar */}
         <div
           style={{
-            flex: 1,
+            flex: 1, // Permite que la sección de historial se desplace si el contenido es largo
             marginTop: '2rem',
             overflowY: 'auto',
             paddingRight: '0.5rem',
@@ -570,6 +579,7 @@ export default function CiroPage() {
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                     transition: 'background-color 0.2s ease, color 0.2s ease',
+                    userSelect: 'none',
                   }}
                   onMouseEnter={e => {
                     e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
@@ -593,17 +603,20 @@ export default function CiroPage() {
         </div>
       </aside>
 
-      {/* Main chat */}
+      {/* Main Chat Section (Flexible and Content Scrollable) */}
       <section
         style={{
-          flex: 1,
+          flex: 1, // Ocupa el espacio restante horizontalmente en desktop
           display: isMobile && showMobileSidebar ? 'none' : 'flex',
-          flexDirection: 'column',
+          flexDirection: 'column', // Los hijos se apilan verticalmente
           padding: isMobile ? '1rem' : '2.5rem 3rem',
           paddingTop: isMobile ? '1rem' : '2.5rem',
           background: pageBg,
           transition: 'background 0.3s ease',
-          width: '100%',
+          width: isMobile ? '100%' : 'auto', // Ancho auto para desktop flex row
+          minWidth: 0, // Permite que se encoja
+          overflow: 'hidden', // La sección en sí no scrollea, delega el scroll a un hijo
+          position: 'relative', // Para el posicionamiento del modal de adjuntos
         }}
       >
         {/* Welcome Section (hidden on mobile for full chat experience) */}
@@ -614,7 +627,7 @@ export default function CiroPage() {
                 fontSize: '2.8rem',
                 fontWeight: 800,
                 marginBottom: '0.5rem',
-                color: textColor,
+                color: textColor, // Usa textColor para el color del título
                 letterSpacing: '-0.03em',
               }}
             >
@@ -623,26 +636,37 @@ export default function CiroPage() {
           </div>
         )}
 
-        {/* Chat Messages Container */}
+        {/* Chat Messages Container (THE ONLY SCROLLABLE PART) */}
         <div
           ref={scrollRef}
           style={{
-            flex: 1,
-            overflowY: 'auto',
+            flex: 1, // Toma todo el espacio vertical disponible por encima del formulario
+            overflowY: 'auto', // Habilita el scroll vertical aquí
             paddingRight: isMobile ? '0' : '1rem',
-            paddingBottom: '1rem',
+            paddingBottom: '1rem', // Pequeño padding para evitar que el último mensaje toque el borde del form
             display: 'flex',
             flexDirection: 'column',
-            gap: '1rem', // Usamos 1rem para la separación entre mensajes completos
+            gap: '1rem',
             scrollbarWidth: 'thin',
             scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+            WebkitOverflowScrolling: 'touch', // Scroll suave en iOS
           }}
         >
-          {/* 💡 RENDERIZAR: Usa allMessagesToRender */}
           {allMessagesToRender.map((msg, i) => (
-            // ⭐ EL KEY VA EN EL DIV ENVOLTORIO
-            <div key={`message-block-${i}`} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}> {/* Gap entre adjunto y texto si ambos existen */}
-              {/* ⭐ Bloque para el adjunto (IMAGEN o DOCUMENTO) */}
+            // Contenedor de cada mensaje (burbuja + adjunto si existe)
+            <div
+              key={`message-block-${i}`}
+              ref={messageRefs[i]} // Ref para el scroll a mensajes específicos
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.5rem', // Espacio entre adjunto y texto dentro de la misma "burbuja" de mensaje
+                alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', // Alineación derecha/izquierda
+                maxWidth: isMobile ? '90%' : '75%', // Ancho máximo de la burbuja
+                width: 'fit-content', // El ancho se ajusta al contenido hasta el maxWidth
+              }}
+            >
+              {/* Bloque para el adjunto (IMAGEN o DOCUMENTO) */}
               {msg.role === 'user' && msg.fileAttachment && (
                 <div
                   style={{
@@ -665,7 +689,7 @@ export default function CiroPage() {
                       alt={`Archivo adjunto: ${msg.fileAttachment.name}`}
                       style={{
                         maxWidth: '100%',
-                        maxHeight: '180px',
+                        maxHeight: '180px', // Altura máxima para imágenes grandes en el chat
                         width: 'auto',
                         height: 'auto',
                         display: 'block',
@@ -684,15 +708,8 @@ export default function CiroPage() {
                       color: textColor,
                       fontSize: '0.9rem',
                     }}>
-                      {msg.fileAttachment.type.includes('pdf') ? (
-                        <FileText size={24} color={primaryColor} />
-                      ) : msg.fileAttachment.type.includes('spreadsheet') || msg.fileAttachment.type.includes('excel') ? (
-                        <FileSpreadsheet size={24} color="#27AE60" />
-                      ) : msg.fileAttachment.type.includes('word') || msg.fileAttachment.type.includes('document') ? (
-                        <FileText size={24} color="#2196F3" />
-                      ) : (
-                        <Paperclip size={24} color={primaryColor} />
-                      )}
+                      {/* Icono genérico para documentos si no es imagen, usando Paperclip para consistencia */}
+                      <Paperclip size={24} color={primaryColor} />
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {msg.fileAttachment.name}
                       </span>
@@ -701,39 +718,39 @@ export default function CiroPage() {
                 </div>
               )}
 
-              {/* ⭐ Bloque para el texto del mensaje (BURBUJA NORMAL) */}
-              {(typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as {text:string}).text).join('')).trim().length > 0 && (
+              {/* Bloque para el texto del mensaje (BURBUJA NORMAL) */}
+              {(typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
                 <div
                   ref={messageRefs[i]} // Ahora la ref va en el div que contiene el texto del mensaje
                   style={{
                     alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
                     background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
                     color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
-                    padding: '0.8rem 1.2rem',
-                    borderRadius: '1.2rem',
-                    borderTopLeftRadius: msg.role === 'user' ? '1.2rem' : '0.6rem',
-                    borderTopRightRadius: msg.role === 'user' ? '0.6rem' : '1.2rem',
-                    maxWidth: isMobile ? '88%' : '70%',
-                    boxShadow: '0 2px 6px rgba(0,0,0,0.08)',
+                    padding: '0.75rem 1rem', // Padding para la burbuja
+                    borderRadius: '1.25rem', // Bordes redondeados
+                    borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem', // Esquina específica para estilo chat
+                    borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem', // Esquina específica para estilo chat
+                    maxWidth: isMobile ? '85%' : '75%', // Ancho máximo de la burbuja
+                    boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
                     position: 'relative',
                     transition: 'all 0.2s ease',
-                    fontSize: isMobile ? '0.9rem' : '0.95rem',
+                    fontSize: isMobile ? '0.95rem' : 'inherit',
+                    wordBreak: 'break-word', // Asegura que palabras largas se rompan
                   }}
                 >
                   <MarkdownMessage
                     text={
                       typeof msg.content === 'string'
                         ? msg.content
-                        : msg.content.filter(part => part.type === 'text').map(part => (part as {text: string}).text).join('')
+                        : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
                     }
                   />
-                  {/* Botón de guardar en Brain (solo para mensajes del asistente) */}
-                  {msg.role !== 'user' && ( // No necesitamos 'typeof msg.content === string' aquí si siempre pasamos un string a saveToBrain
+                  {msg.role !== 'user' && ( // Botón de guardar en Brain (solo para mensajes del asistente)
                     <button
                       onClick={() => saveToBrain(
                         typeof msg.content === 'string'
                           ? msg.content
-                          : msg.content.filter(part => part.type === 'text').map(part => (part as {text: string}).text).join(''),
+                          : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(''),
                         i
                       )}
                       title="Guardar en Brain"
@@ -741,8 +758,8 @@ export default function CiroPage() {
                         position: 'absolute',
                         bottom: '-8px',
                         right: '-8px',
-                        backgroundColor: saveAnimationStatus[i] ? '#28A745' : (darkMode ? '#333333' : '#E0E0E0'),
-                        color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#A0A0A0' : '#718096'),
+                        backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'), // Color de guardado
+                        color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'),
                         borderRadius: '50%',
                         padding: '6px',
                         display: 'flex',
@@ -750,13 +767,14 @@ export default function CiroPage() {
                         justifyContent: 'center',
                         border: 'none',
                         cursor: 'pointer',
-                        boxShadow: '0 1px 3px rgba(0,0,0,0.15)',
+                        boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
                         transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
-                        transform: saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(1)',
+                        transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)',
+                        userSelect: 'none',
                       }}
-                      onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(0.95)')}
-                      onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(1)')}
-                      onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.15)' : 'scale(1)')}
+                      onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(0.9)')}
+                      onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
+                      onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
                     >
                       {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />}
                     </button>
@@ -766,7 +784,7 @@ export default function CiroPage() {
             </div>
           ))}
 
-          {/* 💡 CONDICIÓN: El indicador de carga se muestra SOLO si 'loading' es true Y no hay texto en streaming */}
+          {/* Typing Indicator */}
           {loading && streamingAssistantText === null && (
             <div
               style={{
@@ -774,9 +792,9 @@ export default function CiroPage() {
                 background: assistantBubbleBg,
                 color: assistantBubbleText,
                 padding: '0.75rem 1.25rem',
-                borderRadius: '1.2rem',
-                borderTopLeftRadius: '0.6rem',
-                maxWidth: isMobile ? '88%' : '50%',
+                borderRadius: '1.25rem',
+                borderTopLeftRadius: '0.5rem',
+                maxWidth: isMobile ? '85%' : '50%',
                 boxShadow: '0 2px 6px rgba(0,0,0,0.05)',
                 display: 'flex',
                 gap: '0.5rem',
@@ -784,31 +802,33 @@ export default function CiroPage() {
                 justifyContent: 'center',
               }}
             >
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.2s' }} />
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.4s' }} />
-              <style>{`@keyframes bounce { 0% { transform: translateY(0); opacity: 0.7; } 100% { transform: translateY(-4px); opacity: 1; } }`}</style>
+              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
+              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.2s' }} />
+              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.4s' }} />
+              <style>{`@keyframes bounce { 0% { transform: translateY(0); opacity: 0.7; } 100% { transform: translateY(-6px); opacity: 1; } }`}</style>
             </div>
           )}
         </div>
 
-        {/* Input Form */}
+        {/* Input Form (Always visible at the bottom) */}
         <form
           onSubmit={handleSubmit}
           style={{
-            flexShrink: 0,
+            flexShrink: 0, // Crucial: la barra de entrada no se encoge
             padding: '1rem 0',
             display: 'flex',
-            gap: '0.75rem',
-            alignItems: 'center',
+            flexDirection: 'column', // Permite apilar la previsualización del archivo y el input
+            gap: '0.5rem', // Espacio entre previsualización y input
+            alignItems: 'flex-start', // Alinea el contenido a la izquierda
             backgroundColor: pageBg,
             borderTop: `1px solid ${borderColor}`,
             transition: 'background-color 0.3s ease, border-color 0.3s ease',
             width: '100%',
-            position: 'relative',
+            position: 'relative', // Para el posicionamiento absoluto del modal de adjuntos
+            marginTop: 'auto', // Empuja el formulario hacia el fondo en un contenedor flex column
           }}
         >
-          {/* Input oculto para adjuntar archivo */}
+          {/* Input de archivo oculto */}
           <input
             type="file"
             ref={fileInputRef}
@@ -816,59 +836,37 @@ export default function CiroPage() {
             style={{ display: 'none' }}
           />
 
-          {/* Botón de adjuntar */}
-          <button
-            type="button"
-            onClick={() => setShowAttachModal(!showAttachModal)}
-            style={{
-              background: 'none',
-              border: 'none',
-              color: textColor,
-              padding: '0.5rem',
-              borderRadius: '50%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-              transition: 'background-color 0.2s ease',
-              marginRight: '0.5rem',
-            }}
-            onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-            onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-            title="Adjuntar archivo"
-          >
-            <Paperclip size={24} />
-          </button>
-
-          {/* Modal/Preview de archivo adjunto */}
+          {/* Previsualización del archivo adjunto (si hay) */}
           {attachedFile && (
             <div style={{
-              position: 'absolute',
-              bottom: 'calc(100% + 15px)',
-              left: '1rem',
-              backgroundColor: modalBg,
-              border: `1px solid ${modalBorder}`,
-              borderRadius: '0.75rem',
-              padding: '0.75rem',
               display: 'flex',
               alignItems: 'center',
-              gap: '0.75rem',
-              zIndex: 102,
-              boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
-              animation: 'fadeInUp 0.3s forwards',
-              maxWidth: 'calc(100% - 2rem)',
+              padding: '0.4rem 0.6rem', // Padding reducido para hacerlo más compacto
+              gap: '0.5rem', // Espacio reducido
+              backgroundColor: darkMode ? '#2d3748' : '#fff', // Fondo adaptado
+              border: `1px solid ${modalBorder}`,
+              borderRadius: '0.5rem', // Bordes redondeados más pequeños
+              maxWidth: isMobile ? '80%' : '350px', // Ancho máximo responsivo
+              boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
+              transition: 'all 0.2s ease',
             }}>
-              {attachedFilePreview ? (
-                <img src={attachedFilePreview} alt="Preview" style={{ width: '40px', height: '40px', objectFit: 'cover', borderRadius: '0.5rem' }} />
+              {attachedFilePreview && attachedFile.type.startsWith('image/') ? (
+                <img src={attachedFilePreview} alt="Preview" style={{
+                  width: '24px', // Tamaño de miniatura
+                  height: '24px', // Tamaño de miniatura
+                  objectFit: 'cover',
+                  borderRadius: '0.25rem', // Bordes de imagen más pequeños
+                  flexShrink: 0
+                }} />
               ) : (
-                <FileText size={24} style={{ flexShrink: 0, color: primaryColor }} />
+                <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} /> // Icono más pequeño para documento
               )}
               <span style={{
                 flexGrow: 1,
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
-                fontSize: '0.9rem',
+                fontSize: '0.8rem', // Tamaño de fuente más pequeño
                 color: textColor,
               }}>
                 {attachedFile.name}
@@ -881,36 +879,132 @@ export default function CiroPage() {
                   border: 'none',
                   color: textColor,
                   cursor: 'pointer',
-                  padding: '0.2rem',
+                  padding: '0.1rem', // Padding del botón X
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   borderRadius: '50%',
+                  flexShrink: 0,
+                  userSelect: 'none',
                 }}
                 title="Eliminar adjunto"
               >
-                <Plus size={16} style={{ transform: 'rotate(45deg)' }} />
+                <XCircle size={14} /> {/* Tamaño del icono X */}
               </button>
             </div>
           )}
 
-          {/* Modal de selección de tipo de archivo (Imágenes/Documentos) */}
+          {/* Contenedor del input de texto y botones de acción */}
+          <div style={{ display: 'flex', width: '100%', gap: '0.75rem', alignItems: 'flex-end' }}>
+            {/* Botón de adjuntar */}
+            <button
+              type="button"
+              onClick={() => setShowAttachModal(!showAttachModal)}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: textColor,
+                padding: '0.6rem',
+                borderRadius: '50%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                transition: 'background-color 0.2s ease',
+                flexShrink: 0,
+                userSelect: 'none',
+              }}
+              onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+              onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+              title="Adjuntar archivo"
+            >
+              <Paperclip size={24} />
+            </button>
+
+            {/* Textarea de entrada de mensaje */}
+            <textarea
+              ref={inputRef}
+              name="msg"
+              placeholder={t('ciroPage.typeQuestionPlaceholder')}
+              disabled={loading}
+              rows={1}
+              style={{
+                flex: 1,
+                padding: '1rem 1.25rem', // Padding interior consistente
+                borderRadius: '1.5rem', // Bordes redondeados
+                border: `1px solid ${borderColor}`,
+                fontSize: '1rem',
+                backgroundColor: darkMode ? '#2d3748' : '#fff', // Fondo adaptado
+                color: textColor,
+                boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)',
+                transition: 'all 0.2s ease',
+                outline: 'none',
+                resize: 'none',
+                minHeight: '2.8rem', // Altura mínima para una línea
+                maxHeight: '150px', // Altura máxima antes de que aparezca el scroll interno
+                overflowY: 'auto', // Scroll interno del textarea
+                scrollbarWidth: 'thin',
+                scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
+              }}
+              onFocus={e => {
+                e.target.style.borderColor = primaryColor;
+                e.target.style.boxShadow = `0 0 0 3px ${primaryColor}40`;
+              }}
+              onBlur={e => {
+                e.target.style.borderColor = borderColor;
+                e.target.style.boxShadow = 'inset 0 1px 3px rgba(0,0,0,0.05)';
+              }}
+              onInput={(e) => { // Auto-resize del textarea
+                const target = e.target as HTMLTextAreaElement;
+                target.style.height = 'auto';
+                target.style.height = `${target.scrollHeight}px`;
+              }}
+            />
+            {/* Botón de enviar */}
+            <button
+              type="submit"
+              disabled={loading}
+              style={{
+                background: primaryColor, // Usa primaryColor para el botón de enviar de Ciro
+                color: '#fff',
+                border: 'none',
+                padding: '0.8rem',
+                borderRadius: '50%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: loading ? 'not-allowed' : 'pointer',
+                boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+                transition: 'all 0.2s ease',
+                flexShrink: 0,
+                userSelect: 'none',
+              }}
+              onMouseEnter={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseLeave={e => { if (!loading) e.currentTarget.style.transform = 'scale(1)'; }}
+              onMouseDown={e => { if (!loading) e.currentTarget.style.transform = 'scale(0.95)'; }}
+              onMouseUp={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
+            >
+              <Send size={20} />
+            </button>
+          </div> {/* Fin del contenedor del input y botones */}
+
+          {/* Modal de adjuntar (posicionamiento absoluto relativo al form) */}
           {showAttachModal && (
             <div
               style={{
                 position: 'absolute',
-                bottom: 'calc(100% + 10px)',
-                left: isMobile ? '1rem' : '4rem',
+                bottom: 'calc(100% + 10px)', // Posicionado encima del formulario
+                left: '0', // Alineado a la izquierda del formulario
                 backgroundColor: modalBg,
                 border: `1px solid ${modalBorder}`,
                 borderRadius: '0.75rem',
                 boxShadow: '0 4px 15px rgba(0,0,0,0.2)',
-                padding: '1rem',
+                padding: '0.75rem',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.75rem',
+                gap: '0.5rem', // Espacio reducido en el modal
                 zIndex: 101,
-                minWidth: '180px',
+                minWidth: '160px', // Ancho mínimo reducido
                 transition: 'all 0.2s ease',
                 opacity: 0,
                 animation: 'fadeInUp 0.3s forwards',
@@ -934,92 +1028,24 @@ export default function CiroPage() {
                   display: 'flex',
                   alignItems: 'center',
                   gap: '0.75rem',
-                  padding: '0.7rem 1rem',
+                  padding: '0.6rem 0.8rem', // Padding reducido
                   borderRadius: '0.5rem',
                   border: 'none',
                   background: 'none',
                   color: textColor,
-                  fontSize: '1rem',
+                  fontSize: '0.95rem', // Fuente ligeramente más pequeña
                   cursor: 'pointer',
                   transition: 'background-color 0.2s ease',
+                  userSelect: 'none',
                 }}
                 onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
                 onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
               >
                 <Image size={20} /> Imágenes
               </button>
-              <button
-                onClick={() => handleAttachFile('document')}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.75rem',
-                  padding: '0.7rem 1rem',
-                  borderRadius: '0.5rem',
-                  border: 'none',
-                  background: 'none',
-                  color: textColor,
-                  fontSize: '1rem',
-                  cursor: 'pointer',
-                  transition: 'background-color 0.2s ease',
-                }}
-                onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-                onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-              >
-                <FileText size={20} /> Documentos
-              </button>
+              {/* Botón de Documentos eliminado según la última instrucción */}
             </div>
           )}
-
-          <input
-            ref={inputRef}
-            name="msg"
-            placeholder={t('ciroPage.typeQuestionPlaceholder')}
-            disabled={loading}
-            style={{
-              flex: 1,
-              padding: '0.9rem 1.25rem',
-              borderRadius: '2.5rem',
-              border: `1px solid ${borderColor}`,
-              fontSize: '0.95rem',
-              backgroundColor: darkMode ? '#262626' : '#FFFFFF',
-              color: textColor,
-              boxShadow: 'inset 0 1px 4px rgba(0,0,0,0.07)',
-              transition: 'all 0.2s ease',
-              outline: 'none',
-            }}
-            onFocus={e => {
-              e.target.style.borderColor = primaryColor;
-              e.target.style.boxShadow = `0 0 0 3px ${primaryColor}40, inset 0 1px 4px rgba(0,0,0,0.07)`;
-            }}
-            onBlur={e => {
-              e.target.style.borderColor = borderColor;
-              e.target.style.boxShadow = 'inset 0 1px 4px rgba(0,0,0,0.07)';
-            }}
-          />
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              background: primaryColor,
-              color: '#fff',
-              border: 'none',
-              padding: '0.9rem',
-              borderRadius: '50%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: loading ? 'not-allowed' : 'pointer',
-              boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
-              transition: 'all 0.2s ease',
-            }}
-            onMouseEnter={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
-            onMouseLeave={e => { if (!loading) e.currentTarget.style.transform = 'scale(1)'; }}
-            onMouseDown={e => { if (!loading) e.currentTarget.style.transform = 'scale(0.95)'; }}
-            onMouseUp={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
-          >
-            <Send size={20} />
-          </button>
         </form>
       </section>
     </div>

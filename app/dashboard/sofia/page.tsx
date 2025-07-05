@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, FileText, Image, FileSpreadsheet } from 'lucide-react';
+import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -10,13 +10,11 @@ import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 
-// Adjusted to extend the updated ChatMessage structure
 interface ChatMessageWithFile extends ChatMessage {
-  // ChatMessage already has 'role' and 'content'
-  fileAttachment?: { // Información del archivo adjunto para mostrar en el UI
+  fileAttachment?: {
     name: string;
     type: string;
-    previewUrl?: string; // URL Base64 para imágenes o icono para documentos
+    previewUrl?: string;
   };
 }
 
@@ -37,7 +35,7 @@ export default function SofiaPage() {
   const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
   const [loading, setLoading] = useState(false);
   const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachment).length));
@@ -59,7 +57,7 @@ export default function SofiaPage() {
   const assistantBubbleBg = darkMode ? '#2d3748' : '#f0f4f8';
   const assistantBubbleText = darkMode ? '#e2e8f0' : '#2d3748';
   const pageBg = darkMode ? '#1a202c' : '#f8fbfc';
-  const sidebarBg = darkMode ? sofiaGradient : 'linear-gradient(135deg, #FFDAB9, #FFE4B5)';
+  const sidebarBg = darkMode ? '#1a202c' : '#ffffff';
   const textColor = darkMode ? '#e2e8f0' : '#2d3748';
   const borderColor = darkMode ? '#4a5568' : '#cbd5e0';
   const modalBg = darkMode ? '#2d3748' : '#fff';
@@ -83,7 +81,9 @@ export default function SofiaPage() {
   }, []);
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+    if (scrollRef.current) {
+      scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+    }
   }, [messages, loading, streamingAssistantText]);
 
   const saveToBrain = async (text: string, messageIndex: number) => {
@@ -426,10 +426,12 @@ export default function SofiaPage() {
         </div>
       )}
 
+      {/* Sidebar - behaves the same */}
       <aside
         style={{
           width: isMobile ? '100%' : '300px',
-          height: isMobile ? '100vh' : '100%',
+          minWidth: isMobile ? '100%' : '280px',
+          height: isMobile ? '100vh' : '100%', // Takes 100% of parent (main div) height
           position: isMobile ? 'fixed' : 'relative',
           top: 0,
           left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
@@ -441,6 +443,9 @@ export default function SofiaPage() {
           borderRight: isMobile ? 'none' : (darkMode ? '1px solid #2d3748' : '1px solid #e2e8f0'),
           transition: 'left 0.3s ease, background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
           zIndex: 100,
+          boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none',
+          flexShrink: 0,
+          overflowY: isMobile ? 'auto' : 'hidden', // Sidebar can scroll if its content overflows on mobile
         }}
       >
         {isMobile && (
@@ -469,7 +474,7 @@ export default function SofiaPage() {
             style={{
               width: '100%',
               height: '160px',
-              backgroundColor: darkMode ? '#2d3748' : '#fff',
+              backgroundColor: darkMode ? '#2d3748' : '#e0e5ea',
               borderRadius: '1.25rem',
               marginBottom: '1.5rem',
               display: 'flex',
@@ -509,9 +514,12 @@ export default function SofiaPage() {
               gap: '0.5rem',
               transition: 'all 0.2s ease',
               boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
+              userSelect: 'none',
             }}
             onMouseEnter={e => e.currentTarget.style.transform = 'translateY(-2px)'}
             onMouseLeave={e => e.currentTarget.style.transform = 'translateY(0)'}
+            onMouseDown={e => e.currentTarget.style.transform = 'translateY(0)'}
+            onMouseUp={e => e.currentTarget.style.transform = 'translateY(-2px)'}
           >
             <Sparkles size={18} /> {t('sofiaPage.newChatButton')}
           </button>
@@ -519,7 +527,7 @@ export default function SofiaPage() {
 
         <div
           style={{
-            flex: 1,
+            flex: 1, // Allow history to scroll if it grows beyond visible area
             marginTop: '2rem',
             overflowY: 'auto',
             paddingRight: '0.5rem',
@@ -548,6 +556,7 @@ export default function SofiaPage() {
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                     transition: 'background-color 0.2s ease, color 0.2s ease',
+                    userSelect: 'none',
                   }}
                   onMouseEnter={e => {
                     e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
@@ -571,6 +580,7 @@ export default function SofiaPage() {
         </div>
       </aside>
 
+      {/* Chat Section - takes remaining space */}
       <section
         style={{
           flex: 1,
@@ -581,6 +591,9 @@ export default function SofiaPage() {
           background: pageBg,
           transition: 'background 0.3s ease',
           width: isMobile ? '100%' : 'auto',
+          minWidth: 0,
+          overflow: 'hidden', // This section does NOT scroll, its child (scrollRef) does
+          position: 'relative', // for modal positioning
         }}
       >
         {!isMobile && (
@@ -599,29 +612,37 @@ export default function SofiaPage() {
           </div>
         )}
 
+        {/* Messages Container - This is the ONLY scrollable part */}
         <div
           ref={scrollRef}
           style={{
-            flex: 1,
-            overflowY: 'auto',
+            flex: 1, // Takes all available vertical space above the input form
+            overflowY: 'auto', // This is the key: only this container scrolls
             paddingRight: isMobile ? '0' : '1rem',
             paddingBottom: '1rem',
             display: 'flex',
             flexDirection: 'column',
-            gap: '1rem', // ⭐ Separación entre CADA BLOQUE (adjunto, texto, respuesta IA)
+            gap: '1rem',
             scrollbarWidth: 'thin',
             scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
+            WebkitOverflowScrolling: 'touch',
           }}
         >
           {allMessagesToRender.map((msg, i) => (
-            // ⭐ CORRECTED: Use a standard <div> with a unique key for the whole message block
-            <div key={`message-block-${i}`} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              {/* ⭐ Bloque para el adjunto (IMAGEN o DOCUMENTO) */}
+            <div key={`message-block-${i}`}
+              ref={messageRefs[i]}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.5rem',
+                alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                maxWidth: isMobile ? '90%' : '75%',
+                width: 'fit-content',
+              }}>
               {msg.role === 'user' && msg.fileAttachment && (
                 <div
                   style={{
-                    alignSelf: 'flex-end',
-                    maxWidth: isMobile ? '85%' : '300px',
+                    maxWidth: '100%',
                     width: 'fit-content',
                     display: 'flex',
                     flexDirection: 'column',
@@ -631,7 +652,6 @@ export default function SofiaPage() {
                     padding: msg.fileAttachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
                     boxShadow: msg.fileAttachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
                     border: msg.fileAttachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-                    // marginBottom handled by gap on parent div
                   }}
                 >
                   {msg.fileAttachment.previewUrl && msg.fileAttachment.type.startsWith('image/') ? (
@@ -640,7 +660,7 @@ export default function SofiaPage() {
                       alt={`Archivo adjunto: ${msg.fileAttachment.name}`}
                       style={{
                         maxWidth: '100%',
-                        maxHeight: '180px',
+                        maxHeight: '200px',
                         width: 'auto',
                         height: 'auto',
                         display: 'block',
@@ -648,7 +668,6 @@ export default function SofiaPage() {
                         objectFit: 'contain',
                         boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
                         border: 'none',
-                        // marginBottom handled by gap on parent div
                       }}
                     />
                   ) : (
@@ -660,15 +679,7 @@ export default function SofiaPage() {
                       color: textColor,
                       fontSize: '0.9rem',
                     }}>
-                      {msg.fileAttachment.type.includes('pdf') ? (
-                        <FileText size={24} color={primaryColor} />
-                      ) : msg.fileAttachment.type.includes('spreadsheet') || msg.fileAttachment.type.includes('excel') ? (
-                        <FileSpreadsheet size={24} color="#27AE60" />
-                      ) : msg.fileAttachment.type.includes('word') || msg.fileAttachment.type.includes('document') ? (
-                        <FileText size={24} color="#2196F3" />
-                      ) : (
-                        <Paperclip size={24} color={primaryColor} />
-                      )}
+                      <Paperclip size={24} color={primaryColor} />
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {msg.fileAttachment.name}
                       </span>
@@ -677,10 +688,8 @@ export default function SofiaPage() {
                 </div>
               )}
 
-              {/* ⭐ Bloque para el texto del mensaje (BURBUJA NORMAL) */}
-              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as {text:string}).text).join('')).trim().length > 0 || !msg.fileAttachment) && (
+              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !msg.fileAttachment) && (
                 <div
-                  ref={messageRefs[i]} // Simplified, assuming messageRefs now corresponds to overall message index
                   style={{
                     alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
                     background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
@@ -689,29 +698,27 @@ export default function SofiaPage() {
                     borderRadius: '1.25rem',
                     borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
                     borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
-                    maxWidth: isMobile ? '85%' : '75%',
+                    maxWidth: '100%',
                     boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
                     position: 'relative',
                     transition: 'all 0.2s ease',
                     fontSize: isMobile ? '0.95rem' : 'inherit',
+                    wordBreak: 'break-word',
                   }}
                 >
-                  {/* Ensure MarkdownMessage always receives a string */}
                   <MarkdownMessage
                     text={
                       typeof msg.content === 'string'
                         ? msg.content
-                        : msg.content.filter(part => part.type === 'text').map(part => (part as {text: string}).text).join('')
+                        : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
                     }
                   />
-                  {/* Botón de guardar en Brain (solo para mensajes del asistente) */}
-                  {msg.role !== 'user' && ( // Removed redundant typeof msg.content === 'string' check here
+                  {msg.role !== 'user' && (
                     <button
                       onClick={() => saveToBrain(
-                        // Explicitly convert content to string for saveToBrain
                         typeof msg.content === 'string'
                           ? msg.content
-                          : msg.content.filter(part => part.type === 'text').map(part => (part as {text: string}).text).join(''),
+                          : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(''),
                         i
                       )}
                       title="Guardar en Brain"
@@ -731,6 +738,7 @@ export default function SofiaPage() {
                         boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
                         transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
                         transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)',
+                        userSelect: 'none',
                       }}
                       onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(0.9)')}
                       onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
@@ -741,7 +749,7 @@ export default function SofiaPage() {
                   )}
                 </div>
               )}
-            </div> // ⭐ END of the wrapping <div> for the message block
+            </div>
           ))}
 
           {loading && streamingAssistantText === null && (
@@ -769,19 +777,22 @@ export default function SofiaPage() {
           )}
         </div>
 
+        {/* Input Form - Always visible at the bottom of the section */}
         <form
           onSubmit={handleSubmit}
           style={{
             flexShrink: 0,
             padding: '1rem 0',
             display: 'flex',
-            gap: '0.75rem',
-            alignItems: 'center',
+            flexDirection: 'column', // Set to column to stack the file preview and input field
+            gap: '0.5rem', // Gap between file preview and input
+            alignItems: 'flex-start', // Align contents to the start for better visual flow
             backgroundColor: pageBg,
             borderTop: `1px solid ${borderColor}`,
             transition: 'background-color 0.3s ease, border-color 0.3s ease',
             width: '100%',
-            position: 'relative',
+            position: 'relative', // For the attach modal positioning
+            marginTop: 'auto',
           }}
         >
           <input
@@ -791,57 +802,37 @@ export default function SofiaPage() {
             style={{ display: 'none' }}
           />
 
-          <button
-            type="button"
-            onClick={() => setShowAttachModal(!showAttachModal)}
-            style={{
-              background: 'none',
-              border: 'none',
-              color: textColor,
-              padding: '0.5rem',
-              borderRadius: '50%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-              transition: 'background-color 0.2s ease',
-              marginRight: '0.5rem',
-            }}
-            onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-            onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-            title="Adjuntar archivo"
-          >
-            <Paperclip size={24} />
-          </button>
-
           {attachedFile && (
             <div style={{
-              position: 'absolute',
-              bottom: 'calc(100% + 15px)',
-              left: '1rem',
-              backgroundColor: modalBg,
-              border: `1px solid ${modalBorder}`,
-              borderRadius: '0.75rem',
-              padding: '0.75rem',
               display: 'flex',
               alignItems: 'center',
-              gap: '0.75rem',
-              zIndex: 102,
-              boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
-              animation: 'fadeInUp 0.3s forwards',
-              maxWidth: 'calc(100% - 2rem)',
+              padding: '0.4rem 0.6rem', // Reduced padding
+              gap: '0.5rem', // Reduced gap
+              backgroundColor: darkMode ? '#2d3748' : '#fff',
+              border: `1px solid ${modalBorder}`,
+              borderRadius: '0.5rem', // Slightly smaller border-radius
+              // width: '100%', // Take full width within the form
+              maxWidth: isMobile ? '80%' : '350px', // Adjusted max-width for preview
+              boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
+              transition: 'all 0.2s ease',
             }}>
-              {attachedFilePreview ? (
-                <img src={attachedFilePreview} alt="Preview" style={{ width: '40px', height: '40px', objectFit: 'cover', borderRadius: '0.5rem' }} />
+              {attachedFilePreview && attachedFile.type.startsWith('image/') ? (
+                <img src={attachedFilePreview} alt="Preview" style={{
+                  width: '24px', // Reduced width
+                  height: '24px', // Reduced height
+                  objectFit: 'cover',
+                  borderRadius: '0.25rem', // Smaller border-radius
+                  flexShrink: 0
+                }} />
               ) : (
-                <FileText size={24} style={{ flexShrink: 0, color: primaryColor }} />
+                <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} /> // Reduced icon size
               )}
               <span style={{
                 flexGrow: 1,
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
-                fontSize: '0.9rem',
+                fontSize: '0.8rem', // Reduced font size
                 color: textColor,
               }}>
                 {attachedFile.name}
@@ -854,85 +845,127 @@ export default function SofiaPage() {
                   border: 'none',
                   color: textColor,
                   cursor: 'pointer',
-                  padding: '0.2rem',
+                  padding: '0.1rem', // Reduced padding
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   borderRadius: '50%',
+                  flexShrink: 0,
+                  userSelect: 'none',
                 }}
                 title="Eliminar adjunto"
               >
-                <Plus size={16} style={{ transform: 'rotate(45deg)' }} />
+                <XCircle size={14} /> {/* Reduced icon size */}
               </button>
             </div>
           )}
 
-          <input
-            ref={inputRef}
-            name="msg"
-            placeholder={t('sofiaPage.typeQuestionPlaceholder')}
-            disabled={loading}
-            style={{
-              flex: 1,
-              padding: '1rem 1.25rem',
-              borderRadius: '2rem',
-              border: `1px solid ${borderColor}`,
-              fontSize: '1rem',
-              backgroundColor: darkMode ? '#2d3748' : '#fff',
-              color: textColor,
-              boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)',
-              transition: 'all 0.2s ease',
-              outline: 'none',
-            }}
-            onFocus={e => {
-              e.target.style.borderColor = primaryColor;
-              e.target.style.boxShadow = `0 0 0 3px ${primaryColor}40`;
-            }}
-            onBlur={e => {
-              e.target.style.borderColor = borderColor;
-              e.target.style.boxShadow = 'inset 0 1px 3px rgba(0,0,0,0.05)';
-            }}
-          />
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              background: sofiaGradient,
-              color: '#fff',
-              border: 'none',
-              padding: '0.8rem',
-              borderRadius: '50%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: loading ? 'not-allowed' : 'pointer',
-              boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
-              transition: 'all 0.2s ease',
-            }}
-            onMouseEnter={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
-            onMouseLeave={e => { if (!loading) e.currentTarget.style.transform = 'scale(1)'; }}
-            onMouseDown={e => { if (!loading) e.currentTarget.style.transform = 'scale(0.95)'; }}
-            onMouseUp={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
-          >
-            <Send size={20} />
-          </button>
+          <div style={{ display: 'flex', width: '100%', gap: '0.75rem', alignItems: 'flex-end' }}>
+            <button
+              type="button"
+              onClick={() => setShowAttachModal(!showAttachModal)}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: textColor,
+                padding: '0.6rem',
+                borderRadius: '50%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                transition: 'background-color 0.2s ease',
+                flexShrink: 0,
+                userSelect: 'none',
+              }}
+              onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+              onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+              title="Adjuntar archivo"
+            >
+              <Paperclip size={24} />
+            </button>
+
+            <textarea
+              ref={inputRef}
+              name="msg"
+              placeholder={t('sofiaPage.typeQuestionPlaceholder')}
+              disabled={loading}
+              rows={1}
+              style={{
+                flex: 1,
+                padding: '1rem 1.25rem',
+                borderRadius: '1.5rem',
+                border: `1px solid ${borderColor}`,
+                fontSize: '1rem',
+                backgroundColor: darkMode ? '#2d3748' : '#fff',
+                color: textColor,
+                boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)',
+                transition: 'all 0.2s ease',
+                outline: 'none',
+                resize: 'none',
+                minHeight: '2.8rem',
+                maxHeight: '150px',
+                overflowY: 'auto',
+                scrollbarWidth: 'thin',
+                scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
+              }}
+              onFocus={e => {
+                e.target.style.borderColor = primaryColor;
+                e.target.style.boxShadow = `0 0 0 3px ${primaryColor}40`;
+              }}
+              onBlur={e => {
+                e.target.style.borderColor = borderColor;
+                e.target.style.boxShadow = 'inset 0 1px 3px rgba(0,0,0,0.05)';
+              }}
+              onInput={(e) => {
+                const target = e.target as HTMLTextAreaElement;
+                target.style.height = 'auto';
+                target.style.height = `${target.scrollHeight}px`;
+              }}
+            />
+            <button
+              type="submit"
+              disabled={loading}
+              style={{
+                background: sofiaGradient,
+                color: '#fff',
+                border: 'none',
+                padding: '0.8rem',
+                borderRadius: '50%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: loading ? 'not-allowed' : 'pointer',
+                boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+                transition: 'all 0.2s ease',
+                flexShrink: 0,
+                userSelect: 'none',
+              }}
+              onMouseEnter={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseLeave={e => { if (!loading) e.currentTarget.style.transform = 'scale(1)'; }}
+              onMouseDown={e => { if (!loading) e.currentTarget.style.transform = 'scale(0.95)'; }}
+              onMouseUp={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
+            >
+              <Send size={20} />
+            </button>
+          </div> {/* End of inner div for input elements */}
 
           {showAttachModal && (
             <div
               style={{
                 position: 'absolute',
-                bottom: 'calc(100% + 10px)',
-                left: isMobile ? '1rem' : '4rem',
+                bottom: 'calc(100% + 10px)', // Position relative to the form
+                left: '0', // Align with the left edge of the form
                 backgroundColor: modalBg,
                 border: `1px solid ${modalBorder}`,
                 borderRadius: '0.75rem',
                 boxShadow: '0 4px 15px rgba(0,0,0,0.2)',
-                padding: '1rem',
+                padding: '0.75rem',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.75rem',
+                gap: '0.5rem',
                 zIndex: 101,
-                minWidth: '180px',
+                minWidth: '160px',
                 transition: 'all 0.2s ease',
                 opacity: 0,
                 animation: 'fadeInUp 0.3s forwards',
@@ -956,40 +989,22 @@ export default function SofiaPage() {
                   display: 'flex',
                   alignItems: 'center',
                   gap: '0.75rem',
-                  padding: '0.7rem 1rem',
+                  padding: '0.6rem 0.8rem',
                   borderRadius: '0.5rem',
                   border: 'none',
                   background: 'none',
                   color: textColor,
-                  fontSize: '1rem',
+                  fontSize: '0.95rem',
                   cursor: 'pointer',
                   transition: 'background-color 0.2s ease',
+                  userSelect: 'none',
                 }}
                 onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
                 onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
               >
                 <Image size={20} /> Imágenes
               </button>
-              <button
-                onClick={() => handleAttachFile('document')}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.75rem',
-                  padding: '0.7rem 1rem',
-                  borderRadius: '0.5rem',
-                  border: 'none',
-                  background: 'none',
-                  color: textColor,
-                  fontSize: '1rem',
-                  cursor: 'pointer',
-                  transition: 'background-color 0.2s ease',
-                }}
-                onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-                onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-              >
-                <FileText size={20} /> Documentos
-              </button>
+              {/* Removed Document button */}
             </div>
           )}
         </form>
