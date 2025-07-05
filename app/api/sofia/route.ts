@@ -4,7 +4,7 @@ import { detectSofiaIntent } from '@/lib/ai/intent/sofia';
 import { sql } from '@vercel/postgres';
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
-import type { ChatMessage } from '@/lib/ai/types'; // Importar ChatMessage
+import type { ChatMessage, ContentPart } from '@/lib/ai/types'; // ⭐ Importamos ContentPart también
 
 // Asegurarse de que el tipo Message del summarizeChatHistory
 // esté alineado con lo que se le pasa.
@@ -12,7 +12,7 @@ import type { ChatMessage } from '@/lib/ai/types'; // Importar ChatMessage
 // entonces el historial que le pasas NO debe tener 'system'.
 interface SummarizeMessage {
   role: 'user' | 'assistant';
-  content: string;
+  content: string; // Esto debe seguir siendo 'string' para summarizeChatHistory
 }
 
 // ⭐ NUEVA INTERFAZ PARA EL BODY DE LA SOLICITUD CON ARCHIVO
@@ -28,13 +28,12 @@ interface SofiaRequest {
 }
 
 export async function POST(req: NextRequest) {
-  const { prompt, userId, history, file } = await req.json() as SofiaRequest; // ⭐ Casteamos el body con la nueva interfaz
+  const { prompt, userId, history, file } = await req.json() as SofiaRequest;
 
-  if (!prompt && !file) { // ⭐ Validamos que haya prompt O archivo
+  if (!prompt && !file) {
     return NextResponse.json({ error: 'Missing prompt or file' }, { status: 400 });
   }
 
-  // Si hay un archivo y no hay prompt, podemos crear un prompt por defecto
   const effectivePrompt = prompt || (file ? `Analiza este ${file.type.split('/')[0]} adjunto llamado "${file.name}".` : 'Hola.');
 
   const intent = detectSofiaIntent(effectivePrompt, true);
@@ -66,10 +65,23 @@ export async function POST(req: NextRequest) {
   const processedClientHistory: SummarizeMessage[] = history
     ? history
         .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
-        .map((msg: ChatMessage) => ({
-          role: msg.role === 'user' ? 'user' : 'assistant',
-          content: msg.content,
-        }))
+        .map((msg: ChatMessage) => {
+          let textContent: string;
+          // ⭐ LÓGICA DE EXTRACCIÓN DE TEXTO PARA SUMMARIZEMESSAGE
+          if (Array.isArray(msg.content)) {
+            // Si el contenido es un array (multimodal), buscamos la parte de texto
+            const textPart = msg.content.find((part): part is { type: 'text', text: string } => part.type === 'text');
+            textContent = textPart ? textPart.text : ''; // Si no hay texto, será vacío
+          } else {
+            // Si el contenido ya es una cadena, lo usamos directamente
+            textContent = msg.content;
+          }
+
+          return {
+            role: msg.role === 'user' ? 'user' : 'assistant',
+            content: textContent, // Ahora 'content' es definitivamente un string
+          };
+        })
     : [];
 
   const userMessagesInHistory = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
@@ -88,10 +100,15 @@ export async function POST(req: NextRequest) {
           console.log('✅ API: Historial FINAL "papilla" para Sofía:', finalHistoryForLLM);
       } else {
           // Si el historial es 1 o 2 mensajes (ej. [U1] o [U1, A1]), se pasa tal cual.
-          finalHistoryForLLM = processedClientHistory.map(msg => ({
-            role: msg.role,
-            content: msg.content
-          })) as ChatMessage[];
+          // Aquí necesitamos mapear explícitamente para asegurar que el tipo sea ChatMessage[]
+          // y manejar el content multimodal adecuadamente
+          finalHistoryForLLM = processedClientHistory.map(msg => {
+            // Nota: Aquí msg.content ya es string debido al procesamiento anterior
+            return {
+              role: msg.role,
+              content: msg.content // Aquí msg.content es string
+            }
+          }) as ChatMessage[]; // Aserción para asegurar que finalHistoryForLLM sea ChatMessage[]
           console.log('✅ API: Historial para Sofía enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
       }
   }
@@ -106,7 +123,7 @@ export async function POST(req: NextRequest) {
       tone: tone as 'friendly' | 'professional' | 'playful' | 'direct',
       detailed,
       userId,
-      prompt: effectivePrompt, // ⭐ Usamos effectivePrompt para el systemPrompt
+      prompt: effectivePrompt,
       isFirstMessage: chatHistoryLength === 0,
       chatHistoryLength: chatHistoryLength,
       accountStoreKey: 'blue',
@@ -118,7 +135,6 @@ export async function POST(req: NextRequest) {
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 
   try {
-    // ⭐ CAMBIO CLAVE: Pasamos el objeto 'file' a askSofia
     const stream = await askSofia(effectivePrompt, intent, finalHistoryForLLM, systemPrompt, file);
 
     return new NextResponse(stream, {
