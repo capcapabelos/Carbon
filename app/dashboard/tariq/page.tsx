@@ -1,21 +1,21 @@
+// app/dashboard/tariq/page.tsx
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, FileText, Image, FileSpreadsheet } from 'lucide-react'; // Importar iconos de archivo
+import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, FileText, Image, FileSpreadsheet } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
-import { ChatMessage, Role, ContentPart } from '@/lib/ai/types'; // ⭐ Importar tipos cruciales
+import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 
-// Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
 interface ChatMessageWithFile extends ChatMessage {
-  fileAttachment?: { // Información del archivo adjunto para mostrar en el UI
+  fileAttachment?: {
     name: string;
     type: string;
-    previewUrl?: string; // URL Base64 para imágenes o icono para documentos
+    previewUrl?: string;
   };
 }
 
@@ -27,28 +27,27 @@ export default function TariqPage() {
   const assistantName = "Tariq";
   const storeKey = 'blue';
 
-  const [messages, setMessages] = useState<ChatMessageWithFile[]>([ // Usamos ChatMessageWithFile
+  const [messages, setMessages] = useState<ChatMessageWithFile[]>([
     {
-      role: 'tariq', // ⭐ Cambiado de 'from' a 'role'
-      content: t('tariqPage.initialGreeting', { assistantName: assistantName }), // ⭐ Cambiado de 'text' a 'content'
+      role: 'tariq',
+      content: t('tariqPage.initialGreeting', { assistantName: assistantName }),
     },
   ]);
   const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
   const [loading, setLoading] = useState(false);
   const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null); // ⭐ Ref para el input de archivo
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0));
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
-  const [showAttachModal, setShowAttachModal] = useState(false); // ⭐ Estado para el modal de adjuntos
-  const [attachedFile, setAttachedFile] = useState<File | null>(null); // ⭐ Estado para el archivo adjunto
-  const [attachedFilePreview, setAttachedFilePreview] = useState<string | null>(null); // ⭐ Estado para la previsualización
+  const [showAttachModal, setShowAttachModal] = useState(false);
+  const [attachedFile, setAttachedFile] = useState<File | null>(null);
+  const [attachedFilePreview, setAttachedFilePreview] = useState<string | null>(null);
 
-  // Colores para una UI limpia, serena y profesional
   const goldAccentColor = '#C5B358';
   const userBubbleBg = goldAccentColor;
   const userBubbleText = '#fff';
@@ -58,10 +57,9 @@ export default function TariqPage() {
   const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
   const textColor = darkMode ? '#E0E0E0' : '#374151';
   const borderColor = darkMode ? '#333333' : '#D1D5DB';
-  const modalBg = darkMode ? '#2d3748' : '#fff'; // Colores del modal
+  const modalBg = darkMode ? '#2d3748' : '#fff';
   const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
 
-  // --- Effect for Mobile View Detection ---
   useEffect(() => {
     const mediaQuery = window.matchMedia('(max-width: 767px)');
     const handleMediaQueryChange = (event: MediaQueryListEvent) => {
@@ -70,7 +68,6 @@ export default function TariqPage() {
         setShowMobileSidebar(false);
       }
     };
-
     setIsMobile(mediaQuery.matches);
     mediaQuery.addEventListener('change', handleMediaQueryChange);
     return () => {
@@ -87,9 +84,7 @@ export default function TariqPage() {
       console.error('Error: Usuario no autenticado o ID no disponible para guardar en Brain.');
       return;
     }
-
     setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: true }));
-
     const body = {
       userId: user.id,
       storeKey: storeKey,
@@ -102,16 +97,13 @@ export default function TariqPage() {
       position: 0,
       createdAt: new Date().toISOString(),
     };
-
     try {
       const res = await fetch('/api/brain', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-
       const data = await res.json();
-
       if (data.success) {
         console.log('✅ Guardado en Brain:', text);
       } else {
@@ -148,7 +140,6 @@ export default function TariqPage() {
 
   const handleAttachFile = (fileType: 'image' | 'document') => {
     setShowAttachModal(false);
-
     if (fileInputRef.current) {
       switch (fileType) {
         case 'image':
@@ -313,7 +304,6 @@ export default function TariqPage() {
     ]);
     setHistoryItems([]);
     setSaveAnimationStatus({});
-    setStreamingAssistantText(null);
     setAttachedFile(null);
     setAttachedFilePreview(null);
     if (isMobile) {
@@ -834,7 +824,7 @@ export default function TariqPage() {
               {attachedFilePreview ? (
                 <img src={attachedFilePreview} alt="Preview" style={{ width: '40px', height: '40px', objectFit: 'cover', borderRadius: '0.5rem' }} />
               ) : (
-                <FileText size={24} style={{ flexShrink: 0, color: goldAccentColor }} /> {/* Color de icono ajustado para Tariq */}
+                <FileText size={24} style={{ flexShrink: 0, color: goldAccentColor }} />
               )}
               <span style={{
                 flexGrow: 1,
