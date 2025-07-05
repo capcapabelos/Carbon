@@ -1,12 +1,12 @@
 // '@/lib/ai/types.ts'
 
-export type Role = 'system' | 'user' | 'assistant' | 'sofia'; // ⭐ Added 'sofia' here
+export type Role = 'system' | 'user' | 'assistant' | 'sofia';
 
-// ⭐ NUEVO TIPO: Define las partes de contenido para mensajes multimodales
+// ⭐ CORRECTED ContentPart for Discriminated Union
 export type ContentPart =
-  | { type: 'text'; text: string; }
+  | { type: 'text'; text: string; } // When type is 'text', 'text' must exist, 'image_url' must NOT.
   | {
-      type: 'image_url';
+      type: 'image_url'; // When type is 'image_url', 'image_url' must exist, 'text' must NOT.
       image_url: {
         url: string; // Puede ser una URL pública o una Base64 Data URL (ej. "data:image/png;base64,...")
         detail?: 'auto' | 'low' | 'high'; // Calidad de la imagen para modelos de visión (opcional)
@@ -15,8 +15,8 @@ export type ContentPart =
 
 // ⭐ ACTUALIZADO: ChatMessage ahora permite 'content' como string o un array de ContentPart
 export type ChatMessage = {
-  role: Role; // The 'role' property uses the updated Role type
-  content: string | ContentPart[]; // El contenido puede ser texto plano o un array de partes (texto + imagen)
+  role: Role;
+  content: string | ContentPart[];
 };
 
 // ⭐ ACTUALIZADO: AiIntent para incluir el nuevo modelo 'gpt-4o'
