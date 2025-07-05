@@ -12,7 +12,6 @@ import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 
 // Adjusted to extend the updated ChatMessage structure
 interface ChatMessageWithFile extends ChatMessage {
-  // ChatMessage already has 'role' and 'content'
   fileAttachment?: { // Información del archivo adjunto para mostrar en el UI
     name: string;
     type: string;
@@ -170,10 +169,9 @@ export default function SofiaPage() {
     e.preventDefault();
     const value = inputRef.current?.value.trim();
 
-    // ⭐ Fix: Ensure value is always a string, even if inputRef.current?.value.trim() is undefined
     const trimmedValue = value || '';
 
-    if (!trimmedValue && !attachedFile) return; // Use trimmedValue here
+    if (!trimmedValue && !attachedFile) return;
 
     if (!isLoaded || !user || !user.id) {
       setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('sofiaPage.authError') }]);
@@ -185,7 +183,7 @@ export default function SofiaPage() {
     let userMessage: ChatMessageWithFile;
     const contentParts: ContentPart[] = [];
 
-    if (trimmedValue) { // Use trimmedValue here
+    if (trimmedValue) {
       contentParts.push({ type: 'text', text: trimmedValue });
     }
 
@@ -213,7 +211,7 @@ export default function SofiaPage() {
     } else {
       userMessage = {
         role: 'user',
-        content: trimmedValue, // Use trimmedValue here
+        content: trimmedValue,
       };
     }
 
@@ -238,7 +236,7 @@ export default function SofiaPage() {
         }));
 
       const body: { prompt: string; userId: string; history: any[]; file?: { base64: string; name: string; type: string; }; } = {
-        prompt: trimmedValue, // Use trimmedValue here for the prompt sent to the API
+        prompt: trimmedValue,
         userId: currentUserId,
         history: prevHistory,
       };
@@ -291,8 +289,8 @@ export default function SofiaPage() {
       setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
       setStreamingAssistantText(null);
 
-      if (trimmedValue && trimmedValue.length > 8) { // Use trimmedValue here
-        const summary = summarizeMessage(trimmedValue); // Use trimmedValue here
+      if (trimmedValue && trimmedValue.length > 8) {
+        const summary = summarizeMessage(trimmedValue);
         setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
       }
 
@@ -683,7 +681,6 @@ export default function SofiaPage() {
 
               {/* ⭐ Bloque para el texto del mensaje (BURBUJA NORMAL) */}
               {/* Se renderiza solo si hay texto O si no hay adjunto (para mensajes de solo texto) */}
-              {/* Added a helper function to extract text for rendering */}
               {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as {text:string}).text).join('')).trim().length > 0 || !msg.fileAttachment) && (
                 <div
                   key={`text-${i}`} // Key único para este bloque
@@ -713,9 +710,14 @@ export default function SofiaPage() {
                     }
                   />
                   {/* Botón de guardar en Brain (solo para mensajes del asistente) */}
-                  {msg.role !== 'user' && typeof msg.content === 'string' && msg.content !== streamingAssistantText && ( // Added type check for msg.content
+                  {msg.role !== 'user' && ( // Removed redundant typeof msg.content === 'string' check here
                     <button
-                      onClick={() => saveToBrain(msg.content, i)} // Simplified as msg.content is already string here
+                      onClick={() => saveToBrain(
+                        typeof msg.content === 'string'
+                          ? msg.content
+                          : msg.content.filter(part => part.type === 'text').map(part => (part as {text: string}).text).join(''),
+                        i
+                      )}
                       title="Guardar en Brain"
                       style={{
                         position: 'absolute',
