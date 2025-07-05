@@ -63,13 +63,22 @@ export async function askBaseAI({
 
   const desiredCompletionMaxTokens = 600;
 
-  const result = await askCoreAI({
-    messages,
-    model,
-    max_tokens: desiredCompletionMaxTokens,
-    // ⭐ CORRECCIÓN: Usamos un ternario para forzar el tipo literal 'true' o 'false'
-    stream: stream ? true : false,
-  });
-
-  return result;
+  // The key change is here: conditionally calling askCoreAI based on the 'stream' value
+  if (stream) {
+    const result = await askCoreAI({
+      messages,
+      model,
+      max_tokens: desiredCompletionMaxTokens,
+      stream: true, // Here, 'stream' is explicitly 'true'
+    });
+    return result;
+  } else {
+    const result = await askCoreAI({
+      messages,
+      model,
+      max_tokens: desiredCompletionMaxTokens,
+      stream: false, // Here, 'stream' is explicitly 'false'
+    });
+    return result;
+  }
 }
