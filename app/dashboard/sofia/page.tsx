@@ -12,6 +12,7 @@ import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 
 // Adjusted to extend the updated ChatMessage structure
 interface ChatMessageWithFile extends ChatMessage {
+  // ChatMessage already has 'role' and 'content'
   fileAttachment?: { // Información del archivo adjunto para mostrar en el UI
     name: string;
     type: string;
@@ -169,7 +170,10 @@ export default function SofiaPage() {
     e.preventDefault();
     const value = inputRef.current?.value.trim();
 
-    if (!value && !attachedFile) return;
+    // ⭐ Fix: Ensure value is always a string, even if inputRef.current?.value.trim() is undefined
+    const trimmedValue = value || '';
+
+    if (!trimmedValue && !attachedFile) return; // Use trimmedValue here
 
     if (!isLoaded || !user || !user.id) {
       setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('sofiaPage.authError') }]);
@@ -181,8 +185,8 @@ export default function SofiaPage() {
     let userMessage: ChatMessageWithFile;
     const contentParts: ContentPart[] = [];
 
-    if (value) {
-      contentParts.push({ type: 'text', text: value });
+    if (trimmedValue) { // Use trimmedValue here
+      contentParts.push({ type: 'text', text: trimmedValue });
     }
 
     if (attachedFile) {
@@ -192,7 +196,6 @@ export default function SofiaPage() {
           image_url: { url: attachedFilePreview || '' }
         });
       } else {
-        // For non-image files, you might want to send a text representation
         contentParts.push({
           type: 'text',
           text: `[Archivo adjunto: ${attachedFile.name}, tipo: ${attachedFile.type}]`
@@ -200,7 +203,7 @@ export default function SofiaPage() {
       }
       userMessage = {
         role: 'user',
-        content: contentParts, // Content is an array of parts
+        content: contentParts,
         fileAttachment: {
           name: attachedFile.name,
           type: attachedFile.type,
@@ -210,7 +213,7 @@ export default function SofiaPage() {
     } else {
       userMessage = {
         role: 'user',
-        content: value, // Content is plain string
+        content: trimmedValue, // Use trimmedValue here
       };
     }
 
@@ -235,7 +238,7 @@ export default function SofiaPage() {
         }));
 
       const body: { prompt: string; userId: string; history: any[]; file?: { base64: string; name: string; type: string; }; } = {
-        prompt: value,
+        prompt: trimmedValue, // Use trimmedValue here for the prompt sent to the API
         userId: currentUserId,
         history: prevHistory,
       };
@@ -288,8 +291,8 @@ export default function SofiaPage() {
       setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
       setStreamingAssistantText(null);
 
-      if (value && value.length > 8) {
-        const summary = summarizeMessage(value);
+      if (trimmedValue && trimmedValue.length > 8) { // Use trimmedValue here
+        const summary = summarizeMessage(trimmedValue); // Use trimmedValue here
         setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
       }
 
