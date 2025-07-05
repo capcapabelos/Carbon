@@ -9,16 +9,14 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
-// ⭐ IMPORTACIÓN NECESARIA: Importa ChatMessage y Role, y ContentPart si es necesario aquí
 import type { ChatMessage, Role, ContentPart } from '@/lib/ai/types'; // Asegúrate de que ChatMessage tenga 'role: Role' y 'content: string | ContentPart[]'
 
-// ⭐ CAMBIO: ChatMessageWithFile extiende ChatMessage, que ya tiene 'role' y 'content'.
-// No necesita redefinir 'text' o 'from'.
+
 interface ChatMessageWithFile extends ChatMessage {
-  fileAttachment?: { // Información del archivo adjunto para mostrar en el UI
+  fileAttachment?: {
     name: string;
     type: string;
-    previewUrl?: string; // URL Base64 para imágenes o icono para documentos
+    previewUrl?: string;
   };
 }
 
@@ -91,12 +89,10 @@ export default function SofiaPage() {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, loading, streamingAssistantText]);
 
-  // ⭐ FUNCIÓN AUXILIAR: Para obtener el texto de un ChatMessage (maneja string o ContentPart[])
   const getMessageText = (msg: ChatMessage | ChatMessageWithFile): string => {
     if (typeof msg.content === 'string') {
       return msg.content;
     }
-    // Si es un array, busca la parte de texto
     const textPart = msg.content.find((part): part is { type: 'text', text: string } => part.type === 'text');
     return textPart ? textPart.text : '';
   };
@@ -208,7 +204,7 @@ export default function SofiaPage() {
     } else {
         userMessage = {
             role: 'user',
-            content: value || '', // ⭐ CORRECCIÓN: Asegura que 'value' sea string, no string | undefined
+            content: value || '', // ⭐ CORRECCIÓN APLICADA: Asegura que 'value' sea string, no string | undefined
         };
     }
 
@@ -283,8 +279,6 @@ export default function SofiaPage() {
       setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
       setStreamingAssistantText(null);
 
-      // ⭐ CAMBIO: Uso de 'value' (el texto original del input) para el resumen
-      // Ya que 'value' es siempre el texto, no necesitamos getMessageText aquí.
       if (value && value.length > 8) {
         const summary = summarizeMessage(value);
         setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
@@ -673,7 +667,8 @@ export default function SofiaPage() {
               )}
 
               {/* Bloque para el texto del mensaje (BURBUJA NORMAL) */}
-              {(getMessageText(msg).trim().length > 0 || (!msg.fileAttachment && msg.role === 'user')) || msg.role === 'assistant' && (
+              {/* Condición revisada para mostrar la burbuja de texto */}
+              { (msg.role === 'assistant' || (msg.role === 'user' && getMessageText(msg).trim().length > 0) || (msg.role === 'user' && !getMessageText(msg).trim().length && msg.fileAttachment) ) && (
                 <div
                   key={`text-${i}`} // Key única para este bloque
                   style={{
@@ -695,7 +690,7 @@ export default function SofiaPage() {
                   {/* Botón de guardar en Brain (solo para mensajes del asistente) */}
                   {msg.role !== 'user' && getMessageText(msg) !== streamingAssistantText && (
                     <button
-                      onClick={() => saveToBrain(getMessageText(msg), i)} // ⭐ CAMBIO: Uso de getMessageText
+                      onClick={() => saveToBrain(getMessageText(msg), i)}
                       title="Guardar en Brain"
                       style={{
                         position: 'absolute',
