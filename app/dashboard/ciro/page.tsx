@@ -719,23 +719,22 @@ export default function CiroPage() {
               )}
 
               {/* Bloque para el texto del mensaje (BURBUJA NORMAL) */}
-              {(typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
+              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !msg.fileAttachment) && (
                 <div
-                  ref={messageRefs[i]} // Ahora la ref va en el div que contiene el texto del mensaje
                   style={{
                     alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
                     background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
                     color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
-                    padding: '0.75rem 1rem', // Padding para la burbuja
-                    borderRadius: '1.25rem', // Bordes redondeados
-                    borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem', // Esquina específica para estilo chat
-                    borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem', // Esquina específica para estilo chat
-                    maxWidth: isMobile ? '85%' : '75%', // Ancho máximo de la burbuja
+                    padding: '0.75rem 1rem',
+                    borderRadius: '1.25rem',
+                    borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
+                    borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
+                    maxWidth: '100%',
                     boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
                     position: 'relative',
                     transition: 'all 0.2s ease',
                     fontSize: isMobile ? '0.95rem' : 'inherit',
-                    wordBreak: 'break-word', // Asegura que palabras largas se rompan
+                    wordBreak: 'break-word',
                   }}
                 >
                   <MarkdownMessage

@@ -713,7 +713,6 @@ export default function TariqPage() {
               {/* Block for message text (NORMAL BUBBLE) */}
               {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !msg.fileAttachment) && (
                 <div
-                  ref={messageRefs[i]}
                   style={{
                     alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
                     background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
@@ -722,7 +721,7 @@ export default function TariqPage() {
                     borderRadius: '1.25rem',
                     borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
                     borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
-                    maxWidth: isMobile ? '85%' : '75%',
+                    maxWidth: '100%',
                     boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
                     position: 'relative',
                     transition: 'all 0.2s ease',

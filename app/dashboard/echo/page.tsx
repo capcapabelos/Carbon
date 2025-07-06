@@ -715,23 +715,22 @@ export default function EchoPage() {
               )}
 
               {/* Block for message text (NORMAL BUBBLE) */}
-              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !msg.fileAttachment) && ( // Shows if there's text OR if there's no attachment
+              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !msg.fileAttachment) && (
                 <div
-                  ref={messageRefs[i]} // Now the ref goes on the div containing the message text
                   style={{
                     alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
                     background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
                     color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
-                    padding: '0.75rem 1rem', // Bubble padding
-                    borderRadius: '1.25rem', // Rounded corners
-                    borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem', // Specific corner for chat style
-                    borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem', // Specific corner for chat style
-                    maxWidth: isMobile ? '85%' : '75%', // Max bubble width
+                    padding: '0.75rem 1rem',
+                    borderRadius: '1.25rem',
+                    borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
+                    borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
+                    maxWidth: '100%',
                     boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
                     position: 'relative',
                     transition: 'all 0.2s ease',
                     fontSize: isMobile ? '0.95rem' : 'inherit',
-                    wordBreak: 'break-word', // Ensures long words break
+                    wordBreak: 'break-word',
                   }}
                 >
                   <MarkdownMessage
