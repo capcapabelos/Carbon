@@ -1,5 +1,7 @@
+// lib/ai/clients/askBaseAI.ts
 import { askCoreAI } from '@/lib/ai/clients/askCore';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
+import type { ChatCompletionTool } from 'openai/resources/chat/completions'; // ⭐ NUEVA IMPORTACIÓN
 
 interface AttachedFile {
   base64: string;
@@ -7,8 +9,7 @@ interface AttachedFile {
   type: string;
 }
 
-// Definiciones de sobrecarga
-// 1. Cuando stream es true, retorna ReadableStream
+// Definiciones de sobrecarga (ACTUALIZADAS)
 export async function askBaseAI(input: {
   prompt: string;
   intent: AiIntent;
@@ -16,9 +17,9 @@ export async function askBaseAI(input: {
   history: ChatMessage[];
   stream: true;
   file?: AttachedFile;
+  tools?: ChatCompletionTool[]; // ⭐ NUEVO PARÁMETRO OPCIONAL
 }): Promise<ReadableStream>;
 
-// 2. Cuando stream es false (o no se especifica), retorna string
 export async function askBaseAI(input: {
   prompt: string;
   intent: AiIntent;
@@ -26,9 +27,9 @@ export async function askBaseAI(input: {
   history: ChatMessage[];
   stream?: false;
   file?: AttachedFile;
+  tools?: ChatCompletionTool[]; // ⭐ NUEVO PARÁMETRO OPCIONAL
 }): Promise<string>;
 
-// Implementación de la función (debe ser compatible con todas las sobrecargas)
 export async function askBaseAI({
   prompt,
   intent,
@@ -36,6 +37,7 @@ export async function askBaseAI({
   history = [],
   stream = false,
   file,
+  tools, // ⭐ ACEPTAR EL PARÁMETRO TOOLS
 }: {
   prompt: string;
   intent: AiIntent;
@@ -43,9 +45,9 @@ export async function askBaseAI({
   history: ChatMessage[];
   stream?: boolean;
   file?: AttachedFile;
+  tools?: ChatCompletionTool[]; // ⭐ ACEPTAR EL PARÁMETRO TOOLS
 }) {
   const model = file ? 'gpt-4o' : (intent.model === 'gpt-4' ? 'gpt-4' : 'gpt-3.5-turbo');
-
   const messages: ChatMessage[] = [
     {
       role: 'system',
@@ -63,13 +65,13 @@ export async function askBaseAI({
 
   const desiredCompletionMaxTokens = 600;
 
-  // The key change is here: conditionally calling askCoreAI based on the 'stream' value
   if (stream) {
     const result = await askCoreAI({
       messages,
       model,
       max_tokens: desiredCompletionMaxTokens,
-      stream: true, // Here, 'stream' is explicitly 'true'
+      stream: true,
+      tools, // ⭐ PASAR LAS HERRAMIENTAS A askCoreAI
     });
     return result;
   } else {
@@ -77,7 +79,8 @@ export async function askBaseAI({
       messages,
       model,
       max_tokens: desiredCompletionMaxTokens,
-      stream: false, // Here, 'stream' is explicitly 'false'
+      stream: false,
+      tools, // ⭐ PASAR LAS HERRAMIENTAS A askCoreAI
     });
     return result;
   }

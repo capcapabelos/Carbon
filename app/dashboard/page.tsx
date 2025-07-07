@@ -1,19 +1,14 @@
-// @/app/dashboard/page.tsx (o donde esté tu componente DashboardHome)
 'use client';
 
 import Link from 'next/link';
 import Image from 'next/image';
-import { useDarkMode } from '@/context/DarkModeContext'; // Asegúrate de que este context establece data-theme
-
-// Importar Embla Carousel
+import { useDarkMode } from '@/context/DarkModeContext';
+import { useUser } from '@clerk/nextjs'; // Necesitamos el hook useUser para obtener el userId
+import { useState, useEffect, useCallback } from 'react'; // Importamos useState y useEffect
 import useEmblaCarousel from 'embla-carousel-react';
-import { useCallback, useEffect } from 'react'; // Agregamos useEffect si necesitamos algo en el cliente para el tema
 
-// Importar los estilos del carrusel para estas cards
-import carouselStyles from '@/styles/DashboardCardsCarousel.module.css'; // Asumo que existe
-// Importar los estilos generales del dashboard para el CTA
+import carouselStyles from '@/styles/DashboardCardsCarousel.module.css';
 import dashboardStyles from '@/styles/dashboard.module.css';
-
 
 interface AgentCard {
   name: string;
@@ -83,10 +78,55 @@ const cards: AgentCard[] = [
 ];
 
 export default function DashboardHome() {
-  const { darkMode } = useDarkMode(); // Obtiene el estado del dark mode
+  const { darkMode } = useDarkMode();
+  const { user, isLoaded } = useUser(); // Hook de Clerk para el usuario
+  const [displayedUserName, setDisplayedUserName] = useState<string | null>(null); // Estado para guardar el nombre del usuario
+  const [loadingUserName, setLoadingUserName] = useState(true); // Estado para controlar la carga del nombre
 
-  // Opcional: Asegurarse de que el atributo data-theme se aplica correctamente en el cliente
-  // Aunque es mejor que esto lo maneje directamente el DarkModeContext
+  // Lógica para cargar el nombre del usuario desde el 'brain'
+  useEffect(() => {
+    const loadUserName = async () => {
+      if (isLoaded && user?.id) {
+        try {
+          // Asegúrate de usar el mismo storeKey que en GeneralSettings
+          const storeKey = 'blue'; 
+          const response = await fetch(`/api/brain?userId=${user.id}&storeKey=${storeKey}`);
+          const data = await response.json();
+
+          if (response.ok) {
+            const settingsItem = data.items.find(
+              (item: any) => item.source === 'general-settings' && item.type === 'text'
+            );
+            if (settingsItem && settingsItem.content) {
+              const parsedContent = JSON.parse(settingsItem.content);
+              // Usamos el userName guardado, o si no existe, el fullName/firstName de Clerk
+              setDisplayedUserName(parsedContent.userName || user.fullName || user.firstName);
+            } else {
+              // Si no hay configuraciones guardadas, usamos el nombre de Clerk
+              setDisplayedUserName(user.fullName || user.firstName);
+            }
+          } else {
+            console.error('Error al cargar ajustes del usuario:', data?.error || 'Error desconocido');
+            // En caso de error, mostramos el nombre de Clerk como fallback
+            setDisplayedUserName(user.fullName || user.firstName);
+          }
+        } catch (error) {
+          console.error('Error de red al cargar ajustes del usuario:', error);
+          // En caso de error de red, mostramos el nombre de Clerk como fallback
+          setDisplayedUserName(user.fullName || user.firstName);
+        } finally {
+          setLoadingUserName(false); // La carga ha terminado
+        }
+      } else if (isLoaded && !user) {
+        // Si no hay usuario logueado, terminamos la carga y no mostramos un nombre específico
+        setLoadingUserName(false);
+        setDisplayedUserName(null); // O podrías poner un valor por defecto como 'Usuario'
+      }
+    };
+
+    loadUserName();
+  }, [isLoaded, user]);
+
   useEffect(() => {
     if (typeof window !== 'undefined') {
       document.body.setAttribute('data-theme', darkMode ? 'dark' : 'light');
@@ -98,14 +138,16 @@ export default function DashboardHome() {
   const scrollPrev = useCallback(() => emblaApi?.scrollPrev(), [emblaApi]);
   const scrollNext = useCallback(() => emblaApi?.scrollNext(), [emblaApi]);
 
+  const greetingText = loadingUserName
+    ? 'Cargando...' // Muestra un mensaje de carga
+    : displayedUserName
+    ? `Hola, ${displayedUserName}` // Si hay nombre, lo usa
+    : 'Desbloquea Tu Potencial'; // Si no hay nombre (ni de Clerk, ni guardado), el texto por defecto
+
   return (
-    <div
-      className={carouselStyles.carouselSection}
-      // No necesitas style={{ backgroundColor: sectionBgColor }} aquí
-      // ya que el color de fondo principal de la sección y el body se manejan por globals.css
-    >
+    <div className={carouselStyles.carouselSection}>
       <h1 className={carouselStyles.sectionTitle}>
-        Desbloquea Tu Potencial
+        {greetingText}
       </h1>
 
       <div className={carouselStyles.embla}>
@@ -116,7 +158,6 @@ export default function DashboardHome() {
                 <Link href={`/dashboard/${card.name}`} passHref>
                   <div
                     className={carouselStyles.card}
-                    // Aplicar el gradiente fijo para cada tarjeta individualmente con style inline
                     style={{ background: `linear-gradient(135deg, ${card.gradientStart}, ${card.gradientEnd})` }}
                     aria-label={`Ir al dashboard de ${card.label}`}
                   >
@@ -142,22 +183,11 @@ export default function DashboardHome() {
           </div>
         </div>
 
-        {/* Botones de navegación */}
         <button className={carouselStyles.prev} onClick={scrollPrev} aria-label="Anterior">‹</button>
         <button className={carouselStyles.next} onClick={scrollNext} aria-label="Siguiente">›</button>
       </div>
 
-      {/* Sección de Call to Action */}
-      <div
-        className={dashboardStyles.callToActionSection}
-        // ELIMINAR los estilos inline aquí, ya se manejan por dashboard.module.css y variables globales
-        // style={{
-        //    marginTop: '3rem', // Mantener si necesitas un margen superior fijo desde el componente
-        //    marginBottom: '2rem', // Mantener si necesitas un margen inferior fijo desde el componente
-        //    marginLeft: 'auto', // Para centrar el CTA
-        //    marginRight: 'auto', // Para centrar el CTA
-        // }}
-      >
+      <div className={dashboardStyles.callToActionSection}>
         <p>
           "Explora un nuevo universo de posibilidades con nuestros asistentes <br /> impulsados por <strong style={{ fontWeight: 'inherit' }}>Inteligencia Artificial Avanzada</strong>. <br /> Cada uno diseñado para potenciar tu vida personal y profesional."
         </p>

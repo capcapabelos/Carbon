@@ -21,7 +21,8 @@ export default function AiSettings() {
   const { user, isLoaded } = useUser();
 
   const [assistantId, setAssistantId] = useState("sofia");
-  const [tone, setTone] = useState("friendly");
+  // Eliminamos el estado 'tone' ya que no se gestionará desde aquí.
+  // const [tone, setTone] = useState("friendly"); 
   const [brainItems, setBrainItems] = useState<any[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -37,11 +38,18 @@ export default function AiSettings() {
     const fetchData = async () => {
       setLoading(true);
       try {
+        // La llamada a /api/assistant-settings para obtener el tono se podría eliminar
+        // si el tono va a ser siempre por defecto o gestionado en otro lugar.
+        // Si otros asistentes (no solo Ciro) aún necesitan esta API GET para 'detailed' u otros
+        // datos que NO sean el tono, se puede mantener la llamada y simplemente ignorar 'tone'.
+        // Por ahora, la mantengo si la API te da otros settings útiles.
         const settingsRes = await fetch(
           `/api/assistant-settings?userId=${currentUserId}&assistantId=${assistantId}`
         );
         const settings = await settingsRes.json();
-        setTone(settings.tone || "friendly");
+        // Ya no necesitamos setTone(settings.tone || "friendly");
+        // Si 'detailed' se gestiona en otro lugar, aquí ya no se cargaría tampoco.
+        // Si 'detailed' lo quieres mantener, necesitarías un estado y cargarlo aquí.
 
         const brainRes = await fetch(
           `/api/brain-access?userId=${currentUserId}&assistantId=${assistantId}`
@@ -58,6 +66,8 @@ export default function AiSettings() {
     fetchData();
   }, [assistantId, isLoaded, user?.id]);
 
+  // Eliminamos el useEffect que enviaba el PATCH para guardar el tono
+  /*
   useEffect(() => {
     if (!loading && isLoaded && user?.id) {
       fetch("/api/assistant-settings", {
@@ -67,6 +77,7 @@ export default function AiSettings() {
       });
     }
   }, [tone, assistantId, loading, isLoaded, user?.id]);
+  */
 
   const filteredItems = brainItems.filter((item) =>
     item.title.toLowerCase().includes(search.toLowerCase())
@@ -101,20 +112,7 @@ export default function AiSettings() {
         acceso al contenido.
       </p>
 
-      {/* Tone Settings */}
-      <div className={styles.settingsSection}>
-        <h3 className={styles.sectionTitle}>Assistant Tone</h3>
-        <select
-          value={tone}
-          onChange={(e) => setTone(e.target.value)}
-          className={styles.toneSelect}
-        >
-          <option value="friendly">Friendly</option>
-          <option value="professional">Professional</option>
-          <option value="playful">Playful</option>
-          <option value="direct">Direct</option>
-        </select>
-      </div>
+      {/* La sección de Tono de Asistente ha sido eliminada */}
 
       {/* Brain Access */}
       <div

@@ -6,7 +6,7 @@ import pool from '@/lib/db/client';
 type ToneType = 'friendly' | 'professional' | 'playful' | 'direct';
 
 const defaultToneInstructions: Record<ToneType, string> = {
-  friendly: 'Use a warm, friendly and helpful tone.',
+  friendly: 'Use a warm, friendly, helpful, and ambitious tone',
   professional: 'Use a formal, concise and business-like tone.',
   playful: 'Use light-hearted language, emojis and humor where appropriate.',
   direct: 'Be short, clear and to the point.',
@@ -146,7 +146,7 @@ You are ${capitalize(assistantId)}, ${roleDescription}.
 ${introPrompt.trim()}
 ${promptChunks.join('\n')}
 
-${isFirstMessage ? 'Siempre prioriza la precisión y la claridad basándote en los datos del usuario.' : ''}
+${isFirstMessage ? 'Siempre prioriza la precisión y la claridad.' : ''}
   `.trim();
 
   console.log('🧠 Prompt generado:\n', formattedPrompt);

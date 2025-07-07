@@ -1,7 +1,9 @@
 // lib/ai/types.ts
 // Este archivo es el corazón del sistema de tipos. ¡Asegúrate de que esté actualizado!
 
-export type Role = 'system' | 'user' | 'assistant' | 'sofia' | 'ciro' | 'echo' | 'mara' | 'tariq' | 'thalia'; // ⭐ ¡Añadido 'thalia' aquí!
+import type { ChatCompletionTool } from 'openai/resources/chat/completions'; // ⭐ NUEVA IMPORTACIÓN: Necesaria para tipar las herramientas
+
+export type Role = 'system' | 'user' | 'assistant' | 'sofia' | 'ciro' | 'echo' | 'mara' | 'tariq' | 'thalia';
 
 // Unión discriminada para el contenido multimodal
 export type ContentPart =
@@ -18,6 +20,9 @@ export type ContentPart =
 export type ChatMessage = {
   role: Role;
   content: string | ContentPart[]; // Puede ser string o array de ContentPart
+  // ⭐ POSIBLE ADICIÓN FUTURA: Propiedades para tool_calls y tool_outputs si decides manejarlos en ChatMessage
+  // tool_calls?: ChatCompletionTool[];
+  // tool_call_id?: string;
 };
 
 // Intención de la IA, con el modelo gpt-4o para imágenes
@@ -32,3 +37,6 @@ export interface AttachedFile {
   name: string;
   type: string;
 }
+
+// ⭐ NUEVA EXPORTACIÓN: Si quieres usar ChatCompletionTool en otros archivos
+export type { ChatCompletionTool };
