@@ -17,9 +17,13 @@ export async function POST(req: NextRequest) {
     // ⭐ Aquí es donde despachas las funciones basadas en functionName
     switch (functionName) {
       case 'createCalendarEvent':
-        const params: CreateCalendarEventParams = JSON.parse(functionArgs); // Los argumentos vienen como string JSON del LLM
-        // Asegúrate de pasar el userId desde el request, no desde los argumentos del LLM si no viene ahí.
-        result = await createCalendarEvent({ userId, ...params });
+        const paramsFromLLM: CreateCalendarEventParams = JSON.parse(functionArgs); // Los argumentos vienen como string JSON del LLM
+        
+        // ⭐ CORRECCIÓN CLAVE: Desestructura los parámetros y omite userId si existe en paramsFromLLM
+        const { userId: _, ...safeParams } = paramsFromLLM; // Usamos '_' para ignorar la propiedad userId si existe en paramsFromLLM
+        
+        // Pasa el userId de la solicitud de la API y el resto de los parámetros
+        result = await createCalendarEvent({ userId, ...safeParams });
         break;
       // Añade más casos para otras funciones de Google Calendar (ej. 'getUpcomingEvents')
       // case 'getUpcomingEvents':

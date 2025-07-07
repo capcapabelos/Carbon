@@ -5,22 +5,24 @@ import { detectMaraIntent } from '@/lib/ai/intent/mara';
 import { sql } from '@vercel/postgres';
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
-import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
-// ⭐ IMPORTAMOS EL SERVICIO DE CALENDAR
-import { createCalendarEvent, CreateCalendarEventParams } from '@/lib/integrations/googleCalendarService';
-// ⭐ IMPORTAMOS EL TIPO DE TOOL_CALLS
-import type { ChatCompletionMessageToolCall } from 'openai/resources/chat/completions'; 
+// ⭐ Importar Role y ChatMessage actualizados
+import type { ChatMessage, ContentPart, Role, ChatCompletionMessageToolCall } from '@/lib/ai/types'; 
+// ⭐ Importar el servicio de Calendar
+import { createCalendarEvent, CreateCalendarEventParams } from '@/lib/integrations/googleCalendarService'; 
 
+// Definimos un tipo local para asegurar que los mensajes que se pasan a summarizeChatHistory
+// solo tengan roles 'user' o 'assistant', como lo espera esa función.
 interface SummarizeMessage {
   role: 'user' | 'assistant';
   content: string;
 }
 
+// ⭐ NUEVA INTERFAZ PARA EL BODY DE LA SOLICITUD CON ARCHIVO
 interface MaraRequest {
   prompt: string;
   userId: string;
-  history: ChatMessage[];
-  file?: {
+  history: ChatMessage[]; // Mantenemos ChatMessage para el historial general
+  file?: { // Opcional, si se adjunta un archivo
     base64: string;
     name: string;
     type: string;
@@ -65,7 +67,10 @@ export async function POST(req: NextRequest) {
           if (Array.isArray(msg.content)) {
             const textPart = msg.content.find((part): part is { type: 'text', text: string } => part.type === 'text');
             textContent = textPart ? textPart.text : '';
-          } else {
+          } else if (msg.content === null) { // ⭐ Manejar 'null' en content
+            textContent = '';
+          }
+          else {
             textContent = msg.content;
           }
           return { role: msg.role === 'user' ? 'user' : 'assistant', content: textContent };
@@ -79,12 +84,14 @@ export async function POST(req: NextRequest) {
   if (!isTrivialPrompt && processedClientHistory.length > 0) {
     if (processedClientHistory.length > 2) {
       console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido. Resumiendo a "papilla" para Mara...`);
+      // summarizeChatHistory espera content como string. Asegúrate de que los mensajes en processedClientHistory
+      // ya estén en ese formato si no lo estaban.
       finalHistoryForLLM = await summarizeChatHistory(processedClientHistory);
       console.log('✅ API: Historial FINAL "papilla" para Mara:', finalHistoryForLLM);
     } else {
       finalHistoryForLLM = processedClientHistory.map(msg => ({
         role: msg.role as Role,
-        content: msg.content
+        content: msg.content // Aquí msg.content ya es string debido al mapeo anterior
       })) as ChatMessage[];
       console.log('✅ API: Historial para Mara enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
     }
@@ -111,27 +118,26 @@ export async function POST(req: NextRequest) {
 
   let toolCallDetected: ChatCompletionMessageToolCall | null = null;
   let toolOutput: string | null = null;
-  let streamedResponse: ReadableStream | null = null; // Para almacenar el stream final
+  let streamedResponse: ReadableStream | null = null;
 
   try {
     // ⭐ PASO 1: Primera llamada al LLM (no-streaming) para detectar si hace una tool_call
     // Le pedimos que no streamee para que nos dé la tool_call completa de una vez.
     const initialResponse = await askMara(effectivePrompt, intent, finalHistoryForLLM, systemPrompt, file, true); 
-
+    
     // Si la respuesta es un objeto con tool_calls, significa que el LLM decidió invocar una función.
     if (typeof initialResponse === 'object' && 'tool_calls' in initialResponse && initialResponse.tool_calls.length > 0) {
       toolCallDetected = initialResponse.tool_calls[0]; // Asumimos una sola tool_call por ahora
 
       console.log(`🛠️ Detectada Tool Call del LLM: ${toolCallDetected.function.name} con argumentos: ${toolCallDetected.function.arguments}`);
-
+      
       // ⭐ PASO 2: Ejecutar la función de la herramienta en el backend
-      // Usamos el nuevo endpoint de la API para la ejecución de herramientas
       try {
         const toolExecutionResponse = await fetch(`${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/tools/googleCalendar`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            userId: userId,
+            userId: userId, // Pasamos el userId desde la solicitud original
             functionName: toolCallDetected.function.name,
             functionArgs: toolCallDetected.function.arguments, // Los args ya están como string JSON
           }),
@@ -140,6 +146,7 @@ export async function POST(req: NextRequest) {
         const toolExecutionData = await toolExecutionResponse.json();
 
         if (toolExecutionData.success) {
+          // ⭐ Resultado de la herramienta debe ser conciso para el LLM
           toolOutput = JSON.stringify(toolExecutionData.data);
           console.log("✅ Resultado de la ejecución de la herramienta:", toolOutput);
         } else {
@@ -156,11 +163,13 @@ export async function POST(req: NextRequest) {
       const messagesWithToolOutput: ChatMessage[] = [
         ...finalHistoryForLLM,
         { role: 'user', content: effectivePrompt }, // El prompt original del usuario
-        { role: 'assistant', tool_calls: [toolCallDetected], content: null }, // El LLM hizo una tool_call
+        // Mensaje del asistente con la tool_call (content puede ser null o string vacío)
+        { role: 'assistant', tool_calls: [toolCallDetected], content: null }, // ⭐ CORREGIDO: content: null
+        // Mensaje de la herramienta con su salida
         {
           role: 'tool',
-          tool_call_id: toolCallDetected.id,
-          content: toolOutput // El resultado de la ejecución de la herramienta
+          tool_call_id: toolCallDetected.id, // ⭐ CORREGIDO: tool_call_id
+          content: toolOutput // ⭐ CORREGIDO: content es un string (JSON de la salida)
         }
       ];
 
@@ -178,7 +187,14 @@ export async function POST(req: NextRequest) {
     } else {
       // Si la primera llamada no fue una tool_call, el LLM ya nos dio una respuesta de texto
       console.log("💬 El LLM generó una respuesta de texto directa. No se requiere tool_call.");
-      streamedResponse = initialResponse as ReadableStream; // Es un stream con la respuesta de texto
+      // Si initialResponse es un string, lo convertimos a ReadableStream.
+      const textResponse = initialResponse as string; // Sabiendo que askMara en modo no-stream devuelve string
+      streamedResponse = new ReadableStream({
+        start(controller) {
+          controller.enqueue(textResponse);
+          controller.close();
+        },
+      });
     }
 
     // Devolvemos el stream final al frontend
@@ -192,6 +208,13 @@ export async function POST(req: NextRequest) {
 
   } catch (err) {
     console.error('❌ Mara API error general en route.ts:', err);
-    return NextResponse.json({ error: 'AI request failed' }, { status: 500 });
+    // En caso de error, siempre devolver un stream para consistencia con el frontend
+    const errorStream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(`Lo siento, ocurrió un error interno al procesar tu solicitud: ${err instanceof Error ? err.message : String(err)}`);
+        controller.close();
+      },
+    });
+    return new NextResponse(errorStream, { status: 500 });
   }
 }
