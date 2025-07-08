@@ -13,7 +13,7 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
 
 // --- Custom useMediaQuery Hook (Simulado) ---
-function useMediaQuery(query: string): boolean {
+function useMediaQuery(query: string): boolean { // <-- Aquí 'query' es de tipo 'string'
     const [matches, setMatches] = useState(false);
 
     useEffect(() => {
@@ -186,7 +186,7 @@ export default function AnalyticsPage() {
     const userId = user?.id;
 
     // Hook para detectar si es móvil (ejemplo, ajusta el breakpoint)
-    const isMobile = useMediaQuery({ query: '(max-width: 767px)' });
+    const isMobile = useMediaQuery('(max-width: 767px)'); // <--- CORREGIDO AQUÍ: Se pasa la cadena directamente
 
     useEffect(() => {
         if (!isLoaded) {
@@ -402,7 +402,7 @@ export default function AnalyticsPage() {
                             <option value="last90days">Últimos 90 Días</option>
                             <option value="this_month">Este Mes</option>
                             <option value="last_month">Mes Pasado</option>
-                            <option value="lifetime">Siempre</option> {/* Nueva opción "Siempre" */}
+                            <option value="lifetime">Siempre</option>
                         </select>
                     </div>
                     <div className={styles.filterGroup}>
