@@ -1,20 +1,94 @@
 /* analytics.module.css */
 
+/* Variables Globales de Diseño (asegúrate de que estén definidas en algún :root o global.css) */
+/*
+:root {
+    --spacing-xs: 0.25rem;    // 4px
+    --spacing-sm: 0.5rem;     // 8px
+    --spacing-md: 1rem;       // 16px
+    --spacing-lg: 2rem;       // 32px
+    --spacing-xl: 4rem;       // 64px
+
+    --font-family-base: 'Inter', sans-serif;
+    --font-size-p: 1rem;      // Base paragraph
+    --font-size-h3: 1.5rem;   // H3 equivalent
+    --font-size-hero: 3rem;   // Large hero title
+    --font-weight-regular: 400;
+    --font-weight-bold: 700;
+    --font-weight-extrabold: 800;
+
+    --radius: 0.5rem;         // Border radius general
+    --border-radius-card: 0.75rem; // Border radius para tarjetas
+
+    --transition-ease: all 0.3s ease-in-out;
+
+    --shadow-default: 0 4px 10px rgba(0, 0, 0, 0.05);
+    --shadow-hover: 0 8px 20px rgba(0, 0, 0, 0.1);
+
+    // Light Mode Colors
+    --color-background-main: #f8fafc; // slate-50
+    --color-text-main: #1a202c;       // gray-900
+    --text-color-primary: #1a202c;    // gray-900
+    --text-color-secondary: #4a5568;  // gray-700
+    --card-bg-light: #ffffff;
+    --background: #f8fafc; // Base background for form elements
+    --foreground: #1a202c; // Text color for form elements
+
+    // Accent/Brand Colors
+    --primary: #6f3ff5; // Purple
+    --blue: #3b82f6;    // Blue
+    --green: #10b981;   // Emerald
+    --orange: #f59e0b;  // Amber
+    --gray: #e2e8f0;    // slate-200
+    --cta-bg: #e2e8f0;  // Neutral for toggle
+    --cta-text-color: #4a5568;
+
+    // Alert Colors (new)
+    --orange-light: #fffbed;  // Pale yellow/orange for warnings
+    --orange-dark-text: #b45309; // Darker orange for text on warning
+    --red-error: #ef4444;       // Fixed red for negative change
+    --red-error-light: #fee2e2; // Light red for error background
+
+    // Dark Mode Colors (example, extend as needed)
+    --color-background-main-dark: #1e293b; // slate-800
+    --color-text-main-dark: #e2e8f0;       // slate-200
+    --text-color-primary-dark: #e2e8f0;
+    --text-color-secondary-dark: #94a3b8; // slate-400
+    --card-bg-dark: #334155; // slate-700
+    --background-dark: #1e293b;
+    --foreground-dark: #e2e8f0;
+    --card-background-dark: #334155; // Tooltip/card bg in dark mode
+    --text-color-main-dark: #e2e8f0; // Tooltip text in dark mode
+}
+
+[data-theme='dark'] {
+    --color-background-main: var(--color-background-main-dark);
+    --color-text-main: var(--color-text-main-dark);
+    --text-color-primary: var(--text-color-primary-dark);
+    --text-color-secondary: var(--text-color-secondary-dark);
+    --card-bg-light: var(--card-bg-dark);
+    --background: var(--background-dark);
+    --foreground: var(--foreground-dark);
+    --cta-bg: var(--gray); // Puedes ajustar esto en modo oscuro
+    --cta-text-color: var(--text-color-secondary-dark);
+}
+*/
+
 /* Base del Contenedor del Dashboard */
 .dashboardContainer {
     min-height: 100vh;
-    padding: var(--spacing-md); /* Usando variable global */
-    font-family: var(--font-family-base, 'Inter', sans-serif); /* Usando o definiendo la fuente base */
-    background-color: var(--color-background-main); /* Usando variable global */
-    color: var(--color-text-main); /* Usando variable global */
-    transition: background-color var(--transition-ease), color var(--transition-ease); /* Usando variable global */
+    padding: var(--spacing-md);
+    font-family: var(--font-family-base, 'Inter', sans-serif);
+    background-color: var(--color-background-main);
+    color: var(--color-text-main);
+    transition: background-color var(--transition-ease), color var(--transition-ease);
 }
 
 .dashboardContent {
     max-width: 1200px;
     margin: 0 auto;
-    padding-top: var(--spacing-lg); /* Usando variable global */
-    padding-bottom: var(--spacing-lg); /* Usando variable global */
+    padding-top: var(--spacing-lg);
+    padding-bottom: var(--spacing-lg);
 }
 
 /* Sección de Encabezado */
@@ -23,7 +97,7 @@
     flex-direction: column;
     align-items: flex-start;
     justify-content: space-between;
-    margin-bottom: var(--spacing-lg); /* Ajustado para un espacio consistente */
+    margin-bottom: var(--spacing-lg);
 }
 
 @media (min-width: 640px) { /* sm breakpoint */
@@ -34,27 +108,27 @@
 }
 
 .title {
-    font-size: var(--font-size-hero); /* Ajustado para ser más grande y dramático */
-    font-weight: var(--font-weight-extrabold); /* Usando variable global */
-    margin-bottom: var(--spacing-xs); /* Pequeño margen */
-    background: linear-gradient(to right, var(--gradient-start), var(--gradient-end)); /* Usando variables globales */
+    font-size: var(--font-size-hero);
+    font-weight: var(--font-weight-extrabold);
+    margin-bottom: var(--spacing-xs);
+    background: linear-gradient(to right, var(--primary), var(--blue));
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
 }
 
 .subtitle {
-    font-size: var(--font-size-p); /* Usando variable global */
-    color: var(--text-color-secondary); /* Usando variable global */
+    font-size: var(--font-size-p);
+    color: var(--text-color-secondary);
 }
 
 .headerActions {
-    margin-top: var(--spacing-sm); /* Margen en móvil */
+    margin-top: var(--spacing-sm);
     display: flex;
     align-items: center;
-    gap: var(--spacing-sm); /* Espacio entre elementos */
+    gap: var(--spacing-sm);
 }
 
-@media (min-width: 640px) { /* sm breakpoint */
+@media (min-width: 640px) {
     .headerActions {
         margin-top: 0;
     }
@@ -62,9 +136,9 @@
 
 .darkModeToggle {
     padding: 0.75rem;
-    border-radius: 9999px; /* rounded-full */
-    background-color: var(--cta-bg); /* Usando un color neutral de tus variables globales */
-    color: var(--cta-text-color); /* Usando color de texto del CTA */
+    border-radius: 9999px;
+    background-color: var(--cta-bg);
+    color: var(--cta-text-color);
     transition: background-color var(--transition-ease), color var(--transition-ease), box-shadow var(--transition-ease);
     box-shadow: 0 4px 6px rgba(0,0,0,0.1);
     border: none;
@@ -75,7 +149,7 @@
 }
 
 .darkModeToggle:hover {
-    background-color: var(--gray); /* Un gris un poco más oscuro al hover */
+    background-color: var(--gray);
     box-shadow: 0 6px 10px rgba(0,0,0,0.15);
 }
 
@@ -83,20 +157,25 @@
     display: flex;
     align-items: center;
     padding: 0.75rem 1.25rem;
-    background-color: var(--primary); /* Usando tu variable --primary */
+    background-color: var(--primary);
     color: white;
-    border-radius: var(--radius); /* Usando variable global */
+    border-radius: var(--radius);
     box-shadow: 0 4px 6px rgba(0,0,0,0.15);
     transition: background-color var(--transition-ease), transform var(--transition-ease), box-shadow var(--transition-ease);
-    font-weight: var(--font-weight-bold); /* Usando variable global */
+    font-weight: var(--font-weight-bold);
     border: none;
     cursor: pointer;
 }
 
-.refreshButton:hover {
-    background-color: color-mix(in srgb, var(--primary) 90%, black); /* Oscurecer un 10% */
+.refreshButton:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--primary) 90%, black);
     transform: translateY(-2px);
     box-shadow: 0 6px 10px rgba(0,0,0,0.2);
+}
+
+.refreshButton:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
 }
 
 .iconMarginRight {
@@ -105,83 +184,85 @@
 
 /* Sección de Filtros */
 .filtersSection {
-    background-color: var(--card-bg-light); /* Usando variable global */
+    background-color: var(--card-bg-light);
     padding: var(--spacing-md);
-    border-radius: var(--border-radius-card); /* Usando variable global */
-    box-shadow: var(--shadow-default); /* Usando variable global */
+    border-radius: var(--border-radius-card);
+    box-shadow: var(--shadow-default);
     margin-bottom: var(--spacing-lg);
-    border: 1px solid var(--gray); /* Usando tu variable --gray para bordes sutiles */
+    border: 1px solid var(--gray);
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-sm); /* gap-4 */
+    gap: var(--spacing-sm);
 }
 
-@media (min-width: 768px) { /* md breakpoint */
+@media (min-width: 768px) {
     .filtersSection {
         flex-direction: row;
         align-items: center;
         justify-content: space-between;
-        gap: var(--spacing-md); /* space-x-6 */
+        gap: var(--spacing-md);
     }
 }
 
 .filterGroup {
     display: flex;
     align-items: center;
-    gap: 0.75rem; /* space-x-3 */
-    width: 100%;
+    gap: 0.75rem;
+    width: 100%; /* Asegura que ocupe todo el ancho disponible en móvil */
+    /* Añadido: Ajuste para que los grupos no sean más grandes de lo necesario */
+    max-width: 100%; 
 }
 
-@media (min-width: 768px) { /* md breakpoint */
+@media (min-width: 768px) {
     .filterGroup {
         width: auto;
+        flex-shrink: 1; /* Permite que el grupo se encoja si es necesario */
     }
 }
 
 .filterIcon {
-    color: var(--text-color-secondary); /* Usando variable global */
+    color: var(--text-color-secondary);
+    flex-shrink: 0; /* Evita que el icono se comprima */
 }
 
 .filterLabel {
-    color: var(--text-color-secondary); /* Usando variable global */
-    font-weight: var(--font-weight-bold); /* Usando variable global */
+    color: var(--text-color-secondary);
+    font-weight: var(--font-weight-bold);
     white-space: nowrap;
+    flex-shrink: 0; /* Evita que la etiqueta se comprima */
 }
 
 .filterSelect {
-    flex-grow: 1;
+    flex-grow: 1; /* Permite que ocupe el espacio restante */
     padding: 0.75rem;
-    border-radius: var(--radius); /* Usando variable global */
-    background-color: var(--background); /* Un fondo más claro para los inputs/selects */
-    border: 1px solid var(--gray); /* Usando tu variable --gray */
-    color: var(--foreground); /* Usando tu variable --foreground */
-    appearance: none;
+    border-radius: var(--radius);
+    background-color: var(--background);
+    border: 1px solid var(--gray);
+    color: var(--foreground);
+    appearance: none; /* Crucial para personalizar el estilo del select */
     cursor: pointer;
     transition: border-color var(--transition-ease), background-color var(--transition-ease);
+    min-width: 0; /* Permite que el select se encoja si el contenido es demasiado largo */
 }
 
 .filterSelect:focus {
     outline: none;
-    border-color: var(--primary); /* Usando tu color primario al enfocar */
-    box-shadow: 0 0 0 2px rgba(111, 63, 245, 0.2); /* Sombra de enfoque basada en --primary */
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px rgba(111, 63, 245, 0.2);
 }
 
-@media (min-width: 768px) { /* md breakpoint */
-    .filterSelect {
-        flex-grow: 0;
-    }
-}
-
+/* El botón de aplicar filtros ya no es crítico si los selects activan la carga */
+/* Conservo los estilos si lo vas a mantener visible y funcional */
 .applyFiltersButton {
     display: flex;
     align-items: center;
     padding: 0.75rem 1.25rem;
-    background-color: var(--blue); /* Usando tu variable --blue */
+    background-color: var(--blue);
     color: white;
-    border-radius: var(--radius); /* Usando variable global */
+    border-radius: var(--radius);
     box-shadow: 0 4px 6px rgba(0,0,0,0.15);
     transition: background-color var(--transition-ease), transform var(--transition-ease), box-shadow var(--transition-ease);
-    font-weight: var(--font-weight-bold); /* Usando variable global */
+    font-weight: var(--font-weight-bold);
     border: none;
     cursor: pointer;
     width: 100%;
@@ -195,27 +276,27 @@
 }
 
 .applyFiltersButton:hover {
-    background-color: color-mix(in srgb, var(--blue) 90%, black); /* Oscurecer un 10% */
+    background-color: color-mix(in srgb, var(--blue) 90%, black);
     transform: translateY(-2px);
     box-shadow: 0 6px 10px rgba(0,0,0,0.2);
 }
 
 
-/* Tarjetas de Métricas (Reemplazo de los estilos originales de Card) */
+/* Tarjetas de Métricas */
 .metricCard {
-    background-color: var(--card-bg-light); /* Usando variable global */
+    background-color: var(--card-bg-light);
     padding: var(--spacing-md);
-    border-radius: var(--border-radius-card); /* Usando variable global */
-    box-shadow: var(--shadow-default); /* Usando variable global */
-    transition: all var(--transition-ease); /* Usando variable global */
+    border-radius: var(--border-radius-card);
+    box-shadow: var(--shadow-default);
+    transition: all var(--transition-ease);
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    border: 1px solid var(--gray); /* Borde sutil */
+    border: 1px solid var(--gray);
 }
 
 .metricCard:hover {
-    box-shadow: var(--shadow-hover); /* Usando variable global */
+    box-shadow: var(--shadow-hover);
     transform: translateY(-3px);
 }
 
@@ -227,43 +308,47 @@
 }
 
 .metricCardTitle {
-    font-size: 0.875rem; /* text-sm */
-    font-weight: var(--font-weight-bold); /* semibold */
-    color: var(--text-color-secondary); /* Usando variable global */
+    font-size: 0.875rem;
+    font-weight: var(--font-weight-bold);
+    color: var(--text-color-secondary);
     text-transform: uppercase;
     letter-spacing: 0.05em;
 }
 
 .metricCardIcon {
-    color: var(--text-color-secondary); /* Usando variable global */
+    color: var(--text-color-secondary);
 }
 
 .metricCardValue {
-    font-size: 2.25rem; /* text-4xl */
-    font-weight: var(--font-weight-extrabold); /* extrabold */
-    color: var(--text-color-primary); /* Usando variable global */
+    font-size: 2.25rem;
+    font-weight: var(--font-weight-extrabold);
+    color: var(--text-color-primary);
     margin-bottom: 0.5rem;
 }
 
 .metricCardFooter {
     display: flex;
     align-items: center;
-    font-size: 0.875rem; /* text-sm */
+    font-size: 0.875rem;
 }
 
 .cardChange {
-    font-weight: var(--font-weight-bold); /* font-medium */
+    font-weight: var(--font-weight-bold);
     display: flex;
     align-items: center;
 }
 
-/* Colores de cambio específicos, usando tus variables globales cuando sea posible */
+/* Colores de cambio específicos */
 .cardChangePositive {
-    color: var(--green); /* Usando tu variable --green */
+    color: var(--green);
 }
 
 .cardChangeNegative {
-    color: #ef4444; /* Rojo fijo, ya que no hay una variable roja específica en tus globales */
+    color: var(--red-error);
+}
+
+.cardChangeNeutral {
+    color: var(--text-color-secondary);
 }
 
 .inlineIcon {
@@ -273,13 +358,13 @@
 
 .metricCardDescription {
     margin-left: 0.5rem;
-    color: var(--text-color-secondary); /* Usando variable global */
+    color: var(--text-color-secondary);
 }
 
 /* Grid de Métricas */
 .metricsGrid {
     display: grid;
-    gap: var(--spacing-md); /* gap-6 */
+    gap: var(--spacing-md);
     grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
     margin-bottom: var(--spacing-lg);
 }
@@ -288,51 +373,51 @@
 .chartsSection {
     display: grid;
     gap: var(--spacing-md);
-    grid-template-columns: 1fr; /* Una columna en móvil */
+    grid-template-columns: 1fr;
     margin-bottom: var(--spacing-lg);
 }
 
-@media (min-width: 1024px) { /* lg breakpoint */
+@media (min-width: 1024px) {
     .chartsSection {
-        grid-template-columns: repeat(2, 1fr); /* Dos columnas en desktop */
+        grid-template-columns: repeat(2, 1fr);
     }
 }
 
 .chartCard {
-    background-color: var(--card-bg-light); /* Usando variable global */
+    background-color: var(--card-bg-light);
     padding: var(--spacing-md);
-    border-radius: var(--border-radius-card); /* Usando variable global */
-    box-shadow: var(--shadow-default); /* Usando variable global */
-    border: 1px solid var(--gray); /* Borde sutil */
+    border-radius: var(--border-radius-card);
+    box-shadow: var(--shadow-default);
+    border: 1px solid var(--gray);
 }
 
 .chartTitle {
-    font-size: var(--font-size-h3); /* Usando variable global */
-    font-weight: var(--font-weight-bold); /* Usando variable global */
-    color: var(--text-color-primary); /* Usando variable global */
+    font-size: var(--font-size-h3);
+    font-weight: var(--font-weight-bold);
+    color: var(--text-color-primary);
     margin-bottom: var(--spacing-sm);
     text-align: center;
 }
 
 /* Estilos para el tooltip de los gráficos (CustomTooltip) */
 .chartTooltip {
-    background-color: var(--card-bg-light); /* Usando variable global */
+    background-color: var(--card-bg-light);
     padding: var(--spacing-sm);
-    border-radius: var(--radius); /* Usando variable global */
-    box-shadow: var(--shadow-default); /* Usando variable global */
-    border: 1px solid var(--gray); /* Borde sutil */
-    color: var(--color-text-main); /* Usando variable global */
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-default);
+    border: 1px solid var(--gray);
+    color: var(--color-text-main);
 }
 /* Estilos para el tooltip en modo oscuro */
 .chartTooltipDark {
-    background-color: var(--card-background-dark); /* Asume una variable para fondo de tooltip oscuro */
-    color: var(--text-color-main-dark); /* Asume una variable para texto de tooltip oscuro */
+    background-color: var(--card-background-dark);
+    color: var(--text-color-main-dark);
 }
 
 
 .chartTooltipLabel {
-    font-weight: var(--font-weight-bold); /* Usando variable global */
-    color: var(--text-color-secondary); /* Usando variable global */
+    font-weight: var(--font-weight-bold);
+    color: var(--text-color-secondary);
     margin-bottom: 0.25rem;
 }
 
@@ -342,45 +427,58 @@
 
 /* Sección de Tabla de Campañas */
 .tableSection {
-    background-color: var(--card-bg-light); /* Usando variable global */
+    background-color: var(--card-bg-light);
     padding: var(--spacing-md);
-    border-radius: var(--border-radius-card); /* Usando variable global */
-    box-shadow: var(--shadow-default); /* Usando variable global */
+    border-radius: var(--border-radius-card);
+    box-shadow: var(--shadow-default);
     margin-bottom: var(--spacing-lg);
-    border: 1px solid var(--gray); /* Borde sutil */
+    border: 1px solid var(--gray);
 }
 
 .sectionTitle {
-    font-size: var(--font-size-h3); /* Usando variable global */
-    font-weight: var(--font-weight-bold); /* Usando variable global */
-    color: var(--text-color-primary); /* Usando variable global */
+    font-size: var(--font-size-h3);
+    font-weight: var(--font-weight-bold);
+    color: var(--text-color-primary);
     margin-bottom: var(--spacing-md);
     text-align: center;
 }
 
 .tableContainer {
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
 }
 
 .campaignsTable {
     width: 100%;
+    min-width: 768px;
     border-collapse: separate;
     border-spacing: 0;
-    font-size: var(--font-size-p); /* text-sm */
+    font-size: var(--font-size-p);
     text-align: left;
 }
+
+@media (max-width: 767px) {
+    .campaignsTable {
+        font-size: 0.8rem;
+    }
+    .campaignsTable th,
+    .campaignsTable td {
+        padding: 0.5rem 0.75rem;
+    }
+}
+
 
 .campaignsTable th,
 .campaignsTable td {
     padding: 0.75rem 1rem;
-    border-bottom: 1px solid var(--gray); /* Borde de fila */
+    border-bottom: 1px solid var(--gray);
     white-space: nowrap;
 }
 
 .campaignsTable th {
-    background-color: color-mix(in srgb, var(--background) 95%, var(--gray)); /* Fondo de cabecera ligero */
+    background-color: color-mix(in srgb, var(--background) 95%, var(--gray));
     font-weight: var(--font-weight-bold);
-    color: var(--text-color-secondary); /* Color de texto de cabecera */
+    color: var(--text-color-secondary);
     text-transform: uppercase;
     position: sticky;
     top: 0;
@@ -392,7 +490,7 @@
 }
 
 .campaignsTable tbody tr:hover {
-    background-color: color-mix(in srgb, var(--background) 90%, var(--gray)); /* Fondo al pasar el ratón */
+    background-color: color-mix(in srgb, var(--background) 90%, var(--gray));
 }
 
 .noDataMessage {
@@ -400,7 +498,13 @@
     padding: var(--spacing-lg);
     color: var(--text-color-secondary);
     font-style: italic;
+    background-color: var(--card-bg-light);
+    border-radius: var(--border-radius-card);
+    box-shadow: var(--shadow-default);
+    margin-top: var(--spacing-md);
+    border: 1px solid var(--gray);
 }
+
 
 /* Loading States */
 .loadingContainer,
@@ -412,10 +516,16 @@
     padding: var(--spacing-xl);
     text-align: center;
     color: var(--text-color-secondary);
+    background-color: var(--card-bg-light);
+    border-radius: var(--border-radius-card);
+    box-shadow: var(--shadow-default);
+    margin-top: var(--spacing-md);
+    border: 1px solid var(--gray);
 }
 
+
 .loadingIcon {
-    color: var(--primary); /* Color del icono de carga */
+    color: var(--primary);
     margin-bottom: var(--spacing-sm);
     animation: spin 1.5s linear infinite;
 }
@@ -440,32 +550,44 @@
 
 /* Estilos para la Nueva Sección de Asistente IA */
 .aiAssistantSection {
-    margin-bottom: var(--spacing-lg); /* Espacio antes de la siguiente sección */
+    margin-bottom: var(--spacing-lg);
 }
 
+.aiLastGeneration {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.85rem;
+    color: var(--text-color-secondary);
+    margin-bottom: var(--spacing-sm);
+    padding-left: var(--spacing-sm);
+}
+
+
 .aiSummaryCard {
-    background-color: var(--card-bg-light); /* Fondo de tarjeta claro */
+    background-color: var(--card-bg-light);
     border-radius: var(--border-radius-card);
     padding: var(--spacing-md);
     box-shadow: var(--shadow-default);
     color: var(--text-color-primary);
     line-height: 1.6;
     border: 1px solid var(--gray);
-    white-space: pre-wrap; /* Mantiene los saltos de línea del texto de la IA */
+    white-space: pre-wrap;
+    margin-top: var(--spacing-sm);
 }
 
 .aiSummaryCard p {
-    margin: 0; /* Elimina el margen por defecto de los párrafos dentro de la tarjeta */
+    margin: 0;
 }
 
 /* Estilos para las alertas offline */
 .offlineAlertsContainer {
     margin-top: var(--spacing-md);
-    background-color: var(--orange-light); /* Fondo suave para alertas, asumiendo una variable */
-    border: 1px solid var(--orange); /* Borde con tu color naranja */
+    background-color: var(--orange-light);
+    border: 1px solid var(--orange);
     border-radius: var(--radius);
     padding: var(--spacing-sm) var(--spacing-md);
-    color: var(--orange-dark-text); /* Color de texto para alertas, puedes definirlo */
+    color: var(--orange-dark-text);
     font-size: 0.9rem;
 }
 
@@ -478,4 +600,26 @@
 
 .offlineAlertItem:last-child {
     margin-bottom: 0;
+}
+
+/* Error Message */
+.errorMessage {
+    background-color: var(--red-error-light);
+    color: var(--red-error);
+    border: 1px solid var(--red-error);
+    border-radius: var(--radius);
+    padding: var(--spacing-md);
+    margin-bottom: var(--spacing-lg);
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    font-weight: var(--font-weight-bold);
+}
+
+.errorMessage p {
+    margin: 0;
+}
+
+.errorIcon {
+    flex-shrink: 0;
 }

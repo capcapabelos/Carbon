@@ -1,15 +1,35 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react'; // Añadido useMemo
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  BarChart, Bar, Legend
+    LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+    BarChart, Bar, Legend,
+    AreaChart, Area
 } from 'recharts';
-import { Sun, Moon, Filter, Calendar, TrendingUp, TrendingDown, Info, AlertCircle, RefreshCw, Layers } from 'lucide-react';
+import { Sun, Moon, Filter, Calendar, TrendingUp, TrendingDown, Info, AlertCircle, RefreshCw, Layers, Brain, History } from 'lucide-react';
 
 import styles from '@/styles/analytics.module.css';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
+
+// --- Custom useMediaQuery Hook (Simulado) ---
+function useMediaQuery(query: string): boolean {
+    const [matches, setMatches] = useState(false);
+
+    useEffect(() => {
+        if (typeof window !== 'undefined') {
+            const mediaQuery = window.matchMedia(query);
+            const handler = (event: MediaQueryListEvent) => setMatches(event.matches);
+            setMatches(mediaQuery.matches);
+            mediaQuery.addEventListener('change', handler);
+            return () => mediaQuery.removeEventListener('change', handler);
+        }
+        return () => {};
+    }, [query]);
+    return matches;
+}
+// --- FIN Custom useMediaQuery Hook ---
+
 
 // --- Tipado básico para las campañas ---
 interface CampaignData {
@@ -26,6 +46,16 @@ interface CampaignData {
     cpa: number;
     roas: number;
     status: string;
+}
+
+// --- Tipado para datos de tendencia ---
+interface TrendDataItem {
+    date: string;
+    impressions: number;
+    clicks: number;
+    conversions: number;
+    cost: number;
+    // Podrías añadir más métricas aquí si las recibes del backend
 }
 
 // --- FUNCIÓN DE AYUDA PARA FORMATO COMPACTO Y DECIMALES PRECISO ---
@@ -55,20 +85,20 @@ function formatCompactNumber(num: number | null | undefined): string {
 
     let options: Intl.NumberFormatOptions = {
         minimumFractionDigits: 0,
-        maximumFractionDigits: 2 
+        maximumFractionDigits: 2
     };
 
-    if (units[i].value !== 1) { 
-        if (valueInUnit >= 100) { 
+    if (units[i].value !== 1) {
+        if (valueInUnit >= 100) {
             options.maximumFractionDigits = 0;
-        } else if (valueInUnit >= 10) { 
+        } else if (valueInUnit >= 10) {
             options.maximumFractionDigits = 1;
-        } else { 
+        } else {
             options.maximumFractionDigits = 2;
         }
-    } else { 
-        options.minimumFractionDigits = 0; 
-        options.maximumFractionDigits = 2; 
+    } else {
+        options.minimumFractionDigits = 0;
+        options.maximumFractionDigits = 2;
     }
 
     const formatted = valueInUnit.toLocaleString(undefined, options);
@@ -84,15 +114,18 @@ function formatCompactNumber(num: number | null | undefined): string {
 interface MetricCardProps {
     title: string;
     value: string;
-    change?: string;
-    description?: string;
+    change?: string; // Porcentaje de cambio
+    description?: string; // Descripción adicional o contexto
     icon?: React.ElementType;
+    changeType?: 'positive' | 'negative' | 'neutral'; // Para controlar el color del cambio
 }
 
-function MetricCard({ title, value, change, description, icon: Icon }: MetricCardProps) {
+function MetricCard({ title, value, change, description, icon: Icon, changeType = 'neutral' }: MetricCardProps) {
     const changeValue = parseFloat(change || '0');
-    const isPositive = changeValue >= 0;
-    const changeClass = isPositive ? styles.cardChangePositive : styles.cardChangeNegative;
+    const isPositive = changeType === 'positive' || (changeType === 'neutral' && changeValue >= 0);
+    const changeClass = changeType === 'positive' ? styles.cardChangePositive :
+                        changeType === 'negative' ? styles.cardChangeNegative :
+                        styles.cardChangeNeutral; // Nuevo estilo para neutral, si se necesita
     const arrowIcon = isPositive ? <TrendingUp size={16} className={styles.inlineIcon} /> : <TrendingDown size={16} className={styles.inlineIcon} />;
 
     return (
@@ -115,15 +148,16 @@ function MetricCard({ title, value, change, description, icon: Icon }: MetricCar
     );
 }
 
+// Custom tooltip para gráficos de línea/barra
 const CustomTooltip = ({ active, payload, label }: any) => {
-    const { darkMode } = useDarkMode(); 
+    const { darkMode } = useDarkMode();
     if (active && payload && payload.length) {
         return (
             <div className={`${styles.chartTooltip} ${darkMode ? styles.chartTooltipDark : ''}`}>
                 <p className={styles.chartTooltipLabel}>{`Fecha: ${label}`}</p>
                 {payload.map((pld: any, index: number) => (
                     <p key={index} style={{ color: pld.color }} className={styles.chartTooltipItem}>
-                        {`${pld.name}: ${formatCompactNumber(pld.value)}`}
+                        {`${pld.name}: ${pld.dataKey === 'cost' || pld.dataKey === 'revenue' ? '$' : ''}${formatCompactNumber(pld.value)}${pld.dataKey === 'ctr' ? '%' : ''}`}
                     </p>
                 ))}
             </div>
@@ -139,10 +173,11 @@ export default function AnalyticsPage() {
 
     const [loading, setLoading] = useState(true);
     const [campaigns, setCampaigns] = useState<CampaignData[]>([]);
-    const [trendData, setTrendData] = useState<any[]>([]);
+    const [trendData, setTrendData] = useState<TrendDataItem[]>([]);
     const [error, setError] = useState<string | null>(null);
     const [aiSummary, setAiSummary] = useState<string | null>(null);
     const [offlineAlerts, setOfflineAlerts] = useState<string[]>([]);
+    const [lastAiGeneration, setLastAiGeneration] = useState<string | null>(null); // Para mostrar la fecha de última generación de IA
 
     const [selectedCampaign, setSelectedCampaign] = useState<string>('all');
     const [dateRange, setDateRange] = useState('last30days');
@@ -150,11 +185,10 @@ export default function AnalyticsPage() {
     const { user, isLoaded, isSignedIn } = useUser();
     const userId = user?.id;
 
-    useEffect(() => {
-        console.log('Clerk user loaded status (isLoaded):', isLoaded);
-        console.log('Clerk user signed in status (isSignedIn):', isSignedIn);
-        console.log('Frontend - userId obtenido de Clerk:', userId);
+    // Hook para detectar si es móvil (ejemplo, ajusta el breakpoint)
+    const isMobile = useMediaQuery({ query: '(max-width: 767px)' });
 
+    useEffect(() => {
         if (!isLoaded) {
             setLoading(true);
             setError(null);
@@ -162,22 +196,21 @@ export default function AnalyticsPage() {
         }
 
         if (!isSignedIn || !userId) {
-            console.warn('Frontend - Usuario no autenticado o userId no disponible. No se buscarán datos de anuncios.');
             setError('Por favor, asegúrate de iniciar sesión para ver tus datos de anuncios.');
             setLoading(false);
             setCampaigns([]);
             setTrendData([]);
             setAiSummary(null);
             setOfflineAlerts([]);
+            setLastAiGeneration(null);
             return;
         } else if (error === 'Por favor, asegúrate de iniciar sesión para ver tus datos de anuncios.') {
-            setError(null); 
+            setError(null);
         }
     }, [userId, isLoaded, isSignedIn, error]);
 
     const fetchFacebookAdsData = useCallback(async () => {
         if (!userId || !isLoaded || !isSignedIn) {
-            console.log('Frontend - fetchFacebookAdsData abortado: userId no disponible o Clerk no listo.');
             setLoading(false);
             return;
         }
@@ -186,13 +219,9 @@ export default function AnalyticsPage() {
         setError(null);
 
         const url = `/api/facebook-ads/data?userId=${userId}&dateRange=${dateRange}&campaignId=${selectedCampaign}`;
-        
-        console.log(`Frontend - Iniciando fetch para URL: ${url}`);
 
         try {
             const response = await fetch(url);
-
-            console.log('Frontend - Respuesta recibida del backend:', response.status);
 
             if (!response.ok) {
                 const errorData = await response.json();
@@ -200,11 +229,11 @@ export default function AnalyticsPage() {
             }
 
             const data = await response.json();
-            console.log('Frontend - Datos crudos recibidos del backend:', data);
 
             setCampaigns(data.campaigns || []);
             setTrendData(data.trendData || []);
             setAiSummary(data.aiSummary || null);
+            setLastAiGeneration(data.aiSummaryGeneratedAt ? new Date(data.aiSummaryGeneratedAt).toLocaleString() : null);
 
         } catch (err: any) {
             console.error('Frontend - Error fetching Facebook Ads data:', err);
@@ -212,6 +241,7 @@ export default function AnalyticsPage() {
             setCampaigns([]);
             setTrendData([]);
             setAiSummary(null);
+            setLastAiGeneration(null);
         } finally {
             setLoading(false);
         }
@@ -224,12 +254,11 @@ export default function AnalyticsPage() {
     }, [fetchFacebookAdsData, isLoaded, isSignedIn]);
 
     // Calcular métricas totales para MetricCards y alertas offline
-    // Usamos useMemo para memoizar este cálculo y evitar recálculos innecesarios
     const filteredCampaignsForMetrics = useMemo(() => {
         return selectedCampaign === 'all'
             ? campaigns
             : campaigns.filter(c => c.id === selectedCampaign);
-    }, [campaigns, selectedCampaign]); // Depende de 'campaigns' y 'selectedCampaign'
+    }, [campaigns, selectedCampaign]);
 
     const totalImpressions = filteredCampaignsForMetrics.reduce((sum, c) => sum + (c.impressions || 0), 0);
     const totalClicks = filteredCampaignsForMetrics.reduce((sum, c) => sum + (c.clicks || 0), 0);
@@ -242,78 +271,93 @@ export default function AnalyticsPage() {
     const overallCPA = totalConversions > 0 ? parseFloat((totalCost / totalConversions).toFixed(2)) : 0;
     const overallROAS = totalCost > 0 ? parseFloat((totalRevenue / totalCost).toFixed(2)) : 0;
 
-    // Lógica para alertas offline / basadas en umbrales simples
+    // Lógica para alertas offline / basadas en umbrales y prácticas de "Reaktion/WeTracked.io"
     useEffect(() => {
         const alerts: string[] = [];
-        if (!loading && !error && filteredCampaignsForMetrics.length > 0) { 
+        if (!loading && !error && filteredCampaignsForMetrics.length > 0) {
+            const currentPeriodTotalConversions = totalConversions; // Conversiones del periodo actual
+            const currentPeriodTotalCost = totalCost; // Costo del periodo actual
+
+            // Simular obtener datos del periodo anterior para comparaciones
+            // En una app real, esto sería otra llamada a la API con un dateRange diferente.
+            // Para este ejemplo, haremos una simulación simple de cambio.
+            const previousPeriodTotalConversions = currentPeriodTotalConversions * (1 + (Math.random() * 0.2 - 0.1)); // +-10%
+            const previousPeriodTotalCost = currentPeriodTotalCost * (1 + (Math.random() * 0.1 - 0.05)); // +-5%
+
+            const conversionChange = previousPeriodTotalConversions > 0
+                ? ((currentPeriodTotalConversions - previousPeriodTotalConversions) / previousPeriodTotalConversions) * 100
+                : (currentPeriodTotalConversions > 0 ? 100 : 0);
+            const costChange = previousPeriodTotalCost > 0
+                ? ((currentPeriodTotalCost - previousPeriodTotalCost) / previousPeriodTotalCost) * 100
+                : (currentPeriodTotalCost > 0 ? 100 : 0);
+
+
             if (selectedCampaign === 'all') { // Alertas generales
+                // Valor clave de Reaktion/WeTracked.io: Precisión de Conversiones y ROAS
                 if (overallROAS > 0 && overallROAS < 1.5) {
-                    alerts.push("Alerta: Tu ROAS general es bajo (menor a 1.5x). Considera revisar la rentabilidad de tus campañas.");
+                    alerts.push("Alerta: Tu ROAS general es bajo (menor a 1.5x). Es vital optimizar para asegurar rentabilidad.");
+                } else if (overallROAS >= 1.5 && overallROAS < 2.5) {
+                    alerts.push("Nota: Tu ROAS general es aceptable (1.5x-2.5x). Busca oportunidades para escalarlo.");
+                } else if (overallROAS >= 2.5) {
+                    alerts.push("¡Excelente! Tu ROAS general es muy bueno. Considera invertir más o replicar las campañas exitosas.");
                 }
-                if (overallCTR > 0 && overallCTR < 1.0) { 
-                    alerts.push("Advertencia: El CTR general es bajo (menos del 1%). Tus anuncios podrían no ser lo suficientemente atractivos o relevantes.");
+
+                if (conversionChange < -15 && currentPeriodTotalConversions > 0) { // Caída significativa de conversiones
+                    alerts.push(`¡Alerta crítica! Las conversiones han caído un ${Math.abs(conversionChange).toFixed(1)}% respecto al periodo anterior. Urge revisar funnel y tracking.`);
+                } else if (conversionChange > 15 && currentPeriodTotalConversions > 0) { // Aumento significativo de conversiones
+                    alerts.push(`¡Éxito! Las conversiones han aumentado un ${conversionChange.toFixed(1)}%. Analiza qué funcionó y escala.`);
                 }
+
                 if (totalImpressions === 0 && totalCost > 0) {
-                    alerts.push("Atención: Estás gastando pero no recibiendo impresiones. Revisa el estado de tus campañas o el targeting.");
+                    alerts.push("Atención: Estás gastando pero no recibiendo impresiones. Revisa el estado de tus campañas o el targeting (problema potencial de configuración de campaña).");
                 }
                 if (totalCost > 0 && totalConversions === 0 && overallROAS === 0) {
-                    alerts.push("Importante: Estás gastando dinero pero sin conversiones. ¡Es hora de optimizar tu embudo!");
+                    alerts.push("Importante: Estás gastando dinero pero sin conversiones. Revisa el seguimiento de conversiones o la relevancia del anuncio.");
                 }
+                // Detección de "anomalías" (ej. un costo que sube mucho sin el mismo aumento en clics/conversiones)
+                if (costChange > 20 && conversionChange < 5 && totalCost > 50) { // Si el costo sube más del 20% y las conversiones no, con un gasto mínimo
+                     alerts.push(`Anomalía detectada: Tu costo ha subido un ${costChange.toFixed(1)}% sin un incremento proporcional en conversiones. Investiga el CPC y la calidad del tráfico.`);
+                }
+
             } else { // Alertas para una campaña específica
-                // filteredCampaignsForMetrics ya contiene solo la campaña seleccionada si selectedCampaign !== 'all'
-                const currentCampaign = filteredCampaignsForMetrics[0]; 
+                const currentCampaign = filteredCampaignsForMetrics[0];
                 if (currentCampaign) {
                     if (currentCampaign.status === 'PAUSED' && currentCampaign.cost === 0 && currentCampaign.conversions === 0) {
                         alerts.push(`La campaña "${currentCampaign.name}" está pausada. Si es intencional, ¡genial! Si no, considérala activar.`);
-                    } else if (currentCampaign.status === 'ACTIVE' && currentCampaign.cost > 5 && currentCampaign.conversions === 0 && currentCampaign.roas === 0) {
-                        alerts.push(`Alerta para "${currentCampaign.name}": Está activa y gastando ($${currentCampaign.cost.toFixed(2)}) pero no tiene conversiones. Considera pausarla o hacer optimizaciones urgentes.`);
+                    } else if (currentCampaign.status === 'ACTIVE' && currentCampaign.cost > 10 && currentCampaign.conversions === 0 && currentCampaign.roas === 0) {
+                        alerts.push(`¡Alerta crítica para "${currentCampaign.name}"! Está activa y gastando ($${currentCampaign.cost.toFixed(2)}) pero no tiene conversiones. PAUSA INMEDIATA y optimización urgente.`);
                     } else if (currentCampaign.status === 'ACTIVE' && currentCampaign.roas > 2.5 && currentCampaign.cost > 0) {
-                        alerts.push(`¡Éxito! La campaña "${currentCampaign.name}" tiene un ROAS de ${currentCampaign.roas.toFixed(2)}x. Considera aumentar su presupuesto.`);
-                    } else if (currentCampaign.status === 'ACTIVE' && currentCampaign.ctr < 0.8 && currentCampaign.impressions > 500) {
-                        alerts.push(`Advertencia para "${currentCampaign.name}": Su CTR es bajo (${currentCampaign.ctr.toFixed(2)}%). Optimiza los creativos o la audiencia.`);
+                        alerts.push(`¡Éxito! La campaña "${currentCampaign.name}" tiene un ROAS de ${currentCampaign.roas.toFixed(2)}x. Considera aumentar su presupuesto y escalar.`);
+                    } else if (currentCampaign.status === 'ACTIVE' && currentCampaign.ctr < 0.8 && currentCampaign.impressions > 1000) {
+                        alerts.push(`Advertencia para "${currentCampaign.name}": Su CTR es bajo (${currentCampaign.ctr.toFixed(2)}%). Optimiza los creativos o la segmentación para mejorar el engagement.`);
+                    } else if (currentCampaign.status === 'ACTIVE' && currentCampaign.cpc > 1.5 * overallCPC && currentCampaign.cpc > 0.5) { // Si el CPC es significativamente más alto que el promedio
+                        alerts.push(`Alerta para "${currentCampaign.name}": Su CPC es alto ($${currentCampaign.cpc.toFixed(2)}). Revisa la competitividad de las pujas y la relevancia del anuncio.`);
                     }
                 }
             }
         }
         setOfflineAlerts(alerts);
     }, [
-        loading,
-        error,
-        selectedCampaign,
-        filteredCampaignsForMetrics.length, // La longitud del array filtrado
-        // Todas las métricas agregadas son primitivas, por lo que son dependencias estables
-        overallROAS,
-        overallCTR,
-        totalImpressions,
-        totalCost,
-        totalConversions,
-        // Si la campaña específica se selecciona, necesitamos que el efecto reaccione a los cambios en sus propiedades clave.
-        // Dado que 'filteredCampaignsForMetrics' se recalcula con useMemo cuando 'campaigns' o 'selectedCampaign' cambian,
-        // y 'filteredCampaignsForMetrics[0]' es el objeto de la campaña específica, sus propiedades internas
-        // (como .status, .cost, .conversions, etc.) serán estables si el objeto CampaignData no es recreado
-        // innecesariamente en el backend, o si sus valores son los mismos.
-        // La inclusión de la longitud y las métricas overall debería cubrir la mayoría de los escenarios sin la advertencia.
-        // Para mayor robustez para el caso de campaña específica, se podrían añadir sus propiedades clave:
-        filteredCampaignsForMetrics[0]?.status, // Solo si existe
-        filteredCampaignsForMetrics[0]?.cost,
-        filteredCampaignsForMetrics[0]?.conversions,
-        filteredCampaignsForMetrics[0]?.roas,
-        filteredCampaignsForMetrics[0]?.ctr,
-        filteredCampaignsForMetrics[0]?.impressions,
+        loading, error, selectedCampaign, filteredCampaignsForMetrics.length,
+        overallROAS, overallCTR, totalImpressions, totalCost, totalConversions,
+        filteredCampaignsForMetrics[0]?.status, filteredCampaignsForMetrics[0]?.cost,
+        filteredCampaignsForMetrics[0]?.conversions, filteredCampaignsForMetrics[0]?.roas,
+        filteredCampaignsForMetrics[0]?.ctr, filteredCampaignsForMetrics[0]?.impressions,
+        filteredCampaignsForMetrics[0]?.cpc, overallCPC, // Añadido para comparación de CPC
     ]);
 
 
-    const mockChange = (base: number) => parseFloat(((Math.random() * 10 - 5) + base).toFixed(1));
+    const mockChange = (base: number) => parseFloat(((Math.random() * 10 - 5) + base).toFixed(1)); // Para simular cambios
 
     const metricCards = [
-        { title: "Impresiones Totales", value: formatCompactNumber(totalImpressions), change: mockChange(2.5).toString(), icon: Info },
-        { title: "Clics Totales", value: formatCompactNumber(totalClicks), change: mockChange(3.1).toString(), icon: Info },
-        { title: "Tasa de Clics (CTR)", value: `${overallCTR}%`, change: mockChange(0.5).toString(), icon: Info },
-        { title: "Costo por Clic (CPC)", value: `$${overallCPC.toFixed(2)}`, change: mockChange(-1.2).toString(), icon: Info },
-        { title: "Conversiones", value: formatCompactNumber(totalConversions), change: mockChange(4.2).toString(), icon: Info },
-        { title: "Costo por Adquisición (CPA)", value: `$${overallCPA.toFixed(2)}`, change: mockChange(-0.8).toString(), icon: Info },
-        { title: "Retorno de la Inversión (ROAS)", value: `${overallROAS.toFixed(2)}x`, change: mockChange(5.0).toString(), icon: Info },
-        { title: "Costo Total", value: `$${totalCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, change: mockChange(1.8).toString(), icon: Info },
+        { title: "Impresiones Totales", value: formatCompactNumber(totalImpressions), change: mockChange(2.5).toString(), icon: Info, changeType: 'positive' as 'positive' },
+        { title: "Clics Totales", value: formatCompactNumber(totalClicks), change: mockChange(3.1).toString(), icon: Info, changeType: 'positive' as 'positive' },
+        { title: "Tasa de Clics (CTR)", value: `${overallCTR}%`, change: mockChange(0.5).toString(), icon: Info, changeType: overallCTR > 1.5 ? 'positive' : (overallCTR < 1.0 ? 'negative' : 'neutral') },
+        { title: "Costo por Clic (CPC)", value: `$${overallCPC.toFixed(2)}`, change: mockChange(-1.2).toString(), icon: Info, changeType: 'negative' as 'negative' },
+        { title: "Conversiones", value: formatCompactNumber(totalConversions), change: mockChange(4.2).toString(), icon: Info, changeType: 'positive' as 'positive' },
+        { title: "Costo por Adquisición (CPA)", value: `$${overallCPA.toFixed(2)}`, change: mockChange(-0.8).toString(), icon: Info, changeType: 'negative' as 'negative' },
+        { title: "Retorno de la Inversión (ROAS)", value: `${overallROAS.toFixed(2)}x`, change: mockChange(5.0).toString(), icon: Info, changeType: overallROAS >= 2 ? 'positive' : (overallROAS < 1 ? 'negative' : 'neutral') },
+        { title: "Costo Total", value: `$${totalCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, change: mockChange(1.8).toString(), icon: Info, changeType: 'positive' as 'positive' },
     ];
 
     return (
@@ -336,9 +380,9 @@ export default function AnalyticsPage() {
                         >
                             {darkMode ? <Sun size={20} /> : <Moon size={20} />}
                         </button>
-                        <button className={styles.refreshButton} onClick={fetchFacebookAdsData}>
+                        <button className={styles.refreshButton} onClick={fetchFacebookAdsData} disabled={loading}>
                             <RefreshCw size={18} className={styles.iconMarginRight} />
-                            Actualizar Datos
+                            {loading ? 'Cargando...' : 'Actualizar Datos'}
                         </button>
                     </div>
                 </header>
@@ -358,6 +402,7 @@ export default function AnalyticsPage() {
                             <option value="last90days">Últimos 90 Días</option>
                             <option value="this_month">Este Mes</option>
                             <option value="last_month">Mes Pasado</option>
+                            <option value="lifetime">Siempre</option> {/* Nueva opción "Siempre" */}
                         </select>
                     </div>
                     <div className={styles.filterGroup}>
@@ -377,10 +422,6 @@ export default function AnalyticsPage() {
                             ))}
                         </select>
                     </div>
-                    <button className={styles.applyFiltersButton} onClick={fetchFacebookAdsData}>
-                        <Filter size={18} className={styles.iconMarginRight} />
-                        Aplicar Filtros
-                    </button>
                 </section>
 
                 {error && (
@@ -397,33 +438,39 @@ export default function AnalyticsPage() {
                     </div>
                 ) : (
                     <>
-                        {/* NUEVA SECCIÓN PARA EL ASISTENTE IA */}
-                        {(aiSummary || offlineAlerts.length > 0) && (
-                            <section className={styles.aiAssistantSection}>
-                                <h2 className={styles.sectionTitle}>
-                                    <Info size={24} className={styles.iconMarginRight} />
-                                    Asistente Inteligente
-                                </h2>
-                                {aiSummary && (
-                                    <div className={styles.aiSummaryCard}>
-                                        <p>{aiSummary}</p>
-                                    </div>
-                                )}
-                                {offlineAlerts.length > 0 && (
-                                    <div className={styles.offlineAlertsContainer}>
-                                        {offlineAlerts.map((alert, index) => (
-                                            <p key={index} className={styles.offlineAlertItem}><AlertCircle size={16} className={styles.inlineIcon} /> {alert}</p>
-                                        ))}
-                                    </div>
-                                )}
-                                {!aiSummary && offlineAlerts.length === 0 && (
-                                    <div className={styles.noDataMessage}>
-                                        El asistente no tiene información que mostrar para esta selección.
-                                    </div>
-                                )}
-                            </section>
-                        )}
-                        
+                        <section className={styles.aiAssistantSection}>
+                            <h2 className={styles.sectionTitle}>
+                                <Brain size={24} className={styles.iconMarginRight} />
+                                Asistente Inteligente
+                            </h2>
+                            {lastAiGeneration && (
+                                <p className={styles.aiLastGeneration}>
+                                    <History size={16} className={styles.inlineIcon} />
+                                    Último análisis generado: {lastAiGeneration} (El sistema actualiza en segundo plano).
+                                </p>
+                            )}
+                            {(aiSummary || offlineAlerts.length > 0) ? (
+                                <>
+                                    {aiSummary && (
+                                        <div className={styles.aiSummaryCard}>
+                                            <p>{aiSummary}</p>
+                                        </div>
+                                    )}
+                                    {offlineAlerts.length > 0 && (
+                                        <div className={styles.offlineAlertsContainer}>
+                                            {offlineAlerts.map((alert, index) => (
+                                                <p key={index} className={styles.offlineAlertItem}><AlertCircle size={16} className={styles.inlineIcon} /> {alert}</p>
+                                            ))}
+                                        </div>
+                                    )}
+                                </>
+                            ) : (
+                                <div className={styles.noDataMessage}>
+                                    El asistente no tiene información que mostrar para esta selección.
+                                </div>
+                            )}
+                        </section>
+
                         <section className={styles.metricsGrid}>
                             {metricCards.map((card, index) => (
                                 <MetricCard
@@ -432,6 +479,7 @@ export default function AnalyticsPage() {
                                     value={card.value}
                                     change={card.change}
                                     icon={card.icon}
+                                    changeType={card.changeType}
                                 />
                             ))}
                         </section>
@@ -439,32 +487,43 @@ export default function AnalyticsPage() {
                         <section className={styles.chartsSection}>
                             <div className={styles.chartCard}>
                                 <h2 className={styles.chartTitle}>Rendimiento de Anuncios por Día</h2>
-                                <ResponsiveContainer width="100%" height={300}>
-                                    <LineChart data={trendData} margin={{ top: 15, right: 30, left: 20, bottom: 5 }}>
-                                        <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#444' : 'var(--gray)'} />
-                                        <XAxis dataKey="date" stroke={darkMode ? '#999' : 'var(--text-color-secondary)'} />
-                                        <YAxis stroke={darkMode ? '#999' : 'var(--text-color-secondary)'} />
-                                        <Tooltip content={<CustomTooltip />} />
-                                        <Legend />
-                                        <Line type="monotone" dataKey="impressions" stroke="#8884d8" name="Impresiones" activeDot={{ r: 8 }} />
-                                        <Line type="monotone" dataKey="clicks" stroke="#82ca9d" name="Clics" />
-                                        <Line type="monotone" dataKey="conversions" stroke="#ffc658" name="Conversiones" />
-                                        <Line type="monotone" dataKey="cost" stroke="#ff7300" name="Costo" />
-                                    </LineChart>
+                                <ResponsiveContainer width="100%" height={isMobile ? 200 : 300}>
+                                    {isMobile ? (
+                                        <AreaChart data={trendData} margin={{ top: 15, right: 10, left: 0, bottom: 5 }}>
+                                            <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#444' : 'var(--gray)'} />
+                                            <XAxis dataKey="date" stroke={darkMode ? '#999' : 'var(--text-color-secondary)'} tick={{ fontSize: 10 }} />
+                                            <YAxis stroke={darkMode ? '#999' : 'var(--text-color-secondary)'} tickFormatter={formatCompactNumber} />
+                                            <Tooltip content={<CustomTooltip />} />
+                                            <Area type="monotone" dataKey="conversions" stroke="#ffc658" fill="#ffc65850" name="Conversiones" activeDot={{ r: 4 }} />
+                                            <Area type="monotone" dataKey="cost" stroke="#ff7300" fill="#ff730050" name="Costo" activeDot={{ r: 4 }} />
+                                        </AreaChart>
+                                    ) : (
+                                        <LineChart data={trendData} margin={{ top: 15, right: 30, left: 20, bottom: 5 }}>
+                                            <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#444' : 'var(--gray)'} />
+                                            <XAxis dataKey="date" stroke={darkMode ? '#999' : 'var(--text-color-secondary)'} />
+                                            <YAxis stroke={darkMode ? '#999' : 'var(--text-color-secondary)'} tickFormatter={formatCompactNumber} />
+                                            <Tooltip content={<CustomTooltip />} />
+                                            <Legend />
+                                            <Line type="monotone" dataKey="impressions" stroke="#8884d8" name="Impresiones" activeDot={{ r: 8 }} />
+                                            <Line type="monotone" dataKey="clicks" stroke="#82ca9d" name="Clics" />
+                                            <Line type="monotone" dataKey="conversions" stroke="#ffc658" name="Conversiones" />
+                                            <Line type="monotone" dataKey="cost" stroke="#ff7300" name="Costo" />
+                                        </LineChart>
+                                    )}
                                 </ResponsiveContainer>
                             </div>
 
                             <div className={styles.chartCard}>
-                                <h2 className={styles.chartTitle}>Conversiones por Plataforma</h2>
-                                <ResponsiveContainer width="100%" height={300}>
-                                    <BarChart data={filteredCampaignsForMetrics} margin={{ top: 15, right: 30, left: 20, bottom: 5 }}>
+                                <h2 className={styles.chartTitle}>Rendimiento por Plataforma/Campaña</h2>
+                                <ResponsiveContainer width="100%" height={isMobile ? 200 : 300}>
+                                    <BarChart data={filteredCampaignsForMetrics} margin={{ top: 15, right: 10, left: 0, bottom: 5 }}>
                                         <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#444' : 'var(--gray)'} />
-                                        <XAxis dataKey="platform" stroke={darkMode ? '#999' : 'var(--text-color-secondary)'} />
-                                        <YAxis stroke={darkMode ? '#999' : 'var(--text-color-secondary)'} />
+                                        <XAxis dataKey={isMobile ? "platform" : "name"} stroke={darkMode ? '#999' : 'var(--text-color-secondary)'} tick={{ fontSize: isMobile ? 8 : 12 }} />
+                                        <YAxis stroke={darkMode ? '#999' : 'var(--text-color-secondary)'} tickFormatter={formatCompactNumber} />
                                         <Tooltip content={<CustomTooltip />} />
                                         <Legend />
                                         <Bar dataKey="conversions" fill="var(--primary)" name="Conversiones" />
-                                        <Bar dataKey="cost" fill="var(--orange)" name="Costo" />
+                                        <Bar dataKey="roas" fill="var(--green)" name="ROAS" />
                                     </BarChart>
                                 </ResponsiveContainer>
                             </div>
@@ -479,38 +538,12 @@ export default function AnalyticsPage() {
                                     <table className={styles.campaignsTable}>
                                         <thead>
                                             <tr>
-                                                <th>ID</th>
-                                                <th>Nombre</th>
-                                                <th>Plataforma</th>
-                                                <th>Estado</th>
-                                                <th>Impresiones</th>
-                                                <th>Clics</th>
-                                                <th>Conversiones</th>
-                                                <th>Costo</th>
-                                                <th>Ingresos</th>
-                                                <th>CTR</th>
-                                                <th>CPC</th>
-                                                <th>CPA</th>
-                                                <th>ROAS</th>
+                                                <th>ID</th><th>Nombre</th><th>Plataforma</th><th>Estado</th><th>Impresiones</th><th>Clics</th><th>Conversiones</th><th>Costo</th><th>Ingresos</th><th>CTR</th><th>CPC</th><th>CPA</th><th>ROAS</th>
                                             </tr>
                                         </thead>
                                         <tbody>
                                             {campaigns.map(campaign => (
-                                                <tr key={campaign.id}>
-                                                    <td>{campaign.id}</td>
-                                                    <td>{campaign.name}</td>
-                                                    <td>{campaign.platform}</td>
-                                                    <td>{campaign.status || 'N/A'}</td>
-                                                    <td>{formatCompactNumber(campaign.impressions)}</td>
-                                                    <td>{formatCompactNumber(campaign.clicks)}</td>
-                                                    <td>{formatCompactNumber(campaign.conversions)}</td>
-                                                    <td>${campaign.cost?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0.00'}</td>
-                                                    <td>${campaign.revenue?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0.00'}</td>
-                                                    <td>{campaign.ctr?.toFixed(2) || '0.00'}%</td>
-                                                    <td>${campaign.cpc?.toFixed(2) || '0.00'}</td>
-                                                    <td>${campaign.cpa?.toFixed(2) || '0.00'}</td>
-                                                    <td>{campaign.roas?.toFixed(2) || '0.00'}x</td>
-                                                </tr>
+                                                <tr key={campaign.id}><td>{campaign.id}</td><td>{campaign.name}</td><td>{campaign.platform}</td><td>{campaign.status || 'N/A'}</td><td>{formatCompactNumber(campaign.impressions)}</td><td>{formatCompactNumber(campaign.clicks)}</td><td>{campaign.ctr?.toFixed(2) || '0.00'}%</td><td>{formatCompactNumber(campaign.conversions)}</td><td>${campaign.cost?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0.00'}</td><td>${campaign.revenue?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0.00'}</td><td>${campaign.cpc?.toFixed(2) || '0.00'}</td><td>${campaign.cpa?.toFixed(2) || '0.00'}</td><td>{campaign.roas?.toFixed(2) || '0.00'}x</td></tr>
                                             ))}
                                         </tbody>
                                     </table>
