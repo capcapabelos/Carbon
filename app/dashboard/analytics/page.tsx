@@ -13,7 +13,7 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
 
 // --- Custom useMediaQuery Hook (Simulado) ---
-function useMediaQuery(query: string): boolean { // <-- Aquí 'query' es de tipo 'string'
+function useMediaQuery(query: string): boolean {
     const [matches, setMatches] = useState(false);
 
     useEffect(() => {
@@ -111,9 +111,13 @@ function formatCompactNumber(num: number | null | undefined): string {
 
 // --- Custom Components (MetricCard, CustomTooltip) ---
 
+// Esta es la interfaz para las PROPS que recibe el componente MetricCard.
+// No debe ser el mismo que el tipo de los objetos dentro del array `metricCards`
+// porque el array `metricCards` ya tiene la propiedad `value` como string formateado,
+// mientras que `MetricCardProps` puede que no lo necesite.
 interface MetricCardProps {
     title: string;
-    value: string;
+    value: string; // El valor ya viene formateado como string
     change?: string; // Porcentaje de cambio
     description?: string; // Descripción adicional o contexto
     icon?: React.ElementType;
@@ -166,6 +170,17 @@ const CustomTooltip = ({ active, payload, label }: any) => {
     return null;
 };
 
+// NUEVA INTERFAZ: Define la estructura esperada de los objetos dentro del array `metricCards`.
+// Esto es clave para que TypeScript no "amplíe" el tipo de `changeType` a `string`.
+interface MetricCardDefinition {
+    title: string;
+    value: string;
+    change?: string;
+    icon?: React.ElementType;
+    // Aseguramos que changeType SIEMPRE sea uno de estos literales o undefined.
+    changeType?: 'positive' | 'negative' | 'neutral';
+}
+
 
 // Main Analytics Dashboard Page
 export default function AnalyticsPage() {
@@ -177,7 +192,7 @@ export default function AnalyticsPage() {
     const [error, setError] = useState<string | null>(null);
     const [aiSummary, setAiSummary] = useState<string | null>(null);
     const [offlineAlerts, setOfflineAlerts] = useState<string[]>([]);
-    const [lastAiGeneration, setLastAiGeneration] = useState<string | null>(null); // Para mostrar la fecha de última generación de IA
+    const [lastAiGeneration, setLastAiGeneration] = useState<string | null>(null);
 
     const [selectedCampaign, setSelectedCampaign] = useState<string>('all');
     const [dateRange, setDateRange] = useState('last30days');
@@ -185,8 +200,7 @@ export default function AnalyticsPage() {
     const { user, isLoaded, isSignedIn } = useUser();
     const userId = user?.id;
 
-    // Hook para detectar si es móvil (ejemplo, ajusta el breakpoint)
-    const isMobile = useMediaQuery('(max-width: 767px)'); // <--- CORREGIDO AQUÍ: Se pasa la cadena directamente
+    const isMobile = useMediaQuery('(max-width: 767px)');
 
     useEffect(() => {
         if (!isLoaded) {
@@ -349,15 +363,16 @@ export default function AnalyticsPage() {
 
     const mockChange = (base: number) => parseFloat(((Math.random() * 10 - 5) + base).toFixed(1)); // Para simular cambios
 
-    const metricCards = [
-        { title: "Impresiones Totales", value: formatCompactNumber(totalImpressions), change: mockChange(2.5).toString(), icon: Info, changeType: 'positive' as 'positive' },
-        { title: "Clics Totales", value: formatCompactNumber(totalClicks), change: mockChange(3.1).toString(), icon: Info, changeType: 'positive' as 'positive' },
+    // AQUÍ ES DONDE APLICAMOS LA NUEVA INTERFAZ PARA FORZAR EL TIPO CORRECTO
+    const metricCards: MetricCardDefinition[] = [
+        { title: "Impresiones Totales", value: formatCompactNumber(totalImpressions), change: mockChange(2.5).toString(), icon: Info, changeType: 'positive' }, // 'positive' instead of 'positive' as 'positive'
+        { title: "Clics Totales", value: formatCompactNumber(totalClicks), change: mockChange(3.1).toString(), icon: Info, changeType: 'positive' },
         { title: "Tasa de Clics (CTR)", value: `${overallCTR}%`, change: mockChange(0.5).toString(), icon: Info, changeType: overallCTR > 1.5 ? 'positive' : (overallCTR < 1.0 ? 'negative' : 'neutral') },
-        { title: "Costo por Clic (CPC)", value: `$${overallCPC.toFixed(2)}`, change: mockChange(-1.2).toString(), icon: Info, changeType: 'negative' as 'negative' },
-        { title: "Conversiones", value: formatCompactNumber(totalConversions), change: mockChange(4.2).toString(), icon: Info, changeType: 'positive' as 'positive' },
-        { title: "Costo por Adquisición (CPA)", value: `$${overallCPA.toFixed(2)}`, change: mockChange(-0.8).toString(), icon: Info, changeType: 'negative' as 'negative' },
+        { title: "Costo por Clic (CPC)", value: `$${overallCPC.toFixed(2)}`, change: mockChange(-1.2).toString(), icon: Info, changeType: 'negative' },
+        { title: "Conversiones", value: formatCompactNumber(totalConversions), change: mockChange(4.2).toString(), icon: Info, changeType: 'positive' },
+        { title: "Costo por Adquisición (CPA)", value: `$${overallCPA.toFixed(2)}`, change: mockChange(-0.8).toString(), icon: Info, changeType: 'negative' },
         { title: "Retorno de la Inversión (ROAS)", value: `${overallROAS.toFixed(2)}x`, change: mockChange(5.0).toString(), icon: Info, changeType: overallROAS >= 2 ? 'positive' : (overallROAS < 1 ? 'negative' : 'neutral') },
-        { title: "Costo Total", value: `$${totalCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, change: mockChange(1.8).toString(), icon: Info, changeType: 'positive' as 'positive' },
+        { title: "Costo Total", value: `$${totalCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, change: mockChange(1.8).toString(), icon: Info, changeType: 'positive' },
     ];
 
     return (
