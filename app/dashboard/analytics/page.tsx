@@ -55,7 +55,6 @@ interface TrendDataItem {
     clicks: number;
     conversions: number;
     cost: number;
-    // Podrías añadir más métricas aquí si las recibes del backend
 }
 
 // --- FUNCIÓN DE AYUDA PARA FORMATO COMPACTO Y DECIMALES PRECISO ---
@@ -111,13 +110,9 @@ function formatCompactNumber(num: number | null | undefined): string {
 
 // --- Custom Components (MetricCard, CustomTooltip) ---
 
-// Esta es la interfaz para las PROPS que recibe el componente MetricCard.
-// No debe ser el mismo que el tipo de los objetos dentro del array `metricCards`
-// porque el array `metricCards` ya tiene la propiedad `value` como string formateado,
-// mientras que `MetricCardProps` puede que no lo necesite.
 interface MetricCardProps {
     title: string;
-    value: string; // El valor ya viene formateado como string
+    value: string;
     change?: string; // Porcentaje de cambio
     description?: string; // Descripción adicional o contexto
     icon?: React.ElementType;
@@ -129,7 +124,7 @@ function MetricCard({ title, value, change, description, icon: Icon, changeType 
     const isPositive = changeType === 'positive' || (changeType === 'neutral' && changeValue >= 0);
     const changeClass = changeType === 'positive' ? styles.cardChangePositive :
                         changeType === 'negative' ? styles.cardChangeNegative :
-                        styles.cardChangeNeutral; // Nuevo estilo para neutral, si se necesita
+                        styles.cardChangeNeutral;
     const arrowIcon = isPositive ? <TrendingUp size={16} className={styles.inlineIcon} /> : <TrendingDown size={16} className={styles.inlineIcon} />;
 
     return (
@@ -152,7 +147,6 @@ function MetricCard({ title, value, change, description, icon: Icon, changeType 
     );
 }
 
-// Custom tooltip para gráficos de línea/barra
 const CustomTooltip = ({ active, payload, label }: any) => {
     const { darkMode } = useDarkMode();
     if (active && payload && payload.length) {
@@ -170,14 +164,12 @@ const CustomTooltip = ({ active, payload, label }: any) => {
     return null;
 };
 
-// NUEVA INTERFAZ: Define la estructura esperada de los objetos dentro del array `metricCards`.
-// Esto es clave para que TypeScript no "amplíe" el tipo de `changeType` a `string`.
+// Interfaz para la definición de los objetos en el array `metricCards`
 interface MetricCardDefinition {
     title: string;
     value: string;
     change?: string;
     icon?: React.ElementType;
-    // Aseguramos que changeType SIEMPRE sea uno de estos literales o undefined.
     changeType?: 'positive' | 'negative' | 'neutral';
 }
 
@@ -289,14 +281,12 @@ export default function AnalyticsPage() {
     useEffect(() => {
         const alerts: string[] = [];
         if (!loading && !error && filteredCampaignsForMetrics.length > 0) {
-            const currentPeriodTotalConversions = totalConversions; // Conversiones del periodo actual
-            const currentPeriodTotalCost = totalCost; // Costo del periodo actual
+            const currentPeriodTotalConversions = totalConversions;
+            const currentPeriodTotalCost = totalCost;
 
             // Simular obtener datos del periodo anterior para comparaciones
-            // En una app real, esto sería otra llamada a la API con un dateRange diferente.
-            // Para este ejemplo, haremos una simulación simple de cambio.
-            const previousPeriodTotalConversions = currentPeriodTotalConversions * (1 + (Math.random() * 0.2 - 0.1)); // +-10%
-            const previousPeriodTotalCost = currentPeriodTotalCost * (1 + (Math.random() * 0.1 - 0.05)); // +-5%
+            const previousPeriodTotalConversions = currentPeriodTotalConversions * (1 + (Math.random() * 0.2 - 0.1));
+            const previousPeriodTotalCost = currentPeriodTotalCost * (1 + (Math.random() * 0.1 - 0.05));
 
             const conversionChange = previousPeriodTotalConversions > 0
                 ? ((currentPeriodTotalConversions - previousPeriodTotalConversions) / previousPeriodTotalConversions) * 100
@@ -306,66 +296,69 @@ export default function AnalyticsPage() {
                 : (currentPeriodTotalCost > 0 ? 100 : 0);
 
 
-            if (selectedCampaign === 'all') { // Alertas generales
-                // Valor clave de Reaktion/WeTracked.io: Precisión de Conversiones y ROAS
+            if (selectedCampaign === 'all') {
                 if (overallROAS > 0 && overallROAS < 1.5) {
-                    alerts.push("Alerta: Tu ROAS general es bajo (menor a 1.5x). Es vital optimizar para asegurar rentabilidad.");
+                    alerts.push("¡Alerta crítica! Tu ROAS general es bajo (menor a 1.5x). Es vital optimizar para asegurar la rentabilidad. Prioriza campañas de alto ROAS.");
                 } else if (overallROAS >= 1.5 && overallROAS < 2.5) {
-                    alerts.push("Nota: Tu ROAS general es aceptable (1.5x-2.5x). Busca oportunidades para escalarlo.");
+                    alerts.push("Nota: Tu ROAS general es aceptable (1.5x-2.5x). Busca oportunidades para escalarlo y mejorar la atribución de conversiones.");
                 } else if (overallROAS >= 2.5) {
-                    alerts.push("¡Excelente! Tu ROAS general es muy bueno. Considera invertir más o replicar las campañas exitosas.");
+                    alerts.push("¡Excelente! Tu ROAS general es muy bueno. Considera invertir más para escalar o replicar las estrategias de las campañas exitosas.");
                 }
 
-                if (conversionChange < -15 && currentPeriodTotalConversions > 0) { // Caída significativa de conversiones
-                    alerts.push(`¡Alerta crítica! Las conversiones han caído un ${Math.abs(conversionChange).toFixed(1)}% respecto al periodo anterior. Urge revisar funnel y tracking.`);
-                } else if (conversionChange > 15 && currentPeriodTotalConversions > 0) { // Aumento significativo de conversiones
-                    alerts.push(`¡Éxito! Las conversiones han aumentado un ${conversionChange.toFixed(1)}%. Analiza qué funcionó y escala.`);
+                if (conversionChange < -15 && currentPeriodTotalConversions > 0) {
+                    alerts.push(`¡Alerta crítica de Conversiones! Las conversiones han caído un ${Math.abs(conversionChange).toFixed(1)}% respecto al periodo anterior. Urge revisar la salud de tu pixel y el funnel.`);
+                } else if (conversionChange > 15 && currentPeriodTotalConversions > 0) {
+                    alerts.push(`¡Oportunidad de Escala! Las conversiones han aumentado un ${conversionChange.toFixed(1)}%. Analiza qué cambios recientes funcionaron y escala la inversión.`);
                 }
 
                 if (totalImpressions === 0 && totalCost > 0) {
-                    alerts.push("Atención: Estás gastando pero no recibiendo impresiones. Revisa el estado de tus campañas o el targeting (problema potencial de configuración de campaña).");
+                    alerts.push("Atención: Estás gastando pero no recibiendo impresiones. Revisa el estado de tus campañas, targeting o límites de oferta (posible problema de configuración o agotamiento de audiencia).");
                 }
                 if (totalCost > 0 && totalConversions === 0 && overallROAS === 0) {
-                    alerts.push("Importante: Estás gastando dinero pero sin conversiones. Revisa el seguimiento de conversiones o la relevancia del anuncio.");
+                    alerts.push("¡Sin conversiones con gasto! Estás invirtiendo dinero pero sin resultados. Revisa urgentemente el seguimiento de conversiones o la relevancia del anuncio/oferta.");
                 }
-                // Detección de "anomalías" (ej. un costo que sube mucho sin el mismo aumento en clics/conversiones)
-                if (costChange > 20 && conversionChange < 5 && totalCost > 50) { // Si el costo sube más del 20% y las conversiones no, con un gasto mínimo
-                     alerts.push(`Anomalía detectada: Tu costo ha subido un ${costChange.toFixed(1)}% sin un incremento proporcional en conversiones. Investiga el CPC y la calidad del tráfico.`);
+                if (costChange > 20 && conversionChange < 5 && totalCost > 50) {
+                     alerts.push(`Anomalía detectada: Tu costo ha subido un ${costChange.toFixed(1)}% sin un incremento proporcional en conversiones. Investiga el CPC y la calidad del tráfico para evitar gasto ineficiente.`);
+                }
+                if (dateRange === 'lifetime') {
+                    alerts.push("Nota sobre 'Siempre': Los datos históricos de Facebook están limitados a los últimos 37 meses. El análisis refleja este periodo máximo disponible.");
                 }
 
             } else { // Alertas para una campaña específica
                 const currentCampaign = filteredCampaignsForMetrics[0];
                 if (currentCampaign) {
                     if (currentCampaign.status === 'PAUSED' && currentCampaign.cost === 0 && currentCampaign.conversions === 0) {
-                        alerts.push(`La campaña "${currentCampaign.name}" está pausada. Si es intencional, ¡genial! Si no, considérala activar.`);
+                        alerts.push(`La campaña "${currentCampaign.name}" está pausada. Si es intencional, ¡genial! Si no, considérala activar para reanudar el rendimiento.`);
                     } else if (currentCampaign.status === 'ACTIVE' && currentCampaign.cost > 10 && currentCampaign.conversions === 0 && currentCampaign.roas === 0) {
-                        alerts.push(`¡Alerta crítica para "${currentCampaign.name}"! Está activa y gastando ($${currentCampaign.cost.toFixed(2)}) pero no tiene conversiones. PAUSA INMEDIATA y optimización urgente.`);
+                        alerts.push(`¡Alerta crítica para "${currentCampaign.name}"! Está activa y gastando ($${currentCampaign.cost.toFixed(2)}) pero no tiene conversiones. Considera PAUSARLA INMEDIATAMENTE y revisar tu oferta o segmentación.`);
                     } else if (currentCampaign.status === 'ACTIVE' && currentCampaign.roas > 2.5 && currentCampaign.cost > 0) {
-                        alerts.push(`¡Éxito! La campaña "${currentCampaign.name}" tiene un ROAS de ${currentCampaign.roas.toFixed(2)}x. Considera aumentar su presupuesto y escalar.`);
+                        alerts.push(`¡Éxito! La campaña "${currentCampaign.name}" tiene un ROAS de ${currentCampaign.roas.toFixed(2)}x. ¡Considera aumentar su presupuesto y escalar!`);
                     } else if (currentCampaign.status === 'ACTIVE' && currentCampaign.ctr < 0.8 && currentCampaign.impressions > 1000) {
-                        alerts.push(`Advertencia para "${currentCampaign.name}": Su CTR es bajo (${currentCampaign.ctr.toFixed(2)}%). Optimiza los creativos o la segmentación para mejorar el engagement.`);
-                    } else if (currentCampaign.status === 'ACTIVE' && currentCampaign.cpc > 1.5 * overallCPC && currentCampaign.cpc > 0.5) { // Si el CPC es significativamente más alto que el promedio
-                        alerts.push(`Alerta para "${currentCampaign.name}": Su CPC es alto ($${currentCampaign.cpc.toFixed(2)}). Revisa la competitividad de las pujas y la relevancia del anuncio.`);
+                        alerts.push(`Advertencia para "${currentCampaign.name}": Su CTR es bajo (${currentCampaign.ctr.toFixed(2)}%). Optimiza los creativos o la segmentación para mejorar el engagement del público.`);
+                    } else if (currentCampaign.status === 'ACTIVE' && currentCampaign.cpc > 1.5 * overallCPC && currentCampaign.cpc > 0.5) {
+                        alerts.push(`Alerta para "${currentCampaign.name}": Su CPC es alto ($${currentCampaign.cpc.toFixed(2)}). Revisa la competitividad de las pujas, la calidad del anuncio o la relevancia de la audiencia.`);
+                    }
+                    if (dateRange === 'lifetime') {
+                        alerts.push("Nota sobre 'Siempre': Los datos históricos de esta campaña están limitados a los últimos 37 meses disponibles en Facebook.");
                     }
                 }
             }
         }
         setOfflineAlerts(alerts);
     }, [
-        loading, error, selectedCampaign, filteredCampaignsForMetrics.length,
+        loading, error, selectedCampaign, filteredCampaignsForMetrics.length, dateRange, // Añadido dateRange a las dependencias
         overallROAS, overallCTR, totalImpressions, totalCost, totalConversions,
         filteredCampaignsForMetrics[0]?.status, filteredCampaignsForMetrics[0]?.cost,
         filteredCampaignsForMetrics[0]?.conversions, filteredCampaignsForMetrics[0]?.roas,
         filteredCampaignsForMetrics[0]?.ctr, filteredCampaignsForMetrics[0]?.impressions,
-        filteredCampaignsForMetrics[0]?.cpc, overallCPC, // Añadido para comparación de CPC
+        filteredCampaignsForMetrics[0]?.cpc, overallCPC,
     ]);
 
 
-    const mockChange = (base: number) => parseFloat(((Math.random() * 10 - 5) + base).toFixed(1)); // Para simular cambios
+    const mockChange = (base: number) => parseFloat(((Math.random() * 10 - 5) + base).toFixed(1));
 
-    // AQUÍ ES DONDE APLICAMOS LA NUEVA INTERFAZ PARA FORZAR EL TIPO CORRECTO
     const metricCards: MetricCardDefinition[] = [
-        { title: "Impresiones Totales", value: formatCompactNumber(totalImpressions), change: mockChange(2.5).toString(), icon: Info, changeType: 'positive' }, // 'positive' instead of 'positive' as 'positive'
+        { title: "Impresiones Totales", value: formatCompactNumber(totalImpressions), change: mockChange(2.5).toString(), icon: Info, changeType: 'positive' },
         { title: "Clics Totales", value: formatCompactNumber(totalClicks), change: mockChange(3.1).toString(), icon: Info, changeType: 'positive' },
         { title: "Tasa de Clics (CTR)", value: `${overallCTR}%`, change: mockChange(0.5).toString(), icon: Info, changeType: overallCTR > 1.5 ? 'positive' : (overallCTR < 1.0 ? 'negative' : 'neutral') },
         { title: "Costo por Clic (CPC)", value: `$${overallCPC.toFixed(2)}`, change: mockChange(-1.2).toString(), icon: Info, changeType: 'negative' },
@@ -417,7 +410,7 @@ export default function AnalyticsPage() {
                             <option value="last90days">Últimos 90 Días</option>
                             <option value="this_month">Este Mes</option>
                             <option value="last_month">Mes Pasado</option>
-                            <option value="lifetime">Siempre</option>
+                            <option value="lifetime">Siempre (Máx. 37 meses)</option> {/* Indicación del límite */}
                         </select>
                     </div>
                     <div className={styles.filterGroup}>
@@ -453,6 +446,7 @@ export default function AnalyticsPage() {
                     </div>
                 ) : (
                     <>
+                        {/* SECCIÓN ASISTENTE IA MEJORADA */}
                         <section className={styles.aiAssistantSection}>
                             <h2 className={styles.sectionTitle}>
                                 <Brain size={24} className={styles.iconMarginRight} />
@@ -461,7 +455,7 @@ export default function AnalyticsPage() {
                             {lastAiGeneration && (
                                 <p className={styles.aiLastGeneration}>
                                     <History size={16} className={styles.inlineIcon} />
-                                    Último análisis generado: {lastAiGeneration} (El sistema actualiza en segundo plano).
+                                    Último análisis generado: {lastAiGeneration} (El sistema actualiza en segundo plano para aportarte valor).
                                 </p>
                             )}
                             {(aiSummary || offlineAlerts.length > 0) ? (
@@ -473,6 +467,7 @@ export default function AnalyticsPage() {
                                     )}
                                     {offlineAlerts.length > 0 && (
                                         <div className={styles.offlineAlertsContainer}>
+                                            {/* Podrías usar un componente AlertItem para cada una si quieres más control */}
                                             {offlineAlerts.map((alert, index) => (
                                                 <p key={index} className={styles.offlineAlertItem}><AlertCircle size={16} className={styles.inlineIcon} /> {alert}</p>
                                             ))}

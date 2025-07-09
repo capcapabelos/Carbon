@@ -208,38 +208,37 @@
     display: flex;
     align-items: center;
     gap: 0.75rem;
-    width: 100%; /* Asegura que ocupe todo el ancho disponible en móvil */
-    /* Añadido: Ajuste para que los grupos no sean más grandes de lo necesario */
-    max-width: 100%; 
+    width: 100%;
+    max-width: 100%;
 }
 
 @media (min-width: 768px) {
     .filterGroup {
         width: auto;
-        flex-shrink: 1; /* Permite que el grupo se encoja si es necesario */
+        flex-shrink: 1;
     }
 }
 
 .filterIcon {
     color: var(--text-color-secondary);
-    flex-shrink: 0; /* Evita que el icono se comprima */
+    flex-shrink: 0;
 }
 
 .filterLabel {
     color: var(--text-color-secondary);
     font-weight: var(--font-weight-bold);
     white-space: nowrap;
-    flex-shrink: 0; /* Evita que la etiqueta se comprima */
+    flex-shrink: 0;
 }
 
 .filterSelect {
-    flex-grow: 1; /* Permite que ocupe el espacio restante */
+    flex-grow: 1;
     padding: 0.75rem;
     border-radius: var(--radius);
     background-color: var(--background);
     border: 1px solid var(--gray);
     color: var(--foreground);
-    appearance: none; /* Crucial para personalizar el estilo del select */
+    appearance: none;
     cursor: pointer;
     transition: border-color var(--transition-ease), background-color var(--transition-ease);
     min-width: 0; /* Permite que el select se encoja si el contenido es demasiado largo */
@@ -251,8 +250,6 @@
     box-shadow: 0 0 0 2px rgba(111, 63, 245, 0.2);
 }
 
-/* El botón de aplicar filtros ya no es crítico si los selects activan la carga */
-/* Conservo los estilos si lo vas a mantener visible y funcional */
 .applyFiltersButton {
     display: flex;
     align-items: center;

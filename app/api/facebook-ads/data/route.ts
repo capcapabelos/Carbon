@@ -30,16 +30,15 @@ function getDateRangeParams(dateRange: string) {
             sinceDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
             untilDate = new Date(today.getFullYear(), today.getMonth(), 0);
             break;
-        case 'lifetime': // Nueva opción para "Siempre"
-            // Facebook API limit: start date cannot be beyond 37 months from the current date.
-            // Calculate 37 months ago from today (or untilDate).
-            sinceDate = new Date(untilDate); // Start from the end date
-            sinceDate.setMonth(sinceDate.getMonth() - 37); // Go back 37 months
-            // Cap it at a very old date just in case, but 37 months is the primary constraint.
-            // For now, we trust Facebook's limit.
+        case 'lifetime':
+            sinceDate = new Date(untilDate);
+            sinceDate.setMonth(sinceDate.getMonth() - 37);
+            if (sinceDate.getTime() > today.getTime()) {
+                sinceDate = new Date(today.getFullYear(), today.getMonth() - 37, today.getDate());
+            }
             break;
         default:
-            sinceDate.setDate(today.getDate() - 30); // Default a los últimos 30 días
+            sinceDate.setDate(today.getDate() - 30);
             break;
     }
 
@@ -51,10 +50,8 @@ function getDateRangeParams(dateRange: string) {
     };
 }
 
-// Función para obtener la fecha de un periodo anterior (para simular comparaciones)
+// Función para obtener la fecha de un periodo anterior
 function getPreviousDateRangeParams(dateRange: string) {
-    // If the option is 'lifetime', it doesn't make sense to compare with a 'previous period'
-    // as 'lifetime' already covers the maximum available.
     if (dateRange === 'lifetime') {
         return { since: null, until: null };
     }
@@ -107,6 +104,9 @@ export async function GET(request: Request) {
         const GRAPH_API_VERSION = 'v19.0';
         const BASE_GRAPH_URL = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
 
+        let allInsights: any[] = [];
+        let allCampaignStatuses: Map<string, string> = new Map();
+
         // --- Obtener Cuentas de Anuncios ---
         const adAccountsResponse = await fetch(`${BASE_GRAPH_URL}/me/adaccounts?fields=id,name,account_status,currency,timezone_name&access_token=${accessToken}`);
         if (!adAccountsResponse.ok) {
@@ -126,9 +126,6 @@ export async function GET(request: Request) {
             });
         }
 
-        let allInsights: any[] = [];
-        let allCampaignStatuses: Map<string, string> = new Map();
-
         // --- Obtener Insights y ESTADO DE CAMPAÑAS para cada Cuenta de Anuncios ---
         for (const accountId of adAccountIds) {
             // 1. Obtener el estado de las campañas (desde el endpoint /campaigns)
@@ -147,27 +144,18 @@ export async function GET(request: Request) {
 
             // 2. Obtener los Insights
             const insightFields = 'campaign_id,campaign_name,impressions,clicks,actions,spend,reach,date_start,date_stop';
-            
-            // Construct insights URL using the calculated `since` and `until` dates
             let insightsUrl = `${BASE_GRAPH_URL}/${accountId}/insights?fields=${insightFields}&level=campaign&time_range={'since':'${since}','until':'${until}'}&time_increment=1&access_token=${accessToken}`;
             
-            // IMPORTANT: For 'lifetime' (which is now capped at 37 months), if the daily time_increment
-            // causes too much data, Facebook API might error. It's common to remove time_increment
-            // for very large date ranges if the API supports aggregate data without daily breakdown.
-            // However, since we're providing daily trend data, we will keep time_increment=1 for now.
-            // If you face API error 100 for too much data, this is the first place to look.
-
             console.log(`Backend - Fetching insights for ${accountId} from ${since} to ${until}`);
             const insightsResponse = await fetch(insightsUrl);
 
             if (!insightsResponse.ok) {
                 const errorData = await insightsResponse.json();
                 console.error(`Backend - Error fetching insights for account ${accountId}:`, errorData);
-                // Specifically log the Facebook API error message
                 if (errorData.error && errorData.error.message) {
                     console.error(`Facebook API Error: ${errorData.error.message} (Code: ${errorData.error.code})`);
                 }
-                continue; // Continue with the next account if there's an error for the current one
+                continue;
             }
             const insightsData = await insightsResponse.json();
 
@@ -200,12 +188,17 @@ export async function GET(request: Request) {
                 campaignAggregates.set(campaignId, {
                     id: campaignId,
                     name: campaignName,
-                    platform: 'Facebook Ads', // Asumimos Facebook Ads por la API
+                    platform: 'Facebook Ads',
                     impressions: 0,
                     clicks: 0,
-                    conversions: 0,
+                    // Inicializar conversiones y revenue específicos para compras a 0
+                    conversions_purchase: 0,
+                    revenue_purchase: 0,
+                    // Si quieres seguir sumando otras conversiones, puedes tener otra métrica
+                    conversions_other: 0,
+                    total_conversions: 0, // Suma de todas las acciones que consideres conversión
                     cost: 0,
-                    revenue: 0, // Se calculará después
+                    revenue: 0, // Total revenue (de compras reales o simuladas)
                     status: allCampaignStatuses.get(campaignId) || 'UNKNOWN',
                 });
             }
@@ -216,25 +209,43 @@ export async function GET(request: Request) {
 
             if (insight.actions) {
                 insight.actions.forEach((action: any) => {
+                    // Acciones que representan una CONVERSIÓN DE VENTA REAL
+                    if (['omni_purchase', 'offsite_conversion.fb_pixel_purchase'].includes(action.action_type)) {
+                        currentCampaign.conversions_purchase += action.value;
+                        currentCampaign.revenue_purchase += parseFloat(action.value); // Suma el valor monetario real de la compra
+                    } 
+                    // Acciones que representan OTROS TIPOS DE CONVERSIONES (leads, add_to_cart, etc.)
+                    else if (['lead', 'complete_registration', 'add_to_cart', 'initiate_checkout'].includes(action.action_type)) {
+                        currentCampaign.conversions_other += action.value;
+                    }
+
+                    // Suma para una métrica total de conversiones (si deseas ver todo)
                     if (['omni_purchase', 'offsite_conversion.fb_pixel_purchase', 'lead', 'complete_registration', 'add_to_cart', 'initiate_checkout'].includes(action.action_type)) {
-                        currentCampaign.conversions += action.value;
-                        if (action.action_type === 'omni_purchase' || action.action_type === 'offsite_conversion.fb_pixel_purchase') {
-                            currentCampaign.revenue += parseFloat(action.value);
-                        }
+                        currentCampaign.total_conversions += action.value;
                     }
                 });
             }
-            if (currentCampaign.revenue === 0 && currentCampaign.conversions > 0) {
-                 currentCampaign.revenue = currentCampaign.conversions * 20;
+            
+            // Prioriza el revenue_purchase. Si no hay, y hay otras conversiones, puedes simularlo o dejarlo en 0.
+            currentCampaign.revenue = currentCampaign.revenue_purchase;
+
+            // OPCIONAL: Simular revenue si NO hubo purchases pero sí otras conversiones.
+            // Decisión: Si no hay ingresos de compra reales, ¿quieres que ROAS sea 0?
+            // Si tu objetivo es mostrar datos reales, este bloque debería eliminarse.
+            // Si quieres estimaciones para acciones no-compra, puedes mantenerlo, pero sé transparente.
+            /*
+            if (currentCampaign.revenue_purchase === 0 && currentCampaign.conversions_other > 0) {
+                 currentCampaign.revenue += currentCampaign.conversions_other * 5; // Ejemplo: 5$ por lead/add_to_cart
             }
+            */
 
-
+            // Actualizar datos de tendencia diaria
             if (!dailyTrendMap.has(date)) {
                 dailyTrendMap.set(date, {
                     date: date,
                     impressions: 0,
                     clicks: 0,
-                    conversions: 0,
+                    conversions: 0, // Esto será `total_conversions` o `conversions_purchase`
                     cost: 0,
                 });
             }
@@ -244,8 +255,10 @@ export async function GET(request: Request) {
             currentDailyData.cost += insight.spend;
             if (insight.actions) {
                 insight.actions.forEach((action: any) => {
-                    if (['omni_purchase', 'offsite_conversion.fb_pixel_purchase', 'lead', 'complete_registration'].includes(action.action_type)) {
-                        currentDailyData.conversions += action.value;
+                    // Para el gráfico de tendencia, decide qué tipo de conversión mostrar.
+                    // Sugiero usar solo compras para reflejar ingresos reales, o puedes usar total_conversions.
+                    if (['omni_purchase', 'offsite_conversion.fb_pixel_purchase'].includes(action.action_type)) {
+                        currentDailyData.conversions += action.value; // Solo compras para la tendencia
                     }
                 });
             }
@@ -254,8 +267,15 @@ export async function GET(request: Request) {
         campaignAggregates.forEach(campaign => {
             campaign.ctr = campaign.impressions > 0 ? parseFloat(((campaign.clicks / campaign.impressions) * 100).toFixed(2)) : 0;
             campaign.cpc = campaign.clicks > 0 ? parseFloat((campaign.cost / campaign.clicks).toFixed(2)) : 0;
+            
+            // Los KPIs de ROAS y CPA deben basarse en las conversiones de COMPRA REALES
+            // Si `conversions_purchase` es 0, ROAS y CPA serán 0 o Inf.
+            campaign.conversions = campaign.conversions_purchase; // Usa solo conversiones de compra para el dashboard
+            campaign.revenue = campaign.revenue_purchase; // Usa solo ingresos de compra para el dashboard
+
             campaign.cpa = campaign.conversions > 0 ? parseFloat((campaign.cost / campaign.conversions).toFixed(2)) : 0;
             campaign.roas = campaign.cost > 0 ? parseFloat((campaign.revenue / campaign.cost).toFixed(2)) : 0;
+            
             transformedCampaigns.push(campaign);
         });
 
@@ -264,11 +284,10 @@ export async function GET(request: Request) {
         let finalCampaigns = transformedCampaigns;
         let finalTrendData = transformedTrendData;
 
-        // Si se selecciona una campaña específica, filtra los datos finales
         if (selectedCampaignId && selectedCampaignId !== 'all') {
             finalCampaigns = transformedCampaigns.filter(c => c.id === selectedCampaignId);
-
-            // Recalcula trendData solo para la campaña seleccionada
+            
+            // Recalcula trendData solo para la campaña seleccionada, usando solo compras
             const specificCampaignInsights = allInsights.filter(insight => insight.campaign_id === selectedCampaignId);
             const specificDailyTrendMap = new Map<string, any>();
 
@@ -279,7 +298,7 @@ export async function GET(request: Request) {
                         date: date,
                         impressions: 0,
                         clicks: 0,
-                        conversions: 0,
+                        conversions: 0, // Conversiones de compra para la tendencia
                         cost: 0,
                     });
                 }
@@ -289,7 +308,7 @@ export async function GET(request: Request) {
                 currentDailyData.cost += insight.spend;
                 if (insight.actions) {
                     insight.actions.forEach((action: any) => {
-                        if (['omni_purchase', 'offsite_conversion.fb_pixel_purchase', 'lead', 'complete_registration'].includes(action.action_type)) {
+                        if (['omni_purchase', 'offsite_conversion.fb_pixel_purchase'].includes(action.action_type)) {
                             currentDailyData.conversions += action.value;
                         }
                     });
@@ -299,11 +318,12 @@ export async function GET(request: Request) {
         }
 
         // Calcular totales para el resumen de IA (basado en finalCampaigns, que ya están filtradas)
+        // Ahora usarán los valores de compras reales
         const totalImpressions = finalCampaigns.reduce((sum, c) => sum + (c.impressions || 0), 0);
         const totalClicks = finalCampaigns.reduce((sum, c) => sum + (c.clicks || 0), 0);
-        const totalConversions = finalCampaigns.reduce((sum, c) => sum + (c.conversions || 0), 0);
+        const totalConversions = finalCampaigns.reduce((sum, c) => sum + (c.conversions || 0), 0); // Esto ahora es total_conversions_purchase
         const totalCost = finalCampaigns.reduce((sum, c) => sum + (c.cost || 0), 0);
-        const totalRevenue = finalCampaigns.reduce((sum, c) => sum + (c.revenue || 0), 0);
+        const totalRevenue = finalCampaigns.reduce((sum, c) => sum + (c.revenue || 0), 0); // Esto ahora es total_revenue_purchase
 
         const overallCTR = totalImpressions > 0 ? parseFloat(((totalClicks / totalImpressions) * 100).toFixed(2)) : 0;
         const overallCPC = totalClicks > 0 ? parseFloat((totalCost / totalClicks).toFixed(2)) : 0;
@@ -315,14 +335,13 @@ export async function GET(request: Request) {
         const cacheKeyCampaignId = selectedCampaignId || 'all';
 
         try {
-            // 1. Intentar recuperar de la caché de la DB
             const cachedInsight = await pool.query(
                 `SELECT summary_text, generated_at FROM ai_insights WHERE user_id = $1 AND date_range = $2 AND campaign_id = $3 ORDER BY generated_at DESC LIMIT 1`,
                 [userId, dateRange, cacheKeyCampaignId]
             );
 
             const now = new Date();
-            const CACHE_LIFETIME_HOURS = 2; // Reducido a 2 horas para demostración, puedes ajustar
+            const CACHE_LIFETIME_HOURS = 5;
 
             if (cachedInsight.rows.length > 0) {
                 const lastGenerated = new Date(cachedInsight.rows[0].generated_at);
@@ -336,43 +355,37 @@ export async function GET(request: Request) {
                 }
             }
 
-            // 2. Si no hay cache o está expirada, generar con OpenAI
             if (!aiSummary) {
                 if (finalCampaigns.length === 0) {
                     aiSummary = 'No hay datos de campañas disponibles para generar un análisis de IA en el rango de fechas y filtros seleccionados.';
                 } else {
                     let prompt = '';
-
-                    // Datos de comparación del período anterior (simulados)
                     let comparisonText = '';
-                    if (dateRange !== 'lifetime') { // Only compare if NOT 'lifetime'
+                    if (dateRange !== 'lifetime') {
                         const { since: prevSince, until: prevUntil } = getPreviousDateRangeParams(dateRange);
-                        if (prevSince && prevUntil) { // Ensure prev dates are valid
-                            // Here in a real scenario, you would make a similar API call to get previous period data
-                            // For demonstration, we simulate a change in metrics
+                        if (prevSince && prevUntil) {
+                            // Simular datos de periodo anterior basados en COMPRAS REALES
                             const prevTotalImpressions = totalImpressions * (1 + (Math.random() * 0.1 - 0.05));
-                            const prevTotalConversions = totalConversions * (1 + (Math.random() * 0.2 - 0.1));
+                            const prevTotalConversions = totalConversions * (1 + (Math.random() * 0.2 - 0.1)); // Basado en conversiones de compra
                             const prevTotalCost = totalCost * (1 + (Math.random() * 0.15 - 0.075));
-                            const prevOverallROAS = prevTotalCost > 0 ? (prevTotalConversions * 20 / prevTotalCost) : 0; // Assuming value of 20 per conv.
-                        
+                            const prevOverallROAS = prevTotalCost > 0 ? (prevTotalConversions * 1 / prevTotalCost) : 0; // ROAS basado en ingresos de compra simulados
+
                             if (totalImpressions > 0 || prevTotalImpressions > 0) {
                                 const impressionsChange = prevTotalImpressions > 0 ? ((totalImpressions - prevTotalImpressions) / prevTotalImpressions) * 100 : (totalImpressions > 0 ? 100 : 0);
                                 const conversionsChange = prevTotalConversions > 0 ? ((totalConversions - prevTotalConversions) / prevTotalConversions) * 100 : (totalConversions > 0 ? 100 : 0);
                                 const costChange = prevTotalCost > 0 ? ((totalCost - prevTotalCost) / prevTotalCost) * 100 : (totalCost > 0 ? 100 : 0);
                                 const roasChange = prevOverallROAS > 0 ? ((overallROAS - prevOverallROAS) / prevOverallROAS) * 100 : (overallROAS > 0 ? 100 : 0);
 
-                                comparisonText = `\nComparado con el periodo anterior: Impresiones ${impressionsChange.toFixed(1)}%, Conversiones ${conversionsChange.toFixed(1)}%, Costo ${costChange.toFixed(1)}%, ROAS ${roasChange.toFixed(1)}%.`;
+                                comparisonText = `\nComparado con el periodo anterior: Impresiones ${impressionsChange.toFixed(1)}%, Conversiones de Compra ${conversionsChange.toFixed(1)}%, Costo ${costChange.toFixed(1)}%, ROAS ${roasChange.toFixed(1)}%.`;
                             }
                         }
                     }
 
-
                     if (cacheKeyCampaignId === 'all') {
-                        // --- PROMPT PARA TODAS LAS CAMPAÑAS ---
                         const currentMetrics = {
                             totalImpressions: totalImpressions,
                             totalClicks: totalClicks,
-                            totalConversions: totalConversions,
+                            totalConversions: totalConversions, // Aquí es total_conversions_purchase
                             totalCost: totalCost,
                             overallROAS: overallROAS,
                             overallCTR: overallCTR,
@@ -389,51 +402,49 @@ export async function GET(request: Request) {
 
                             if (topCampaigns.length > 0) {
                                 campaignDetails += '\n\nCampañas Destacadas por ROAS:';
-                                topCampaigns.forEach(c => campaignDetails += `\n- ${c.name} (ROAS: ${c.roas?.toFixed(2)}x, Conversiones: ${c.conversions}, Costo: $${c.cost?.toFixed(2)}, Estado: ${c.status})`);
+                                topCampaigns.forEach(c => campaignDetails += `\n- ${c.name} (ROAS: ${c.roas?.toFixed(2)}x, Compras: ${c.conversions}, Costo: $${c.cost?.toFixed(2)}, Estado: ${c.status})`);
                             }
                             if (worstCampaigns.length > 0 && worstCampaigns.some(wc => !topCampaigns.includes(wc))) {
-                                campaignDetails += '\n\nCampañas con Bajo Rendimiento (ROAS):';
-                                worstCampaigns.forEach(c => campaignDetails += `\n- ${c.name} (ROAS: ${c.roas?.toFixed(2)}x, Costo: $${c.cost?.toFixed(2)}, Conversiones: ${c.conversions}, Estado: ${c.status})`);
+                                campaignDetails += '\n\nCampañas con Bajo Rendimiento (ROAS < 1.0x):';
+                                worstCampaigns.forEach(c => campaignDetails += `\n- ${c.name} (ROAS: ${c.roas?.toFixed(2)}x, Costo: $${c.cost?.toFixed(2)}, Compras: ${c.conversions}, Estado: ${c.status})`);
                             }
                         }
 
-                        prompt = `Analiza los siguientes datos de rendimiento de campañas de publicidad digital para el período actual (${dateRange === 'lifetime' ? 'máximo histórico disponible' : dateRange}):
-Métricas Clave Agregadas:
+                        prompt = `Analiza los siguientes datos de rendimiento de campañas de publicidad digital para el período actual (${dateRange === 'lifetime' ? 'máximo histórico disponible (hasta 37 meses)' : dateRange}):
+Métricas Clave Agregadas (Basadas en Compras Reales):
 - Impresiones Totales: ${currentMetrics.totalImpressions}
 - Clics Totales: ${currentMetrics.totalClicks}
-- Conversiones Totales: ${currentMetrics.totalConversions}
+- Compras Totales: ${currentMetrics.totalConversions}
 - Costo Total: $${currentMetrics.totalCost.toFixed(2)}
 - ROAS: ${currentMetrics.overallROAS.toFixed(2)}x
 - CTR: ${currentMetrics.overallCTR.toFixed(2)}%
 - CPC: $${currentMetrics.overallCPC.toFixed(2)}
-- CPA: $${currentMetrics.overallCPA.toFixed(2)}
+- CPA (por Compra): $${currentMetrics.overallCPA.toFixed(2)}
 - Número de Campañas: ${currentMetrics.campaignCount}
 ${comparisonText}
 ${campaignDetails}
 
 Genera un resumen ejecutivo en español, conciso (máximo 120 palabras), profesional y enfocado en la acción, cubriendo:
-1.  **Evaluación de Rentabilidad General (ROAS, Conversiones):** ¿Cómo fue el rendimiento en términos de ROAS y conversiones? Considera un ROAS > 2.5x excelente, 1.5x-2.5x bueno, <1.5x bajo.
-2.  **Oportunidades/Alertas Clave:** Destaca campañas de alto o bajo rendimiento, o anomalías (ej., costo subiendo sin conversiones).
-3.  **Recomendación Accionable Inmediata:** ¿Qué acción principal sugerirías? (Ej. "Revisar pixel de seguimiento", "Aumentar presupuesto en X", "Pausar Y", "Optimizar creativos"). Prioriza la rentabilidad y la eficiencia.
-Enfócate en la precisión del seguimiento y la maximización del valor de cada inversión publicitaria, como si fueras un experto en atribución y optimización de e-commerce.`;
+1.  **Evaluación de Rentabilidad General (ROAS, Compras):** ¿Cómo fue el rendimiento en términos de ROAS y compras? ¿Es rentable (ROAS >2.5x excelente, 1.5x-2.5x bueno, <1.5x bajo)?
+2.  **Oportunidades y Riesgos Clave:** Destaca top/bottom performers, anomalías (ej., costo alto sin compras), o posibles problemas de tracking de compras.
+3.  **Recomendación Accionable y Prioritaria:** ¿Qué acción principal sugerirías para optimizar ROAS y eficiencia? (Ej. "Revisar pixel de compra", "Escalar campaña X", "Pausar campaña Y", "Optimizar creativos para la compra").
+Considera el valor del seguimiento **preciso de las compras** y la maximización del ROI publicitario. Si no hay compras, explica que no hay ROAS calculable.`;
 
                     } else {
-                        // --- PROMPT PARA CAMPAÑA ESPECÍFICA ---
                         const campaignToAnalyze = finalCampaigns[0];
                         if (campaignToAnalyze) {
                             const specificCampaignTrend = finalTrendData.map(d => ({
                                 date: d.date,
                                 impressions: d.impressions,
                                 clicks: d.clicks,
-                                conversions: d.conversions,
+                                conversions: d.conversions, // Conversiones de compra
                                 cost: d.cost
                             }));
                             const trendDataString = specificCampaignTrend.length > 0 ?
-                                `\nDatos de Tendencia (últimos 5 días): ${JSON.stringify(specificCampaignTrend.slice(-5))}` : '';
+                                `\nDatos de Tendencia (últimos 5 días, basado en compras): ${JSON.stringify(specificCampaignTrend.slice(-5))}` : '';
 
-                            // Simular datos del periodo anterior para la campaña específica
                             let campaignComparisonText = '';
-                            if (dateRange !== 'lifetime') { // Only compare if NOT 'lifetime'
+                            if (dateRange !== 'lifetime') {
                                 const prevCampaignConversions = campaignToAnalyze.conversions * (1 + (Math.random() * 0.2 - 0.1));
                                 const prevCampaignCost = campaignToAnalyze.cost * (1 + (Math.random() * 0.15 - 0.075));
                                 const prevCampaignROAS = prevCampaignCost > 0 ? (campaignToAnalyze.revenue / prevCampaignCost) : 0;
@@ -441,27 +452,27 @@ Enfócate en la precisión del seguimiento y la maximización del valor de cada 
                                 if (campaignToAnalyze.conversions > 0 || prevCampaignConversions > 0) {
                                     const conversionsChange = prevCampaignConversions > 0 ? ((campaignToAnalyze.conversions - prevCampaignConversions) / prevCampaignConversions) * 100 : (campaignToAnalyze.conversions > 0 ? 100 : 0);
                                     const roasChange = prevCampaignROAS > 0 ? ((campaignToAnalyze.roas - prevCampaignROAS) / prevCampaignROAS) * 100 : (campaignToAnalyze.roas > 0 ? 100 : 0);
-                                    campaignComparisonText = `\nComparado con el periodo anterior: Conversiones ${conversionsChange.toFixed(1)}%, ROAS ${roasChange.toFixed(1)}%.`;
+                                    campaignComparisonText = `\nComparado con el periodo anterior: Compras ${conversionsChange.toFixed(1)}%, ROAS ${roasChange.toFixed(1)}%.`;
                                 }
                             }
 
-                            prompt = `Analiza el rendimiento de la campaña "${campaignToAnalyze.name}" (ID: ${campaignToAnalyze.id}, Plataforma: ${campaignToAnalyze.platform}, Estado: ${campaignToAnalyze.status}) para el período (${dateRange === 'lifetime' ? 'máximo histórico disponible' : dateRange}):
+                            prompt = `Analiza el rendimiento de la campaña "${campaignToAnalyze.name}" (ID: ${campaignToAnalyze.id}, Plataforma: ${campaignToAnalyze.platform}, Estado: ${campaignToAnalyze.status}) para el período (${dateRange === 'lifetime' ? 'máximo histórico disponible (hasta 37 meses)' : dateRange}):
 - Impresiones: ${campaignToAnalyze.impressions}
 - Clics: ${campaignToAnalyze.clicks}
-- Conversiones: ${campaignToAnalyze.conversions}
+- Compras: ${campaignToAnalyze.conversions}
 - Costo: $${campaignToAnalyze.cost.toFixed(2)}
 - Ingresos: $${campaignToAnalyze.revenue.toFixed(2)}
 - ROAS: ${campaignToAnalyze.roas.toFixed(2)}x
 - CTR: ${campaignToAnalyze.ctr.toFixed(2)}%
 - CPC: $${campaignToAnalyze.cpc.toFixed(2)}
-- CPA: $${campaignToAnalyze.cpa.toFixed(2)}
+- CPA (por Compra): $${campaignToAnalyze.cpa.toFixed(2)}
 ${campaignComparisonText}
 ${trendDataString}
 
-Genera un análisis conciso en español (máximo 100 palabras) con los siguientes puntos, priorizando la precisión del tracking y la rentabilidad:
-1.  **Evaluación de Rendimiento (ROAS, Conversiones):** ¿Cómo está rindiendo esta campaña? ¿Es rentable? ¿Hay datos de conversión suficientes?
-2.  **Diagnóstico del Tráfico:** ¿Qué indican el CTR y el CPC sobre la calidad y el costo del tráfico?
-3.  **Recomendación de Optimización:** ¿Debería pausarse, aumentarse el presupuesto, optimizarse los creativos/segmentación, o mantenerse el estado actual? Justifica la recomendación enfocándote en maximizar el ROAS y asegurar un seguimiento correcto.`;
+Genera un análisis conciso en español (máximo 100 palabras) con los siguientes puntos, priorizando la precisión del tracking y la rentabilidad por compras:
+1.  **Evaluación de Rendimiento:** ¿Es rentable? ¿Cómo son el ROAS y las compras?
+2.  **Diagnóstico:** ¿Qué indican CTR/CPC sobre la calidad/costo del tráfico? ¿Hay inconsistencias entre clics e ingresos por compra?
+3.  **Recomendación Accionable:** ¿Qué acción específica sugieres (pausar, escalar, optimizar creativos/segmentación, revisar tracking de compras) para maximizar su ROAS y eficiencia? Si no hay compras, explica que el ROAS es nulo.`;
                         } else {
                             aiSummary = 'No se encontraron datos detallados para la campaña seleccionada. Por favor, asegúrate de que el ID de la campaña sea correcto y tenga datos en el rango de fechas.';
                         }
@@ -469,15 +480,14 @@ Genera un análisis conciso en español (máximo 100 palabras) con los siguiente
 
                     if (prompt) {
                         const completion = await openai.chat.completions.create({
-                            model: "gpt-4o", // O "gpt-3.5-turbo" para menor costo
+                            model: "gpt-4o",
                             messages: [{ role: "user", content: prompt }],
-                            max_tokens: 200, // Ajuste para concisión y control de costos
+                            max_tokens: 200,
                             temperature: 0.7,
                         });
 
                         aiSummary = completion.choices[0].message.content;
-                        aiSummaryGeneratedAt = now.toISOString(); // Marca la hora de generación
-                        // Guardar el nuevo resumen en la base de datos
+                        aiSummaryGeneratedAt = now.toISOString();
                         await pool.query(
                             `INSERT INTO ai_insights (user_id, date_range, campaign_id, summary_text)
                              VALUES ($1, $2, $3, $4)
@@ -499,7 +509,7 @@ Genera un análisis conciso en español (máximo 100 palabras) con los siguiente
             campaigns: finalCampaigns,
             trendData: finalTrendData,
             aiSummary: aiSummary,
-            aiSummaryGeneratedAt: aiSummaryGeneratedAt, // Envía la fecha de generación
+            aiSummaryGeneratedAt: aiSummaryGeneratedAt,
         });
 
     } catch (error: any) {
