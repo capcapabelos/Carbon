@@ -1,0 +1,96 @@
+/* styles/CompetitorResearchPage.module.css */
+
+.container {
+  padding: var(--spacing-lg); /* Usa espaciado global (ej. 2.5rem) */
+  max-width: 900px; /* Limita el ancho para mejor legibilidad */
+  margin: 0 auto; /* Centra el contenido */
+}
+
+.title {
+  font-size: var(--font-size-hero); /* Usa tamaño de fuente global para hero */
+  font-weight: var(--font-weight-extrabold); /* Extrabold para un título impactante */
+  margin-bottom: var(--spacing-md); /* Espaciado medio */
+  color: var(--text-color-primary); /* Color de texto principal */
+  line-height: 1.2; /* Ajusta la altura de línea para títulos grandes */
+  text-align: center; /* Centrar el título */
+  background: linear-gradient(
+    45deg,
+    var(--primary),
+    var(--color-primary-hover)
+  ); /* Degradado para el título */
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  text-fill-color: transparent;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.1); /* Sombra sutil para el texto */
+}
+
+.introText {
+  font-size: var(--font-size-p); /* Tamaño de párrafo */
+  margin-bottom: var(--spacing-xl); /* Espaciado grande */
+  line-height: var(--line-height-base);
+  color: var(--text-color-secondary); /* Color de texto secundario */
+  text-align: center; /* Centrar la descripción */
+  max-width: 700px; /* Limita el ancho para mejor lectura */
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.section {
+  margin-bottom: var(--spacing-lg);
+  background-color: var(--card-bg-light); /* Fondo de tarjeta para la sección */
+  padding: var(--spacing-md);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-default);
+  transition: all 0.3s ease;
+}
+
+.section:hover {
+  box-shadow: var(--shadow-hover);
+}
+
+.sectionTitle {
+  font-size: var(--font-size-h3);
+  font-weight: var(--font-weight-bold);
+  margin-bottom: var(--spacing-sm);
+  color: var(--text-color-primary);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.sectionContent {
+  font-size: var(--font-size-p);
+  line-height: var(--line-height-base);
+  color: var(--text-color-secondary);
+}
+
+.highlight {
+  font-weight: var(--font-weight-bold);
+  color: var(--primary); /* Resalta el texto con el color primario */
+}
+
+/* Responsive adjustments */
+@media (max-width: 768px) {
+  .container {
+    padding: var(--spacing-md);
+  }
+
+  .title {
+    font-size: 2rem;
+    margin-bottom: var(--spacing-md);
+  }
+
+  .introText {
+    font-size: 1rem;
+    margin-bottom: var(--spacing-md);
+  }
+
+  .section {
+    padding: var(--spacing-sm);
+  }
+
+  .sectionTitle {
+    font-size: 1.5rem;
+  }
+}

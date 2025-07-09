@@ -2,95 +2,98 @@
 
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
-import { ShoppingBag, CreditCard, Box, ArrowLeft } from 'lucide-react';
+// ¡CORRECCIÓN AQUÍ!: Importa useEffect desde 'react'
+import { useEffect } from 'react';
+// Importa los iconos específicos para la tienda y la nueva sección
+import { Box, ArrowLeft, LineChart, Search, Folder, Settings } from 'lucide-react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 
-// Importa el CSS Module
-import styles from '@/styles/ShopLayout.module.css'; // Asegúrate de que la ruta sea correcta
+// Importa el CSS Module desde la ubicación en 'styles'
+import styles from '@/styles/ShopLayout.module.css'; // Ruta ajustada
 
+// Definición de los elementos de navegación del sidebar de la tienda
 const shopNavItems = [
-  { icon: <ShoppingBag size={20} />, path: '/dashboard/drop/home', labelKey: 'shop.productsLink' },
-  { icon: <CreditCard size={20} />, path: '/dashboard/drop/checkout', labelKey: 'shop.checkoutLink' },
-  { icon: <Box size={20} />, path: '/dashboard/drop/orders', labelKey: 'shop.ordersLink' },
+  // Productos: Ahora con icono de Caja
+  { icon: <Box size={20} />, path: '/dashboard/drop/home', labelKey: 'Database' },
+  // Checkout: Ahora con icono de Gráfico de Líneas (crecimiento)
+  { icon: <LineChart size={20} />, path: '/dashboard/drop/tracker', labelKey: 'Tracker' },
+  // Pedidos: Ahora con icono de Lupa (buscar pedidos)
+  { icon: <Search size={20} />, path: '/dashboard/drop/radar', labelKey: 'Radar' },
+  // Nueva sección: Portfolio con icono de Carpeta
+  { icon: <Folder size={20} />, path: '/dashboard/drop/portfolio', labelKey: 'Portfolio' },
 ];
 
 export default function ShopLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { darkMode } = useDarkMode();
+  const { darkMode } = useDarkMode(); // No necesitamos toggleDarkMode aquí
+
+  // Aseguramos que el body tenga el atributo data-theme para las variables CSS globales
+  // Esto es crucial para que las variables de tu globals.css funcionen aquí.
+  // Si ya lo gestionas una vez en app/layout.tsx, puedes quitar este useEffect duplicado.
+  // Pero si no estás seguro, tenerlo aquí asegura que funcione para este layout.
+  useEffect(() => {
+    document.body.setAttribute('data-theme', darkMode ? 'dark' : 'light');
+  }, [darkMode]);
+
   const { t } = useLanguage();
 
   return (
     <div style={{ display: 'flex', width: '100%' }}>
       {/* Sidebar Específico de la Tienda */}
-      <aside
-        style={{
-          width: '200px',
-          minHeight: 'calc(100vh - 4rem)',
-          backgroundColor: darkMode ? '#2a2a2a' : '#f0f0f0',
-          display: 'flex',
-          flexDirection: 'column',
-          padding: '1.5rem',
-          boxShadow: '2px 0 5px rgba(0, 0, 0, 0.05)',
-          zIndex: 40,
-          color: darkMode ? '#f4f4f5' : '#111',
-          borderRadius: '1rem',
-          marginRight: '1.5rem',
-        }}
-      >
+      <aside className={styles.sidebar}>
         {/* Botón discreto para volver al Dashboard Principal */}
         <div style={{ marginBottom: '2rem' }}>
           <Link
             href="/dashboard"
-            // Aplica la clase CSS Module y variables CSS en línea para colores dinámicos
             className={styles.backToDashboardLink}
-            style={{
-              '--back-link-color-default': darkMode ? '#f4f4f5' : '#555',
-              '--back-link-color-hover': darkMode ? '#fff' : '#000',
-              '--back-link-bg-hover': darkMode ? '#3a3a3a' : '#e0e0e0',
-            } as React.CSSProperties} // Cast para TypeScript
             title={t('shop.backToDashboard') || 'Volver al Dashboard'}
             aria-label={t('shop.backToDashboard') || 'Volver al Dashboard'}
           >
-            <ArrowLeft size={16} /> {t('shop.backToDashboard') || 'Volver'}
+            <ArrowLeft size={16} /> {/* Solo el icono de flecha */}
           </Link>
         </div>
 
-        <nav style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <h3 style={{ color: darkMode ? '#ccc' : '#555', marginBottom: '1rem' }}>{t('shop.sidebarTitle') || 'Tienda'}</h3>
+        <nav style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          {/* Eliminado: el título shop.sidebarTitle */}
           {shopNavItems.map((item) => {
-            const isActive = pathname === item.path;
-            const linkColor = isActive ? (darkMode ? '#32CD32' : '#2E8B57') : (darkMode ? '#ccc' : '#888');
-            const hoverColor = darkMode ? '#32CD32' : '#2E8B57';
-            const bgColorActive = darkMode ? '#3a3a3a' : '#e0e0e0';
+            // Determina si el ítem de navegación está activo
+            // Usamos startsWith para que sub-rutas (ej: /drop/home/details) también marquen 'home' como activa.
+            const isActive = pathname.startsWith(item.path);
 
             return (
               <Link
                 key={item.path}
                 href={item.path}
-                // Aplica la clase CSS Module y variables CSS en línea
-                className={styles.navItem}
-                style={{
-                  '--nav-item-color-default': linkColor,
-                  '--nav-item-bg-default': isActive ? bgColorActive : 'transparent',
-                  '--nav-item-bg-hover': bgColorActive, // El mismo color que el activo para el hover
-                  '--nav-item-color-hover': hoverColor,
-                } as React.CSSProperties} // Cast para TypeScript
+                // Aplica la clase base y la clase de activo condicionalmente
+                className={`${styles.navItem} ${isActive ? styles.navItemActive : ''}`}
                 title={t(item.labelKey)}
                 aria-label={t(item.labelKey)}
               >
                 {item.icon}
-                <span>{t(item.labelKey)}</span>
+                <span>{t(item.labelKey)}</span> {/* El texto del título ahora es parte del Link */}
               </Link>
             );
           })}
         </nav>
+
+        {/* Sección de Ajustes en la parte inferior del Sidebar, bien integrada */}
+        <div className={styles.bottomSection}>
+          <Link
+            href="/dashboard/drop/settings" // Ruta sugerida para ajustes específicos de la tienda
+            className={styles.settingsLink}
+            title={t('shop.settingsLink') || 'Ajustes de Tienda'}
+            aria-label={t('shop.settingsLink') || 'Ajustes de Tienda'}
+          >
+            <Settings size={20} /> {/* Solo el icono de engranaje */}
+          </Link>
+        </div>
       </aside>
 
-      {/* Área de Contenido para las páginas de la Tienda (el 'children' del ShopLayout) */}
+      {/* Área de Contenido para las páginas de la Tienda */}
       <div
         style={{
-          flex: 1,
+          flex: 1, // Hace que esta sección ocupe el espacio restante horizontalmente
         }}
       >
         {children}
