@@ -1,14 +1,14 @@
 // app/api/image-proxy/[...path]/route.ts
 
-import { NextResponse } from 'next/server';
+// >>>>> CAMBIO AQUÍ: Importar NextRequest <<<<<
+import { NextResponse, NextRequest } from 'next/server';
 import axios from 'axios';
 
-export async function GET(request: Request) {
+// >>>>> CAMBIO AQUÍ: Cambiar el tipo de 'request' a NextRequest <<<<<
+export async function GET(request: NextRequest) {
   const urlPath = request.nextUrl.pathname.replace('/api/image-proxy/', ''); 
 
-  // >>>>> CAMBIO CLAVE AQUÍ: Reconstruir la URL con HTTP <<<<<
-  const targetImageUrl = `http://${urlPath}`; // Usar HTTP para books.toscrape.com
-  // <<<<< FIN CAMBIO >>>>>
+  const targetImageUrl = `http://${urlPath}`; 
 
   try {
     const response = await axios.get(targetImageUrl, {
