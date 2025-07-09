@@ -1,0 +1,41 @@
+/* components/dashboard/DashboardLayout.module.css */
+
+.navItem {
+  color: var(--nav-item-color-default); /* Usaremos variables CSS para los colores */
+  transition: color 0.3s ease;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  height: 40px;
+}
+
+.navItem:hover {
+  color: var(--nav-item-color-hover); /* Color al pasar el ratón */
+}
+
+/* Clases para los colores activos */
+.navItemActive {
+  transition: color 0.3s ease;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  height: 40px;
+}
+
+/* NO PONER :hover AQUI, el color activo ya lo define el JS */
+
+/* Clase para el enlace de Settings (que tiene un hover diferente) */
+.settingsLink {
+  transition: color 0.2s ease-in-out;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  height: 40px;
+}
+
+.settingsLink:hover {
+  color: #555; /* Color fijo al pasar el ratón para settings */
+}

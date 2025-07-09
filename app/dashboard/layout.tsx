@@ -9,6 +9,9 @@ import { useLanguage } from '@/context/LanguageContext';
 import { UserButton, useUser, useSession } from '@clerk/nextjs';
 import { useIsEmbedded } from '@/hooks/useIsEmbedded';
 
+// Importa el CSS Module
+import styles from './DashboardLayout.module.css'; // Asegúrate de que la ruta sea correcta
+
 // Definición de los elementos de navegación del sidebar principal
 const navItems = [
   { icon: <Home size={20} />, path: '/dashboard', activeColor: '#007BFF', labelKey: 'dashboard.homeLink' },
@@ -59,7 +62,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [sColor, setSColor] = useState(0);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false); // Estado para el sidebar en móvil
   const [isMobile, setIsMobile] = useState(false); // Estado para detectar si es dispositivo móvil
-  const [isShopRoute, setIsShopRoute] = useState(false); // NUEVO: Estado para saber si estamos en una ruta de la tienda
+  const [isShopRoute, setIsShopRoute] = useState(false); // Estado para saber si estamos en una ruta de la tienda
 
   // Efecto para detectar si la pantalla es móvil
   useEffect(() => {
@@ -67,7 +70,6 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
 
     const handleMediaQueryChange = (event: MediaQueryListEvent) => {
       setIsMobile(event.matches);
-      // Si deja de ser móvil y el sidebar principal no está oculto por ser ruta de tienda, ciérralo
       if (!event.matches && !isShopRoute) {
         setIsSidebarOpen(false);
       }
@@ -79,7 +81,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
     return () => {
       mediaQuery.removeEventListener('change', handleMediaQueryChange);
     };
-  }, [isShopRoute]); // Añadir isShopRoute como dependencia
+  }, [isShopRoute]);
 
   // Efecto para aplicar/quitar la clase 'dark' al body
   useEffect(() => {
@@ -113,9 +115,8 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
     }
   }, [pathname, darkMode]);
 
-  // NUEVO EFECTO: Detectar si la ruta actual es una ruta de la sección 'drop' (tienda)
+  // Efecto: Detectar si la ruta actual es una ruta de la sección 'drop' (tienda)
   useEffect(() => {
-    // Esto será 'true' para cualquier ruta que comience con /dashboard/drop
     setIsShopRoute(pathname.startsWith('/dashboard/drop'));
   }, [pathname]);
 
@@ -126,44 +127,19 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
     }
   }, [pathname, isMobile, isShopRoute]);
 
-
-  // Función para abrir/cerrar el sidebar móvil
   const toggleSidebar = () => {
     setIsSidebarOpen(!isSidebarOpen);
   };
 
-  // Variable para determinar si el sidebar principal debe estar completamente oculto (en desktop)
-  // o si su margen debe ser cero para permitir que el ShopLayout ocupe su lugar.
   const isMainSidebarHidden = !isMobile && isShopRoute;
 
-
-  // --- CONSOLE.LOGS DE DEPURACIÓN CLAVE --- (manteniendo tus logs originales)
+  // --- CONSOLE.LOGS DE DEPURACIÓN CLAVE ---
   useEffect(() => {
     console.log('--- Clerk Session/User State (DashboardLayout) ---');
-    console.log('UserButton is always rendered (no isEmbedded condition)');
     console.log('Current Pathname:', pathname);
-    console.log('useIsEmbedded hook result:', isEmbedded);
-    console.log('userLoaded (Clerk):', userLoaded);
-    console.log('isSignedIn (Clerk):', isSignedIn);
-    if (isSignedIn && user) {
-      console.log('Clerk User ID:', user.id);
-      console.log('Clerk User Email:', user.primaryEmailAddress?.emailAddress);
-      console.log('Clerk User Auth Methods:', user.externalAccounts.map(ea => ea.provider) || 'None');
-    } else if (userLoaded && !isSignedIn) {
-      console.log('User is loaded but NOT signed in.');
-    } else {
-      console.log('User is NOT loaded yet (Clerk is still initializing).');
-    }
-    console.log('sessionLoaded (Clerk):', sessionLoaded);
-    if (sessionLoaded && session) {
-      console.log('Clerk Session ID:', session.id);
-      console.log('Clerk Session Status:', session.status);
-    } else {
-      console.log('Clerk Session is NOT loaded yet.');
-    }
-    console.log('Is Shop Route (Derived):', isShopRoute); // Nuevo log para depurar
-    console.log('Is Main Sidebar Hidden (Derived):', isMainSidebarHidden); // Nuevo log para depurar
-    console.log('--------------------------------------------------');
+    console.log('Is Shop Route (Derived):', isShopRoute);
+    console.log('Is Main Sidebar Hidden (Derived):', isMainSidebarHidden);
+    // ... (otros console.logs)
   }, [userLoaded, isSignedIn, user, sessionLoaded, session, pathname, isEmbedded, isShopRoute, isMainSidebarHidden]);
   // --- FIN CONSOLE.LOGS DE DEPURACIÓN CLAVE ---
 
@@ -177,9 +153,6 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           height: '100vh',
           position: 'fixed',
           top: 0,
-          // Lógica de ocultamiento del sidebar principal:
-          // En móvil: se controla por isSidebarOpen.
-          // En desktop: si es una ruta de tienda (isShopRoute), se oculta moviéndolo a -80px.
           left: isMobile
             ? (isSidebarOpen ? '0' : '-80px')
             : (isShopRoute ? '-80px' : '0'),
@@ -191,7 +164,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           padding: '1.5rem 0',
           boxShadow: '2px 0 5px rgba(0, 0, 0, 0.03)',
           zIndex: 50,
-          transition: 'left 0.3s ease, background 0.3s ease', // Transición suave para el movimiento
+          transition: 'left 0.3s ease, background 0.3s ease',
         }}
       >
         {/* Sección superior: Logo 'S' e Iconos de Navegación */}
@@ -217,7 +190,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           <nav style={{
             display: 'flex',
             flexDirection: 'column',
-            gap: isMobile ? '1rem' : '2rem', // Ajuste del gap para modo responsivo
+            gap: isMobile ? '1rem' : '2rem',
             alignItems: 'center'
           }}>
             {navItems.map((item) => {
@@ -235,22 +208,18 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
 
               const hoverColor = typeof item.activeColor === 'function' ? item.activeColor(darkMode) : item.activeColor;
 
+
               return (
                 <Link
                   key={item.path}
                   href={item.path}
+                  // Aplica la clase CSS Module y variables CSS en línea
+                  className={styles.navItem}
                   style={{
-                    color: iconColor,
-                    transition: 'color 0.3s ease',
-                    display: 'flex',
-                    justifyContent: 'center',
-                    alignItems: 'center',
-                    width: '100%',
-                    height: '40px',
-                    ':hover': {
-                        color: hoverColor, // Color al pasar el ratón
-                    }
-                  }}
+                    color: iconColor, // Color base del icono (activo o inactivo)
+                    '--nav-item-color-default': iconColor, // Para el CSS Module
+                    '--nav-item-color-hover': hoverColor, // Para el CSS Module en hover
+                  } as React.CSSProperties} // Cast para silenciar el error de TypeScript si es necesario
                   title={t(item.labelKey)}
                   aria-label={t(item.labelKey)}
                 >
@@ -288,21 +257,14 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           {/* Enlace a Configuración */}
           <Link
             href="/dashboard/settings"
+            // Aplica la clase CSS Module para settings
+            className={styles.settingsLink}
             style={{
               color: pathname.startsWith('/dashboard/settings')
                 ? '#555'
                 : darkMode
                   ? '#ccc'
                   : '#888',
-              transition: 'color 0.2s ease-in-out',
-              display: 'flex',
-              justifyContent: 'center',
-              alignItems: 'center',
-              width: '100%',
-              height: '40px',
-              ':hover': {
-                color: '#555',
-              }
             }}
             title={t('dashboard.settingsLink')}
             aria-label={t('dashboard.settingsLink')}
@@ -367,10 +329,6 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
       {/* Área de Contenido Principal (aquí se renderizarán los children, incluyendo el ShopLayout si aplica) */}
       <main
         style={{
-          // Ajusta el margen izquierdo del main:
-          // Si isMainSidebarHidden es true (estamos en ruta de tienda en desktop): margen 0.
-          // Si es móvil: margen 0.
-          // En cualquier otro caso (desktop y no ruta de tienda): margen 80px (ancho del sidebar principal).
           marginLeft: isMainSidebarHidden ? '0' : (isMobile ? '0' : '80px'),
           flex: 1,
           paddingTop: isMobile ? '1rem' : '2rem',
@@ -382,8 +340,6 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           overflow: 'hidden',
           backgroundColor: darkMode ? '#121212' : '#f1f3f5',
           color: darkMode ? '#f4f4f5' : '#111',
-          // Los bordes redondeados del main content también se ajustan:
-          // Si el sidebar móvil está abierto O el sidebar principal está oculto, no hay borde a la izquierda.
           borderTopLeftRadius: (isMobile && isSidebarOpen) || isMainSidebarHidden ? '0' : '1rem',
           borderTopRightRadius: '1rem',
           borderBottomLeftRadius: '1rem',
@@ -405,7 +361,6 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
             opacity: 0.2,
             zIndex: 0,
             pointerEvents: 'none',
-            // Los bordes redondeados del gradiente también se ajustan
             borderTopLeftRadius: (isMobile && isSidebarOpen) || isMainSidebarHidden ? '0' : '1rem',
             borderTopRightRadius: '1rem',
             borderBottomLeftRadius: '1rem',
@@ -420,10 +375,9 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
             position: 'relative',
             zIndex: 1,
             width: '100%',
-            // Aquí puedes añadir maxWidth o margin: '0 auto' si el contenido interno no es 100% de ancho
           }}
         >
-          {children} {/* Aquí se renderiza el contenido de la página o el ShopLayout anidado */}
+          {children}
         </div>
       </main>
     </div>
