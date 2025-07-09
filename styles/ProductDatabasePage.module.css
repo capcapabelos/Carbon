@@ -6,6 +6,13 @@
   margin: 0 auto;
 }
 
+.productRating {
+  font-size: 0.9rem;
+  color: #777;
+  margin-top: 0.5rem;
+  margin-bottom: 0.8rem; /* Para separar del enlace */
+}
+
 .title {
   color: #6a0dad; /* Púrpura similar al de tu captura */
   font-size: 2.5rem;

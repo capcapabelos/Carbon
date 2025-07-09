@@ -1,55 +1,53 @@
 // app/dashboard/drop/home/page.tsx
 
-'use client';
+'use client'; 
 
 import { useLanguage } from '@/context/LanguageContext';
-import styles from '@/styles/ProductDatabasePage.module.css'; // Asegúrate de que esta ruta sea correcta
-import { useEffect, useState } from 'react'; // Importa useState y useEffect
+import styles from '@/styles/ProductDatabasePage.module.css';
+import { useEffect, useState } from 'react';
 
 // Define la interfaz para tus productos
 interface Product {
   id: number;
   name: string;
-  price: number | null; // El precio ahora puede ser un número o null
-  image_url: string;
+  price: number | null;
+  image_url: string; // La URL original (ej. https://books.toscrape.com/media/...)
   source_url: string;
+  ratingStars: number | null;
 }
 
 export default function ProductDatabasePage() {
   const { t } = useLanguage();
 
-  // Declaraciones de estado para productos, carga y errores
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // useEffect para cargar los productos cuando el componente se monta
   useEffect(() => {
     const fetchProducts = async () => {
       try {
-        setLoading(true); // Indica que la carga está en progreso
-        const response = await fetch('/api/products'); // Llama a tu API Route para obtener productos
+        setLoading(true);
+        const response = await fetch('/api/products');
         if (!response.ok) {
           throw new Error(`HTTP error! status: ${response.status}`);
         }
         const data: Product[] = await response.json();
-        setProducts(data); // Actualiza el estado con los productos obtenidos
+        setProducts(data);
       } catch (err: any) {
-        setError(err.message); // Captura y muestra cualquier error
+        setError(err.message);
         console.error("Error fetching products:", err);
       } finally {
-        setLoading(false); // La carga ha terminado, con o sin error
+        setLoading(false);
       }
     };
 
     fetchProducts();
-  }, []); // El array vacío asegura que se ejecuta solo una vez al montar
+  }, []);
 
-  // Función para activar el scraping
   const handleScrape = async () => {
     try {
-      setLoading(true); // Indica que el scraping está en progreso
-      const response = await fetch('/api/scrape'); // Llama a tu API Route de scraping
+      setLoading(true);
+      const response = await fetch('/api/scrape');
       if (!response.ok) {
         const errorData = await response.json();
         throw new Error(`HTTP error! status: ${response.status} - ${errorData.message || 'Unknown error'}`);
@@ -57,7 +55,6 @@ export default function ProductDatabasePage() {
       const result = await response.json();
       alert(`Scraping exitoso: ${result.count} productos procesados.`);
       
-      // Vuelve a cargar los productos después de un scraping exitoso para actualizar la lista
       const updatedResponse = await fetch('/api/products');
       const updatedData: Product[] = await updatedResponse.json();
       setProducts(updatedData);
@@ -65,30 +62,26 @@ export default function ProductDatabasePage() {
     } catch (err: any) {
       alert(`Error durante el scraping: ${err.message}`);
       console.error("Error scraping:", err);
-      setError(err.message); // También actualiza el estado de error para mostrar en la UI
+      setError(err.message);
     } finally {
-      setLoading(false); // El scraping ha terminado
+      setLoading(false);
     }
   };
 
   return (
     <div className={styles.container}>
-      {/* Título Principal */}
       <h1 className={styles.title}>
         {t('productDatabase.title') || 'Base de Datos de Productos'}
       </h1>
 
-      {/* Descripción Introductoria */}
       <p className={styles.introText}>
         {t('productDatabase.introDescription') || 'Esta sección es el punto de partida esencial para cualquier dropshipper que busque identificar productos con potencial.'}
       </p>
 
-      {/* Botón para iniciar el scraping - TEMPORAL PARA PRUEBAS */}
       <button onClick={handleScrape} disabled={loading} className={styles.scrapeButton}>
         {loading ? 'Cargando/Scraping...' : 'Iniciar Scraping (DEBUG)'}
       </button>
 
-      {/* Sección: Vasta Biblioteca de Productos */}
       <div className={styles.section}>
         <h2 className={styles.sectionTitle}>
           {t('productDatabase.libraryTitle') || 'Vasta Biblioteca de Productos'}
@@ -107,23 +100,29 @@ export default function ProductDatabasePage() {
         {!loading && products.length > 0 && (
           <div className={styles.productsGrid}>
             {products.map((product) => {
-              // >>>>>>>>>>>>>>>>> CONSOLE.LOG PARA DEPURACIÓN <<<<<<<<<<<<<<<<<
-              console.log('Debugging product.price:', {
-                id: product.id,
-                name: product.name,
-                price: product.price,
-                typeOfPrice: typeof product.price
-              });
-              // <<<<<<<<<<<<<<<<<
+              // >>>>> CAMBIO CLAVE AQUÍ: Quitar 'http://' o 'https://' <<<<<
+              const cleanedImageUrl = product.image_url 
+                ? product.image_url.replace(/^https?:\/\//, '') // Elimina 'http://' o 'https://'
+                : ''; 
+              const proxyImageUrl = `/api/image-proxy/${cleanedImageUrl}`;
+              // <<<<< FIN CAMBIO >>>>>
 
               return (
                 <div key={product.id} className={styles.productCard}>
-                  <img src={product.image_url} alt={product.name} className={styles.productImage} />
+                  <img 
+                    src={proxyImageUrl} 
+                    alt={product.name} 
+                    className={styles.productImage} 
+                  />
                   <h3 className={styles.productName}>{product.name}</h3>
                   <p className={styles.productPrice}>
-                    {/* Lógica para mostrar el precio, manejando 'null' */}
                     {product.price !== null ? `$${product.price.toFixed(2)}` : 'N/A'}
                   </p>
+                  {product.ratingStars !== null && (
+                    <p className={styles.productRating}>
+                      Valoración: {product.ratingStars} estrellas
+                    </p>
+                  )}
                   <a href={product.source_url} target="_blank" rel="noopener noreferrer" className={styles.productLink}>
                     Ver Fuente
                   </a>
@@ -134,7 +133,6 @@ export default function ProductDatabasePage() {
         )}
       </div>
 
-      {/* Sección: Ingresos en Tiempo Real y Transparencia */}
       <div className={styles.section}>
         <h2 className={styles.sectionTitle}>
           {t('productDatabase.revenueTitle') || 'Ingresos en Tiempo Real y Transparencia'}

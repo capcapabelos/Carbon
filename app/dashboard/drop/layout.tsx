@@ -1,7 +1,21 @@
-// app/dashboard/drop/home/layout.tsx
-import ShopLayout from '@/components/dashboard/ShopLayout'; // Importamos el componente de diseño
-import React from 'react';
+// app/dashboard/drop/layout.tsx
 
-export default function ShopLayoutWrapper({ children }: { children: React.ReactNode }) {
-  return <ShopLayout>{children}</ShopLayout>; // Aquí le decimos a Next.js que use ShopLayout
+'use client'; // Necesario si ShopLayout usa hooks de cliente como usePathname o useEffect
+
+import ShopLayout from '@/components/dashboard/ShopLayout'; // <<-- AJUSTA ESTA RUTA SI TU ARCHIVO ShopLayout.tsx ESTÁ EN OTRO LUGAR
+                                                 // Por ejemplo: '../ShopLayout' si está en el mismo nivel
+                                                 // o '../../components/ShopLayout' si es más profundo
+
+export default function DropDashboardDropLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    // Aquí usamos el componente ShopLayout importado correctamente.
+    // Envuelve a 'children', que será el contenido de tus páginas (como home/page.tsx)
+    <ShopLayout>
+      {children}
+    </ShopLayout>
+  );
 }

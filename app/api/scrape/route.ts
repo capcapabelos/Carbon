@@ -8,9 +8,10 @@ import * as cheerio from 'cheerio';
 // Define la interfaz Product
 interface Product {
   name: string;
-  price: number | null; // Correcto
+  price: number | null;
   imageUrl: string | null;
   sourceUrl: string | null;
+  ratingStars: number | null; // <-- NUEVA PROPIEDAD
 }
 
 export async function GET() {
@@ -34,11 +35,9 @@ export async function GET() {
       const name = $(element).find('h3 a').text().trim(); 
       const priceText = $(element).find('p.price_color').text().trim(); 
       
-      // >>>>> CAMBIO AQUÍ: Tipado explícito para 'price' <<<<<
       let price: number | null = parseFloat(priceText.replace(/£/, '')); 
-      
       if (isNaN(price)) { 
-          price = null; // Ahora TypeScript sabe que 'price' puede ser null
+          price = null;
       }
 
       const imageUrlRelative = $(element).find('div.image_container a img').attr('src'); 
@@ -47,9 +46,21 @@ export async function GET() {
       const fullImageUrl = imageUrlRelative ? new URL(imageUrlRelative, baseUrl).href : null;
       const productUrl = productUrlRelative ? new URL(productUrlRelative, baseUrl).href : null;
 
+      // >>>>> NUEVO: Extracción de ratingStars <<<<<
+      const ratingClasses = $(element).find('p.star-rating').attr('class'); // e.g., "star-rating Three"
+      let ratingStars: number | null = null;
+      if (ratingClasses) {
+          const starMap: { [key: string]: number } = { 'One': 1, 'Two': 2, 'Three': 3, 'Four': 4, 'Five': 5 };
+          const foundRatingClass = ratingClasses.split(' ').find(c => starMap.hasOwnProperty(c));
+          if (foundRatingClass) {
+              ratingStars = starMap[foundRatingClass];
+          }
+      }
+      // <<<<< FIN NUEVO >>>>>
 
       if (name && price !== null && fullImageUrl && productUrl) {
-        products.push({ name, price, imageUrl: fullImageUrl, sourceUrl: productUrl });
+        // >>>>> INCLUIR ratingStars en el objeto push <<<<<
+        products.push({ name, price, imageUrl: fullImageUrl, sourceUrl: productUrl, ratingStars });
       }
     });
 
@@ -58,9 +69,10 @@ export async function GET() {
     }
 
     for (const product of products) {
+      // >>>>> INCLUIR 'rating_stars' en la sentencia INSERT <<<<<
       await pool.query(
-        'INSERT INTO products (name, price, image_url, source_url) VALUES ($1, $2, $3, $4) ON CONFLICT (source_url) DO NOTHING',
-        [product.name, product.price, product.imageUrl, product.sourceUrl]
+        'INSERT INTO products (name, price, image_url, source_url, rating_stars) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (source_url) DO NOTHING',
+        [product.name, product.price, product.imageUrl, product.sourceUrl, product.ratingStars]
       );
     }
 
