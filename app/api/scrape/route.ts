@@ -1,15 +1,24 @@
 // app/api/scrape/route.ts
+
 import { NextResponse } from 'next/server';
 import pool from '@/lib/db/client';
 import axios from 'axios';
 import * as cheerio from 'cheerio';
 
+// Define la interfaz Product aquí (o impórtala desde un archivo centralizado como '@/types/product')
+interface Product {
+  name: string;
+  price: number | null;
+  imageUrl: string | null; // Asegúrate de que imageUrl pueda ser null
+  sourceUrl: string | null; // Asegúrate de que sourceUrl pueda ser null
+}
+
+
 export async function GET() {
-  const targetUrl = 'http://books.toscrape.com/'; // ¡NUEVA URL DE PRUEBA!
-  const baseUrl = 'http://books.toscrape.com/'; // Define la URL base para enlaces relativos
+  const targetUrl = 'http://books.toscrape.com/';
+  const baseUrl = 'http://books.toscrape.com/'; 
 
   try {
-    // Para este sitio, no suelen ser necesarias cabeceras avanzadas, pero es buena práctica dejarlas
     const { data } = await axios.get(targetUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
@@ -20,20 +29,19 @@ export async function GET() {
     });
     const $ = cheerio.load(data);
 
-    const products = [];
-    // NUEVOS SELECTORES PARA books.toscrape.com
-    $('article.product_pod').each((index, element) => { // Contenedor de cada libro
-      const name = $(element).find('h3 a').text().trim(); // Nombre del libro
-      const priceText = $(element).find('p.price_color').text().trim(); // Texto del precio
+    // >>>>> CAMBIO AQUÍ: Tipado explícito para 'products' <<<<<
+    const products: Product[] = []; 
+
+    $('article.product_pod').each((index, element) => { 
+      const name = $(element).find('h3 a').text().trim(); 
+      const priceText = $(element).find('p.price_color').text().trim(); 
       
-      // Limpia el precio: elimina el símbolo de la moneda y convierte a float
       let price = parseFloat(priceText.replace(/£/, '')); 
       if (isNaN(price)) price = null; 
 
-      const imageUrlRelative = $(element).find('div.image_container a img').attr('src'); // URL relativa de la imagen
-      const productUrlRelative = $(element).find('h3 a').attr('href'); // URL relativa del producto
+      const imageUrlRelative = $(element).find('div.image_container a img').attr('src'); 
+      const productUrlRelative = $(element).find('h3 a').attr('href'); 
 
-      // Construye URLs absolutas a partir de las relativas
       const fullImageUrl = imageUrlRelative ? new URL(imageUrlRelative, baseUrl).href : null;
       const productUrl = productUrlRelative ? new URL(productUrlRelative, baseUrl).href : null;
 
