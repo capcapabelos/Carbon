@@ -1,4 +1,3 @@
-// components/dashboard/ShopLayout.tsx (el layout de la tienda)
 'use client';
 
 import { usePathname } from 'next/navigation';
@@ -7,10 +6,13 @@ import { ShoppingBag, CreditCard, Box, ArrowLeft } from 'lucide-react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 
+// Importa el CSS Module
+import styles from '@/styles/ShopLayout.module.css'; // Asegúrate de que la ruta sea correcta
+
 const shopNavItems = [
-  { icon: <ShoppingBag size={20} />, path: '/dashboard/drop/home', labelKey: 'shop.productsLink' }, // AJUSTA ESTAS RUTAS
-  { icon: <CreditCard size={20} />, path: '/dashboard/drop/checkout', labelKey: 'shop.checkoutLink' }, // Y ESTAS
-  { icon: <Box size={20} />, path: '/dashboard/drop/orders', labelKey: 'shop.ordersLink' }, // Y ESTAS
+  { icon: <ShoppingBag size={20} />, path: '/dashboard/drop/home', labelKey: 'shop.productsLink' },
+  { icon: <CreditCard size={20} />, path: '/dashboard/drop/checkout', labelKey: 'shop.checkoutLink' },
+  { icon: <Box size={20} />, path: '/dashboard/drop/orders', labelKey: 'shop.ordersLink' },
 ];
 
 export default function ShopLayout({ children }: { children: React.ReactNode }) {
@@ -19,13 +21,12 @@ export default function ShopLayout({ children }: { children: React.ReactNode }) 
   const { t } = useLanguage();
 
   return (
-    // ESTE ES EL CONTENEDOR FLEXIBLE DENTRO DEL MAIN DEL DASHBOARDLAYOUT
     <div style={{ display: 'flex', width: '100%' }}>
       {/* Sidebar Específico de la Tienda */}
       <aside
         style={{
           width: '200px',
-          minHeight: 'calc(100vh - 4rem)', // Ajusta la altura para que no se salga del padding del main del DashboardLayout
+          minHeight: 'calc(100vh - 4rem)',
           backgroundColor: darkMode ? '#2a2a2a' : '#f0f0f0',
           display: 'flex',
           flexDirection: 'column',
@@ -34,28 +35,20 @@ export default function ShopLayout({ children }: { children: React.ReactNode }) 
           zIndex: 40,
           color: darkMode ? '#f4f4f5' : '#111',
           borderRadius: '1rem',
-          marginRight: '1.5rem', // Espacio entre el sidebar de la tienda y su contenido
+          marginRight: '1.5rem',
         }}
       >
         {/* Botón discreto para volver al Dashboard Principal */}
         <div style={{ marginBottom: '2rem' }}>
           <Link
-            href="/dashboard" // Esta debe ser la ruta a tu página principal del dashboard
+            href="/dashboard"
+            // Aplica la clase CSS Module y variables CSS en línea para colores dinámicos
+            className={styles.backToDashboardLink}
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              textDecoration: 'none',
-              color: darkMode ? '#f4f4f5' : '#555',
-              fontSize: '0.9rem',
-              padding: '0.5rem 0',
-              borderRadius: '5px',
-              transition: 'color 0.2s ease, background-color 0.2s ease',
-              ':hover': {
-                color: darkMode ? '#fff' : '#000',
-                backgroundColor: darkMode ? '#3a3a3a' : '#e0e0e0',
-              }
-            }}
+              '--back-link-color-default': darkMode ? '#f4f4f5' : '#555',
+              '--back-link-color-hover': darkMode ? '#fff' : '#000',
+              '--back-link-bg-hover': darkMode ? '#3a3a3a' : '#e0e0e0',
+            } as React.CSSProperties} // Cast para TypeScript
             title={t('shop.backToDashboard') || 'Volver al Dashboard'}
             aria-label={t('shop.backToDashboard') || 'Volver al Dashboard'}
           >
@@ -69,26 +62,20 @@ export default function ShopLayout({ children }: { children: React.ReactNode }) 
             const isActive = pathname === item.path;
             const linkColor = isActive ? (darkMode ? '#32CD32' : '#2E8B57') : (darkMode ? '#ccc' : '#888');
             const hoverColor = darkMode ? '#32CD32' : '#2E8B57';
+            const bgColorActive = darkMode ? '#3a3a3a' : '#e0e0e0';
 
             return (
               <Link
                 key={item.path}
                 href={item.path}
+                // Aplica la clase CSS Module y variables CSS en línea
+                className={styles.navItem}
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.75rem',
-                  padding: '0.75rem 1rem',
-                  borderRadius: '8px',
-                  textDecoration: 'none',
-                  color: linkColor,
-                  backgroundColor: isActive ? (darkMode ? '#3a3a3a' : '#e0e0e0') : 'transparent',
-                  transition: 'background-color 0.2s ease, color 0.2s ease',
-                  ':hover': {
-                    backgroundColor: darkMode ? '#3a3a3a' : '#e0e0e0',
-                    color: hoverColor,
-                  }
-                }}
+                  '--nav-item-color-default': linkColor,
+                  '--nav-item-bg-default': isActive ? bgColorActive : 'transparent',
+                  '--nav-item-bg-hover': bgColorActive, // El mismo color que el activo para el hover
+                  '--nav-item-color-hover': hoverColor,
+                } as React.CSSProperties} // Cast para TypeScript
                 title={t(item.labelKey)}
                 aria-label={t(item.labelKey)}
               >
@@ -103,7 +90,7 @@ export default function ShopLayout({ children }: { children: React.ReactNode }) 
       {/* Área de Contenido para las páginas de la Tienda (el 'children' del ShopLayout) */}
       <div
         style={{
-          flex: 1, // Esto hace que el contenido de la tienda ocupe el resto del espacio
+          flex: 1,
         }}
       >
         {children}

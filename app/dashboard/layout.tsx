@@ -10,7 +10,7 @@ import { UserButton, useUser, useSession } from '@clerk/nextjs';
 import { useIsEmbedded } from '@/hooks/useIsEmbedded';
 
 // Importa el CSS Module
-import styles from './DashboardLayout.module.css'; // Asegúrate de que la ruta sea correcta
+import styles from '@/styles/DashboardLayout.module.css'; // Asegúrate de que la ruta sea correcta
 
 // Definición de los elementos de navegación del sidebar principal
 const navItems = [

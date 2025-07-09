@@ -1,0 +1,35 @@
+/* components/dashboard/ShopLayout.module.css */
+
+.backToDashboardLink {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  text-decoration: none;
+  font-size: 0.9rem;
+  padding: 0.5rem 0;
+  border-radius: 5px;
+  transition: color 0.2s ease, background-color 0.2s ease;
+  color: var(--back-link-color-default); /* Variable CSS para color por defecto */
+}
+
+.backToDashboardLink:hover {
+  color: var(--back-link-color-hover); /* Variable CSS para color en hover */
+  background-color: var(--back-link-bg-hover); /* Variable CSS para fondo en hover */
+}
+
+.navItem {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  text-decoration: none;
+  transition: background-color 0.2s ease, color 0.2s ease;
+  color: var(--nav-item-color-default); /* Variable CSS para color por defecto */
+  background-color: var(--nav-item-bg-default); /* Variable CSS para fondo por defecto */
+}
+
+.navItem:hover {
+  background-color: var(--nav-item-bg-hover); /* Variable CSS para fondo en hover */
+  color: var(--nav-item-color-hover); /* Variable CSS para color en hover */
+}
