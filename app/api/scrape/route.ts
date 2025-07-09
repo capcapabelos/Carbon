@@ -5,14 +5,13 @@ import pool from '@/lib/db/client';
 import axios from 'axios';
 import * as cheerio from 'cheerio';
 
-// Define la interfaz Product aquí (o impórtala desde un archivo centralizado como '@/types/product')
+// Define la interfaz Product
 interface Product {
   name: string;
-  price: number | null;
-  imageUrl: string | null; // Asegúrate de que imageUrl pueda ser null
-  sourceUrl: string | null; // Asegúrate de que sourceUrl pueda ser null
+  price: number | null; // Correcto
+  imageUrl: string | null;
+  sourceUrl: string | null;
 }
-
 
 export async function GET() {
   const targetUrl = 'http://books.toscrape.com/';
@@ -29,15 +28,18 @@ export async function GET() {
     });
     const $ = cheerio.load(data);
 
-    // >>>>> CAMBIO AQUÍ: Tipado explícito para 'products' <<<<<
     const products: Product[] = []; 
 
     $('article.product_pod').each((index, element) => { 
       const name = $(element).find('h3 a').text().trim(); 
       const priceText = $(element).find('p.price_color').text().trim(); 
       
-      let price = parseFloat(priceText.replace(/£/, '')); 
-      if (isNaN(price)) price = null; 
+      // >>>>> CAMBIO AQUÍ: Tipado explícito para 'price' <<<<<
+      let price: number | null = parseFloat(priceText.replace(/£/, '')); 
+      
+      if (isNaN(price)) { 
+          price = null; // Ahora TypeScript sabe que 'price' puede ser null
+      }
 
       const imageUrlRelative = $(element).find('div.image_container a img').attr('src'); 
       const productUrlRelative = $(element).find('h3 a').attr('href'); 
