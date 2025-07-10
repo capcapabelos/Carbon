@@ -37,7 +37,7 @@ const cards: AgentCard[] = [
     tagline: 'Inspira ideas, desata tu imaginación.',
     gradientStart: '#0A4A0A', // Verde Oscuro
     gradientEnd: '#6DD86D', // Verde Claro
-    imageSrc: '/images/agents/echo-icon.png',
+    imageSrc: '/avatars/echo-image.png',
   },
   {
     name: 'ciro',
