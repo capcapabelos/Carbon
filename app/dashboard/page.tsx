@@ -6,16 +6,13 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
 import { useState, useEffect } from 'react';
 
-// Importamos solo los estilos necesarios
-// dashboardStyles ya no se necesita si no usamos la sección de CallToAction
-// import dashboardStyles from '@/styles/dashboard.module.css'; 
-import cardGridStyles from '@/styles/DashboardCardsGrid.module.css'; // Nuevo CSS Module para la cuadrícula
+import cardGridStyles from '@/styles/DashboardCardsGrid.module.css';
 
 interface AgentCard {
   name: string;
   label: string;
   role: string;
-  tagline: string;
+  tagline: string; 
   gradientStart: string;
   gradientEnd: string;
   imageSrc: string;
@@ -25,11 +22,11 @@ const cards: AgentCard[] = [
   {
     name: 'sofia',
     label: 'Sofía',
-    role: 'Asistente de Productividad',
-    tagline: 'Organiza tu día, potencia tu enfoque.',
-    gradientStart: '#f83600', // Red-Orange
-    gradientEnd: '#f9d423',
-    imageSrc: '/images/agents/sofia-icon.png',
+    role: 'Entrenadora Personal', // Se mantiene el rol de Mara
+    tagline: 'Organiza tu día, potencia tu enfoque.', // Tagline original de Sofía (aunque oculto por CSS)
+    gradientStart: '#f83600', // Colores originales de Sofía
+    gradientEnd: '#f9d423', // Colores originales de Sofía
+    imageSrc: '/avatars/sofia-image.png',
   },
   {
     name: 'echo',
@@ -43,20 +40,20 @@ const cards: AgentCard[] = [
   {
     name: 'ciro',
     label: 'Ciro',
-    role: 'Guía de Bienestar',
-    tagline: 'Tu aliado para una vida equilibrada.',
-    gradientStart: '#00c6ff', // Azul Claro
-    gradientEnd: '#0072ff', // Azul Oscuro
-    imageSrc: '/images/agents/ciro-icon.png',
+    role: 'Entrenadora Personal', // Se mantiene el rol de Mara
+    tagline: 'Tu aliado para una vida equilibrada.', // Tagline original de Ciro (aunque oculto por CSS)
+    gradientStart: '#00c6ff', // Colores originales de Ciro
+    gradientEnd: '#0072ff', // Colores originales de Ciro
+    imageSrc: '/avatars/ciro-image.png',
   },
   {
     name: 'tariq',
     label: 'Tariq',
-    role: 'Estratega Financiero',
-    tagline: 'Optimiza tus inversiones y ahorros.',
-    gradientStart: '#FFA500', // Naranja
-    gradientEnd: '#FFD700', // Amarillo
-    imageSrc: '/images/agents/tariq-icon.png',
+    role: 'Entrenadora Personal', // Se mantiene el rol de Mara
+    tagline: 'Optimiza tus inversiones y ahorros.', // Tagline original de Tariq (aunque oculto por CSS)
+    gradientStart: '#FFA500', // Colores originales de Tariq
+    gradientEnd: '#FFD700', // Colores originales de Tariq
+    imageSrc: '/avatars/tariq-image.png',
   },
   {
     name: 'mara',
@@ -65,16 +62,16 @@ const cards: AgentCard[] = [
     tagline: 'Define metas, celebra victorias.',
     gradientStart: '#1cd8d2', // Verde Azulado
     gradientEnd: '#93edc7', // Verde Claro
-    imageSrc: '/images/agents/mara-icon.png',
+    imageSrc: '/avatars/mara-image.png',
   },
   {
     name: 'thalia',
     label: 'Thalia',
-    role: 'Mentor de Aprendizaje',
-    tagline: 'Adquiere nuevas habilidades, expande tu mente.',
-    gradientStart: '#7f00ff', // Púrpura
-    gradientEnd: '#e100ff', // Magenta
-    imageSrc: '/images/agents/thalia-icon.png',
+    role: 'Entrenadora Personal', // Se mantiene el rol de Mara
+    tagline: 'Adquiere nuevas habilidades, expande tu mente.', // Tagline original de Thalia (aunque oculto por CSS)
+    gradientStart: '#7f00ff', // Colores originales de Thalia
+    gradientEnd: '#e100ff', // Colores originales de Thalia
+    imageSrc: '/avatars/thalia-image.png',
   },
 ];
 
@@ -84,12 +81,10 @@ export default function DashboardHome() {
   const [displayedUserName, setDisplayedUserName] = useState<string | null>(null);
   const [loadingUserName, setLoadingUserName] = useState(true);
 
-  // Lógica para cargar el nombre del usuario desde el 'brain'
   useEffect(() => {
     const loadUserName = async () => {
       if (isLoaded && user?.id) {
         try {
-          // Asegúrate de usar el mismo storeKey que en GeneralSettings
           const storeKey = 'blue'; 
           const response = await fetch(`/api/brain?userId=${user.id}&storeKey=${storeKey}`);
           const data = await response.json();
@@ -100,28 +95,23 @@ export default function DashboardHome() {
             );
             if (settingsItem && settingsItem.content) {
               const parsedContent = JSON.parse(settingsItem.content);
-              // Usamos el userName guardado, o si no existe, el fullName/firstName de Clerk
               setDisplayedUserName(parsedContent.userName || user.fullName || user.firstName);
             } else {
-              // Si no hay configuraciones guardadas, usamos el nombre de Clerk
               setDisplayedUserName(user.fullName || user.firstName);
             }
           } else {
             console.error('Error al cargar ajustes del usuario:', data?.error || 'Error desconocido');
-            // En caso de error, mostramos el nombre de Clerk como fallback
             setDisplayedUserName(user.fullName || user.firstName);
           }
         } catch (error) {
           console.error('Error de red al cargar ajustes del usuario:', error);
-          // En caso de error de red, mostramos el nombre de Clerk como fallback
           setDisplayedUserName(user.fullName || user.firstName);
         } finally {
-          setLoadingUserName(false); // La carga ha terminado
+          setLoadingUserName(false);
         }
       } else if (isLoaded && !user) {
-        // Si no hay usuario logueado, terminamos la carga y no mostramos un nombre específico
         setLoadingUserName(false);
-        setDisplayedUserName(null); // O podrías poner un valor por defecto como 'Usuario'
+        setDisplayedUserName(null);
       }
     };
 
@@ -135,18 +125,18 @@ export default function DashboardHome() {
   }, [darkMode]);
 
   const greetingText = loadingUserName
-    ? 'Cargando...' // Muestra un mensaje de carga
+    ? 'Cargando...'
     : displayedUserName
-    ? `Hola, ${displayedUserName}` // Si hay nombre, lo usa
-    : 'Desbloquea Tu Potencial'; // Si no hay nombre (ni de Clerk, ni guardado), el texto por defecto
+    ? `Hola, ${displayedUserName}`
+    : 'Desbloquea Tu Potencial';
 
   return (
-    <div className={cardGridStyles.gridSection}> {/* Usamos gridSection del nuevo CSS Module */}
+    <div className={cardGridStyles.gridSection}>
       <h1 className={cardGridStyles.sectionTitle}>
         {greetingText}
       </h1>
 
-      <div className={cardGridStyles.cardGrid}> {/* Contenedor de cuadrícula */}
+      <div className={cardGridStyles.cardGrid}>
         {cards.map((card) => (
           <Link href={`/dashboard/${card.name}`} passHref key={card.name}>
             <div
@@ -157,14 +147,14 @@ export default function DashboardHome() {
               <div className={cardGridStyles.cardHeader}>
                 <h3>{card.label}</h3>
                 <p>{card.role}</p>
-                <p className={cardGridStyles.tagline}>{card.tagline}</p>
+                {/* ELIMINADO: <p className={cardGridStyles.tagline}>{card.tagline}</p> */}
               </div>
               <div className={cardGridStyles.cardImage}>
                 <Image
                   src={card.imageSrc}
                   alt={`${card.label} icon`}
-                  width={80}
-                  height={80}
+                  width={500} 
+                  height={500} 
                   className={cardGridStyles.agentImage}
                   priority
                 />
@@ -173,9 +163,6 @@ export default function DashboardHome() {
           </Link>
         ))}
       </div>
-
-      {/* Se eliminó la sección de Call to Action */}
-
     </div>
   );
 }

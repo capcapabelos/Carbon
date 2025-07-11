@@ -1,184 +1,186 @@
 /* Estilos del contenedor principal de la cuadrícula */
 .gridSection {
-  padding: 4rem 1rem;
-  overflow: hidden;
-  position: relative;
-  max-width: 1200px;
-  margin: 0 auto;
-  transition: background-color 0.3s ease;
+ padding: 4rem 1rem;
+ overflow: hidden;
+ position: relative;
+ max-width: 1200px;
+ margin: 0 auto;
+ transition: background-color 0.3s ease;
 }
 
 /* Título de la sección */
 .sectionTitle {
-  text-align: center;
-  font-size: clamp(1.8rem, 3.5vw, 2.8rem);
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
-  background: linear-gradient(45deg, var(--gradient-start), var(--gradient-end));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  margin-bottom: 3rem;
-  padding: 0 1rem;
-  text-shadow: none;
+ text-align: center;
+ font-size: clamp(1.8rem, 3.5vw, 2.8rem);
+ font-weight: 600;
+ line-height: 1.2;
+ letter-spacing: -0.02em;
+ background: linear-gradient(45deg, var(--gradient-start), var(--gradient-end));
+ -webkit-background-clip: text;
+ -webkit-text-fill-color: transparent;
+ margin-bottom: 3rem;
+ padding: 0 1rem;
+ text-shadow: none;
 }
 
 /* Contenedor de la cuadrícula para las tarjetas */
 .cardGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); /* Columnas responsivas */
-  gap: 2.5rem; /* Espacio entre las tarjetas */
-  justify-items: center; /* Centra las tarjetas en la cuadrícula */
-  align-items: stretch; /* Asegura que las tarjetas ocupen la misma altura si es necesario */
-  padding: 0 20px; /* Espacio lateral para evitar que las tarjetas toquen los bordes */
+ display: grid;
+ /* Mantenemos el minmax, pero esto podría necesitar un ajuste fino si las tarjetas no son del mismo ancho */
+ grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+
+ /* ***** CAMBIOS CLAVE AQUÍ: column-gap a 0 para pegarlas lateralmente ***** */
+ row-gap: 1.25rem;  /* Mantenemos el espacio vertical que te gusta */
+ column-gap: 0;    /* ¡Eliminamos el espacio HORIZONTAL por completo! */
+
+ justify-items: center;
+ align-items: stretch;
+ /* Podríamos necesitar reducir este padding si los bordes del grid aún dejan mucho espacio */
+ padding: 0 0; /* Lo reducimos también para pegar las tarjetas a los bordes del grid */
 }
 
 /* Estilos para las cards individuales */
 .card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  height: 380px;
-  padding: 2rem;
-  border-radius: 1.5rem;
-  overflow: hidden;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1), 0 0 15px rgba(0, 0, 0, 0.05);
-  transition: transform 0.3s ease, box-shadow 0.3s ease, background-color 0.3s ease;
-  text-decoration: none;
-  color: inherit;
-  will-change: transform, box-shadow;
-  cursor: default;
-  width: 100%; /* Asegura que la tarjeta ocupe el ancho disponible en su celda */
-  max-width: 360px; /* Limita el ancho máximo de la tarjeta individual */
+ position: relative;
+ display: flex;
+ flex-direction: column;
+ height: 380px; /* Mantener fijo para mismo alto */
+ width: 100%; /* Permitir que el grid controle el ancho */
+ max-width: 360px; /* Mantener el máximo ancho, pero la columna intentará llenarlo */
+ padding: 2rem;
+ border-radius: 1.5rem;
+ overflow: hidden;
+ box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1), 0 0 15px rgba(0, 0, 0, 0.05);
+ transition: transform 0.3s ease, box-shadow 0.3s ease, background-color 0.3s ease;
+ text-decoration: none;
+ color: inherit;
+ will-change: transform, box-shadow;
+ cursor: default;
+ box-sizing: border-box; /* Asegura que padding y border se incluyan en el ancho/alto */
+ margin: 0; /* Aseguramos que no haya márgenes extra en las tarjetas */
 }
 
-/* ELIMINAMOS EL EFECTO HOVER DE LAS CARDS (como pediste) */
+/* ELIMINAMOS EL EFECTO HOVER DE LAS CARDS */
 .card:hover {
-  transform: none;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1), 0 0 15px rgba(0, 0, 0, 0.05);
+ transform: none;
+ box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1), 0 0 15px rgba(0, 0, 0, 0.05);
 }
 
 /* Card Header - Text Content */
 .cardHeader {
-  flex-grow: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  text-align: left;
-  z-index: 2;
-  position: relative;
+ flex-grow: 1;
+ display: flex;
+ flex-direction: column;
+ align-items: flex-start;
+ text-align: left;
+ z-index: 2;
+ position: relative;
+ padding-bottom: 20px;
 }
 
 .cardHeader h3 {
-  font-size: clamp(1.8rem, 3vw, 2.5rem);
-  font-weight: 700;
-  margin-bottom: 0.5rem;
-  line-height: 1.2;
-  color: #fff;
+ font-size: clamp(1.8rem, 3vw, 2.5rem);
+ font-weight: 700;
+ margin-bottom: 0.5rem;
+ line-height: 1.2;
+ color: #fff;
 }
 
 .cardHeader p {
-  font-size: clamp(0.9rem, 1.5vw, 1.1rem);
-  color: rgba(255, 255, 255, 0.8);
-  margin-bottom: 0.5rem;
+ font-size: clamp(0.9rem, 1.5vw, 1.1rem);
+ color: rgba(255, 255, 255, 0.8);
 }
 
 .cardHeader .tagline {
-  font-size: clamp(1rem, 1.8vw, 1.2rem);
-  font-weight: 500;
-  opacity: 0.9;
-  line-height: 1.4;
-  color: #fff;
-  margin-top: 1rem;
+ display: none;
+ margin-top: 0;
 }
 
-/* Card Image - Bottom Right Positioning */
+/* Card Image - Middle Positioning, Mucho Más Grande, Más Abajo (cortada por la cintura) */
 .cardImage {
-  position: absolute;
-  bottom: 1.5rem;
-  right: 1.5rem;
-  width: 120px;
-  height: 120px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  overflow: hidden;
-  background-color: rgba(255, 255, 255, 0.1);
-  box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
-  z-index: 1;
-  transition: transform 0.3s ease;
+ position: absolute;
+ left: 50%;
+ transform: translateX(-50%);
+ /* Aumenta el tamaño para que la figura sea mucho más grande */
+ width: 450px; /* Tamaño más grande para la imagen */
+ height: 500px; /* Ajusta la altura para que la proporción sea adecuada para el corte */
+ /* Mueve la imagen más abajo para que se corte por debajo de la cintura */
+ bottom: -70px; /* Ajusta este valor para controlar cuánto se corta la figura */
+ border-radius: 0;
+ background-color: transparent;
+ box-shadow: none;
+ display: flex;
+ align-items: flex-end;
+ justify-content: center;
+ z-index: 1;
+ overflow: hidden;
 }
 
-/* ELIMINAMOS EL EFECTO HOVER DE LA IMAGEN */
-.card:hover .cardImage {
-  transform: none;
-}
-
+/* Estilos de la imagen del agente */
 .agentImage {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  opacity: 0.8;
-  transition: opacity 0.3s ease;
+ width: 100%;
+ height: 100%;
+ object-fit: contain;
+ object-position: center bottom; /* Asegura que la parte inferior de la imagen se alinee con la parte inferior del contenedor */
+ opacity: 1;
+ transition: opacity 0.3s ease;
 }
-
-/* ELIMINAMOS EL EFECTO HOVER DE LA OPACIDAD DE LA IMAGEN */
-.card:hover .agentImage {
-  opacity: 0.8;
-}
-
 
 /* Media Queries */
 @media (max-width: 1023px) {
-  .cardGrid {
-    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); /* Dos columnas en tablets */
-    gap: 2rem;
-  }
+ .cardGrid {
+ grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+ row-gap: 1rem;  /* Espacio vertical para tablets */
+ column-gap: 0; /* Espacio horizontal CERO para tablets */
+ }
+ .cardImage {
+ width: 380px; /* Ajuste para tablets */
+ height: 430px; /* Ajuste para tablets */
+ bottom: -50px; /* Ajuste para tablets */
+ }
 }
 
 @media (max-width: 767px) {
-  .cardGrid {
-    grid-template-columns: 1fr; /* Una columna en móviles */
-    gap: 1.5rem;
-    padding: 0 10px; /* Reduce el padding lateral */
-  }
-  .sectionTitle {
-    font-size: clamp(1.5rem, 6vw, 2.5rem);
-  }
-  .card {
-    height: 350px;
-    padding: 1.5rem;
-  }
-  .cardHeader h3 {
-    font-size: 1.5rem;
-  }
-  .cardHeader .tagline {
-    font-size: 0.85rem;
-  }
-  .cardImage {
-    width: 100px;
-    height: 100px;
-    bottom: 1rem;
-    right: 1rem;
-  }
+ .cardGrid {
+ grid-template-columns: 1fr; /* Una sola columna en móvil */
+ gap: 1rem; /* Mantenemos un espacio razonable entre tarjetas apiladas verticalmente */
+ padding: 0 10px;
+ }
+ .sectionTitle {
+ font-size: clamp(1.5rem, 6vw, 2.5rem);
+ }
+ .card { height: 350px;
+ padding: 1.5rem;
+ }
+ .cardHeader h3 {
+ font-size: 1.5rem;
+ }
+ .cardHeader p {
+margin-bottom: 0.25rem;
+ }
+ .cardImage {
+ width: 320px; /* Ajuste para móviles */
+ height: 370px; /* Ajuste para móviles */
+ bottom: -40px; /* Ajuste para móviles */
+ }
 }
 
 @media (max-width: 480px) {
-  .card {
-    height: auto;
-    min-height: 300px;
-    padding: 1rem;
-  }
-  .cardHeader h3 {
-    font-size: 1.3rem;
-  }
-  .cardHeader p, .cardHeader .tagline {
-    font-size: 0.8rem;
-  }
-  .cardImage {
-    position: static;
-    margin: 1rem auto 0 auto;
-  }
+ .card {
+ height: auto;
+ min-height: 300px;
+ padding: 1rem;
+ }
+ .cardHeader h3 {
+ font-size: 1.3rem;
+ }
+ .cardHeader p {
+ font-size: 0.8rem;
+ margin-bottom: 0.2rem;
+ }
+ .cardImage {
+ width: 260px; /* Ajuste para móviles muy pequeños */
+ height: 300px; /* Ajuste para móviles muy pequeños */
+ bottom: -30px; /* Ajuste para móviles muy pequeños */
+ }
 }
