@@ -1034,7 +1034,7 @@ export default function MaraPage() {
                 borderRadius: '50%',
                 display: 'flex',
                 alignItems: 'center',
-                sjustifyContent: 'center',
+                justifyContent: 'center',
                 cursor: loading ? 'not-allowed' : 'pointer',
                 boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                 transition: 'all 0.2s ease',
