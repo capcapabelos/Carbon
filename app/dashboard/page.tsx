@@ -5,7 +5,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react'; // Importa useRef
 
 import cardGridStyles from '@/styles/DashboardCardsGrid.module.css';
 
@@ -52,10 +52,8 @@ const cards: AgentCard[] = [
     label: 'Tariq',
     role: 'Entrenadora Personal',
     tagline: 'Optimiza tus inversiones y ahorros.',
-    // INICIO DE CAMBIOS PARA TARIQ: Degradado de la imagen, de claro a oscuro
-    gradientStart: '#E1AC11', 
-    gradientEnd: '#835315',  
-    // FIN DE CAMBIOS PARA TARIQ
+    gradientStart: '#E1AC11',
+    gradientEnd: '#835315',
     imageSrc: '/avatars/tariq-image.png',
   },
   {
@@ -83,10 +81,30 @@ export default function DashboardHome() {
   const { user, isLoaded } = useUser();
   const [displayedUserName, setDisplayedUserName] = useState<string | null>(null);
   const [loadingUserName, setLoadingUserName] = useState(true);
-
-  // Nuevo estado para controlar qué tarjeta tiene el cursor encima
   const [hoveredCard, setHoveredCard] = useState<string | null>(null);
 
+  const [isMobileMode, setIsMobileMode] = useState(false);
+  const carouselRef = useRef<HTMLDivElement>(null); // Referencia al contenedor del carrusel
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  // Efecto para detectar el tamaño de la pantalla
+  useEffect(() => {
+    const handleResize = () => {
+      setIsMobileMode(window.innerWidth <= 767);
+      // Re-evaluar el estado de las flechas al cambiar el tamaño de la pantalla
+      if (carouselRef.current) {
+        checkScrollButtons();
+      }
+    };
+
+    handleResize(); // Establecer el estado inicial
+
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  // Efecto para cargar el nombre de usuario
   useEffect(() => {
     const loadUserName = async () => {
       if (isLoaded && user?.id) {
@@ -124,11 +142,47 @@ export default function DashboardHome() {
     loadUserName();
   }, [isLoaded, user]);
 
+  // Efecto para modo oscuro
   useEffect(() => {
     if (typeof window !== 'undefined') {
       document.body.setAttribute('data-theme', darkMode ? 'dark' : 'light');
     }
   }, [darkMode]);
+
+  // Función para verificar si se puede desplazar (y mostrar/ocultar flechas)
+  const checkScrollButtons = () => {
+    if (carouselRef.current) {
+      const { scrollLeft, scrollWidth, clientWidth } = carouselRef.current;
+      setCanScrollLeft(scrollLeft > 0);
+      setCanScrollRight(scrollLeft + clientWidth < scrollWidth);
+    }
+  };
+
+  // Efecto para verificar el estado de las flechas cuando el carrusel se renderiza o se desplaza
+  useEffect(() => {
+    if (isMobileMode && carouselRef.current) {
+      checkScrollButtons(); // Comprobar al montar o cambiar a modo móvil
+      carouselRef.current.addEventListener('scroll', checkScrollButtons);
+      return () => {
+        // Limpiar el listener al desmontar o salir del modo móvil
+        if (carouselRef.current) {
+          carouselRef.current.removeEventListener('scroll', checkScrollButtons);
+        }
+      };
+    }
+  }, [isMobileMode]);
+
+
+  // Función para desplazar el carrusel
+  const scrollCarousel = (direction: 'left' | 'right') => {
+    if (carouselRef.current) {
+      const scrollAmount = carouselRef.current.clientWidth; // Desplaza una "página" completa
+      carouselRef.current.scrollBy({
+        left: direction === 'left' ? -scrollAmount : scrollAmount,
+        behavior: 'smooth',
+      });
+    }
+  };
 
   const greetingText = loadingUserName
     ? 'Cargando...'
@@ -140,93 +194,118 @@ export default function DashboardHome() {
     <div className={cardGridStyles.gridSection}>
       <h1 className={cardGridStyles.sectionTitle}>{greetingText}</h1>
 
-      <div className={cardGridStyles.cardGrid}>
-        {cards.map((card) => {
-          // Default styles for cardImage (if not Mara/Thalia/Tariq/Sofia)
-          let currentCardImageWidth = 650; // Default from CSS module
-          let currentCardImageHeight = 700; // Default from CSS module
-          let currentCardImageBottom = -100; // Default from CSS module
-          let currentTransformX = -50; // Default transformX
+      {/* Contenedor principal del carrusel/grid con flechas */}
+      <div className={cardGridStyles.carouselWrapper}> {/* Nuevo contenedor para las flechas */}
+        {isMobileMode && (
+          <button
+            className={`${cardGridStyles.carouselArrow} ${cardGridStyles.arrowLeft} ${!canScrollLeft ? cardGridStyles.arrowHidden : ''}`}
+            onClick={() => scrollCarousel('left')}
+            aria-label="Desplazar a la izquierda"
+            disabled={!canScrollLeft}
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M15.41 16.59L10.83 12l4.58-4.59L14 6l-6 6 6 6z"/>
+            </svg>
+          </button>
+        )}
 
-          // Apply overrides for specific cards
-          if (card.name === 'sofia') {
-            currentCardImageWidth = 660;
-            currentCardImageHeight = 710;
-            currentCardImageBottom = -90;
-            currentTransformX = -50;
-          } else if (card.name === 'mara') {
-            currentCardImageWidth = 680;
-            currentCardImageHeight = 730;
-            currentCardImageBottom = -75;
-            currentTransformX = -50;
-          } else if (card.name === 'thalia') {
-            currentCardImageWidth = 650;
-            currentCardImageHeight = 700;
-            currentCardImageBottom = -70;
-            currentTransformX = -50;
-          } else if (card.name === 'tariq') {
-            currentCardImageWidth = 640;
-            currentCardImageHeight = 690;
-            currentCardImageBottom = -75;
-            currentTransformX = -50;
-          }
+        <div
+          className={`${cardGridStyles.cardGrid} ${isMobileMode ? cardGridStyles.carouselMode : ''}`}
+          ref={carouselRef} // Asigna la referencia al contenedor de las tarjetas
+        >
+          {cards.map((card) => {
+            let currentCardImageWidth = 650;
+            let currentCardImageHeight = 700;
+            let currentCardImageBottom = -100;
+            let currentTransformX = -50;
 
-          return (
-            <Link href={`/dashboard/${card.name}`} passHref key={card.name}>
-              <div
-                className={cardGridStyles.card}
-                style={{
-                  background: `linear-gradient(135deg, ${card.gradientStart}, ${card.gradientEnd})`
-                }}
-                aria-label={`Ir al dashboard de ${card.label}`}
-                // Eventos para controlar el hover
-                onMouseEnter={() => setHoveredCard(card.name)}
-                onMouseLeave={() => setHoveredCard(null)}
-              >
-                <div className={cardGridStyles.cardHeader}>
-                  <h3>{card.label}</h3>
-                  <p>{card.role}</p>
-                  {/* ELIMINADO: <p className={cardGridStyles.tagline}>{card.tagline}</p> */}
-                </div>
-                {/* Apply dynamic styles directly to cardImage div */}
+            if (card.name === 'sofia') {
+              currentCardImageWidth = 660;
+              currentCardImageHeight = 710;
+              currentCardImageBottom = -90;
+              currentTransformX = -50;
+            } else if (card.name === 'mara') {
+              currentCardImageWidth = 680;
+              currentCardImageHeight = 730;
+              currentCardImageBottom = -75;
+              currentTransformX = -50;
+            } else if (card.name === 'thalia') {
+              currentCardImageWidth = 650;
+              currentCardImageHeight = 700;
+              currentCardImageBottom = -70;
+              currentTransformX = -50;
+            } else if (card.name === 'tariq') {
+              currentCardImageWidth = 640;
+              currentCardImageHeight = 690;
+              currentCardImageBottom = -75;
+              currentTransformX = -50;
+            }
+
+            return (
+              <Link href={`/dashboard/${card.name}`} passHref key={card.name}>
                 <div
-                  className={cardGridStyles.cardImage}
+                  className={cardGridStyles.card}
                   style={{
-                    width: `${currentCardImageWidth}px`,
-                    height: `${currentCardImageHeight}px`,
-                    bottom: `${currentCardImageBottom}px`,
-                    transform: `translateX(${currentTransformX}%)`,
+                    background: `linear-gradient(135deg, ${card.gradientStart}, ${card.gradientEnd})`,
                   }}
+                  aria-label={`Ir al dashboard de ${card.label}`}
+                  onMouseEnter={() => setHoveredCard(card.name)}
+                  onMouseLeave={() => setHoveredCard(null)}
                 >
-                  <Image
-                    src={card.imageSrc}
-                    alt={`${card.label} icon`}
-                    width={currentCardImageWidth}
-                    height={currentCardImageHeight}
-                    className={cardGridStyles.agentImage}
-                    priority
-                  />
-                </div>
-                {/* Contenedor de la flecha, visible solo al hacer hover */}
-                <div
-                  className={`${cardGridStyles.arrowContainer} ${
-                    hoveredCard === card.name ? cardGridStyles.arrowVisible : ''
-                  }`}
-                >
-                  {/* Aquí puedes usar un SVG de flecha o un elemento CSS para la flecha */}
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 24 24"
-                    fill="white"
-                    className={cardGridStyles.arrowIcon}
+                  <div className={cardGridStyles.cardHeader}>
+                    <h3>{card.label}</h3>
+                    <p>{card.role}</p>
+                  </div>
+                  <div
+                    className={cardGridStyles.cardImage}
+                    style={{
+                      width: `${currentCardImageWidth}px`,
+                      height: `${currentCardImageHeight}px`,
+                      bottom: `${currentCardImageBottom}px`,
+                      transform: `translateX(${currentTransformX}%)`,
+                    }}
                   >
-                    <path d="M16.172 11L10.808 5.636 12.222 4.222 20 12l-7.778 7.778-1.414-1.414L16.172 13H4v-2z" />
-                  </svg>
+                    <Image
+                      src={card.imageSrc}
+                      alt={`${card.label} icon`}
+                      width={currentCardImageWidth}
+                      height={currentCardImageHeight}
+                      className={cardGridStyles.agentImage}
+                      priority
+                    />
+                  </div>
+                  <div
+                    className={`${cardGridStyles.arrowContainer} ${
+                      hoveredCard === card.name ? cardGridStyles.arrowVisible : ''
+                    }`}
+                  >
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      viewBox="0 0 24 24"
+                      fill="white"
+                      className={cardGridStyles.arrowIcon}
+                    >
+                      <path d="M16.172 11L10.808 5.636 12.222 4.222 20 12l-7.778 7.778-1.414-1.414L16.172 13H4v-2z" />
+                    </svg>
+                  </div>
                 </div>
-              </div>
-            </Link>
-          );
-        })}
+              </Link>
+            );
+          })}
+        </div>
+
+        {isMobileMode && (
+          <button
+            className={`${cardGridStyles.carouselArrow} ${cardGridStyles.arrowRight} ${!canScrollRight ? cardGridStyles.arrowHidden : ''}`}
+            onClick={() => scrollCarousel('right')}
+            aria-label="Desplazar a la derecha"
+            disabled={!canScrollRight}
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6z"/>
+            </svg>
+          </button>
+        )}
       </div>
     </div>
   );
