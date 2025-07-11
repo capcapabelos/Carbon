@@ -19,7 +19,8 @@ export async function askEcho(
   intent: AiIntent,
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
-  file?: AttachedFile // ⭐ NUEVO PARÁMETRO OPCIONAL PARA EL ARCHIVO
+  // ⭐ CAMBIO CLAVE AQUÍ: Ahora 'files' es un array opcional de AttachedFile
+  files?: AttachedFile[] // Recibimos un array de archivos
 ): Promise<ReadableStream> { // Ahora devuelve un ReadableStream
   return await askBaseAI({
     prompt,
@@ -27,6 +28,7 @@ export async function askEcho(
     systemPrompt,
     history,
     stream: true, // Indicamos que queremos streaming
-    file, // ⭐ PASAMOS EL ARCHIVO A askBaseAI
+    // ⭐ CAMBIO: Pasamos el array de 'files' a askBaseAI
+    files, // Asegúrate de que askBaseAI puede recibir y procesar este array
   });
 }
