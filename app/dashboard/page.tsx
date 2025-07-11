@@ -3,12 +3,13 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import { useDarkMode } from '@/context/DarkModeContext';
-import { useUser } from '@clerk/nextjs'; // Necesitamos el hook useUser para obtener el userId
-import { useState, useEffect, useCallback } from 'react'; // Importamos useState y useEffect
-import useEmblaCarousel from 'embla-carousel-react';
+import { useUser } from '@clerk/nextjs';
+import { useState, useEffect } from 'react';
 
-import carouselStyles from '@/styles/DashboardCardsCarousel.module.css';
-import dashboardStyles from '@/styles/dashboard.module.css';
+// Importamos solo los estilos necesarios
+// dashboardStyles ya no se necesita si no usamos la sección de CallToAction
+// import dashboardStyles from '@/styles/dashboard.module.css'; 
+import cardGridStyles from '@/styles/DashboardCardsGrid.module.css'; // Nuevo CSS Module para la cuadrícula
 
 interface AgentCard {
   name: string;
@@ -79,9 +80,9 @@ const cards: AgentCard[] = [
 
 export default function DashboardHome() {
   const { darkMode } = useDarkMode();
-  const { user, isLoaded } = useUser(); // Hook de Clerk para el usuario
-  const [displayedUserName, setDisplayedUserName] = useState<string | null>(null); // Estado para guardar el nombre del usuario
-  const [loadingUserName, setLoadingUserName] = useState(true); // Estado para controlar la carga del nombre
+  const { user, isLoaded } = useUser();
+  const [displayedUserName, setDisplayedUserName] = useState<string | null>(null);
+  const [loadingUserName, setLoadingUserName] = useState(true);
 
   // Lógica para cargar el nombre del usuario desde el 'brain'
   useEffect(() => {
@@ -133,11 +134,6 @@ export default function DashboardHome() {
     }
   }, [darkMode]);
 
-  const [emblaRef, emblaApi] = useEmblaCarousel({ loop: true, slidesToScroll: 1 });
-
-  const scrollPrev = useCallback(() => emblaApi?.scrollPrev(), [emblaApi]);
-  const scrollNext = useCallback(() => emblaApi?.scrollNext(), [emblaApi]);
-
   const greetingText = loadingUserName
     ? 'Cargando...' // Muestra un mensaje de carga
     : displayedUserName
@@ -145,53 +141,41 @@ export default function DashboardHome() {
     : 'Desbloquea Tu Potencial'; // Si no hay nombre (ni de Clerk, ni guardado), el texto por defecto
 
   return (
-    <div className={carouselStyles.carouselSection}>
-      <h1 className={carouselStyles.sectionTitle}>
+    <div className={cardGridStyles.gridSection}> {/* Usamos gridSection del nuevo CSS Module */}
+      <h1 className={cardGridStyles.sectionTitle}>
         {greetingText}
       </h1>
 
-      <div className={carouselStyles.embla}>
-        <div className={carouselStyles.viewport} ref={emblaRef}>
-          <div className={carouselStyles.container}>
-            {cards.map((card) => (
-              <div className={carouselStyles.slide} key={card.name}>
-                <Link href={`/dashboard/${card.name}`} passHref>
-                  <div
-                    className={carouselStyles.card}
-                    style={{ background: `linear-gradient(135deg, ${card.gradientStart}, ${card.gradientEnd})` }}
-                    aria-label={`Ir al dashboard de ${card.label}`}
-                  >
-                    <div className={carouselStyles.cardHeader}>
-                      <h3>{card.label}</h3>
-                      <p>{card.role}</p>
-                      <p className={carouselStyles.tagline}>{card.tagline}</p>
-                    </div>
-                    <div className={carouselStyles.cardImage}>
-                      <Image
-                        src={card.imageSrc}
-                        alt={`${card.label} icon`}
-                        width={80}
-                        height={80}
-                        className={carouselStyles.agentImage}
-                        priority
-                      />
-                    </div>
-                  </div>
-                </Link>
+      <div className={cardGridStyles.cardGrid}> {/* Contenedor de cuadrícula */}
+        {cards.map((card) => (
+          <Link href={`/dashboard/${card.name}`} passHref key={card.name}>
+            <div
+              className={cardGridStyles.card}
+              style={{ background: `linear-gradient(135deg, ${card.gradientStart}, ${card.gradientEnd})` }}
+              aria-label={`Ir al dashboard de ${card.label}`}
+            >
+              <div className={cardGridStyles.cardHeader}>
+                <h3>{card.label}</h3>
+                <p>{card.role}</p>
+                <p className={cardGridStyles.tagline}>{card.tagline}</p>
               </div>
-            ))}
-          </div>
-        </div>
-
-        <button className={carouselStyles.prev} onClick={scrollPrev} aria-label="Anterior">‹</button>
-        <button className={carouselStyles.next} onClick={scrollNext} aria-label="Siguiente">›</button>
+              <div className={cardGridStyles.cardImage}>
+                <Image
+                  src={card.imageSrc}
+                  alt={`${card.label} icon`}
+                  width={80}
+                  height={80}
+                  className={cardGridStyles.agentImage}
+                  priority
+                />
+              </div>
+            </div>
+          </Link>
+        ))}
       </div>
 
-      <div className={dashboardStyles.callToActionSection}>
-        <p>
-          "Explora un nuevo universo de posibilidades con nuestros asistentes <br /> impulsados por <strong style={{ fontWeight: 'inherit' }}>Inteligencia Artificial Avanzada</strong>. <br /> Cada uno diseñado para potenciar tu vida personal y profesional."
-        </p>
-      </div>
+      {/* Se eliminó la sección de Call to Action */}
+
     </div>
   );
 }

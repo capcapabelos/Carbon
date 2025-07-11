@@ -1,0 +1,184 @@
+/* Estilos del contenedor principal de la cuadrícula */
+.gridSection {
+  padding: 4rem 1rem;
+  overflow: hidden;
+  position: relative;
+  max-width: 1200px;
+  margin: 0 auto;
+  transition: background-color 0.3s ease;
+}
+
+/* Título de la sección */
+.sectionTitle {
+  text-align: center;
+  font-size: clamp(1.8rem, 3.5vw, 2.8rem);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  background: linear-gradient(45deg, var(--gradient-start), var(--gradient-end));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  margin-bottom: 3rem;
+  padding: 0 1rem;
+  text-shadow: none;
+}
+
+/* Contenedor de la cuadrícula para las tarjetas */
+.cardGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); /* Columnas responsivas */
+  gap: 2.5rem; /* Espacio entre las tarjetas */
+  justify-items: center; /* Centra las tarjetas en la cuadrícula */
+  align-items: stretch; /* Asegura que las tarjetas ocupen la misma altura si es necesario */
+  padding: 0 20px; /* Espacio lateral para evitar que las tarjetas toquen los bordes */
+}
+
+/* Estilos para las cards individuales */
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 380px;
+  padding: 2rem;
+  border-radius: 1.5rem;
+  overflow: hidden;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1), 0 0 15px rgba(0, 0, 0, 0.05);
+  transition: transform 0.3s ease, box-shadow 0.3s ease, background-color 0.3s ease;
+  text-decoration: none;
+  color: inherit;
+  will-change: transform, box-shadow;
+  cursor: default;
+  width: 100%; /* Asegura que la tarjeta ocupe el ancho disponible en su celda */
+  max-width: 360px; /* Limita el ancho máximo de la tarjeta individual */
+}
+
+/* ELIMINAMOS EL EFECTO HOVER DE LAS CARDS (como pediste) */
+.card:hover {
+  transform: none;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1), 0 0 15px rgba(0, 0, 0, 0.05);
+}
+
+/* Card Header - Text Content */
+.cardHeader {
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  z-index: 2;
+  position: relative;
+}
+
+.cardHeader h3 {
+  font-size: clamp(1.8rem, 3vw, 2.5rem);
+  font-weight: 700;
+  margin-bottom: 0.5rem;
+  line-height: 1.2;
+  color: #fff;
+}
+
+.cardHeader p {
+  font-size: clamp(0.9rem, 1.5vw, 1.1rem);
+  color: rgba(255, 255, 255, 0.8);
+  margin-bottom: 0.5rem;
+}
+
+.cardHeader .tagline {
+  font-size: clamp(1rem, 1.8vw, 1.2rem);
+  font-weight: 500;
+  opacity: 0.9;
+  line-height: 1.4;
+  color: #fff;
+  margin-top: 1rem;
+}
+
+/* Card Image - Bottom Right Positioning */
+.cardImage {
+  position: absolute;
+  bottom: 1.5rem;
+  right: 1.5rem;
+  width: 120px;
+  height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  overflow: hidden;
+  background-color: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
+  z-index: 1;
+  transition: transform 0.3s ease;
+}
+
+/* ELIMINAMOS EL EFECTO HOVER DE LA IMAGEN */
+.card:hover .cardImage {
+  transform: none;
+}
+
+.agentImage {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0.8;
+  transition: opacity 0.3s ease;
+}
+
+/* ELIMINAMOS EL EFECTO HOVER DE LA OPACIDAD DE LA IMAGEN */
+.card:hover .agentImage {
+  opacity: 0.8;
+}
+
+
+/* Media Queries */
+@media (max-width: 1023px) {
+  .cardGrid {
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); /* Dos columnas en tablets */
+    gap: 2rem;
+  }
+}
+
+@media (max-width: 767px) {
+  .cardGrid {
+    grid-template-columns: 1fr; /* Una columna en móviles */
+    gap: 1.5rem;
+    padding: 0 10px; /* Reduce el padding lateral */
+  }
+  .sectionTitle {
+    font-size: clamp(1.5rem, 6vw, 2.5rem);
+  }
+  .card {
+    height: 350px;
+    padding: 1.5rem;
+  }
+  .cardHeader h3 {
+    font-size: 1.5rem;
+  }
+  .cardHeader .tagline {
+    font-size: 0.85rem;
+  }
+  .cardImage {
+    width: 100px;
+    height: 100px;
+    bottom: 1rem;
+    right: 1rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .card {
+    height: auto;
+    min-height: 300px;
+    padding: 1rem;
+  }
+  .cardHeader h3 {
+    font-size: 1.3rem;
+  }
+  .cardHeader p, .cardHeader .tagline {
+    font-size: 0.8rem;
+  }
+  .cardImage {
+    position: static;
+    margin: 1rem auto 0 auto;
+  }
+}

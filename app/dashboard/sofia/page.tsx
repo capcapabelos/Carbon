@@ -54,8 +54,10 @@ export default function SofiaPage() {
 
   const userBubbleBg = sofiaGradient;
   const userBubbleText = '#fff';
-  const assistantBubbleBg = darkMode ? '#2d3748' : '#f0f4f8';
+  // Modificaciones para la burbuja del asistente:
+  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)'; // Color muy sutil
   const assistantBubbleText = darkMode ? '#e2e8f0' : '#2d3748';
+  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)'; // Sombra sutil para perfilar
   const pageBg = darkMode ? '#1a202c' : '#f8fbfc';
   const sidebarBg = darkMode ? '#1a202c' : '#ffffff';
   const textColor = darkMode ? '#e2e8f0' : '#2d3748';
@@ -699,7 +701,7 @@ export default function SofiaPage() {
                     borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
                     borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
                     maxWidth: '100%',
-                    boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
+                    boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, // Aplicada la nueva sombra aquí
                     position: 'relative',
                     transition: 'all 0.2s ease',
                     fontSize: isMobile ? '0.95rem' : 'inherit',
@@ -762,7 +764,7 @@ export default function SofiaPage() {
                 borderRadius: '1.25rem',
                 borderTopLeftRadius: '0.5rem',
                 maxWidth: isMobile ? '85%' : '50%',
-                boxShadow: '0 2px 6px rgba(0,0,0,0.05)',
+                boxShadow: assistantBubbleShadow, // Aplicada la nueva sombra aquí
                 display: 'flex',
                 gap: '0.5rem',
                 alignItems: 'center',
