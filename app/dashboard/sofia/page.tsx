@@ -339,6 +339,14 @@ export default function SofiaPage() {
     }
   };
 
+  // Nuevo manejador para el evento onKeyDown en el textarea
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) { // Verifica si la tecla presionada es "Enter" y si "Shift" no está presionada
+      e.preventDefault(); // Previene el comportamiento por defecto (ej. salto de línea en el textarea)
+      handleSubmit(e as unknown as React.FormEvent); // Llama a la función handleSubmit para enviar el mensaje
+    }
+  };
+
   if (!isLoaded) {
     return (
       <div style={{
@@ -924,6 +932,7 @@ export default function SofiaPage() {
                 target.style.height = 'auto';
                 target.style.height = `${target.scrollHeight}px`;
               }}
+              onKeyDown={handleKeyDown}
             />
             <button
               type="submit"

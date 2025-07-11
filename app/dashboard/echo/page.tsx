@@ -55,9 +55,12 @@ export default function EchoPage() {
   const userBubbleBg = primaryColor; // User bubble in solid green
   const userBubbleText = '#fff';
 
-  const assistantBubbleBg = darkMode ? '#262626' : '#E5E7EB'; // Assistant bubble: dark/light gray
+  // MODIFICACIONES CLAVE AQUÍ: Fondo de burbuja de asistente y sombra para "perfilado elegante"
+  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)'; // Fondo casi invisible
   const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151'; // Text: light/dark gray
-  const pageBg = darkMode ? '#171717' : '#F9FAFB'; // Page background: almost black/almost white
+  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)'; // Sombra sutil para perfilar
+
+  const pageBg = darkMode ? '#1a202c' : '#f8fbfc'; // Page background: almost black/almost white
   const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6'; // Sidebar background: dark/light gray
   const textColor = darkMode ? '#E0E0E0' : '#374151'; // General text color
   const borderColor = darkMode ? '#333333' : '#D1D5DB'; // Border color
@@ -345,6 +348,14 @@ export default function EchoPage() {
       if (isMobile) {
         setShowMobileSidebar(false);
       }
+    }
+  };
+
+  // NUEVA FUNCIÓN: Manejar el envío con la tecla "Enter"
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) { // Si es Enter y no se presiona Shift
+      e.preventDefault(); // Evitar el salto de línea por defecto
+      handleSubmit(e as unknown as React.FormEvent); // Llamar a la función de envío
     }
   };
 
@@ -719,18 +730,18 @@ export default function EchoPage() {
                 <div
                   style={{
                     alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                    background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
+                    background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg, // APLICADO: Fondo sutil
                     color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
                     padding: '0.75rem 1rem',
                     borderRadius: '1.25rem',
                     borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
                     borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
                     maxWidth: '100%',
-                    boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
+                    boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, // APLICADO: Sombra sutil
                     position: 'relative',
                     transition: 'all 0.2s ease',
                     fontSize: isMobile ? '0.95rem' : 'inherit',
-                    wordBreak: 'break-word',
+                    wordBreak: 'break-word', // Ensures long words break
                   }}
                 >
                   <MarkdownMessage
@@ -784,13 +795,13 @@ export default function EchoPage() {
             <div
               style={{
                 alignSelf: 'flex-start',
-                background: assistantBubbleBg,
+                background: assistantBubbleBg, // APLICADO: Fondo sutil
                 color: assistantBubbleText,
                 padding: '0.75rem 1.25rem',
                 borderRadius: '1.25rem',
                 borderTopLeftRadius: '0.5rem',
                 maxWidth: isMobile ? '85%' : '50%',
-                boxShadow: '0 2px 6px rgba(0,0,0,0.05)',
+                boxShadow: assistantBubbleShadow, // APLICADO: Sombra sutil
                 display: 'flex',
                 gap: '0.5rem',
                 alignItems: 'center',
@@ -955,6 +966,7 @@ export default function EchoPage() {
                 target.style.height = 'auto';
                 target.style.height = `${target.scrollHeight}px`;
               }}
+              onKeyDown={handleKeyDown} // APLICADO: Envío al presionar Enter
             />
             {/* Send button */}
             <button

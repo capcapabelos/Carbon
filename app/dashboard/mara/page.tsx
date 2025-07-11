@@ -55,11 +55,13 @@ export default function MaraPage() {
   const maraGradient = 'linear-gradient(135deg, #00BFFF, #00CED1)';
   const accentColorLightMode = '#40E0D0';
 
-  // Colores dinámicos basados en el modo oscuro
+  // MODIFICACIONES CLAVE AQUÍ: Fondo de burbuja de asistente y sombra para "perfilado elegante"
   const userBubbleBg = maraGradient;
   const userBubbleText = '#fff';
-  const assistantBubbleBg = darkMode ? '#2d3748' : '#f0f4f8';
+  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)'; // Fondo casi invisible
   const assistantBubbleText = darkMode ? '#e2e8f0' : '#2d3748';
+  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)'; // Sombra sutil para perfilar
+
   const pageBg = darkMode ? '#1a202c' : '#f8fbfc';
   // Sidebar con gradiente específico de Mara para Light Mode, y un color sólido en Dark Mode para contraste
   const sidebarBg = darkMode ? '#1a202c' : 'linear-gradient(135deg, #afeeee, #e0ffff)';
@@ -342,6 +344,14 @@ export default function MaraPage() {
       if (isMobile) {
         setShowMobileSidebar(false);
       }
+    }
+  };
+
+  // NUEVA FUNCIÓN: Manejar el envío con la tecla "Enter"
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) { // Si es Enter y no se presiona Shift
+      e.preventDefault(); // Evitar el salto de línea por defecto
+      handleSubmit(e as unknown as React.FormEvent); // Llamar a la función de envío
     }
   };
 
@@ -714,14 +724,14 @@ export default function MaraPage() {
                 <div
                   style={{
                     alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                    background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
+                    background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg, // APLICADO: Fondo sutil
                     color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
                     padding: '0.75rem 1rem',
                     borderRadius: '1.25rem',
                     borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
                     borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
                     maxWidth: '100%', // Max width of content within the aligned parent div
-                    boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
+                    boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, // APLICADO: Sombra sutil
                     position: 'relative',
                     transition: 'all 0.2s ease',
                     fontSize: isMobile ? '0.95rem' : 'inherit',
@@ -779,13 +789,13 @@ export default function MaraPage() {
             <div
               style={{
                 alignSelf: 'flex-start',
-                background: assistantBubbleBg,
+                background: assistantBubbleBg, // APLICADO: Fondo sutil
                 color: assistantBubbleText,
                 padding: '0.75rem 1.25rem',
                 borderRadius: '1.25rem',
                 borderTopLeftRadius: '0.5rem',
                 maxWidth: isMobile ? '85%' : '50%',
-                boxShadow: '0 2px 6px rgba(0,0,0,0.05)',
+                boxShadow: assistantBubbleShadow, // APLICADO: Sombra sutil
                 display: 'flex',
                 gap: '0.5rem',
                 alignItems: 'center',
@@ -920,8 +930,8 @@ export default function MaraPage() {
               rows={1}
               style={{
                 flex: 1,
-                padding: '1rem 1.25rem',
-                borderRadius: '1.5rem',
+                padding: '1rem 1.25rem', // Padding interior consistente
+                borderRadius: '1.5rem', // Bordes redondeados
                 border: `1px solid ${borderColor}`,
                 fontSize: '1rem',
                 backgroundColor: darkMode ? '#2d3748' : '#fff',
@@ -949,13 +959,14 @@ export default function MaraPage() {
                 target.style.height = 'auto';
                 target.style.height = `${target.scrollHeight}px`;
               }}
+              onKeyDown={handleKeyDown} // APLICADO: Envío al presionar Enter
             />
             {/* Botón de enviar */}
             <button
               type="submit"
               disabled={loading}
               style={{
-                background: maraGradient,
+                background: maraGradient, // Usa maraGradient para el botón de enviar de Mara
                 color: '#fff',
                 border: 'none',
                 padding: '0.8rem',
@@ -1018,12 +1029,12 @@ export default function MaraPage() {
                   display: 'flex',
                   alignItems: 'center',
                   gap: '0.75rem',
-                  padding: '0.6rem 0.8rem',
+                  padding: '0.6rem 0.8rem', // Padding reducido
                   borderRadius: '0.5rem',
                   border: 'none',
                   background: 'none',
                   color: textColor,
-                  fontSize: '0.95rem',
+                  fontSize: '0.95rem', // Fuente ligeramente más pequeña
                   cursor: 'pointer',
                   transition: 'background-color 0.2s ease',
                   userSelect: 'none',

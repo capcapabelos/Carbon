@@ -55,8 +55,11 @@ export default function ThaliaPage() {
   const userBubbleBg = primaryColor; // Burbuja de usuario en morado sólido
   const userBubbleText = '#fff';
 
-  const assistantBubbleBg = darkMode ? '#262626' : '#E5E7EB'; // Burbuja asistente: gris oscuro/claro
+  // MODIFICACIONES CLAVE AQUÍ: Burbuja del asistente más sutil y con sombra
+  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)'; // Fondo casi invisible
   const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151'; // Texto: gris claro/oscuro
+  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)'; // Sombra sutil para perfilar
+
   const pageBg = darkMode ? '#171717' : '#F9FAFB'; // Fondo de página: casi negro/casi blanco
   const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6'; // Fondo sidebar: gris oscuro/claro
   const textColor = darkMode ? '#E0E0E0' : '#374151'; // Color de texto general
@@ -332,6 +335,14 @@ export default function ThaliaPage() {
       if (isMobile) {
         setShowMobileSidebar(false);
       }
+    }
+  };
+
+  // NUEVA FUNCIÓN: Manejar el envío con la tecla "Enter"
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) { // Si es Enter y no se presiona Shift
+      e.preventDefault(); // Evitar el salto de línea por defecto
+      handleSubmit(e as unknown as React.FormEvent); // Llamar a la función de envío
     }
   };
 
@@ -633,7 +644,12 @@ export default function ThaliaPage() {
           }}
         >
           {allMessagesToRender.map((msg, i) => (
-            <div key={`message-block-${i}`} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            <div
+              key={`message-block-${i}`}
+              // La referencia se pone aquí para que el scroll tenga en cuenta todo el bloque de mensaje, incluyendo adjunto.
+              ref={messageRefs[i]}
+              style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}
+            >
               {msg.role === 'user' && msg.fileAttachment && (
                 <div
                   style={{
@@ -695,17 +711,17 @@ export default function ThaliaPage() {
 
               {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !msg.fileAttachment) && (
                 <div
-                  ref={messageRefs[i]}
+                  // La referencia ya estaba bien aquí, pero la he movido al div padre para envolver el attachment también
                   style={{
                     alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                    background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
+                    background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg, // APLICADO: Fondo sutil
                     color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
                     padding: '0.75rem 1rem',
                     borderRadius: '1.25rem',
                     borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
                     borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
                     maxWidth: isMobile ? '85%' : '75%',
-                    boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
+                    boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, // APLICADO: Sombra sutil
                     position: 'relative',
                     transition: 'all 0.2s ease',
                     fontSize: isMobile ? '0.95rem' : 'inherit',
@@ -762,13 +778,13 @@ export default function ThaliaPage() {
             <div
               style={{
                 alignSelf: 'flex-start',
-                background: assistantBubbleBg,
+                background: assistantBubbleBg, // APLICADO: Fondo sutil
                 color: assistantBubbleText,
                 padding: '0.75rem 1.25rem',
                 borderRadius: '1.25rem',
                 borderTopLeftRadius: '0.5rem',
                 maxWidth: isMobile ? '85%' : '50%',
-                boxShadow: '0 2px 6px rgba(0,0,0,0.05)',
+                boxShadow: assistantBubbleShadow, // APLICADO: Sombra sutil
                 display: 'flex',
                 gap: '0.5rem',
                 alignItems: 'center',
@@ -926,6 +942,7 @@ export default function ThaliaPage() {
                 target.style.height = 'auto';
                 target.style.height = `${target.scrollHeight}px`;
               }}
+              onKeyDown={handleKeyDown} // APLICADO: Envío al presionar Enter
             />
             <button
               type="submit"
