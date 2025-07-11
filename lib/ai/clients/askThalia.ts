@@ -1,6 +1,7 @@
 // lib/ai/clients/askThalia.ts
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
-import type { AiIntent, ChatMessage, AttachedFile } from '@/lib/ai/types'; // Importa AttachedFile
+import type { AiIntent, ChatMessage } from '@/lib/ai/types';
+import type { AttachedFile } from '@/lib/ai/types'; // Asegúrate de importar AttachedFile
 
 const defaultPrompt = `You are Thalia, a creative AI specialized in ecommerce product presentation, branding, and visual optimization.
 
@@ -18,14 +19,14 @@ export async function askThalia(
   intent: AiIntent,
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
-  file?: AttachedFile // NUEVO PARÁMETRO OPCIONAL PARA EL ARCHIVO
+  files?: AttachedFile[] // ⭐ CAMBIO CLAVE: Ahora 'files' es un array opcional
 ): Promise<ReadableStream> { // Ahora devuelve un ReadableStream
   return await askBaseAI({
     prompt,
     intent,
     systemPrompt,
     history,
-    stream: true, // Indica que queremos streaming
-    file, // PASA EL ARCHIVO A askBaseAI
+    stream: true, // Indicamos que queremos streaming
+    files, // ⭐ PASAMOS EL ARRAY DE ARCHIVOS A askBaseAI
   });
 }

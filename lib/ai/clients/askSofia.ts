@@ -1,12 +1,7 @@
+// lib/ai/clients/askSofia.ts
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
-
-// ⭐ NUEVO TIPO PARA EL ARCHIVO ADJUNTO
-interface AttachedFile {
-  base64: string;
-  name: string;
-  type: string;
-}
+import type { AttachedFile } from '@/lib/ai/types'; // Asegúrate de importar AttachedFile
 
 const defaultPrompt = `You are Sofia, an AI marketing assistant for ecommerce stores.
 Your expertise: product catalog (descriptions, titles, upload, translate), SEO, FAQs, size guides, review summaries, AI image enhancement.
@@ -18,15 +13,14 @@ export async function askSofia(
   intent: AiIntent,
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
-  file?: AttachedFile // ⭐ NUEVO PARÁMETRO OPCIONAL PARA EL ARCHIVO
+  files?: AttachedFile[] // ⭐ CAMBIO CLAVE: Ahora 'files' es un array opcional
 ): Promise<ReadableStream> {
-  // askBaseAI ahora estará configurado para devolver un ReadableStream
   return await askBaseAI({
     prompt,
     intent,
     systemPrompt,
     history,
-    stream: true, // Nuevo parámetro para indicar que queremos streaming
-    file, // ⭐ PASAMOS EL ARCHIVO A askBaseAI
+    stream: true, // Indicamos que queremos streaming
+    files, // ⭐ PASAMOS EL ARRAY DE ARCHIVOS A askBaseAI
   });
 }

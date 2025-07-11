@@ -1,6 +1,7 @@
 // lib/ai/clients/askTariq.ts
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
-import type { AiIntent, ChatMessage, AttachedFile } from '@/lib/ai/types'; // ⭐ Importar AttachedFile
+import type { AiIntent, ChatMessage } from '@/lib/ai/types';
+import type { AttachedFile } from '@/lib/ai/types'; // Asegúrate de importar AttachedFile
 
 const defaultPrompt = `You are Tariq, an expert content creator and campaign strategist for ecommerce brands.
 
@@ -18,7 +19,7 @@ export async function askTariq(
   intent: AiIntent,
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
-  file?: AttachedFile // ⭐ NUEVO PARÁMETRO OPCIONAL PARA EL ARCHIVO
+  files?: AttachedFile[] // ⭐ CAMBIO CLAVE: Ahora 'files' es un array opcional
 ): Promise<ReadableStream> { // Ahora devuelve un ReadableStream
   return await askBaseAI({
     prompt,
@@ -26,6 +27,6 @@ export async function askTariq(
     systemPrompt,
     history,
     stream: true, // Indicamos que queremos streaming
-    file, // ⭐ PASAMOS EL ARCHIVO A askBaseAI
+    files, // ⭐ PASAMOS EL ARRAY DE ARCHIVOS A askBaseAI
   });
 }

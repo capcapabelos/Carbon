@@ -15,27 +15,30 @@ interface SummarizeMessage {
   content: string;
 }
 
-// ⭐ NUEVA INTERFAZ PARA EL BODY DE LA SOLICITUD CON ARCHIVO
+// ⭐ CAMBIO CLAVE AQUÍ: NUEVA INTERFAZ PARA EL BODY DE LA SOLICITUD CON ARCHIVOS (PLURAL)
 interface CiroRequest {
   prompt: string;
   userId: string;
   history: ChatMessage[]; // Mantenemos ChatMessage para el historial general
-  file?: { // Opcional, si se adjunta un archivo
+  files?: { // CAMBIO: Ahora es un array opcional de archivos
     base64: string;
     name: string;
     type: string;
-  };
+  }[]; // Array de adjuntos
 }
 
 export async function POST(req: NextRequest) {
-  const { prompt, userId, history, file } = await req.json() as CiroRequest; // Usamos CiroRequest
+  // ⭐ CAMBIO CLAVE AQUÍ: Desestructurar 'files' en plural
+  const { prompt, userId, history, files } = await req.json() as CiroRequest;
 
-  if (!prompt && !file) { // Si no hay prompt ni archivo, es un error
-    return NextResponse.json({ error: 'Missing prompt or file' }, { status: 400 });
+  // ⭐ CAMBIO: Si no hay prompt ni archivos, es un error
+  if (!prompt && (!files || files.length === 0)) {
+    return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
   }
 
-  // Define un prompt efectivo si solo hay un archivo
-  const effectivePrompt = prompt || (file ? `Analiza este ${file.type.split('/')[0]} adjunto llamado "${file.name}".` : 'Hola.');
+  // Define un prompt efectivo si solo hay un archivo o solo hay archivos sin prompt
+  // Si no hay prompt, pero hay archivos, creamos un prompt por defecto.
+  const effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
 
   const intent = detectCiroIntent(effectivePrompt, true); // Usa effectivePrompt
 
@@ -57,8 +60,8 @@ export async function POST(req: NextRequest) {
     console.warn('⚠️ No assistant_settings found for Ciro:', err);
   }
 
-  // ⭐ DETECTAR SI EL MENSAJE ES TRIVIAL (ahora solo si no hay archivo adjunto)
-  const isTrivialPrompt = !file && /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(effectivePrompt.trim());
+  // ⭐ CAMBIO: DETECTAR SI EL MENSAJE ES TRIVIAL (ahora solo si no hay archivos adjuntos)
+  const isTrivialPrompt = (!files || files.length === 0) && /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(effectivePrompt.trim());
 
   // ✅ CLAVE: Procesar el historial recibido del cliente y asegurar los tipos.
   // Filtramos y TRANSFORAMOS el historial para que coincida con el tipo esperado por summarizeChatHistory.
@@ -135,9 +138,8 @@ export async function POST(req: NextRequest) {
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 
   try {
-    // 💡 CAMBIO CLAVE: askCiro ahora devolverá un ReadableStream directamente.
-    // Pasamos el archivo a askCiro
-    const stream = await askCiro(effectivePrompt, intent, finalHistoryForLLM, systemPrompt, file);
+    // ⭐ CAMBIO CLAVE: askCiro ahora espera el array de 'files'
+    const stream = await askCiro(effectivePrompt, intent, finalHistoryForLLM, systemPrompt, files);
     
     return new NextResponse(stream, {
       headers: {

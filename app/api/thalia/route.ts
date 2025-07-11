@@ -1,4 +1,4 @@
-// app/api/assistant/thalia/route.ts
+// app/api/thalia/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { askThalia } from '@/lib/ai/clients/askThalia';
 import { detectThaliaIntent } from '@/lib/ai/intent/thalia';
@@ -14,29 +14,32 @@ interface SummarizeMessage {
   content: string;
 }
 
-// Interfaz para el body de la solicitud con archivo
+// ⭐ CAMBIO CLAVE AQUÍ: NUEVA INTERFAZ PARA EL BODY DE LA SOLICITUD CON ARCHIVOS (PLURAL)
 interface ThaliaRequest {
   prompt: string;
   userId: string;
   history: ChatMessage[]; // Mantenemos ChatMessage para el historial general
-  file?: { // Opcional, si se adjunta un archivo
+  files?: { // CAMBIO: Ahora es un array opcional de archivos
     base64: string;
     name: string;
     type: string;
-  };
+  }[]; // Array de adjuntos
 }
 
 export async function POST(req: NextRequest) {
-  const { prompt, userId, history, file } = await req.json() as ThaliaRequest; // Usa ThaliaRequest
+  // ⭐ CAMBIO CLAVE AQUÍ: Desestructurar 'files' en plural
+  const { prompt, userId, history, files } = await req.json() as ThaliaRequest;
 
-  if (!prompt && !file) { // Si no hay prompt ni archivo, es un error
-    return NextResponse.json({ error: 'Missing prompt or file' }, { status: 400 });
+  // ⭐ CAMBIO: Si no hay prompt ni archivos, es un error
+  if (!prompt && (!files || files.length === 0)) {
+    return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
   }
 
-  // Define un prompt efectivo si solo hay un archivo
-  const effectivePrompt = prompt || (file ? `Analiza este ${file.type.split('/')[0]} adjunto llamado "${file.name}".` : 'Hola.');
+  // Define un prompt efectivo si solo hay un archivo o solo hay archivos sin prompt
+  // Si no hay prompt, pero hay archivos, creamos un prompt por defecto.
+  const effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
 
-  const intent = detectThaliaIntent(effectivePrompt, true); // Usa effectivePrompt
+  const intent = detectThaliaIntent(effectivePrompt, true);
 
   let tone = 'friendly';
   let detailed = true;
@@ -56,8 +59,8 @@ export async function POST(req: NextRequest) {
     console.warn('⚠️ No assistant_settings found for Thalia:', err);
   }
 
-  // Detecta si el mensaje es trivial (ahora solo si no hay archivo adjunto)
-  const isTrivialPrompt = !file && /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(effectivePrompt.trim());
+  // Detecta si el mensaje es trivial (ahora solo si no hay archivos adjuntos)
+  const isTrivialPrompt = (!files || files.length === 0) && /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(effectivePrompt.trim());
 
   // Procesa el historial recibido del cliente y asegura los tipos.
   // Filtra y transforma el historial para que coincida con el tipo esperado por summarizeChatHistory.
@@ -100,10 +103,10 @@ export async function POST(req: NextRequest) {
           // Si el historial es corto, lo pasa tal cual, asegurando el tipo ChatMessage[]
           finalHistoryForLLM = processedClientHistory.map(msg => {
             return {
-              role: msg.role as Role, // Asegura el tipo Role
-              content: msg.content // Aquí msg.content es string
+              role: msg.role as Role,
+              content: msg.content
             }
-          }) as ChatMessage[]; // Aserción para asegurar que finalHistoryForLLM sea ChatMessage[]
+          }) as ChatMessage[];
           console.log('✅ API: Historial para Thalia enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
       }
   }
@@ -118,7 +121,7 @@ export async function POST(req: NextRequest) {
       tone: tone as 'friendly' | 'professional' | 'playful' | 'direct',
       detailed,
       userId,
-      prompt: effectivePrompt, // Usa effectivePrompt
+      prompt: effectivePrompt,
       isFirstMessage: chatHistoryLength === 0,
       chatHistoryLength: chatHistoryLength,
       accountStoreKey: 'blue',
@@ -130,8 +133,8 @@ export async function POST(req: NextRequest) {
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 
   try {
-    // Pasa el archivo a askThalia
-    const stream = await askThalia(effectivePrompt, intent, finalHistoryForLLM, systemPrompt, file);
+    // ⭐ CAMBIO CLAVE: askThalia ahora espera el array de 'files'
+    const stream = await askThalia(effectivePrompt, intent, finalHistoryForLLM, systemPrompt, files);
     
     return new NextResponse(stream, {
       headers: {

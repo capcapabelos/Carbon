@@ -1,7 +1,9 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, FileText, Image, FileSpreadsheet, XCircle } from 'lucide-react';
+// Eliminar FileText y FileSpreadsheet si solo se usan en las burbujas de mensaje con un solo archivo,
+// ya que la nueva lógica de adjuntos generales los hace innecesarios aquí.
+import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -10,12 +12,13 @@ import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 
+// Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
 interface ChatMessageWithFile extends ChatMessage {
-  fileAttachment?: {
+  fileAttachments?: { // CAMBIO: Ahora es un array para múltiples adjuntos
     name: string;
     type: string;
-    previewUrl?: string;
-  };
+    previewUrl?: string; // URL Base64 para imágenes o icono para documentos
+  }[];
 }
 
 export default function TariqPage() {
@@ -38,15 +41,19 @@ export default function TariqPage() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachment).length));
+  // messageRefs ajustado para el nuevo esquema de claves y posibles bloques de archivo
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length)); // CAMBIO: Adaptado para múltiples adjuntos
 
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
-  const [attachedFile, setAttachedFile] = useState<File | null>(null);
-  const [attachedFilePreview, setAttachedFilePreview] = useState<string | null>(null);
+
+  // CAMBIO: Ahora son arrays para múltiples archivos y previsualizaciones
+  const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
+  const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
+  const [selectedImage, setSelectedImage] = useState<string | null>(null); // NUEVO ESTADO para el modal de imagen en grande
 
   const primaryColor = '#C5B358';
   const accentColor = darkMode ? '#B8A04D' : '#AF9D4E';
@@ -132,30 +139,42 @@ export default function TariqPage() {
     }
   };
 
+  // CAMBIO: Manejador para el cambio de múltiples archivos
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setAttachedFile(file);
+    const files = Array.from(e.target.files || []); // Convertir FileList a array
+    let newFiles = [...attachedFiles];
+    let newPreviews = [...attachedFilePreviews];
+
+    for (const file of files) {
+      if (newFiles.length >= 3) { // Límite de 3 imágenes
+        alert(t('tariqPage.maxFilesWarning') || 'You can only attach up to 3 files.');
+        break;
+      }
+      newFiles.push(file);
+
       if (file.type.startsWith('image/')) {
         const reader = new FileReader();
         reader.onloadend = () => {
-          setAttachedFilePreview(reader.result as string);
+          newPreviews.push(reader.result as string);
+          setAttachedFilePreviews([...newPreviews]); // Asegurarse de actualizar el estado con el nuevo array
         };
         reader.readAsDataURL(file);
       } else {
-        setAttachedFilePreview(null);
+        // Para tipos de archivo no imagen, se podría usar un placeholder o ícono.
+        // Por simplicidad, por ahora no generamos previewUrl para no imágenes.
+        newPreviews.push(''); // Deja un espacio en el array de previews
       }
-      console.log('Attached file:', file.name, file.type);
-    } else {
-      setAttachedFile(null);
-      setAttachedFilePreview(null);
     }
+    setAttachedFiles(newFiles);
+    // Nota: setAttachedFilePreviews se actualiza asíncronamente dentro del reader.onloadend
+    // Por eso usamos una copia del array y lo actualizamos de forma inmutable.
   };
 
   const handleAttachFile = (fileType: 'image' | 'document') => {
     setShowAttachModal(false);
 
     if (fileInputRef.current) {
+      fileInputRef.current.multiple = true; // CAMBIO: Habilitar selección múltiple
       switch (fileType) {
         case 'image':
           fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
@@ -173,7 +192,8 @@ export default function TariqPage() {
     const value = inputRef.current?.value.trim();
     const trimmedValue = value || '';
 
-    if (!trimmedValue && !attachedFile) return;
+    // Si no hay texto ni archivos, no hacer nada
+    if (!trimmedValue && attachedFiles.length === 0) return; // CAMBIO: Verificar array de archivos
 
     if (!isLoaded || !user || !user.id) {
       setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('tariqPage.authError') }]);
@@ -183,44 +203,71 @@ export default function TariqPage() {
     const currentUserId = user.id;
 
     let userMessage: ChatMessageWithFile;
-    const contentParts: ContentPart[] = [];
+    const contentParts: ContentPart[] = []; // Para construir el contenido multimodal
+    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = []; // CAMBIO: Array para adjuntos del mensaje en UI
 
     if (trimmedValue) {
       contentParts.push({ type: 'text', text: trimmedValue });
     }
 
-    if (attachedFile) {
-      if (attachedFile.type.startsWith('image/')) {
-        contentParts.push({
-          type: 'image_url',
-          image_url: { url: attachedFilePreview || '' }
+    const filesToSend: { base64: string; name: string; type: string; }[] = []; // CAMBIO: Array para enviar al backend
+
+    // CAMBIO: Procesar cada archivo adjunto
+    for (let i = 0; i < attachedFiles.length; i++) {
+      const file = attachedFiles[i];
+      const previewUrl = attachedFilePreviews[i]; // Obtener la preview correspondiente
+
+      if (file.type.startsWith('image/')) {
+        // Asegúrate de que la previewUrl es válida para la imagen
+        if (previewUrl) {
+          contentParts.push({
+            type: 'image_url',
+            image_url: { url: previewUrl }
+          });
+        }
+        messageFileAttachments.push({
+          name: file.name,
+          type: file.type,
+          previewUrl: previewUrl || undefined, // Guardar la URL Base64 para la UI
+        });
+        // Convertir a Base64 para el backend. Esto se hará de forma asíncrona.
+        // Para simplificar, la conversión a Base64 se hace aquí mismo para cada archivo.
+        const reader = new FileReader();
+        const base64Promise = new Promise<string>((resolve, reject) => {
+          reader.onloadend = () => resolve(reader.result as string);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+        filesToSend.push({
+          base64: await base64Promise, // ESPERAR aquí para asegurar que el base64 está listo
+          name: file.name,
+          type: file.type,
         });
       } else {
+        // Para archivos que no son imágenes, agregar un marcador de posición de texto
         contentParts.push({
           type: 'text',
-          text: `[Attached file: ${attachedFile.name}, type: ${attachedFile.type}]`
+          text: `[Attached file: ${file.name}, type: ${file.type}]`
         });
+        messageFileAttachments.push({
+          name: file.name,
+          type: file.type,
+          previewUrl: undefined, // No preview para no-imágenes
+        });
+        // Si necesitas enviar documentos al backend, también deberías convertirlos a base64 aquí
       }
-      userMessage = {
-        role: 'user',
-        content: contentParts,
-        fileAttachment: {
-          name: attachedFile.name,
-          type: attachedFile.type,
-          previewUrl: attachedFilePreview || undefined,
-        }
-      };
-    } else {
-      userMessage = {
-        role: 'user',
-        content: trimmedValue,
-      };
     }
 
-    setMessages(prev => [...prev, userMessage]);
+    userMessage = {
+      role: 'user',
+      content: contentParts, // El contenido es un array de ContentPart
+      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined, // CAMBIO: Si hay adjuntos, asignarlos
+    };
+
+    setMessages(prev => [...prev, userMessage]); // Añadir el mensaje al chat
     if (inputRef.current) inputRef.current.value = '';
-    setAttachedFile(null);
-    setAttachedFilePreview(null);
+    setAttachedFiles([]); // Limpiar archivos adjuntos
+    setAttachedFilePreviews([]); // Limpiar previsualizaciones
 
     setLoading(true);
     setStreamingAssistantText(null);
@@ -228,6 +275,7 @@ export default function TariqPage() {
     let accumulatedContent = '';
 
     try {
+      // Procesar historial para el backend: Convertir ContentPart[] a string para summarizeChatHistory
       const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
         .map(m => ({
           role: m.role,
@@ -236,26 +284,16 @@ export default function TariqPage() {
             : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
         }));
 
-      const body: { prompt: string; userId: string; history: any[]; file?: { base64: string; name: string; type: string; }; } = {
-        prompt: trimmedValue,
+      // Preparar el cuerpo de la solicitud para el backend
+      const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = { // CAMBIO: 'file' a 'files' array
+        prompt: trimmedValue, // El texto del prompt principal
         userId: currentUserId,
         history: prevHistory,
       };
 
-      if (attachedFile) {
-        const reader = new FileReader();
-        const base64Promise = new Promise<string>((resolve, reject) => {
-          reader.onloadend = () => resolve(reader.result as string);
-          reader.onerror = reject;
-          reader.readAsDataURL(attachedFile);
-        });
-        const base64File = await base64Promise;
-
-        body.file = {
-          base64: base64File,
-          name: attachedFile.name,
-          type: attachedFile.type,
-        };
+      // CAMBIO: Si hay archivos para enviar, añadirlos al body
+      if (filesToSend.length > 0) {
+        body.files = filesToSend;
       }
 
 
@@ -320,8 +358,9 @@ export default function TariqPage() {
     setHistoryItems([]);
     setSaveAnimationStatus({});
     setStreamingAssistantText(null);
-    setAttachedFile(null);
-    setAttachedFilePreview(null);
+    setAttachedFiles([]); // CAMBIO: Limpiar array de archivos adjuntos
+    setAttachedFilePreviews([]); // CAMBIO: Limpiar array de previsualizaciones
+    setSelectedImage(null); // Limpiar imagen en modal
     if (isMobile) {
       setShowMobileSidebar(false);
     }
@@ -661,68 +700,74 @@ export default function TariqPage() {
                 width: 'fit-content',
               }}
             >
-              {/* Block for attachment (IMAGE or DOCUMENT) */}
-              {msg.role === 'user' && msg.fileAttachment && (
+              {/* CAMBIO: Bloque para MÚLTIPLES adjuntos enviados */}
+              {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
                 <div
                   style={{
-                    alignSelf: 'flex-end',
-                    maxWidth: isMobile ? '85%' : '300px',
-                    width: 'fit-content',
+                    alignSelf: 'flex-end', // Siempre a la derecha para mensajes de usuario
                     display: 'flex',
-                    flexDirection: 'column',
-                    borderRadius: '0.75rem',
-                    overflow: 'hidden',
-                    backgroundColor: msg.fileAttachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
-                    padding: msg.fileAttachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
-                    boxShadow: msg.fileAttachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
-                    border: msg.fileAttachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
+                    flexDirection: 'column', // Los adjuntos se apilan
+                    gap: '0.5rem',
+                    maxWidth: isMobile ? '90%' : '75%',
                   }}
                 >
-                  {msg.fileAttachment.previewUrl && msg.fileAttachment.type.startsWith('image/') ? (
-                    <img
-                      src={msg.fileAttachment.previewUrl}
-                      alt={`Attached file: ${msg.fileAttachment.name}`}
+                  {msg.fileAttachments.map((attachment, idx) => (
+                    <div
+                      key={`attachment-${i}-${idx}`}
                       style={{
-                        maxWidth: '100%',
-                        maxHeight: '180px',
-                        width: 'auto',
-                        height: 'auto',
-                        display: 'block',
-                        borderRadius: '0.4rem',
-                        objectFit: 'contain',
-                        boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
-                        border: 'none',
+                        borderRadius: '0.75rem',
+                        overflow: 'hidden',
+                        backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
+                        padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
+                        boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
+                        border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
+                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default', // Cursor de puntero para imágenes
                       }}
-                    />
-                  ) : (
-                    <div style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.75rem',
-                      flexGrow: 1,
-                      color: textColor,
-                      fontSize: '0.9rem',
-                    }}>
-                      {/* Specific icons for documents: Keep FileText and FileSpreadsheet imported for this */}
-                      {msg.fileAttachment.type.includes('pdf') ? (
-                        <FileText size={24} color={primaryColor} />
-                      ) : msg.fileAttachment.type.includes('spreadsheet') || msg.fileAttachment.type.includes('excel') ? (
-                        <FileSpreadsheet size={24} color="#27AE60" />
-                      ) : msg.fileAttachment.type.includes('word') || msg.fileAttachment.type.includes('document') ? (
-                        <FileText size={24} color="#2196F3" />
+                      onClick={() => { // Click para abrir la imagen en grande
+                        if (attachment.type.startsWith('image/') && attachment.previewUrl) {
+                          setSelectedImage(attachment.previewUrl);
+                        }
+                      }}
+                    >
+                      {attachment.previewUrl && attachment.type.startsWith('image/') ? (
+                        <img
+                          src={attachment.previewUrl}
+                          alt={`Attached file: ${attachment.name}`}
+                          style={{
+                            maxWidth: '100%',
+                            maxHeight: '180px',
+                            width: 'auto',
+                            height: 'auto',
+                            display: 'block',
+                            borderRadius: '0.4rem',
+                            objectFit: 'contain',
+                            boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
+                            border: 'none',
+                          }}
+                        />
                       ) : (
-                        <Paperclip size={24} color={primaryColor} />
+                        <div style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.75rem',
+                          flexGrow: 1,
+                          color: textColor,
+                          fontSize: '0.9rem',
+                        }}>
+                          {/* CAMBIO: Usar Paperclip genérico en lugar de iconos específicos que no están importados en los asistentes de varias imágenes */}
+                          <Paperclip size={24} color={primaryColor} />
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {attachment.name}
+                          </span>
+                        </div>
                       )}
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {msg.fileAttachment.name}
-                      </span>
                     </div>
-                  )}
+                  ))}
                 </div>
               )}
 
               {/* Block for message text (NORMAL BUBBLE) */}
-              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !msg.fileAttachment) && (
+              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !(msg.fileAttachments && msg.fileAttachments.length > 0)) && ( // CAMBIO: Muestra el texto si hay texto O no hay adjuntos
                 <div
                   style={{
                     alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
@@ -791,13 +836,13 @@ export default function TariqPage() {
             <div
               style={{
                 alignSelf: 'flex-start',
-                background: assistantBubbleBg, // Aplicado el nuevo fondo sutil
+                background: assistantBubbleBg,
                 color: assistantBubbleText,
                 padding: '0.75rem 1.25rem',
                 borderRadius: '1.25rem',
                 borderTopLeftRadius: '0.5rem',
                 maxWidth: isMobile ? '85%' : '50%',
-                boxShadow: assistantBubbleShadow, // Aplicada la nueva sombra sutil
+                boxShadow: assistantBubbleShadow,
                 display: 'flex',
                 gap: '0.5rem',
                 alignItems: 'center',
@@ -836,63 +881,76 @@ export default function TariqPage() {
             ref={fileInputRef}
             onChange={onFileChange}
             style={{ display: 'none' }}
+            multiple // CAMBIO: Permite la selección de múltiples archivos
           />
 
-          {/* Attached file preview (if any) */}
-          {attachedFile && (
+          {/* CAMBIO: Previsualización de archivos adjuntos (si hay alguno) */}
+          {attachedFiles.length > 0 && (
             <div style={{
               display: 'flex',
-              alignItems: 'center',
-              padding: '0.4rem 0.6rem',
-              gap: '0.5rem',
-              backgroundColor: darkMode ? '#2d3748' : '#fff',
-              border: `1px solid ${modalBorder}`,
-              borderRadius: '0.5rem',
-              maxWidth: isMobile ? '80%' : '350px',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
-              transition: 'all 0.2s ease',
+              flexWrap: 'wrap', // Permite que las previsualizaciones salten de línea
+              gap: '0.5rem', // Espacio entre las miniaturas
+              marginBottom: '0.5rem', // Espacio por debajo de las previsualizaciones
             }}>
-              {attachedFilePreview && attachedFile.type.startsWith('image/') ? (
-                <img src={attachedFilePreview} alt="Preview" style={{
-                  width: '24px',
-                  height: '24px',
-                  objectFit: 'cover',
-                  borderRadius: '0.25rem',
-                  flexShrink: 0
-                }} />
-              ) : (
-                <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
-              )}
-              <span style={{
-                flexGrow: 1,
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                fontSize: '0.8rem',
-                color: textColor,
-              }}>
-                {attachedFile.name}
-              </span>
-              <button
-                type="button"
-                onClick={() => { setAttachedFile(null); setAttachedFilePreview(null); }}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: textColor,
-                  cursor: 'pointer',
-                  padding: '0.1rem',
+              {attachedFiles.map((file, index) => (
+                <div key={`preview-${index}`} style={{
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  borderRadius: '50%',
-                  flexShrink: 0,
-                  userSelect: 'none',
-                }}
-                title="Eliminar adjunto"
-              >
-                <XCircle size={14} />
-              </button>
+                  padding: '0.4rem 0.6rem',
+                  gap: '0.5rem',
+                  backgroundColor: darkMode ? '#2d3748' : '#fff',
+                  border: `1px solid ${modalBorder}`,
+                  borderRadius: '0.5rem',
+                  maxWidth: isMobile ? '80%' : '350px',
+                  boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
+                  transition: 'all 0.2s ease',
+                }}>
+                  {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
+                    <img src={attachedFilePreviews[index]} alt="Preview" style={{
+                      width: '24px',
+                      height: '24px',
+                      objectFit: 'cover',
+                      borderRadius: '0.25rem',
+                      flexShrink: 0
+                    }} />
+                  ) : (
+                    <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
+                  )}
+                  <span style={{
+                    flexGrow: 1,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    fontSize: '0.8rem',
+                    color: textColor,
+                  }}>
+                    {file.name}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachedFiles(prev => prev.filter((_, i) => i !== index));
+                      setAttachedFilePreviews(prev => prev.filter((_, i) => i !== index));
+                    }}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: textColor,
+                      cursor: 'pointer',
+                      padding: '0.1rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      borderRadius: '50%',
+                      flexShrink: 0,
+                      userSelect: 'none',
+                    }}
+                    title="Eliminar adjunto"
+                  >
+                    <XCircle size={14} />
+                  </button>
+                </div>
+              ))}
             </div>
           )}
 
@@ -961,7 +1019,7 @@ export default function TariqPage() {
                 target.style.height = 'auto';
                 target.style.height = `${target.scrollHeight}px`;
               }}
-              onKeyDown={handleKeyDown} // AÑADIDO: Envío al presionar Enter
+              onKeyDown={handleKeyDown}
             />
             {/* Send button */}
             <button
@@ -1051,6 +1109,77 @@ export default function TariqPage() {
           )}
         </form>
       </section>
+
+      {/* CAMBIO: Modal para ver imagen en grande */}
+      {selectedImage && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            width: '100%',
+            height: '100%',
+            backgroundColor: 'rgba(0, 0, 0, 0.85)', // Fondo oscuro y semi-transparente
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            zIndex: 200, // Por encima de todo
+            backdropFilter: 'blur(5px)', // Efecto de desenfoque
+            animation: 'fadeIn 0.3s forwards',
+          }}
+          onClick={() => setSelectedImage(null)} // Cerrar al hacer clic fuera de la imagen
+        >
+          <style>{`
+            @keyframes fadeIn {
+              from { opacity: 0; }
+              to { opacity: 1; }
+            }
+          `}</style>
+          <img
+            src={selectedImage}
+            alt="Vista previa de la imagen"
+            style={{
+              maxWidth: '90%',
+              maxHeight: '90%',
+              objectFit: 'contain',
+              borderRadius: '0.75rem',
+              boxShadow: '0 8px 30px rgba(0,0,0,0.5)',
+              userSelect: 'none',
+              animation: 'zoomIn 0.3s forwards',
+            }}
+            onClick={(e) => e.stopPropagation()} // Evitar que el clic en la imagen cierre el modal
+          />
+          <style>{`
+            @keyframes zoomIn {
+              from { transform: scale(0.9); opacity: 0.8; }
+              to { transform: scale(1); opacity: 1; }
+            }
+          `}</style>
+          <button
+            onClick={() => setSelectedImage(null)}
+            style={{
+              position: 'absolute',
+              top: isMobile ? '10px' : '20px',
+              right: isMobile ? '10px' : '20px',
+              background: 'rgba(255, 255, 255, 0.2)',
+              border: 'none',
+              borderRadius: '50%',
+              padding: '10px',
+              cursor: 'pointer',
+              color: '#fff',
+              fontSize: '1.5rem',
+              display: 'flex',
+              justifyContent: 'center',
+              alignItems: 'center',
+              transition: 'background-color 0.2s ease',
+            }}
+            onMouseEnter={e => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.4)'}
+            onMouseLeave={e => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.2)'}
+          >
+            <XCircle size={30} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

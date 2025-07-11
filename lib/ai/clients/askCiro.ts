@@ -17,7 +17,7 @@ export async function askCiro(
   intent: AiIntent,
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
-  file?: AttachedFile // ⭐ NUEVO PARÁMETRO OPCIONAL PARA EL ARCHIVO
+  files?: AttachedFile[] // ⭐ CAMBIO CLAVE: Ahora 'files' es un array opcional
 ): Promise<ReadableStream> { // 💡 CAMBIO: Ahora devuelve un ReadableStream
   // askBaseAI ahora estará configurado para devolver un ReadableStream
   return await askBaseAI({
@@ -26,6 +26,6 @@ export async function askCiro(
     systemPrompt,
     history,
     stream: true, // ✅ Indicamos que queremos streaming
-    file, // ⭐ PASAMOS EL ARCHIVO A askBaseAI
+    files, // ⭐ PASAMOS EL ARRAY DE ARCHIVOS A askBaseAI
   });
 }
