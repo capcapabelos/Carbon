@@ -1,186 +1,244 @@
 /* Estilos del contenedor principal de la cuadrícula */
 .gridSection {
- padding: 4rem 1rem;
- overflow: hidden;
- position: relative;
- max-width: 1200px;
- margin: 0 auto;
- transition: background-color 0.3s ease;
+  padding: 4rem 1rem;
+  overflow: hidden;
+  position: relative;
+  max-width: 1200px;
+  margin: 0 auto;
+  transition: background-color 0.3s ease;
 }
 
 /* Título de la sección */
 .sectionTitle {
- text-align: center;
- font-size: clamp(1.8rem, 3.5vw, 2.8rem);
- font-weight: 600;
- line-height: 1.2;
- letter-spacing: -0.02em;
- background: linear-gradient(45deg, var(--gradient-start), var(--gradient-end));
- -webkit-background-clip: text;
- -webkit-text-fill-color: transparent;
- margin-bottom: 3rem;
- padding: 0 1rem;
- text-shadow: none;
+  text-align: center;
+  font-size: clamp(1.8rem, 3.5vw, 2.8rem);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  background: linear-gradient(45deg, var(--gradient-start), var(--gradient-end));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  margin-bottom: 3rem;
+  padding: 0 1rem;
+  text-shadow: none;
 }
 
 /* Contenedor de la cuadrícula para las tarjetas */
 .cardGrid {
- display: grid;
- /* Mantenemos el minmax, pero esto podría necesitar un ajuste fino si las tarjetas no son del mismo ancho */
- grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-
- /* ***** CAMBIOS CLAVE AQUÍ: column-gap a 0 para pegarlas lateralmente ***** */
- row-gap: 1.25rem;  /* Mantenemos el espacio vertical que te gusta */
- column-gap: 0;    /* ¡Eliminamos el espacio HORIZONTAL por completo! */
-
- justify-items: center;
- align-items: stretch;
- /* Podríamos necesitar reducir este padding si los bordes del grid aún dejan mucho espacio */
- padding: 0 0; /* Lo reducimos también para pegar las tarjetas a los bordes del grid */
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  row-gap: 1.25rem;
+  column-gap: 0;
+  justify-items: center;
+  align-items: stretch;
+  padding: 0 0;
 }
 
 /* Estilos para las cards individuales */
 .card {
- position: relative;
- display: flex;
- flex-direction: column;
- height: 380px; /* Mantener fijo para mismo alto */
- width: 100%; /* Permitir que el grid controle el ancho */
- max-width: 360px; /* Mantener el máximo ancho, pero la columna intentará llenarlo */
- padding: 2rem;
- border-radius: 1.5rem;
- overflow: hidden;
- box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1), 0 0 15px rgba(0, 0, 0, 0.05);
- transition: transform 0.3s ease, box-shadow 0.3s ease, background-color 0.3s ease;
- text-decoration: none;
- color: inherit;
- will-change: transform, box-shadow;
- cursor: default;
- box-sizing: border-box; /* Asegura que padding y border se incluyan en el ancho/alto */
- margin: 0; /* Aseguramos que no haya márgenes extra en las tarjetas */
+  position: relative; /* Muy importante para posicionar la flecha */
+  display: flex;
+  flex-direction: column;
+  height: 380px; /* Mantener fijo para mismo alto */
+  width: 100%;
+  max-width: 360px;
+  padding: 2rem;
+  border-radius: 1.5rem;
+  overflow: hidden;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1), 0 0 15px rgba(0, 0, 0, 0.05);
+  transition: transform 0.3s ease, box-shadow 0.3s ease, background-color 0.3s ease;
+  text-decoration: none;
+  color: inherit;
+  will-change: transform, box-shadow;
+  cursor: pointer;
+  box-sizing: border-box;
+  margin: 0;
 }
 
-/* ELIMINAMOS EL EFECTO HOVER DE LAS CARDS */
+/* Restaura el efecto hover si lo deseas, o déjalo sin efecto visual */
 .card:hover {
- transform: none;
- box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1), 0 0 15px rgba(0, 0, 0, 0.05);
+  transform: translateY(-5px); /* Un sutil levantamiento */
+  box-shadow: 0 15px 40px rgba(0, 0, 0, 0.15), 0 0 20px rgba(0, 0, 0, 0.08); /* Sombra más pronunciada */
 }
 
 /* Card Header - Text Content */
 .cardHeader {
- flex-grow: 1;
- display: flex;
- flex-direction: column;
- align-items: flex-start;
- text-align: left;
- z-index: 2;
- position: relative;
- padding-bottom: 20px;
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  z-index: 2;
+  position: relative;
+  padding-bottom: 20px;
 }
 
 .cardHeader h3 {
- font-size: clamp(1.8rem, 3vw, 2.5rem);
- font-weight: 700;
- margin-bottom: 0.5rem;
- line-height: 1.2;
- color: #fff;
+  font-size: clamp(1.8rem, 3vw, 2.5rem);
+  font-weight: 700;
+  margin-bottom: 0.5rem;
+  line-height: 1.2;
+  color: #fff;
 }
 
 .cardHeader p {
- font-size: clamp(0.9rem, 1.5vw, 1.1rem);
- color: rgba(255, 255, 255, 0.8);
+  font-size: clamp(0.9rem, 1.5vw, 1.1rem);
+  color: rgba(255, 255, 255, 0.8);
 }
 
 .cardHeader .tagline {
- display: none;
- margin-top: 0;
+  display: none;
+  margin-top: 0;
 }
 
 /* Card Image - Middle Positioning, Mucho Más Grande, Más Abajo (cortada por la cintura) */
 .cardImage {
- position: absolute;
- left: 50%;
- transform: translateX(-50%);
- /* Aumenta el tamaño para que la figura sea mucho más grande */
- width: 450px; /* Tamaño más grande para la imagen */
- height: 500px; /* Ajusta la altura para que la proporción sea adecuada para el corte */
- /* Mueve la imagen más abajo para que se corte por debajo de la cintura */
- bottom: -70px; /* Ajusta este valor para controlar cuánto se corta la figura */
- border-radius: 0;
- background-color: transparent;
- box-shadow: none;
- display: flex;
- align-items: flex-end;
- justify-content: center;
- z-index: 1;
- overflow: hidden;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 650px; /* Mantener el tamaño que te gustó */
+  height: 700px; /* Mantener el tamaño que te gustó */
+  bottom: -100px; /* ANTES: -130px; Ahora es MENOS NEGATIVO para bajar la línea de corte */
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  z-index: 1;
+  overflow: hidden;
 }
 
 /* Estilos de la imagen del agente */
 .agentImage {
- width: 100%;
- height: 100%;
- object-fit: contain;
- object-position: center bottom; /* Asegura que la parte inferior de la imagen se alinee con la parte inferior del contenedor */
- opacity: 1;
- transition: opacity 0.3s ease;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center bottom; /* Asegura que la parte inferior de la imagen se alinee con la parte inferior del contenedor */
+  opacity: 1;
+  transition: opacity 0.3s ease;
+}
+
+/* --- Estilos para la flecha --- */
+
+/* Contenedor de la flecha */
+.arrowContainer {
+  position: absolute;
+  top: 15px; /* Ajusta para la posición vertical desde arriba */
+  right: 15px; /* Ajusta para la posición horizontal desde la derecha */
+  width: 40px; /* Tamaño del contenedor de la flecha */
+  height: 40px; /* Tamaño del contenedor de la flecha */
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background-color: rgba(255, 255, 255, 0.2); /* Fondo semitransparente para la flecha */
+  border-radius: 50%; /* Para que sea un círculo, si lo deseas */
+  opacity: 0; /* Por defecto, la flecha está oculta */
+  transform: translate(10px, -10px); /* Ligeramente fuera de la vista para la animación */
+  transition: opacity 0.3s ease-out, transform 0.3s ease-out; /* Transición suave */
+  z-index: 3; /* Asegura que la flecha esté por encima de otros elementos si es necesario */
+}
+
+/* Clase para hacer la flecha visible */
+.arrowVisible {
+  opacity: 1; /* Hace la flecha visible */
+  transform: translate(0, 0); /* Mueve la flecha a su posición final */
+}
+
+/* Estilos para el icono SVG de la flecha */
+.arrowIcon {
+  width: 24px; /* Tamaño del SVG */
+  height: 24px; /* Tamaño del SVG */
+  color: white; /* Color de la flecha (se puede poner fill="white" en el SVG directamente también) */
+  transform: rotate(45deg); /* Gira la flecha para que apunte a la esquina superior derecha */
 }
 
 /* Media Queries */
 @media (max-width: 1023px) {
- .cardGrid {
- grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
- row-gap: 1rem;  /* Espacio vertical para tablets */
- column-gap: 0; /* Espacio horizontal CERO para tablets */
- }
- .cardImage {
- width: 380px; /* Ajuste para tablets */
- height: 430px; /* Ajuste para tablets */
- bottom: -50px; /* Ajuste para tablets */
- }
+  .cardGrid {
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    row-gap: 1rem;
+    column-gap: 0;
+  }
+  .cardImage {
+    width: 550px;
+    height: 600px;
+    bottom: -70px; /* ANTES: -95px; Ahora es MENOS NEGATIVO */
+  }
+  .arrowContainer {
+    width: 35px;
+    height: 35px;
+    top: 12px;
+    right: 12px;
+  }
+  .arrowIcon {
+    width: 20px;
+    height: 20px;
+  }
 }
 
 @media (max-width: 767px) {
- .cardGrid {
- grid-template-columns: 1fr; /* Una sola columna en móvil */
- gap: 1rem; /* Mantenemos un espacio razonable entre tarjetas apiladas verticalmente */
- padding: 0 10px;
- }
- .sectionTitle {
- font-size: clamp(1.5rem, 6vw, 2.5rem);
- }
- .card { height: 350px;
- padding: 1.5rem;
- }
- .cardHeader h3 {
- font-size: 1.5rem;
- }
- .cardHeader p {
-margin-bottom: 0.25rem;
- }
- .cardImage {
- width: 320px; /* Ajuste para móviles */
- height: 370px; /* Ajuste para móviles */
- bottom: -40px; /* Ajuste para móviles */
- }
+  .cardGrid {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+    padding: 0 10px;
+  }
+  .sectionTitle {
+    font-size: clamp(1.5rem, 6vw, 2.5rem);
+  }
+  .card {
+    height: 350px;
+    padding: 1.5rem;
+  }
+  .cardHeader h3 {
+    font-size: 1.5rem;
+  }
+  .cardHeader p {
+    margin-bottom: 0.25rem;
+  }
+  .cardImage {
+    width: 450px;
+    height: 500px;
+    bottom: -50px; /* ANTES: -75px; Ahora es MENOS NEGATIVO */
+  }
+  .arrowContainer {
+    width: 30px;
+    height: 30px;
+    top: 10px;
+    right: 10px;
+  }
+  .arrowIcon {
+    width: 18px;
+    height: 18px;
+  }
 }
 
 @media (max-width: 480px) {
- .card {
- height: auto;
- min-height: 300px;
- padding: 1rem;
- }
- .cardHeader h3 {
- font-size: 1.3rem;
- }
- .cardHeader p {
- font-size: 0.8rem;
- margin-bottom: 0.2rem;
- }
- .cardImage {
- width: 260px; /* Ajuste para móviles muy pequeños */
- height: 300px; /* Ajuste para móviles muy pequeños */
- bottom: -30px; /* Ajuste para móviles muy pequeños */
- }
+  .card {
+    height: auto;
+    min-height: 300px;
+    padding: 1rem;
+  }
+  .cardHeader h3 {
+    font-size: 1.3rem;
+  }
+  .cardHeader p {
+    font-size: 0.8rem;
+    margin-bottom: 0.2rem;
+  }
+  .cardImage {
+    width: 340px;
+    height: 390px;
+    bottom: -35px; /* ANTES: -60px; Ahora es MENOS NEGATIVO */
+  }
+  .arrowContainer {
+    width: 28px;
+    height: 28px;
+    top: 8px;
+    right: 8px;
+  }
+  .arrowIcon {
+    width: 16px;
+    height: 16px;
+  }
 }

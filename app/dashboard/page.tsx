@@ -1,3 +1,4 @@
+// ... (imports existentes)
 'use client';
 
 import Link from 'next/link';
@@ -12,7 +13,7 @@ interface AgentCard {
   name: string;
   label: string;
   role: string;
-  tagline: string; 
+  tagline: string;
   gradientStart: string;
   gradientEnd: string;
   imageSrc: string;
@@ -22,10 +23,10 @@ const cards: AgentCard[] = [
   {
     name: 'sofia',
     label: 'Sofía',
-    role: 'Entrenadora Personal', // Se mantiene el rol de Mara
-    tagline: 'Organiza tu día, potencia tu enfoque.', // Tagline original de Sofía (aunque oculto por CSS)
-    gradientStart: '#f83600', // Colores originales de Sofía
-    gradientEnd: '#f9d423', // Colores originales de Sofía
+    role: 'Entrenadora Personal',
+    tagline: 'Organiza tu día, potencia tu enfoque.',
+    gradientStart: '#f83600',
+    gradientEnd: '#f9d423',
     imageSrc: '/avatars/sofia-image.png',
   },
   {
@@ -33,26 +34,28 @@ const cards: AgentCard[] = [
     label: 'Echo',
     role: 'Compañero Creativo',
     tagline: 'Inspira ideas, desata tu imaginación.',
-    gradientStart: '#0A4A0A', // Verde Oscuro
-    gradientEnd: '#6DD86D', // Verde Claro
+    gradientStart: '#0A4A0A',
+    gradientEnd: '#6DD86D',
     imageSrc: '/avatars/echo-image.png',
   },
   {
     name: 'ciro',
     label: 'Ciro',
-    role: 'Entrenadora Personal', // Se mantiene el rol de Mara
-    tagline: 'Tu aliado para una vida equilibrada.', // Tagline original de Ciro (aunque oculto por CSS)
-    gradientStart: '#00c6ff', // Colores originales de Ciro
-    gradientEnd: '#0072ff', // Colores originales de Ciro
+    role: 'Entrenadora Personal',
+    tagline: 'Tu aliado para una vida equilibrada.',
+    gradientStart: '#00c6ff',
+    gradientEnd: '#0072ff',
     imageSrc: '/avatars/ciro-image.png',
   },
   {
     name: 'tariq',
     label: 'Tariq',
-    role: 'Entrenadora Personal', // Se mantiene el rol de Mara
-    tagline: 'Optimiza tus inversiones y ahorros.', // Tagline original de Tariq (aunque oculto por CSS)
-    gradientStart: '#FFA500', // Colores originales de Tariq
-    gradientEnd: '#FFD700', // Colores originales de Tariq
+    role: 'Entrenadora Personal',
+    tagline: 'Optimiza tus inversiones y ahorros.',
+    // INICIO DE CAMBIOS PARA TARIQ: Degradado de la imagen, de claro a oscuro
+    gradientStart: '#E1AC11', 
+    gradientEnd: '#835315',  
+    // FIN DE CAMBIOS PARA TARIQ
     imageSrc: '/avatars/tariq-image.png',
   },
   {
@@ -60,17 +63,17 @@ const cards: AgentCard[] = [
     label: 'Mara',
     role: 'Entrenadora Personal',
     tagline: 'Define metas, celebra victorias.',
-    gradientStart: '#1cd8d2', // Verde Azulado
-    gradientEnd: '#93edc7', // Verde Claro
+    gradientStart: '#007f8c',
+    gradientEnd: '#00c6a5',
     imageSrc: '/avatars/mara-image.png',
   },
   {
     name: 'thalia',
     label: 'Thalia',
-    role: 'Entrenadora Personal', // Se mantiene el rol de Mara
-    tagline: 'Adquiere nuevas habilidades, expande tu mente.', // Tagline original de Thalia (aunque oculto por CSS)
-    gradientStart: '#7f00ff', // Colores originales de Thalia
-    gradientEnd: '#e100ff', // Colores originales de Thalia
+    role: 'Entrenadora Personal',
+    tagline: 'Adquiere nuevas habilidades, expande tu mente.',
+    gradientStart: '#7f00ff',
+    gradientEnd: '#e100ff',
     imageSrc: '/avatars/thalia-image.png',
   },
 ];
@@ -81,11 +84,14 @@ export default function DashboardHome() {
   const [displayedUserName, setDisplayedUserName] = useState<string | null>(null);
   const [loadingUserName, setLoadingUserName] = useState(true);
 
+  // Nuevo estado para controlar qué tarjeta tiene el cursor encima
+  const [hoveredCard, setHoveredCard] = useState<string | null>(null);
+
   useEffect(() => {
     const loadUserName = async () => {
       if (isLoaded && user?.id) {
         try {
-          const storeKey = 'blue'; 
+          const storeKey = 'blue';
           const response = await fetch(`/api/brain?userId=${user.id}&storeKey=${storeKey}`);
           const data = await response.json();
 
@@ -132,36 +138,95 @@ export default function DashboardHome() {
 
   return (
     <div className={cardGridStyles.gridSection}>
-      <h1 className={cardGridStyles.sectionTitle}>
-        {greetingText}
-      </h1>
+      <h1 className={cardGridStyles.sectionTitle}>{greetingText}</h1>
 
       <div className={cardGridStyles.cardGrid}>
-        {cards.map((card) => (
-          <Link href={`/dashboard/${card.name}`} passHref key={card.name}>
-            <div
-              className={cardGridStyles.card}
-              style={{ background: `linear-gradient(135deg, ${card.gradientStart}, ${card.gradientEnd})` }}
-              aria-label={`Ir al dashboard de ${card.label}`}
-            >
-              <div className={cardGridStyles.cardHeader}>
-                <h3>{card.label}</h3>
-                <p>{card.role}</p>
-                {/* ELIMINADO: <p className={cardGridStyles.tagline}>{card.tagline}</p> */}
+        {cards.map((card) => {
+          // Default styles for cardImage (if not Mara/Thalia/Tariq/Sofia)
+          let currentCardImageWidth = 650; // Default from CSS module
+          let currentCardImageHeight = 700; // Default from CSS module
+          let currentCardImageBottom = -100; // Default from CSS module
+          let currentTransformX = -50; // Default transformX
+
+          // Apply overrides for specific cards
+          if (card.name === 'sofia') {
+            currentCardImageWidth = 660;
+            currentCardImageHeight = 710;
+            currentCardImageBottom = -90;
+            currentTransformX = -50;
+          } else if (card.name === 'mara') {
+            currentCardImageWidth = 680;
+            currentCardImageHeight = 730;
+            currentCardImageBottom = -75;
+            currentTransformX = -50;
+          } else if (card.name === 'thalia') {
+            currentCardImageWidth = 650;
+            currentCardImageHeight = 700;
+            currentCardImageBottom = -70;
+            currentTransformX = -50;
+          } else if (card.name === 'tariq') {
+            currentCardImageWidth = 640;
+            currentCardImageHeight = 690;
+            currentCardImageBottom = -75;
+            currentTransformX = -50;
+          }
+
+          return (
+            <Link href={`/dashboard/${card.name}`} passHref key={card.name}>
+              <div
+                className={cardGridStyles.card}
+                style={{
+                  background: `linear-gradient(135deg, ${card.gradientStart}, ${card.gradientEnd})`
+                }}
+                aria-label={`Ir al dashboard de ${card.label}`}
+                // Eventos para controlar el hover
+                onMouseEnter={() => setHoveredCard(card.name)}
+                onMouseLeave={() => setHoveredCard(null)}
+              >
+                <div className={cardGridStyles.cardHeader}>
+                  <h3>{card.label}</h3>
+                  <p>{card.role}</p>
+                  {/* ELIMINADO: <p className={cardGridStyles.tagline}>{card.tagline}</p> */}
+                </div>
+                {/* Apply dynamic styles directly to cardImage div */}
+                <div
+                  className={cardGridStyles.cardImage}
+                  style={{
+                    width: `${currentCardImageWidth}px`,
+                    height: `${currentCardImageHeight}px`,
+                    bottom: `${currentCardImageBottom}px`,
+                    transform: `translateX(${currentTransformX}%)`,
+                  }}
+                >
+                  <Image
+                    src={card.imageSrc}
+                    alt={`${card.label} icon`}
+                    width={currentCardImageWidth}
+                    height={currentCardImageHeight}
+                    className={cardGridStyles.agentImage}
+                    priority
+                  />
+                </div>
+                {/* Contenedor de la flecha, visible solo al hacer hover */}
+                <div
+                  className={`${cardGridStyles.arrowContainer} ${
+                    hoveredCard === card.name ? cardGridStyles.arrowVisible : ''
+                  }`}
+                >
+                  {/* Aquí puedes usar un SVG de flecha o un elemento CSS para la flecha */}
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="white"
+                    className={cardGridStyles.arrowIcon}
+                  >
+                    <path d="M16.172 11L10.808 5.636 12.222 4.222 20 12l-7.778 7.778-1.414-1.414L16.172 13H4v-2z" />
+                  </svg>
+                </div>
               </div>
-              <div className={cardGridStyles.cardImage}>
-                <Image
-                  src={card.imageSrc}
-                  alt={`${card.label} icon`}
-                  width={500} 
-                  height={500} 
-                  className={cardGridStyles.agentImage}
-                  priority
-                />
-              </div>
-            </div>
-          </Link>
-        ))}
+            </Link>
+          );
+        })}
       </div>
     </div>
   );
