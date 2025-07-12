@@ -21,17 +21,25 @@ const SERVICE_TYPES = [
 export async function GET() {
   try {
     // 1) Obtener todos los user_id únicos con integraciones activas desde Supabase
-    // Usamos el cliente 'supabase' directamente para esta consulta de tabla.
-    // CORRECCIÓN: Usar { distinct: true } en el select para obtener user_id únicos.
+    // CORRECCIÓN: Seleccionar todos los user_id y luego obtener los únicos con un Set de JavaScript.
+    // Esto es robusto y compatible con TypeScript.
     const { data: allConnectionsRaw, error: allConnectionsError } = await supabase
         .from('api_connections')
-        .select('user_id', { distinct: true }); // Obtener user_id únicos directamente
+        .select('user_id'); // Solo selecciona la columna 'user_id'
 
     if (allConnectionsError) {
-        console.error('Error fetching distinct user_ids from Supabase:', allConnectionsError);
-        throw new Error('Failed to fetch distinct users for refresh.');
+        console.error('Error fetching user_ids from Supabase:', allConnectionsError);
+        throw new Error('Failed to fetch users for refresh.');
     }
-    const users = allConnectionsRaw.map((row: any) => row.user_id); // Mapea los resultados a un array de user_ids
+    
+    // Usar un Set para obtener solo los user_id únicos.
+    const uniqueUserIdsSet = new Set<string>();
+    allConnectionsRaw.forEach((row: any) => {
+        if (row.user_id) { // Asegurarse de que el user_id existe
+            uniqueUserIdsSet.add(row.user_id);
+        }
+    });
+    const users = Array.from(uniqueUserIdsSet); // Convertir el Set a un array
 
     const refreshSummary: {
       [userId: string]: {
@@ -129,7 +137,7 @@ export async function GET() {
                 error: errorMessage,
                 updated_at: new Date().toISOString(),
               });
-            refreshSummary[userId].failed.push(serviceType);
+            refreshSummary[userId].push(serviceType);
             if (updateError) console.error("Error al actualizar Supabase después de error crítico de refresco:", updateError);
           }
         } else {
