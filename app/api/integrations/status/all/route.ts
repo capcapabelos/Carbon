@@ -45,26 +45,20 @@ export async function GET(request: Request) {
 
     // Itera sobre cada tipo de servicio para obtener su estado desde Supabase.
     for (const serviceType of SERVICE_TYPES) {
-      // En Supabase, buscamos por user_id y service_type directamente en la tabla 'api_connections'.
-      const { data: connection, error: fetchError } = await db.collection('api_connections')
+      // La interfaz de db.get() devuelve { exists: boolean, data: () => any }.
+      // Los errores de la base de datos (red, permisos) se capturan en el bloque catch externo.
+      const docSnap = await db.collection('api_connections')
         .doc(`${userId}_${serviceType}`) // Simula el acceso por docId para mantener la interfaz de db
         .get();
 
-      if (fetchError) {
-        console.error(`Error fetching connection for ${serviceType} for user ${userId}:`, fetchError);
-        // Si hay un error al buscar, asumimos desconectado o error
-        allIntegrationStatuses[serviceType].connected = 'error';
-        allIntegrationStatuses[serviceType].error = 'Failed to fetch connection status.';
-        continue;
-      }
-
       // Si no se encontraron datos, la conexión no existe.
-      if (!connection.exists) {
+      if (!docSnap.exists) {
         continue; // Mantiene el estado 'disconnected' por defecto.
       }
 
-      const connectionData = connection.data(); // Obtiene los datos del documento/fila
-      if (!connectionData) { // Debería haber datos si exists es true, pero por seguridad
+      const connectionData = docSnap.data(); // Obtiene los datos del documento/fila
+      // Esto es una medida de seguridad, ya que si docSnap.exists es true, data() no debería ser null
+      if (!connectionData) {
           continue;
       }
 
@@ -77,7 +71,7 @@ export async function GET(request: Request) {
       const requiresOAuthRefresh = (serviceType === 'calendar' || serviceType === 'gmail' || serviceType === 'drive' || serviceType === 'linkedin' || serviceType === 'facebook' || serviceType === 'instagram');
       
       const needsRefresh = requiresOAuthRefresh && connectionData.refresh_token &&
-                           (!expires_at || (expires_at.getTime() - Date.now() < 5 * 60 * 1000) || (expires_at.getTime() < Date.now())); // <-- ¡Paréntesis de cierre añadido aquí!
+                           (!expires_at || (expires_at.getTime() - Date.now() < 5 * 60 * 1000) || (expires_at.getTime() < Date.now()));
 
       // Si el token está a punto de expirar y tenemos un refresh_token, intentamos refrescarlo.
       if (needsRefresh) {
