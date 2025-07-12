@@ -3,7 +3,7 @@
 // Ahora utiliza Supabase para el almacenamiento de tokens.
 
 import { NextResponse } from 'next/server';
-import { db } from '@/lib/token-db'; // ¡IMPORTANTE! Cambia de '@/lib/firebase' a '@/lib/token-db'
+import { db } from '@/lib/token-db'; // Importa tu implementación de DB para tokens (Supabase)
 
 export async function GET(request: Request) {
   try {
@@ -17,22 +17,15 @@ export async function GET(request: Request) {
       );
     }
 
-    // En Supabase, buscamos por user_id y service_type directamente en la tabla 'api_connections'.
-    const { data: connection, error: fetchError } = await db.collection('api_connections')
+    // Usamos db.collection().doc().get() que devuelve { exists: boolean, data: () => any }
+    const docSnap = await db.collection('api_connections')
       .doc(`${userId}_calendar`) // Simula el acceso por docId para mantener la interfaz de db
       .get();
 
-    if (fetchError) {
-      console.error(`Error fetching Calendar connection for user ${userId}:`, fetchError);
-      return NextResponse.json({
-        connected: 'error',
-        lastUsed: null,
-        expiresAt: null,
-        error: 'Failed to fetch connection status.'
-      });
-    }
+    // Si la simulación de 'get()' en lib/token-db.ts lanza un error, se capturará aquí.
+    // Si simplemente devuelve { exists: false }, no hay error aquí.
 
-    if (!connection.exists) {
+    if (!docSnap.exists) {
       return NextResponse.json({
         connected: 'disconnected',
         lastUsed: null,
@@ -40,7 +33,8 @@ export async function GET(request: Request) {
       });
     }
 
-    const connectionData = connection.data();
+    const connectionData = docSnap.data(); // Obtiene los datos de la conexión
+    // Esto es una medida de seguridad, ya que si docSnap.exists es true, data() no debería ser null
     if (!connectionData) {
         return NextResponse.json({ connected: 'disconnected', lastUsed: null, expiresAt: null });
     }

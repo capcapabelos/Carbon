@@ -3,7 +3,7 @@
 // Ahora utiliza Supabase para el almacenamiento de tokens.
 
 import { NextResponse } from 'next/server';
-import { db } from '@/lib/token-db'; // ¡IMPORTANTE! Cambia de '@/lib/firebase' a '@/lib/token-db'
+import { db } from '@/lib/token-db'; // Importa tu implementación de DB para tokens (Supabase)
 
 export async function GET(request: Request) {
   try {
@@ -17,22 +17,11 @@ export async function GET(request: Request) {
       );
     }
 
-    // En Supabase, buscamos por user_id y service_type directamente en la tabla 'api_connections'.
-    const { data: connection, error: fetchError } = await db.collection('api_connections')
+    const docSnap = await db.collection('api_connections')
       .doc(`${userId}_gmail`) // Simula el acceso por docId para mantener la interfaz de db
       .get();
 
-    if (fetchError) {
-      console.error(`Error fetching Gmail connection for user ${userId}:`, fetchError);
-      return NextResponse.json({
-        connected: 'error',
-        lastUsed: null,
-        expiresAt: null,
-        error: 'Failed to fetch connection status.'
-      });
-    }
-
-    if (!connection.exists) {
+    if (!docSnap.exists) {
       return NextResponse.json({
         connected: 'disconnected',
         lastUsed: null,
@@ -40,12 +29,11 @@ export async function GET(request: Request) {
       });
     }
 
-    const connectionData = connection.data();
+    const connectionData = docSnap.data();
     if (!connectionData) {
         return NextResponse.json({ connected: 'disconnected', lastUsed: null, expiresAt: null });
     }
 
-    // Convierte las fechas de Supabase a objeto Date de JavaScript si son strings ISO.
     const expires_at = connectionData.expires_at ? new Date(connectionData.expires_at) : null;
     const isExpired = expires_at && expires_at < new Date();
     const connected = (connectionData.connection_status === 'connected' && !isExpired);
