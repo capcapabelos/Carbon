@@ -1,6 +1,9 @@
 // app/api/integrations/gmail/status/route.ts
+// Este endpoint obtiene el estado de la integración de Gmail para un usuario.
+// Ahora utiliza Supabase para el almacenamiento de tokens.
+
 import { NextResponse } from 'next/server';
-import { query } from '@/lib/db';
+import { db } from '@/lib/token-db'; // ¡IMPORTANTE! Cambia de '@/lib/firebase' a '@/lib/token-db'
 
 export async function GET(request: Request) {
   try {
@@ -14,12 +17,22 @@ export async function GET(request: Request) {
       );
     }
 
-    const result = await query(
-      'SELECT access_token, refresh_token, expires_at, last_used_at,connection_status FROM api_connections WHERE user_id = $1 AND service_type = $2',
-      [userId, 'gmail']
-    );
+    // En Supabase, buscamos por user_id y service_type directamente en la tabla 'api_connections'.
+    const { data: connection, error: fetchError } = await db.collection('api_connections')
+      .doc(`${userId}_gmail`) // Simula el acceso por docId para mantener la interfaz de db
+      .get();
 
-    if (result.rows.length === 0) {
+    if (fetchError) {
+      console.error(`Error fetching Gmail connection for user ${userId}:`, fetchError);
+      return NextResponse.json({
+        connected: 'error',
+        lastUsed: null,
+        expiresAt: null,
+        error: 'Failed to fetch connection status.'
+      });
+    }
+
+    if (!connection.exists) {
       return NextResponse.json({
         connected: 'disconnected',
         lastUsed: null,
@@ -27,26 +40,33 @@ export async function GET(request: Request) {
       });
     }
 
-    const connection = result.rows[0];
-    const isExpired = connection.expires_at && new Date(connection.expires_at) < new Date();
-    const connected = (connection.connection_status === 'connected' && !isExpired);
+    const connectionData = connection.data();
+    if (!connectionData) {
+        return NextResponse.json({ connected: 'disconnected', lastUsed: null, expiresAt: null });
+    }
+
+    // Convierte las fechas de Supabase a objeto Date de JavaScript si son strings ISO.
+    const expires_at = connectionData.expires_at ? new Date(connectionData.expires_at) : null;
+    const isExpired = expires_at && expires_at < new Date();
+    const connected = (connectionData.connection_status === 'connected' && !isExpired);
 
     return NextResponse.json({
-      connected: (isExpired) ? 'pending' : connected ? 'connected' : (connection.connection_status || 'disconnected'),
-      lastUsed: connection.last_used_at,
-      expiresAt: connection.expires_at
+      connected: (isExpired) ? 'pending' : connected ? 'connected' : (connectionData.connection_status || 'disconnected'),
+      lastUsed: connectionData.last_used_at ? new Date(connectionData.last_used_at).toISOString() : null, // Convierte a String
+      expiresAt: expires_at?.toISOString() ?? null
     });
   } catch (error) {
     console.error('Error checking Gmail connection:', error);
     return NextResponse.json({
       connected: 'disconnected',
       lastUsed: null,
-      expiresAt: null
+      expiresAt: null,
+      error: error instanceof Error ? error.message : String(error)
     });
   }
 }
 
-// Explicitly declare other unsupported methods
+// Bloquea otros métodos para seguridad.
 export async function POST() {
   return NextResponse.json(
     { message: 'Method not allowed' },

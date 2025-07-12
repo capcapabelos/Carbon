@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "es2020",
+    "module": "commonjs",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./*"]
+    },
+    "outDir": "./dist-scripts"
+  },
+  "include": [
+    "migrate-tokens-to-upstash.ts", // Asegúrate de que este nombre sea el correcto para tu script de migración
+    "scripts/**/*.ts"
+  ],
+  "exclude": ["node_modules", ".next", "dist"]
+}

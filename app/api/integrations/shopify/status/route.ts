@@ -1,22 +1,38 @@
-// app/api/integrations/gmail/status/route.ts
+// app/api/integrations/shopify/status/route.ts
+// Este endpoint obtiene el estado de la integración de Shopify para un usuario.
+// Ahora utiliza Supabase para el almacenamiento de tokens.
+
 import { NextResponse } from 'next/server';
-import { query } from '@/lib/db';
+import { db } from '@/lib/token-db'; // ¡IMPORTANTE! Cambia de '@/lib/firebase' a '@/lib/token-db'
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const userId = searchParams.get('userId');
 
-  try {
-    const result = await query(
-      `SELECT 
-         access_token,
-         last_used_at,expires_at,connection_status
-       FROM api_connections 
-       WHERE user_id = $1 AND service_type = 'shopify'`,
-      [userId]
+  if (!userId) {
+    return NextResponse.json(
+      { message: 'User ID is required' },
+      { status: 400 }
     );
+  }
 
-    if (result.rows.length === 0) {
+  try {
+    // En Supabase, buscamos por user_id y service_type directamente en la tabla 'api_connections'.
+    const { data: connection, error: fetchError } = await db.collection('api_connections')
+      .doc(`${userId}_shopify`) // Simula el acceso por docId para mantener la interfaz de db
+      .get();
+
+    if (fetchError) {
+      console.error(`Error fetching Shopify connection for user ${userId}:`, fetchError);
+      return NextResponse.json({
+        connected: 'error',
+        lastUsed: null,
+        expiresAt: null,
+        error: 'Failed to fetch connection status.'
+      });
+    }
+
+    if (!connection.exists) {
       return NextResponse.json({
         connected: 'disconnected',
         lastUsed: null,
@@ -24,26 +40,33 @@ export async function GET(request: Request) {
       });
     }
 
-    const connection = result.rows[0];
-    const isExpired = connection.expires_at && new Date(connection.expires_at) < new Date();
-    const connected = (connection.connection_status === 'connected' && !isExpired);
+    const connectionData = connection.data();
+    if (!connectionData) {
+        return NextResponse.json({ connected: 'disconnected', lastUsed: null, expiresAt: null });
+    }
+
+    // Shopify access_tokens no tienen una 'expiración' en el mismo sentido que OAuth2 de Google.
+    // Su validez depende de si el usuario ha revocado el acceso o si la app se desinstaló.
+    // Por lo tanto, no hay lógica de 'isExpired' o 'expires_at' aquí.
+    const connectedStatus = connectionData.connection_status === 'connected';
 
     return NextResponse.json({
-      connected: (isExpired) ? 'pending' : connected ? 'connected' : (connection.connection_status || 'disconnected'),
-      shop: result.rows[0]?.shop,
-      lastUsed: result.rows[0]?.last_used_at
+      connected: connectedStatus ? 'connected' : (connectionData.connection_status || 'disconnected'),
+      shop: connectionData.shop || null, // Asume que 'shop' es un campo directo en el documento
+      lastUsed: connectionData.last_used_at ? new Date(connectionData.last_used_at).toISOString() : null // Convierte a String
     });
   } catch (error) {
-    console.log(error);
+    console.error('Error checking Shopify connection:', error);
     return NextResponse.json({
       connected: 'disconnected',
       lastUsed: null,
-      expiresAt: null
+      expiresAt: null,
+      error: error instanceof Error ? error.message : String(error)
     });
   }
 }
 
-// Explicitly declare other unsupported methods
+// Bloquea otros métodos para seguridad.
 export async function POST() {
   return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
 }

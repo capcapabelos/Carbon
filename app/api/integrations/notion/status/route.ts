@@ -1,7 +1,12 @@
+// app/api/integrations/notion/status/route.ts
+// Este endpoint obtiene el estado de la integración de Notion para un usuario.
+// También maneja la conexión (POST) y desconexión (DELETE) de Notion.
+// Ahora utiliza Supabase para el almacenamiento de tokens.
+
 import { NextRequest, NextResponse } from 'next/server';
 import { Client } from '@notionhq/client'; // Importa el cliente de Notion SDK
-// Asume que tienes alguna forma de acceder a tu base de datos aquí
-import { query } from '@/lib/db'; // O como sea que accedas a tu DB
+import { db } from '@/lib/token-db'; // ¡IMPORTANTE! Cambia de '@/lib/firebase' a '@/lib/token-db'
+// import * as admin from 'firebase-admin'; // ¡ELIMINAR! Ya no se usa Firebase Admin SDK
 
 export async function GET(request: Request) {
   try {
@@ -15,12 +20,22 @@ export async function GET(request: Request) {
       );
     }
 
-    const result = await query(
-      'SELECT access_token, refresh_token, expires_at,connection_status, last_used_at FROM api_connections WHERE user_id = $1 AND service_type = $2',
-      [userId, 'notion']
-    );
+    // En Supabase, buscamos por user_id y service_type directamente en la tabla 'api_connections'.
+    const { data: connection, error: fetchError } = await db.collection('api_connections')
+      .doc(`${userId}_notion`) // Simula el acceso por docId para mantener la interfaz de db
+      .get();
 
-    if (result.rows.length === 0) {
+    if (fetchError) {
+      console.error(`Error fetching Notion connection for user ${userId}:`, fetchError);
+      return NextResponse.json({
+        connected: 'error',
+        lastUsed: null,
+        expiresAt: null,
+        error: 'Failed to fetch connection status.'
+      });
+    }
+
+    if (!connection.exists) {
       return NextResponse.json({
         connected: 'disconnected',
         lastUsed: null,
@@ -28,21 +43,28 @@ export async function GET(request: Request) {
       });
     }
 
-    const connection = result.rows[0];
-    const isExpired = connection.expires_at && new Date(connection.expires_at) < new Date();
-    const connected = (connection.connection_status === 'connected' && !isExpired);
+    const connectionData = connection.data();
+    if (!connectionData) {
+        return NextResponse.json({ connected: 'disconnected', lastUsed: null, expiresAt: null });
+    }
+
+    // Notion access_tokens no tienen una 'expiración' en el mismo sentido que OAuth2.
+    // Su validez depende de si el usuario ha revocado el acceso.
+    // Por lo tanto, no hay lógica de 'isExpired' o 'expires_at' aquí.
+    const connectedStatus = connectionData.connection_status === 'connected';
 
     return NextResponse.json({
-      connected: (isExpired) ? 'pending' : connected ? 'connected' : (connection.connection_status || 'disconnected'),
-      lastUsed: connection.last_used_at,
-      expiresAt: connection.expires_at
+      connected: connectedStatus ? 'connected' : (connectionData.connection_status || 'disconnected'),
+      lastUsed: connectionData.last_used_at ? new Date(connectionData.last_used_at).toISOString() : null, // Convierte a String
+      expiresAt: null // Notion no tiene expires_at en el mismo sentido
     });
   } catch (error) {
-    console.error('Error checking Gmail connection:', error);
+    console.error('Error checking Notion connection:', error);
     return NextResponse.json({
       connected: 'disconnected',
       lastUsed: null,
-      expiresAt: null
+      expiresAt: null,
+      error: error instanceof Error ? error.message : String(error)
     });
   }
 }
@@ -52,49 +74,42 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ message: 'Method Not Allowed' }, { status: 405 });
   }
 
-  const { userId } = await req.json();
+  const { userId, notionAccessToken, notionWorkspaceId, notionBotId } = await req.json(); // Asume que recibes estos datos
 
-  if (!userId) {
-    return NextResponse.json({ message: 'User ID is required.' }, { status: 400 });
+  if (!userId || !notionAccessToken) {
+    return NextResponse.json({ message: 'User ID and Notion Access Token are required.' }, { status: 400 });
   }
 
   try {
-    // TODO: Implementar la lógica para verificar si el usuario tiene un access_token de Notion en tu DB.
-    // Esto es un placeholder. Debes consultar tu base de datos.
-    // Ejemplo (pseudocódigo):
-    // const userNotionIntegration = await db.userIntegrations.findUnique({
-    //   where: { userId: userId },
-    //   select: { notionAccessToken: true }
-    // });
-    // const notionAccessToken = userNotionIntegration?.notionAccessToken;
+    // Aquí es donde guardarías el token de Notion en Supabase después de un flujo OAuth exitoso.
+    // El 'access_token' de Notion es un token de integración que no expira por tiempo.
+    const docId = `${userId}_notion`; // Simula el docId para la interfaz de db
 
-    // Por ahora, para que el error del frontend desaparezca, asumiremos que no está conectado si no tienes la DB lista
-    // O puedes usar un access_token de prueba si tienes uno fijo para un usuario en desarrollo.
-    const notionAccessToken = null; // Cambia esto para cargar desde tu DB
+    await db.collection('api_connections').doc(docId).set({
+      user_id: userId,
+      service_type: 'notion',
+      access_token: notionAccessToken,
+      refresh_token: null, // Notion no tiene refresh_token
+      expires_at: null, // Notion no tiene expires_at
+      connection_status: 'connected',
+      last_used_at: new Date().toISOString(), // Marca la última vez que se usó/conectó
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      notion_workspace_id: notionWorkspaceId || null,
+      notion_bot_id: notionBotId || null,
+    }, { merge: true }); // Usa merge para no sobrescribir si el documento ya existe
 
-    let connected = false;
-    if (notionAccessToken) {
-      // Opcional: Podrías hacer una pequeña llamada de prueba a la API de Notion
-      // para verificar que el token es válido, pero no es estrictamente necesario
-      // para solo reportar el estado de conexión basado en la DB.
-      // const notion = new Client({ auth: notionAccessToken });
-      // await notion.users.list({}); // Prueba simple para verificar el token
-      connected = true;
-    }
-
-    return NextResponse.json({ connected: connected }, { status: 200 });
+    return NextResponse.json({ message: 'Notion connected successfully.', connected: true }, { status: 200 });
 
   } catch (error) {
-    console.error('Error al verificar el estado de conexión de Notion:', error);
-    // Asegúrate de devolver JSON incluso en caso de error
+    console.error('Error al conectar Notion:', error);
     return NextResponse.json(
-      { message: 'Error checking Notion connection status.', error: error },
+      { message: 'Error connecting Notion.', error: error instanceof Error ? error.message : String(error) },
       { status: 500 }
     );
   }
 }
 
-// Opcional: También necesitas un handler DELETE si tienes un botón de desconexión
 export async function DELETE(req: NextRequest) {
   if (req.method !== 'DELETE') {
     return NextResponse.json({ message: 'Method Not Allowed' }, { status: 405 });
@@ -107,19 +122,16 @@ export async function DELETE(req: NextRequest) {
   }
 
   try {
-    // TODO: Implementar la lógica para eliminar el access_token de Notion de tu DB para este usuario.
-    // Ejemplo (pseudocódigo):
-    // await db.userIntegrations.update({
-    //   where: { userId: userId },
-    //   data: { notionAccessToken: null, notionWorkspaceId: null, notionBotId: null, isNotionConnected: false }
-    // });
+    // Eliminar o invalidar el token de Notion en Supabase.
+    const docId = `${userId}_notion`; // Simula el docId para la interfaz de db
+    await db.collection('api_connections').doc(docId).delete();
 
     return NextResponse.json({ message: 'Notion disconnected successfully.' }, { status: 200 });
 
   } catch (error) {
     console.error('Error al desconectar Notion:', error);
     return NextResponse.json(
-      { message: 'Error disconnecting Notion.', error: error },
+      { message: 'Error disconnecting Notion.', error: error instanceof Error ? error.message : String(error) },
       { status: 500 }
     );
   }

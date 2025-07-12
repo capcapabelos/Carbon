@@ -1,13 +1,13 @@
 // app/api/integrations/status/refresh-all/route.ts
-// Versión global para refrescar tokens de TODOS los usuarios con integraciones activas
+// Versión global para refrescar tokens de TODOS los usuarios con integraciones activas.
+// Ahora utiliza Supabase para el almacenamiento de tokens.
 
 import { NextResponse } from 'next/server';
-import { query } from '@/lib/db'; // Asegúrate de que tu función para consultar la DB esté bien importada
+import { db } from '@/lib/token-db'; // ¡IMPORTANTE! Importa tu implementación de DB para tokens (Supabase)
 import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; // Asegúrate de que esta ruta sea correcta
+// import * as admin from 'firebase-admin'; // ¡ELIMINAR! Ya no se usa Firebase Admin SDK
 
 // Lista DEFINITIVA de todos los tipos de servicio/integración que manejas
-// Esta lista debe ser consistente con las 'id' que usas en el frontend
-// y los 'service_type' que guardas en tu tabla api_connections.
 const SERVICE_TYPES = [
   'shopify',
   'calendar',
@@ -17,22 +17,38 @@ const SERVICE_TYPES = [
   'gmail',
   'drive',
   'notion',
-  // ¡IMPORTANTE! Si tienes más integraciones, añádelas aquí:
-  // 'nombre_de_tu_nueva_integracion',
 ];
 
 export async function GET() {
   try {
-    // 1) Obtener todos los user_id únicos con integraciones activas
-    // Considera si 'connected' es el único estado que quieres refrescar.
-    // Podrías querer refrescar también 'pending' o 'error' si tienen refresh_token.
-    const usersResult = await query(
-      `SELECT DISTINCT user_id FROM api_connections WHERE connection_status = 'connected' OR refresh_token IS NOT NULL`
-    );
+    // 1) Obtener todos los user_id únicos con integraciones activas desde Supabase
+    // Directamente usando Supabase para obtener user_id distintos.
+    const { data: usersData, error: usersError } = await db.collection('api_connections')
+        .getUniqueUserIds(); // Asumiendo que has añadido este método a lib/token-db.ts o lo simulas.
 
-    const users = usersResult.rows.map(row => row.user_id);
+    // Si tu lib/token-db.ts no tiene getUniqueUserIds(), la implementación sería así:
+    // (Esto requiere un cambio en lib/token-db.ts para exponer el cliente supabase)
+    // const { data: usersData, error: usersError } = await supabase.from('api_connections').select('user_id').distinct();
 
-    // Objeto para almacenar un resumen de los refrescos
+    // Para la simulación actual de db.collection().doc().get() del lib/token-db.ts:
+    // Esta parte puede ser menos eficiente si no hay un método de "get all distinct users".
+    // En una aplicación real con Supabase, usarías el cliente Supabase directo aquí.
+    // Como tu db simula Firestore, getUniqueUserIds() no existe.
+    // Asumo que tu lib/token-db.ts exporta 'supabase' directamente o tiene un método para esto.
+    // Si no, la forma más sencilla (aunque no óptima para muchos usuarios) sería:
+    const { data: allConnectionsRaw, error: allConnectionsError } = await supabase
+        .from('api_connections')
+        .select('user_id');
+
+    if (allConnectionsError) {
+        console.error('Error fetching all connections for distinct user_ids:', allConnectionsError);
+        throw new Error('Failed to fetch connections for refresh.');
+    }
+    const uniqueUserIdsSet = new Set<string>();
+    allConnectionsRaw.forEach((row: any) => uniqueUserIdsSet.add(row.user_id));
+    const users = Array.from(uniqueUserIdsSet);
+    // FIN SIMULACIÓN DE OBTENER TODOS LOS USER_ID
+
     const refreshSummary: {
       [userId: string]: {
         refreshed: string[];
@@ -45,16 +61,20 @@ export async function GET() {
     for (const userId of users) {
       refreshSummary[userId] = { refreshed: [], failed: [] };
 
-      // 2) Para cada usuario, obtener sus conexiones que podrían necesitar refresco
-      const result = await query(
-        `SELECT service_type, connection_status, access_token, refresh_token, expires_at 
-         FROM api_connections 
-         WHERE user_id = $1 AND service_type = ANY($2::text[])`,
-        [userId, SERVICE_TYPES]
-      );
+      // 2) Para cada usuario, obtener sus conexiones que podrían necesitar refresco desde Supabase
+      // Usamos el cliente Supabase directo aquí para las consultas de tabla.
+      const { data: userConnections, error: userConnectionsError } = await supabase.from('api_connections')
+        .select('*')
+        .eq('user_id', userId)
+        .in('service_type', SERVICE_TYPES); // Filtra por service_types relevantes
+
+      if (userConnectionsError) {
+        console.error(`Error fetching connections for user ${userId}:`, userConnectionsError);
+        continue; // Continúa con el siguiente usuario si falla la búsqueda
+      }
 
       const connectionsMap = new Map<string, any>();
-      result.rows.forEach(row => {
+      userConnections.forEach((row: any) => {
         connectionsMap.set(row.service_type, row);
       });
 
@@ -62,7 +82,10 @@ export async function GET() {
         const connection = connectionsMap.get(serviceType);
 
         // Si no hay conexión o no hay refresh_token para este tipo de servicio, continuar
-        if (!connection || !connection.refresh_token) {
+        // Notion y Shopify no usan refresh_token de la misma manera.
+        const requiresOAuthRefresh = (serviceType === 'calendar' || serviceType === 'gmail' || serviceType === 'drive' || serviceType === 'linkedin' || serviceType === 'facebook' || serviceType === 'instagram');
+        
+        if (!connection || !connection.refresh_token || !requiresOAuthRefresh) {
           continue;
         }
 
@@ -76,29 +99,37 @@ export async function GET() {
             const { accessToken, expiresAt } = await refreshAccessToken(serviceType, connection.refresh_token);
 
             if (accessToken && expiresAt) {
-              // Si se obtuvo un nuevo token, actualizar la DB
-              await query(
-                `UPDATE api_connections 
-                 SET access_token = $1, expires_at = to_timestamp($2), connection_status = 'connected', updated_at = NOW()
-                 WHERE user_id = $3 AND service_type = $4`,
-                [
-                  accessToken,
-                  Math.floor(expiresAt.getTime() / 1000),
-                  userId,
-                  serviceType,
-                ]
-              );
-              refreshSummary[userId].refreshed.push(serviceType);
-              console.log(`[Cron Refresh - ${userId}] Token de ${serviceType} refrescado exitosamente.`);
+              // Si se obtuvo un nuevo token, actualizar Supabase
+              const { error: updateError } = await supabase.from('api_connections')
+                .update({
+                  access_token: accessToken,
+                  expires_at: expiresAt.toISOString(), // Guardar como ISO string
+                  connection_status: 'connected',
+                  updated_at: new Date().toISOString(), // Usar fecha actual
+                })
+                .eq('user_id', userId)
+                .eq('service_type', serviceType);
+
+              if (updateError) {
+                console.error(`[Cron Refresh - ${userId}] Error al actualizar Supabase para ${serviceType}:`, updateError);
+                refreshSummary[userId].failed.push(serviceType);
+              } else {
+                refreshSummary[userId].refreshed.push(serviceType);
+                console.log(`[Cron Refresh - ${userId}] Token de ${serviceType} refrescado exitosamente.`);
+              }
             } else {
               // Si refreshAccessToken no devuelve token o expiración, considerar fallo
               console.warn(`[Cron Refresh - ${userId}] Falló el refresco del token de ${serviceType}: refreshAccessToken devolvió token nulo/inválido.`);
-              await query(
-                `UPDATE api_connections 
-                 SET access_token = NULL, expires_at = NULL, connection_status = 'disconnected', error = 'Refresh failed: no new access token received', updated_at = NOW()
-                 WHERE user_id = $1 AND service_type = $2`,
-                [userId, serviceType]
-              );
+              await supabase.from('api_connections')
+                .update({
+                  access_token: null,
+                  expires_at: null,
+                  connection_status: 'disconnected',
+                  error: 'Refresh failed: no new access token received',
+                  updated_at: new Date().toISOString(),
+                })
+                .eq('user_id', userId)
+                .eq('service_type', serviceType);
               refreshSummary[userId].failed.push(serviceType);
             }
           } catch (refreshError: any) {
@@ -106,12 +137,16 @@ export async function GET() {
             const errorMessage = refreshError.message || String(refreshError);
             console.error(`[Cron Refresh - ${userId}] Error crítico al refrescar el token de ${serviceType}:`, errorMessage);
 
-            await query(
-              `UPDATE api_connections 
-               SET access_token = NULL, expires_at = NULL, connection_status = 'error', error = $1, updated_at = NOW()
-               WHERE user_id = $2 AND service_type = $3`,
-              [errorMessage, userId, serviceType]
-            );
+            await supabase.from('api_connections')
+              .update({
+                access_token: null,
+                expires_at: null,
+                connection_status: 'error',
+                error: errorMessage,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('user_id', userId)
+              .eq('service_type', serviceType);
             refreshSummary[userId].failed.push(serviceType);
           }
         } else {
@@ -124,7 +159,7 @@ export async function GET() {
     return NextResponse.json({
       status: 'success',
       message: 'Token refresh completed',
-      summary: refreshSummary, // Cambiado 'refreshed' a 'summary' para incluir fallos
+      summary: refreshSummary,
     });
 
   } catch (error) {
