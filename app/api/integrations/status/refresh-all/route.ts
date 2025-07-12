@@ -22,10 +22,10 @@ export async function GET() {
   try {
     // 1) Obtener todos los user_id únicos con integraciones activas desde Supabase
     // Usamos el cliente 'supabase' directamente para esta consulta de tabla.
+    // CORRECCIÓN: Usar { distinct: true } en el select para obtener user_id únicos.
     const { data: allConnectionsRaw, error: allConnectionsError } = await supabase
         .from('api_connections')
-        .select('user_id')
-        .distinct(); // Obtener user_id únicos directamente
+        .select('user_id', { distinct: true }); // Obtener user_id únicos directamente
 
     if (allConnectionsError) {
         console.error('Error fetching distinct user_ids from Supabase:', allConnectionsError);
