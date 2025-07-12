@@ -58,7 +58,7 @@ export async function GET(request: Request) {
 
       const connectionData = docSnap.data(); // Obtiene los datos del documento/fila
       // Esto es una medida de seguridad, ya que si docSnap.exists es true, data() no debería ser null
-      if (!connectionData) {
+      if (!connectionData) { 
           continue;
       }
 
@@ -81,8 +81,8 @@ export async function GET(request: Request) {
 
           if (accessToken && expiresAt) {
             // Si se obtuvo un nuevo token, actualizar Supabase.
-            const { error: updateError } = await db.collection('api_connections')
-              .doc(`${userId}_${serviceType}`) // Simula el acceso por docId para actualizar
+            const { error: updateError } = await db.collection('api_connections') // <-- CORREGIDO AQUÍ
+              .doc(`${userId}_${serviceType}`) 
               .update({
                 access_token: accessToken,
                 expires_at: expiresAt.toISOString(), // Guardar como ISO string
@@ -90,7 +90,7 @@ export async function GET(request: Request) {
                 updated_at: new Date().toISOString(), // Usar fecha actual
               });
 
-            if (updateError) {
+            if (updateError) { // <-- AHORA updateError existe
               console.error(`[JIT Refresh] Error al actualizar Supabase para ${serviceType}:`, updateError);
               connection_status = 'error';
             } else {
@@ -101,7 +101,7 @@ export async function GET(request: Request) {
           } else {
             // Si refreshAccessToken no devuelve token o expiración, considerar fallo.
             console.warn(`[JIT Refresh] Falló el refresco del token de ${serviceType}: refreshAccessToken devolvió token nulo/inválido.`);
-            await db.collection('api_connections')
+            const { error: updateError } = await db.collection('api_connections') // <-- CORREGIDO AQUÍ
               .doc(`${userId}_${serviceType}`)
               .update({
                 access_token: null,
@@ -111,13 +111,14 @@ export async function GET(request: Request) {
                 updated_at: new Date().toISOString(),
               });
             connection_status = 'disconnected'; // Actualizar para la respuesta actual
+            if (updateError) console.error("Error al actualizar Supabase después de fallo de refresco:", updateError);
           }
         } catch (refreshError: any) {
           // Capturar errores durante el proceso de refresco (ej. red, API externa)
           const errorMessage = refreshError.message || String(refreshError);
-          console.error(`[JIT Refresh] Error crítico al refrescar el token de ${serviceType} para usuario ${userId}:`, errorMessage);
+          console.error(`[JIT Refresh] Error crítico al refrescar el token de ${serviceType}:`, errorMessage);
 
-          await db.collection('api_connections')
+          const { error: updateError } = await db.collection('api_connections') // <-- CORREGIDO AQUÍ
             .doc(`${userId}_${serviceType}`)
             .update({
               access_token: null,
@@ -127,6 +128,7 @@ export async function GET(request: Request) {
               updated_at: new Date().toISOString(),
             });
           connection_status = 'error'; // Actualizar para la respuesta actual
+          if (updateError) console.error("Error al actualizar Supabase después de error crítico de refresco:", updateError);
         }
       }
 
