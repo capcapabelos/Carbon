@@ -21,8 +21,7 @@ const SERVICE_TYPES = [
 export async function GET() {
   try {
     // 1) Obtener todos los user_id únicos con integraciones activas desde Supabase
-    // CORRECCIÓN: Seleccionar todos los user_id y luego obtener los únicos con un Set de JavaScript.
-    // Esto es robusto y compatible con TypeScript.
+    // Usamos el cliente 'supabase' directamente para esta consulta de tabla.
     const { data: allConnectionsRaw, error: allConnectionsError } = await supabase
         .from('api_connections')
         .select('user_id'); // Solo selecciona la columna 'user_id'
@@ -137,7 +136,7 @@ export async function GET() {
                 error: errorMessage,
                 updated_at: new Date().toISOString(),
               });
-            refreshSummary[userId].push(serviceType);
+            refreshSummary[userId].failed.push(serviceType); // <-- CORREGIDO AQUÍ
             if (updateError) console.error("Error al actualizar Supabase después de error crítico de refresco:", updateError);
           }
         } else {
