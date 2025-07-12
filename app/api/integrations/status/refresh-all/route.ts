@@ -3,9 +3,8 @@
 // Ahora utiliza Supabase para el almacenamiento de tokens.
 
 import { NextResponse } from 'next/server';
-import { db } from '@/lib/token-db'; // ¡IMPORTANTE! Importa tu implementación de DB para tokens (Supabase)
+import { db, supabase } from '@/lib/token-db'; // ¡IMPORTANTE! Importa db Y supabase
 import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; // Asegúrate de que esta ruta sea correcta
-// import * as admin from 'firebase-admin'; // ¡ELIMINAR! Ya no se usa Firebase Admin SDK
 
 // Lista DEFINITIVA de todos los tipos de servicio/integración que manejas
 const SERVICE_TYPES = [
@@ -22,32 +21,17 @@ const SERVICE_TYPES = [
 export async function GET() {
   try {
     // 1) Obtener todos los user_id únicos con integraciones activas desde Supabase
-    // Directamente usando Supabase para obtener user_id distintos.
-    const { data: usersData, error: usersError } = await db.collection('api_connections')
-        .getUniqueUserIds(); // Asumiendo que has añadido este método a lib/token-db.ts o lo simulas.
-
-    // Si tu lib/token-db.ts no tiene getUniqueUserIds(), la implementación sería así:
-    // (Esto requiere un cambio en lib/token-db.ts para exponer el cliente supabase)
-    // const { data: usersData, error: usersError } = await supabase.from('api_connections').select('user_id').distinct();
-
-    // Para la simulación actual de db.collection().doc().get() del lib/token-db.ts:
-    // Esta parte puede ser menos eficiente si no hay un método de "get all distinct users".
-    // En una aplicación real con Supabase, usarías el cliente Supabase directo aquí.
-    // Como tu db simula Firestore, getUniqueUserIds() no existe.
-    // Asumo que tu lib/token-db.ts exporta 'supabase' directamente o tiene un método para esto.
-    // Si no, la forma más sencilla (aunque no óptima para muchos usuarios) sería:
+    // Usamos el cliente 'supabase' directamente para esta consulta de tabla.
     const { data: allConnectionsRaw, error: allConnectionsError } = await supabase
         .from('api_connections')
-        .select('user_id');
+        .select('user_id')
+        .distinct(); // Obtener user_id únicos directamente
 
     if (allConnectionsError) {
-        console.error('Error fetching all connections for distinct user_ids:', allConnectionsError);
-        throw new Error('Failed to fetch connections for refresh.');
+        console.error('Error fetching distinct user_ids from Supabase:', allConnectionsError);
+        throw new Error('Failed to fetch distinct users for refresh.');
     }
-    const uniqueUserIdsSet = new Set<string>();
-    allConnectionsRaw.forEach((row: any) => uniqueUserIdsSet.add(row.user_id));
-    const users = Array.from(uniqueUserIdsSet);
-    // FIN SIMULACIÓN DE OBTENER TODOS LOS USER_ID
+    const users = allConnectionsRaw.map((row: any) => row.user_id); // Mapea los resultados a un array de user_ids
 
     const refreshSummary: {
       [userId: string]: {
@@ -62,7 +46,7 @@ export async function GET() {
       refreshSummary[userId] = { refreshed: [], failed: [] };
 
       // 2) Para cada usuario, obtener sus conexiones que podrían necesitar refresco desde Supabase
-      // Usamos el cliente Supabase directo aquí para las consultas de tabla.
+      // Usamos el cliente 'supabase' directo aquí para las consultas de tabla.
       const { data: userConnections, error: userConnectionsError } = await supabase.from('api_connections')
         .select('*')
         .eq('user_id', userId)
@@ -99,16 +83,15 @@ export async function GET() {
             const { accessToken, expiresAt } = await refreshAccessToken(serviceType, connection.refresh_token);
 
             if (accessToken && expiresAt) {
-              // Si se obtuvo un nuevo token, actualizar Supabase
-              const { error: updateError } = await supabase.from('api_connections')
+              // Si se obtuvo un nuevo token, actualizar Supabase usando la interfaz 'db' simulada
+              const { error: updateError } = await db.collection('api_connections')
+                .doc(`${userId}_${serviceType}`)
                 .update({
                   access_token: accessToken,
                   expires_at: expiresAt.toISOString(), // Guardar como ISO string
                   connection_status: 'connected',
                   updated_at: new Date().toISOString(), // Usar fecha actual
-                })
-                .eq('user_id', userId)
-                .eq('service_type', serviceType);
+                });
 
               if (updateError) {
                 console.error(`[Cron Refresh - ${userId}] Error al actualizar Supabase para ${serviceType}:`, updateError);
@@ -120,34 +103,34 @@ export async function GET() {
             } else {
               // Si refreshAccessToken no devuelve token o expiración, considerar fallo
               console.warn(`[Cron Refresh - ${userId}] Falló el refresco del token de ${serviceType}: refreshAccessToken devolvió token nulo/inválido.`);
-              await supabase.from('api_connections')
+              const { error: updateError } = await db.collection('api_connections')
+                .doc(`${userId}_${serviceType}`)
                 .update({
                   access_token: null,
                   expires_at: null,
                   connection_status: 'disconnected',
                   error: 'Refresh failed: no new access token received',
                   updated_at: new Date().toISOString(),
-                })
-                .eq('user_id', userId)
-                .eq('service_type', serviceType);
+                });
               refreshSummary[userId].failed.push(serviceType);
+              if (updateError) console.error("Error al actualizar Supabase después de fallo de refresco:", updateError);
             }
           } catch (refreshError: any) {
             // Capturar errores durante el proceso de refresco (ej. red, API externa)
             const errorMessage = refreshError.message || String(refreshError);
             console.error(`[Cron Refresh - ${userId}] Error crítico al refrescar el token de ${serviceType}:`, errorMessage);
 
-            await supabase.from('api_connections')
+            const { error: updateError } = await db.collection('api_connections')
+              .doc(`${userId}_${serviceType}`)
               .update({
                 access_token: null,
                 expires_at: null,
                 connection_status: 'error',
                 error: errorMessage,
                 updated_at: new Date().toISOString(),
-              })
-              .eq('user_id', userId)
-              .eq('service_type', serviceType);
+              });
             refreshSummary[userId].failed.push(serviceType);
+            if (updateError) console.error("Error al actualizar Supabase después de error crítico de refresco:", updateError);
           }
         } else {
           // console.log(`[Cron Refresh - ${userId}] Token de ${serviceType} no necesita refresco (expira en: ${expires_at ? expires_at.toISOString() : 'N/A'}).`);
