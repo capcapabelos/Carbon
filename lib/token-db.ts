@@ -1,161 +1,182 @@
 // lib/token-db.ts
-// Este archivo gestiona el almacenamiento y recuperación de tokens usando Supabase.
+// Este archivo gestiona el almacenamiento y recuperación de tokens usando Supabase
+// Implementa un patrón Singleton para asegurar una única instancia de la conexión a Supabase.
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-// --- NUEVAS VERIFICACIONES DE VARIABLES DE ENTORNO ---
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+// Declarar variables para almacenar la única instancia de Supabase Client y la interfaz `db`.
+// Se inicializan como `undefined` y se les asigna el tipo `SupabaseClient | undefined` y `any | undefined`.
+let _supabase: SupabaseClient | undefined;
+let _db: any | undefined; // Usamos 'any' para la interfaz simulada 'db'
 
-if (!supabaseUrl) {
-  throw new Error('NEXT_PUBLIC_SUPABASE_URL is not defined in environment variables!');
-}
-if (!supabaseServiceRoleKey) {
-  throw new Error('SUPABASE_SERVICE_ROLE_KEY is not defined in environment variables!');
-}
-// --- FIN NUEVAS VERIFICACIONES ---
+// Función para inicializar Supabase Client y la interfaz `db` si no lo han sido ya.
+function initializeSupabaseClient() {
+  if (_supabase === undefined) {
+    // --- Verificaciones de Variables de Entorno ---
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-// Inicializa el cliente de Supabase.
-const supabase: SupabaseClient = createClient( // Añade tipo SupabaseClient
-  supabaseUrl, // Usamos la variable local ya verificada
-  supabaseServiceRoleKey, // Usamos la variable local ya verificada
-  {
-    auth: {
-      persistSession: false, // No persistir la sesión en el servidor
-    },
-  }
-);
+    if (!supabaseUrl) {
+      throw new Error('FATAL ERROR: NEXT_PUBLIC_SUPABASE_URL is not defined in environment variables! Please check your .env.local file or deployment configuration.');
+    }
+    if (!supabaseServiceRoleKey) {
+      throw new Error('FATAL ERROR: SUPABASE_SERVICE_ROLE_KEY is not defined in environment variables! Please check your .env.local file or deployment configuration.');
+    }
+    // --- Fin Verificaciones ---
 
-// Simula la interfaz básica de Firestore/Upstash para `db.collection().doc().get()` y `db.collection().doc().update()` / `db.collection().doc().set()`
-const db = {
-  collection: (collectionName: string) => {
-    const table = supabase.from(collectionName);
+    // Inicializa el cliente de Supabase.
+    _supabase = createClient(
+      supabaseUrl,
+      supabaseServiceRoleKey,
+      {
+        auth: {
+          persistSession: false, // No persistir la sesión en el servidor
+        },
+      }
+    );
 
-    return {
-      doc: (docId: string) => {
-        const [userId, serviceType] = docId.split('_');
-
-        if (!userId || !serviceType) {
-          console.error(`[Supabase] Invalid docId format: ${docId}. Expected 'userId_serviceType'.`);
-          return {
-            exists: false, data: () => null,
-            update: async (newData: any) => ({ error: { message: "Invalid docId for update" } }),
-            set: async (data: any, options?: { merge: boolean }) => ({ error: { message: "Invalid docId for set" } }),
-            delete: async () => ({ error: { message: "Invalid docId for delete" } }),
-          };
-        }
+    // Simula la interfaz de Firestore/Upstash para `_db.collection().doc().get()` etc.
+    _db = {
+      collection: (collectionName: string) => {
+        const table = _supabase!.from(collectionName); // Usamos _supabase! aquí, ya que sabemos que está definido.
 
         return {
-          get: async () => {
-            try {
-              const { data, error } = await table
-                .select('*')
-                .eq('user_id', userId)
-                .eq('service_type', serviceType)
-                .single();
+          doc: (docId: string) => {
+            const [userId, serviceType] = docId.split('_');
 
-              if (error && error.code !== 'PGRST116') {
-                console.error(`[Supabase] Error al obtener documento ${docId}:`, error);
-                return { exists: false, data: () => null }; 
-              }
-
+            if (!userId || !serviceType) {
+              console.error(`[Supabase] Invalid docId format: ${docId}. Expected 'userId_serviceType'.`);
               return {
-                exists: !!data,
-                data: () => {
-                  if (!data) return null;
-                  if (data.expires_at) data.expires_at = new Date(data.expires_at);
-                  if (data.last_used_at) data.last_used_at = new Date(data.last_used_at);
-                  if (data.created_at) data.created_at = new Date(data.created_at);
-                  if (data.updated_at) data.updated_at = new Date(data.updated_at);
-                  return data;
-                },
+                exists: false, data: () => null,
+                update: async (newData: any) => ({ error: { message: "Invalid docId for update" } }),
+                set: async (data: any, options?: { merge: boolean }) => ({ error: { message: "Invalid docId for set" } }),
+                delete: async () => ({ error: { message: "Invalid docId for delete" } }),
               };
-            } catch (error) {
-              console.error(`[Supabase] Error inesperado al obtener documento ${docId}:`, error);
-              return { exists: false, data: () => null };
             }
-          },
-          update: async (newData: any): Promise<{ error: any | null }> => {
-            try {
-              const { error } = await table
-                .update({
-                  ...newData,
-                  updated_at: new Date().toISOString(),
-                })
-                .eq('user_id', userId)
-                .eq('service_type', serviceType);
 
-              if (error) {
-                console.error(`[Supabase] Error al actualizar documento ${docId}:`, error);
-              } else {
-                console.log(`[Supabase] Documento ${docId} actualizado.`);
-              }
-              return { error };
-            } catch (error) {
-              console.error(`[Supabase] Error inesperado al actualizar documento ${docId}:`, error);
-              return { error: error };
-            }
-          },
-          set: async (data: any, options?: { merge: boolean }): Promise<{ error: any | null }> => {
-            try {
-              let dataToStore = { ...data };
+            return {
+              get: async () => {
+                try {
+                  const { data, error } = await table
+                    .select('*')
+                    .eq('user_id', userId)
+                    .eq('service_type', serviceType)
+                    .single();
 
-              if (options?.merge) {
-                const currentData = await table.select('*').eq('user_id', userId).eq('service_type', serviceType).single();
-                const parsedCurrentData = currentData.data || {};
-                dataToStore = { ...parsedCurrentData, ...data };
-              }
+                  if (error && error.code !== 'PGRST116') {
+                    console.error(`[Supabase] Error al obtener documento ${docId}:`, error);
+                    return { exists: false, data: () => null }; 
+                  }
 
-              const { error } = await table
-                .upsert({
-                  ...dataToStore,
-                  user_id: userId,
-                  service_type: serviceType,
-                  created_at: dataToStore.created_at || new Date().toISOString(),
-                  updated_at: new Date().toISOString(),
-                }, {
-                  onConflict: 'user_id,service_type',
-                  ignoreDuplicates: false,
-                });
+                  return {
+                    exists: !!data,
+                    data: () => {
+                      if (!data) return null;
+                      if (data.expires_at) data.expires_at = new Date(data.expires_at);
+                      if (data.last_used_at) data.last_used_at = new Date(data.last_used_at);
+                      if (data.created_at) data.created_at = new Date(data.created_at);
+                      if (data.updated_at) data.updated_at = new Date(data.updated_at);
+                      return data;
+                    },
+                  };
+                } catch (error) {
+                  console.error(`[Supabase] Error inesperado al obtener documento ${docId}:`, error);
+                  return { exists: false, data: () => null };
+                }
+              },
+              update: async (newData: any): Promise<{ error: any | null }> => {
+                try {
+                  const { error } = await table
+                    .update({
+                      ...newData,
+                      updated_at: new Date().toISOString(),
+                    })
+                    .eq('user_id', userId)
+                    .eq('service_type', serviceType);
 
-              if (error) {
-                console.error(`[Supabase] Error al establecer documento ${docId}:`, error);
-              } else {
-                console.log(`[Supabase] Documento ${docId} establecido.`);
-              }
-              return { error };
-            } catch (error) {
-              console.error(`[Supabase] Error inesperado al establecer documento ${docId}:`, error);
-              return { error: error };
-            }
-          },
-          delete: async (): Promise<{ error: any | null }> => {
-            try {
-              const { error } = await table
-                .delete()
-                .eq('user_id', userId)
-                .eq('service_type', serviceType);
+                  if (error) {
+                    console.error(`[Supabase] Error al actualizar documento ${docId}:`, error);
+                  } else {
+                    console.log(`[Supabase] Documento ${docId} actualizado.`);
+                  }
+                  return { error };
+                } catch (error) {
+                  console.error(`[Supabase] Error inesperado al actualizar documento ${docId}:`, error);
+                  return { error: error };
+                }
+              },
+              set: async (data: any, options?: { merge: boolean }): Promise<{ error: any | null }> => {
+                try {
+                  let dataToStore = { ...data };
 
-              if (error) {
-                console.error(`[Supabase] Error al eliminar documento ${docId}:`, error);
-              } else {
-                console.log(`[Supabase] Documento ${docId} eliminado.`);
-              }
-              return { error };
-            } catch (error) {
-              console.error(`[Supabase] Error inesperado al eliminar documento ${docId}:`, error);
-              return { error: error };
-            }
+                  if (options?.merge) {
+                    const currentData = await table.select('*').eq('user_id', userId).eq('service_type', serviceType).single();
+                    const parsedCurrentData = currentData.data || {};
+                    dataToStore = { ...parsedCurrentData, ...data };
+                  }
+
+                  const { error } = await table
+                    .upsert({
+                      ...dataToStore,
+                      user_id: userId,
+                      service_type: serviceType,
+                      created_at: dataToStore.created_at || new Date().toISOString(),
+                      updated_at: new Date().toISOString(),
+                    }, {
+                      onConflict: 'user_id,service_type',
+                      ignoreDuplicates: false,
+                    });
+
+                  if (error) {
+                    console.error(`[Supabase] Error al establecer documento ${docId}:`, error);
+                  } else {
+                    console.log(`[Supabase] Documento ${docId} establecido.`);
+                  }
+                  return { error };
+                } catch (error) {
+                  console.error(`[Supabase] Error inesperado al establecer documento ${docId}:`, error);
+                  return { error: error };
+                }
+              },
+              delete: async (): Promise<{ error: any | null }> => {
+                try {
+                  const { error } = await table
+                    .delete()
+                    .eq('user_id', userId)
+                    .eq('service_type', serviceType);
+
+                  if (error) {
+                    console.error(`[Supabase] Error al eliminar documento ${docId}:`, error);
+                  } else {
+                    console.log(`[Supabase] Documento ${docId} eliminado.`);
+                  }
+                  return { error };
+                } catch (error) {
+                  console.error(`[Supabase] Error inesperado al eliminar documento ${docId}:`, error);
+                  return { error: error };
+                }
+              },
+            };
           },
         };
       },
+      firestore: { // Este objeto simula el FieldValue de Firestore para compatibilidad
+        FieldValue: {
+          serverTimestamp: () => new Date(),
+        },
+      },
     };
-  },
-  firestore: {
-    FieldValue: {
-      serverTimestamp: () => new Date(),
-    },
-  },
-};
+  }
+}
 
-export { db, supabase };
+// Exporta getters para asegurar que el cliente siempre se inicialice antes de ser usado.
+// Esto ayuda a TypeScript a entender que no será `undefined`.
+export const db = (function() {
+  initializeSupabaseClient();
+  return _db!; // Usamos `!` para afirmar a TypeScript que `_db` ya está definido aquí.
+})();
+
+export const supabase = (function() {
+  initializeSupabaseClient();
+  return _supabase!; // Usamos `!` para afirmar a TypeScript que `_supabase` ya está definido aquí.
+})();
