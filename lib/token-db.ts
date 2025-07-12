@@ -3,13 +3,25 @@
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
+// --- NUEVAS VERIFICACIONES DE VARIABLES DE ENTORNO ---
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+if (!supabaseUrl) {
+  throw new Error('NEXT_PUBLIC_SUPABASE_URL is not defined in environment variables!');
+}
+if (!supabaseServiceRoleKey) {
+  throw new Error('SUPABASE_SERVICE_ROLE_KEY is not defined in environment variables!');
+}
+// --- FIN NUEVAS VERIFICACIONES ---
+
 // Inicializa el cliente de Supabase.
-const supabase: SupabaseClient = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL as string,
-  process.env.SUPABASE_SERVICE_ROLE_KEY as string,
+const supabase: SupabaseClient = createClient( // Añade tipo SupabaseClient
+  supabaseUrl, // Usamos la variable local ya verificada
+  supabaseServiceRoleKey, // Usamos la variable local ya verificada
   {
     auth: {
-      persistSession: false,
+      persistSession: false, // No persistir la sesión en el servidor
     },
   }
 );
@@ -27,9 +39,9 @@ const db = {
           console.error(`[Supabase] Invalid docId format: ${docId}. Expected 'userId_serviceType'.`);
           return {
             exists: false, data: () => null,
-            update: async (newData: any) => ({ error: { message: "Invalid docId for update" } }), // Devuelve un error
-            set: async (data: any, options?: { merge: boolean }) => ({ error: { message: "Invalid docId for set" } }), // Devuelve un error
-            delete: async () => ({ error: { message: "Invalid docId for delete" } }), // Devuelve un error
+            update: async (newData: any) => ({ error: { message: "Invalid docId for update" } }),
+            set: async (data: any, options?: { merge: boolean }) => ({ error: { message: "Invalid docId for set" } }),
+            delete: async () => ({ error: { message: "Invalid docId for delete" } }),
           };
         }
 
@@ -63,7 +75,6 @@ const db = {
               return { exists: false, data: () => null };
             }
           },
-          // --- CAMBIO AQUÍ: update ahora devuelve { error } ---
           update: async (newData: any): Promise<{ error: any | null }> => {
             try {
               const { error } = await table
@@ -79,13 +90,12 @@ const db = {
               } else {
                 console.log(`[Supabase] Documento ${docId} actualizado.`);
               }
-              return { error }; // Devuelve el error de Supabase (o null si no hay)
+              return { error };
             } catch (error) {
               console.error(`[Supabase] Error inesperado al actualizar documento ${docId}:`, error);
-              return { error: error }; // Devuelve el error inesperado
+              return { error: error };
             }
           },
-          // --- CAMBIO AQUÍ: set ahora devuelve { error } ---
           set: async (data: any, options?: { merge: boolean }): Promise<{ error: any | null }> => {
             try {
               let dataToStore = { ...data };
@@ -98,9 +108,9 @@ const db = {
 
               const { error } = await table
                 .upsert({
-                  ...dataToStore, // Usa dataToStore que ya incluye user_id, service_type
-                  user_id: userId, // Asegurarse de que user_id esté en los datos
-                  service_type: serviceType, // Asegurarse de que service_type esté en los datos
+                  ...dataToStore,
+                  user_id: userId,
+                  service_type: serviceType,
                   created_at: dataToStore.created_at || new Date().toISOString(),
                   updated_at: new Date().toISOString(),
                 }, {
@@ -113,13 +123,12 @@ const db = {
               } else {
                 console.log(`[Supabase] Documento ${docId} establecido.`);
               }
-              return { error }; // Devuelve el error de Supabase (o null si no hay)
+              return { error };
             } catch (error) {
               console.error(`[Supabase] Error inesperado al establecer documento ${docId}:`, error);
-              return { error: error }; // Devuelve el error inesperado
+              return { error: error };
             }
           },
-          // --- CAMBIO AQUÍ: delete ahora devuelve { error } ---
           delete: async (): Promise<{ error: any | null }> => {
             try {
               const { error } = await table
@@ -132,10 +141,10 @@ const db = {
               } else {
                 console.log(`[Supabase] Documento ${docId} eliminado.`);
               }
-              return { error }; // Devuelve el error de Supabase (o null si no hay)
+              return { error };
             } catch (error) {
               console.error(`[Supabase] Error inesperado al eliminar documento ${docId}:`, error);
-              return { error: error }; // Devuelve el error inesperado
+              return { error: error };
             }
           },
         };
