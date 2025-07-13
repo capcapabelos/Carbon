@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react'; // ¡Línea crucial añadida!
 import { useLanguage } from '@/context/LanguageContext';
 import styles from '@/styles/CompetitorResearchPage.module.css'; // Asegúrate de tener este CSS
 import {
