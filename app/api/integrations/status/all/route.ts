@@ -4,7 +4,7 @@
 // Ahora utiliza Supabase para el almacenamiento de tokens.
 
 import { NextResponse } from 'next/server';
-import { db } from '@/lib/token-db'; // Importa tu implementación de DB para tokens (Supabase)
+import { db, supabase } from '@/lib/token-db'; // Importa tu implementación de DB para tokens (Supabase)
 import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; // Función para refrescar tokens con proveedores externos
 
 // Lista DEFINITIVA de todos los tipos de servicio/integración que manejas.
@@ -47,20 +47,31 @@ export async function GET(request: Request) {
     for (const serviceType of SERVICE_TYPES) {
       // La interfaz de db.get() devuelve { exists: boolean, data: () => any }.
       // Los errores de la base de datos (red, permisos) se capturan en el bloque catch externo.
-      const docSnap = await db.collection('api_connections')
-        .doc(`${userId}_${serviceType}`) // Simula el acceso por docId para mantener la interfaz de db
-        .get();
+      // const docSnap = await db.collection('api_connections')
+      //   .doc(`${userId}_${serviceType}`) // Simula el acceso por docId para mantener la interfaz de db
+      //   .get();
+
+      const { data, error } = await supabase
+        .from('api_connections')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('service_type', serviceType)
+        .maybeSingle(); // Returns null if no rows found
+
+      // console.log(data);
+
+      // console.log(docSnap);
 
       // Si no se encontraron datos, la conexión no existe.
-      if (!docSnap.exists) {
+      if (!data) {
         continue; // Mantiene el estado 'disconnected' por defecto.
       }
 
-      const connectionData = docSnap.data(); // Obtiene los datos del documento/fila
+      const connectionData = data; // Obtiene los datos del documento/fila
       // Esto es una medida de seguridad, ya que si docSnap.exists es true, data() no debería ser null
-      if (!connectionData) { 
-          continue;
-      }
+      // if (!connectionData) {
+      //   continue;
+      // }
 
       // Convierte las fechas de Supabase a objeto Date de JavaScript si son strings ISO.
       let expires_at = connectionData.expires_at ? new Date(connectionData.expires_at) : null;
@@ -69,9 +80,9 @@ export async function GET(request: Request) {
       // Lógica para determinar si el token necesita ser refrescado.
       // Solo para proveedores OAuth que usan refresh_token y tienen expiración.
       const requiresOAuthRefresh = (serviceType === 'calendar' || serviceType === 'gmail' || serviceType === 'drive' || serviceType === 'linkedin' || serviceType === 'facebook' || serviceType === 'instagram');
-      
+
       const needsRefresh = requiresOAuthRefresh && connectionData.refresh_token &&
-                           (!expires_at || (expires_at.getTime() - Date.now() < 5 * 60 * 1000) || (expires_at.getTime() < Date.now()));
+        (!expires_at || (expires_at.getTime() - Date.now() < 5 * 60 * 1000) || (expires_at.getTime() < Date.now()));
 
       // Si el token está a punto de expirar y tenemos un refresh_token, intentamos refrescarlo.
       if (needsRefresh) {
@@ -82,7 +93,7 @@ export async function GET(request: Request) {
           if (accessToken && expiresAt) {
             // Si se obtuvo un nuevo token, actualizar Supabase.
             const { error: updateError } = await db.collection('api_connections') // <-- CORREGIDO AQUÍ
-              .doc(`${userId}_${serviceType}`) 
+              .doc(`${userId}_${serviceType}`)
               .update({
                 access_token: accessToken,
                 expires_at: expiresAt.toISOString(), // Guardar como ISO string
