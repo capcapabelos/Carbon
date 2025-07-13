@@ -1,12 +1,20 @@
 // app/api/shopify-tracker/route.ts
-import { NextResponse } from 'next/server';
-// CAMBIO CLAVE: Importa el cliente de Supabase
-import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
-import axios from 'axios';
-import * as cheerio from 'cheerio'; // Se mantiene si se usa en otras partes del archivo o para otras funciones POST/PUT/DELETE.
-                                   // Si este archivo solo tiene GET y no usa cheerio, puedes eliminar esta línea.
 
-// Define la interfaz Product
+import { NextResponse } from 'next/server';
+import supabaseAdmin from '@/lib/db/client'; 
+import axios from 'axios'; 
+import * as cheerio from 'cheerio'; // Puede que no sea necesario si no se usa scraping aquí
+
+// Credenciales y versión de la API de Shopify desde tus variables de entorno
+const SHOPIFY_API_KEY = process.env.SHOPIFY_API_KEY;
+const SHOPIFY_API_VERSION = process.env.SHOPIFY_API_VERSION || '2024-04';
+
+// ✅ CORRECCIÓN: Define YOUR_SHOPIFY_STORE_DOMAIN
+// Asegúrate de que esta variable de entorno esté configurada con el dominio de tu tienda Shopify real.
+const YOUR_SHOPIFY_STORE_DOMAIN = process.env.YOUR_SHOPIFY_STORE_DOMAIN;
+
+
+// Interfaz para un producto simplificado (para los topProducts del tracker)
 interface TrackerProduct {
   id: string;
   name: string;
@@ -38,22 +46,16 @@ interface TrackerData {
 }
 
 // Función para obtener el token de acceso de Shopify desde Supabase
-// ASUNCION: Tienes una tabla llamada 'api_connections' con 'user_id', 'service_type' y 'access_token'
 async function getShopifyAccessTokenFromSupabase(storeDomain: string): Promise<string | null> {
   try {
-    // CAMBIO CLAVE: Migración de pool.query a supabaseAdmin
-    // Asumimos que el storeDomain se asocia con un user_id y service_type = 'shopify'
-    // y que el access_token está en la tabla api_connections.
-    // Si tu lógica de autenticación de Shopify es diferente (ej. por store_domain directo),
-    // deberás ajustar esta consulta.
     const { data, error } = await supabaseAdmin
-      .from('api_connections') // Tu tabla de conexiones API
+      .from('api_connections') 
       .select('access_token')
-      .eq('service_type', 'shopify') // Asumo que el tipo de servicio es 'shopify'
-      .eq('store_domain', storeDomain) // Asumo que tienes una columna store_domain en api_connections
-      .single(); // Esperamos un solo resultado
+      .eq('service_type', 'shopify') 
+      .eq('shop_domain', storeDomain) // Asumo que tienes una columna shop_domain en api_connections
+      .single(); 
 
-    if (error && error.code !== 'PGRST116') { // PGRST116 = no rows found
+    if (error && error.code !== 'PGRST116') { 
       console.error("Error al obtener el token de Shopify de Supabase:", error);
       return null;
     }
@@ -125,10 +127,10 @@ export async function GET(request: Request) {
   const normalizedStoreUrl = storeUrl.toLowerCase().replace(/^(https?:\/\/)?/, '');
 
   // --- LÓGICA PARA DATOS REALES (SI ES TU TIENDA) ---
+  // ✅ CORRECCIÓN: Usar YOUR_SHOPIFY_STORE_DOMAIN que ahora está definido
   if (normalizedStoreUrl === YOUR_SHOPIFY_STORE_DOMAIN) {
     console.log(`Intentando obtener datos REALES para ${normalizedStoreUrl}`);
     try {
-      // CAMBIO: Llama a la nueva función migrada
       const accessToken = await getShopifyAccessTokenFromSupabase(normalizedStoreUrl);
 
       if (!accessToken) {
@@ -160,7 +162,7 @@ export async function GET(request: Request) {
         const revenue = parseFloat(order.total_price);
         
         totalRevenue += revenue;
-        totalSales += order.line_items.length; // Cada line_item es una venta unitaria
+        totalSales += order.line_items.length; 
 
         // Agregación de ventas diarias
         if (!dailySalesMap.has(orderDate)) {
@@ -177,7 +179,7 @@ export async function GET(request: Request) {
             uniqueProductsMap.set(item.product_id, {
               id: item.product_id,
               name: item.name,
-              imageUrl: item.image?.src || 'https://via.placeholder.com/100', // Usar imagen del producto o placeholder
+              imageUrl: item.image?.src || 'https://via.placeholder.com/100', 
               price: parseFloat(item.price),
               sales: item.quantity,
             });
@@ -190,7 +192,7 @@ export async function GET(request: Request) {
       // Convertir dailySalesMap a array ordenado y rellenar días sin ventas
       const sortedDailySales: DailySale[] = [];
       const thirtyDaysAgo = new Date();
-      thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30); // Últimos 30 días para el gráfico
+      thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30); 
 
       for (let i = 0; i < 30; i++) {
         const date = new Date(thirtyDaysAgo);
@@ -206,18 +208,18 @@ export async function GET(request: Request) {
       // Ordenar top products por ventas (descendente)
       const topProducts = Array.from(uniqueProductsMap.values())
         .sort((a, b) => b.sales - a.sales)
-        .slice(0, 5); // Tomar los 5 principales
+        .slice(0, 5); 
 
       const realData: TrackerData = {
         storeUrl: storeUrl,
-        storeName: `Tu Tienda (${YOUR_SHOPIFY_STORE_DOMAIN})`, // Nombre más explícito
+        storeName: `Tu Tienda (${YOUR_SHOPIFY_STORE_DOMAIN})`, 
         totalRevenue: parseFloat(totalRevenue.toFixed(2)),
         totalSales: totalSales,
         uniqueProducts: uniqueProductsMap.size,
         dailySales: sortedDailySales,
         topProducts: topProducts,
-        storeApps: ['Aplicación 1 (Real)', 'Aplicación 2 (Real)'], // No accesible via API, mockeado o scraped
-        storeTheme: 'Tema Real (No API)', // No accesible via API, mockeado o scraped
+        storeApps: ['Aplicación 1 (Real)', 'Aplicación 2 (Real)'], 
+        storeTheme: 'Tema Real (No API)', 
         lastUpdated: new Date().toISOString(),
         dataType: 'real',
       };
