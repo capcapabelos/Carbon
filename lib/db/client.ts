@@ -1,9 +1,4 @@
-// lib/db/client.ts
 
-// ❌ ELIMINA: Ya no necesitamos la librería 'pg' (node-postgres)
-// import { Pool } from 'pg';
-
-// ✅ AÑADE: Importa la función para crear el cliente de Supabase
 import { createClient } from '@supabase/supabase-js';
 
 // Asegúrate de que estas variables de entorno estén definidas:
