@@ -131,7 +131,7 @@ export default function SalesTrackerPage() {
       )
     );
     try {
-      const response = await fetch(`/api/shopify-tracker?storeUrl=${encodeURIComponent(url)}`);
+      const response = await fetch(`/api/drop/shopify-tracker?storeUrl=${encodeURIComponent(url)}`);
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({ message: 'Error desconocido' }));
         throw new Error(errorData.message || `HTTP error! status: ${response.status}`);

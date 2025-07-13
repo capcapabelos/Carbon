@@ -50,7 +50,7 @@ export default function ProductPreviewModal({ product, onClose }: ProductPreview
   const cleanedImageUrl = product.image_url
     ? product.image_url.replace(/^https?:\/\//, '')
     : '';
-  const proxyImageUrl = `/api/image-proxy/${cleanedImageUrl}`;
+  const proxyImageUrl = `/api/drop/image-proxy/${cleanedImageUrl}`;
 
   return (
     <div className={styles.modalOverlay} onClick={onClose}>

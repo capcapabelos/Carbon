@@ -151,7 +151,7 @@ export default function ProductDatabasePage() {
       setError(null);
 
       const queryParams = buildQueryParams();
-      const response = await fetch(`/api/mock-products?${queryParams}`);
+      const response = await fetch(`/api/drop/database/mock-products?${queryParams}`);
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({ message: 'Respuesta no JSON' }));
