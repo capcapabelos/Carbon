@@ -1,12 +1,10 @@
-// app/api/integrations/status/refresh-all/route.ts
-// Versión global para refrescar tokens de TODOS los usuarios con integraciones activas.
-// Ahora utiliza Supabase para el almacenamiento de tokens.
+
 
 import { NextResponse } from 'next/server';
-import { db, supabase } from '@/lib/token-db'; // ¡IMPORTANTE! Importa db Y supabase
-import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; // Asegúrate de que esta ruta sea correcta
+import { db, supabase } from '@/lib/token-db'; 
+import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; 
 
-// Lista DEFINITIVA de todos los tipos de servicio/integración que manejas
+
 const SERVICE_TYPES = [
   'shopify',
   'calendar',

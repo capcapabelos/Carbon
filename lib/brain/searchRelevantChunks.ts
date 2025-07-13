@@ -1,5 +1,9 @@
 import OpenAI from 'openai';
-import { sql } from '@vercel/postgres';
+// ❌ ELIMINA: Ya no usaremos @vercel/postgres o 'sql' de Neon
+// import { sql } from '@vercel/postgres';
+
+// ✅ AÑADE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que esta ruta sea correcta para tu supabaseAdmin
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY!,
@@ -17,11 +21,12 @@ type SearchInput = {
 export type ChunkWithVector = { // Exportamos este tipo para que refineContext.ts pueda usarlo
   content: string;
   similarity: number;
-  embedding: number[];
+  embedding: number[]; // Asegúrate de que este es el tipo correcto (array de números)
   type: string | null;
   category: string | null;
   source: string | null;
   estimated_tokens: number | null;
+  document_id: string; // Añadido: es importante para el join y la relación
 };
 
 // Nuevo tipo de retorno para incluir el embedding de la query
@@ -41,7 +46,7 @@ export async function searchRelevantChunks({
   if (!query || query.length < 3) return { chunks: [], queryEmbedding: [] }; // Retorna el objeto completo
 
   const embeddingRes = await openai.embeddings.create({
-    model: 'text-embedding-3-small',
+    model: 'text-embedding-3-small', // Asegúrate de que sea el mismo modelo que usas para guardar embeddings
     input: query,
   });
 
@@ -55,34 +60,44 @@ export async function searchRelevantChunks({
     queryEmbeddingPreview: queryEmbedding.slice(0, 5),
   });
 
-  const allowedTypesFormatted = `{"${allowedTypes.join('","')}"}`;
+  // La función SQL match_brain_embeddings ya maneja el filtrado por user_id, assistant_id
+  // y el límite. También manejará el filtrado por 'type' si lo añadimos a la función SQL.
+  // Por ahora, la función SQL no filtra por 'allowedTypes', así que lo haremos en JS post-consulta.
 
-  // ✅ CAMBIO CRÍTICO: Reducimos el LIMIT de 30 a (topK * 3 + 2) para tener un margen razonable
-  // Si topK es 2, buscará LIMIT 8. Si es 5, buscará LIMIT 17.
-  const limitForSearch = topK * 3 + 2; 
+  // ✅ CAMBIO CLAVE: Llama a la función RPC (Remote Procedure Call) de Supabase
+  // Esta función RPC debe estar definida en tu base de datos de Supabase.
+  const limitForSearch = topK * 3 + 2; // Límite para obtener suficientes chunks para refinar
 
-  const { rows } = await sql`
-    SELECT e.content, e.document_id, e.embedding, e.type, e.category, e.source, e.estimated_tokens,
-      1 - (e.embedding <#> ${`[${queryEmbedding.join(',')}]`}) AS similarity
-    FROM brain_embeddings e
-    LEFT JOIN brain_access_permissions p
-      ON e.document_id = p.item_id::uuid
-      AND p.user_id = ${userId}
-      AND p.assistant_id = ${assistantId}
-    WHERE e.user_id = ${userId}
-      AND e.type = ANY(${allowedTypesFormatted}::text[])
-      AND (p.allowed IS NULL OR p.allowed = true)
-    ORDER BY similarity DESC
-    LIMIT ${limitForSearch}; -- ✅ Aquí está el cambio
-  `;
+  const { data: rows, error } = await supabaseAdmin.rpc(
+    'match_brain_embeddings', // Nombre de la función SQL que creaste en Supabase
+    {
+      query_embedding: queryEmbedding, // El embedding de la consulta
+      match_user_id: userId,          // Parámetro para filtrar por user_id
+      match_assistant_id: assistantId, // Parámetro para filtrar por assistant_id
+      match_limit: limitForSearch     // Límite de resultados
+      // Si quieres filtrar por tipos en la DB, necesitarías añadir un parámetro aquí
+      // y modificar la función SQL en Supabase. Por ahora, filtramos en JS.
+    }
+  );
 
-  let filtered = rows.filter(r => r.similarity >= similarityThreshold);
+  if (error) {
+    console.error('❌ Error searching relevant chunks from Supabase DB (RPC):', error);
+    throw new Error(`Failed to search relevant chunks: ${error.message}`);
+  }
+
+  // Asegurarse de que 'rows' es un array y no nulo
+  const rawChunks = rows || [];
+
+  // Filtramos por similarityThreshold y allowedTypes en JS
+  let filtered = rawChunks.filter(r => 
+    r.similarity >= similarityThreshold && allowedTypes.includes(r.type as any)
+  );
 
   // Lógica de ajuste de threshold: Si hay demasiados resultados muy similares, ajusta el umbral.
   // Esto ayuda a controlar la cantidad de chunks que llegan a la fase final de selección/extracción.
   if (filtered.length > topK + 5) { // Si tenemos muchos más de los que queremos (ej. topK=2, si hay >7), ajusta.
     similarityThreshold = Math.min(similarityThreshold + 0.05, 0.95);
-    filtered = rows.filter(r => r.similarity >= similarityThreshold); // Volvemos a filtrar con el nuevo umbral
+    filtered = rawChunks.filter(r => r.similarity >= similarityThreshold && allowedTypes.includes(r.type as any)); // Volvemos a filtrar con el nuevo umbral
     console.log(`⚠️ Threshold ajustado a ${similarityThreshold} por saturación. Nuevo filtrado: ${filtered.length} rows.`);
   }
 
@@ -96,8 +111,10 @@ export async function searchRelevantChunks({
         break;
     }
 
-    // Asegurarnos de que el embedding se parsea correctamente si viene como string
-    const embedding = typeof row.embedding === 'string' ? JSON.parse(row.embedding) : row.embedding;
+    // El embedding ya debería venir como un array de números si el tipo VECTOR se maneja correctamente
+    // en la función RPC y en la configuración de Supabase.
+    // Si sigue viniendo como string, necesitarías JSON.parse(row.embedding) aquí.
+    const embedding = row.embedding; // Asumimos que ya es number[]
 
     const candidate: ChunkWithVector = {
       content: row.content,
@@ -107,6 +124,7 @@ export async function searchRelevantChunks({
       category: row.category,
       source: row.source,
       estimated_tokens: row.estimated_tokens,
+      document_id: row.document_id, // Asegúrate de que la función SQL lo devuelve
     };
 
     // Deduplicación basada en el contenido completo del chunk
@@ -119,7 +137,7 @@ export async function searchRelevantChunks({
   // Ordenamos los chunks finales por similitud para la fase de refinamiento (aunque ya vienen ordenados de la DB)
   finalChunks.sort((a, b) => b.similarity - a.similarity);
 
-  console.log(`✅ Retrieved: ${rows.length} rows → ${filtered.length} filtered → ${finalChunks.length} final candidates for extraction`);
+  console.log(`✅ Retrieved: ${rawChunks.length} rows → ${filtered.length} filtered → ${finalChunks.length} final candidates for extraction`);
   
   return {
     chunks: finalChunks,
@@ -127,17 +145,18 @@ export async function searchRelevantChunks({
   };
 }
 
-function cosineSimilarity(a: number[], b: number[]): number {
-  const dot = a.reduce((sum, val, i) => sum + val * b[i], 0);
-  const normA = Math.sqrt(a.reduce((sum, val) => sum + val ** 2, 0));
-  const normB = Math.sqrt(b.reduce((sum, val) => sum + val ** 2, 0));
-  return dot / (normA * normB);
-}
+// Estas funciones ya no se usan si la similitud se calcula en la DB
+// function cosineSimilarity(a: number[], b: number[]): number {
+//   const dot = a.reduce((sum, val, i) => sum + val * b[i], 0);
+//   const normA = Math.sqrt(a.reduce((sum, val) => sum + val ** 2, 0));
+//   const normB = Math.sqrt(b.reduce((sum, val) => sum + val ** 2, 0));
+//   return dot / (normA * normB);
+// }
 
-function jaccardSimilarity(a: string, b: string): number {
-  const setA = new Set(a.toLowerCase().split(/\W+/));
-  const setB = new Set(b.toLowerCase().split(/\W+/));
-  const intersection = new Set([...setA].filter(x => setB.has(x)));
-  const union = new Set([...setA, ...setB]);
-  return intersection.size / union.size;
-}
+// function jaccardSimilarity(a: string, b: string): number {
+//   const setA = new Set(a.toLowerCase().split(/\W+/));
+//   const setB = new Set(b.toLowerCase().split(/\W+/));
+//   const intersection = new Set([...setA].filter(x => setB.has(x)));
+//   const union = new Set([...setA, ...setB]);
+//   return intersection.size / union.size;
+// }

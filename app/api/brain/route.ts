@@ -1,10 +1,14 @@
 // app/api/brain/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
-import pool from '@/lib/db/client';
+// ¡CAMBIO CLAVE AQUÍ! Asegúrate de importar el cliente de Supabase (supabaseAdmin)
+// desde tu archivo actualizado lib/db/client.ts
+import supabaseAdmin from '@/lib/db/client'; // <-- ¡Este es el cliente de Supabase ahora!
+
 import { saveBrainEmbedding } from '@/lib/brain/saveEmbedding';
 import { extractTextFromFileBuffer } from '@/lib/ai/utils/fileProcessing';
-import { supabaseAdmin } from '@/lib/supabase/server'; // Asegúrate de que esto está importado correctamente
+// Esta línea ya no debería ser necesaria si tu supabaseAdmin viene de lib/db/client
+// import { supabaseAdmin } from '@/lib/supabase/server'; 
 
 // ✅ FUNCIÓN GET para /api/brain
 export async function GET(req: NextRequest) {
@@ -19,13 +23,24 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const res = await pool.query(
-      `SELECT * FROM brain_items WHERE user_id = $1 AND store_key = $2 ORDER BY created_at DESC`,
-      [userId, storeKey]
-    );
-    return NextResponse.json({ items: res.rows });
+    // ¡Aquí está la CORRECCIÓN para la función GET!
+    // Ya NO USAS pool.query. Ahora usas supabaseAdmin.from().select()
+    const { data: items, error } = await supabaseAdmin
+      .from('brain_items') // Especifica el nombre de tu tabla
+      .select('*') // Selecciona todas las columnas
+      .eq('user_id', userId) // Equivalente a WHERE user_id = $1
+      .eq('store_key', storeKey) // Equivalente a AND store_key = $2
+      .order('created_at', { ascending: false }); // Equivalente a ORDER BY created_at DESC
+
+    if (error) {
+      console.error('Error fetching from Supabase DB (GET /api/brain):', error);
+      // Devuelve el mensaje de error de Supabase para depuración
+      return NextResponse.json({ items: [], error: error.message }, { status: 500 });
+    }
+
+    return NextResponse.json({ items: items || [] }); // 'items' ya es el array de filas directamente
   } catch (err) {
-    console.error('Error fetching from Neon:', err);
+    console.error('Error general in GET /api/brain:', err);
     return NextResponse.json({ items: [], error: 'Internal Server Error' }, { status: 500 });
   }
 }
@@ -41,14 +56,13 @@ export async function POST(req: NextRequest) {
       id: uuidv4(),
       createdAt: new Date().toISOString(),
       position: 0,
-      fileUrl: null, // Se establecerá con el path del Storage si es un archivo
-      content: '', // Se establecerá con el texto o contenido del archivo
-      title: '', // Se establecerá con el título personalizado o nombre del archivo
+      fileUrl: null,
+      content: '',
+      title: '',
     };
 
     let userIdFromRequest: string | null = null;
     let extractedFileContent: string | null = null;
-    // fileUrl ya no se usa para almacenar la URL pública aquí, sino el path relativo del Storage
 
     if (isJson) {
       const body = await req.json();
@@ -61,7 +75,7 @@ export async function POST(req: NextRequest) {
         type: body.type,
         title: body.title || '',
         content: body.content || '',
-        fileUrl: body.fileUrl || null, // Para enlaces, esto podría ser la URL completa
+        fileUrl: body.fileUrl || null,
         source: body.source || null,
         category: body.category || null,
       });
@@ -69,7 +83,7 @@ export async function POST(req: NextRequest) {
       const formData = await req.formData();
       userIdFromRequest = formData.get('userId') as string;
       const file = formData.get('file') as File;
-      const customTitle = formData.get('title') as string; // Obtén el título personalizado del formData
+      const customTitle = formData.get('title') as string;
 
       if (!file) {
         return NextResponse.json({ error: 'File not provided' }, { status: 400 });
@@ -77,12 +91,11 @@ export async function POST(req: NextRequest) {
 
       const fileBuffer = Buffer.from(await file.arrayBuffer());
       const mimetype = file.type;
-      // Define el path en Supabase Storage (userId/UUID-originalFileName)
-      // ESTE ES EL PATH REAL DEL ARCHIVO DENTRO DEL BUCKET, QUE SE GUARDARÁ EN DB
       const fileNameInStorage = `${userIdFromRequest}/${uuidv4()}-${file.name}`;
 
+      // Aquí ya estabas usando supabaseAdmin.storage correctamente, ¡eso no cambia!
       const { data: uploadData, error: uploadError } = await supabaseAdmin.storage
-        .from('knowledge-files') // Asegúrate de que este es el nombre de tu bucket
+        .from('knowledge-files')
         .upload(fileNameInStorage, fileBuffer, {
           contentType: mimetype,
           upsert: true,
@@ -94,7 +107,6 @@ export async function POST(req: NextRequest) {
       }
 
       try {
-        // Extrae el texto del archivo para los embeddings
         extractedFileContent = await extractTextFromFileBuffer(fileBuffer, mimetype);
         if (extractedFileContent) {
             console.log("✅ Texto extraído del archivo (primeros 200 chars):", extractedFileContent.slice(0, 200) + '...');
@@ -103,7 +115,6 @@ export async function POST(req: NextRequest) {
         }
       } catch (error) {
         console.error('❌ Error durante la extracción de texto:', error);
-        // Si falla la extracción, aún podemos guardar el archivo y su título, pero sin embeddings
       }
 
       Object.assign(newItem, {
@@ -111,9 +122,9 @@ export async function POST(req: NextRequest) {
         storeKey: formData.get('storeKey'),
         folderId: formData.get('folderId') || null,
         type: 'file',
-        title: customTitle || file.name, // Usa el título personalizado, o el nombre del archivo como fallback
-        content: extractedFileContent || '', // El contenido es el texto extraído del archivo
-        fileUrl: fileNameInStorage, // <<<--- CAMBIO CLAVE: Guarda el path directo del archivo dentro del bucket
+        title: customTitle || file.name,
+        content: extractedFileContent || '',
+        fileUrl: fileNameInStorage,
         source: formData.get('source') || null,
         category: formData.get('category') || null,
       });
@@ -127,31 +138,34 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'User ID is required' }, { status: 400 });
     }
 
-    // ✅ Guardar en brain_items
-    await pool.query(
-      `INSERT INTO brain_items (
-        id, user_id, store_key, type, title, content, file_url,
-        created_at, position, folder_id, source, category
-      )
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-      [
-        newItem.id,
-        newItem.userId,
-        newItem.storeKey,
-        newItem.type,
-        newItem.title,
-        newItem.content,
-        newItem.fileUrl, // Aquí se inserta el path del archivo o null
-        newItem.createdAt,
-        newItem.position,
-        newItem.folderId,
-        newItem.source,
-        newItem.category,
-      ]
-    );
+    // ¡Aquí está la CORRECCIÓN para la función POST!
+    // Ya NO USAS pool.query. Ahora usas supabaseAdmin.from().insert()
+    const { data: insertedItem, error: insertError } = await supabaseAdmin
+      .from('brain_items') // Especifica el nombre de tu tabla
+      .insert([ // El método insert espera un array de objetos
+        {
+          id: newItem.id,
+          user_id: newItem.userId,
+          store_key: newItem.storeKey,
+          type: newItem.type,
+          title: newItem.title,
+          content: newItem.content,
+          file_url: newItem.fileUrl,
+          created_at: newItem.createdAt,
+          position: newItem.position,
+          folder_id: newItem.folderId,
+          source: newItem.source,
+          category: newItem.category,
+        },
+      ])
+      .select(); // Usa .select() para obtener el/los item(s) insertado(s) de vuelta
 
-    // ✅ Guardar embeddings
-    // Solo si hay contenido que procesar y es de un tipo elegible para embeddings
+    if (insertError) {
+      console.error('❌ Error al insertar en Supabase DB (POST /api/brain):', insertError);
+      return NextResponse.json({ success: false, error: insertError.message }, { status: 500 });
+    }
+
+    // ✅ Guardar embeddings (esta lógica no cambia)
     if ((newItem.type === 'text' || newItem.type === 'link' || newItem.type === 'file') && newItem.content && newItem.content.length > 0) {
       const contentToEmbed = newItem.content;
       const assistantIds = ['sofia', 'mara', 'ciro', 'tariq', 'echo', 'thalia'];
@@ -173,9 +187,9 @@ export async function POST(req: NextRequest) {
         console.warn('⚠️ No se generarán embeddings: Contenido vacío o tipo no elegible para embeddings.');
     }
 
-    return NextResponse.json({ success: true, item: newItem });
+    return NextResponse.json({ success: true, item: insertedItem ? insertedItem[0] : newItem });
   } catch (err) {
-    console.error('❌ Error processing POST request:', err);
+    console.error('❌ Error processing POST request /api/brain:', err);
     return NextResponse.json({ success: false, error: 'Failed to process item' }, { status: 500 });
   }
 }

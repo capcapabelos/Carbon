@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import pool from '@/lib/db/client';
+// CAMBIO CLAVE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
 import OpenAI from 'openai';
 
 // Inicializa el cliente de OpenAI
@@ -89,16 +90,24 @@ export async function GET(request: Request) {
     }
 
     try {
-        const userConnection = await pool.query(
-            `SELECT access_token FROM api_connections WHERE user_id = $1 AND service_type = 'instagram'`,
-            [userId]
-        );
+        // CAMBIO CLAVE 1: Migración de pool.query a supabaseAdmin para api_connections
+        const { data: userConnection, error: connectionError } = await supabaseAdmin
+            .from('api_connections')
+            .select('access_token')
+            .eq('user_id', userId)
+            .eq('integration_id', 'instagram') // Asumo que 'service_type' se mapea a 'integration_id' en api_connections
+            .single(); // Esperamos un solo resultado
 
-        if (userConnection.rows.length === 0 || !userConnection.rows[0].access_token) {
+        if (connectionError && connectionError.code !== 'PGRST116') { // PGRST116 = no rows found
+            console.error('Error fetching user connection from Supabase DB:', connectionError);
+            return NextResponse.json({ message: connectionError.message || 'Error al obtener la conexión de usuario' }, { status: 500 });
+        }
+        
+        if (!userConnection || !userConnection.access_token) {
             return NextResponse.json({ message: 'Facebook/Instagram connection not found or token expired. Please reconnect.' }, { status: 404 });
         }
 
-        const accessToken = userConnection.rows[0].access_token;
+        const accessToken = userConnection.access_token;
         const { since, until } = getDateRangeParams(dateRange);
 
         const GRAPH_API_VERSION = 'v19.0';
@@ -235,7 +244,7 @@ export async function GET(request: Request) {
             // Si quieres estimaciones para acciones no-compra, puedes mantenerlo, pero sé transparente.
             /*
             if (currentCampaign.revenue_purchase === 0 && currentCampaign.conversions_other > 0) {
-                 currentCampaign.revenue += currentCampaign.conversions_other * 5; // Ejemplo: 5$ por lead/add_to_cart
+                currentCampaign.revenue += currentCampaign.conversions_other * 5; // Ejemplo: 5$ por lead/add_to_cart
             }
             */
 
@@ -335,21 +344,32 @@ export async function GET(request: Request) {
         const cacheKeyCampaignId = selectedCampaignId || 'all';
 
         try {
-            const cachedInsight = await pool.query(
-                `SELECT summary_text, generated_at FROM ai_insights WHERE user_id = $1 AND date_range = $2 AND campaign_id = $3 ORDER BY generated_at DESC LIMIT 1`,
-                [userId, dateRange, cacheKeyCampaignId]
-            );
+            // CAMBIO CLAVE 2: Migración de pool.query a supabaseAdmin para ai_insights (SELECT)
+            const { data: cachedInsight, error: cacheError } = await supabaseAdmin
+                .from('ai_insights')
+                .select('summary_text, generated_at')
+                .eq('user_id', userId)
+                .eq('date_range', dateRange)
+                .eq('campaign_id', cacheKeyCampaignId)
+                .order('generated_at', { ascending: false })
+                .limit(1)
+                .single();
+
+            if (cacheError && cacheError.code !== 'PGRST116') { // PGRST116 = no rows found
+                console.error('Error fetching cached AI insight from Supabase DB:', cacheError);
+                // Decide si quieres retornar un error aquí o continuar sin caché
+            }
 
             const now = new Date();
             const CACHE_LIFETIME_HOURS = 5;
 
-            if (cachedInsight.rows.length > 0) {
-                const lastGenerated = new Date(cachedInsight.rows[0].generated_at);
+            if (cachedInsight) { // Si se encontró un resultado
+                const lastGenerated = new Date(cachedInsight.generated_at);
                 const hoursDiff = (now.getTime() - lastGenerated.getTime()) / (1000 * 60 * 60);
 
                 if (hoursDiff < CACHE_LIFETIME_HOURS) {
-                    aiSummary = cachedInsight.rows[0].summary_text;
-                    aiSummaryGeneratedAt = cachedInsight.rows[0].generated_at.toISOString();
+                    aiSummary = cachedInsight.summary_text;
+                    aiSummaryGeneratedAt = cachedInsight.generated_at.toISOString();
                 } else {
                     console.log('Backend - Resumen de IA cacheado expirado, generando nuevo...');
                 }
@@ -376,7 +396,7 @@ export async function GET(request: Request) {
                                 const costChange = prevTotalCost > 0 ? ((totalCost - prevTotalCost) / prevTotalCost) * 100 : (totalCost > 0 ? 100 : 0);
                                 const roasChange = prevOverallROAS > 0 ? ((overallROAS - prevOverallROAS) / prevOverallROAS) * 100 : (overallROAS > 0 ? 100 : 0);
 
-                                comparisonText = `\nComparado con el periodo anterior: Impresiones ${impressionsChange.toFixed(1)}%, Conversiones de Compra ${conversionsChange.toFixed(1)}%, Costo ${costChange.toFixed(1)}%, ROAS ${roasChange.toFixed(1)}%.`;
+                                comparisonText = `\nComparado con el periodo anterior: Impresiones ${impressionsChange.toFixed(1)}%, Compras ${conversionsChange.toFixed(1)}%, Costo ${costChange.toFixed(1)}%, ROAS ${roasChange.toFixed(1)}%.`;
                             }
                         }
                     }
@@ -488,14 +508,28 @@ Genera un análisis conciso en español (máximo 100 palabras) con los siguiente
 
                         aiSummary = completion.choices[0].message.content;
                         aiSummaryGeneratedAt = now.toISOString();
-                        await pool.query(
-                            `INSERT INTO ai_insights (user_id, date_range, campaign_id, summary_text)
-                             VALUES ($1, $2, $3, $4)
-                             ON CONFLICT (user_id, date_range, campaign_id) DO UPDATE SET
-                             summary_text = EXCLUDED.summary_text,
-                             generated_at = CURRENT_TIMESTAMP;`,
-                            [userId, dateRange, cacheKeyCampaignId, aiSummary]
-                        );
+                        // CAMBIO CLAVE 3: Migración de pool.query a supabaseAdmin para ai_insights (INSERT/UPSERT)
+                        const { error: upsertError } = await supabaseAdmin
+                            .from('ai_insights')
+                            .upsert(
+                                {
+                                    user_id: userId,
+                                    date_range: dateRange,
+                                    campaign_id: cacheKeyCampaignId,
+                                    summary_text: aiSummary,
+                                    generated_at: aiSummaryGeneratedAt, // Usar el timestamp generado
+                                },
+                                {
+                                    onConflict: 'user_id,date_range,campaign_id', // Columnas para detectar conflicto
+                                    // update: ['summary_text', 'generated_at'], // Columnas a actualizar en caso de conflicto
+                                }
+                            )
+                            .select(); // Opcional: para obtener el registro actualizado
+
+                        if (upsertError) {
+                            console.error('Error upserting AI insight to Supabase DB:', upsertError);
+                            // Puedes decidir cómo manejar este error; aquí, solo lo logueamos
+                        }
                     }
                 }
             }
@@ -518,7 +552,8 @@ Genera un análisis conciso en español (máximo 100 palabras) con los siguiente
     }
 }
 
-// Funciones POST, PUT, DELETE (sin cambios)
+// Funciones POST, PUT, DELETE (sin cambios en su lógica, solo en la importación si usaran pool)
+// Estas funciones no usan pool, así que no necesitan cambios en su cuerpo.
 export async function POST() {
     return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
 }

@@ -1,35 +1,37 @@
 // app/api/integrations/gmail/callback/route.ts
 import { NextResponse } from 'next/server';
-import { query } from '@/lib/db';
+// CAMBIO CLAVE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
+
 import { getGmailOAuthClient } from '@/lib/google-auth';
 
 export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const code = searchParams.get('code');
-    // Aseguramos que userId se declare fuera del try-catch para que sea accesible en el catch
     let userId: string | null = searchParams.get('state');
-    const errorFromGoogle = searchParams.get('error'); // Renombrado para evitar conflicto con la variable 'error' del catch
+    const errorFromGoogle = searchParams.get('error');
 
     try {
         // Check for OAuth error first (from Google's redirect)
         if (errorFromGoogle) {
             console.error('Gmail OAuth error from Google redirect:', errorFromGoogle);
-            // Intentar guardar el error incluso si el userId es nulo aquí, si es posible
             if (userId) {
-                await query(
-                    `INSERT INTO api_connections (user_id, service_type, connection_status, error)
-                     VALUES ($1, 'gmail', $2, $3)
-                     ON CONFLICT (user_id, service_type)
-                     DO UPDATE SET
-                       connection_status = EXCLUDED.connection_status,
-                       error = EXCLUDED.error,
-                       updated_at = NOW()`,
-                    [
-                        userId,
-                        'error',
-                        `OAuth error from Google: ${errorFromGoogle}`
-                    ]
-                );
+                // CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().upsert()`
+                await supabaseAdmin
+                    .from('api_connections')
+                    .upsert(
+                        {
+                            user_id: userId,
+                            service_type: 'gmail',
+                            connection_status: 'error',
+                            error: `OAuth error from Google: ${errorFromGoogle}`,
+                            updated_at: new Date().toISOString(),
+                            created_at: new Date().toISOString(), // Para nuevas inserciones
+                        },
+                        {
+                            onConflict: 'user_id,service_type',
+                        }
+                    );
             }
             return NextResponse.redirect(
                 new URL(`/settings?error=${encodeURIComponent(errorFromGoogle)}&tab=connections`, request.url)
@@ -38,8 +40,6 @@ export async function GET(request: Request) {
 
         if (!code || !userId) {
             console.warn('Missing code or userId in Gmail callback. userId:', userId, 'code:', code);
-            // Si userId es nulo aquí, no podemos guardar el error asociado a un usuario específico.
-            // Solo redirigimos con un error genérico.
             return NextResponse.redirect(
                 new URL('/settings?error=invalid_request&tab=connections', request.url)
             );
@@ -54,23 +54,24 @@ export async function GET(request: Request) {
 
         console.log('Received Gmail tokens:', tokens);
 
-        await query(
-            `INSERT INTO api_connections (user_id, service_type, connection_status, access_token, refresh_token, expires_at)
-             VALUES ($1, 'gmail', 'connected', $2, $3, $4)
-             ON CONFLICT (user_id, service_type)
-             DO UPDATE SET
-               access_token = EXCLUDED.access_token,
-               refresh_token = EXCLUDED.refresh_token,
-               connection_status = EXCLUDED.connection_status,
-               expires_at = EXCLUDED.expires_at,
-               updated_at = NOW()`,
-            [
-                userId,
-                tokens.access_token,
-                tokens.refresh_token || null,
-                tokens.expiry_date ? new Date(tokens.expiry_date) : null
-            ]
-        );
+        // CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().upsert()`
+        await supabaseAdmin
+            .from('api_connections')
+            .upsert(
+                {
+                    user_id: userId,
+                    service_type: 'gmail',
+                    connection_status: 'connected',
+                    access_token: tokens.access_token,
+                    refresh_token: tokens.refresh_token || null,
+                    expires_at: tokens.expiry_date ? new Date(tokens.expiry_date).toISOString() : null, // Guardar como ISO string
+                    updated_at: new Date().toISOString(),
+                    created_at: new Date().toISOString(), // Para nuevas inserciones
+                },
+                {
+                    onConflict: 'user_id,service_type',
+                }
+            );
 
         return NextResponse.redirect(
             new URL('/dashboard/settings?gmail_connected=true&tab=connections', request.url)
@@ -80,28 +81,26 @@ export async function GET(request: Request) {
 
         const errorMessage = error instanceof Error ? error.message : 'gmail_connection_failed';
 
-        // Intentar guardar el error en la base de datos.
-        // Si userId es null, no se puede asociar a un usuario específico,
-        // pero al menos el console.error ya lo ha registrado.
-        if (userId) { // Solo intenta guardar el error si tenemos un userId válido
+        if (userId) {
             try {
-                await query(
-                    `INSERT INTO api_connections (user_id, service_type, connection_status, error)
-                     VALUES ($1, 'gmail', $2, $3)
-                     ON CONFLICT (user_id, service_type)
-                     DO UPDATE SET
-                       connection_status = EXCLUDED.connection_status,
-                       error = EXCLUDED.error,
-                       updated_at = NOW()`,
-                    [
-                        userId,
-                        'error',
-                        errorMessage
-                    ]
-                );
+                // CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().upsert()`
+                await supabaseAdmin
+                    .from('api_connections')
+                    .upsert(
+                        {
+                            user_id: userId,
+                            service_type: 'gmail',
+                            connection_status: 'error',
+                            error: errorMessage,
+                            updated_at: new Date().toISOString(),
+                            created_at: new Date().toISOString(), // Para nuevas inserciones
+                        },
+                        {
+                            onConflict: 'user_id,service_type',
+                        }
+                    );
             } catch (dbError) {
                 console.error('Failed to save error to database for userId:', userId, 'DB Error:', dbError);
-                // Si incluso la escritura del error falla, solo podemos loguear y proceder
             }
         }
 

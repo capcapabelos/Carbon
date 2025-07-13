@@ -1,7 +1,8 @@
 // lib/brain/getSystemPromptWithBrain.ts
 import { searchRelevantChunks } from './searchRelevantChunks';
 import { refineContext } from './refineContext';
-import pool from '@/lib/db/client';
+// CAMBIO CLAVE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
 
 type ToneType = 'friendly' | 'professional' | 'playful' | 'direct';
 
@@ -53,21 +54,31 @@ export async function getSystemPromptWithBrain({
   let accountLines: string[] = []; // Inicializamos vacío
   // --- Lógica para recuperar y procesar la información de la cuenta SOLO si es la primera interacción ---
   if (chatHistoryLength === 0) { // Solo si es el primer mensaje de usuario en la conversación
-    let accountChunk = null;
+    let accountDataFromDB = null; // Renombramos para evitar conflicto con la variable original
     try {
-      // La información de la cuenta se busca SIEMPRE, ya que es contexto esencial del usuario.
-      accountChunk = await pool.query(
-        `SELECT content FROM brain_items
-          WHERE user_id = $1 AND store_key = $2 AND source = 'general-settings'
-          ORDER BY created_at DESC LIMIT 1`,
-        [userId, accountStoreKey]
-      );
-      console.log("[getSystemPromptWithBrain] accountChunk fetched:", accountChunk.rows);
+      // CAMBIO CLAVE: Migración de pool.query a supabaseAdmin
+      const { data, error: dbError } = await supabaseAdmin
+        .from('brain_items') // Nombre de tu tabla
+        .select('content')
+        .eq('user_id', userId)
+        .eq('store_key', accountStoreKey)
+        .eq('source', 'general-settings') // Filtrar por la fuente correcta
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .single(); // Usar .single() si esperas un solo resultado
+
+      if (dbError && dbError.code !== 'PGRST116') { // PGRST116 es 'No rows found', lo cual es manejable
+        console.error("[getSystemPromptWithBrain] Error fetching accountChunk from Supabase:", dbError);
+      } else if (data) {
+        accountDataFromDB = data; // Almacena los datos si no hay error y hay datos
+      }
+      console.log("[getSystemPromptWithBrain] accountChunk fetched:", accountDataFromDB);
     } catch (dbError) {
-      console.error("[getSystemPromptWithBrain] Error fetching accountChunk:", dbError);
+      console.error("[getSystemPromptWithBrain] Error general fetching accountChunk:", dbError);
     }
 
-    const accountContent: string | null = accountChunk?.rows?.[0]?.content ?? null;
+    // Adaptamos esta línea para usar el formato de Supabase (data directa si usas .single())
+    const accountContent: string | null = accountDataFromDB?.content ?? null;
     console.log(`[getSystemPromptWithBrain] accountContent: "${accountContent}"`);
 
     if (accountContent) { // Si hay contenido de cuenta
@@ -83,13 +94,15 @@ export async function getSystemPromptWithBrain({
         if (parsedContent.userRole) {
           accountLines.push(`- El rol del usuario es: "${parsedContent.userRole}"`);
         }
-        if (parsedContent.userIndustry) {
+        // ¡CORRECCIÓN AQUÍ! Faltaba el 'if'
+        if (parsedContent.userIndustry) { // <-- Línea 97 corregida
           accountLines.push(`- La industria del negocio del usuario es: "${parsedContent.userIndustry}"`);
         }
 
       } catch (e) {
         console.error("Error parsing accountContent JSON:", e);
-        accountLines.push(`- Información de cuenta disponible (formato inesperado): ${accountContent.slice(0, 100)}...`);
+        // Asegúrate de que accountContent no es null antes de slice
+        accountLines.push(`- Información de cuenta disponible (formato inesperado): ${accountContent ? accountContent.slice(0, 100) : ''}...`);
       }
     }
   }

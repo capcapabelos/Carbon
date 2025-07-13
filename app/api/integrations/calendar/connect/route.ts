@@ -1,6 +1,8 @@
-// app/api/integrations/calendar/connect/route.ts // <--- ¡SUGERENCIA: Cambiar el nombre del archivo para que coincida con la API!
+// app/api/integrations/calendar/connect/route.ts
 import { NextResponse } from 'next/server';
-import { query } from '@/lib/db';
+// CAMBIO CLAVE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
+
 import { google } from 'googleapis';
 
 // Asegúrate de que estas variables de entorno estén correctamente definidas
@@ -22,7 +24,7 @@ export async function POST(request: Request) {
             );
         }
 
-        console.log("Redirect URI (Calendar):", process.env.GOOGLE_CALENDAR_REDIRECT_URI); // Mensaje más específico
+        console.log("Redirect URI (Calendar):", process.env.GOOGLE_CALENDAR_REDIRECT_URI);
         const authUrl = oauth2Client.generateAuthUrl({
             access_type: 'offline',
             scope: [
@@ -34,23 +36,26 @@ export async function POST(request: Request) {
             prompt: 'consent',
         });
 
-        // Store status in database
-        await query(
-            `INSERT INTO api_connections (user_id, service_type, connection_status)
-             VALUES ($1, 'calendar', $2)
-             ON CONFLICT (user_id, service_type)
-             DO UPDATE SET
-               connection_status = EXCLUDED.connection_status,
-               updated_at = NOW()`,
-            [
-                userId,
-                'pending',
-            ]
-        );
+        // Store status in database - CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().upsert()`
+        await supabaseAdmin
+            .from('api_connections') // Tu tabla de conexiones API
+            .upsert(
+                {
+                    user_id: userId,
+                    service_type: 'calendar', // Asegúrate de que esta columna sea 'service_type' en tu DB
+                    connection_status: 'pending',
+                    updated_at: new Date().toISOString(), // Actualiza la fecha de actualización
+                    created_at: new Date().toISOString(), // Para nuevas inserciones
+                },
+                {
+                    onConflict: 'user_id,service_type', // Columnas para detectar conflicto
+                }
+            )
+            .select(); // Opcional: para obtener el registro insertado/actualizado
 
         return NextResponse.json({ authUrl });
     } catch (error) {
-        console.error('OAuth initiation error (Calendar):', error); // Mensaje más específico
+        console.error('Google Calendar OAuth initiation error:', error);
         return NextResponse.json(
             { message: 'Failed to initiate Calendar OAuth', error: error instanceof Error ? error.message : 'Unknown error' },
             { status: 500 }

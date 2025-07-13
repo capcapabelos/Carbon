@@ -1,96 +1,488 @@
-/* styles/CompetitorResearchPage.module.css */
+/* Este archivo CompetitorResearchPage.module.css usará las variables definidas en globals.css */
 
 .container {
-  padding: var(--spacing-lg); /* Usa espaciado global (ej. 2.5rem) */
-  max-width: 900px; /* Limita el ancho para mejor legibilidad */
-  margin: 0 auto; /* Centra el contenido */
+  padding: var(--spacing-lg);
+  max-width: 1200px; /* Aumentado para el centro de mando */
+  margin: 0 auto;
 }
 
 .title {
-  font-size: var(--font-size-hero); /* Usa tamaño de fuente global para hero */
-  font-weight: var(--font-weight-extrabold); /* Extrabold para un título impactante */
-  margin-bottom: var(--spacing-md); /* Espaciado medio */
-  color: var(--text-color-primary); /* Color de texto principal */
-  line-height: 1.2; /* Ajusta la altura de línea para títulos grandes */
-  text-align: center; /* Centrar el título */
+  font-size: var(--font-size-hero); /* Usa la variable de globals.css */
+  font-weight: var(--font-weight-extrabold); /* Usa la variable de globals.css */
+  margin-bottom: var(--spacing-md); /* Usa la variable de globals.css */
+  line-height: 1.2;
+  text-align: center;
   background: linear-gradient(
     45deg,
-    var(--primary),
-    var(--color-primary-hover)
-  ); /* Degradado para el título */
+    var(--primary), /* Usa la variable de globals.css */
+    var(--color-primary-hover) /* Usa la variable de globals.css */
+  );
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
   text-fill-color: transparent;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.1); /* Sombra sutil para el texto */
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
 }
 
 .introText {
-  font-size: var(--font-size-p); /* Tamaño de párrafo */
-  margin-bottom: var(--spacing-xl); /* Espaciado grande */
-  line-height: var(--line-height-base);
-  color: var(--text-color-secondary); /* Color de texto secundario */
-  text-align: center; /* Centrar la descripción */
-  max-width: 700px; /* Limita el ancho para mejor lectura */
+  font-size: var(--font-size-p); /* Usa la variable de globals.css */
+  margin-bottom: var(--spacing-xl); /* Usa la variable de globals.css */
+  line-height: var(--line-height-base); /* Usa la variable de globals.css */
+  color: var(--text-color-secondary); /* Usa la variable de globals.css */
+  text-align: center;
+  max-width: 800px;
   margin-left: auto;
   margin-right: auto;
 }
 
-.section {
-  margin-bottom: var(--spacing-lg);
-  background-color: var(--card-bg-light); /* Fondo de tarjeta para la sección */
-  padding: var(--spacing-md);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-default);
+/* --- Sección del Radar --- */
+.radarSection {
+  background-color: var(--card-bg-light); /* Usa la variable de globals.css */
+  padding: var(--spacing-lg); /* Usa la variable de globals.css */
+  border-radius: var(--radius); /* Usa la variable de globals.css */
+  box-shadow: var(--shadow-default); /* Usa la variable de globals.css */
+  margin-bottom: var(--spacing-xl); /* Usa la variable de globals.css */
+  border: 1px solid var(--border-color-light); /* Usa la variable de globals.css */
+}
+
+.radarHeader {
+  text-align: center;
+  margin-bottom: var(--spacing-md); /* Usa la variable de globals.css */
+}
+
+.radarSectionTitle {
+  font-size: var(--font-size-h2); /* Asegúrate de que esta variable esté en globals.css o defínela */
+  font-weight: var(--font-weight-bold); /* Usa la variable de globals.css */
+  color: var(--primary); /* Usa la variable de globals.css */
+  margin-bottom: var(--spacing-sm); /* Usa la variable de globals.css */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-sm); /* Usa la variable de globals.css */
+}
+
+.radarSectionTitle svg {
+  color: var(--color-accent); /* Si tienes esta variable en globals.css. Si no, define un color aquí */
+}
+
+.radarIntro {
+  font-size: var(--font-size-p); /* Usa la variable de globals.css */
+  color: var(--text-color-secondary); /* Usa la variable de globals.css */
+  max-width: 700px;
+  margin: 0 auto;
+}
+
+.searchFilterBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm); /* Usa la variable de globals.css */
+  margin-bottom: var(--spacing-lg); /* Usa la variable de globals.css */
+  align-items: center;
+  background-color: var(--card-bg-dark); /* Asegúrate de que esta variable esté en globals.css o define un color */
+  padding: var(--spacing-md); /* Usa la variable de globals.css */
+  border-radius: var(--radius-sm); /* Usa la variable de globals.css */
+  border: 1px solid var(--border-color-light); /* Usa la variable de globals.css */
+}
+
+.searchInputGroup {
+  flex-grow: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs); /* Usa la variable de globals.css */
+  min-width: 250px;
+}
+
+.searchInput {
+  flex-grow: 1;
+  padding: var(--spacing-sm); /* Usa la variable de globals.css */
+  border: 1px solid var(--border-color-light); /* Usa la variable de globals.css */
+  border-radius: var(--radius-sm); /* Usa la variable de globals.css */
+  background-color: var(--input-bg-color); /* Usa la variable de globals.css */
+  color: var(--color-text-main); /* Usa la variable de globals.css */
+  font-size: var(--font-size-p); /* Usa la variable de globals.css */
+}
+
+.searchInput::placeholder {
+  color: var(--text-color-secondary); /* Usa la variable de globals.css */
+}
+
+.filterGroup {
+  display: flex;
+  gap: var(--spacing-sm); /* Usa la variable de globals.css */
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.filterSelect {
+  padding: var(--spacing-sm); /* Usa la variable de globals.css */
+  border: 1px solid var(--border-color-light); /* Usa la variable de globals.css */
+  border-radius: var(--radius-sm); /* Usa la variable de globals.css */
+  background-color: var(--input-bg-color); /* Usa la variable de globals.css */
+  color: var(--color-text-main); /* Usa la variable de globals.css */
+  font-size: var(--font-size-p); /* Usa la variable de globals.css */
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a0aec0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E"); /* Color de la flecha ajustado para ser visible */
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 1em;
+  padding-right: 2rem;
+}
+
+.filterSelect option {
+  background-color: var(--input-bg-color); /* Usa la variable de globals.css */
+  color: var(--color-text-main); /* Usa la variable de globals.css */
+}
+
+.applyFiltersButton {
+  padding: var(--spacing-sm) var(--spacing-md); /* Usa la variable de globals.css */
+  background-color: var(--primary); /* Usa la variable de globals.css */
+  color: white;
+  border: none;
+  border-radius: var(--radius-sm); /* Usa la variable de globals.css */
+  cursor: pointer;
+  font-size: var(--font-size-p); /* Usa la variable de globals.css */
+  transition: background-color 0.3s ease;
+}
+
+.applyFiltersButton:hover {
+  background-color: var(--color-primary-hover); /* Usa la variable de globals.css */
+}
+
+.tabsContainer {
+  display: flex;
+  margin-bottom: var(--spacing-md); /* Usa la variable de globals.css */
+  border-bottom: 1px solid var(--border-color-light); /* Usa la variable de globals.css */
+  overflow-x: auto;
+}
+
+.tabButton {
+  background-color: transparent;
+  border: none;
+  padding: var(--spacing-sm) var(--spacing-md); /* Usa la variable de globals.css */
+  font-size: var(--font-size-h3); /* Usa la variable de globals.css */
+  color: var(--text-color-secondary); /* Usa la variable de globals.css */
+  cursor: pointer;
   transition: all 0.3s ease;
+  border-bottom: 3px solid transparent;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs); /* Usa la variable de globals.css */
+}
+
+.tabButton:hover {
+  color: var(--text-color-primary); /* Usa la variable de globals.css */
+}
+
+.tabButton.activeTab {
+  color: var(--primary); /* Usa la variable de globals.css */
+  border-bottom-color: var(--primary); /* Usa la variable de globals.css */
+  font-weight: var(--font-weight-bold); /* Usa la variable de globals.css */
+}
+
+.tabButton svg {
+  color: var(--text-color-secondary); /* Usa la variable de globals.css */
+  transition: color 0.3s ease;
+}
+
+.tabButton.activeTab svg {
+  color: var(--primary); /* Usa la variable de globals.css */
+}
+
+.radarContentArea {
+  min-height: 400px;
+  background-color: var(--card-bg-dark); /* Asegúrate de que esta variable esté en globals.css o define un color */
+  padding: var(--spacing-md); /* Usa la variable de globals.css */
+  border-radius: var(--radius-sm); /* Usa la variable de globals.css */
+  border: 1px solid var(--border-color-light); /* Usa la variable de globals.css */
+}
+
+.loadingMessage, .errorMessage {
+  text-align: center;
+  font-size: var(--font-size-p); /* Usa la variable de globals.css */
+  padding: var(--spacing-xl); /* Usa la variable de globals.css */
+  color: var(--text-color-secondary); /* Usa la variable de globals.css */
+}
+
+.errorMessage {
+  color: var(--color-danger); /* Usa la variable de globals.css */
+}
+
+/* Tablas de Datos */
+.tableWrapper {
+  overflow-x: auto;
+}
+
+.dataTable {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: var(--spacing-sm); /* Usa la variable de globals.css */
+}
+
+.dataTable th, .dataTable td {
+  padding: var(--spacing-sm); /* Usa la variable de globals.css */
+  text-align: left;
+  border-bottom: 1px solid var(--border-color-light); /* Usa la variable de globals.css */
+  font-size: var(--font-size-sm); /* Asegúrate de que esta variable esté en globals.css o defínela */
+  vertical-align: middle;
+}
+
+.dataTable th {
+  background-color: var(--input-bg-color); /* Puedes usar otro color aquí si prefieres un fondo de cabecera distinto */
+  color: var(--text-color-primary); /* Usa la variable de globals.css */
+  font-weight: var(--font-weight-bold); /* Usa la variable de globals.css */
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.dataTable tr:hover {
+  background-color: rgba(var(--primary-rgb), 0.1); /* Usa la variable de globals.css para RGB */
+}
+
+.productCell, .storeCell {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs); /* Usa la variable de globals.css */
+}
+
+.productImage {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-sm); /* Usa la variable de globals.css */
+  object-fit: cover;
+  border: 1px solid rgba(var(--text-color-primary), 0.1); /* Ajustado para usar color de texto primario */
+}
+
+.storeLogo {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  object-fit: contain;
+  background-color: white; /* Mantener blanco para visibilidad del logo */
+  padding: 2px;
+}
+
+.storeLink {
+  color: var(--color-accent); /* Si tienes esta variable en globals.css. Si no, define un color aquí */
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+.storeLink:hover {
+  text-decoration: underline;
+  color: var(--color-primary-hover); /* Usa la variable de globals.css */
+}
+
+.trendUp {
+  color: var(--color-success); /* Usa la variable de globals.css */
+  font-weight: var(--font-weight-bold); /* Usa la variable de globals.css */
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.trendDown {
+  color: var(--color-danger); /* Usa la variable de globals.css */
+  font-weight: var(--font-weight-bold); /* Usa la variable de globals.css */
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.trendDownIcon {
+  transform: rotate(180deg);
+}
+
+.actionButton {
+  background-color: var(--primary); /* Usa la variable de globals.css */
+  color: white;
+  border: none;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm); /* Usa la variable de globals.css */
+  cursor: pointer;
+  font-size: var(--font-size-sm); /* Asegúrate de que esta variable esté en globals.css o defínela */
+  margin-right: 5px;
+  transition: background-color 0.2s ease;
+}
+
+.actionButton:hover {
+  background-color: var(--color-primary-hover); /* Usa la variable de globals.css */
+}
+
+.appsList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.appTag {
+  background-color: var(--color-accent); /* Si tienes esta variable en globals.css. Si no, define un color aquí */
+  color: var(--color-background-main); /* Usa la variable de globals.css (o --color-text-main para contraste) */
+  padding: 3px 8px;
+  border-radius: 15px;
+  font-size: 0.75rem;
+  font-weight: var(--font-weight-bold); /* Usa la variable de globals.css */
+  white-space: nowrap;
+}
+
+/* Estilos de secciones existentes */
+.section {
+  margin-bottom: var(--spacing-lg); /* Usa la variable de globals.css */
+  background-color: var(--card-bg-light); /* Usa la variable de globals.css */
+  padding: var(--spacing-md); /* Usa la variable de globals.css */
+  border-radius: var(--radius); /* Usa la variable de globals.css */
+  box-shadow: var(--shadow-default); /* Usa la variable de globals.css */
+  transition: all 0.3s ease;
+  border: 1px solid var(--border-color-light); /* Usa la variable de globals.css */
 }
 
 .section:hover {
-  box-shadow: var(--shadow-hover);
+  box-shadow: var(--shadow-hover); /* Usa la variable de globals.css */
 }
 
 .sectionTitle {
-  font-size: var(--font-size-h3);
-  font-weight: var(--font-weight-bold);
-  margin-bottom: var(--spacing-sm);
-  color: var(--text-color-primary);
+  font-size: var(--font-size-h3); /* Usa la variable de globals.css */
+  font-weight: var(--font-weight-bold); /* Usa la variable de globals.css */
+  margin-bottom: var(--spacing-sm); /* Usa la variable de globals.css */
+  color: var(--text-color-primary); /* Usa la variable de globals.css */
   display: flex;
   align-items: center;
-  gap: var(--spacing-xs);
+  gap: var(--spacing-xs); /* Usa la variable de globals.css */
 }
 
 .sectionContent {
-  font-size: var(--font-size-p);
-  line-height: var(--line-height-base);
-  color: var(--text-color-secondary);
+  font-size: var(--font-size-p); /* Usa la variable de globals.css */
+  line-height: var(--line-height-base); /* Usa la variable de globals.css */
+  color: var(--text-color-secondary); /* Usa la variable de globals.css */
 }
 
 .highlight {
-  font-weight: var(--font-weight-bold);
-  color: var(--primary); /* Resalta el texto con el color primario */
+  font-weight: var(--font-weight-bold); /* Usa la variable de globals.css */
+  color: var(--primary); /* Usa la variable de globals.css */
 }
 
 /* Responsive adjustments */
-@media (max-width: 768px) {
+@media (max-width: 1024px) {
   .container {
-    padding: var(--spacing-md);
+    padding: var(--spacing-md); /* Usa la variable de globals.css */
+    max-width: 90%;
   }
 
   .title {
-    font-size: 2rem;
-    margin-bottom: var(--spacing-md);
+    font-size: 2.8rem; /* Aquí puedes usar un valor fijo o una variable específica para responsive si la tuvieras */
+  }
+
+  .radarSectionTitle {
+    font-size: 1.8rem;
+  }
+
+  .searchFilterBar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .filterGroup {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .searchInputGroup {
+    width: 100%;
+  }
+
+  .searchInput, .filterSelect, .applyFiltersButton {
+    width: 100%;
+  }
+
+  .tabsContainer {
+    justify-content: flex-start;
+  }
+
+  .tabButton {
+    padding: var(--spacing-sm); /* Usa la variable de globals.css */
+    font-size: 1.1rem;
+  }
+
+  .dataTable th, .dataTable td {
+    padding: var(--spacing-xs); /* Usa la variable de globals.css */
+    font-size: 0.85rem;
+  }
+
+  .productImage {
+    width: 30px;
+    height: 30px;
+  }
+
+  .storeLogo {
+    width: 25px;
+    height: 25px;
+  }
+}
+
+@media (max-width: 768px) {
+  .container {
+    padding: var(--spacing-sm); /* Usa la variable de globals.css */
+  }
+
+  .title {
+    font-size: 2.2rem;
   }
 
   .introText {
-    font-size: 1rem;
-    margin-bottom: var(--spacing-md);
+    font-size: 0.95rem;
   }
 
-  .section {
-    padding: var(--spacing-sm);
-  }
-
-  .sectionTitle {
+  .radarSectionTitle {
     font-size: 1.5rem;
+    gap: var(--spacing-xs); /* Usa la variable de globals.css */
+  }
+
+  .searchFilterBar, .filterGroup {
+    gap: var(--spacing-xs); /* Usa la variable de globals.css */
+    padding: var(--spacing-sm); /* Usa la variable de globals.css */
+  }
+
+  .searchInput, .filterSelect, .applyFiltersButton {
+    font-size: 0.9rem;
+  }
+
+  .tabButton {
+    font-size: 1rem;
+    padding: 8px 10px;
+  }
+
+  /* Ocultar algunas columnas en tablas pequeñas para mejorar la legibilidad */
+  .dataTable th:nth-child(4), .dataTable td:nth-child(4), /* Est. Ventas */
+  .dataTable th:nth-child(5), .dataTable td:nth-child(5) { /* Engagement Ads */
+    display: none;
+  }
+  /* En la tabla de tiendas, podríamos ocultar tráfico estimado */
+  .dataTable th:nth-child(3), .dataTable td:nth-child(3) { /* Tráfico Est. */
+    /* display: none; */ /* Descomenta si es necesario */
+  }
+}
+
+@media (max-width: 480px) {
+  .title {
+    font-size: 1.8rem;
+  }
+
+  .radarSectionTitle {
+    font-size: 1.3rem;
+  }
+
+  .tabButton {
+    font-size: 0.9rem;
+    padding: 8px 10px;
+  }
+
+  .actionButton {
+    padding: 4px 8px;
+    font-size: 0.75rem;
+  }
+
+  .appsList .appTag {
+    font-size: 0.7rem;
+    padding: 2px 6px;
   }
 }

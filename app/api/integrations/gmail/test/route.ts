@@ -1,8 +1,9 @@
 // app/api/integrations/gmail/test/route.ts
 import { NextResponse } from 'next/server';
 import { google } from 'googleapis';
-import { query } from '@/lib/db';
-// CAMBIO CLAVE: Importa getGmailOAuthClient en lugar de getOAuthClient
+// CAMBIO CLAVE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
+
 import { getGmailOAuthClient } from '@/lib/google-auth'; // Asegúrate de que esta ruta sea correcta
 
 export async function POST(request: Request) {
@@ -16,22 +17,30 @@ export async function POST(request: Request) {
             );
         }
 
+        // CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().select().eq().eq().single()`
         // Get stored tokens from database
-        const result = await query(
-            'SELECT access_token, refresh_token FROM api_connections WHERE user_id = $1 AND service_type = $2',
-            [userId, 'gmail'] // Correcto: service_type es 'gmail'
-        );
+        const { data: connectionData, error: dbError } = await supabaseAdmin
+            .from('api_connections')
+            .select('access_token, refresh_token')
+            .eq('user_id', userId)
+            .eq('service_type', 'gmail') // Correcto: service_type es 'gmail'
+            .single(); // Esperamos un solo resultado
 
-        if (result.rows.length === 0) {
+        if (dbError && dbError.code !== 'PGRST116') { // PGRST116 = no rows found
+            console.error('Error fetching Gmail connection from Supabase DB:', dbError);
+            return NextResponse.json({ message: dbError.message || 'Failed to fetch connection' }, { status: 500 });
+        }
+
+        if (!connectionData) { // Si no se encontró el resultado
             return NextResponse.json(
                 { message: 'No Gmail connection found' },
                 { status: 404 }
             );
         }
 
-        const { access_token, refresh_token } = result.rows[0];
+        const { access_token, refresh_token } = connectionData;
 
-        // CAMBIO CLAVE: Inicializa el cliente OAuth usando getGmailOAuthClient()
+        // Inicializa el cliente OAuth usando getGmailOAuthClient()
         const client = getGmailOAuthClient();
 
         client.setCredentials({
@@ -50,11 +59,11 @@ export async function POST(request: Request) {
         });
 
     } catch (error) {
-        console.error('Gmail connection test failed:', error); // Mensaje más específico
+        console.error('Gmail connection test failed:', error);
         return NextResponse.json(
             {
                 success: false,
-                message: 'Gmail connection test failed', // Mensaje más específico
+                message: 'Gmail connection test failed',
                 error: error instanceof Error ? error.message : 'Unknown error'
             },
             { status: 500 }

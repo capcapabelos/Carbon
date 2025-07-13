@@ -1,6 +1,8 @@
-// app/api/integrations/drive/callback/route.ts <-- ¡Ruta corregida!
+// app/api/integrations/drive/callback/route.ts
 import { NextResponse } from 'next/server';
-import { query } from '@/lib/db';
+// ✅ Importamos el cliente de Supabase (el único que necesitamos ahora)
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que esta ruta sea correcta para tu supabaseAdmin
+
 import { google } from 'googleapis';
 
 // --- NUEVO: Validar NEXT_PUBLIC_BASE_URL y construir la redirectUri dinámicamente ---
@@ -28,24 +30,43 @@ const oauth2Client = new google.auth.OAuth2(
 );
 
 export async function GET(request: Request) {
+    let userId: string | null = null; // Declarar userId aquí para que esté disponible en el catch
+    const errorFromGoogle = new URL(request.url).searchParams.get('error'); // Para errores iniciales de Google
+
     try {
         const { searchParams } = new URL(request.url);
         const code = searchParams.get('code');
-        const userId = searchParams.get('state');
-        const error = searchParams.get('error');
+        userId = searchParams.get('state'); // user_id viene en el 'state'
 
-        // Check for OAuth error first (e.g., user denied access)
-        if (error) {
-            console.error('OAuth error from Google:', error);
-            // Redirige al dashboard, indicando un posible error de conexión
-            // Puedes pasar el error original para depuración si es necesario.
+        // --- Manejo de errores iniciales de Google ---
+        if (errorFromGoogle) {
+            console.error('Google Drive OAuth error from Google redirect:', errorFromGoogle);
+            if (userId) { // Si tenemos userId, intentamos guardar el estado de error
+                await supabaseAdmin
+                    .from('api_connections')
+                    .upsert(
+                        {
+                            user_id: userId,
+                            service_type: 'drive',
+                            connection_status: 'error',
+                            error: `OAuth error from Google Drive: ${errorFromGoogle}`,
+                            updated_at: new Date().toISOString(),
+                            created_at: new Date().toISOString(), // Para nuevas inserciones si no existía
+                        },
+                        {
+                            onConflict: 'user_id,service_type',
+                        }
+                    );
+            }
             return NextResponse.redirect(
-                new URL(`/dashboard/settings?error=${encodeURIComponent(error)}&tab=connections`, request.url)
+                new URL(`/dashboard/settings?error=${encodeURIComponent(errorFromGoogle)}&tab=connections`, request.url)
             );
         }
 
+        // --- Verificación de parámetros esenciales ---
         if (!code || !userId) {
-            console.error('Missing authorization code or user ID in callback URL.');
+            console.error('Missing authorization code or user ID in Drive callback URL.');
+            // Redirigir con error genérico si faltan parámetros esenciales
             return NextResponse.redirect(
                 new URL('/dashboard/settings?error=missing_code_or_user_id&tab=connections', request.url)
             );
@@ -53,46 +74,69 @@ export async function GET(request: Request) {
 
         console.log('Received code:', code);
         console.log('Received userId (state):', userId);
-        console.log('Using REDIRECT_URI_DRIVE_CALLBACK:', REDIRECT_URI_DRIVE_CALLBACK); // <-- Para depuración
+        console.log('Using REDIRECT_URI_DRIVE_CALLBACK:', REDIRECT_URI_DRIVE_CALLBACK);
 
         // Exchange code for tokens
-        const { tokens } = await oauth2Client.getToken(code); // <-- Línea que estaba dando error
+        const { tokens } = await oauth2Client.getToken(code);
 
         console.log('Received tokens:', tokens);
 
-        // Store tokens in database
-        await query(
-            `INSERT INTO api_connections (user_id, service_type, connection_status, access_token, refresh_token, expires_at)
-             VALUES ($1, 'drive','connected', $2, $3, $4)
-             ON CONFLICT (user_id, service_type) 
-             DO UPDATE SET 
-               access_token = EXCLUDED.access_token,
-               refresh_token = EXCLUDED.refresh_token,
-               connection_status = EXCLUDED.connection_status,
-               expires_at = EXCLUDED.expires_at,
-               updated_at = NOW()`,
-            [
-                userId,
-                tokens.access_token,
-                tokens.refresh_token || null, // refresh_token puede ser null para access_type: 'online'
-                tokens.expiry_date ? new Date(tokens.expiry_date * 1000) : null
-            ]
-        );
+        // Store tokens in database - CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().upsert()`
+        await supabaseAdmin
+            .from('api_connections')
+            .upsert(
+                {
+                    user_id: userId,
+                    service_type: 'drive',
+                    connection_status: 'connected',
+                    access_token: tokens.access_token,
+                    refresh_token: tokens.refresh_token || null,
+                    expires_at: tokens.expiry_date ? new Date(tokens.expiry_date).toISOString() : null, // Guardar como ISO string
+                    updated_at: new Date().toISOString(),
+                    created_at: new Date().toISOString(), // Para nuevas inserciones
+                },
+                {
+                    onConflict: 'user_id,service_type',
+                }
+            );
 
         return NextResponse.redirect(
             new URL('/dashboard/settings?drive_connected=true&tab=connections', request.url)
         );
     } catch (error) {
-        console.error('OAuth callback error during token exchange:', error); // Mensaje más específico
+        console.error('Drive OAuth callback error (general catch):', error);
 
         const errorMessage = error instanceof Error ? error.message : 'drive_connection_failed';
+        // Intenta guardar el error en la base de datos si tenemos el userId
+        if (userId) {
+            try {
+                await supabaseAdmin
+                    .from('api_connections')
+                    .upsert(
+                        {
+                            user_id: userId,
+                            service_type: 'drive',
+                            connection_status: 'error',
+                            error: errorMessage,
+                            updated_at: new Date().toISOString(),
+                            created_at: new Date().toISOString(), // Para nuevas inserciones si no existe
+                        },
+                        {
+                            onConflict: 'user_id,service_type',
+                        }
+                    );
+            } catch (dbError) {
+                console.error('Failed to save error to database during Drive callback:', dbError);
+            }
+        }
+
         return NextResponse.redirect(
             new URL(`/dashboard/settings?error=${encodeURIComponent(errorMessage)}&tab=connections`, request.url)
         );
     }
 }
 
-// Explicitly declare other unsupported methods
+// Explicitly declare other unsupported methods (NO CAMBIAN)
 export async function POST() {
     return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
 }

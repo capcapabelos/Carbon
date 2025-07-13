@@ -1,7 +1,9 @@
-// lib/google-auth.ts (o el nombre de tu archivo existente)
+// lib/google-auth.ts
 
 import { OAuth2Client } from 'google-auth-library';
-import { query } from '@/lib/db'; // Asumiendo que tu archivo db está aquí
+// CAMBIO CLAVE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
+
 import { google } from 'googleapis'; // Necesario para google.calendar
 
 // --- Cliente OAuth para GMAIL ---
@@ -33,16 +35,24 @@ export const getCalendarOAuthClient = () => {
 // --- Función para asegurar la validez de los tokens de CALENDAR ---
 export async function ensureCalendarTokensAreValid(userId: string) {
     // 1. Obtener los tokens almacenados en la base de datos
-    const result = await query(
-        'SELECT access_token, refresh_token, expires_at FROM api_connections WHERE user_id = $1 AND service_type = $2',
-        [userId, 'calendar'] // Asegúrate de que 'calendar' sea el service_type correcto
-    );
+    // CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().select().single()`
+    const { data: connectionData, error: fetchError } = await supabaseAdmin
+        .from('api_connections')
+        .select('access_token, refresh_token, expires_at')
+        .eq('user_id', userId)
+        .eq('service_type', 'calendar') // Asegúrate de que 'calendar' sea el service_type correcto
+        .single();
 
-    if (result.rows.length === 0) {
+    if (fetchError && fetchError.code !== 'PGRST116') { // PGRST116 = no rows found
+        console.error('Error fetching calendar connection from Supabase DB:', fetchError);
+        throw new Error(`Failed to fetch calendar connection: ${fetchError.message}`);
+    }
+
+    if (!connectionData) {
         throw new Error('No calendar connection found for this user. Please connect your calendar first.');
     }
 
-    let { access_token, refresh_token, expires_at } = result.rows[0];
+    let { access_token, refresh_token, expires_at } = connectionData;
 
     // 2. Inicializar el cliente OAuth2 de Calendar con los tokens actuales
     const client = getCalendarOAuthClient();
@@ -59,32 +69,44 @@ export async function ensureCalendarTokensAreValid(userId: string) {
             const { credentials } = await client.refreshAccessToken();
 
             access_token = credentials.access_token;
-            refresh_token = credentials.refresh_token || refresh_token;
+            refresh_token = credentials.refresh_token || refresh_token; // Usa el nuevo refresh_token si viene
             expires_at = credentials.expiry_date ? new Date(credentials.expiry_date).toISOString() : null;
 
             // 4. Actualizar la base de datos con los nuevos tokens y fecha de expiración
-            await query(
-                `UPDATE api_connections
-                 SET access_token = $1,
-                     refresh_token = $2,
-                     expires_at = $3,
-                     last_used_at = NOW(),
-                     connection_status = 'connected',
-                     error = NULL
-                 WHERE user_id = $4 AND service_type = $5`,
-                [access_token, refresh_token, expires_at, userId, 'calendar']
-            );
+            // CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().update()`
+            const { error: updateError } = await supabaseAdmin
+                .from('api_connections')
+                .update({
+                    access_token: access_token,
+                    refresh_token: refresh_token,
+                    expires_at: expires_at,
+                    last_used_at: new Date().toISOString(), // Asumo que tienes esta columna
+                    connection_status: 'connected',
+                    error: null, // Limpiar cualquier error previo
+                    updated_at: new Date().toISOString(),
+                })
+                .eq('user_id', userId)
+                .eq('service_type', 'calendar');
+
+            if (updateError) {
+                console.error(`[Calendar Token Refresh] Error al actualizar Supabase para user ${userId}:`, updateError);
+                throw new Error(`Failed to update tokens: ${updateError.message}`);
+            }
             console.log(`[Calendar Token Refresh] Tokens for user ${userId} refreshed and updated successfully.`);
-        } catch (refreshError) {
+        } catch (refreshError: any) {
             console.error(`[Calendar Token Refresh] Failed to refresh calendar access token for user ${userId}:`, refreshError);
-            await query(
-                `UPDATE api_connections
-                 SET connection_status = 'error',
-                     error = $1,
-                     updated_at = NOW()
-                 WHERE user_id = $2 AND service_type = $3`,
-                [refreshError instanceof Error ? refreshError.message : 'Unknown refresh error', userId, 'calendar']
-            );
+            // CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().update()` en caso de error
+            const errorMessage = refreshError.message || String(refreshError);
+            await supabaseAdmin
+                .from('api_connections')
+                .update({
+                    connection_status: 'error',
+                    error: errorMessage,
+                    updated_at: new Date().toISOString(),
+                })
+                .eq('user_id', userId)
+                .eq('service_type', 'calendar');
+            
             throw new Error(`Failed to refresh calendar access token for user ${userId}. Please try reconnecting.`);
         }
     } else {

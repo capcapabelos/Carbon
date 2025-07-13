@@ -1,8 +1,8 @@
 // app/api/integrations/calendar/callback/route.ts
-// (Asegúrate de que este sea el archivo real para el callback de Calendar,
-// incluso si el comentario superior dice 'gmail/callback/route.ts')
 import { NextResponse } from 'next/server';
-import { query } from '@/lib/db';
+// CAMBIO CLAVE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
+
 import { google } from 'googleapis';
 
 const oauth2Client = new google.auth.OAuth2(
@@ -12,18 +12,35 @@ const oauth2Client = new google.auth.OAuth2(
 );
 
 export async function GET(request: Request) {
+  let userId: string | null = null; // Declarar userId aquí para que esté disponible en el catch
   const { searchParams } = new URL(request.url);
   const code = searchParams.get('code');
-  const userId = searchParams.get('state');
-  const error = searchParams.get('error'); // Captura el error de la URL si existe
+  userId = searchParams.get('state'); // user_id
+  const errorFromGoogle = searchParams.get('error'); // Captura el error de la URL si existe
 
   try {
     // Check for OAuth error first (from Google's redirect)
-    if (error) {
-      console.error('OAuth error from Google redirect:', error);
-      // Redirige con el mensaje de error para el frontend
+    if (errorFromGoogle) {
+      console.error('OAuth error from Google Calendar redirect:', errorFromGoogle);
+      if (userId) { // Si tenemos userId, intentamos guardar el estado de error
+        await supabaseAdmin
+          .from('api_connections')
+          .upsert(
+            {
+              user_id: userId,
+              service_type: 'calendar',
+              connection_status: 'error',
+              error: `OAuth error from Google Calendar: ${errorFromGoogle}`,
+              updated_at: new Date().toISOString(),
+              created_at: new Date().toISOString(), // Para nuevas inserciones si no existía
+            },
+            {
+              onConflict: 'user_id,service_type',
+            }
+          );
+      }
       return NextResponse.redirect(
-        new URL(`/dashboard/settings?error=${encodeURIComponent(error)}&tab=connections`, request.url)
+        new URL(`/dashboard/settings?error=${encodeURIComponent(errorFromGoogle)}&tab=connections`, request.url)
       );
     }
 
@@ -42,55 +59,56 @@ export async function GET(request: Request) {
 
     console.log('Received tokens for Calendar:', tokens);
 
-    // Store tokens in database (for successful connection)
-    await query(
-      `INSERT INTO api_connections (user_id, connection_status, service_type, access_token, refresh_token, expires_at, error)
-               VALUES ($1, $2, 'calendar', $3, $4, $5, $6)
-               ON CONFLICT (user_id, service_type)
-               DO UPDATE SET
-                 connection_status = EXCLUDED.connection_status,
-                 access_token = EXCLUDED.access_token,
-                 refresh_token = EXCLUDED.refresh_token,
-                 expires_at = EXCLUDED.expires_at,
-                 updated_at = NOW(),
-                 error = EXCLUDED.error -- <-- CORREGIDO AQUÍ: de connection_error a error
-               `,
-      [
-        userId,
-        'connected',
-        tokens.access_token,
-        tokens.refresh_token || null, // refresh_token puede ser null
-        tokens.expiry_date ? new Date(tokens.expiry_date) : null, // expiry_date ya suele ser en ms, no necesita * 1000
-        null // No hay error en una conexión exitosa
-      ]
-    );
+    // Store tokens in database (for successful connection) - CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().upsert()`
+    await supabaseAdmin
+      .from('api_connections')
+      .upsert(
+        {
+          user_id: userId,
+          service_type: 'calendar',
+          connection_status: 'connected',
+          access_token: tokens.access_token,
+          refresh_token: tokens.refresh_token || null,
+          expires_at: tokens.expiry_date ? new Date(tokens.expiry_date).toISOString() : null, // expiry_date ya suele ser en ms
+          error: null, // No hay error en una conexión exitosa
+          updated_at: new Date().toISOString(),
+          created_at: new Date().toISOString(), // Para nuevas inserciones
+        },
+        {
+          onConflict: 'user_id,service_type',
+        }
+      );
 
     // Redirige a la página de settings con el estado de conexión exitosa
     return NextResponse.redirect(
       new URL('/dashboard/settings?calendar_connected=true&tab=connections', request.url)
     );
   } catch (error) {
-    console.error('OAuth callback error for Calendar:', error);
+    console.error('Google Calendar OAuth callback error (general catch):', error);
 
     const errorMessage = error instanceof Error ? error.message : 'calendar_connection_failed';
 
     // Guardar estado de error en la base de datos (en caso de fallo en el callback)
-    // Asegúrate de que userId no sea null/undefined aquí en caso de que el error ocurra antes de obtenerlo.
     if (userId) { // Solo intenta guardar el error si tenemos un userId
-        await query(
-            `INSERT INTO api_connections (user_id, service_type, connection_status, error)
-                     VALUES ($1, 'calendar', $2, $3)
-                     ON CONFLICT (user_id, service_type)
-                     DO UPDATE SET
-                       connection_status = EXCLUDED.connection_status,
-                       error = EXCLUDED.error, -- <-- CORREGIDO AQUÍ: de connection_error a error
-                       updated_at = NOW()`,
-            [
-                userId,
-                'error',
-                errorMessage
-            ]
-        );
+      try {
+        await supabaseAdmin
+          .from('api_connections')
+          .upsert(
+            {
+              user_id: userId,
+              service_type: 'calendar',
+              connection_status: 'error',
+              error: errorMessage,
+              updated_at: new Date().toISOString(),
+              created_at: new Date().toISOString(),
+            },
+            {
+              onConflict: 'user_id,service_type',
+            }
+          );
+      } catch (dbError) {
+        console.error('Failed to save error to database during Calendar callback:', dbError);
+      }
     }
 
     // Redirige a la página de settings con el mensaje de error
@@ -100,7 +118,7 @@ export async function GET(request: Request) {
   }
 }
 
-// Declarar explícitamente otros métodos no soportados
+// Declarar explícitamente otros métodos no soportados (NO CAMBIAN)
 export async function POST() {
   return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
 }

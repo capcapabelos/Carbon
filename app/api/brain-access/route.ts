@@ -1,5 +1,7 @@
+// app/api/brain-access/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import pool from '@/lib/db';
+// CAMBIO CLAVE: Importa el cliente de Supabase (supabaseAdmin)
+import supabaseAdmin from '@/lib/db/client'; // <-- Asegúrate de que lib/db/client.ts exporta supabaseAdmin
 
 // GET: obtiene la lista de items con estado de acceso
 export async function GET(req: NextRequest) {
@@ -11,23 +13,37 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const client = await pool.connect();
+    // CAMBIO CLAVE: Reemplazar pool.connect() y client.query() por el cliente de Supabase
+    // Consulta 1: Obtener la lista de brain_items
+    const { data: itemsRes, error: itemsError } = await supabaseAdmin
+      .from('brain_items')
+      .select('id, type, title, content') // Selecciona solo las columnas necesarias
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
 
-    const itemsRes = await client.query(
-      `SELECT id, type, title, content FROM brain_items WHERE user_id = $1 ORDER BY created_at DESC`,
-      [userId]
-    );
+    if (itemsError) {
+      console.error('Error fetching brain_items from Supabase DB:', itemsError);
+      return NextResponse.json({ error: itemsError.message }, { status: 500 });
+    }
 
-    const permissionsRes = await client.query(
-      `SELECT item_id, allowed FROM brain_access_permissions WHERE user_id = $1 AND assistant_id = $2`,
-      [userId, assistantId]
-    );
+    // Consulta 2: Obtener los permisos de acceso para los items
+    const { data: permissionsRes, error: permissionsError } = await supabaseAdmin
+      .from('brain_access_permissions')
+      .select('item_id, allowed')
+      .eq('user_id', userId)
+      .eq('assistant_id', assistantId);
 
+    if (permissionsError) {
+      console.error('Error fetching brain_access_permissions from Supabase DB:', permissionsError);
+      return NextResponse.json({ error: permissionsError.message }, { status: 500 });
+    }
+
+    // Procesamiento de los resultados (esta lógica no cambia)
     const permissionsMap = Object.fromEntries(
-      permissionsRes.rows.map((row) => [row.item_id, row.allowed])
+      permissionsRes.map((row) => [row.item_id, row.allowed])
     );
 
-    const items = itemsRes.rows.map((item: any) => {
+    const items = itemsRes.map((item: any) => {
       const hasTitle = item.title && item.title.trim() !== '';
       const fallbackTitle = item.content
         ? item.content.slice(0, 50).replace(/\s+/g, ' ') + '...'
@@ -38,15 +54,14 @@ export async function GET(req: NextRequest) {
         type: item.type,
         title: hasTitle ? item.title : fallbackTitle,
         allowed: permissionsMap[item.id] === undefined
-          ? true
+          ? true // Por defecto permitido si no hay una entrada de permiso
           : permissionsMap[item.id] === true,
       };
     });
 
-    client.release();
     return NextResponse.json(items);
   } catch (error) {
-    console.error('❌ Error in GET /api/brain-access:', error);
+    console.error('❌ Error general in GET /api/brain-access:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
@@ -61,22 +76,34 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: 'Missing data' }, { status: 400 });
     }
 
-    const client = await pool.connect();
+    // CAMBIO CLAVE: Reemplazar client.query() por el cliente de Supabase
+    // Supabase maneja ON CONFLICT con .upsert()
+    const { data, error } = await supabaseAdmin
+      .from('brain_access_permissions')
+      .upsert(
+        {
+          user_id: userId,
+          assistant_id: assistantId,
+          item_id: itemId,
+          allowed: allowed,
+          updated_at: new Date().toISOString(), // Supabase puede manejar NOW() en la base de datos si la columna es TIMESTAMPTZ con DEFAULT
+        },
+        {
+          onConflict: 'user_id,assistant_id,item_id', // Columnas que definen el conflicto
+          // Puedes especificar las columnas a actualizar si quieres un control más fino
+          // update: ['allowed', 'updated_at'],
+        }
+      )
+      .select(); // Opcional: para obtener el registro actualizado de vuelta
 
-    await client.query(
-      `
-      INSERT INTO brain_access_permissions (user_id, assistant_id, item_id, allowed)
-      VALUES ($1, $2, $3, $4)
-      ON CONFLICT (user_id, assistant_id, item_id)
-      DO UPDATE SET allowed = $4, updated_at = NOW()
-      `,
-      [userId, assistantId, itemId, allowed]
-    );
+    if (error) {
+      console.error('❌ Error upserting brain_access_permissions to Supabase DB:', error);
+      return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    }
 
-    client.release();
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('❌ Error in PATCH /api/brain-access:', error);
+    console.error('❌ Error general in PATCH /api/brain-access:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

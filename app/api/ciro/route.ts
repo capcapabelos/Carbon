@@ -1,11 +1,15 @@
 // app/api/ciro/route.ts
 import { NextRequest, NextResponse } from 'next/server';
+import { auth } from '@clerk/nextjs/server'; // Asumo que usas Clerk para autenticación
 import { askCiro } from '@/lib/ai/clients/askCiro';
 import { detectCiroIntent } from '@/lib/ai/intent/ciro';
-import { sql } from '@vercel/postgres';
+// ❌ ELIMINA: Ya no necesitamos la importación de 'sql' de @vercel/postgres
+// import { sql } from '@vercel/postgres';
+// ✅ AÑADE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
+
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
-// ⭐ CLAVE: Importa 'Role' aquí también
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types'; 
 
 // Definimos un tipo local para asegurar que los mensajes que se pasan a summarizeChatHistory
@@ -27,6 +31,12 @@ interface CiroRequest {
   }[]; // Array de adjuntos
 }
 
+// Opcional: Define un tipo para las configuraciones del asistente
+interface AssistantSettings {
+  tone: 'friendly' | 'professional' | 'playful' | 'direct';
+  detailed: boolean;
+}
+
 export async function POST(req: NextRequest) {
   // ⭐ CAMBIO CLAVE AQUÍ: Desestructurar 'files' en plural
   const { prompt, userId, history, files } = await req.json() as CiroRequest;
@@ -42,22 +52,27 @@ export async function POST(req: NextRequest) {
 
   const intent = detectCiroIntent(effectivePrompt, true); // Usa effectivePrompt
 
-  let tone = 'friendly';
-  let detailed = true;
+  let assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true }; // Valores por defecto
 
   try {
-    const { rows } = await sql`
-      SELECT tone, detailed
-      FROM assistant_settings
-      WHERE user_id = ${userId} AND assistant_id = 'ciro'
-      LIMIT 1
-    `;
-    if (rows.length > 0) {
-      tone = rows[0].tone || tone;
-      detailed = rows[0].detailed ?? detailed;
+    // CAMBIO CLAVE: Migración de `await sql` a `supabaseAdmin.from().select().single()`
+    const { data, error } = await supabaseAdmin
+      .from('assistant_settings') // Nombre de tu tabla de configuraciones
+      .select('tone, detailed')
+      .eq('user_id', userId)
+      .eq('assistant_id', 'ciro') // Asegúrate que el assistant_id es 'ciro' aquí
+      .single();
+
+    if (error && error.code !== 'PGRST116') { // PGRST116 = no rows found (expected if no custom settings)
+      console.warn(`⚠️ Error fetching assistant_settings for Ciro from Supabase:`, error);
+      // Si hay un error real (no solo no encontrado), puedes decidir cómo manejarlo.
+      // Por ahora, simplemente se usa el valor por defecto de assistantSettings.
+    } else if (data) {
+      assistantSettings = data;
     }
   } catch (err) {
-    console.warn('⚠️ No assistant_settings found for Ciro:', err);
+    console.error('❌ Error general al intentar obtener assistant_settings para Ciro:', err);
+    // En caso de error inesperado, mantenemos los valores por defecto
   }
 
   // ⭐ CAMBIO: DETECTAR SI EL MENSAJE ES TRIVIAL (ahora solo si no hay archivos adjuntos)
@@ -123,8 +138,8 @@ export async function POST(req: NextRequest) {
     systemPrompt = await getSystemPromptWithBrain({
       assistantId: 'ciro',
       roleDescription: 'an SEO and performance AI assistant for ecommerce stores',
-      tone: tone as 'friendly' | 'professional' | 'playful' | 'direct',
-      detailed,
+      tone: assistantSettings.tone, // Usar el tono de las settings obtenidas
+      detailed: assistantSettings.detailed, // Usar detailed de las settings obtenidas
       userId,
       prompt: effectivePrompt, // Usa effectivePrompt
       isFirstMessage: chatHistoryLength === 0,

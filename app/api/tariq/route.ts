@@ -1,11 +1,16 @@
 // app/api/tariq/route.ts
 import { NextRequest, NextResponse } from 'next/server';
+import { auth } from '@clerk/nextjs/server'; // Asumo que usas Clerk para autenticación
 import { askTariq } from '@/lib/ai/clients/askTariq';
 import { detectTariqIntent } from '@/lib/ai/intent/tariq';
-import { sql } from '@vercel/postgres';
+// ❌ ELIMINA: Ya no necesitamos la importación de 'sql' de @vercel/postgres
+// import { sql } from '@vercel/postgres';
+// ✅ AÑADE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
+
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
-import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types'; // ⭐ Importar Role y ContentPart también
+import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types'; 
 
 // Definimos un tipo local para asegurar que los mensajes que se pasan a summarizeChatHistory
 // solo tengan roles 'user' o 'assistant', como lo espera esa función.
@@ -26,6 +31,12 @@ interface TariqRequest {
   }[]; // Array de adjuntos
 }
 
+// Opcional: Define un tipo para las configuraciones del asistente
+interface AssistantSettings {
+  tone: 'friendly' | 'professional' | 'playful' | 'direct';
+  detailed: boolean;
+}
+
 export async function POST(req: NextRequest) {
   // ⭐ CAMBIO CLAVE AQUÍ: Desestructurar 'files' en plural
   const { prompt, userId, history, files } = await req.json() as TariqRequest;
@@ -41,22 +52,26 @@ export async function POST(req: NextRequest) {
 
   const intent = detectTariqIntent(effectivePrompt, true); // Usa effectivePrompt
 
-  let tone = 'friendly';
-  let detailed = true;
+  let assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true }; // Valores por defecto
 
   try {
-    const { rows } = await sql`
-      SELECT tone, detailed
-      FROM assistant_settings
-      WHERE user_id = ${userId} AND assistant_id = 'tariq'
-      LIMIT 1
-    `;
-    if (rows.length > 0) {
-      tone = rows[0].tone || tone;
-      detailed = rows[0].detailed ?? detailed;
+    // CAMBIO CLAVE: Migración de `await sql` a `supabaseAdmin.from().select().single()`
+    const { data, error } = await supabaseAdmin
+      .from('assistant_settings') // Nombre de tu tabla de configuraciones
+      .select('tone, detailed')
+      .eq('user_id', userId)
+      .eq('assistant_id', 'tariq') // Asegúrate que el assistant_id es 'tariq' aquí
+      .single();
+
+    if (error && error.code !== 'PGRST116') { // PGRST116 = no rows found (expected if no custom settings)
+      console.warn(`⚠️ Error fetching assistant_settings for Tariq from Supabase:`, error);
+      // Si hay un error real (no solo no encontrado), puedes decidir cómo manejarlo.
+    } else if (data) {
+      assistantSettings = data;
     }
   } catch (err) {
-    console.warn('⚠️ No assistant_settings found for Tariq:', err);
+    console.error('❌ Error general al intentar obtener assistant_settings para Tariq:', err);
+    // En caso de error inesperado, mantenemos los valores por defecto
   }
 
   // ⭐ CAMBIO: DETECTAR SI EL MENSAJE ES TRIVIAL (ahora solo si no hay archivos adjuntos)
@@ -104,10 +119,10 @@ export async function POST(req: NextRequest) {
           // Si el historial es 1 o 2 mensajes (ej. [U1] o [U1, A1]), se pasa tal cual.
           finalHistoryForLLM = processedClientHistory.map(msg => {
             return {
-              role: msg.role as Role, // Aseguramos el tipo Role
-              content: msg.content // Aquí msg.content es string
+              role: msg.role as Role,
+              content: msg.content
             }
-          }) as ChatMessage[]; // Aserción para asegurar que finalHistoryForLLM sea ChatMessage[]
+          }) as ChatMessage[];
           console.log('✅ API: Historial para Tariq enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
       }
   }
@@ -119,8 +134,8 @@ export async function POST(req: NextRequest) {
     systemPrompt = await getSystemPromptWithBrain({
       assistantId: 'tariq',
       roleDescription: 'an AI customer support assistant for ecommerce businesses', // ⭐ Ajusta la descripción del rol de Tariq
-      tone: tone as 'friendly' | 'professional' | 'playful' | 'direct',
-      detailed,
+      tone: assistantSettings.tone, // Usar el tono de las settings obtenidas
+      detailed: assistantSettings.detailed, // Usar detailed de las settings obtenidas
       userId,
       prompt: effectivePrompt, // Usa effectivePrompt
       isFirstMessage: chatHistoryLength === 0,

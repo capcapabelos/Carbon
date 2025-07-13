@@ -1,15 +1,12 @@
 // app/api/shopify-tracker/route.ts
 import { NextResponse } from 'next/server';
-import pool from '@/lib/db/client'; // Importa tu pool de conexión a Neon
+// CAMBIO CLAVE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
+import axios from 'axios';
+import * as cheerio from 'cheerio'; // Se mantiene si se usa en otras partes del archivo o para otras funciones POST/PUT/DELETE.
+                                   // Si este archivo solo tiene GET y no usa cheerio, puedes eliminar esta línea.
 
-// Credenciales y versión de la API de Shopify desde tus variables de entorno
-const SHOPIFY_API_KEY = process.env.SHOPIFY_API_KEY;
-const SHOPIFY_API_VERSION = process.env.SHOPIFY_API_VERSION || '2024-04'; // Usa tu versión definida
-
-// Tu dominio de tienda real
-const YOUR_SHOPIFY_STORE_DOMAIN = 'prueba-storely.myshopify.com';
-
-// Interfaz para un producto simplificado (para los topProducts del tracker)
+// Define la interfaz Product
 interface TrackerProduct {
   id: string;
   name: string;
@@ -40,20 +37,33 @@ interface TrackerData {
   dataType: 'real' | 'mock'; // Añadir para distinguir
 }
 
-// Función para obtener el token de acceso de Shopify desde Neon
-// ASUNCION: Tienes una tabla llamada 'shopify_stores' con 'store_domain' y 'access_token'
-async function getShopifyAccessTokenFromNeon(storeDomain: string): Promise<string | null> {
+// Función para obtener el token de acceso de Shopify desde Supabase
+// ASUNCION: Tienes una tabla llamada 'api_connections' con 'user_id', 'service_type' y 'access_token'
+async function getShopifyAccessTokenFromSupabase(storeDomain: string): Promise<string | null> {
   try {
-    const res = await pool.query(
-      `SELECT access_token FROM shopify_stores WHERE store_domain = $1`,
-      [storeDomain]
-    );
-    if (res.rows.length > 0) {
-      return res.rows[0].access_token;
+    // CAMBIO CLAVE: Migración de pool.query a supabaseAdmin
+    // Asumimos que el storeDomain se asocia con un user_id y service_type = 'shopify'
+    // y que el access_token está en la tabla api_connections.
+    // Si tu lógica de autenticación de Shopify es diferente (ej. por store_domain directo),
+    // deberás ajustar esta consulta.
+    const { data, error } = await supabaseAdmin
+      .from('api_connections') // Tu tabla de conexiones API
+      .select('access_token')
+      .eq('service_type', 'shopify') // Asumo que el tipo de servicio es 'shopify'
+      .eq('store_domain', storeDomain) // Asumo que tienes una columna store_domain en api_connections
+      .single(); // Esperamos un solo resultado
+
+    if (error && error.code !== 'PGRST116') { // PGRST116 = no rows found
+      console.error("Error al obtener el token de Shopify de Supabase:", error);
+      return null;
+    }
+    
+    if (data && data.access_token) {
+      return data.access_token;
     }
     return null;
   } catch (error) {
-    console.error("Error al obtener el token de Shopify de Neon:", error);
+    console.error("Error inesperado al obtener el token de Shopify de Supabase:", error);
     return null;
   }
 }
@@ -118,13 +128,14 @@ export async function GET(request: Request) {
   if (normalizedStoreUrl === YOUR_SHOPIFY_STORE_DOMAIN) {
     console.log(`Intentando obtener datos REALES para ${normalizedStoreUrl}`);
     try {
-      const accessToken = await getShopifyAccessTokenFromNeon(normalizedStoreUrl);
+      // CAMBIO: Llama a la nueva función migrada
+      const accessToken = await getShopifyAccessTokenFromSupabase(normalizedStoreUrl);
 
       if (!accessToken) {
-        throw new Error(`Token de acceso no encontrado para ${normalizedStoreUrl}`);
+        throw new Error(`Token de acceso no encontrado o expirado para ${normalizedStoreUrl}. Por favor, reconecta tu tienda Shopify.`);
       }
 
-      const shopifyAdminApiBase = `https://${normalizedStoreUrl}/admin/api/${SHOPIFY_API_VERSION}`;
+      const shopifyAdminApiBase = `https://${normalizedStoreUrl}/admin/api/${process.env.SHOPIFY_API_VERSION || '2024-04'}`;
 
       // 1. Obtener pedidos recientes para calcular ventas e ingresos
       const ordersResponse = await fetch(`${shopifyAdminApiBase}/orders.json?status=any&limit=100&fields=total_price,line_items,created_at`, {

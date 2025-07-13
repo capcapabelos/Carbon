@@ -1,6 +1,8 @@
-// app/api/integrations/drive/connect/route.ts  <-- ¡Ruta corregida!
+// app/api/integrations/drive/connect/route.ts
 import { NextResponse } from 'next/server';
-import { query } from '@/lib/db'; // Asumo que esta ruta es correcta
+// CAMBIO CLAVE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
+
 import { google } from 'googleapis';
 
 // --- NUEVAS VALIDACIONES Y CONSTRUCCIÓN DE REDIRECT_URI DINÁMICA ---
@@ -34,8 +36,8 @@ const SCOPES = [
     'https://www.googleapis.com/auth/drive.file',
     'https://www.googleapis.com/auth/drive.readonly',
     'https://www.googleapis.com/auth/drive',
-    'email', // Añadido: Es buena práctica para obtener info básica del usuario
-    'profile' // Añadido: Es buena práctica para obtener info básica del usuario
+    'email',
+    'profile'
 ];
 
 export async function POST(request: Request) {
@@ -56,23 +58,26 @@ export async function POST(request: Request) {
             prompt: 'consent'
         });
 
-        // Store status in database
-        await query(
-            `INSERT INTO api_connections (user_id, service_type, connection_status)
-                         VALUES ($1, 'drive', $2)
-                         ON CONFLICT (user_id, service_type) 
-                         DO UPDATE SET 
-                           connection_status = EXCLUDED.connection_status,
-                           updated_at = NOW()`,
-            [
-                userId,
-                'pending',
-            ]
-        );
+        // Store status in database - CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().upsert()`
+        await supabaseAdmin
+            .from('api_connections') // Tu tabla de conexiones API
+            .upsert(
+                {
+                    user_id: userId,
+                    service_type: 'drive', // Asegúrate de que esta columna sea 'service_type' en tu DB
+                    connection_status: 'pending',
+                    updated_at: new Date().toISOString(), // Actualiza la fecha de actualización
+                    created_at: new Date().toISOString(), // Para nuevas inserciones
+                },
+                {
+                    onConflict: 'user_id,service_type', // Columnas para detectar conflicto
+                }
+            )
+            .select(); // Opcional: para obtener el registro insertado/actualizado
 
         return NextResponse.json({ authUrl });
     } catch (error) {
-        console.error('OAuth initiation error:', error);
+        console.error('Drive OAuth initiation error:', error);
         return NextResponse.json(
             { message: 'Failed to initiate OAuth', error: error instanceof Error ? error.message : 'Unknown error' },
             { status: 500 }

@@ -1,7 +1,8 @@
-// app/api/connections/gmail/connect/route.ts
+// app/api/integrations/linkedin/connect/route.ts
 import { NextResponse } from 'next/server';
-import { query } from '@/lib/db';
 import { randomBytes } from 'crypto';
+// CAMBIO CLAVE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
 
 export async function POST(request: Request) {
     try {
@@ -14,31 +15,35 @@ export async function POST(request: Request) {
             );
         }
 
-        // Generate a unique state value for CSRF protection
+        // Generate a unique state value for CSRF protection (NO CAMBIA)
         const state = randomBytes(16).toString('hex');
         const redirectUri = process.env.LINKEDIN_REDIRECT_URI;
         
-        // Store the state in database before redirecting
-        await query(
-            `INSERT INTO api_connections (user_id, service_type, connection_status)
-               VALUES ($1, 'linkedin', $2)
-               ON CONFLICT (user_id, service_type) 
-               DO UPDATE SET 
-                 connection_status = EXCLUDED.connection_status,
-                 updated_at = NOW()`,
-            [
-                userId,
-                'pending'
-            ]
-        );
+        // Store the state in database before redirecting - CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().upsert()`
+        await supabaseAdmin
+            .from('api_connections') // Tu tabla de conexiones API
+            .upsert(
+                {
+                    user_id: userId,
+                    service_type: 'linkedin', // Asegúrate de que esta columna sea 'service_type' en tu DB
+                    connection_status: 'pending',
+                    updated_at: new Date().toISOString(), // Actualiza la fecha de actualización
+                    created_at: new Date().toISOString(), // Para nuevas inserciones
+                },
+                {
+                    onConflict: 'user_id,service_type', // Columnas para detectar conflicto
+                }
+            )
+            .select(); // Opcional: para obtener el registro insertado/actualizado
 
-        // LinkedIn OAuth URL parameters
+        // LinkedIn OAuth URL parameters (NO CAMBIA)
         const linkedInAuthUrl = new URL('https://www.linkedin.com/oauth/v2/authorization');
         linkedInAuthUrl.searchParams.append('response_type', 'code');
         linkedInAuthUrl.searchParams.append('client_id', process.env.LINKEDIN_CLIENT_ID!);
         linkedInAuthUrl.searchParams.append('redirect_uri', redirectUri!);
-        linkedInAuthUrl.searchParams.append('state', userId);
+        linkedInAuthUrl.searchParams.append('state', userId); // Usamos userId como state para simplificar el callback
         linkedInAuthUrl.searchParams.append('scope', 'openid profile email');
+        
         return NextResponse.json({ authUrl: linkedInAuthUrl.toString() });
     } catch (error) {
         console.error('LinkedIn OAuth initiation error:', error);

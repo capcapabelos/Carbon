@@ -1,7 +1,8 @@
 // app/api/scrape/route.ts
 
 import { NextResponse } from 'next/server';
-import pool from '@/lib/db/client';
+// CAMBIO CLAVE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
 import axios from 'axios';
 import * as cheerio from 'cheerio';
 
@@ -69,11 +70,32 @@ export async function GET() {
     }
 
     for (const product of products) {
-      // >>>>> INCLUIR 'rating_stars' en la sentencia INSERT <<<<<
-      await pool.query(
-        'INSERT INTO products (name, price, image_url, source_url, rating_stars) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (source_url) DO NOTHING',
-        [product.name, product.price, product.imageUrl, product.sourceUrl, product.ratingStars]
-      );
+      // CAMBIO CLAVE: Migración de pool.query a supabaseAdmin.from().upsert()
+      // La cláusula ON CONFLICT (source_url) DO NOTHING se maneja con .upsert() y { onConflict: 'source_url' }
+      const { error: upsertError } = await supabaseAdmin
+        .from('products') // Nombre de tu tabla de productos
+        .upsert(
+          {
+            name: product.name,
+            price: product.price,
+            image_url: product.imageUrl,
+            source_url: product.sourceUrl,
+            rating_stars: product.ratingStars, // Asegúrate de que el nombre de la columna sea 'rating_stars'
+            // Añade created_at y updated_at si tu tabla los tiene y quieres que se actualicen/inserten
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          },
+          {
+            onConflict: 'source_url', // Columna para detectar conflictos (debe ser UNIQUE en tu DB)
+            ignoreDuplicates: true, // Equivalente a DO NOTHING
+          }
+        )
+        .select(); // Opcional: para obtener el registro insertado/actualizado
+
+      if (upsertError) {
+        console.error('Error upserting product to Supabase DB:', upsertError);
+        // Puedes decidir cómo manejar este error; aquí, solo lo logueamos
+      }
     }
 
     return NextResponse.json({ message: 'Scraping y almacenamiento exitosos', count: products.length }, { status: 200 });

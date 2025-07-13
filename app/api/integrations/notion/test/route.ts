@@ -1,36 +1,49 @@
-// app/api/integrations/gmail/test/route.ts
+// app/api/integrations/notion/test/route.ts
 import { NextResponse } from 'next/server';
 import { Client } from '@notionhq/client';
-import { query } from '@/lib/db';
+// CAMBIO CLAVE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
 
 export async function POST(request: Request) {
     try {
         const { userId } = await request.json();
 
-        // 1. Retrieve stored token
-        const conn = await query(
-            `SELECT access_token as token 
-       FROM api_connections 
-       WHERE user_id = $1 AND service_type = 'notion'`,
-            [userId]
-        );
+        if (!userId) {
+            return NextResponse.json(
+                { success: false, message: 'User ID is required' },
+                { status: 400 }
+            );
+        }
 
-        if (!conn.rows.length) {
+        // 1. Retrieve stored token - CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().select().eq().eq().single()`
+        const { data: connectionData, error: dbError } = await supabaseAdmin
+            .from('api_connections')
+            .select('access_token') // Notion no usa refresh_token o expires_at de la misma manera
+            .eq('user_id', userId)
+            .eq('service_type', 'notion')
+            .single();
+
+        if (dbError && dbError.code !== 'PGRST116') { // PGRST116 = no rows found
+            console.error('Error fetching Notion connection from Supabase DB:', dbError);
+            return NextResponse.json({ success: false, message: dbError.message || 'Failed to fetch connection' }, { status: 500 });
+        }
+
+        if (!connectionData) {
             return NextResponse.json(
                 { success: false, message: 'No Notion connection found' },
                 { status: 404 }
             );
         }
 
-        const accessToken = conn.rows[0].token;
+        const accessToken = connectionData.access_token;
 
-        // 2. Initialize Notion Client
+        // 2. Initialize Notion Client (NO CAMBIA)
         const notion = new Client({ auth: accessToken });
 
-        // 3. Make test API call
+        // 3. Make test API call (NO CAMBIA)
         const { id: botId } = await notion.users.me({});
 
-        // 4. Verify workspace access
+        // 4. Verify workspace access (NO CAMBIA)
         const databases = await notion.search({
             filter: { value: 'database', property: 'object' },
             page_size: 1
@@ -50,7 +63,6 @@ export async function POST(request: Request) {
     } catch (error: any) {
         console.error('Notion test failed:', error);
 
-        // Special handling for Notion API errors
         const errorInfo = {
             message: error.message,
             code: error.code || 'UNKNOWN_ERROR',

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { query } from '@/lib/db';
+// CAMBIO CLAVE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
 
 export async function DELETE(request: Request) {
     try {
@@ -12,17 +13,23 @@ export async function DELETE(request: Request) {
                 { status: 400 }
             );
         }
-        await query(
-            'DELETE FROM api_connections WHERE user_id = $1 AND service_type = $2',
-            [userId, 'calendar']
-        );
+        // CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().delete()`
+        const { error } = await supabaseAdmin
+            .from('api_connections') // Tu tabla de conexiones API
+            .delete()
+            .eq('user_id', userId)
+            .eq('service_type', 'calendar'); // Asegúrate de que esta columna sea 'service_type' en tu DB
+
+        if (error) {
+            console.error('Error disconnecting Calendar from Supabase DB:', error);
+            return NextResponse.json({ message: error.message || 'Failed to disconnect connection status' }, { status: 500 });
+        }
 
         return NextResponse.json({
             connected: false,
-
         });
     } catch (error) {
-        console.error('Error checking G Calendar connection:', error);
+        console.error('Error disconnecting Calendar connection:', error);
         return NextResponse.json(
             { message: 'Failed to disconnect connection status' },
             { status: 500 }

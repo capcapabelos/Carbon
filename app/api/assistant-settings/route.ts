@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { sql } from '@vercel/postgres';
+// ❌ ELIMINA: Ya no necesitamos la importación de 'sql' de @vercel/postgres
+// import { sql } from '@vercel/postgres';
+// ✅ AÑADE: Importa el cliente de Supabase
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -11,21 +14,27 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const { rows } = await sql`
-      SELECT tone, detailed
-      FROM assistant_settings
-      WHERE user_id = ${userId} AND assistant_id = ${assistantId}
-      LIMIT 1
-    `;
+    // CAMBIO CLAVE: Migración de `await sql` a `supabaseAdmin.from().select().single()`
+    const { data: settings, error } = await supabaseAdmin
+      .from('assistant_settings')
+      .select('tone, detailed')
+      .eq('user_id', userId)
+      .eq('assistant_id', assistantId)
+      .single(); // Esperamos un único resultado
 
-    if (rows.length === 0) {
+    if (error && error.code !== 'PGRST116') { // PGRST116 = no rows found
+      console.error('Error fetching assistant settings from Supabase DB:', error);
+      return NextResponse.json({ error: error.message || 'Failed to fetch settings' }, { status: 500 });
+    }
+
+    if (!settings) { // Si no se encontraron resultados, devuelve los valores por defecto
       return NextResponse.json({ tone: 'friendly', detailed: true });
     }
 
-    return NextResponse.json(rows[0]);
-  } catch (err) {
-    console.error('Error fetching assistant settings:', err);
-    return NextResponse.json({ error: 'Failed to fetch' }, { status: 500 });
+    return NextResponse.json(settings); // 'settings' ya es el objeto {tone, detailed} directamente
+  } catch (err: any) {
+    console.error('Error general fetching assistant settings:', err);
+    return NextResponse.json({ error: err.message || 'Internal Server Error' }, { status: 500 });
   }
 }
 
@@ -37,16 +46,32 @@ export async function PATCH(req: NextRequest) {
   }
 
   try {
-    await sql`
-      INSERT INTO assistant_settings (user_id, assistant_id, tone, detailed)
-      VALUES (${userId}, ${assistantId}, ${tone}, ${detailed})
-      ON CONFLICT (user_id, assistant_id)
-      DO UPDATE SET tone = ${tone}, detailed = ${detailed}
-    `;
+    // CAMBIO CLAVE: Migración de `await sql` con ON CONFLICT a `supabaseAdmin.from().upsert()`
+    const { data, error } = await supabaseAdmin
+      .from('assistant_settings')
+      .upsert(
+        {
+          user_id: userId,
+          assistant_id: assistantId,
+          tone: tone,
+          detailed: detailed,
+          updated_at: new Date().toISOString(), // Añade updated_at
+          created_at: new Date().toISOString(), // Añade created_at para inserciones nuevas
+        },
+        {
+          onConflict: 'user_id,assistant_id', // Columnas para detectar el conflicto
+        }
+      )
+      .select(); // Opcional: para obtener el registro insertado/actualizado
+
+    if (error) {
+      console.error('Error saving assistant settings to Supabase DB:', error);
+      return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    }
 
     return NextResponse.json({ success: true });
-  } catch (err) {
-    console.error('Error saving assistant settings:', err);
-    return NextResponse.json({ error: 'Failed to save' }, { status: 500 });
+  } catch (err: any) {
+    console.error('Error general saving assistant settings:', err);
+    return NextResponse.json({ error: err.message || 'Internal Server Error' }, { status: 500 });
   }
 }
