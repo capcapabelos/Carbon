@@ -1,11 +1,11 @@
-// lib/ai/clients/askBaseAI.ts
+// lib/ai/clients/askBaseAI.ts (VERSIÓN COMPLETA Y FINAL - CORRECCIÓN DE TIPADO 'stream')
 import { askCoreAI } from '@/lib/ai/clients/askCore';
 import type { AiIntent, ChatMessage, ContentPart } from '@/lib/ai/types';
 
 // Importa AttachedFile si no está ya en types.ts
 import type { AttachedFile } from '@/lib/ai/types';
 
-// ✅ IMPORTACIÓN CLAVE: Importa la interfaz Tool desde su fuente única de verdad
+// Importa la interfaz Tool desde su fuente única de verdad
 import type { Tool } from '@/lib/ai/tools/availableTools'; 
 
 // NO DEFINIR interface Tool {} AQUÍ. DEBE SER IMPORTADA.
@@ -16,7 +16,7 @@ export async function askBaseAI(input: {
   intent: AiIntent;
   systemPrompt: string;
   history: ChatMessage[];
-  stream: true;
+  stream: true; // Cuando se pide streaming explícitamente, devuelve un ReadableStream
   files?: AttachedFile[];
   tools?: Tool[];
 }): Promise<ReadableStream>;
@@ -26,7 +26,7 @@ export async function askBaseAI(input: {
   intent: AiIntent;
   systemPrompt: string;
   history: ChatMessage[];
-  stream?: false;
+  stream?: false; // Cuando no se pide streaming, devuelve un string
   files?: AttachedFile[];
   tools?: Tool[];
 }): Promise<string>;
@@ -87,14 +87,28 @@ export async function askBaseAI({
 
   const desiredCompletionMaxTokens = 600;
 
-  // ✅ CORRECCIÓN CLAVE: Usar 'as boolean' para satisfacer el tipado de sobrecarga
-  const result = await askCoreAI({
-    messages,
-    model,
-    max_tokens: desiredCompletionMaxTokens,
-    stream: stream as boolean, // ⭐ AÑADIDO 'as boolean' AQUÍ
-    tools,
-  });
+  // ⭐⭐⭐ CORRECCIÓN QUIRÚRGICA FINAL para el tipado de 'stream' ⭐⭐⭐
+  let result: string | ReadableStream;
+
+  if (stream) {
+    // Si 'stream' es true, llamamos explícitamente a la sobrecarga que espera 'stream: true'
+    result = await askCoreAI({
+      messages,
+      model,
+      max_tokens: desiredCompletionMaxTokens,
+      stream: true, // Literal 'true'
+      tools,
+    });
+  } else {
+    // Si 'stream' es false, llamamos explícitamente a la sobrecarga que espera 'stream?: false | undefined'
+    result = await askCoreAI({
+      messages,
+      model,
+      max_tokens: desiredCompletionMaxTokens,
+      stream: false, // Literal 'false'
+      tools,
+    });
+  }
 
   return result;
 }
