@@ -1,5 +1,8 @@
 'use client';
 
+// Add this import statement
+import React from 'react';
+
 import { useLanguage } from '@/context/LanguageContext';
 import styles from '@/styles/PortfolioPage.module.css';
 
