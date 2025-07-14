@@ -1,41 +1,33 @@
 // lib/ai/clients/askCore.ts
-import OpenAI from 'openai'; // ✅ NECESARIO: Importa la librería de OpenAI
+import OpenAI from 'openai'; // Importa la librería de OpenAI
 
-// ✅ NECESARIO: Importa los tipos de datos relevantes para los mensajes y contenido
+// Importa los tipos de datos relevantes para los mensajes y contenido
 import type { Role, ContentPart, ChatMessage } from '@/lib/ai/types';
+// ✅ IMPORTACIÓN CLAVE: Importa la interfaz Tool desde su fuente única de verdad
+import type { Tool } from '@/lib/ai/tools/availableTools'; 
 
-// ✅ NECESARIO: Inicializa el cliente de OpenAI globalmente en este módulo
+// Inicializa el cliente de OpenAI globalmente en este módulo
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
 });
 
-// ✅ NECESARIO: Define la interfaz para las Herramientas (Tools)
-// Esta interfaz debe ser consistente con la definida en availableTools.ts
-interface Tool {
-  type: "function";
-  function: {
-    name: string;
-    description: string;
-    parameters: object;
-  };
-}
+// NO DEFINIR interface Tool {} AQUÍ. DEBE SER IMPORTADA.
 
 // Definiciones de sobrecarga para askCoreAI (adaptadas para incluir 'tools')
-// Permite que la función sea tipada correctamente si devuelve un ReadableStream o un string
 export async function askCoreAI(input: {
   messages: ChatMessage[];
   model: string;
   max_tokens: number;
-  stream: true; // Cuando se pide streaming explícitamente
-  tools?: Tool[]; // Herramientas opcionales
+  stream: true;
+  tools?: Tool[];
 }): Promise<ReadableStream>;
 
 export async function askCoreAI(input: {
   messages: ChatMessage[];
   model: string;
   max_tokens: number;
-  stream?: false; // Cuando no se pide streaming, o se pide explícitamente false
-  tools?: Tool[]; // Herramientas opcionales
+  stream?: false;
+  tools?: Tool[];
 }): Promise<string>;
 
 // Implementación de la función principal askCoreAI
@@ -43,8 +35,8 @@ export async function askCoreAI({
   messages,
   model,
   max_tokens,
-  stream = false, // Valor predeterminado para el streaming (puede ser anulado por la sobrecarga)
-  tools, // Array de herramientas disponibles para el LLM
+  stream = false,
+  tools,
 }: {
   messages: ChatMessage[];
   model: string;
@@ -53,30 +45,28 @@ export async function askCoreAI({
   tools?: Tool[];
 }) {
   try {
-    const COMPLETION_MAX_TOKENS = max_tokens ?? 600; // Define el límite de tokens para la respuesta
+    const COMPLETION_MAX_TOKENS = max_tokens ?? 600;
 
     // Prepara los mensajes para la API de OpenAI
     const openaiMessages = messages.map(msg => {
-      // Convierte el contenido del mensaje a un array de ContentPart si no lo es ya (para multimodal)
       const content = Array.isArray(msg.content)
         ? msg.content
         : [{ type: 'text', text: msg.content }];
 
       return {
-        role: msg.role, // Rol del mensaje (system, user, assistant, tool)
-        content: content, // Contenido multimodal o de texto
+        role: msg.role,
+        content: content,
       };
     });
 
-    const baseCompletionParams: OpenAI.Chat.Completions.ChatCompletionCreateParams = { // Usa CreateChatCompletionRequest directamente
-      model: model, // Modelo de LLM a usar (ej. gpt-4o, gpt-3.5-turbo)
-      messages: openaiMessages as any, // Los mensajes del historial y el actual
-      temperature: 0.7, // Creatividad de la respuesta
-      max_tokens: COMPLETION_MAX_TOKENS, // Límite de tokens de la respuesta
-      // Añade las herramientas y la opción 'tool_choice' si hay herramientas disponibles
+    const baseCompletionParams: OpenAI.Chat.Completions.ChatCompletionCreateParams = {
+      model: model,
+      messages: openaiMessages as any,
+      temperature: 0.7,
+      max_tokens: COMPLETION_MAX_TOKENS,
       ...(tools && tools.length > 0 && {
         tools: tools,
-        tool_choice: "auto", // Permite al modelo decidir si usar una herramienta
+        tool_choice: "auto",
       }),
     };
 
@@ -87,25 +77,22 @@ export async function askCoreAI({
       stream: false, // Forzamos no streaming para la primera llamada para detectar tool_calls
     });
 
-    // Extrae las llamadas a herramientas que el LLM ha sugerido
     const toolCalls = initialNonStreamingCompletion.choices[0].message.tool_calls;
 
     if (toolCalls && toolCalls.length > 0) {
       // Si el modelo ha sugerido usar una o más herramientas
       console.log("⚙️ El modelo sugiere llamar a herramientas:", toolCalls);
       
-      const toolCallResponses = []; // Array para almacenar las respuestas de las llamadas a herramientas
+      const toolCallResponses = [];
       for (const toolCall of toolCalls) {
-        const functionName = toolCall.function.name; // Nombre de la función sugerida
-        // Parsea los argumentos de la función del LLM (vienen como string JSON)
+        const functionName = toolCall.function.name;
         const functionArgs = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) : {};
 
         console.log(`➡️ Intentando ejecutar la función: ${functionName} con argumentos:`, functionArgs);
 
-        let toolResult: any; // Variable para almacenar el resultado de la ejecución de la herramienta
+        let toolResult: any;
         try {
-          // 🚨🚨🚨 AQUÍ ES DONDE SE AÑADIRÁ LA LÓGICA REAL PARA CADA FUNCIÓN DE TU API 🚨🚨🚨
-          // Por ahora, usamos las simulaciones de conexión que ya hemos configurado.
+          // 🚨 TU LÓGICA DE SIMULACIÓN (O REAL) DE API VA AQUÍ 🚨
           switch (functionName) {
             case "checkNotionConnection":
               toolResult = { status: "success", message: "Conexión simulada con Notion activa. ¡Listo para interactuar!" };
@@ -131,11 +118,7 @@ export async function askCoreAI({
             case "checkLinkedInConnection":
               toolResult = { status: "success", message: "Conexión simulada con LinkedIn activa. ¡Listo para explorar tu red profesional!" };
               break;
-            // ✅ FUTURO: Añade más casos aquí para tus funciones de API REALES
-            // case "createShopifyProduct":
-            //   const shopifyClient = new ShopifyAPIClient(userId, supabaseAdmin); // Necesitarás pasar userId
-            //   toolResult = await shopifyClient.createProduct(functionArgs.title, functionArgs.price);
-            //   break;
+            // FUTURO: Añade más casos aquí para tus funciones de API REALES
             default:
               toolResult = { status: "error", message: `Función de herramienta no reconocida: ${functionName}.` };
               break;
@@ -147,33 +130,31 @@ export async function askCoreAI({
           toolResult = { status: "error", message: `Error interno al intentar ejecutar la acción '${functionName}': ${apiError.message || 'Error desconocido'}` };
         }
 
-        // Formatea la respuesta de la herramienta para enviarla de nuevo al LLM
         toolCallResponses.push({
-          tool_call_id: toolCall.id, // ID de la llamada a la herramienta
-          role: "tool", // Rol "tool" indica que es una respuesta de herramienta
-          name: functionName, // Nombre de la herramienta ejecutada
-          content: JSON.stringify(toolResult), // El resultado DEBE ser un string JSON
+          tool_call_id: toolCall.id,
+          role: "tool",
+          name: functionName,
+          content: JSON.stringify(toolResult),
         });
       }
 
       // Paso 2: Realiza la segunda llamada al LLM con el resultado de la herramienta.
-      // Esta llamada PUEDE ser streameada si el 'stream' original era true.
       const secondResponseMessages = [
-        ...openaiMessages, // Incluye el historial de la conversación hasta la solicitud de la herramienta
-        initialNonStreamingCompletion.choices[0].message, // El mensaje del LLM que solicitó la herramienta
-        ...toolCallResponses, // Las respuestas de las herramientas ejecutadas
+        ...openaiMessages,
+        initialNonStreamingCompletion.choices[0].message,
+        ...toolCallResponses,
       ];
 
+      console.log("Enviando segunda solicitud al LLM con los resultados de la herramienta...");
       const secondCompletion = await openai.chat.completions.create({
-        model: model, // Usa el mismo modelo
-        messages: secondResponseMessages as any, // El historial actualizado
+        model: model,
+        messages: secondResponseMessages as any,
         temperature: 0.7,
         max_tokens: COMPLETION_MAX_TOKENS,
-        stream: stream, // ✅ Aquí se usa el valor ORIGINAL de 'stream' que viene de askBaseAI
+        stream: stream, // Aquí se usa el valor ORIGINAL de 'stream' que viene de askBaseAI
       });
 
       if (stream) {
-        // Si se pidió streaming, devuelve el ReadableStream de esta segunda llamada
         const readableStream = new ReadableStream({
           async start(controller) {
             for await (const chunk of secondCompletion) {
@@ -187,15 +168,13 @@ export async function askCoreAI({
         });
         return readableStream;
       } else {
-        // Si no se pidió streaming, devuelve el string final de esta segunda llamada
         const finalContent = secondCompletion.choices[0]?.message?.content?.trim() ?? '';
         console.log("✅ Respuesta final del LLM después de la herramienta (NO streameada):", finalContent);
         return finalContent;
       }
 
     } else {
-      // ⭐ CASO: El modelo NO sugirió ninguna herramienta en la primera llamada. ⭐
-      // En este caso, la 'initialNonStreamingCompletion' ya contiene la respuesta.
+      // CASO: El modelo NO sugirió ninguna herramienta en la primera llamada.
       // Si el parámetro 'stream' original era true, debemos devolver un stream.
       // Si 'stream' era false, devolvemos el string directamente.
 
@@ -204,8 +183,8 @@ export async function askCoreAI({
         // para la respuesta principal.
         console.log("No se sugiere herramienta. Generando respuesta streameada principal...");
         const finalStreamingCompletion = await openai.chat.completions.create({
-          ...baseCompletionParams, // Usamos los mismos parámetros iniciales
-          stream: true, // Forzamos streaming para la respuesta final
+          ...baseCompletionParams,
+          stream: true,
         });
 
         const readableStream = new ReadableStream({
@@ -222,17 +201,14 @@ export async function askCoreAI({
         return readableStream;
 
       } else {
-        // Si no se pidió streaming y no hubo tool_calls, devolvemos el contenido de la primera llamada
         const content = initialNonStreamingCompletion.choices[0]?.message?.content?.trim() ?? '';
         console.log("✅ Respuesta normal del LLM (NO streameada):", content);
         return content;
       }
     }
   } catch (err: any) {
-    // Manejo de errores general para cualquier fallo en la comunicación con OpenAI
     console.error(`❌ [askCoreAI] Error usando modelo ${model}:`, err?.message || err);
-    // Devuelve un stream de error o un string de error dependiendo de si se esperaba stream
-    return new ReadableStream({ // Siempre devuelve un ReadableStream de error para consistencia
+    return new ReadableStream({
       start(controller) {
         controller.enqueue(`Lo siento, ocurrió un error al procesar tu solicitud: ${err?.message || 'Error desconocido'}`);
         controller.close();

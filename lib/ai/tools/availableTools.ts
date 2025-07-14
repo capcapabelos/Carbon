@@ -1,25 +1,29 @@
 // lib/ai/tools/availableTools.ts
 
+// ✅ ÚNICA FUENTE DE VERDAD: Definición de la interfaz Tool
+// Es CRÍTICO que 'type' sea el literal "function" para la validación de TypeScript y OpenAI.
 export interface Tool {
   type: "function";
   function: {
-    name: string;
-    description: string;
-    parameters: {
+    name: string; // Nombre único de la función (ej: "checkShopifyConnection")
+    description: string; // Descripción en lenguaje natural para el LLM
+    parameters: { // Schema JSON para los argumentos de la función
       type: "object";
       properties: {
         [key: string]: {
           type: "string" | "number" | "boolean" | "array" | "object";
           description: string;
-          enum?: string[];
+          enum?: string[]; // Si el parámetro tiene valores predefinidos
         };
       };
-      required?: string[];
+      required?: string[]; // Parámetros obligatorios
     };
   };
 }
 
-// --- Herramientas de "Conexión Base" para tus 8 Aplicaciones ---
+// --- Definiciones de Herramientas de "Conexión Base" para tus 8 Aplicaciones ---
+// Estas herramientas son las que el LLM puede "llamar" para simular la conexión.
+// En el futuro, aquí definirás las funciones REALES de la API (ej. createShopifyProduct, getGoogleCalendarEvents).
 
 // 1. Notion
 export const notionConnectTool: Tool = {
@@ -29,7 +33,7 @@ export const notionConnectTool: Tool = {
     description: "Verifica si la integración con Notion está activa y el asistente puede interactuar con bases de datos o páginas.",
     parameters: {
       type: "object",
-      properties: {}, // No necesita parámetros
+      properties: {},
       required: []
     }
   }
@@ -133,7 +137,7 @@ export const linkedinConnectTool: Tool = {
   }
 };
 
-// Exporta un array con todas las herramientas disponibles
+// ✅ Exporta un array con TODAS las herramientas disponibles
 export const allAvailableTools: Tool[] = [
   notionConnectTool,
   shopifyConnectTool,
