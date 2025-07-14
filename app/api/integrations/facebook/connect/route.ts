@@ -1,6 +1,5 @@
 // app/api/integrations/facebook/connect/route.ts
 import { NextResponse } from 'next/server';
-// CAMBIO CLAVE: Importa el cliente de Supabase
 import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
 
 const facebookConfig = {
@@ -21,10 +20,12 @@ export async function POST(request: Request) {
       );
     }
 
-    // Facebook OAuth setup (NO CAMBIA)
+    // Facebook OAuth setup
+    // Añadimos un console.log para verificar la URL de redirección que se envía a Facebook
+    console.log("Facebook Connect - Redirect URI being used:", facebookConfig.redirectUri);
     const authUrl = `https://www.facebook.com/v12.0/dialog/oauth?client_id=${facebookConfig.clientId}&redirect_uri=${facebookConfig.redirectUri}&scope=${facebookConfig.scopes.join(',')}&state=${userId}`
 
-    // Store status in database - CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().upsert()`
+    // Store status in database
     await supabaseAdmin
       .from('api_connections') // Tu tabla de conexiones API
       .upsert(
@@ -51,7 +52,7 @@ export async function POST(request: Request) {
   }
 }
 
-// Explicitly declare other unsupported methods (NO CAMBIAN)
+// Explicitly declare other unsupported methods
 export async function GET() {
   return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
 }

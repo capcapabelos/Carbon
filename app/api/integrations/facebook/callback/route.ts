@@ -1,6 +1,5 @@
 // app/api/integrations/facebook/callback/route.ts
 import { NextResponse } from 'next/server';
-// ✅ Importamos el cliente de Supabase (el único que necesitamos ahora)
 import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que esta ruta sea correcta para tu supabaseAdmin
 
 export async function GET(request: Request) {

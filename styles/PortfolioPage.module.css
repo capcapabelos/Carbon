@@ -1,91 +1,683 @@
 /* styles/PortfolioPage.module.css */
 
+/* Contenedor principal de la página */
 .portfolioContainer {
-  padding: var(--spacing-lg); /* Usa espaciado global (ej. 2.5rem) */
-  max-width: 900px; /* Limita el ancho para mejor legibilidad */
-  margin: 0 auto; /* Centra el contenido */
+  padding: var(--spacing-lg);
+  max-width: 1200px;
+  margin: 0 auto;
+  background-color: var(--color-background-main);
+  font-family: var(--font-family-base);
+  color: var(--color-text-main);
+  transition: background-color var(--transition-ease), color var(--transition-ease);
 }
 
-.title {
-  font-size: var(--font-size-hero); /* Usa tamaño de fuente global para hero */
-  font-weight: var(--font-weight-extrabold); /* Extrabold para un título impactante */
-  margin-bottom: var(--spacing-md); /* Espaciado medio */
-  color: var(--text-color-primary); /* Color de texto principal */
-  line-height: 1.2; /* Ajusta la altura de línea para títulos grandes */
-  text-align: center; /* Centrar el título */
-  background: linear-gradient(
-    45deg,
-    var(--primary),
-    var(--color-primary-hover)
-  ); /* Degradado para el título */
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-  text-fill-color: transparent;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.1); /* Sombra sutil para el texto */
+/* --- Encabezado Principal y CTA Superior --- */
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--spacing-xl);
+  padding-bottom: var(--spacing-md);
+  border-bottom: 1px solid var(--border-color-light);
+  flex-wrap: wrap; /* Permite que los elementos se envuelvan en pantallas pequeñas */
+  gap: var(--spacing-md); /* Espacio entre los elementos del header */
 }
 
-.introDescription {
-  font-size: var(--font-size-p); /* Tamaño de párrafo */
-  margin-bottom: var(--spacing-xl); /* Espaciado grande */
-  line-height: var(--line-height-base);
-  color: var(--text-color-secondary); /* Color de texto secundario */
-  text-align: center; /* Centrar la descripción */
-  max-width: 700px; /* Limita el ancho para mejor lectura */
+.headerContent {
+  flex-grow: 1;
+  max-width: 70%; /* Limita el ancho del texto en pantallas grandes */
+}
+
+.pageTitle {
+  font-size: var(--font-size-h1);
+  font-weight: var(--font-weight-extrabold);
+  color: var(--primary);
+  margin-bottom: var(--spacing-xs);
+  line-height: 1.2;
+}
+
+.pageSubtitle {
+  font-size: var(--font-size-p);
+  color: var(--text-color-secondary);
+}
+
+.addProductsButton {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  background-color: var(--primary);
+  color: white;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: none;
+  border-radius: var(--radius);
+  font-size: var(--font-size-p);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+  transition: background-color var(--transition-ease), transform 0.2s ease;
+  white-space: nowrap;
+}
+
+.addProductsButton:hover {
+  background-color: var(--color-primary-hover);
+  transform: translateY(-2px); /* Pequeño efecto hover */
+}
+
+.buttonIcon {
+  color: inherit;
+}
+
+/* --- Sección de Búsqueda y Filtros Avanzados --- */
+.filtersSection {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--spacing-xl);
+  flex-wrap: wrap;
+  gap: var(--spacing-md);
+  background-color: var(--card-bg-light); /* Fondo para la sección de filtros */
+  padding: var(--spacing-md);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-default);
+}
+
+.searchBarContainer {
+  flex-grow: 1;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius);
+  background-color: var(--input-bg-color);
+  padding: 0 var(--spacing-sm);
+  max-width: 500px; /* Limita el ancho de la barra de búsqueda */
+  height: 48px; /* Altura consistente */
+  transition: border-color var(--transition-ease), box-shadow var(--transition-ease);
+}
+
+.searchBarContainer:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.2);
+}
+
+.searchIcon {
+  color: var(--text-color-secondary);
+  margin-right: var(--spacing-xs);
+}
+
+.searchBar {
+  flex-grow: 1;
+  padding: var(--spacing-sm) 0;
+  border: none;
+  font-size: var(--font-size-p);
+  outline: none;
+  background-color: transparent;
+  color: var(--color-text-main);
+}
+
+.filterOptions {
+  display: flex;
+  gap: var(--spacing-sm);
+  align-items: center;
+  flex-wrap: wrap; /* Permite que los botones se envuelvan */
+}
+
+.filterSelect {
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius);
+  background-color: var(--card-bg-light);
+  font-size: var(--font-size-p);
+  color: var(--text-color-secondary);
+  cursor: pointer;
+  outline: none;
+  appearance: none;
+  background-image: url('data:image/svg+xml;charset=UTF-8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" style="color: %23666;"><path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd"></path></svg>');
+  background-repeat: no-repeat;
+  background-position: right 0.7rem center;
+  background-size: 0.8em auto;
+  height: 48px; /* Altura consistente con searchbar */
+  transition: border-color var(--transition-ease), box-shadow var(--transition-ease);
+}
+
+.filterSelect:hover {
+  border-color: var(--primary);
+}
+
+.filterButton, .saveFiltersButton {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  background-color: var(--card-bg-light);
+  color: var(--text-color-primary);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius);
+  font-size: var(--font-size-p);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+  transition: background-color var(--transition-ease), border-color var(--transition-ease), transform 0.2s ease;
+  height: 48px; /* Altura consistente */
+}
+
+.filterButton:hover, .saveFiltersButton:hover {
+  background-color: var(--color-background-main);
+  border-color: var(--primary);
+  transform: translateY(-2px);
+}
+
+/* --- Secciones Generales de Contenido --- */
+.sectionHeading {
+  font-size: var(--font-size-h2);
+  font-weight: var(--font-weight-bold);
+  color: var(--text-color-primary);
+  margin-bottom: var(--spacing-md); /* Menos espacio si hay descripción */
+  text-align: center;
+}
+
+.sectionDescription {
+  font-size: var(--font-size-p);
+  color: var(--text-color-secondary);
+  text-align: center;
+  margin-bottom: var(--spacing-lg);
+  max-width: 800px;
   margin-left: auto;
   margin-right: auto;
 }
 
-.section {
-  margin-bottom: var(--spacing-lg); /* Espaciado entre secciones */
-  background-color: var(--card-bg-light); /* Fondo de tarjeta para la sección */
-  padding: var(--spacing-md); /* Relleno interno */
-  border-radius: var(--radius); /* Bordes redondeados */
-  box-shadow: var(--shadow-default); /* Sombra por defecto */
-  transition: all 0.3s ease; /* Transición suave para tema y hover */
+/* --- Sección de Categorías con iconos --- */
+.categoriesSection {
+  margin-bottom: var(--spacing-xl);
 }
 
-.section:hover {
-  box-shadow: var(--shadow-hover); /* Sombra al pasar el ratón */
+.categoryGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); /* Ajustado para más categorías */
+  gap: var(--spacing-md);
+  justify-content: center;
 }
 
-.sectionTitle {
-  font-size: var(--font-size-h3); /* Tamaño de h3 global */
-  font-weight: var(--font-weight-bold); /* Negrita */
-  margin-bottom: var(--spacing-sm); /* Espaciado pequeño */
-  color: var(--text-color-primary); /* Color de texto principal */
-  display: flex; /* Para alinear con iconos si se añaden más */
+.categoryCard {
+  background-color: var(--card-bg-light);
+  padding: var(--spacing-md);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-default);
+  text-align: center;
+  cursor: pointer;
+  transition: transform var(--transition-ease), box-shadow var(--transition-ease), border-color var(--transition-ease);
+  border: 1px solid transparent;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   align-items: center;
-  gap: var(--spacing-xs); /* Espacio para iconos */
 }
 
-.sectionContent {
-  font-size: var(--font-size-p); /* Tamaño de párrafo */
-  line-height: var(--line-height-base);
-  color: var(--text-color-secondary); /* Color de texto secundario */
+.categoryCard:hover {
+  transform: translateY(-5px);
+  box-shadow: var(--shadow-hover);
+  border-color: var(--primary);
 }
 
-/* Responsive adjustments */
+.categoryIcon {
+  color: var(--primary); /* Color de acento para los íconos de Lucide */
+  margin-bottom: var(--spacing-sm);
+  display: flex; /* Para centrar el ícono Lucide */
+  justify-content: center;
+  align-items: center;
+  height: 2.5rem; /* Asegura un tamaño consistente para el contenedor del ícono */
+}
+
+.categoryName {
+  font-weight: var(--font-weight-bold);
+  color: var(--text-color-primary);
+  font-size: 0.9rem; /* Ligeramente más pequeño para categorías */
+}
+
+/* --- Sección de Productos Destacados / Nuevos Drops Semanales --- */
+.productsSection {
+  margin-bottom: var(--spacing-xl);
+}
+
+.productsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--spacing-md);
+}
+
+.productCard {
+  background-color: var(--card-bg-light);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-default);
+  overflow: hidden;
+  transition: transform var(--transition-ease), box-shadow var(--transition-ease);
+  display: flex;
+  flex-direction: column;
+}
+
+.productCard:hover {
+  transform: translateY(-5px);
+  box-shadow: var(--shadow-hover);
+}
+
+.productImage {
+  width: 100%;
+  height: 200px;
+  object-fit: cover;
+  border-bottom: 1px solid var(--border-color-light);
+}
+
+.productInfo {
+  padding: var(--spacing-md);
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.productBadges {
+  display: flex;
+  gap: var(--spacing-xs);
+  margin-bottom: var(--spacing-sm);
+  flex-wrap: wrap;
+}
+
+.badgeNew, .badgeTrending, .badgeHighRoi {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  font-weight: var(--font-weight-bold);
+  padding: 4px 8px;
+  border-radius: 4px;
+  text-transform: uppercase;
+}
+
+.badgeNew {
+  background-color: #e0f2f7; /* Light blue */
+  color: #0288d1; /* Darker blue */
+}
+
+.badgeTrending {
+  background-color: #fffde7; /* Light yellow */
+  color: #fbc02d; /* Darker yellow */
+}
+
+.badgeHighRoi {
+  background-color: #e8f5e9; /* Light green */
+  color: #388e3c; /* Darker green */
+}
+
+/* Ajuste de color para iconos dentro de badges */
+.productBadges svg {
+  color: inherit; /* Hereda el color del texto del badge */
+  font-size: 0.8rem; /* Tamaño más pequeño para el icono dentro del badge */
+}
+
+
+.productName {
+  font-size: var(--font-size-h3);
+  font-weight: var(--font-weight-bold);
+  color: var(--text-color-primary);
+  margin-bottom: var(--spacing-xs);
+  line-height: 1.3;
+}
+
+.productPrice {
+  font-size: var(--font-size-p);
+  color: var(--primary);
+  font-weight: var(--font-weight-bold);
+  margin-bottom: var(--spacing-sm);
+}
+
+.productStats {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.95rem;
+  color: var(--text-color-secondary);
+  margin-bottom: var(--spacing-sm); /* Menos espacio antes del gráfico */
+}
+
+.statItem {
+  white-space: nowrap; /* Evita que el texto de la estadística se rompa */
+}
+
+.productMiniGraph {
+  background-color: var(--color-background-main); /* Fondo para el área del gráfico */
+  height: 60px; /* Altura para el mini-gráfico */
+  border-radius: var(--radius-sm);
+  margin-bottom: var(--spacing-md);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  color: var(--text-color-secondary);
+  font-size: 0.85rem;
+  border: 1px dashed var(--border-color-light); /* Indicador visual de área de gráfico */
+}
+
+.productActions {
+  display: flex;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-sm); /* Espacio para separar de info */
+}
+
+.viewDetailsButton {
+  flex-grow: 1; /* Ocupa el espacio disponible */
+  background-color: var(--primary);
+  color: white;
+  padding: var(--spacing-sm);
+  border: none;
+  border-radius: var(--radius);
+  font-size: var(--font-size-p);
+  cursor: pointer;
+  transition: background-color var(--transition-ease), transform 0.2s ease;
+}
+
+.viewDetailsButton:hover {
+  background-color: var(--color-primary-hover);
+  transform: translateY(-2px);
+}
+
+.addToCollectionButton {
+  background-color: var(--card-bg-light);
+  color: var(--text-color-secondary);
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius);
+  padding: var(--spacing-sm);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--transition-ease), color var(--transition-ease), border-color var(--transition-ease), transform 0.2s ease;
+}
+
+.addToCollectionButton:hover {
+  background-color: var(--primary);
+  color: white;
+  border-color: var(--primary);
+  transform: translateY(-2px);
+}
+
+
+/* Estilos para las tarjetas de marcador de posición (esqueleto de carga) */
+.placeholderCard {
+  background-color: var(--card-bg-light);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-default);
+  overflow: hidden;
+  animation: pulse 1.5s infinite ease-in-out;
+}
+
+.placeholderImage {
+  width: 100%;
+  height: 200px;
+  background-color: var(--border-color-light);
+}
+
+.placeholderContent {
+  padding: var(--spacing-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.placeholderBadge {
+  height: 20px;
+  width: 70px;
+  background-color: var(--border-color-light);
+  border-radius: 4px;
+  margin-bottom: var(--spacing-xs);
+}
+
+.placeholderTextLine {
+  height: 18px;
+  background-color: var(--border-color-light);
+  border-radius: 4px;
+}
+
+.placeholderTextLineShort {
+  height: 18px;
+  width: 60%;
+  background-color: var(--border-color-light);
+  border-radius: 4px;
+}
+
+.placeholderStats {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-xs);
+}
+
+.placeholderStatItem {
+  height: 15px;
+  width: 45%;
+  background-color: var(--border-color-light);
+  border-radius: 4px;
+}
+
+.placeholderGraph {
+  height: 60px;
+  background-color: var(--border-color-light);
+  border-radius: var(--radius-sm);
+  margin-top: var(--spacing-xs);
+}
+
+.placeholderButton {
+  height: 40px;
+  background-color: var(--border-color-light);
+  border-radius: var(--radius);
+  margin-top: var(--spacing-md);
+}
+
+@keyframes pulse {
+  0% {
+    opacity: 0.8;
+  }
+  50% {
+    opacity: 0.5;
+  }
+  100% {
+    opacity: 0.8;
+  }
+}
+
+/* --- Sección de Herramientas Estratégicas --- */
+.toolsSection {
+  margin-bottom: var(--spacing-xl);
+}
+
+.toolsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: var(--spacing-md);
+}
+
+.toolCard {
+  background-color: var(--card-bg-light);
+  padding: var(--spacing-md);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-default);
+  text-align: center;
+  transition: transform var(--transition-ease), box-shadow var(--transition-ease), border-color var(--transition-ease);
+  border: 1px solid transparent;
+}
+
+.toolCard:hover {
+  transform: translateY(-5px);
+  box-shadow: var(--shadow-hover);
+  border-color: var(--primary);
+}
+
+.toolIcon {
+  color: var(--primary);
+  margin-bottom: var(--spacing-sm);
+  display: block;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.toolCard h3 {
+  font-size: var(--font-size-h3);
+  font-weight: var(--font-weight-bold);
+  color: var(--text-color-primary);
+  margin-bottom: var(--spacing-xs);
+}
+
+.toolCard p {
+  font-size: var(--font-size-p);
+  color: var(--text-color-secondary);
+}
+
+/* --- Llamada a la acción (CTA) inferior --- */
+.ctaSection {
+  background-color: var(--cta-bg-color);
+  color: var(--cta-text-color);
+  padding: var(--spacing-xl) var(--spacing-lg);
+  border-radius: var(--radius);
+  text-align: center;
+  margin-top: var(--spacing-xl);
+  box-shadow: var(--shadow-default);
+}
+
+.ctaTitle {
+  font-size: var(--font-size-h2);
+  font-weight: var(--font-weight-bold);
+  margin-bottom: var(--spacing-md);
+  line-height: 1.2;
+}
+
+.ctaText {
+  font-size: var(--font-size-p);
+  margin-bottom: var(--spacing-lg);
+  max-width: 700px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.ctaButton {
+  background-color: var(--cta-highlight-color);
+  color: white;
+  padding: var(--spacing-sm) var(--spacing-lg);
+  border: none;
+  border-radius: var(--radius);
+  font-size: var(--font-size-p);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+  transition: background-color var(--transition-ease), transform 0.2s ease;
+}
+
+.ctaButton:hover {
+  background-color: var(--primary);
+  transform: translateY(-2px);
+}
+
+/* --- Responsive Design --- */
+@media (max-width: 1024px) {
+  .productsGrid {
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  }
+  .headerContent {
+    max-width: 100%; /* Ajuste para que ocupe todo el ancho en pantallas más pequeñas */
+  }
+}
+
 @media (max-width: 768px) {
   .portfolioContainer {
     padding: var(--spacing-md);
   }
 
-  .title {
-    font-size: 2rem; /* Ajuste para móviles */
-    margin-bottom: var(--spacing-md);
+  .header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-sm);
   }
 
-  .introDescription {
-    font-size: 1rem;
-    margin-bottom: var(--spacing-md);
+  .pageTitle {
+    font-size: 2rem;
+    text-align: left;
   }
 
-  .section {
+  .pageSubtitle {
+    text-align: left;
+    width: 100%;
+  }
+
+  .addProductsButton {
+    width: 100%;
+    margin-top: var(--spacing-md);
+    justify-content: center;
+  }
+
+  .filtersSection {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--spacing-sm);
     padding: var(--spacing-sm);
   }
 
-  .sectionTitle {
-    font-size: 1.5rem;
+  .searchBarContainer {
+    max-width: 100%;
+  }
+
+  .filterOptions {
+    flex-direction: column;
+    width: 100%;
+    gap: var(--spacing-xs); /* Menos espacio entre botones en móvil */
+  }
+
+  .filterSelect,
+  .filterButton,
+  .saveFiltersButton {
+    width: 100%;
+    height: 44px; /* Ligeramente más pequeños en móvil */
+    font-size: 0.95rem;
+    padding: var(--spacing-xs) var(--spacing-md);
+  }
+
+  .productsGrid {
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  }
+
+  .categoryGrid {
+    grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); /* Más pequeño en móviles */
+    gap: var(--spacing-sm);
+  }
+  .categoryCard {
+    padding: var(--spacing-sm);
+  }
+  .categoryName {
+    font-size: 0.8rem;
+  }
+
+  .toolsGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .ctaTitle {
+    font-size: 1.8rem;
+  }
+
+  .ctaText {
+    font-size: 1rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .pageTitle {
+    font-size: 1.6rem;
+  }
+
+  .productImage {
+    height: 150px;
+  }
+
+  .productName {
+    font-size: 1.1rem;
+  }
+  .productStats {
+    flex-direction: column; /* Apila las estadísticas en móviles pequeños */
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .productBadges {
+    justify-content: center; /* Centra los badges si hay muchos */
   }
 }

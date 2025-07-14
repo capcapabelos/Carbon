@@ -95,7 +95,7 @@ export async function GET(request: Request) {
             .from('api_connections')
             .select('access_token')
             .eq('user_id', userId)
-            .eq('integration_id', 'instagram') // Asumo que 'service_type' se mapea a 'integration_id' en api_connections
+            .eq('service_type', 'instagram') // Asumo que 'service_type' se mapea a 'integration_id' en api_connections
             .single(); // Esperamos un solo resultado
 
         if (connectionError && connectionError.code !== 'PGRST116') { // PGRST116 = no rows found

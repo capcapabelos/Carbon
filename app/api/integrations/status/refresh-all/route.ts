@@ -1,5 +1,5 @@
 
-
+//api/integrations/status/refresh-all/route.ts
 import { NextResponse } from 'next/server';
 import { db, supabase } from '@/lib/token-db'; 
 import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; 

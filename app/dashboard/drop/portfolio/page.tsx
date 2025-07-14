@@ -1,62 +1,271 @@
 'use client';
 
-import { useLanguage } from '@/context/LanguageContext'; // Asegúrate de que esta ruta sea correcta
-import styles from '@/styles/PortfolioPage.module.css'; // Importa el CSS Module
+import { useLanguage } from '@/context/LanguageContext';
+import styles from '@/styles/PortfolioPage.module.css';
+
+// Importa los íconos de Lucide React
+import {
+  Search, SlidersHorizontal, Plus, Gauge, CalendarDays,
+  BarChart2, DollarSign, Bookmark, TrendingUp, Home,
+  Heart, Dumbbell, Sprout, Tag, Zap, Crown, Flame, LineChart
+} from 'lucide-react'; // Añadidos más iconos para flexibilidad
+
+// Componente para la tarjeta de producto, adaptable para distintos estados
+const ProductCard = ({ product, isPlaceholder = false }) => {
+  const { t } = useLanguage();
+
+  if (isPlaceholder) {
+    return (
+      <div className={`${styles.productCard} ${styles.placeholderCard}`}>
+        <div className={styles.placeholderImage}></div>
+        <div className={styles.placeholderContent}>
+          <div className={styles.placeholderBadge}></div> {/* Placeholder para badge */}
+          <div className={styles.placeholderTextLine}></div>
+          <div className={styles.placeholderTextLineShort}></div>
+          <div className={styles.placeholderStats}>
+            <div className={styles.placeholderStatItem}></div>
+            <div className={styles.placeholderStatItem}></div>
+          </div>
+          <div className={styles.placeholderGraph}></div> {/* Placeholder para mini-gráfico */}
+          <div className={styles.placeholderButton}></div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={styles.productCard}>
+      <img src={product.imageUrl} alt={product.name} className={styles.productImage} />
+      <div className={styles.productInfo}>
+        <div className={styles.productBadges}>
+          {product.isNew && <span className={styles.badgeNew}><Zap size={14} /> {t('product.new') || 'Nuevo'}</span>}
+          {product.isTrending && <span className={styles.badgeTrending}><LineChart size={14} /> {t('product.trending') || 'Tendencia'}</span>}
+          {product.isHighRoi && <span className={styles.badgeHighRoi}><Crown size={14} /> {t('product.highRoi') || 'Top ROI'}</span>}
+        </div>
+        <h3 className={styles.productName}>{product.name}</h3>
+        <p className={styles.productPrice}>{product.price}</p>
+        <div className={styles.productStats}>
+          <span className={styles.statItem}>{t('product.sales') || 'Ventas'}: {product.sales}</span>
+          <span className={styles.statItem}>{t('product.roi') || 'ROI'}: {product.roi}</span>
+        </div>
+        {/* Espacio para mini-gráfico (simulado por ahora) */}
+        <div className={styles.productMiniGraph}>
+          {/* Aquí iría un componente de gráfico real, por ejemplo de Recharts */}
+          <p className={styles.graphPlaceholder}>{t('product.salesTrend') || 'Gráfico de Ventas'}</p>
+        </div>
+        <div className={styles.productActions}>
+          <button className={styles.viewDetailsButton}>
+            {t('portfolio.viewDetails') || 'Ver Detalles'}
+          </button>
+          <button className={styles.addToCollectionButton} title={t('product.addToCollection') || 'Añadir a Colección'}>
+            <Bookmark size={20} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export default function PortfolioPage() {
   const { t } = useLanguage();
 
+  // Datos simulados para productos (serán reemplazados por el backend)
+  const featuredProducts = [
+    {
+      id: 1,
+      name: 'Smartwatch Deportivo Ultra Pro',
+      imageUrl: '/images/product-smartwatch.jpg', // Asegúrate de que esta ruta sea válida
+      price: '$49.99',
+      sales: '1.2K',
+      roi: '150%',
+      isNew: true,
+      isHighRoi: true,
+      isTrending: false,
+    },
+    {
+      id: 2,
+      name: 'Auriculares Inalámbricos con ANC',
+      imageUrl: '/images/product-headphones.jpg',
+      price: '$79.99',
+      sales: '800',
+      roi: '120%',
+      isNew: false,
+      isHighRoi: false,
+      isTrending: true,
+    },
+    {
+      id: 3,
+      name: 'Humidificador Ultrasónico Inteligente',
+      imageUrl: '/images/product-humidifier.jpg',
+      price: '$29.99',
+      sales: '2.5K',
+      roi: '200%',
+      isNew: true,
+      isHighRoi: false,
+      isTrending: true,
+    },
+    {
+      id: 4,
+      name: 'Lámpara de Escritorio LED Recargable',
+      imageUrl: '/images/product-lamp.jpg',
+      price: '$35.00',
+      sales: '1.8K',
+      roi: '180%',
+      isNew: false,
+      isHighRoi: true,
+      isTrending: false,
+    },
+    {
+      id: 5,
+      name: 'Mochila Antirrobo con Carga USB',
+      imageUrl: '/images/product-backpack.jpg',
+      price: '$60.00',
+      sales: '900',
+      roi: '110%',
+      isNew: false,
+      isHighRoi: false,
+      isTrending: false,
+    },
+    {
+      id: 6,
+      name: 'Kit de Maquillaje Profesional Vegano',
+      imageUrl: '/images/product-makeup.jpg',
+      price: '$95.00',
+      sales: '1.1K',
+      roi: '170%',
+      isNew: true,
+      isHighRoi: true,
+      isTrending: true,
+    },
+  ];
+
+  const categories = [
+    { name: 'Electrónica', icon: <Gauge size={24} /> },
+    { name: 'Hogar y Cocina', icon: <Home size={24} /> },
+    { name: 'Belleza', icon: <Heart size={24} /> },
+    { name: 'Fitness', icon: <Dumbbell size={24} /> },
+    { name: 'Jardinería', icon: <Sprout size={24} /> },
+    { name: 'Moda y Accesorios', icon: <Tag size={24} /> },
+    { name: 'Juguetes y Hobbies', icon: <Flame size={24} /> }, // Nuevo
+    { name: ' Mascotas', icon: <Bookmark size={24} /> }, // Reusado Bookmark, idealmente otro icono
+  ];
+
   return (
     <div className={styles.portfolioContainer}>
-      {/* Título de la Sección */}
-      <h1 className={styles.title}>
-        {t('portfolio.title') || 'Tu Portafolio de Productos'}
-      </h1>
+      {/* Encabezado Principal y CTA Superior */}
+      <header className={styles.header}>
+        <div className={styles.headerContent}>
+          <h1 className={styles.pageTitle}>{t('portfolio.mainTitle') || 'Mi Portafolio de Productos'}</h1>
+          <p className={styles.pageSubtitle}>{t('portfolio.subtitle') || 'Descubre productos ganadores curados y análisis detallados para escalar tu negocio de dropshipping.'}</p>
+        </div>
+        <button className={styles.addProductsButton}>
+          <Plus size={20} className={styles.buttonIcon} />
+          {t('portfolio.addProducts') || 'Añadir Nuevos Productos'}
+        </button>
+      </header>
 
-      {/* Descripción General */}
-      <p className={styles.introDescription}>
-        {t('portfolio.introDescription') || 'El Portafolio es una característica distintiva diseñada para simplificar la identificación de productos con alto potencial.'}
-      </p>
+      {/* Barra de Búsqueda y Filtros Avanzados */}
+      <section className={styles.filtersSection}>
+        <div className={styles.searchBarContainer}>
+          <Search size={20} className={styles.searchIcon} />
+          <input
+            type="text"
+            placeholder={t('portfolio.searchPlaceholder') || 'Buscar productos, nichos o palabras clave...'}
+            className={styles.searchBar}
+          />
+        </div>
+        <div className={styles.filterOptions}>
+          <select className={styles.filterSelect} defaultValue="">
+            <option value="" disabled hidden>{t('portfolio.sortBy') || 'Ordenar por...'}</option>
+            <option value="newest">{t('portfolio.newest') || 'Más Nuevos'}</option>
+            <option value="popular">{t('portfolio.popular') || 'Más Populares'}</option>
+            <option value="roi">{t('portfolio.highestRoi') || 'Mayor ROI'}</option>
+            <option value="sales">{t('portfolio.highestSales') || 'Mayor Ventas'}</option>
+          </select>
+          <button className={styles.filterButton}>
+            <SlidersHorizontal size={20} className={styles.buttonIcon} />
+            {t('portfolio.filters') || 'Filtros Avanzados'}
+          </button>
+          {/* Botón para guardar filtros personalizados */}
+          <button className={styles.saveFiltersButton} title={t('portfolio.saveFilters') || 'Guardar Filtros'}>
+            <Bookmark size={20} className={styles.buttonIcon} />
+          </button>
+        </div>
+      </section>
 
-      {/* Sección: Productos Seleccionados Semanalmente */}
-      <div className={styles.section}>
-        <h2 className={styles.sectionTitle}>
-          {t('portfolio.weeklySelectionTitle') || 'Selección de Expertos Semanal'}
-        </h2>
-        <p className={styles.sectionContent}>
-          {t('portfolio.weeklySelectionDescription') || 'Cada semana, hasta 40 productos seleccionados a mano por nuestros especialistas son añadidos directamente a tu portafolio. Esta función es ideal si dispones de poco tiempo para una investigación exhaustiva, ya que automatiza gran parte del proceso de descubrimiento por ti.'}
+      {/* Sección de Categorías con iconos */}
+      <section className={styles.categoriesSection}>
+        <h2 className={styles.sectionHeading}>{t('portfolio.categoriesTitle') || 'Explorar por Categoría'}</h2>
+        <div className={styles.categoryGrid}>
+          {categories.map((category, index) => (
+            <div key={index} className={styles.categoryCard}>
+              <span className={styles.categoryIcon}>{category.icon}</span>
+              <p className={styles.categoryName}>{category.name}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Sección de Productos Destacados / Nuevos Drops Semanales */}
+      <section className={styles.productsSection}>
+        <h2 className={styles.sectionHeading}>{t('portfolio.newDropsTitle') || 'Nuevos Drops Semanales'}</h2>
+        <p className={styles.sectionDescription}>
+          {t('portfolio.newDropsDescription') || 'Descubre los últimos productos identificados por nuestros algoritmos y validados por expertos, listos para escalar.'}
         </p>
-      </div>
+        <div className={styles.productsGrid}>
+          {featuredProducts.map(product => (
+            <ProductCard key={product.id} product={product} />
+          ))}
+          {/* Marcadores de posición para mantener la cuadrícula si hay menos de 6 productos */}
+          {featuredProducts.length < 6 && Array.from({ length: 6 - featuredProducts.length }).map((_, i) => (
+            <ProductCard key={`placeholder-${i}`} isPlaceholder={true} />
+          ))}
+        </div>
+      </section>
 
-      {/* Sección: Inteligencia Detrás de la Selección */}
-      <div className={styles.section}>
-        <h2 className={styles.sectionTitle}>
-          {t('portfolio.algorithmTitle') || 'Inteligencia de Última Generación'}
-        </h2>
-        <p className={styles.sectionContent}>
-          {t('portfolio.algorithmDescription') || 'La selección de productos en tu Portafolio no es aleatoria. Se basa en complejos algoritmos de última generación que procesan millones de productos diariamente para detectar tendencias y cambios de popularidad en diversas plataformas y canales de venta.'}
+      {/* Sección de Herramientas Estratégicas del Portafolio */}
+      <section className={styles.toolsSection}>
+        <h2 className={styles.sectionHeading}>{t('portfolio.toolsTitle') || 'Herramientas Estratégicas del Portafolio'}</h2>
+        <p className={styles.sectionDescription}>
+          {t('portfolio.toolsDescription') || 'Potencia tu análisis y organización con funcionalidades avanzadas diseñadas para dropshippers serios.'}
         </p>
-      </div>
+        <div className={styles.toolsGrid}>
+          <div className={styles.toolCard}>
+            <CalendarDays size={40} className={styles.toolIcon} />
+            <h3>{t('portfolio.calendarTool') || 'Calendario de Drops'}</h3>
+            <p>{t('portfolio.calendarDesc') || 'Mantente al día con los próximos lanzamientos de productos y planifica tus campañas.'}</p>
+          </div>
+          <div className={styles.toolCard}>
+            <BarChart2 size={40} className={styles.toolIcon} />
+            <h3>{t('portfolio.overviewTool') || 'Vista General y Métricas Clave'}</h3>
+            <p>{t('portfolio.overviewDesc') || 'Accede a un panel con métricas de rendimiento y tendencias de tus productos guardados.'}</p>
+          </div>
+          <div className={styles.toolCard}>
+            <TrendingUp size={40} className={styles.toolIcon} />
+            <h3>{t('portfolio.detailedTool') || 'Análisis de Tendencias Profundo'}</h3>
+            <p>{t('portfolio.detailedDesc') || 'Obtén información exhaustiva, análisis competitivo y pronósticos para cada producto.'}</p>
+          </div>
+          <div className={styles.toolCard}>
+            <DollarSign size={40} className={styles.toolIcon} />
+            <h3>{t('portfolio.calculatorTool') || 'Calculadora Avanzada de ROI'}</h3>
+            <p>{t('portfolio.calculatorDesc') || 'Estima tus márgenes de ganancia y retorno de inversión con precisión.'}</p>
+          </div>
+          <div className={styles.toolCard}>
+            <Bookmark size={40} className={styles.toolIcon} />
+            <h3>{t('portfolio.collectionTool') || 'Mis Colecciones Personalizadas'}</h3>
+            <p>{t('portfolio.collectionDesc') || 'Organiza tus productos favoritos en carpetas, añade notas y exporta listas fácilmente.'}</p>
+          </div>
+        </div>
+      </section>
 
-      {/* Sección: Verificación Humana y Insights */}
-      <div className={styles.section}>
-        <h2 className={styles.sectionTitle}>
-          {t('portfolio.humanReviewTitle') || 'Revisión Manual y Amplios Insights'}
-        </h2>
-        <p className={styles.sectionContent}>
-          {t('portfolio.humanReviewDescription') || 'Además del análisis algorítmico, cada producto recomendado es revisado manualmente por nuestros especialistas para asegurar que cumple con las características esperadas de un producto con potencial. Cada recomendación viene acompañada de amplios insights que te proporcionan una base sólida para el éxito como dropshipper.'}
-        </p>
-      </div>
-
-      {/* Sección: Accesibilidad Móvil */}
-      <div className={styles.section}>
-        <h2 className={styles.sectionTitle}>
-          {t('portfolio.mobileAccessTitle') || 'Acceso Móvil'}
-        </h2>
-        <p className={styles.sectionContent}>
-          {t('portfolio.mobileAccessDescription') || 'La accesibilidad móvil de tu portafolio te permite mantenerte informado sobre nuevas oportunidades de productos incluso sobre la marcha, directamente desde tu dispositivo.'}
-        </p>
-      </div>
+      {/* Llamada a la acción (CTA) inferior para explorar más o empezar */}
+      <section className={styles.ctaSection}>
+        <h2 className={styles.ctaTitle}>{t('portfolio.ctaTitle') || '¿Listo para transformar tu dropshipping?'}</h2>
+        <p className={styles.ctaText}>{t('portfolio.ctaText') || 'El Portafolio de Dropship.io es tu ventaja competitiva para encontrar y escalar productos ganadores.'}</p>
+        <button className={styles.ctaButton}>
+          {t('portfolio.exploreNow') || 'Explorar el Portafolio Ahora'}
+        </button>
+      </section>
     </div>
   );
 }
