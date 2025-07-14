@@ -1,7 +1,8 @@
+// lib/brain/refineContext.ts
 import OpenAI from 'openai';
-import { ChunkWithVector } from './searchRelevantChunks'; // Importa el tipo ChunkWithVector
+// ⭐⭐ CORRECCIÓN QUIRÚRGICA: Importar ChunkWithVector desde lib/ai/types.ts ⭐⭐
+import type { ChunkWithVector } from '@/lib/ai/types';
 
-// Asumimos que esta función existe o la defines aquí si no la tienes en splitIntoChunks.
 // Una aproximación simple para tokens:
 const estimateTokens = (str: string) => Math.ceil(str.length / 4);
 
@@ -63,14 +64,14 @@ export async function refineContext({
       const response = await openai.chat.completions.create({
         model: 'gpt-3.5-turbo', // El modelo más económico para esta tarea
         messages: [{ role: 'user', content: extractionPrompt }],
-        temperature: 0.3, 
+        temperature: 0.3,
         max_tokens: maxOutputTokens - currentEstimatedTokens, // Limita los tokens de salida del extractor para no exceder el total
       });
 
       let extractedText = response.choices[0].message?.content?.trim() || "";
 
       // Si el modelo devuelve una respuesta vacía o una frase de abstención, la tratamos como tal
-      if (extractedText.length === 0 || extractedText.includes("no disponible") || extractedText.includes("no encontrado")) { 
+      if (extractedText.length === 0 || extractedText.includes("no disponible") || extractedText.includes("no encontrado")) {
         extractedText = "";
       } else {
         // Asegurar que el texto extraído no es demasiado largo por sí solo
@@ -89,9 +90,9 @@ export async function refineContext({
         }
         combinedExtractedContent += extractedText;
         currentEstimatedTokens = estimateTokens(combinedExtractedContent);
-        console.log(`  ✅ Extracción exitosa. Tokens acumulados: ${currentEstimatedTokens}`);
+        console.log(`   ✅ Extracción exitosa. Tokens acumulados: ${currentEstimatedTokens}`);
       } else {
-        console.log(`  ➖ Extracción no generó contenido relevante para este chunk.`);
+        console.log(`   ➖ Extracción no generó contenido relevante para este chunk.`);
       }
 
     } catch (error) {
@@ -110,7 +111,3 @@ export async function refineContext({
   console.log(`✨ Contexto refinado finalizado. Total tokens: ${estimateTokens(combinedExtractedContent)}`);
   return combinedExtractedContent;
 }
-
-// Asegúrate de que estimateTokens esté exportado en splitIntoChunks.ts si la importas de ahí.
-// O define la función aquí si solo se usa en este archivo.
-// export const estimateTokens = (str: string) => Math.ceil(str.length / 4);
