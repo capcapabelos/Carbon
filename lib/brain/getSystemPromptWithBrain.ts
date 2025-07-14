@@ -78,7 +78,7 @@ export async function getSystemPromptWithBrain({
     // Si el item_id de este chunk está en la lista de restringidos, lo excluimos.
     // Asumimos que chunk.id es el ID del brain_item.
     // Si no está en la lista de restringidos, o la lista está vacía, se permite por defecto.
-    return !restrictedBrainItemIds.includes(chunk.id);
+    return !restrictedBrainItemIds.includes(chunk.document_id);
   });
   console.log(`[getSystemPromptWithBrain] Chunks de Brain encontrados: ${brainChunks.length}. Chunks filtrados por permisos: ${filteredBrainChunks.length}`);
 
