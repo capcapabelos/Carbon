@@ -1,53 +1,70 @@
+// lib/ai/clients/askBaseAI.ts
 import { askCoreAI } from '@/lib/ai/clients/askCore';
-import type { AiIntent, ChatMessage, ContentPart } from '@/lib/ai/types'; // Asegúrate de importar ContentPart
+import type { AiIntent, ChatMessage, ContentPart } from '@/lib/ai/types';
 
-// Interfaz para los archivos adjuntos (igual a la que ya tenías)
+// Interfaz para los archivos adjuntos (se asume que existe en '@/lib/ai/types' o similar)
+// Si no existe, deberías definirla en un archivo de tipos común.
 interface AttachedFile {
   base64: string;
   name: string;
   type: string;
 }
 
-// Definiciones de sobrecarga (actualizadas para aceptar 'files' en plural)
-// 1. Cuando stream es true, retorna ReadableStream
+// Interfaz para las herramientas (se asume que existe en '@/lib/ai/tools/availableTools' o similar)
+// Si no existe, deberías definirla en un archivo de tipos común.
+interface Tool {
+  type: string;
+  function: {
+    name: string;
+    description: string;
+    parameters: object;
+  };
+}
+
+// Definiciones de sobrecarga para askBaseAI (adaptadas para incluir 'files' y 'tools')
+// Esto permite que TypeScript sepa el tipo de retorno según el parámetro 'stream'
 export async function askBaseAI(input: {
   prompt: string;
   intent: AiIntent;
   systemPrompt: string;
   history: ChatMessage[];
-  stream: true;
-  files?: AttachedFile[]; // CAMBIO: Ahora es un array opcional
+  stream: true; // Cuando se pide streaming explícitamente, devuelve un ReadableStream
+  files?: AttachedFile[];
+  tools?: Tool[];
 }): Promise<ReadableStream>;
 
-// 2. Cuando stream es false (o no se especifica), retorna string
 export async function askBaseAI(input: {
   prompt: string;
   intent: AiIntent;
   systemPrompt: string;
   history: ChatMessage[];
-  stream?: false;
-  files?: AttachedFile[]; // CAMBIO: Ahora es un array opcional
+  stream?: false; // Cuando no se pide streaming, devuelve un string
+  files?: AttachedFile[];
+  tools?: Tool[];
 }): Promise<string>;
 
-// Implementación de la función (debe ser compatible con todas las sobrecargas)
+// Implementación de la función askBaseAI
 export async function askBaseAI({
   prompt,
   intent,
   systemPrompt,
   history = [],
-  stream = false,
-  files, // CAMBIO: Recibimos 'files' en plural
+  stream = false, // Valor predeterminado para 'stream' (puede ser true/false)
+  files, // Array de archivos adjuntos (opcional)
+  tools, // Array de herramientas (opcional)
 }: {
   prompt: string;
   intent: AiIntent;
   systemPrompt: string;
   history: ChatMessage[];
   stream?: boolean;
-  files?: AttachedFile[]; // CAMBIO: Definición en la implementación
+  files?: AttachedFile[];
+  tools?: Tool[];
 }) {
-  // ⭐ CAMBIO CLAVE: Usa 'gpt-4o' si hay archivos, de lo contrario, tu lógica de modelo existente
+  // Determina el modelo de LLM a usar basado en la presencia de archivos o la intención
   const model = (files && files.length > 0) ? 'gpt-4o' : (intent.model === 'gpt-4' ? 'gpt-4' : 'gpt-3.5-turbo');
 
+  // Prepara el contenido del mensaje del usuario (puede ser multimodal)
   const userContentParts: ContentPart[] = [];
 
   // 1. Añadir el prompt de texto si existe
@@ -59,7 +76,7 @@ export async function askBaseAI({
   if (files && files.length > 0) {
     for (const file of files) {
       if (file.type.startsWith('image/') && file.base64) {
-        // ⭐ CORRECCIÓN CLAVE: Asegúrate de que la URL de la imagen Base64 incluye el prefijo completo
+        // Asegúrate de que la URL de la imagen Base64 incluye el prefijo completo
         const imageUrl = file.base64.startsWith('data:') ? file.base64 : `data:${file.type};base64,${file.base64}`;
         
         userContentParts.push({
@@ -67,50 +84,39 @@ export async function askBaseAI({
           image_url: { url: imageUrl }
         });
       }
-      // Puedes añadir lógica para otros tipos de archivos si los quieres procesar con el LLM
-      // Por ahora, solo se añadirán al mensaje si tienen texto asociado, no como parte multimodal directa.
+      // Para otros tipos de archivos, se podría añadir lógica aquí si el LLM puede procesarlos.
     }
   }
 
-  // Si no hay prompt ni archivos, esto podría ser un problema, pero tu router ya lo maneja.
-  // Aquí, nos aseguramos de que haya al menos una parte de texto si no hay nada más,
-  // para evitar enviar un 'content' vacío, aunque el router debería prevenirlo.
+  // Si no hay contenido de usuario, añadir un mensaje de texto por defecto para evitar un 'content' vacío
   if (userContentParts.length === 0) {
       userContentParts.push({ type: 'text', text: prompt || 'Empty message' });
   }
 
-
+  // Construye el array completo de mensajes para la conversación con el LLM
   const messages: ChatMessage[] = [
     {
       role: 'system',
-      content: systemPrompt,
+      content: systemPrompt, // El prompt del sistema con el rol y contexto del asistente
     },
-    ...history,
+    ...history, // Historial previo de la conversación
     {
       role: 'user',
-      // ⭐ CAMBIO: El 'content' del mensaje de usuario ahora siempre será el array de partes
-      content: userContentParts,
+      content: userContentParts, // El mensaje actual del usuario (multimodal)
     },
   ];
 
-  const desiredCompletionMaxTokens = 600;
+  const desiredCompletionMaxTokens = 600; // Límite de tokens para la respuesta del LLM
 
-  // The key change is here: conditionally calling askCoreAI based on the 'stream' value
-  if (stream) {
-    const result = await askCoreAI({
-      messages,
-      model,
-      max_tokens: desiredCompletionMaxTokens,
-      stream: true, // Here, 'stream' is explicitly 'true'
-    });
-    return result;
-  } else {
-    const result = await askCoreAI({
-      messages,
-      model,
-      max_tokens: desiredCompletionMaxTokens,
-      stream: false, // Here, 'stream' is explicitly 'false'
-    });
-    return result;
-  }
+  // Llama a askCoreAI con todos los parámetros. askCoreAI manejará la lógica de
+  // Function Calling y streaming internamente, devolviendo el tipo correcto (ReadableStream o string).
+  const result = await askCoreAI({
+    messages,
+    model,
+    max_tokens: desiredCompletionMaxTokens,
+    stream: stream, // Pasa el valor 'stream' recibido a askCoreAI
+    tools, // Pasa las herramientas a askCoreAI
+  });
+
+  return result; // Retorna el resultado (ReadableStream o string)
 }

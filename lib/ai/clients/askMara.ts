@@ -2,6 +2,7 @@
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
 import type { AttachedFile } from '@/lib/ai/types'; // Asegúrate de importar AttachedFile
+import { allAvailableTools, Tool } from '@/lib/ai/tools/availableTools'; // Asegúrate de que esta importación esté presente
 
 const defaultPrompt = `You are Mara, a growth-focused AI strategist for ecommerce businesses.
 
@@ -20,14 +21,15 @@ export async function askMara(
   intent: AiIntent,
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
-  files?: AttachedFile[] // ⭐ CAMBIO CLAVE: Ahora 'files' es un array opcional
-): Promise<ReadableStream> { // Ahora devuelve un ReadableStream
+  files?: AttachedFile[]
+): Promise<ReadableStream> { // ⭐ Asegúrate de que el tipo de retorno es ReadableStream
   return await askBaseAI({
     prompt,
     intent,
     systemPrompt,
     history,
-    stream: true, // Indicamos que queremos streaming
-    files, // ⭐ PASAMOS EL ARRAY DE ARCHIVOS A askBaseAI
+    stream: true, // ⭐⭐ ESTO DEBE SER TRUE PARA QUE SIEMPRE INTENTE STREAMEAR ⭐⭐
+    files,
+    tools: allAvailableTools, // Asegúrate de que las tools se siguen pasando
   });
 }

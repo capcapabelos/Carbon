@@ -2,6 +2,7 @@
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
 import type { AttachedFile } from '@/lib/ai/types'; // Asegúrate de importar AttachedFile
+import { allAvailableTools } from '@/lib/ai/tools/availableTools'; // ✅ NECESARIO: Importar todas las herramientas
 
 const defaultPrompt = `You are Thalia, a creative AI specialized in ecommerce product presentation, branding, and visual optimization.
 
@@ -15,18 +16,19 @@ You're a UI/UX ecommerce designer powered by AI.
 `;
 
 export async function askThalia(
-  prompt: string,
-  intent: AiIntent,
-  history: ChatMessage[] = [],
-  systemPrompt: string = defaultPrompt,
-  files?: AttachedFile[] // ⭐ CAMBIO CLAVE: Ahora 'files' es un array opcional
+  prompt: string,
+  intent: AiIntent,
+  history: ChatMessage[] = [],
+  systemPrompt: string = defaultPrompt,
+  files?: AttachedFile[] // ⭐ CAMBIO CLAVE: Ahora 'files' es un array opcional
 ): Promise<ReadableStream> { // Ahora devuelve un ReadableStream
-  return await askBaseAI({
-    prompt,
-    intent,
-    systemPrompt,
-    history,
-    stream: true, // Indicamos que queremos streaming
-    files, // ⭐ PASAMOS EL ARRAY DE ARCHIVOS A askBaseAI
-  });
+  return await askBaseAI({
+    prompt,
+    intent,
+    systemPrompt,
+    history,
+    stream: true, // Indicamos que queremos streaming
+    files, // ⭐ PASAMOS EL ARRAY DE ARCHIVOS A askBaseAI
+    tools: allAvailableTools, // ✅ NECESARIO: Pasar las herramientas a askBaseAI
+  });
 }

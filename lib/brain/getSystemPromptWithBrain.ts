@@ -1,8 +1,7 @@
 // lib/brain/getSystemPromptWithBrain.ts
 import { searchRelevantChunks } from './searchRelevantChunks';
 import { refineContext } from './refineContext';
-// CAMBIO CLAVE: Importa el cliente de Supabase
-import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
+import supabaseAdmin from '@/lib/db/client'; // Necesario para consultar permisos
 
 type ToneType = 'friendly' | 'professional' | 'playful' | 'direct';
 
@@ -18,14 +17,14 @@ export async function getSystemPromptWithBrain({
   roleDescription,
   tone = 'friendly',
   detailed = true,
-  userId,
+  userId, // userId de Clerk (ej: user_...)
   prompt,
   topK = 1,
   maxCharPerChunk = 540,
   toneInstructions = defaultToneInstructions,
-  isFirstMessage = false, // Se mantiene para compatibilidad, pero la lógica principal ahora usa chatHistoryLength
-  chatHistoryLength = 0, // ✅ CLAVE: Longitud del historial de chat (número de mensajes de usuario previos)
-  accountStoreKey = 'blue', // Asegúrate de que esta sea la storeKey donde guardas la info de la cuenta
+  isFirstMessage = false,
+  chatHistoryLength = 0,
+  accountStoreKey = 'blue',
 }: {
   assistantId: string;
   roleDescription: string;
@@ -40,8 +39,31 @@ export async function getSystemPromptWithBrain({
   chatHistoryLength?: number;
   accountStoreKey?: string;
 }) {
-  // ✅ DEBUGGING: Verifica el chatHistoryLength que recibe la función
   console.log(`[getSystemPromptWithBrain] Received chatHistoryLength: ${chatHistoryLength}`);
+
+  // ⭐⭐⭐ NUEVA LÓGICA: Obtener permisos de acceso para este usuario y asistente ⭐⭐⭐
+  let restrictedBrainItemIds: string[] = []; // IDs de los ítems restringidos
+
+  try {
+    const { data: permissions, error: permissionsError } = await supabaseAdmin
+      .from('brain_access_permissions')
+      .select('item_id') // Solo necesitamos el ID del item
+      .eq('user_id', userId) // Filtrar por el user_id de Clerk
+      .eq('assistant_id', assistantId) // Filtrar por el asistente actual
+      .eq('allowed', false); // Solo queremos los que están explícitamente restringidos
+
+    if (permissionsError) {
+      console.error('Error fetching brain_access_permissions in getSystemPromptWithBrain:', permissionsError);
+      // Continuar sin restricciones si hay un error en la DB (para no romper la app)
+    } else if (permissions) {
+      restrictedBrainItemIds = permissions.map(p => p.item_id);
+      console.log(`[getSystemPromptWithBrain] Items restringidos para ${assistantId} y usuario ${userId}:`, restrictedBrainItemIds);
+    }
+  } catch (err) {
+    console.error('Error general fetching brain_access_permissions in getSystemPromptWithBrain:', err);
+  }
+  // ⭐⭐⭐ FIN NUEVA LÓGICA ⭐⭐⭐
+
 
   // Primero, buscamos los chunks más relevantes (ahora pueden ser 1 o 2, o más si ajustas topK)
   const { chunks: brainChunks, queryEmbedding } = await searchRelevantChunks({
@@ -51,37 +73,45 @@ export async function getSystemPromptWithBrain({
     topK,
   });
 
-  let accountLines: string[] = []; // Inicializamos vacío
+  // ⭐⭐⭐ MODIFICACIÓN CLAVE: Filtrar brainChunks por los permisos ⭐⭐⭐
+  const filteredBrainChunks = brainChunks.filter(chunk => {
+    // Si el item_id de este chunk está en la lista de restringidos, lo excluimos.
+    // Asumimos que chunk.id es el ID del brain_item.
+    // Si no está en la lista de restringidos, o la lista está vacía, se permite por defecto.
+    return !restrictedBrainItemIds.includes(chunk.id);
+  });
+  console.log(`[getSystemPromptWithBrain] Chunks de Brain encontrados: ${brainChunks.length}. Chunks filtrados por permisos: ${filteredBrainChunks.length}`);
+
+
+  let accountLines: string[] = [];
   // --- Lógica para recuperar y procesar la información de la cuenta SOLO si es la primera interacción ---
-  if (chatHistoryLength === 0) { // Solo si es el primer mensaje de usuario en la conversación
-    let accountDataFromDB = null; // Renombramos para evitar conflicto con la variable original
+  if (chatHistoryLength === 0) {
+    let accountDataFromDB = null;
     try {
-      // CAMBIO CLAVE: Migración de pool.query a supabaseAdmin
       const { data, error: dbError } = await supabaseAdmin
-        .from('brain_items') // Nombre de tu tabla
+        .from('brain_items')
         .select('content')
         .eq('user_id', userId)
         .eq('store_key', accountStoreKey)
-        .eq('source', 'general-settings') // Filtrar por la fuente correcta
+        .eq('source', 'general-settings')
         .order('created_at', { ascending: false })
         .limit(1)
-        .single(); // Usar .single() si esperas un solo resultado
+        .single();
 
-      if (dbError && dbError.code !== 'PGRST116') { // PGRST116 es 'No rows found', lo cual es manejable
+      if (dbError && dbError.code !== 'PGRST116') {
         console.error("[getSystemPromptWithBrain] Error fetching accountChunk from Supabase:", dbError);
       } else if (data) {
-        accountDataFromDB = data; // Almacena los datos si no hay error y hay datos
+        accountDataFromDB = data;
       }
       console.log("[getSystemPromptWithBrain] accountChunk fetched:", accountDataFromDB);
     } catch (dbError) {
       console.error("[getSystemPromptWithBrain] Error general fetching accountChunk:", dbError);
     }
 
-    // Adaptamos esta línea para usar el formato de Supabase (data directa si usas .single())
     const accountContent: string | null = accountDataFromDB?.content ?? null;
     console.log(`[getSystemPromptWithBrain] accountContent: "${accountContent}"`);
 
-    if (accountContent) { // Si hay contenido de cuenta
+    if (accountContent) {
       try {
         const parsedContent = JSON.parse(accountContent);
 
@@ -94,26 +124,24 @@ export async function getSystemPromptWithBrain({
         if (parsedContent.userRole) {
           accountLines.push(`- El rol del usuario es: "${parsedContent.userRole}"`);
         }
-        // ¡CORRECCIÓN AQUÍ! Faltaba el 'if'
-        if (parsedContent.userIndustry) { // <-- Línea 97 corregida
+        if (parsedContent.userIndustry) {
           accountLines.push(`- La industria del negocio del usuario es: "${parsedContent.userIndustry}"`);
         }
 
       } catch (e) {
         console.error("Error parsing accountContent JSON:", e);
-        // Asegúrate de que accountContent no es null antes de slice
         accountLines.push(`- Información de cuenta disponible (formato inesperado): ${accountContent ? accountContent.slice(0, 100) : ''}...`);
       }
     }
   }
   console.log("[getSystemPromptWithBrain] accountLines generated:", accountLines);
-  // --- Fin de la lógica condicional de recuperación de información de la cuenta ---
 
 
   // Refinar los chunks obtenidos usando gpt-3.5-turbo para extraer solo lo relevante
+  // ⭐⭐⭐ CAMBIO CLAVE: Usamos filteredBrainChunks en lugar de brainChunks aquí ⭐⭐⭐
   const refinedBrainContext = await refineContext({
     query: prompt,
-    chunks: brainChunks,
+    chunks: filteredBrainChunks, // PASAMOS SOLO LOS CHUNKS PERMITIDOS
     maxOutputTokens: maxCharPerChunk / 4,
   });
 
@@ -124,34 +152,31 @@ export async function getSystemPromptWithBrain({
         .map(line => `- (información relevante): ${line.trim()}`)
     : [];
 
-  const promptChunks = [...accountLines, ...brainLines]; // accountLines solo estará aquí si chatHistoryLength era 0
+  const promptChunks = [...accountLines, ...brainLines];
 
-  // ✅ LÓGICA CLAVE: `introPrompt` DINÁMICO SEGÚN LA FASE DE LA CONVERSACIÓN
   let dynamicPersonalizationInstructions = '';
-  // `chatHistoryLength === 0` significa el primer mensaje del usuario
-  if (chatHistoryLength === 0) { // Si es la PRIMERA interacción del usuario
+  if (chatHistoryLength === 0) {
       dynamicPersonalizationInstructions = `
       ¡**Utiliza la indormacion del usurio para dar tu primera respuesta como saludo cordial y actitud proactiva.**
-
-      
       `;
-  } else { // Para cualquier interacción posterior a la primera (chatHistoryLength >= 1)
-      // Modificación: Reducimos las instrucciones para las interacciones posteriores
+  } else {
       dynamicPersonalizationInstructions = `
-      Mantén el enfoque en la consulta actual y proporciona respuestas útiles y bien estructuradas. Tu tienes que hacer el trabajo. Sé  **conciso y orientado a las soluciones**, Sé ambicioso, tu objetivo es que el negocio del usurio crezca.
-      
+      Mantén el enfoque en la consulta actual y proporciona respuestas útiles y bien estructuradas. Tu tienes que hacer el trabajo. Sé **conciso y orientado a las soluciones**, Sé ambicioso, tu objetivo es que el negocio del usurio crezca.
       `;
   }
 
-  const introPrompt = `${toneInstructions[tone] || toneInstructions.friendly}
+  const finalToneInstructions = toneInstructions[tone] || defaultToneInstructions['friendly']; 
+  const finalDetailedSetting = detailed; 
 
-${detailed
-    ? ''
-    : ''}
+  const introPrompt = `${finalToneInstructions}
+
+${finalDetailedSetting
+      ? ''
+      : ''}
 
 ${dynamicPersonalizationInstructions.trim()}
 
-Contexto relevante sobre el usuario y su negocio:`; // Esta línea se mantiene, pero promptChunks controla el contenido real.
+Contexto relevante sobre el usuario y su negocio:`;
 
   const formattedPrompt = `
 You are ${capitalize(assistantId)}, ${roleDescription}.
