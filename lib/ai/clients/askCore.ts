@@ -1,5 +1,6 @@
-// lib/ai/clients/askCore.ts (VERSIÓN COMPLETA Y FINAL - CORRECCIÓN DE TIPADO PARA STREAMING)
+// lib/ai/clients/askCore.ts
 import OpenAI from 'openai';
+import { Stream } from 'openai/streaming'; // <-- ⭐⭐ CORRECCIÓN CLAVE AQUÍ: Importar Stream directamente ⭐⭐
 
 import type { Role, ContentPart, ChatMessage } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools'; 
@@ -131,19 +132,19 @@ export async function askCoreAI({
         ...toolCallResponses,
       ];
 
-      // ⭐⭐⭐ CORRECCIÓN QUIRÚRGICA: Declaración condicional para el tipo de 'secondCompletion' ⭐⭐⭐
       if (stream) {
-        const secondCompletionStream: OpenAI.Stream<OpenAI.Chat.Completions.ChatCompletionChunk> = await openai.chat.completions.create({
+        // ⭐⭐ CORRECCIÓN: Usar 'Stream' directamente ⭐⭐
+        const secondCompletionStream: Stream<OpenAI.Chat.Completions.ChatCompletionChunk> = await openai.chat.completions.create({
           model: model,
           messages: secondResponseMessages as any,
           temperature: 0.7,
           max_tokens: COMPLETION_MAX_TOKENS,
-          stream: true, // Literal 'true'
+          stream: true,
         });
 
         const readableStream = new ReadableStream({
           async start(controller) {
-            for await (const chunk of secondCompletionStream) { // Usamos la variable tipada como stream
+            for await (const chunk of secondCompletionStream) {
               const content = chunk.choices[0]?.delta?.content || '';
               if (content) {
                 controller.enqueue(content);
@@ -159,7 +160,7 @@ export async function askCoreAI({
           messages: secondResponseMessages as any,
           temperature: 0.7,
           max_tokens: COMPLETION_MAX_TOKENS,
-          stream: false, // Literal 'false'
+          stream: false,
         });
         const finalContent = secondCompletionNonStream.choices[0]?.message?.content?.trim() ?? '';
         console.log("✅ Respuesta final del LLM después de la herramienta (NO streameada):", finalContent);
@@ -167,16 +168,16 @@ export async function askCoreAI({
       }
 
     } else {
-      // ⭐⭐⭐ CORRECCIÓN QUIRÚRGICA: Declaración condicional para el tipo de 'finalStreamingCompletion' ⭐⭐⭐
       if (stream) {
-        const finalStreamingCompletionStream: OpenAI.Stream<OpenAI.Chat.Completions.ChatCompletionChunk> = await openai.chat.completions.create({
+        // ⭐⭐ CORRECCIÓN: Usar 'Stream' directamente ⭐⭐
+        const finalStreamingCompletionStream: Stream<OpenAI.Chat.Completions.ChatCompletionChunk> = await openai.chat.completions.create({
           ...baseCompletionParams,
-          stream: true, // Literal 'true'
+          stream: true,
         });
 
         const readableStream = new ReadableStream({
           async start(controller) {
-            for await (const chunk of finalStreamingCompletionStream) { // Usamos la variable tipada como stream
+            for await (const chunk of finalStreamingCompletionStream) {
               const content = chunk.choices[0]?.delta?.content || '';
               if (content) {
                 controller.enqueue(content);
