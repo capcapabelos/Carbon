@@ -1,19 +1,13 @@
-// lib/ai/clients/askCore.ts
-import OpenAI from 'openai'; // Importa la librería de OpenAI
+// lib/ai/clients/askCore.ts (VERSIÓN COMPLETA Y FINAL - CORRECCIÓN DE TIPADO PARA STREAMING)
+import OpenAI from 'openai';
 
-// Importa los tipos de datos relevantes para los mensajes y contenido
 import type { Role, ContentPart, ChatMessage } from '@/lib/ai/types';
-// ✅ IMPORTACIÓN CLAVE: Importa la interfaz Tool desde su fuente única de verdad
 import type { Tool } from '@/lib/ai/tools/availableTools'; 
 
-// Inicializa el cliente de OpenAI globalmente en este módulo
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
 });
 
-// NO DEFINIR interface Tool {} AQUÍ. DEBE SER IMPORTADA.
-
-// Definiciones de sobrecarga para askCoreAI (adaptadas para incluir 'tools')
 export async function askCoreAI(input: {
   messages: ChatMessage[];
   model: string;
@@ -30,7 +24,6 @@ export async function askCoreAI(input: {
   tools?: Tool[];
 }): Promise<string>;
 
-// Implementación de la función principal askCoreAI
 export async function askCoreAI({
   messages,
   model,
@@ -47,7 +40,6 @@ export async function askCoreAI({
   try {
     const COMPLETION_MAX_TOKENS = max_tokens ?? 600;
 
-    // Prepara los mensajes para la API de OpenAI
     const openaiMessages = messages.map(msg => {
       const content = Array.isArray(msg.content)
         ? msg.content
@@ -70,17 +62,14 @@ export async function askCoreAI({
       }),
     };
 
-    // Paso 1: Realiza una llamada inicial al LLM para ver si sugiere una herramienta.
-    // Esta llamada debe ser NO-STREAM para que 'tool_calls' esté disponible inmediatamente.
     const initialNonStreamingCompletion = await openai.chat.completions.create({
       ...baseCompletionParams,
-      stream: false, // Forzamos no streaming para la primera llamada para detectar tool_calls
+      stream: false,
     });
 
     const toolCalls = initialNonStreamingCompletion.choices[0].message.tool_calls;
 
     if (toolCalls && toolCalls.length > 0) {
-      // Si el modelo ha sugerido usar una o más herramientas
       console.log("⚙️ El modelo sugiere llamar a herramientas:", toolCalls);
       
       const toolCallResponses = [];
@@ -92,7 +81,6 @@ export async function askCoreAI({
 
         let toolResult: any;
         try {
-          // 🚨 TU LÓGICA DE SIMULACIÓN (O REAL) DE API VA AQUÍ 🚨
           switch (functionName) {
             case "checkNotionConnection":
               toolResult = { status: "success", message: "Conexión simulada con Notion activa. ¡Listo para interactuar!" };
@@ -118,7 +106,6 @@ export async function askCoreAI({
             case "checkLinkedInConnection":
               toolResult = { status: "success", message: "Conexión simulada con LinkedIn activa. ¡Listo para explorar tu red profesional!" };
               break;
-            // FUTURO: Añade más casos aquí para tus funciones de API REALES
             default:
               toolResult = { status: "error", message: `Función de herramienta no reconocida: ${functionName}.` };
               break;
@@ -138,26 +125,25 @@ export async function askCoreAI({
         });
       }
 
-      // Paso 2: Realiza la segunda llamada al LLM con el resultado de la herramienta.
       const secondResponseMessages = [
         ...openaiMessages,
         initialNonStreamingCompletion.choices[0].message,
         ...toolCallResponses,
       ];
 
-      console.log("Enviando segunda solicitud al LLM con los resultados de la herramienta...");
-      const secondCompletion = await openai.chat.completions.create({
-        model: model,
-        messages: secondResponseMessages as any,
-        temperature: 0.7,
-        max_tokens: COMPLETION_MAX_TOKENS,
-        stream: stream, // Aquí se usa el valor ORIGINAL de 'stream' que viene de askBaseAI
-      });
-
+      // ⭐⭐⭐ CORRECCIÓN QUIRÚRGICA: Declaración condicional para el tipo de 'secondCompletion' ⭐⭐⭐
       if (stream) {
+        const secondCompletionStream: OpenAI.Stream<OpenAI.Chat.Completions.ChatCompletionChunk> = await openai.chat.completions.create({
+          model: model,
+          messages: secondResponseMessages as any,
+          temperature: 0.7,
+          max_tokens: COMPLETION_MAX_TOKENS,
+          stream: true, // Literal 'true'
+        });
+
         const readableStream = new ReadableStream({
           async start(controller) {
-            for await (const chunk of secondCompletion) {
+            for await (const chunk of secondCompletionStream) { // Usamos la variable tipada como stream
               const content = chunk.choices[0]?.delta?.content || '';
               if (content) {
                 controller.enqueue(content);
@@ -168,28 +154,29 @@ export async function askCoreAI({
         });
         return readableStream;
       } else {
-        const finalContent = secondCompletion.choices[0]?.message?.content?.trim() ?? '';
+        const secondCompletionNonStream: OpenAI.Chat.Completions.ChatCompletion = await openai.chat.completions.create({
+          model: model,
+          messages: secondResponseMessages as any,
+          temperature: 0.7,
+          max_tokens: COMPLETION_MAX_TOKENS,
+          stream: false, // Literal 'false'
+        });
+        const finalContent = secondCompletionNonStream.choices[0]?.message?.content?.trim() ?? '';
         console.log("✅ Respuesta final del LLM después de la herramienta (NO streameada):", finalContent);
         return finalContent;
       }
 
     } else {
-      // CASO: El modelo NO sugirió ninguna herramienta en la primera llamada.
-      // Si el parámetro 'stream' original era true, debemos devolver un stream.
-      // Si 'stream' era false, devolvemos el string directamente.
-
+      // ⭐⭐⭐ CORRECCIÓN QUIRÚRGICA: Declaración condicional para el tipo de 'finalStreamingCompletion' ⭐⭐⭐
       if (stream) {
-        // Si se pidió streaming, y no hubo tool_calls, ahora hacemos una llamada streameada
-        // para la respuesta principal.
-        console.log("No se sugiere herramienta. Generando respuesta streameada principal...");
-        const finalStreamingCompletion = await openai.chat.completions.create({
+        const finalStreamingCompletionStream: OpenAI.Stream<OpenAI.Chat.Completions.ChatCompletionChunk> = await openai.chat.completions.create({
           ...baseCompletionParams,
-          stream: true,
+          stream: true, // Literal 'true'
         });
 
         const readableStream = new ReadableStream({
           async start(controller) {
-            for await (const chunk of finalStreamingCompletion) {
+            for await (const chunk of finalStreamingCompletionStream) { // Usamos la variable tipada como stream
               const content = chunk.choices[0]?.delta?.content || '';
               if (content) {
                 controller.enqueue(content);
