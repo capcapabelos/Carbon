@@ -8,10 +8,37 @@ import {
   Search, SlidersHorizontal, Plus, Gauge, CalendarDays,
   BarChart2, DollarSign, Bookmark, TrendingUp, Home,
   Heart, Dumbbell, Sprout, Tag, Zap, Crown, Flame, LineChart
-} from 'lucide-react'; // Añadidos más iconos para flexibilidad
+} from 'lucide-react';
 
-// Componente para la tarjeta de producto, adaptable para distintos estados
-const ProductCard = ({ product, isPlaceholder = false }) => {
+// --- Definiciones de Tipos con TypeScript ---
+
+// Interfaz para las propiedades de un Producto
+interface Product {
+  id: number;
+  name: string;
+  imageUrl: string;
+  price: string;
+  sales: string;
+  roi: string;
+  isNew: boolean;
+  isHighRoi: boolean;
+  isTrending: boolean;
+}
+
+// Interfaz para las propiedades del ProductCard
+interface ProductCardProps {
+  product?: Product; // 'product' es opcional si es un placeholder
+  isPlaceholder?: boolean;
+}
+
+// Interfaz para las propiedades de una Categoría
+interface Category {
+  name: string;
+  icon: JSX.Element; // Los iconos de Lucide React son elementos JSX
+}
+
+// --- Componente ProductCard ---
+const ProductCard = ({ product, isPlaceholder = false }: ProductCardProps) => {
   const { t } = useLanguage();
 
   if (isPlaceholder) {
@@ -19,19 +46,22 @@ const ProductCard = ({ product, isPlaceholder = false }) => {
       <div className={`${styles.productCard} ${styles.placeholderCard}`}>
         <div className={styles.placeholderImage}></div>
         <div className={styles.placeholderContent}>
-          <div className={styles.placeholderBadge}></div> {/* Placeholder para badge */}
+          <div className={styles.placeholderBadge}></div>
           <div className={styles.placeholderTextLine}></div>
           <div className={styles.placeholderTextLineShort}></div>
           <div className={styles.placeholderStats}>
             <div className={styles.placeholderStatItem}></div>
             <div className={styles.placeholderStatItem}></div>
           </div>
-          <div className={styles.placeholderGraph}></div> {/* Placeholder para mini-gráfico */}
+          <div className={styles.placeholderGraph}></div>
           <div className={styles.placeholderButton}></div>
         </div>
       </div>
     );
   }
+
+  // Asegurarse de que 'product' existe cuando no es un placeholder
+  if (!product) return null; // Esto no debería ocurrir si isPlaceholder es false
 
   return (
     <div className={styles.productCard}>
@@ -50,7 +80,6 @@ const ProductCard = ({ product, isPlaceholder = false }) => {
         </div>
         {/* Espacio para mini-gráfico (simulado por ahora) */}
         <div className={styles.productMiniGraph}>
-          {/* Aquí iría un componente de gráfico real, por ejemplo de Recharts */}
           <p className={styles.graphPlaceholder}>{t('product.salesTrend') || 'Gráfico de Ventas'}</p>
         </div>
         <div className={styles.productActions}>
@@ -66,11 +95,12 @@ const ProductCard = ({ product, isPlaceholder = false }) => {
   );
 };
 
+// --- Componente principal PortfolioPage ---
 export default function PortfolioPage() {
   const { t } = useLanguage();
 
   // Datos simulados para productos (serán reemplazados por el backend)
-  const featuredProducts = [
+  const featuredProducts: Product[] = [
     {
       id: 1,
       name: 'Smartwatch Deportivo Ultra Pro',
@@ -139,15 +169,15 @@ export default function PortfolioPage() {
     },
   ];
 
-  const categories = [
+  const categories: Category[] = [
     { name: 'Electrónica', icon: <Gauge size={24} /> },
     { name: 'Hogar y Cocina', icon: <Home size={24} /> },
     { name: 'Belleza', icon: <Heart size={24} /> },
     { name: 'Fitness', icon: <Dumbbell size={24} /> },
     { name: 'Jardinería', icon: <Sprout size={24} /> },
     { name: 'Moda y Accesorios', icon: <Tag size={24} /> },
-    { name: 'Juguetes y Hobbies', icon: <Flame size={24} /> }, // Nuevo
-    { name: ' Mascotas', icon: <Bookmark size={24} /> }, // Reusado Bookmark, idealmente otro icono
+    { name: 'Juguetes y Hobbies', icon: <Flame size={24} /> },
+    { name: 'Mascotas', icon: <Bookmark size={24} /> },
   ];
 
   return (
