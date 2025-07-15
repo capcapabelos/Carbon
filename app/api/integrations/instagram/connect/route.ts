@@ -7,7 +7,13 @@ const facebookConfig = {
   clientId: process.env.FACEBOOK_APP_ID,
   clientSecret: process.env.FACEBOOK_APP_SECRET,
   redirectUri: process.env.INSTAGRAM_REDIRECT_URI,
-  scopes: ['instagram_basic', 'pages_manage_posts', 'instagram_content_publish', 'pages_show_list', 'pages_read_engagement', 'instagram_manage_insights', 'instagram_manage_comments']
+  scopes: ['instagram_basic',
+    'pages_manage_posts',
+    'instagram_content_publish',
+    'pages_show_list',
+    'pages_read_engagement',
+    'instagram_manage_insights',
+    'instagram_manage_comments']
 };
 
 export async function POST(request: Request) {

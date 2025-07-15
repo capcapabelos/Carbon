@@ -6,7 +6,20 @@ const facebookConfig = {
   clientId: process.env.FACEBOOK_APP_ID,
   clientSecret: process.env.FACEBOOK_APP_SECRET,
   redirectUri: process.env.FACEBOOK_REDIRECT_URI,
-  scopes: ['ads_read', 'ads_management', 'business_management', 'pages_show_list', 'email', 'public_profile']
+  // ⭐ CAMBIO QUIRÚRGICO: Scopes ampliados para automatización completa
+  scopes: [
+    'ads_read',
+    'ads_management',
+    'business_management',
+    'pages_show_list',
+    'email',
+    'public_profile',
+    'pages_manage_posts',       // Para publicar posts, crear eventos en la página
+    'pages_read_engagement',    // Para leer insights y engagement de la página
+    'pages_messaging',          // Para gestionar mensajes de la página (chatbots, respuestas)
+    // Considera añadir 'manage_pages' si necesitas una gestión más amplia de las páginas
+    // o 'publish_to_groups' si vas a interactuar con grupos de Facebook
+  ]
 };
 
 export async function POST(request: Request) {
@@ -20,10 +33,14 @@ export async function POST(request: Request) {
       );
     }
 
+    // Validación de variables de entorno cruciales
+    if (!facebookConfig.clientId || !facebookConfig.redirectUri || !facebookConfig.scopes.length) {
+      console.error('ERROR: Missing Facebook client credentials, redirect URI, or scopes not defined.');
+      throw new Error('Facebook client credentials, redirect URI, or scopes missing for OAuth initiation.');
+    }
+
     // Facebook OAuth setup
-    // Añadimos un console.log para verificar la URL de redirección que se envía a Facebook
-    console.log("Facebook Connect - Redirect URI being used:", facebookConfig.redirectUri);
-    const authUrl = `https://www.facebook.com/v12.0/dialog/oauth?client_id=${facebookConfig.clientId}&redirect_uri=${facebookConfig.redirectUri}&scope=${facebookConfig.scopes.join(',')}&state=${userId}`
+    const authUrl = `https://www.facebook.com/v12.0/dialog/oauth?client_id=${facebookConfig.clientId}&redirect_uri=${facebookConfig.redirectUri}&scope=${facebookConfig.scopes.join(',')}&state=${userId}`;
 
     // Store status in database
     await supabaseAdmin

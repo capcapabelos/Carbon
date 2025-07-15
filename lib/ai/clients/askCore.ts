@@ -9,9 +9,7 @@ const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
 });
 
-// ⭐ Variable de entorno para la URL base del backend
-// Asegúrate de que NEXT_PUBLIC_BASE_URL esté correctamente configurado en tu .env.local
-const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000'; // Fallback seguro
+const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000';
 
 // Definiciones de sobrecarga
 export async function askCoreAI(input: {
@@ -73,10 +71,9 @@ export async function askCoreAI({
       }),
     };
 
-    // Primera llamada para ver si el LLM quiere usar una herramienta
     const initialNonStreamingCompletion = await openai.chat.completions.create({
       ...baseCompletionParams,
-      stream: false, // Siempre false para la primera llamada que detecta la tool_call
+      stream: false,
     });
 
     const toolCalls = initialNonStreamingCompletion.choices[0].message.tool_calls;
@@ -93,29 +90,34 @@ export async function askCoreAI({
 
         let toolResult: any;
 
-        // FUNCIÓN AUXILIAR PARA LLAMAR A TUS API ROUTES INTERNAS
-        // Ahora construye la URL completa usando BASE_URL
         async function callInternalIntegrationApi(endpoint: string, userId: string, method: string = 'GET', body?: any) {
-          const fullUrl = `${BASE_URL}${endpoint}`; // ⭐ CORRECCIÓN: Usa BASE_URL aquí
+          const queryParams = method === 'GET' && body ? `?${new URLSearchParams(body).toString()}` : '';
+          const fullUrl = `${BASE_URL}${endpoint}${queryParams}`;
+
           console.log(`🚀 Realizando petición a tu API interna: ${fullUrl} para userId: ${userId}`);
 
           const headers: HeadersInit = {
             'Content-Type': 'application/json',
-            'X-User-Id': userId, // Pasa el userId en un header personalizado
+            'X-User-Id': userId,
           };
 
           const options: RequestInit = {
             method,
             headers,
-            body: body ? JSON.stringify(body) : undefined,
+            body: (method === 'POST' || method === 'PUT') && body ? JSON.stringify(body) : undefined,
           };
 
           try {
             const response = await fetch(fullUrl, options);
             if (!response.ok) {
-              const errorData = await response.json();
+              let errorData;
+              try {
+                errorData = await response.json();
+              } catch (parseError) {
+                errorData = await response.text();
+              }
               console.error(`🚨 Error en la API interna ${fullUrl}:`, errorData);
-              throw new Error(errorData.message || `Error en la conexión interna con ${endpoint}.`);
+              throw new Error(typeof errorData === 'object' && errorData.message ? errorData.message : `Error desconocido (${response.status}) de la API interna.`);
             }
             const data = await response.json();
             console.log(`✅ Respuesta de la API interna ${fullUrl}:`, data);
@@ -125,10 +127,10 @@ export async function askCoreAI({
             throw fetchError;
           }
         }
-        // FIN FUNCIÓN AUXILIAR
 
         try {
           switch (functionName) {
+            // --- Casos de Conexión ---
             case "checkNotionConnection":
               toolResult = await callInternalIntegrationApi('/api/integrations/notion/checkConnection', userId);
               break;
@@ -142,10 +144,10 @@ export async function askCoreAI({
               toolResult = await callInternalIntegrationApi('/api/integrations/facebook/checkConnection', userId);
               break;
             case "checkGoogleDriveConnection":
-              toolResult = await callInternalIntegrationApi('/api/integrations/drive/checkConnection', userId);
+              toolResult = await callInternalIntegrationApi('/api/integrations/google-drive/checkConnection', userId);
               break;
             case "checkGoogleCalendarConnection":
-              toolResult = await callInternalIntegrationApi('/api/integrations/calendar/checkConnection', userId);
+              toolResult = await callInternalIntegrationApi('/api/integrations/google-calendar/checkConnection', userId);
               break;
             case "checkGmailConnection":
               toolResult = await callInternalIntegrationApi('/api/integrations/gmail/checkConnection', userId);
@@ -154,19 +156,98 @@ export async function askCoreAI({
               toolResult = await callInternalIntegrationApi('/api/integrations/linkedin/checkConnection', userId);
               break;
 
-            // <<-- AÑADIR AQUÍ TUS FUNCIONES ESPECÍFICAS DE ACCIÓN -->>
-            // Ejemplo para crear producto de Shopify
-            /*
+            // --- Casos de Acciones de Shopify ---
+
             case "createShopifyProduct":
-              const { name, price, description } = functionArgs;
-              toolResult = await callInternalIntegrationApi('/api/integrations/shopify/createProduct', userId, 'POST', { name, price, description });
+              const { name, price, description, image_base64 } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/shopify/createProduct',
+                userId,
+                'POST',
+                { name, price, description, image_base64 }
+              );
               break;
+
+            case "getShopifySalesSummary":
+              const { period } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/shopify/getSalesSummary',
+                userId,
+                'GET',
+                { period }
+              );
+              break;
+
             case "getShopifyOrders":
-              const { status } = functionArgs;
-              toolResult = await callInternalIntegrationApi('/api/integrations/shopify/getOrders', userId, 'GET', { status });
+              const { status, limit } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/shopify/getOrders',
+                userId,
+                'GET',
+                { status, limit }
+              );
               break;
-            */
-            // ... y así sucesivamente para todas las herramientas que definas en availableTools.ts
+
+            case "updateShopifyProductStock":
+              const { productId: stockProductId, newStock } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/shopify/updateProductStock',
+                userId,
+                'POST',
+                { productId: stockProductId, newStock }
+              );
+              break;
+
+            case "updateShopifyProductPrice":
+              const { productId: priceProductId, newPrice } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/shopify/updateProductPrice',
+                userId,
+                'POST',
+                { productId: priceProductId, newPrice }
+              );
+              break;
+
+            case "publishShopifyProduct":
+              const { productId: publishProductId, status: publishStatus } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/shopify/publishProduct',
+                userId,
+                'POST',
+                { productId: publishProductId, status: publishStatus }
+              );
+              break;
+
+            case "fulfillShopifyOrder":
+              const { orderId, trackingNumber, trackingCompany } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/shopify/fulfillOrder',
+                userId,
+                'POST',
+                { orderId, trackingNumber, trackingCompany }
+              );
+              break;
+
+            case "getShopifyProductDetails":
+              const { productId: detailsProductId } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/shopify/getProductDetails',
+                userId,
+                'GET',
+                { productId: detailsProductId }
+              );
+              break;
+            
+            // ⭐ NUEVO CASE QUIRÚRGICO: searchShopifyProduct
+            case "searchShopifyProduct":
+              const { query } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/shopify/searchProduct',
+                userId,
+                'GET',
+                { query }
+              );
+              break;
 
             default:
               toolResult = { status: "error", message: `Función de herramienta no reconocida: ${functionName}.` };
@@ -176,7 +257,6 @@ export async function askCoreAI({
 
         } catch (apiError: any) {
           console.error(`❌ Error al ejecutar la API para ${functionName}:`, apiError);
-          // Si tu API interna devuelve un error, lo capturamos aquí y lo informamos al LLM
           toolResult = { status: "error", message: `Error interno al intentar ejecutar la acción '${functionName}': ${apiError.message || 'Error desconocido'}. Por favor, inténtalo de nuevo o contacta con soporte si el problema persiste.` };
         }
 
@@ -188,11 +268,10 @@ export async function askCoreAI({
         });
       }
 
-      // Segunda llamada al LLM con la respuesta de la herramienta
       const secondResponseMessages = [
         ...openaiMessages,
-        initialNonStreamingCompletion.choices[0].message, // Mensaje original del LLM con la tool_call
-        ...toolCallResponses, // Las respuestas de las herramientas
+        initialNonStreamingCompletion.choices[0].message,
+        ...toolCallResponses,
       ];
 
       if (stream) {
@@ -230,7 +309,6 @@ export async function askCoreAI({
       }
 
     } else {
-      // Si no hay tool_calls en la primera respuesta, el LLM responde directamente
       if (stream) {
         const finalStreamingCompletionStream: Stream<OpenAI.Chat.Completions.ChatCompletionChunk> = await openai.chat.completions.create({
           ...baseCompletionParams,
