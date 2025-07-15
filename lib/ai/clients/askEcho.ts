@@ -1,7 +1,7 @@
 // lib/ai/clients/askEcho.ts
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
-import type { AiIntent, ChatMessage, AttachedFile } from '@/lib/ai/types'; // ⭐ Importar AttachedFile
-import { allAvailableTools } from '@/lib/ai/tools/availableTools'; // ✅ NECESARIO: Importar todas las herramientas
+import type { AiIntent, ChatMessage, AttachedFile } from '@/lib/ai/types';
+import { allAvailableTools } from '@/lib/ai/tools/availableTools';
 
 const defaultPrompt = `You are Echo, a specialized AI assistant for customer communication and automation in ecommerce stores.
 
@@ -16,19 +16,25 @@ Respond accordingly to ecommerce cases (lost order, shipping delay, refund).
 `;
 
 export async function askEcho(
-  prompt: string,
-  intent: AiIntent,
-  history: ChatMessage[] = [],
-  systemPrompt: string = defaultPrompt,
-  files?: AttachedFile[] // ⭐ CAMBIO CLAVE AQUÍ: Ahora 'files' es un array opcional de AttachedFile
-): Promise<ReadableStream> { // Ahora devuelve un ReadableStream
-  return await askBaseAI({
-    prompt,
-    intent,
-    systemPrompt,
-    history,
-    stream: true, // Indicamos que queremos streaming
-    files, // ⭐ CAMBIO: Pasamos el array de 'files' a askBaseAI
-    tools: allAvailableTools, // ✅ NECESARIO: Pasar las herramientas a askBaseAI
-  });
+  prompt: string,
+  intent: AiIntent,
+  userId: string, // ⭐ CAMBIO CLAVE: Aceptar userId aquí
+  history: ChatMessage[] = [],
+  systemPrompt: string = defaultPrompt,
+  files?: AttachedFile[]
+): Promise<ReadableStream> {
+  if (!userId) {
+    throw new Error("User ID is required for Echo operations.");
+  }
+
+  return await askBaseAI({
+    prompt,
+    intent,
+    systemPrompt,
+    history,
+    stream: true,
+    files,
+    tools: allAvailableTools,
+    userId, // ⭐ CAMBIO CLAVE: Pasar userId a askBaseAI
+  });
 }

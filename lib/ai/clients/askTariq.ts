@@ -1,8 +1,8 @@
 // lib/ai/clients/askTariq.ts
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
-import type { AttachedFile } from '@/lib/ai/types'; // Asegúrate de importar AttachedFile
-import { allAvailableTools } from '@/lib/ai/tools/availableTools'; // ✅ NECESARIO: Importar todas las herramientas
+import type { AttachedFile } from '@/lib/ai/types';
+import { allAvailableTools } from '@/lib/ai/tools/availableTools';
 
 const defaultPrompt = `You are Tariq, an expert content creator and campaign strategist for ecommerce brands.
 
@@ -16,19 +16,25 @@ Responses: 3-8 paragraphs max. End with a closing sentence. Keep clear and conci
 `;
 
 export async function askTariq(
-  prompt: string,
-  intent: AiIntent,
-  history: ChatMessage[] = [],
-  systemPrompt: string = defaultPrompt,
-  files?: AttachedFile[] // ⭐ CAMBIO CLAVE: Ahora 'files' es un array opcional
-): Promise<ReadableStream> { // Ahora devuelve un ReadableStream
-  return await askBaseAI({
-    prompt,
-    intent,
-    systemPrompt,
-    history,
-    stream: true, // Indicamos que queremos streaming
-    files, // ⭐ PASAMOS EL ARRAY DE ARCHIVOS A askBaseAI
-    tools: allAvailableTools, // ✅ NECESARIO: Pasar las herramientas a askBaseAI
-  });
+  prompt: string,
+  intent: AiIntent,
+  userId: string, // ⭐ CAMBIO CLAVE: Aceptar userId aquí
+  history: ChatMessage[] = [],
+  systemPrompt: string = defaultPrompt,
+  files?: AttachedFile[]
+): Promise<ReadableStream> {
+  if (!userId) {
+    throw new Error("User ID is required for Tariq operations.");
+  }
+
+  return await askBaseAI({
+    prompt,
+    intent,
+    systemPrompt,
+    history,
+    stream: true,
+    files,
+    tools: allAvailableTools,
+    userId, // ⭐ CAMBIO CLAVE: Pasar userId a askBaseAI
+  });
 }

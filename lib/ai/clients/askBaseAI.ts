@@ -1,4 +1,4 @@
-// lib/ai/clients/askBaseAI.ts (VERSIÓN COMPLETA Y FINAL - CORRECCIÓN DE TIPADO 'stream')
+// lib/ai/clients/askBaseAI.ts
 import { askCoreAI } from '@/lib/ai/clients/askCore';
 import type { AiIntent, ChatMessage, ContentPart } from '@/lib/ai/types';
 
@@ -6,7 +6,7 @@ import type { AiIntent, ChatMessage, ContentPart } from '@/lib/ai/types';
 import type { AttachedFile } from '@/lib/ai/types';
 
 // Importa la interfaz Tool desde su fuente única de verdad
-import type { Tool } from '@/lib/ai/tools/availableTools'; 
+import type { Tool } from '@/lib/ai/tools/availableTools';
 
 // NO DEFINIR interface Tool {} AQUÍ. DEBE SER IMPORTADA.
 
@@ -19,6 +19,7 @@ export async function askBaseAI(input: {
   stream: true; // Cuando se pide streaming explícitamente, devuelve un ReadableStream
   files?: AttachedFile[];
   tools?: Tool[];
+  userId: string; // ⭐ CAMBIO CLAVE: userId añadido
 }): Promise<ReadableStream>;
 
 export async function askBaseAI(input: {
@@ -29,6 +30,7 @@ export async function askBaseAI(input: {
   stream?: false; // Cuando no se pide streaming, devuelve un string
   files?: AttachedFile[];
   tools?: Tool[];
+  userId: string; // ⭐ CAMBIO CLAVE: userId añadido
 }): Promise<string>;
 
 // Implementación de la función askBaseAI
@@ -40,6 +42,7 @@ export async function askBaseAI({
   stream = false,
   files,
   tools,
+  userId, // ⭐ CAMBIO CLAVE: Recibe userId
 }: {
   prompt: string;
   intent: AiIntent;
@@ -48,6 +51,7 @@ export async function askBaseAI({
   stream?: boolean;
   files?: AttachedFile[];
   tools?: Tool[];
+  userId: string; // ⭐ CAMBIO CLAVE: Tipo de userId
 }) {
   const model = (files && files.length > 0) ? 'gpt-4o' : (intent.model === 'gpt-4' ? 'gpt-4' : 'gpt-3.5-turbo');
 
@@ -70,7 +74,7 @@ export async function askBaseAI({
   }
 
   if (userContentParts.length === 0) {
-      userContentParts.push({ type: 'text', text: prompt || 'Empty message' });
+    userContentParts.push({ type: 'text', text: prompt || 'Empty message' });
   }
 
   const messages: ChatMessage[] = [
@@ -87,26 +91,25 @@ export async function askBaseAI({
 
   const desiredCompletionMaxTokens = 600;
 
-  // ⭐⭐⭐ CORRECCIÓN QUIRÚRGICA FINAL para el tipado de 'stream' ⭐⭐⭐
   let result: string | ReadableStream;
 
   if (stream) {
-    // Si 'stream' es true, llamamos explícitamente a la sobrecarga que espera 'stream: true'
     result = await askCoreAI({
       messages,
       model,
       max_tokens: desiredCompletionMaxTokens,
-      stream: true, // Literal 'true'
+      stream: true,
       tools,
+      userId, // ⭐ CAMBIO CLAVE: Pasa userId a askCoreAI
     });
   } else {
-    // Si 'stream' es false, llamamos explícitamente a la sobrecarga que espera 'stream?: false | undefined'
     result = await askCoreAI({
       messages,
       model,
       max_tokens: desiredCompletionMaxTokens,
-      stream: false, // Literal 'false'
+      stream: false,
       tools,
+      userId, // ⭐ CAMBIO CLAVE: Pasa userId a askCoreAI
     });
   }
 

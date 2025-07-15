@@ -23,7 +23,7 @@ export async function searchRelevantChunks({
   assistantId,
   query,
   topK = 2,
-  similarityThreshold = 0.20, // Valor por defecto
+  similarityThreshold = 0.30, // Valor por defecto
   allowedTypes = ['text', 'link', 'file'],
 }: SearchInput): Promise<SearchResult> {
   if (!query || query.length < 3) return { chunks: [], queryEmbedding: [] };

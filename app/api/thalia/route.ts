@@ -1,13 +1,13 @@
 // app/api/thalia/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { auth } from '@clerk/nextjs/server'; 
+// import { auth } from '@clerk/nextjs/server'; // No necesario si userId viene del cuerpo
 import { askThalia } from '@/lib/ai/clients/askThalia';
 import { detectThaliaIntent } from '@/lib/ai/intent/thalia';
 import supabaseAdmin from '@/lib/db/client';
 
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
-import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types'; 
+import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 
 interface SummarizeMessage {
     role: 'user' | 'assistant';
@@ -16,7 +16,7 @@ interface SummarizeMessage {
 
 interface ThaliaRequest {
     prompt: string;
-    userId: string;
+    userId: string; // Ya lo recibes aquí
     history: ChatMessage[];
     files?: {
         base64: string;
@@ -32,6 +32,12 @@ interface AssistantSettings {
 
 export async function POST(req: NextRequest) {
     const { prompt, userId, history, files } = await req.json() as ThaliaRequest;
+
+    // --- Validación de userId al inicio ---
+    if (!userId) {
+        return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
+    }
+    // ------------------------------------
 
     if (!prompt && (!files || files.length === 0)) {
         return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
@@ -108,8 +114,8 @@ export async function POST(req: NextRequest) {
         systemPrompt = await getSystemPromptWithBrain({
             assistantId: 'thalia',
             roleDescription: 'an AI assistant specialized in ecommerce operations and management',
-            tone: assistantSettings.tone, // Usar el tono de las settings obtenidas
-            detailed: assistantSettings.detailed, // Usar detailed de las settings obtenidas
+            tone: assistantSettings.tone,
+            detailed: assistantSettings.detailed,
             userId,
             prompt: effectivePrompt,
             isFirstMessage: chatHistoryLength === 0,
@@ -123,7 +129,7 @@ export async function POST(req: NextRequest) {
     console.log('📡 systemPrompt generado:\n', systemPrompt);
 
     try {
-        const stream = await askThalia(effectivePrompt, intent, finalHistoryForLLM, systemPrompt, files);
+        const stream = await askThalia(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files); // ⭐ PASAR userId aquí
         
         return new NextResponse(stream, {
             headers: {

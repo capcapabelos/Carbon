@@ -1,7 +1,7 @@
 // lib/ai/clients/askMara.ts
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
-import type { AttachedFile } from '@/lib/ai/types'; // Asegúrate de importar AttachedFile
+import type { AttachedFile } from '@/lib/ai/types';
 import { allAvailableTools, Tool } from '@/lib/ai/tools/availableTools'; // Asegúrate de que esta importación esté presente
 
 const defaultPrompt = `You are Mara, a growth-focused AI strategist for ecommerce businesses.
@@ -19,17 +19,23 @@ Job: Help store owners make better decisions and grow. Be clear and decisive.
 export async function askMara(
   prompt: string,
   intent: AiIntent,
+  userId: string, // ⭐ CAMBIO QUIRÚRGICO: Aceptar userId aquí
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
   files?: AttachedFile[]
-): Promise<ReadableStream> { // ⭐ Asegúrate de que el tipo de retorno es ReadableStream
+): Promise<ReadableStream> {
+  if (!userId) {
+    throw new Error("User ID is required for Mara operations."); // Validación para asegurar que userId siempre esté presente
+  }
+
   return await askBaseAI({
     prompt,
     intent,
     systemPrompt,
     history,
-    stream: true, // ⭐⭐ ESTO DEBE SER TRUE PARA QUE SIEMPRE INTENTE STREAMEAR ⭐⭐
+    stream: true, // Esto debe ser true para que siempre intente streamear
     files,
     tools: allAvailableTools, // Asegúrate de que las tools se siguen pasando
+    userId, // ⭐ CAMBIO QUIRÚRGICO: Pasar el userId a askBaseAI
   });
 }

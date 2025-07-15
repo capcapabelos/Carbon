@@ -1,13 +1,13 @@
-// app/api/mara/route.ts (Versión CORREGIDA para habilitar streaming y mantener funcionalidad)
+// app/api/mara/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { auth } from '@clerk/nextjs/server';
+// import { auth } from '@clerk/nextjs/server'; // Comentado si no lo usas directamente para obtener el userId aquí
 import { askMara } from '@/lib/ai/clients/askMara';
-import { detectMaraIntent } from '@/lib/ai/intent/mara';
+import { detectMaraIntent } from '@/lib/ai/intent/mara'; // Asumo que tienes este import
 import supabaseAdmin from '@/lib/db/client';
 
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
-import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types'; 
+import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 
 interface SummarizeMessage {
   role: 'user' | 'assistant';
@@ -16,7 +16,7 @@ interface SummarizeMessage {
 
 interface MaraRequest {
   prompt: string;
-  userId: string;
+  userId: string; // ✅ Asegurado que userId se recibe aquí
   history: ChatMessage[];
   files?: {
     base64: string;
@@ -33,6 +33,12 @@ interface AssistantSettings {
 export async function POST(req: NextRequest) {
   const { prompt, userId, history, files } = await req.json() as MaraRequest;
 
+  // ⭐ CAMBIO QUIRÚRGICO #1: Validación de userId al inicio
+  if (!userId) {
+    return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
+  }
+  // ------------------------------------
+
   if (!prompt && (!files || files.length === 0)) {
     return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
   }
@@ -41,26 +47,23 @@ export async function POST(req: NextRequest) {
 
   const intent = detectMaraIntent(effectivePrompt, true);
 
-  // ⭐⭐⭐ MANTENEMOS ESTE BLOQUE AQUI (COMO EN EL CIRO QUE FUNCIONA) ⭐⭐⭐
-  let assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true }; // Valores por defecto
+  let assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
   try {
     const { data, error } = await supabaseAdmin
       .from('assistant_settings')
       .select('tone, detailed')
-      .eq('user_id', userId) // Esta línea intentará usar el userId de Clerk como UUID
+      .eq('user_id', userId)
       .eq('assistant_id', 'mara')
       .single();
 
     if (error && error.code !== 'PGRST116') {
       console.warn(`⚠️ Error fetching assistant_settings for Mara from Supabase:`, error);
-      // Este es el warning que veremos en los logs, pero que no rompe el streaming
     } else if (data) {
       assistantSettings = data;
     }
   } catch (err) {
     console.error('❌ Error general al intentar obtener assistant_settings para Mara:', err);
   }
-  // ⭐⭐⭐ FIN DEL BLOQUE A MANTENER ⭐⭐⭐
 
   const isTrivialPrompt = (!files || files.length === 0) && /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(effectivePrompt.trim());
 
@@ -108,9 +111,9 @@ export async function POST(req: NextRequest) {
   if (!isTrivialPrompt) {
     systemPrompt = await getSystemPromptWithBrain({
       assistantId: 'mara',
-      roleDescription: 'an AI copywriter for ecommerce stores',
-      tone: assistantSettings.tone, // ⭐ PASA ESTOS VALORES A getSystemPromptWithBrain
-      detailed: assistantSettings.detailed, // ⭐ PASA ESTOS VALORES A getSystemPromptWithBrain
+      roleDescription: 'a growth-focused AI strategist for ecommerce businesses', // Ajustado a la descripción de tu askMara.ts
+      tone: assistantSettings.tone,
+      detailed: assistantSettings.detailed,
       userId,
       prompt: effectivePrompt,
       isFirstMessage: chatHistoryLength === 0,
@@ -118,13 +121,14 @@ export async function POST(req: NextRequest) {
       accountStoreKey: 'blue',
     });
   } else {
-    systemPrompt = `You are Mara, an AI copywriter for ecommerce stores. Use a warm, friendly and helpful tone.`;
+    systemPrompt = `You are Mara, a growth-focused AI strategist for ecommerce businesses. Use a warm, friendly and helpful tone.`; // Ajustado al systemPrompt por defecto
   }
 
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 
   try {
-    const stream = await askMara(effectivePrompt, intent, finalHistoryForLLM, systemPrompt, files);
+    // ⭐ CAMBIO QUIRÚRGICO #2: Pasar userId a askMara
+    const stream = await askMara(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files);
 
     return new NextResponse(stream, {
       headers: {
@@ -135,7 +139,7 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     console.error('❌ Mara API error:', err);
-    const errorStream = new ReadableStream({ // Devuelve un stream de error para el frontend
+    const errorStream = new ReadableStream({
       start(controller) {
         controller.enqueue(new TextEncoder().encode(`Lo siento, ocurrió un error al procesar tu solicitud: ${err instanceof Error ? err.message : String(err)}`));
         controller.close();
