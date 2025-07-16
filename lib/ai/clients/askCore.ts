@@ -11,7 +11,7 @@ const openai = new OpenAI({
 
 const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000';
 
-// Definiciones de sobrecarga (sin cambios)
+// Definiciones de sobrecarga
 export async function askCoreAI(input: {
   messages: ChatMessage[];
   model: string;
@@ -19,6 +19,7 @@ export async function askCoreAI(input: {
   stream: true;
   tools?: Tool[];
   userId: string;
+  files?: { base64: string; name: string; type: string; }[];
 }): Promise<ReadableStream>;
 
 export async function askCoreAI(input: {
@@ -28,6 +29,7 @@ export async function askCoreAI(input: {
   stream?: false;
   tools?: Tool[];
   userId: string;
+  files?: { base64: string; name: string; type: string; }[];
 }): Promise<string>;
 
 // Implementación principal
@@ -38,6 +40,7 @@ export async function askCoreAI({
   stream = false,
   tools,
   userId,
+  files, // Los archivos adjuntos con base64, nombre, tipo, directamente del frontend
 }: {
   messages: ChatMessage[];
   model: string;
@@ -45,24 +48,72 @@ export async function askCoreAI({
   stream?: boolean;
   tools?: Tool[];
   userId: string;
+  files?: { base64: string; name: string; type: string; }[];
 }) {
   try {
     const COMPLETION_MAX_TOKENS = max_tokens ?? 600;
 
+    // ⭐ RECONSTRUCCIÓN CRÍTICA DE OPENAIMESSAGES
     const openaiMessages = messages.map(msg => {
-      const content = Array.isArray(msg.content)
-        ? msg.content
-        : [{ type: 'text', text: msg.content }];
-
-      return {
-        role: msg.role,
-        content: content,
-      };
+      // Si el contenido ya es un array de ContentPart, úsalo directamente.
+      // Asegúrate de que cada ContentPart tenga un 'type'.
+      if (Array.isArray(msg.content)) {
+        // Filtra cualquier ContentPart que no tenga un 'type' definido o que no sea un tipo válido
+        const filteredContent = msg.content.filter(part => {
+          return (part as ContentPart).type && ['text', 'image_url'].includes((part as ContentPart).type);
+        });
+        return {
+          role: msg.role,
+          content: filteredContent.length > 0 ? filteredContent : [{ type: 'text', text: '' }], // Asegurar que no esté vacío
+        };
+      } else {
+        // Si el contenido es un string, conviértelo a ContentPart[] con un solo elemento de tipo 'text'.
+        return {
+          role: msg.role,
+          content: [{ type: 'text', text: msg.content as string }],
+        };
+      }
     });
+
+    // Asegurarse de que el primer mensaje sea el system prompt si no hay uno explícito
+    if (!openaiMessages.some(m => m.role === 'system')) {
+      openaiMessages.unshift({
+        role: 'system',
+        content: [{ type: 'text', text: 'You are a helpful AI assistant.' }],
+      });
+    }
+
+    // Si el último mensaje es de usuario y tiene archivos adjuntos que no son image_url,
+    // asegúrate de que el modelo los vea como texto para tener contexto (opcional, pero útil para multimodal que no es imagen)
+    const lastUserMsgIndex = openaiMessages.slice().reverse().findIndex(m => m.role === 'user');
+    if (lastUserMsgIndex !== -1) {
+        const actualLastUserMsgIndex = openaiMessages.length - 1 - lastUserMsgIndex;
+        const lastUserMessage = openaiMessages[actualLastUserMsgIndex];
+
+        // Añadir una descripción textual de archivos adjuntos (no-imagen) para que el LLM los conozca
+        if (files && files.length > 0) {
+            const nonImageFiles = files.filter(f => !f.type.startsWith('image/'));
+            if (nonImageFiles.length > 0) {
+                const fileDescriptions = nonImageFiles.map(f => `[Archivo: ${f.name}, Tipo: ${f.type}]`).join('; ');
+                // Asegúrate de que el content es un array
+                let currentContent = Array.isArray(lastUserMessage.content) ? lastUserMessage.content : [{type: 'text', text: lastUserMessage.content as string}];
+                
+                // Si el último ContentPart ya tiene texto, añade la descripción al final de ese texto.
+                const lastTextPart = currentContent.find(part => part.type === 'text' && (part as {text: string}).text);
+                if (lastTextPart) {
+                    (lastTextPart as {text: string}).text += `\n\nContenido relevante adjunto: ${fileDescriptions}`;
+                } else {
+                    currentContent.push({type: 'text', text: `Archivos adjuntos: ${fileDescriptions}`});
+                }
+                lastUserMessage.content = currentContent;
+            }
+        }
+    }
+
 
     const baseCompletionParams: OpenAI.Chat.Completions.ChatCompletionCreateParams = {
       model: model,
-      messages: openaiMessages as any,
+      messages: openaiMessages as any, // Cast a any para compatibilidad con el tipo de OpenAI
       temperature: 0.7,
       max_tokens: COMPLETION_MAX_TOKENS,
       ...(tools && tools.length > 0 && {
@@ -71,7 +122,6 @@ export async function askCoreAI({
       }),
     };
 
-    // Primera llamada para ver si el modelo sugiere herramientas
     const initialNonStreamingCompletion = await openai.chat.completions.create({
       ...baseCompletionParams,
       stream: false,
@@ -85,7 +135,6 @@ export async function askCoreAI({
       const toolCallResponses = [];
       for (const toolCall of toolCalls) {
         const functionName = toolCall.function.name;
-        // Manejar posibles errores en JSON.parse
         let functionArgs: Record<string, any>;
         try {
           functionArgs = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) : {};
@@ -97,16 +146,14 @@ export async function askCoreAI({
             name: functionName,
             content: JSON.stringify({ status: "error", message: `Invalid arguments provided to tool: ${toolCall.function.arguments}` }),
           });
-          continue; // Pasa a la siguiente tool call
+          continue;
         }
-
 
         console.log(`➡️ Intentando ejecutar la función: ${functionName} con argumentos:`, functionArgs);
 
         let toolResult: any;
 
         async function callInternalIntegrationApi(endpoint: string, userId: string, method: string = 'GET', body?: any) {
-          // Si es GET, los argumentos deben ir en la URL
           const queryParams = method === 'GET' && body ? `?${new URLSearchParams(body).toString()}` : '';
           const fullUrl = `${BASE_URL}${endpoint}${queryParams}`;
 
@@ -133,7 +180,6 @@ export async function askCoreAI({
                 errorData = await response.text();
               }
               console.error(`🚨 Error en la API interna ${fullUrl} (${response.status}):`, errorData);
-              // Lanza un error para que el catch externo lo capture y reporte al LLM
               throw new Error(typeof errorData === 'object' && errorData.message ? errorData.message : `Error desconocido (${response.status}) de la API interna: ${JSON.stringify(errorData)}`);
             }
             const data = await response.json();
@@ -141,7 +187,7 @@ export async function askCoreAI({
             return data;
           } catch (fetchError: any) {
             console.error(`❌ Fallo en la llamada fetch a ${fullUrl}:`, fetchError);
-            throw fetchError; // Re-lanza para que el try-catch de la tool lo maneje
+            throw fetchError;
           }
         }
 
@@ -161,10 +207,10 @@ export async function askCoreAI({
               toolResult = await callInternalIntegrationApi('/api/integrations/facebook/checkConnection', userId);
               break;
             case "checkGoogleDriveConnection":
-              toolResult = await callInternalIntegrationApi('/api/integrations/drive/checkConnection', userId); // Renombrado a 'drive'
+              toolResult = await callInternalIntegrationApi('/api/integrations/drive/checkConnection', userId);
               break;
             case "checkGoogleCalendarConnection":
-              toolResult = await callInternalIntegrationApi('/api/integrations/calendar/checkConnection', userId); // Renombrado a 'calendar'
+              toolResult = await callInternalIntegrationApi('/api/integrations/calendar/checkConnection', userId);
               break;
             case "checkGmailConnection":
               toolResult = await callInternalIntegrationApi('/api/integrations/gmail/checkConnection', userId);
@@ -256,7 +302,7 @@ export async function askCoreAI({
               );
               break;
 
-            // --- CASOS DE ACCIONES DE GMAIL (NUEVO) ---
+            // --- CASOS DE ACCIONES DE GMAIL ---
             case "sendGmailEmail":
               const { to, subject, body, cc, bcc, attachments } = functionArgs;
               toolResult = await callInternalIntegrationApi(
@@ -327,6 +373,131 @@ export async function askCoreAI({
                 'GET'
               );
               break;
+            
+            // --- CASOS DE ACCIONES DE GOOGLE CALENDAR ---
+            case "createGoogleCalendarEvent":
+              const { summary, start_time, end_time, description: eventDescription, location: eventLocation, attendees } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/calendar/createEvent',
+                userId,
+                'POST',
+                { summary, start_time, end_time, description: eventDescription, location: eventLocation, attendees }
+              );
+              break;
+            case "listGoogleCalendarEvents":
+              const { time_min, time_max, query: eventQuery, max_results: eventMaxResults } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/calendar/listEvents',
+                userId,
+                'GET',
+                { time_min, time_max, query: eventQuery, max_results: eventMaxResults }
+              );
+              break;
+            case "updateGoogleCalendarEvent":
+              const { event_id, summary: updatedSummary, start_time: updatedStartTime, end_time: updatedEndTime, description: updatedDescription, location: updatedLocation, attendees: updatedAttendees } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/calendar/updateEvent',
+                userId,
+                'POST',
+                { event_id, summary: updatedSummary, start_time: updatedStartTime, end_time: updatedEndTime, description: updatedDescription, location: updatedLocation, attendees: updatedAttendees }
+              );
+              break;
+            case "deleteGoogleCalendarEvent":
+              const { event_id: deleteEventId } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/calendar/deleteEvent',
+                userId,
+                'POST',
+                { event_id: deleteEventId }
+              );
+              break;
+
+            // --- CASOS DE ACCIONES DE GOOGLE DRIVE ---
+            case "uploadGoogleDriveFile":
+              // Estos son los únicos argumentos que el LLM debería proporcionar ahora
+              const { filename: driveFilename, mime_type: driveMimeType, parent_folder_id: driveParentFolderId } = functionArgs;
+
+              let finalDriveContentBase64: string | undefined; // Ahora siempre será undefined inicialmente desde functionArgs
+              let finalDriveFilename = driveFilename;
+              let finalDriveMimeType = driveMimeType;
+
+              // ⭐ La inyección sigue siendo CRÍTICA y ahora SIEMPRE se ejecutará aquí.
+              if (files && files.length > 0) {
+                  console.log("Detectado tool call para uploadGoogleDriveFile, inyectando base64 de archivos adjuntos del frontend.");
+                  const firstAttachedFile = files[0]; // Asume el primer archivo adjunto
+                  finalDriveContentBase64 = firstAttachedFile.base64;
+                  finalDriveFilename = finalDriveFilename || firstAttachedFile.name;
+                  finalDriveMimeType = finalDriveMimeType || firstAttachedFile.type;
+              }
+
+              // Validaciones finales antes de llamar a la API interna
+              if (!finalDriveContentBase64) {
+                  toolResult = { status: "error", message: "Para subir el archivo a Google Drive, necesito el contenido del archivo en Base64. Por favor, asegúrate de adjuntar el archivo directamente en la conversación." };
+                  break;
+              }
+              if (!finalDriveFilename) {
+                  toolResult = { status: "error", message: "No se pudo determinar el nombre del archivo para subir a Google Drive. Por favor, asegúrate de que el archivo adjunto tiene un nombre." };
+                  break;
+              }
+               if (!finalDriveMimeType) {
+                  toolResult = { status: "error", message: "No se pudo determinar el tipo MIME del archivo para subir a Google Drive. Por favor, asegúrate de que el archivo adjunto tiene un tipo MIME válido." };
+                  break;
+              }
+
+
+              toolResult = await callInternalIntegrationApi(
+                  '/api/integrations/drive/uploadFile',
+                  userId,
+                  'POST',
+                  { filename: finalDriveFilename, mime_type: finalDriveMimeType, content_base64: finalDriveContentBase64, parent_folder_id: driveParentFolderId }
+              );
+              break;
+
+
+              toolResult = await callInternalIntegrationApi(
+                  '/api/integrations/drive/uploadFile',
+                  userId,
+                  'POST',
+                  { filename: finalDriveFilename, mime_type: finalDriveMimeType, content_base64: finalDriveContentBase64, parent_folder_id: driveParentFolderId }
+              );
+              break;
+            case "listGoogleDriveFiles":
+              const { query: driveQuery, mime_type: driveMimeTypeFilter, folder_id, max_results: driveMaxResults } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/drive/listFiles',
+                userId,
+                'GET',
+                { query: driveQuery, mime_type: driveMimeTypeFilter, folder_id, max_results: driveMaxResults }
+              );
+              break;
+            case "shareGoogleDriveFile":
+              const { file_id, recipient_email, role } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/drive/shareFile',
+                userId,
+                'POST',
+                { file_id, recipient_email, role }
+              );
+              break;
+            case "createGoogleDriveFolder":
+              const { folder_name, parent_folder_id: newFolderParentId } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/drive/createFolder',
+                userId,
+                'POST',
+                { folder_name, parent_folder_id: newFolderParentId }
+              );
+              break;
+            case "getGoogleDriveFileDetails":
+              const { file_id: driveFileDetailsId } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/drive/getFileDetails',
+                userId,
+                'GET',
+                { file_id: driveFileDetailsId }
+              );
+              break;
+
 
             default:
               toolResult = { status: "error", message: `Función de herramienta no reconocida: ${functionName}.` };
@@ -388,7 +559,6 @@ export async function askCoreAI({
       }
 
     } else {
-      // Si no se sugieren herramientas, procede con la respuesta normal del LLM
       if (stream) {
         const finalStreamingCompletionStream: Stream<OpenAI.Chat.Completions.ChatCompletionChunk> = await openai.chat.completions.create({
           ...baseCompletionParams,

@@ -32,10 +32,8 @@ export const getCalendarOAuthClient = () => {
 };
 
 // --- Cliente OAuth para DRIVE ---
-// ⭐ CAMBIO CLAVE: Nueva función para Google Drive OAuth
 export const getDriveOAuthClient = () => {
     if (!process.env.GOOGLE_DRIVE_CLIENT_ID || !process.env.GOOGLE_DRIVE_CLIENT_SECRET || !process.env.GOOGLE_DRIVE_REDIRECT_URI) {
-        // Asegúrate de que GOOGLE_DRIVE_REDIRECT_URI esté configurado en tus .env
         throw new Error('Missing Google Drive OAuth environment variables. Please check GOOGLE_DRIVE_CLIENT_ID, GOOGLE_DRIVE_CLIENT_SECRET, and GOOGLE_DRIVE_REDIRECT_URI.');
     }
     return new OAuth2Client(
@@ -46,25 +44,27 @@ export const getDriveOAuthClient = () => {
 };
 
 // --- Función para asegurar la validez de los tokens de CALENDAR ---
-export async function ensureCalendarTokensAreValid(userId: string) {
+// Retorna un objeto con access_token, refresh_token, expires_at y el cliente OAuth2 configurado
+export async function ensureCalendarTokensAreValid(userId: string): Promise<{ access_token: string; refresh_token: string | null; expires_at: string | null; client: OAuth2Client; profile_email: string | null }> {
+    const serviceType = 'calendar'; // ⭐ Consistente con tu callback antiguo
     // 1. Obtener los tokens almacenados en la base de datos
     const { data: connectionData, error: fetchError } = await supabaseAdmin
         .from('api_connections')
-        .select('access_token, refresh_token, expires_at')
+        .select('access_token, refresh_token, expires_at, profile_email') // Añadimos profile_email aquí también
         .eq('user_id', userId)
-        .eq('service_type', 'calendar')
+        .eq('service_type', serviceType)
         .single();
 
     if (fetchError && fetchError.code !== 'PGRST116') {
-        console.error('Error fetching calendar connection from Supabase DB:', fetchError);
-        throw new Error(`Failed to fetch calendar connection: ${fetchError.message}`);
+        console.error(`Error fetching ${serviceType} connection from Supabase DB:`, fetchError);
+        throw new Error(`Failed to fetch ${serviceType} connection: ${fetchError.message}`);
     }
 
-    if (!connectionData) {
-        throw new Error('No calendar connection found for this user. Please connect your calendar first.');
+    if (!connectionData || !connectionData.access_token) {
+        throw new Error(`No ${serviceType} connection found for this user or tokens missing. Please connect your ${serviceType} first.`);
     }
 
-    let { access_token, refresh_token, expires_at } = connectionData;
+    let { access_token, refresh_token, expires_at, profile_email } = connectionData;
 
     // 2. Inicializar el cliente OAuth2 de Calendar con los tokens actuales
     const client = getCalendarOAuthClient();
@@ -76,11 +76,15 @@ export async function ensureCalendarTokensAreValid(userId: string) {
     const expiryTime = expires_at ? new Date(expires_at).getTime() : 0;
 
     if (!expires_at || (expiryTime - now < FIVE_MINUTES_IN_MS)) {
-        console.log(`[Calendar Token Refresh] Access token for user ${userId} is expired or near expiration. Attempting to refresh...`);
+        console.log(`[${serviceType} Token Refresh] Access token for user ${userId} is expired or near expiration. Attempting to refresh...`);
+        if (!refresh_token) {
+            console.error(`[${serviceType} Token Refresh] No refresh token available for user ${userId}.`);
+            throw new Error(`No refresh token available for ${serviceType}. Please re-authenticate.`);
+        }
         try {
             const { credentials } = await client.refreshAccessToken();
 
-            access_token = credentials.access_token;
+            access_token = credentials.access_token!; // ! asumiendo que siempre hay access_token si el refresh fue exitoso
             refresh_token = credentials.refresh_token || refresh_token;
             expires_at = credentials.expiry_date ? new Date(credentials.expiry_date).toISOString() : null;
 
@@ -97,32 +101,121 @@ export async function ensureCalendarTokensAreValid(userId: string) {
                     updated_at: new Date().toISOString(),
                 })
                 .eq('user_id', userId)
-                .eq('service_type', 'calendar');
+                .eq('service_type', serviceType);
 
             if (updateError) {
-                console.error(`[Calendar Token Refresh] Error al actualizar Supabase para user ${userId}:`, updateError);
+                console.error(`[${serviceType} Token Refresh] Error al actualizar Supabase para user ${userId}:`, updateError);
                 throw new Error(`Failed to update tokens: ${updateError.message}`);
             }
-            console.log(`[Calendar Token Refresh] Tokens for user ${userId} refreshed and updated successfully.`);
+            console.log(`[${serviceType} Token Refresh] Tokens for user ${userId} refreshed and updated successfully.`);
         } catch (refreshError: any) {
-            console.error(`[Calendar Token Refresh] Failed to refresh calendar access token for user ${userId}:`, refreshError);
+            console.error(`[${serviceType} Token Refresh] Failed to refresh access token for user ${userId}:`, refreshError);
             const errorMessage = refreshError.message || String(refreshError);
             await supabaseAdmin
                 .from('api_connections')
                 .update({
+                    access_token: null,
+                    expires_at: null,
+                    // No borrar refresh_token aquí a menos que estés seguro de que es inválido
                     connection_status: 'error',
                     error: errorMessage,
                     updated_at: new Date().toISOString(),
                 })
                 .eq('user_id', userId)
-                .eq('service_type', 'calendar');
+                .eq('service_type', serviceType);
 
-            throw new Error(`Failed to refresh calendar access token for user ${userId}. Please try reconnecting.`);
+            throw new Error(`Failed to refresh ${serviceType} access token for user ${userId}. Please try reconnecting.`);
         }
     } else {
-        console.log(`[Calendar Token Refresh] Access token for user ${userId} is still valid.`);
+        console.log(`[${serviceType} Token Refresh] Access token for user ${userId} is still valid.`);
     }
 
     // Devolver el cliente OAuth2 con los tokens válidos
-    return client;
+    return { access_token, refresh_token, expires_at, client, profile_email };
+}
+
+
+// --- Función para asegurar la validez de los tokens de DRIVE ---
+// Retorna un objeto con access_token, refresh_token, expires_at y el cliente OAuth2 configurado
+export async function ensureDriveTokensAreValid(userId: string): Promise<{ access_token: string; refresh_token: string | null; expires_at: string | null; client: OAuth2Client; profile_email: string | null }> {
+    const serviceType = 'drive'; // ⭐ Consistente con tu callback antiguo
+    const { data: connectionData, error: fetchError } = await supabaseAdmin
+        .from('api_connections')
+        .select('access_token, refresh_token, expires_at, profile_email')
+        .eq('user_id', userId)
+        .eq('service_type', serviceType)
+        .single();
+
+    if (fetchError && fetchError.code !== 'PGRST116') {
+        console.error(`Error fetching ${serviceType} connection from Supabase DB:`, fetchError);
+        throw new Error(`Failed to fetch ${serviceType} connection: ${fetchError.message}`);
+    }
+
+    if (!connectionData || !connectionData.access_token) {
+        throw new Error(`No ${serviceType} connection found for this user or tokens missing. Please connect your ${serviceType} first.`);
+    }
+
+    let { access_token, refresh_token, expires_at, profile_email } = connectionData;
+
+    const client = getDriveOAuthClient(); // Usa el cliente específico de Drive
+    client.setCredentials({ access_token, refresh_token });
+
+    const FIVE_MINUTES_IN_MS = 5 * 60 * 1000;
+    const now = Date.now();
+    const expiryTime = expires_at ? new Date(expires_at).getTime() : 0;
+
+    if (!expires_at || (expiryTime - now < FIVE_MINUTES_IN_MS)) {
+        console.log(`[${serviceType} Token Refresh] Access token for user ${userId} is expired or near expiration. Attempting to refresh...`);
+        if (!refresh_token) {
+            console.error(`[${serviceType} Token Refresh] No refresh token available for user ${userId}.`);
+            throw new Error(`No refresh token available for ${serviceType}. Please re-authenticate.`);
+        }
+        try {
+            const { credentials } = await client.refreshAccessToken();
+
+            access_token = credentials.access_token!;
+            refresh_token = credentials.refresh_token || refresh_token;
+            expires_at = credentials.expiry_date ? new Date(credentials.expiry_date).toISOString() : null;
+
+            const { error: updateError } = await supabaseAdmin
+                .from('api_connections')
+                .update({
+                    access_token: access_token,
+                    refresh_token: refresh_token,
+                    expires_at: expires_at,
+                    last_used_at: new Date().toISOString(),
+                    connection_status: 'connected',
+                    error: null,
+                    updated_at: new Date().toISOString(),
+                })
+                .eq('user_id', userId)
+                .eq('service_type', serviceType);
+
+            if (updateError) {
+                console.error(`[${serviceType} Token Refresh] Error al actualizar Supabase para user ${userId}:`, updateError);
+                throw new Error(`Failed to update tokens: ${updateError.message}`);
+            }
+            console.log(`[${serviceType} Token Refresh] Tokens for user ${userId} refreshed and updated successfully.`);
+        } catch (refreshError: any) {
+            console.error(`[${serviceType} Token Refresh] Failed to refresh access token for user ${userId}:`, refreshError);
+            const errorMessage = refreshError.message || String(refreshError);
+            await supabaseAdmin
+                .from('api_connections')
+                .update({
+                    access_token: null,
+                    expires_at: null,
+                    connection_status: 'error',
+                    error: errorMessage,
+                    updated_at: new Date().toISOString(),
+                })
+                .eq('user_id', userId)
+                .eq('service_type', serviceType);
+
+            throw new Error(`Failed to refresh ${serviceType} access token for user ${userId}. Please try reconnecting.`);
+        }
+    } else {
+        console.log(`[${serviceType} Token Refresh] Access token for user ${userId} is still valid.`);
+    }
+
+    return { access_token, refresh_token, expires_at, client, profile_email };
 }

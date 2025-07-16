@@ -14,9 +14,7 @@ export interface Tool {
           type: "string" | "number" | "boolean" | "array" | "object";
           description: string;
           enum?: string[]; // Si el parámetro tiene valores predefinidos
-          // --- CAMBIO CLAVE AQUÍ: AÑADIMOS 'default?' ---
           default?: string | number | boolean; // Permite un valor por defecto para el parámetro
-          // --- FIN CAMBIO CLAVE ---
           items?: { // Añade la propiedad 'items' para arrays
             type: "string" | "number" | "boolean" | "array" | "object";
             description?: string;
@@ -45,6 +43,7 @@ export interface Tool {
     };
   };
 }
+
 // --- Definiciones de Herramientas de "Conexión Base" para tus 8 Aplicaciones ---
 
 export const notionConnectTool: Tool = {
@@ -459,7 +458,7 @@ export const createGmailDraftTool: Tool = {
           description: "Lista opcional de archivos adjuntos."
         },
       },
-      required: [], // Los campos son opcionales para crear un borrador vacío
+      required: [],
     },
   },
 };
@@ -524,10 +523,285 @@ export const listGmailLabelsTool: Tool = {
     description: "Lista todas las etiquetas disponibles en la cuenta de Gmail del usuario.",
     parameters: {
       type: "object",
-      properties: {}, // No requiere parámetros
+      properties: {},
       required: [],
     },
   },
+};
+
+// --- DEFINICIONES DE HERRAMIENTAS DE ACCIÓN DE GOOGLE CALENDAR ---
+
+// Calendar: 1. Crear Evento
+export const createGoogleCalendarEventTool: Tool = {
+  type: "function",
+  function: {
+    name: "createGoogleCalendarEvent",
+    description: "Crea un nuevo evento en el calendario principal del usuario de Google Calendar. Útil para agendar reuniones, citas o recordatorios.",
+    parameters: {
+      type: "object",
+      properties: {
+        summary: {
+          type: "string",
+          description: "El título o resumen del evento (ej: 'Reunión con Cliente')."
+        },
+        start_time: {
+          type: "string",
+          description: "La fecha y hora de inicio del evento en formato ISO 8601 (ej: '2025-07-20T10:00:00Z' para UTC o '2025-07-20T10:00:00-05:00' para zona horaria específica)."
+        },
+        end_time: {
+          type: "string",
+          description: "La fecha y hora de fin del evento en formato ISO 8601. Debe ser posterior a start_time."
+        },
+        description: {
+          type: "string",
+          description: "Una descripción detallada del evento."
+        },
+        location: {
+          type: "string",
+          description: "La ubicación física o virtual del evento (ej: 'Sala de reuniones A', 'Google Meet Link')."
+        },
+        attendees: {
+          type: "array",
+          items: {
+            type: "string"
+          },
+          description: "Lista de direcciones de correo electrónico de los asistentes al evento."
+        },
+      },
+      required: ["summary", "start_time", "end_time"]
+    }
+  }
+};
+
+// Calendar: 2. Listar Eventos
+export const listGoogleCalendarEventsTool: Tool = {
+  type: "function",
+  function: {
+    name: "listGoogleCalendarEvents",
+    description: "Lista los eventos del calendario principal del usuario de Google Calendar para un período de tiempo o una consulta específica. Útil para consultar la agenda.",
+    parameters: {
+      type: "object",
+      properties: {
+        time_min: {
+          type: "string",
+          description: "La fecha y hora de inicio mínima para filtrar eventos en formato ISO 8601 (ej: '2025-07-20T00:00:00Z'). Por defecto es la hora actual."
+        },
+        time_max: {
+          type: "string",
+          description: "La fecha y hora de fin máxima para filtrar eventos en formato ISO 8601 (ej: '2025-07-20T23:59:59Z'). Por defecto es 24 horas después de time_min."
+        },
+        query: {
+          type: "string",
+          description: "Una cadena de texto para buscar eventos por título, descripción o ubicación."
+        },
+        max_results: {
+          type: "number",
+          description: "El número máximo de eventos a devolver. Por defecto es 10.",
+          default: 10
+        },
+      },
+      required: []
+    }
+  }
+};
+
+// Calendar: 3. Actualizar Evento
+export const updateGoogleCalendarEventTool: Tool = {
+  type: "function",
+  function: {
+    name: "updateGoogleCalendarEvent",
+    description: "Actualiza los detalles de un evento existente en el calendario principal de Google Calendar. Requiere el ID del evento y los campos a modificar.",
+    parameters: {
+      type: "object",
+      properties: {
+        event_id: {
+          type: "string",
+          description: "El ID único del evento a actualizar."
+        },
+        summary: {
+          type: "string",
+          description: "El nuevo título o resumen del evento."
+        },
+        start_time: {
+          type: "string",
+          description: "La nueva fecha y hora de inicio en formato ISO 8601."
+        },
+        end_time: {
+          type: "string",
+          description: "La nueva fecha y hora de fin en formato ISO 8601."
+        },
+        description: {
+          type: "string",
+          description: "La nueva descripción del evento."
+        },
+        location: {
+          type: "string",
+          description: "La nueva ubicación del evento."
+        },
+        attendees: {
+          type: "array",
+          items: {
+            type: "string"
+          },
+          description: "Lista actualizada de direcciones de correo electrónico de los asistentes."
+        },
+      },
+      required: ["event_id"] // Requiere al menos el ID, los demás son opcionales para la actualización
+    }
+  }
+};
+
+// Calendar: 4. Eliminar Evento
+export const deleteGoogleCalendarEventTool: Tool = {
+  type: "function",
+  function: {
+    name: "deleteGoogleCalendarEvent",
+    description: "Elimina un evento específico del calendario principal del usuario de Google Calendar. Requiere el ID del evento.",
+    parameters: {
+      type: "object",
+      properties: {
+        event_id: {
+          type: "string",
+          description: "El ID único del evento a eliminar."
+        }
+      },
+      required: ["event_id"]
+    }
+  }
+};
+
+
+// --- DEFINICIONES DE HERRAMIENTAS DE ACCIÓN DE GOOGLE DRIVE ---
+
+// Drive: 1. Subir Archivo
+export const uploadGoogleDriveFileTool: Tool = {
+  type: "function",
+  function: {
+    name: "uploadGoogleDriveFile",
+    description: "Sube un archivo (documento o imagen) a Google Drive del usuario. Este asistente gestionará automáticamente la extracción del contenido del archivo adjunto proporcionado por el usuario. **NO NECESITAS PEDIR AL USUARIO EL CONTENIDO BASE64, NI INTENTAR GENERARLO.** Simplemente usa esta herramienta si el usuario ha adjuntado un archivo y su intención es subirlo a Drive. Proporciona el `filename`, `mime_type` (si puedes inferirlo del adjunto) y opcionalmente el `parent_folder_id`.",
+    parameters: {
+      type: "object",
+      properties: {
+        filename: {
+          type: "string",
+          description: "El nombre que se le dará al archivo en Google Drive (ej: 'Reporte Mensual.pdf'). Si el usuario proporciona un archivo adjunto, este debe ser el nombre original del archivo adjunto o un nombre apropiado derivado."
+        },
+        mime_type: {
+          type: "string",
+          description: "El tipo MIME del archivo (ej: 'application/pdf', 'image/png', 'text/plain'). Si el usuario proporciona un archivo adjunto, este debe ser el tipo MIME detectado del archivo adjunto. Ejemplos comunes: 'application/pdf', 'image/jpeg', 'image/png', 'text/plain', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' (para .docx), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' (para .xlsx)."
+        },
+        parent_folder_id: {
+          type: "string",
+          description: "El ID de la carpeta en Google Drive donde se subirá el archivo. Si no se proporciona, se subirá a la raíz de My Drive."
+        },
+        // ⭐ ¡IMPORTANTE! content_base64 ya no está aquí como un parámetro que el LLM deba generar.
+        // Se gestiona mediante la inyección en askCore.ts
+      },
+      required: ["filename", "mime_type"] // Solo estos son requeridos para que el LLM llame a la función
+    }
+  }
+};
+
+// Drive: 2. Listar Archivos/Carpetas
+export const listGoogleDriveFilesTool: Tool = {
+  type: "function",
+  function: {
+    name: "listGoogleDriveFiles",
+    description: "Lista archivos y carpetas en Google Drive del usuario. Se puede filtrar por consulta, tipo MIME o un ID de carpeta específica. Útil para buscar documentos o ver contenido de carpetas.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "Cadena de búsqueda para filtrar archivos por nombre o contenido (ej: 'type:document' o 'name contains \"reporte\"')."
+        },
+        mime_type: {
+          type: "string",
+          description: "Filtrar por tipo MIME (ej: 'application/vnd.google-apps.folder' para carpetas, 'application/pdf', 'image/jpeg')."
+        },
+        folder_id: {
+          type: "string",
+          description: "El ID de la carpeta específica para listar su contenido. Si no se proporciona, buscará en todo My Drive."
+        },
+        max_results: {
+          type: "number",
+          description: "El número máximo de archivos/carpetas a devolver. Por defecto es 10.",
+          default: 10
+        },
+      },
+      required: []
+    }
+  }
+};
+
+// Drive: 3. Compartir Archivo
+export const shareGoogleDriveFileTool: Tool = {
+  type: "function",
+  function: {
+    name: "shareGoogleDriveFile",
+    description: "Comparte un archivo o carpeta en Google Drive con una persona específica, otorgándole un rol (lector, editor, comentador).",
+    parameters: {
+      type: "object",
+      properties: {
+        file_id: {
+          type: "string",
+          description: "El ID del archivo o carpeta a compartir."
+        },
+        recipient_email: {
+          type: "string",
+          description: "La dirección de correo electrónico de la persona con la que se compartirá el archivo."
+        },
+        role: {
+          type: "string",
+          description: "El rol que se otorgará al destinatario (ej: 'reader', 'writer', 'commenter').",
+          enum: ["reader", "writer", "commenter"]
+        },
+      },
+      required: ["file_id", "recipient_email", "role"]
+    }
+  }
+};
+
+// Drive: 4. Crear Carpeta
+export const createGoogleDriveFolderTool: Tool = {
+  type: "function",
+  function: {
+    name: "createGoogleDriveFolder",
+    description: "Crea una nueva carpeta en Google Drive. Opcionalmente, puede especificar una carpeta padre.",
+    parameters: {
+      type: "object",
+      properties: {
+        folder_name: {
+          type: "string",
+          description: "El nombre de la nueva carpeta."
+        },
+        parent_folder_id: {
+          type: "string",
+          description: "El ID de la carpeta padre donde se creará la nueva carpeta. Si no se proporciona, se creará en la raíz de My Drive."
+        },
+      },
+      required: ["folder_name"]
+    }
+  }
+};
+
+// Drive: 5. Obtener Detalles de Archivo/Carpeta (incluye URL web)
+export const getGoogleDriveFileDetailsTool: Tool = {
+  type: "function",
+  function: {
+    name: "getGoogleDriveFileDetails",
+    description: "Obtiene detalles completos de un archivo o carpeta específica en Google Drive, incluyendo su URL de visualización web.",
+    parameters: {
+      type: "object",
+      properties: {
+        file_id: {
+          type: "string",
+          description: "El ID del archivo o carpeta de Google Drive."
+        },
+      },
+      required: ["file_id"]
+    }
+  }
 };
 
 
@@ -550,7 +824,6 @@ export const allAvailableTools: Tool[] = [
   fulfillShopifyOrderTool,
   getShopifyProductDetailsTool,
   searchShopifyProductTool,
-  // --- Nuevas herramientas de Gmail ---
   sendGmailEmailTool,
   listGmailEmailsTool,
   readGmailEmailTool,
@@ -559,4 +832,15 @@ export const allAvailableTools: Tool[] = [
   addGmailLabelToEmailTool,
   removeGmailLabelFromEmailTool,
   listGmailLabelsTool,
+  // --- Nuevas herramientas de Google Calendar ---
+  createGoogleCalendarEventTool,
+  listGoogleCalendarEventsTool,
+  updateGoogleCalendarEventTool,
+  deleteGoogleCalendarEventTool,
+  // --- Nuevas herramientas de Google Drive ---
+  uploadGoogleDriveFileTool,
+  listGoogleDriveFilesTool,
+  shareGoogleDriveFileTool,
+  createGoogleDriveFolderTool,
+  getGoogleDriveFileDetailsTool,
 ];
