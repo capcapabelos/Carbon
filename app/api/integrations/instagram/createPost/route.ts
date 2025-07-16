@@ -119,7 +119,8 @@ export async function POST(req: Request) {
     }
 
     // 2. Publicar el post
-    console(`Publicando post en Instagram para usuario ${userId} con creation_id: ${creationId}...`);
+    // ⭐ CORRECCIÓN QUIRÚRGICA: Cambiar console(...) a console.log(...)
+    console.log(`Publicando post en Instagram para usuario ${userId} con creation_id: ${creationId}...`);
     const publishResponse = await axios.post(
       `https://graph.facebook.com/${FACEBOOK_GRAPH_API_VERSION}/${instagramBusinessAccountId}/media_publish`,
       {
