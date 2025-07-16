@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
   try {
     const { data: connectionData, error: fetchError } = await supabase
       .from('api_connections')
-      .select('access_token, refresh_token, expires_at') // No necesitamos profile_email aquí
+      .select('access_token, refresh_token, expires_at')
       .eq('user_id', userId)
       .eq('service_type', 'gmail')
       .single();
@@ -108,10 +108,12 @@ export async function GET(req: NextRequest) {
           userId: 'me',
           id: message.id,
           format: 'metadata',
-          headers: ['Subject', 'From', 'Date'],
+          // ⭐ REMOVED 'headers' PROPERTY HERE
         });
 
         const payload = msgDetailsResponse.data.payload;
+        // Even with format: 'metadata', `headers` might be undefined if there's an issue with the message.
+        // Keep the optional chaining for safety.
         const headers = payload?.headers;
 
         const subject = headers?.find(h => h.name === 'Subject')?.value || 'No Subject';
