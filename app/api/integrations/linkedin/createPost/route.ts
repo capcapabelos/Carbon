@@ -11,7 +11,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ status: "error", message: "User ID missing" }, { status: 401 });
   }
 
-  const { text_content, visibility = "PUBLIC", target_urn, share_url, image_url, image_base64 } = await req.json();
+  // ⭐ CORRECCIÓN QUIRÚRGICA: Cambiar 'const' a 'let' para share_url
+  let { text_content, visibility = "PUBLIC", target_urn, share_url, image_url, image_base64 } = await req.json();
 
   if (!text_content && !share_url && !image_url && !image_base64) {
     return NextResponse.json({ status: "error", message: "Se requiere 'text_content', 'share_url', 'image_url' o 'image_base64' para crear un post." }, { status: 400 });
@@ -121,7 +122,6 @@ export async function POST(req: Request) {
             // Tendrías que descargarla con Axios: `const imgBuffer = await axios.get(image_url, { responseType: 'arraybuffer' });`
             // y luego usar `axios.put(uploadUrl, imgBuffer.data, ...);`
             // Por ahora, asumiremos que image_url se usará en share_content si no hay base64.
-            console.warn("Advertencia: LinkedIn API no soporta subir directamente una imagen desde 'image_url' sin descargarla primero. Usando image_url como 'share_url' si no se proporciona image_base64.");
             share_url = image_url; // Re-asignar para usarlo como share_url en el post
             assetUrn = undefined; // No hay activo subido en este caso
         }
