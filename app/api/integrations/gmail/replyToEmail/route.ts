@@ -84,7 +84,7 @@ export async function POST(req: NextRequest) {
       userId: 'me',
       id: email_id,
       format: 'metadata',
-      headers: ['From', 'Subject', 'References', 'In-Reply-To', 'To', 'Cc'],
+      // ⭐ ELIMINADO: 'headers: ['From', 'Subject', 'References', 'In-Reply-To', 'To', 'Cc']'
     });
 
     const originalHeaders = originalMessage.data.payload?.headers;
@@ -152,11 +152,10 @@ export async function POST(req: NextRequest) {
     });
 
     console.log(`✅ Respuesta enviada con éxito al correo ID ${email_id} para el usuario ${userId}`);
-    // ⭐ CAMBIO AQUÍ: Añadir detalles clave a la respuesta para el LLM
     return NextResponse.json({
       status: "success",
       message: `Respuesta enviada con éxito al correo ID ${email_id}.`,
-      action_details: { // Nuevo campo con detalles para el LLM
+      action_details: {
         replied_to_email_id: email_id,
         reply_subject: replySubject,
         recipients: replyTo,
