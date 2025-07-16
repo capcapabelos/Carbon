@@ -14,7 +14,9 @@ export interface Tool {
           type: "string" | "number" | "boolean" | "array" | "object";
           description: string;
           enum?: string[]; // Si el parámetro tiene valores predefinidos
-          // --- CAMBIO CLAVE AQUÍ ---
+          // --- CAMBIO CLAVE AQUÍ: AÑADIMOS 'default?' ---
+          default?: string | number | boolean; // Permite un valor por defecto para el parámetro
+          // --- FIN CAMBIO CLAVE ---
           items?: { // Añade la propiedad 'items' para arrays
             type: "string" | "number" | "boolean" | "array" | "object";
             description?: string;
@@ -27,6 +29,7 @@ export interface Tool {
               type: "string" | "number" | "boolean" | "array" | "object";
               description: string;
               enum?: string[];
+              default?: string | number | boolean; // También para propiedades anidadas si aplica
               items?: { // Permite items anidados también
                 type: "string" | "number" | "boolean" | "array" | "object";
                 description?: string;
@@ -36,14 +39,12 @@ export interface Tool {
               };
             };
           };
-          // --- FIN CAMBIO CLAVE ---
         };
       };
       required?: string[]; // Parámetros obligatorios
     };
   };
 }
-
 // --- Definiciones de Herramientas de "Conexión Base" para tus 8 Aplicaciones ---
 
 export const notionConnectTool: Tool = {
