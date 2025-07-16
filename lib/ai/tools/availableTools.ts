@@ -974,7 +974,8 @@ export const getInstagramPostInsightsTool: Tool = {
           type: "array",
           items: { type: "string" },
           description: "Lista de métricas a obtener (ej: 'likes', 'comments_count', 'reach', 'impressions').",
-          default: ["likes", "comments_count", "reach", "impressions"]
+          // ⭐ CORRECCIÓN QUIRÚRGICA: Eliminar la propiedad 'default' aquí
+          // default: ["likes", "comments_count", "reach", "impressions"] 
         }
       },
       required: ["instagram_media_id", "facebook_page_id"]
