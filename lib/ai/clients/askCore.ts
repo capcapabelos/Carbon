@@ -3,7 +3,7 @@ import OpenAI from 'openai';
 import { Stream } from 'openai/streaming';
 
 import type { Role, ContentPart, ChatMessage } from '@/lib/ai/types';
-import type { Tool } from '@/lib/ai/tools/availableTools';
+import type { Tool } from '@/lib/ai/tools/availableTools'; // Asegúrate de que esta ruta sea correcta
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
@@ -11,7 +11,7 @@ const openai = new OpenAI({
 
 const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000';
 
-// Definiciones de sobrecarga
+// Definiciones de sobrecarga (sin cambios)
 export async function askCoreAI(input: {
   messages: ChatMessage[];
   model: string;
@@ -71,6 +71,7 @@ export async function askCoreAI({
       }),
     };
 
+    // Primera llamada para ver si el modelo sugiere herramientas
     const initialNonStreamingCompletion = await openai.chat.completions.create({
       ...baseCompletionParams,
       stream: false,
@@ -84,13 +85,28 @@ export async function askCoreAI({
       const toolCallResponses = [];
       for (const toolCall of toolCalls) {
         const functionName = toolCall.function.name;
-        const functionArgs = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) : {};
+        // Manejar posibles errores en JSON.parse
+        let functionArgs: Record<string, any>;
+        try {
+          functionArgs = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) : {};
+        } catch (parseError) {
+          console.error(`❌ Error al parsear argumentos JSON para ${functionName}:`, parseError);
+          toolCallResponses.push({
+            tool_call_id: toolCall.id,
+            role: "tool",
+            name: functionName,
+            content: JSON.stringify({ status: "error", message: `Invalid arguments provided to tool: ${toolCall.function.arguments}` }),
+          });
+          continue; // Pasa a la siguiente tool call
+        }
+
 
         console.log(`➡️ Intentando ejecutar la función: ${functionName} con argumentos:`, functionArgs);
 
         let toolResult: any;
 
         async function callInternalIntegrationApi(endpoint: string, userId: string, method: string = 'GET', body?: any) {
+          // Si es GET, los argumentos deben ir en la URL
           const queryParams = method === 'GET' && body ? `?${new URLSearchParams(body).toString()}` : '';
           const fullUrl = `${BASE_URL}${endpoint}${queryParams}`;
 
@@ -116,15 +132,16 @@ export async function askCoreAI({
               } catch (parseError) {
                 errorData = await response.text();
               }
-              console.error(`🚨 Error en la API interna ${fullUrl}:`, errorData);
-              throw new Error(typeof errorData === 'object' && errorData.message ? errorData.message : `Error desconocido (${response.status}) de la API interna.`);
+              console.error(`🚨 Error en la API interna ${fullUrl} (${response.status}):`, errorData);
+              // Lanza un error para que el catch externo lo capture y reporte al LLM
+              throw new Error(typeof errorData === 'object' && errorData.message ? errorData.message : `Error desconocido (${response.status}) de la API interna: ${JSON.stringify(errorData)}`);
             }
             const data = await response.json();
             console.log(`✅ Respuesta de la API interna ${fullUrl}:`, data);
             return data;
           } catch (fetchError: any) {
             console.error(`❌ Fallo en la llamada fetch a ${fullUrl}:`, fetchError);
-            throw fetchError;
+            throw fetchError; // Re-lanza para que el try-catch de la tool lo maneje
           }
         }
 
@@ -144,10 +161,10 @@ export async function askCoreAI({
               toolResult = await callInternalIntegrationApi('/api/integrations/facebook/checkConnection', userId);
               break;
             case "checkGoogleDriveConnection":
-              toolResult = await callInternalIntegrationApi('/api/integrations/google-drive/checkConnection', userId);
+              toolResult = await callInternalIntegrationApi('/api/integrations/drive/checkConnection', userId); // Renombrado a 'drive'
               break;
             case "checkGoogleCalendarConnection":
-              toolResult = await callInternalIntegrationApi('/api/integrations/google-calendar/checkConnection', userId);
+              toolResult = await callInternalIntegrationApi('/api/integrations/calendar/checkConnection', userId); // Renombrado a 'calendar'
               break;
             case "checkGmailConnection":
               toolResult = await callInternalIntegrationApi('/api/integrations/gmail/checkConnection', userId);
@@ -157,7 +174,6 @@ export async function askCoreAI({
               break;
 
             // --- Casos de Acciones de Shopify ---
-
             case "createShopifyProduct":
               const { name, price, description, image_base64 } = functionArgs;
               toolResult = await callInternalIntegrationApi(
@@ -167,7 +183,6 @@ export async function askCoreAI({
                 { name, price, description, image_base64 }
               );
               break;
-
             case "getShopifySalesSummary":
               const { period } = functionArgs;
               toolResult = await callInternalIntegrationApi(
@@ -177,7 +192,6 @@ export async function askCoreAI({
                 { period }
               );
               break;
-
             case "getShopifyOrders":
               const { status, limit } = functionArgs;
               toolResult = await callInternalIntegrationApi(
@@ -187,7 +201,6 @@ export async function askCoreAI({
                 { status, limit }
               );
               break;
-
             case "updateShopifyProductStock":
               const { productId: stockProductId, newStock } = functionArgs;
               toolResult = await callInternalIntegrationApi(
@@ -197,7 +210,6 @@ export async function askCoreAI({
                 { productId: stockProductId, newStock }
               );
               break;
-
             case "updateShopifyProductPrice":
               const { productId: priceProductId, newPrice } = functionArgs;
               toolResult = await callInternalIntegrationApi(
@@ -207,7 +219,6 @@ export async function askCoreAI({
                 { productId: priceProductId, newPrice }
               );
               break;
-
             case "publishShopifyProduct":
               const { productId: publishProductId, status: publishStatus } = functionArgs;
               toolResult = await callInternalIntegrationApi(
@@ -217,7 +228,6 @@ export async function askCoreAI({
                 { productId: publishProductId, status: publishStatus }
               );
               break;
-
             case "fulfillShopifyOrder":
               const { orderId, trackingNumber, trackingCompany } = functionArgs;
               toolResult = await callInternalIntegrationApi(
@@ -227,7 +237,6 @@ export async function askCoreAI({
                 { orderId, trackingNumber, trackingCompany }
               );
               break;
-
             case "getShopifyProductDetails":
               const { productId: detailsProductId } = functionArgs;
               toolResult = await callInternalIntegrationApi(
@@ -237,15 +246,85 @@ export async function askCoreAI({
                 { productId: detailsProductId }
               );
               break;
-            
-            // ⭐ NUEVO CASE QUIRÚRGICO: searchShopifyProduct
             case "searchShopifyProduct":
-              const { query } = functionArgs;
+              const { query: searchQuery } = functionArgs;
               toolResult = await callInternalIntegrationApi(
                 '/api/integrations/shopify/searchProduct',
                 userId,
                 'GET',
-                { query }
+                { query: searchQuery }
+              );
+              break;
+
+            // --- CASOS DE ACCIONES DE GMAIL (NUEVO) ---
+            case "sendGmailEmail":
+              const { to, subject, body, cc, bcc, attachments } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/gmail/sendEmail',
+                userId,
+                'POST',
+                { to, subject, body, cc, bcc, attachments }
+              );
+              break;
+            case "listGmailEmails":
+              const { query: emailQuery, max_results: emailMaxResults, labels: emailLabels } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/gmail/listEmails',
+                userId,
+                'GET',
+                { query: emailQuery, max_results: emailMaxResults, labels: emailLabels }
+              );
+              break;
+            case "readGmailEmail":
+              const { email_id: readEmailId } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/gmail/readEmail',
+                userId,
+                'GET',
+                { email_id: readEmailId }
+              );
+              break;
+            case "createGmailDraft":
+              const { to: draftTo, subject: draftSubject, body: draftBody, cc: draftCc, bcc: draftBcc, attachments: draftAttachments } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/gmail/createDraft',
+                userId,
+                'POST',
+                { to: draftTo, subject: draftSubject, body: draftBody, cc: draftCc, bcc: draftBcc, attachments: draftAttachments }
+              );
+              break;
+            case "replyToGmailEmail":
+              const { email_id: replyEmailId, body: replyBody, reply_all: replyAll } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/gmail/replyToEmail',
+                userId,
+                'POST',
+                { email_id: replyEmailId, body: replyBody, reply_all: replyAll }
+              );
+              break;
+            case "addGmailLabelToEmail":
+              const { email_id: addLabelEmailId, label_name: addLabelName } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/gmail/addLabelToEmail',
+                userId,
+                'POST',
+                { email_id: addLabelEmailId, label_name: addLabelName }
+              );
+              break;
+            case "removeGmailLabelFromEmail":
+              const { email_id: removeLabelEmailId, label_name: removeLabelName } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/gmail/removeLabelFromEmail',
+                userId,
+                'POST',
+                { email_id: removeLabelEmailId, label_name: removeLabelName }
+              );
+              break;
+            case "listGmailLabels":
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/gmail/listLabels',
+                userId,
+                'GET'
               );
               break;
 
@@ -309,6 +388,7 @@ export async function askCoreAI({
       }
 
     } else {
+      // Si no se sugieren herramientas, procede con la respuesta normal del LLM
       if (stream) {
         const finalStreamingCompletionStream: Stream<OpenAI.Chat.Completions.ChatCompletionChunk> = await openai.chat.completions.create({
           ...baseCompletionParams,

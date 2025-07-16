@@ -14,6 +14,29 @@ export interface Tool {
           type: "string" | "number" | "boolean" | "array" | "object";
           description: string;
           enum?: string[]; // Si el parámetro tiene valores predefinidos
+          // --- CAMBIO CLAVE AQUÍ ---
+          items?: { // Añade la propiedad 'items' para arrays
+            type: "string" | "number" | "boolean" | "array" | "object";
+            description?: string;
+            enum?: string[];
+            properties?: { [key: string]: any }; // Añade 'properties' para objetos dentro de arrays
+            required?: string[];
+          };
+          properties?: { // Añade la propiedad 'properties' para objetos directos
+            [key: string]: {
+              type: "string" | "number" | "boolean" | "array" | "object";
+              description: string;
+              enum?: string[];
+              items?: { // Permite items anidados también
+                type: "string" | "number" | "boolean" | "array" | "object";
+                description?: string;
+                enum?: string[];
+                properties?: { [key: string]: any };
+                required?: string[];
+              };
+            };
+          };
+          // --- FIN CAMBIO CLAVE ---
         };
       };
       required?: string[]; // Parámetros obligatorios
@@ -321,7 +344,7 @@ export const getShopifyProductDetailsTool: Tool = {
   }
 };
 
-// ⭐ NUEVA HERRAMIENTA: Shopify - Buscar Productos por Nombre
+// Shopify: 9. Buscar Productos por Nombre
 export const searchShopifyProductTool: Tool = {
   type: "function",
   function: {
@@ -338,6 +361,172 @@ export const searchShopifyProductTool: Tool = {
       required: ["query"]
     }
   }
+};
+
+// --- DEFINICIONES DE HERRAMIENTAS DE ACCIÓN DE GMAIL ---
+
+// Gmail: 1. Enviar Email
+export const sendGmailEmailTool: Tool = {
+  type: "function",
+  function: {
+    name: "sendGmailEmail",
+    description: "Envía un correo electrónico a uno o varios destinatarios. Incluye opciones para asunto, cuerpo, CC, BCC y adjuntos.",
+    parameters: {
+      type: "object",
+      properties: {
+        to: { type: "array", items: { type: "string" }, description: "Lista de direcciones de correo electrónico de los destinatarios principales." },
+        subject: { type: "string", description: "El asunto del correo electrónico." },
+        body: { type: "string", description: "El contenido del cuerpo del correo electrónico (puede ser HTML o texto plano)." },
+        cc: { type: "array", items: { type: "string" }, description: "Lista opcional de direcciones de correo electrónico para copia (CC)." },
+        bcc: { type: "array", items: { type: "string" }, description: "Lista opcional de direcciones de correo electrónico para copia oculta (BCC)." },
+        attachments: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              filename: { type: "string", description: "El nombre del archivo adjunto." },
+              content: { type: "string", description: "El contenido del archivo adjunto codificado en base64." },
+            },
+            required: ["filename", "content"],
+          },
+          description: "Lista opcional de archivos adjuntos. Cada objeto debe tener `filename` y `content` (base64)."
+        },
+      },
+      required: ["to", "subject", "body"],
+    },
+  },
+};
+
+// Gmail: 2. Listar Emails
+export const listGmailEmailsTool: Tool = {
+  type: "function",
+  function: {
+    name: "listGmailEmails",
+    description: "Lista correos electrónicos de la bandeja de entrada o de una búsqueda específica. Permite filtrar por cadena de búsqueda o etiquetas.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: 'Cadena de búsqueda para filtrar correos (ej. "de:remitente@ejemplo.com", "asunto:reunión", "in:inbox", "is:unread").' },
+        max_results: { type: "number", description: "El número máximo de correos a devolver. Por defecto es 10.", default: 10 },
+        labels: { type: "array", items: { type: "string" }, description: 'Lista de etiquetas para filtrar los correos (ej. ["INBOX", "UNREAD", "STARRED"]).' },
+      },
+      required: [],
+    },
+  },
+};
+
+// Gmail: 3. Leer Email
+export const readGmailEmailTool: Tool = {
+  type: "function",
+  function: {
+    name: "readGmailEmail",
+    description: "Lee el contenido completo de un correo electrónico específico. Requiere el ID único del correo.",
+    parameters: {
+      type: "object",
+      properties: {
+        email_id: { type: "string", description: "El ID único del correo electrónico a leer." },
+      },
+      required: ["email_id"],
+    },
+  },
+};
+
+// Gmail: 4. Crear Borrador de Email
+export const createGmailDraftTool: Tool = {
+  type: "function",
+  function: {
+    name: "createGmailDraft",
+    description: "Crea un borrador de correo electrónico con destinatarios, asunto, cuerpo y adjuntos opcionales.",
+    parameters: {
+      type: "object",
+      properties: {
+        to: { type: "array", items: { type: "string" }, description: "Lista de direcciones de correo electrónico de los destinatarios principales." },
+        subject: { type: "string", description: "El asunto del borrador." },
+        body: { type: "string", description: "El contenido del cuerpo del borrador (puede ser HTML o texto plano)." },
+        cc: { type: "array", items: { type: "string" }, description: "Lista opcional de direcciones de correo electrónico para copia (CC)." },
+        bcc: { type: "array", items: { type: "string" }, description: "Lista opcional de direcciones de correo electrónico para copia oculta (BCC)." },
+        attachments: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              filename: { type: "string", description: "El nombre del archivo adjunto." },
+              content: { type: "string", description: "El contenido del archivo adjunto codificado en base64." },
+            },
+            required: ["filename", "content"],
+          },
+          description: "Lista opcional de archivos adjuntos."
+        },
+      },
+      required: [], // Los campos son opcionales para crear un borrador vacío
+    },
+  },
+};
+
+// Gmail: 5. Responder Email
+export const replyToGmailEmailTool: Tool = {
+  type: "function",
+  function: {
+    name: "replyToGmailEmail",
+    description: "Responde a un correo electrónico existente. Permite responder a todos los destinatarios originales.",
+    parameters: {
+      type: "object",
+      properties: {
+        email_id: { type: "string", description: "El ID del correo electrónico al que se desea responder." },
+        body: { type: "string", description: "El contenido del cuerpo de la respuesta." },
+        reply_all: { type: "boolean", description: "Si es verdadero, responde a todos los destinatarios originales (incluyendo CC). Por defecto es falso.", default: false },
+      },
+      required: ["email_id", "body"],
+    },
+  },
+};
+
+// Gmail: 6. Añadir Etiqueta a Email
+export const addGmailLabelToEmailTool: Tool = {
+  type: "function",
+  function: {
+    name: "addGmailLabelToEmail",
+    description: "Añade una etiqueta a un correo electrónico específico. Requiere el ID del correo y el nombre de la etiqueta.",
+    parameters: {
+      type: "object",
+      properties: {
+        email_id: { type: "string", description: "El ID del correo electrónico al que se desea añadir la etiqueta." },
+        label_name: { type: "string", description: "El nombre de la etiqueta a añadir (ej. 'Importante', 'Trabajo')." },
+      },
+      required: ["email_id", "label_name"],
+    },
+  },
+};
+
+// Gmail: 7. Eliminar Etiqueta de Email
+export const removeGmailLabelFromEmailTool: Tool = {
+  type: "function",
+  function: {
+    name: "removeGmailLabelFromEmail",
+    description: "Elimina una etiqueta de un correo electrónico específico. Requiere el ID del correo y el nombre de la etiqueta.",
+    parameters: {
+      type: "object",
+      properties: {
+        email_id: { type: "string", description: "El ID del correo electrónico del que se desea eliminar la etiqueta." },
+        label_name: { type: "string", description: "El nombre de la etiqueta a eliminar." },
+      },
+      required: ["email_id", "label_name"],
+    },
+  },
+};
+
+// Gmail: 8. Listar Etiquetas
+export const listGmailLabelsTool: Tool = {
+  type: "function",
+  function: {
+    name: "listGmailLabels",
+    description: "Lista todas las etiquetas disponibles en la cuenta de Gmail del usuario.",
+    parameters: {
+      type: "object",
+      properties: {}, // No requiere parámetros
+      required: [],
+    },
+  },
 };
 
 
@@ -359,5 +548,14 @@ export const allAvailableTools: Tool[] = [
   publishShopifyProductTool,
   fulfillShopifyOrderTool,
   getShopifyProductDetailsTool,
-  searchShopifyProductTool, // ¡Añadida la nueva herramienta de búsqueda!
+  searchShopifyProductTool,
+  // --- Nuevas herramientas de Gmail ---
+  sendGmailEmailTool,
+  listGmailEmailsTool,
+  readGmailEmailTool,
+  createGmailDraftTool,
+  replyToGmailEmailTool,
+  addGmailLabelToEmailTool,
+  removeGmailLabelFromEmailTool,
+  listGmailLabelsTool,
 ];

@@ -6,7 +6,7 @@ import supabaseAdmin from '@/lib/db/client'; // Necesario para consultar permiso
 type ToneType = 'friendly' | 'professional' | 'playful' | 'direct';
 
 const defaultToneInstructions: Record<ToneType, string> = {
-  friendly: 'Use a warm, friendly, helpful, and ambitious tone',
+  friendly: 'Use a warm, friendly, helpful, and ambitious tone, Cuando ejecutes una herramienta con éxito, confirma la acción al usuario de forma clara',
   professional: 'Use a formal, concise and business-like tone.',
   playful: 'Use light-hearted language, emojis and humor where appropriate.',
   direct: 'Be short, clear and to the point.',

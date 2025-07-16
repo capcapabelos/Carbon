@@ -1,9 +1,8 @@
 // app/api/integrations/gmail/callback/route.ts
 import { NextResponse } from 'next/server';
-// CAMBIO CLAVE: Importa el cliente de Supabase
 import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
-
 import { getGmailOAuthClient } from '@/lib/google-auth';
+import { google } from 'googleapis'; // Importar google para acceder a google.oauth2
 
 export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
@@ -16,7 +15,6 @@ export async function GET(request: Request) {
         if (errorFromGoogle) {
             console.error('Gmail OAuth error from Google redirect:', errorFromGoogle);
             if (userId) {
-                // CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().upsert()`
                 await supabaseAdmin
                     .from('api_connections')
                     .upsert(
@@ -26,7 +24,7 @@ export async function GET(request: Request) {
                             connection_status: 'error',
                             error: `OAuth error from Google: ${errorFromGoogle}`,
                             updated_at: new Date().toISOString(),
-                            created_at: new Date().toISOString(), // Para nuevas inserciones
+                            created_at: new Date().toISOString(),
                         },
                         {
                             onConflict: 'user_id,service_type',
@@ -54,7 +52,24 @@ export async function GET(request: Request) {
 
         console.log('Received Gmail tokens:', tokens);
 
-        // CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().upsert()`
+        // ⭐ NUEVA LÓGICA: Obtener el email del usuario
+        let userEmail: string | null = null;
+        if (tokens.access_token) {
+            client.setCredentials(tokens); // Establecer credenciales para obtener user info
+            try {
+                const oauth2 = google.oauth2({
+                    auth: client,
+                    version: 'v2',
+                });
+                const userInfo = await oauth2.userinfo.get();
+                userEmail = userInfo.data.email || null;
+                console.log('Obtained user email:', userEmail);
+            } catch (userInfoError) {
+                console.error('Error fetching user info (email) from Google:', userInfoError);
+                // No es un error crítico para la conexión, pero se loguea.
+            }
+        }
+
         await supabaseAdmin
             .from('api_connections')
             .upsert(
@@ -64,9 +79,10 @@ export async function GET(request: Request) {
                     connection_status: 'connected',
                     access_token: tokens.access_token,
                     refresh_token: tokens.refresh_token || null,
-                    expires_at: tokens.expiry_date ? new Date(tokens.expiry_date).toISOString() : null, // Guardar como ISO string
+                    expires_at: tokens.expiry_date ? new Date(tokens.expiry_date).toISOString() : null,
+                    profile_email: userEmail, // ⭐ CAMBIO CLAVE: Guardar en profile_email
                     updated_at: new Date().toISOString(),
-                    created_at: new Date().toISOString(), // Para nuevas inserciones
+                    created_at: new Date().toISOString(),
                 },
                 {
                     onConflict: 'user_id,service_type',
@@ -83,7 +99,6 @@ export async function GET(request: Request) {
 
         if (userId) {
             try {
-                // CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().upsert()`
                 await supabaseAdmin
                     .from('api_connections')
                     .upsert(
@@ -93,7 +108,7 @@ export async function GET(request: Request) {
                             connection_status: 'error',
                             error: errorMessage,
                             updated_at: new Date().toISOString(),
-                            created_at: new Date().toISOString(), // Para nuevas inserciones
+                            created_at: new Date().toISOString(),
                         },
                         {
                             onConflict: 'user_id,service_type',
@@ -110,7 +125,6 @@ export async function GET(request: Request) {
     }
 }
 
-// Explicitly declare other unsupported methods
 export async function POST() {
     return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
 }
