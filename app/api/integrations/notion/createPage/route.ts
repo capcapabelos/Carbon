@@ -18,7 +18,7 @@ export async function POST(req: Request) {
   try {
     const { data: connectionData, error: fetchError } = await supabase
       .from('api_connections')
-      .select('access_token, workspace_id, bot_id') // Asegúrate de seleccionar workspace_id y bot_id si los necesitas
+      .select('access_token, workspace_id, bot_id')
       .eq('user_id', userId)
       .eq('service_type', 'notion')
       .single();
@@ -40,7 +40,6 @@ export async function POST(req: Request) {
         parent = { page_id: parent_id };
       }
     } else {
-        // Esta validación ya la hace el LLM gracias a la herramienta, pero se mantiene como doble chequeo.
         return NextResponse.json({ status: "error", message: "Para crear una página en Notion, necesito el ID de la página o base de datos padre. Por favor, especifica dónde quieres crearla." }, { status: 400 });
     }
 
@@ -83,17 +82,16 @@ export async function POST(req: Request) {
 
     console.log(`Página de Notion "${title}" creada exitosamente para el usuario ${userId}. ID: ${response.id}`);
 
-    // ⭐ CORRECCIÓN QUIRÚRGICA: Construir la URL de la página correctamente.
-    // La API devuelve response.url para páginas (no necesariamente en la respuesta de create,
-    // pero sí cuando se consulta una página existente). Aquí, si la URL no viene, la construimos.
-    const pageUrl = response.url || `https://www.notion.so/${response.id.replace(/-/g, '')}`;
+    // ⭐ CORRECCIÓN QUIRÚRGICA: Construir la URL de la página directamente usando el ID.
+    // La URL pública de Notion siempre sigue este patrón.
+    const pageUrl = `https://www.notion.so/${response.id.replace(/-/g, '')}`;
 
 
     return NextResponse.json({
       status: "success",
       message: `¡Página "${title}" creada exitosamente en Notion!`,
       page_id: response.id,
-      page_url: pageUrl, // Usamos la URL construida/obtenida
+      page_url: pageUrl, // Usamos la URL construida
     }, { status: 200 });
 
   } catch (e: any) {
