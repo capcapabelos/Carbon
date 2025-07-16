@@ -1068,7 +1068,8 @@ export const createFacebookPagePostTool: Tool = {
 };
 
 // Facebook: 2. Obtener Métricas de Página
-export const getFacebookPageInsightsTool: Tool = {
+
+  export const getFacebookPageInsightsTool: Tool = {
   type: "function",
   function: {
     name: "getFacebookPageInsights",
@@ -1084,7 +1085,8 @@ export const getFacebookPageInsightsTool: Tool = {
           type: "array",
           items: { type: "string" },
           description: "Lista de métricas a obtener (ej: 'page_fans', 'page_impressions', 'page_post_engagements').",
-          default: ["page_fans", "page_impressions", "page_post_engagements"]
+          // ⭐ CORRECCIÓN QUIRÚRGICA: Eliminar la propiedad 'default' aquí
+          // default: ["page_fans", "page_impressions", "page_post_engagements"]
         },
         period: {
           type: "string",
