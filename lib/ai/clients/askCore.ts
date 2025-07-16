@@ -414,51 +414,38 @@ export async function askCoreAI({
 
             // --- CASOS DE ACCIONES DE GOOGLE DRIVE ---
             case "uploadGoogleDriveFile":
-              // Estos son los únicos argumentos que el LLM debería proporcionar ahora
-              const { filename: driveFilename, mime_type: driveMimeType, parent_folder_id: driveParentFolderId } = functionArgs;
+              // ⭐ CORRECCIÓN QUIRÚRGICA: Cambiar 'const' a 'let' para driveFilename y driveMimeType
+              let { filename: driveFilename, mime_type: driveMimeType, parent_folder_id: driveParentFolderId } = functionArgs;
 
-              let finalDriveContentBase64: string | undefined; // Ahora siempre será undefined inicialmente desde functionArgs
-              let finalDriveFilename = driveFilename;
-              let finalDriveMimeType = driveMimeType;
+              let finalDriveContentBase64: string | undefined;
 
-              // ⭐ La inyección sigue siendo CRÍTICA y ahora SIEMPRE se ejecutará aquí.
               if (files && files.length > 0) {
                   console.log("Detectado tool call para uploadGoogleDriveFile, inyectando base64 de archivos adjuntos del frontend.");
-                  const firstAttachedFile = files[0]; // Asume el primer archivo adjunto
+                  const firstAttachedFile = files[0];
                   finalDriveContentBase64 = firstAttachedFile.base64;
-                  finalDriveFilename = finalDriveFilename || firstAttachedFile.name;
-                  finalDriveMimeType = finalDriveMimeType || firstAttachedFile.type;
+                  // Si el LLM no proporcionó el filename/mime_type, lo tomamos del archivo adjunto
+                  if (!driveFilename) driveFilename = firstAttachedFile.name;
+                  if (!driveMimeType) driveMimeType = firstAttachedFile.type;
               }
 
-              // Validaciones finales antes de llamar a la API interna
               if (!finalDriveContentBase64) {
                   toolResult = { status: "error", message: "Para subir el archivo a Google Drive, necesito el contenido del archivo en Base64. Por favor, asegúrate de adjuntar el archivo directamente en la conversación." };
                   break;
               }
-              if (!finalDriveFilename) {
+              if (!driveFilename) {
                   toolResult = { status: "error", message: "No se pudo determinar el nombre del archivo para subir a Google Drive. Por favor, asegúrate de que el archivo adjunto tiene un nombre." };
                   break;
               }
-               if (!finalDriveMimeType) {
+              if (!driveMimeType) {
                   toolResult = { status: "error", message: "No se pudo determinar el tipo MIME del archivo para subir a Google Drive. Por favor, asegúrate de que el archivo adjunto tiene un tipo MIME válido." };
                   break;
+
               }
-
-
               toolResult = await callInternalIntegrationApi(
                   '/api/integrations/drive/uploadFile',
                   userId,
                   'POST',
-                  { filename: finalDriveFilename, mime_type: finalDriveMimeType, content_base64: finalDriveContentBase64, parent_folder_id: driveParentFolderId }
-              );
-              break;
-
-
-              toolResult = await callInternalIntegrationApi(
-                  '/api/integrations/drive/uploadFile',
-                  userId,
-                  'POST',
-                  { filename: finalDriveFilename, mime_type: finalDriveMimeType, content_base64: finalDriveContentBase64, parent_folder_id: driveParentFolderId }
+                  { filename: driveFilename, mime_type: driveMimeType, content_base64: finalDriveContentBase64, parent_folder_id: driveParentFolderId }
               );
               break;
             case "listGoogleDriveFiles":
@@ -497,7 +484,153 @@ export async function askCoreAI({
                 { file_id: driveFileDetailsId }
               );
               break;
+            
+            // --- CASOS DE ACCIONES DE NOTION ---
+            case "createNotionPage":
+              const { title, content, parent_id, is_database_item, properties } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/notion/createPage',
+                userId,
+                'POST',
+                { title, content, parent_id, is_database_item, properties }
+              );
+              break;
+            case "updateNotionPage":
+              const { page_id: notionPageId, new_content, properties_to_update } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/notion/updatePage',
+                userId,
+                'POST',
+                { page_id: notionPageId, new_content, properties_to_update }
+              );
+              break;
+            case "searchNotion":
+              const { query: notionSearchQuery, filter_property } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/notion/search',
+                userId,
+                'GET',
+                { query: notionSearchQuery, filter_property }
+              );
+              break;
+            case "getNotionPageContent":
+              const { page_id: notionContentPageId } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/notion/getPageContent',
+                userId,
+                'GET',
+                { page_id: notionContentPageId }
+              );
+              break;
 
+            // --- CASOS DE ACCIONES DE INSTAGRAM ---
+            case "createInstagramPost":
+              const { facebook_page_id, media_url, caption, is_video, image_base64: instaImageBase64 } = functionArgs;
+              // No es necesario redeclarar instagramMediaUrl aquí, se pasa directamente media_url o se gestiona en el endpoint.
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/instagram/createPost',
+                userId,
+                'POST',
+                { facebook_page_id, media_url, caption, is_video, image_base64: instaImageBase64 }
+              );
+              break;
+            case "getInstagramPostInsights":
+              const { instagram_media_id, facebook_page_id: instaInsightsPageId, metric_types: instaMetricTypes } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/instagram/getPostInsights',
+                userId,
+                'GET',
+                { instagram_media_id, facebook_page_id: instaInsightsPageId, metric_types: instaMetricTypes }
+              );
+              break;
+            case "getInstagramBusinessProfile":
+              const { facebook_page_id: instaProfilePageId } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/instagram/getBusinessProfile',
+                userId,
+                'GET',
+                { facebook_page_id: instaProfilePageId }
+              );
+              break;
+            case "listInstagramRecentPosts":
+              const { facebook_page_id: instaListPageId, limit: instaLimit } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/instagram/listRecentPosts',
+                userId,
+                'GET',
+                { facebook_page_id: instaListPageId, limit: instaLimit }
+              );
+              break;
+
+            // --- CASOS DE ACCIONES DE FACEBOOK ---
+            case "createFacebookPagePost":
+              const { page_id, message, link_url, image_url, video_url, image_base64: fbImageBase64 } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/facebook/createPagePost',
+                userId,
+                'POST',
+                { page_id, message, link_url, image_url, video_url, image_base64: fbImageBase64 }
+              );
+              break;
+            case "getFacebookPageInsights":
+              const { page_id: fbInsightsPageId, metric_types: fbMetricTypes, period: fbPeriod } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/facebook/getPageInsights',
+                userId,
+                'GET',
+                { page_id: fbInsightsPageId, metric_types: fbMetricTypes, period: fbPeriod }
+              );
+              break;
+            case "getFacebookPageDetails":
+              const { page_id: fbDetailsPageId } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/facebook/getPageDetails',
+                userId,
+                'GET',
+                { page_id: fbDetailsPageId }
+              );
+              break;
+            case "listFacebookManagedPages":
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/facebook/listManagedPages',
+                userId,
+                'GET'
+              );
+              break;
+
+            // --- CASOS DE ACCIONES DE LINKEDIN ---
+            case "createLinkedInPost":
+              const { text_content, visibility, target_urn, share_url, image_url: liImageUrl, image_base64: liImageBase64 } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/linkedin/createPost',
+                userId,
+                'POST',
+                { text_content, visibility, target_urn, share_url, image_url: liImageUrl, image_base64: liImageBase64 }
+              );
+              break;
+            case "getLinkedInPersonalProfile":
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/linkedin/getPersonalProfile',
+                userId,
+                'GET'
+              );
+              break;
+            case "getLinkedInOrganizationDetails":
+              const { organization_urn } = functionArgs;
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/linkedin/getOrganizationDetails',
+                userId,
+                'GET',
+                { organization_urn }
+              );
+              break;
+            case "listLinkedInManagedOrganizations":
+              toolResult = await callInternalIntegrationApi(
+                '/api/integrations/linkedin/listManagedOrganizations',
+                userId,
+                'GET'
+              );
+              break;
 
             default:
               toolResult = { status: "error", message: `Función de herramienta no reconocida: ${functionName}.` };

@@ -1,7 +1,6 @@
 // lib/ai/tools/availableTools.ts
 
 // ✅ ÚNICA FUENTE DE VERDAD: Definición de la interfaz Tool
-// Es CRÍTICO que 'type' sea el literal "function" para la validación de TypeScript y OpenAI.
 export interface Tool {
   type: "function";
   function: {
@@ -805,6 +804,422 @@ export const getGoogleDriveFileDetailsTool: Tool = {
 };
 
 
+// --- NUEVAS DEFINICIONES DE HERRAMIENTAS DE ACCIÓN PARA NOTION ---
+
+// Notion: 1. Crear Página
+export const createNotionPageTool: Tool = {
+  type: "function",
+  function: {
+    name: "createNotionPage",
+    description: "Crea una nueva página en Notion. Se puede crear como página independiente o como un elemento dentro de una base de datos existente. Es OBLIGATORIO proporcionar el ID de la página o base de datos padre (parent_id) donde se creará la nueva página.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: {
+          type: "string",
+          description: "El título de la nueva página de Notion."
+        },
+        content: {
+          type: "string",
+          description: "El contenido inicial de la página en formato Markdown o texto plano. Opcional."
+        },
+        parent_id: {
+          type: "string",
+          // ⭐ CAMBIO QUIRÚRGICO en la descripción: Eliminar el placeholder literal y enfatizar UUID.
+          description: "El ID REAL de la base de datos (para is_database_item: true) o el ID REAL de la página padre (para is_database_item: false) donde se creará la nueva página. Debe ser un formato UUID (ej: 'c9f8d7b6-5e4c-3a2b-1d0e-9f8c7b6a5d4e')."
+        },
+        is_database_item: {
+          type: "boolean",
+          description: "Establecer a 'true' si la nueva página es un elemento dentro de una base de datos. Por defecto es 'false'.",
+          default: false
+        },
+        properties: {
+          type: "object",
+          description: "Un objeto JSON con las propiedades de la página si es un elemento de base de datos (ej: { 'Estado': { 'name': 'En progreso' } }). Las claves deben ser los nombres o IDs de las propiedades de la base de datos.",
+        }
+      },
+      required: ["title", "parent_id"] 
+    }
+  }
+};
+
+// Notion: 2. Actualizar Contenido o Propiedades de Página
+export const updateNotionPageTool: Tool = {
+  type: "function",
+  function: {
+    name: "updateNotionPage",
+    description: "Actualiza el contenido o las propiedades de una página existente en Notion. Requiere el ID de la página y los datos a actualizar.",
+    parameters: {
+      type: "object",
+      properties: {
+        page_id: {
+          type: "string",
+          description: "El ID de la página de Notion a actualizar."
+        },
+        new_content: {
+          type: "string",
+          description: "El nuevo contenido en formato Markdown o texto plano para la página. Sobrescribirá o se añadirá al contenido existente según la implementación. Opcional."
+        },
+        properties_to_update: {
+          type: "object",
+          description: "Un objeto JSON con las propiedades de la página a actualizar (ej: { 'Estado': { 'select': { 'name': 'Completado' } }, 'Prioridad': { 'number': 3 } }). Las claves deben ser los nombres o IDs de las propiedades de la base de datos.",
+          // additionalProperties: true
+        }
+      },
+      required: ["page_id"]
+    }
+  }
+};
+
+// Notion: 3. Buscar Páginas o Bases de Datos
+export const searchNotionTool: Tool = {
+  type: "function",
+  function: {
+    name: "searchNotion",
+     description: "Busca **contenido existente** (páginas o bases de datos) en Notion por título o una palabra clave. Útil para encontrar información o verificar si un documento ya existe. NO usar para crear contenido nuevo.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "El término de búsqueda para encontrar páginas o bases de datos en Notion."
+        },
+        filter_property: {
+          type: "string",
+          enum: ["page", "database", "all"],
+          description: "Tipo de objeto a buscar: 'page' (páginas), 'database' (bases de datos) o 'all' (ambos). Por defecto es 'all'."
+        }
+      },
+      required: ["query"]
+    }
+  }
+};
+
+// Notion: 4. Obtener Contenido de Página
+export const getNotionPageContentTool: Tool = {
+  type: "function",
+  function: {
+    name: "getNotionPageContent",
+    description: "Obtiene el contenido de una página específica de Notion como texto plano o Markdown. Útil para leer notas, documentos o descripciones.",
+    parameters: {
+      type: "object",
+      properties: {
+        page_id: {
+          type: "string",
+          description: "El ID de la página de Notion de la que se desea obtener el contenido."
+        }
+      },
+      required: ["page_id"]
+    }
+  }
+};
+
+
+// --- NUEVAS DEFINICIONES DE HERRAMIENTAS DE ACCIÓN PARA INSTAGRAM ---
+
+// Instagram: 1. Publicar Post (Imagen/Video)
+export const createInstagramPostTool: Tool = {
+  type: "function",
+  function: {
+    name: "createInstagramPost",
+    description: "Crea y publica un nuevo post de imagen o video en un perfil de Instagram Business vinculado a una página de Facebook. Se requiere el ID de la página de Facebook asociada y la URL del medio o el base64 de la imagen. La URL debe ser pública.",
+    parameters: {
+      type: "object",
+      properties: {
+        facebook_page_id: {
+          type: "string",
+          description: "El ID de la página de Facebook a la que está vinculada la cuenta de Instagram Business. Se puede obtener con listFacebookManagedPages."
+        },
+        media_url: {
+          type: "string",
+          description: "La URL de la imagen o video a publicar. Esta URL debe ser públicamente accesible. Opcional si se proporciona image_base64."
+        },
+        caption: {
+          type: "string",
+          description: "El texto del pie de foto (descripción) para el post de Instagram. Opcional."
+        },
+        is_video: {
+          type: "boolean",
+          description: "True si el medio es un video, falso si es una imagen. Por defecto es falso (imagen).",
+          default: false
+        },
+        image_base64: {
+          type: "string",
+          description: "El contenido de la imagen en formato Base64. Útil si la imagen se carga directamente desde el usuario y no desde una URL pública. El asistente inyectará esto automáticamente si un archivo es adjuntado. NO NECESITAS PEDIR AL USUARIO ESTO."
+        }
+      },
+      required: ["facebook_page_id"] // media_url o image_base64 serán validados en el endpoint
+    }
+  }
+};
+
+// Instagram: 2. Obtener Métricas de Publicación
+export const getInstagramPostInsightsTool: Tool = {
+  type: "function",
+  function: {
+    name: "getInstagramPostInsights",
+    description: "Obtiene métricas y estadísticas de rendimiento para un post específico de Instagram (ej: likes, comentarios, alcance, impresiones). Requiere el ID del post de Instagram (media_id) y el ID de la página de Facebook asociada.",
+    parameters: {
+      type: "object",
+      properties: {
+        instagram_media_id: {
+          type: "string",
+          description: "El ID único del post de Instagram (media) del que se desean obtener las métricas."
+        },
+        facebook_page_id: {
+          type: "string",
+          description: "El ID de la página de Facebook a la que está vinculada la cuenta de Instagram Business."
+        },
+        metric_types: {
+          type: "array",
+          items: { type: "string" },
+          description: "Lista de métricas a obtener (ej: 'likes', 'comments_count', 'reach', 'impressions').",
+          default: ["likes", "comments_count", "reach", "impressions"]
+        }
+      },
+      required: ["instagram_media_id", "facebook_page_id"]
+    }
+  }
+};
+
+// Instagram: 3. Obtener Perfil de Negocio
+export const getInstagramBusinessProfileTool: Tool = {
+  type: "function",
+  function: {
+    name: "getInstagramBusinessProfile",
+    description: "Obtiene información básica de la cuenta de Instagram Business vinculada a una página de Facebook (ej: nombre de usuario, biografía, recuento de seguidores, ID de la cuenta de Instagram).",
+    parameters: {
+      type: "object",
+      properties: {
+        facebook_page_id: {
+          type: "string",
+          description: "El ID de la página de Facebook a la que está vinculada la cuenta de Instagram Business."
+        }
+      },
+      required: ["facebook_page_id"]
+    }
+  }
+};
+
+// Instagram: 4. Listar Publicaciones Recientes
+export const listInstagramRecentPostsTool: Tool = {
+  type: "function",
+  function: {
+    name: "listInstagramRecentPosts",
+    description: "Lista las publicaciones más recientes de una cuenta de Instagram Business vinculada a una página de Facebook. Útil para ver el historial de contenido publicado.",
+    parameters: {
+      type: "object",
+      properties: {
+        facebook_page_id: {
+          type: "string",
+          description: "El ID de la página de Facebook a la que está vinculada la cuenta de Instagram Business."
+        },
+        limit: {
+          type: "number",
+          description: "El número máximo de publicaciones a devolver. Por defecto es 10.",
+          default: 10
+        }
+      },
+      required: ["facebook_page_id"]
+    }
+  }
+};
+
+// --- NUEVAS DEFINICIONES DE HERRAMIENTAS DE ACCIÓN PARA FACEBOOK ---
+
+// Facebook: 1. Publicar Post en Página
+export const createFacebookPagePostTool: Tool = {
+  type: "function",
+  function: {
+    name: "createFacebookPagePost",
+    description: "Crea y publica un nuevo post de texto, imagen o video en una página de Facebook gestionada por el usuario. Se requiere el ID de la página.",
+    parameters: {
+      type: "object",
+      properties: {
+        page_id: {
+          type: "string",
+          description: "El ID de la página de Facebook donde se publicará el post. Se puede obtener con listFacebookManagedPages."
+        },
+        message: {
+          type: "string",
+          description: "El texto principal del post."
+        },
+        link_url: {
+          type: "string",
+          description: "Una URL para adjuntar al post. Opcional."
+        },
+        image_url: {
+          type: "string",
+          description: "La URL de una imagen para adjuntar al post. Debe ser públicamente accesible. Opcional si se proporciona image_base64."
+        },
+        video_url: {
+          type: "string",
+          description: "La URL de un video para adjuntar al post. Debe ser públicamente accesible. Opcional."
+        },
+        image_base64: {
+          type: "string",
+          description: "El contenido de la imagen en formato Base64. Útil si la imagen se carga directamente desde el usuario y no desde una URL pública. El asistente inyectará esto automáticamente si un archivo es adjuntado. NO NECESITAS PEDIR AL USUARIO ESTO."
+        }
+      },
+      required: ["page_id", "message"]
+    }
+  }
+};
+
+// Facebook: 2. Obtener Métricas de Página
+export const getFacebookPageInsightsTool: Tool = {
+  type: "function",
+  function: {
+    name: "getFacebookPageInsights",
+    description: "Obtiene métricas de rendimiento para una página específica de Facebook (ej: fans, alcance, impresiones). Requiere el ID de la página.",
+    parameters: {
+      type: "object",
+      properties: {
+        page_id: {
+          type: "string",
+          description: "El ID de la página de Facebook de la que se desean obtener las métricas."
+        },
+        metric_types: {
+          type: "array",
+          items: { type: "string" },
+          description: "Lista de métricas a obtener (ej: 'page_fans', 'page_impressions', 'page_post_engagements').",
+          default: ["page_fans", "page_impressions", "page_post_engagements"]
+        },
+        period: {
+          type: "string",
+          enum: ["day", "week", "days_28", "lifetime"],
+          description: "Período de tiempo para las métricas: 'day', 'week', 'days_28', 'lifetime'. Por defecto es 'day'."
+        }
+      },
+      required: ["page_id"]
+    }
+  }
+};
+
+// Facebook: 3. Obtener Detalles de Página
+export const getFacebookPageDetailsTool: Tool = {
+  type: "function",
+  function: {
+    name: "getFacebookPageDetails",
+    description: "Obtiene detalles básicos de una página de Facebook gestionada por el usuario (ej: nombre, categoría, URL). Requiere el ID de la página.",
+    parameters: {
+      type: "object",
+      properties: {
+        page_id: {
+          type: "string",
+          description: "El ID de la página de Facebook de la que se desean obtener los detalles."
+        }
+      },
+      required: ["page_id"]
+    }
+  }
+};
+
+// Facebook: 4. Listar Páginas Gestionadas
+export const listFacebookManagedPagesTool: Tool = {
+  type: "function",
+  function: {
+    name: "listFacebookManagedPages",
+    description: "Lista todas las páginas de Facebook que el usuario puede gestionar con su cuenta conectada. Útil para obtener los IDs de página antes de realizar otras acciones.",
+    parameters: {
+      type: "object",
+      properties: {},
+      required: []
+    }
+  }
+};
+
+// --- NUEVAS DEFINICIONES DE HERRAMIENTAS DE ACCIÓN PARA LINKEDIN ---
+
+// LinkedIn: 1. Publicar Post (en perfil o página)
+export const createLinkedInPostTool: Tool = {
+  type: "function",
+  function: {
+    name: "createLinkedInPost",
+    description: "Crea una nueva publicación en LinkedIn. Se puede publicar en el perfil personal o en una página de empresa. Incluye texto, y opcionalmente una URL o una imagen (adjunta por el usuario).",
+    parameters: {
+      type: "object",
+      properties: {
+        text_content: {
+          type: "string",
+          description: "El contenido principal del post de LinkedIn."
+        },
+        visibility: {
+          type: "string",
+          enum: ["PUBLIC", "CONNECTIONS"], // Más opciones si la API lo permite
+          description: "La visibilidad del post ('PUBLIC' para todos, 'CONNECTIONS' para conexiones). Por defecto es 'PUBLIC'.",
+          default: "PUBLIC"
+        },
+        target_urn: {
+          type: "string",
+          description: "El URN del perfil personal (ej: 'urn:li:person:YOUR_ID') o de la página de empresa (ej: 'urn:li:organization:YOUR_ORG_ID') donde se publicará. Si no se proporciona, se intentará publicar en el perfil personal del usuario autenticado. Se puede obtener el URN de las herramientas 'getLinkedInPersonalProfile' o 'listLinkedInManagedOrganizations'."
+        },
+        share_url: {
+          type: "string",
+          description: "Una URL para adjuntar al post. Opcional."
+        },
+        image_url: {
+          type: "string",
+          description: "La URL de una imagen a adjuntar al post. Debe ser públicamente accesible. Opcional si se proporciona image_base64. LinkedIn requiere que las imágenes estén previamente subidas a un servicio accesible por URL."
+        },
+        image_base64: {
+          type: "string",
+          description: "El contenido de la imagen en formato Base64. El asistente inyectará esto automáticamente si un archivo es adjuntado. Este será procesado por el endpoint para subir la imagen a LinkedIn antes de crear el post. NO NECESITAS PEDIR AL USUARIO ESTO."
+        }
+      },
+      required: ["text_content"]
+    }
+  }
+};
+
+// LinkedIn: 2. Obtener Perfil Personal
+export const getLinkedInPersonalProfileTool: Tool = {
+  type: "function",
+  function: {
+    name: "getLinkedInPersonalProfile",
+    description: "Obtiene información básica del perfil personal de LinkedIn del usuario autenticado (ej: ID, nombre, apellido, foto de perfil). Útil para obtener el URN del perfil para publicaciones.",
+    parameters: {
+      type: "object",
+      properties: {},
+      required: []
+    }
+  }
+};
+
+// LinkedIn: 3. Obtener Detalles de Página de Empresa
+export const getLinkedInOrganizationDetailsTool: Tool = {
+  type: "function",
+  function: {
+    name: "getLinkedInOrganizationDetails",
+    description: "Obtiene detalles de una página de empresa específica de LinkedIn (ej: nombre, URL, número de seguidores, ID de la organización). Requiere el ID de la organización (URN).",
+    parameters: {
+      type: "object",
+      properties: {
+        organization_urn: { // Cambiado a URN para consistencia con LinkedIn API
+          type: "string",
+          description: "El URN único de la página de empresa de LinkedIn (ej: 'urn:li:organization:12345'). Se puede obtener con listLinkedInManagedOrganizations."
+        }
+      },
+      required: ["organization_urn"]
+    }
+  }
+};
+
+// LinkedIn: 4. Listar Páginas de Empresa Gestionadas
+export const listLinkedInManagedOrganizationsTool: Tool = {
+  type: "function",
+  function: {
+    name: "listLinkedInManagedOrganizations",
+    description: "Lista las páginas de empresa de LinkedIn que el usuario puede gestionar con su cuenta conectada. Útil para obtener los URNs de las organizaciones para publicaciones o detalles.",
+    parameters: {
+      type: "object",
+      properties: {},
+      required: []
+    }
+  }
+};
+
+
 // ✅ Exporta un array con TODAS las herramientas disponibles
 export const allAvailableTools: Tool[] = [
   notionConnectTool,
@@ -843,4 +1258,24 @@ export const allAvailableTools: Tool[] = [
   shareGoogleDriveFileTool,
   createGoogleDriveFolderTool,
   getGoogleDriveFileDetailsTool,
+  // --- Nuevas herramientas de Notion ---
+  createNotionPageTool,
+  updateNotionPageTool,
+  searchNotionTool,
+  getNotionPageContentTool,
+  // --- Nuevas herramientas de Instagram ---
+  createInstagramPostTool,
+  getInstagramPostInsightsTool,
+  getInstagramBusinessProfileTool,
+  listInstagramRecentPostsTool,
+  // --- Nuevas herramientas de Facebook ---
+  createFacebookPagePostTool,
+  getFacebookPageInsightsTool,
+  getFacebookPageDetailsTool,
+  listFacebookManagedPagesTool,
+  // --- Nuevas herramientas de LinkedIn ---
+  createLinkedInPostTool,
+  getLinkedInPersonalProfileTool,
+  getLinkedInOrganizationDetailsTool,
+  listLinkedInManagedOrganizationsTool,
 ];
