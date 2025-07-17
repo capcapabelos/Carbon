@@ -1,7 +1,7 @@
 // app/api/sofia/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 // import { auth } from '@clerk/nextjs/server'; // Comentado si no lo usas directamente para obtener el userId aquí
-import { askSofia } from '@/lib/ai/clients/askSofia'; // Asumo que askSofia envuelve a askCoreAI
+import { askSofia } from '@/lib/ai/clients/askSofia'; 
 import { detectSofiaIntent } from '@/lib/ai/intent/sofia';
 import supabaseAdmin from '@/lib/db/client';
 
@@ -49,7 +49,9 @@ export async function POST(req: NextRequest) {
 
   const effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
 
-  const intent = detectSofiaIntent(effectivePrompt, true);
+  // `detectSofiaIntent` está aquí, pero su uso real en el flujo (más allá de definir `intent`)
+  // dependerá de cómo `askSofia` lo utiliza internamente.
+  const intent = detectSofiaIntent(effectivePrompt, true); 
 
   let assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
   try {
