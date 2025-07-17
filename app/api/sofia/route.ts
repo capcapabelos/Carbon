@@ -1,13 +1,17 @@
 // app/api/sofia/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 // import { auth } from '@clerk/nextjs/server'; // Comentado si no lo usas directamente para obtener el userId aquí
-import { askSofia } from '@/lib/ai/clients/askSofia';
-import { detectSofiaIntent } from '@/lib/ai/intent/sofia'; // Asumo que tienes este import
+import { askSofia } from '@/lib/ai/clients/askSofia'; // Asumo que askSofia envuelve a askCoreAI
+import { detectSofiaIntent } from '@/lib/ai/intent/sofia';
 import supabaseAdmin from '@/lib/db/client';
 
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
+
+// ⭐ NUEVA IMPORTACIÓN: Herramientas relevantes
+import { selectRelevantTools } from '@/lib/ai/tools/selectRelevantTools';
+import { Tool } from '@/lib/ai/tools/availableTools'; // Necesario para el tipo Tool
 
 interface SummarizeMessage {
   role: 'user' | 'assistant';
@@ -126,9 +130,20 @@ export async function POST(req: NextRequest) {
 
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 
+  let relevantTools: Tool[] = [];
+  if (!isTrivialPrompt) {
+    // ⭐ CAMBIO CRÍTICO: Seleccionar las herramientas relevantes
+    relevantTools = await selectRelevantTools(effectivePrompt);
+    console.log('🛠️ Herramientas relevantes seleccionadas para la query:', relevantTools.map(t => t.function.name));
+  } else {
+    console.log('🔍 Consulta trivial detectada, no se seleccionan herramientas.');
+  }
+
   try {
-    // ⭐ CAMBIO QUIRÚRGICO #2: Pasar userId a askSofia
-    const stream = await askSofia(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files);
+    // ⭐ CAMBIO QUIRÚRGICO #2: Pasar las herramientas seleccionadas a askSofia
+    // NOTA IMPORTANTE: askSofia (en '@/lib/ai/clients/askSofia') debe ser modificado
+    // para aceptar este parámetro `tools` y pasarlo a `askCoreAI`.
+    const stream = await askSofia(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, relevantTools);
 
     return new NextResponse(stream, {
       headers: {

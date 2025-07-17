@@ -876,7 +876,7 @@ export const searchNotionTool: Tool = {
   type: "function",
   function: {
     name: "searchNotion",
-     description: "Busca **contenido existente** (páginas o bases de datos) en Notion por título o una palabra clave. Útil para encontrar información o verificar si un documento ya existe. NO usar para crear contenido nuevo.",
+    description: "Busca **contenido existente** (páginas o bases de datos) en Notion por título o una palabra clave. Útil para encontrar información o verificar si un documento ya existe. NO usar para crear contenido nuevo.",
     parameters: {
       type: "object",
       properties: {
@@ -1282,3 +1282,22 @@ export const allAvailableTools: Tool[] = [
   getLinkedInOrganizationDetailsTool,
   listLinkedInManagedOrganizationsTool,
 ];
+
+// Nueva interfaz para la versión resumida de la herramienta
+export interface SummarizedTool {
+  name: string;
+  description: string; // Descripción muy concisa para la selección
+}
+
+// ✅ Función para obtener una lista resumida de todas las herramientas
+export function getSummarizedTools(): SummarizedTool[] {
+  const summarizedTools: SummarizedTool[] = [];
+  for (const tool of allAvailableTools) {
+    summarizedTools.push({
+      name: tool.function.name,
+      // Usar la descripción concisa que ya definimos en cada Tool
+      description: tool.function.description,
+    });
+  }
+  return summarizedTools;
+}

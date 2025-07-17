@@ -189,88 +189,93 @@ export default function CiroPage() {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const value = inputRef.current?.value.trim();
-    const trimmedValue = value || ''; // Aseguramos que value siempre sea un string
+    const trimmedValue = value || ''; // Ensure value is always a string
 
-    // Si no hay texto ni archivo, no hacer nada
-    if (!trimmedValue && attachedFiles.length === 0) return; // CAMBIO: Verificar array de archivos
+    // If no text or file, do nothing
+    if (!trimmedValue && attachedFiles.length === 0) return;
 
     if (!isLoaded || !user || !user.id) {
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('ciroPage.authError') }]);
-      console.error(`Error: Usuario no autenticado o ID no disponible para ${assistantName}.`);
-      return;
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.authError') }]);
+        console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
+        return;
     }
     const currentUserId = user.id;
 
-    // CREAR EL OBJETO DE MENSAJE DEL USUARIO CON LA INFORMACIÓN DEL ARCHIVO
+    // CREATE THE USER MESSAGE OBJECT WITH FILE INFORMATION
     let userMessage: ChatMessageWithFile;
-    const contentParts: ContentPart[] = []; // Para construir el contenido multimodal
-    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = []; // CAMBIO: Array para adjuntos del mensaje en UI
+    const contentParts: ContentPart[] = []; // To build multimodal content
+    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = []; // Array para adjuntos del mensaje en UI
+    const filesToSend: { base64: string; name: string; type: string; }[] = []; // Array para enviar al backend
 
     if (trimmedValue) {
-      contentParts.push({ type: 'text', text: trimmedValue });
+        contentParts.push({ type: 'text', text: trimmedValue });
     }
 
-    const filesToSend: { base64: string; name: string; type: string; }[] = []; // CAMBIO: Array para enviar al backend
+    // CAMBIO: Crear un array de promesas para la lectura de todos los archivos adjuntos
+    const fileReadingPromises = attachedFiles.map(file => {
+        return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+                const base64Content = reader.result as string;
+                resolve({
+                    base64: base64Content,
+                    name: file.name,
+                    type: file.type,
+                    previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
+                });
+            };
+            reader.onerror = reject;
+            reader.readAsDataURL(file); // Leer el archivo como Data URL (Base64)
+        });
+    });
 
-    // CAMBIO: Procesar cada archivo adjunto
-    for (let i = 0; i < attachedFiles.length; i++) {
-      const file = attachedFiles[i];
-      const previewUrl = attachedFilePreviews[i]; // Obtener la preview correspondiente
+    // ESPERAR A QUE TODOS LOS ARCHIVOS SE HAYAN LEÍDO Y CONVERTIDO A BASE64
+    const resolvedFiles = await Promise.all(fileReadingPromises);
 
-      if (file.type.startsWith('image/')) {
-        // Asegúrate de que la previewUrl es válida para la imagen
-        if (previewUrl) {
-          contentParts.push({
-            type: 'image_url',
-            image_url: { url: previewUrl }
-          });
+    // CAMBIO: Procesar los archivos resueltos para construir el mensaje del usuario y el array filesToSend
+    resolvedFiles.forEach(fileData => {
+        // Añadir al 'content' del mensaje para el LLM (lo que el modelo verá en el prompt)
+        if (fileData.type.startsWith('image/')) {
+            contentParts.push({
+                type: 'image_url',
+                image_url: { url: fileData.previewUrl! } // Usa el Base64 como URL para la imagen
+            });
+        } else {
+            // Para archivos que no son imágenes, agregar un marcador de posición de texto
+            contentParts.push({
+                type: 'text',
+                text: `[Archivo adjunto: ${fileData.name}, tipo: ${fileData.type}]`
+            });
         }
+
+        // Añadir a 'messageFileAttachments' para la previsualización en la UI del mensaje del usuario
         messageFileAttachments.push({
-          name: file.name,
-          type: file.type,
-          previewUrl: previewUrl || undefined, // Guardar la URL Base64 para la UI
+            name: fileData.name,
+            type: fileData.type,
+            previewUrl: fileData.previewUrl,
         });
-        // Convertir a Base64 para el backend. Esto se hará de forma asíncrona.
-        // Para simplificar, la conversión a Base64 se hace aquí mismo para cada archivo.
-        const reader = new FileReader();
-        const base64Promise = new Promise<string>((resolve, reject) => {
-          reader.onloadend = () => resolve(reader.result as string);
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
-        });
+
+        // Añadir a 'filesToSend' para enviarlo al backend de la IA
         filesToSend.push({
-          base64: await base64Promise, // ESPERAR aquí para asegurar que el base64 está listo
-          name: file.name,
-          type: file.type,
+            base64: fileData.base64,
+            name: fileData.name,
+            type: fileData.type,
         });
-      } else {
-        // Para archivos que no son imágenes, agregar un marcador de posición de texto
-        contentParts.push({
-          type: 'text',
-          text: `[Archivo adjunto: ${file.name}, tipo: ${file.type}]`
-        });
-        messageFileAttachments.push({
-          name: file.name,
-          type: file.type,
-          previewUrl: undefined, // No preview para no-imágenes
-        });
-        // Si necesitas enviar documentos al backend, también deberías convertirlos a base64 aquí
-      }
-    }
+    });
 
     userMessage = {
-      role: 'user',
-      content: contentParts, // El contenido es un array de ContentPart
-      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined, // CAMBIO: Si hay adjuntos, asignarlos
+        role: 'user',
+        content: contentParts, // Content es un array de ContentPart (texto + imágenes)
+        fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined, // Si hay adjuntos, asignarlos
     };
 
-    setMessages(prev => [...prev, userMessage]); // Añadir el mensaje al chat
+    setMessages(prev => [...prev, userMessage]); // Add message to chat
     if (inputRef.current) inputRef.current.value = '';
-    setAttachedFiles([]); // Limpiar archivos adjuntos
-    setAttachedFilePreviews([]); // Limpiar previsualizaciones
+    setAttachedFiles([]); // Clear attached files
+    setAttachedFilePreviews([]); // Ya no es estrictamente necesario, se genera en resolvedFiles
 
     setLoading(true);
     setStreamingAssistantText(null);
@@ -278,85 +283,106 @@ export default function CiroPage() {
     let accumulatedContent = '';
 
     try {
-      // Procesar historial para el backend: Convertir ContentPart[] a string para summarizeChatHistory
-      const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-        .map(m => ({
-          role: m.role,
-          content: typeof m.content === 'string'
-            ? m.content
-            : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-        }));
+        // Process history for backend: Convert ContentPart[] to string for summarizeChatHistory
+        const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+            .map(m => ({
+                role: m.role,
+                content: typeof m.content === 'string'
+                    ? m.content
+                    : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+            }));
 
-      // Preparar el cuerpo de la solicitud para el backend
-      const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = { // CAMBIO: 'file' a 'files' array
-        prompt: trimmedValue, // El texto del prompt principal
-        userId: currentUserId,
-        history: prevHistory,
-      };
+        // Prepare request body for backend
+        const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
+            prompt: trimmedValue, // Main prompt text
+            userId: currentUserId,
+            history: prevHistory,
+        };
 
-      // CAMBIO: Si hay archivos para enviar, añadirlos al body
-      if (filesToSend.length > 0) {
-        body.files = filesToSend;
-      }
-
-
-      const res = await fetch('/api/ciro', { // <--- RUTA CORRECTA: /api/ciro
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body), // Enviamos el body con el archivo opcional
-      });
-
-      if (!res.ok || !res.body) {
-        throw new Error(`HTTP error! status: ${res.status}`);
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-
-      const readStream = async () => {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) {
-            break;
-          }
-          const chunk = decoder.decode(value, { stream: true });
-          accumulatedContent += chunk;
-          setStreamingAssistantText(accumulatedContent);
+        // Si hay archivos para enviar, añadirlos al body
+        if (filesToSend.length > 0) {
+            body.files = filesToSend;
         }
-      };
 
-      await readStream();
+        // --- LÍNEAS DE DEPURACIÓN AÑADIDAS AQUÍ (Frontend) ---
+        console.log("DEBUG FRONTEND ENVÍO: Contenido del body ANTES del fetch:");
+        console.log("  prompt:", body.prompt);
+        console.log("  userId:", body.userId);
+        console.log("  history (length):", body.history.length);
+        console.log("  files (length):", body.files?.length);
+        if (body.files && body.files.length > 0) {
+            const fileForDebug = body.files[0];
+            console.log("  Primer archivo a enviar (name):", fileForDebug.name);
+            console.log("  Primer archivo a enviar (type):", fileForDebug.type);
+            console.log("  Primer archivo a enviar (base64 length):", fileForDebug.base64?.length);
+            console.log("  Primer archivo a enviar (base64 start):", fileForDebug.base64?.substring(0, 50) + "...");
+            // Asegurarse de que el string no sea más corto que 50 antes de intentar substring(length - 50)
+            console.log("  Primer archivo a enviar (base64 end):", fileForDebug.base64?.substring(Math.max(0, fileForDebug.base64.length - 50)));
+        } else {
+            console.log("  ¡ADVERTENCIA! No hay archivos en el 'body.files' que se va a enviar.");
+        }
+        // --- FIN LÍNEAS DE DEPURACIÓN ---
 
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-      setStreamingAssistantText(null);
+        const res = await fetch('/api/ciro', { // <--- RUTA CORRECTA: /api/ciro
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(body), // Enviamos el body con el archivo opcional
+        });
 
-      if (trimmedValue && trimmedValue.length > 8) {
-        const summary = summarizeMessage(trimmedValue);
-        setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
-      }
+        if (!res.ok || !res.body) {
+            throw new Error(`HTTP error! status: ${res.status}`);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+
+        const readStream = async () => {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) {
+                    break;
+                }
+                const chunk = decoder.decode(value, { stream: true });
+                accumulatedContent += chunk;
+                setStreamingAssistantText(accumulatedContent);
+            }
+        };
+
+        await readStream();
+
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        setStreamingAssistantText(null);
+
+        if (trimmedValue && trimmedValue.length > 8) {
+            const summary = summarizeMessage(trimmedValue);
+            setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+        }
 
     } catch (error) {
-      console.error('Error fetching stream:', error);
-      setMessages(prev => {
-        const newMessages = [...prev];
-        if (!accumulatedContent.trim()) {
-          newMessages.push({ role: assistantName.toLowerCase() as Role, content: t('ciroPage.contactError') });
-        } else {
-          newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t('ciroPage.processErrorPartial') });
-        }
-        return newMessages;
-      });
-      setStreamingAssistantText(null);
+        console.error('Error fetching stream:', error);
+        setMessages(prev => {
+            const newMessages = [...prev];
+            if (!accumulatedContent.trim()) {
+                // Aquí el t('ciroPage.contactError') probablemente debería ser 'echoPage.contactError' si estás en EchoPage
+                newMessages.push({ role: assistantName.toLowerCase() as Role, content: t('echoPage.contactError') });
+            } else {
+                // Aquí el t('ciroPage.processErrorPartial') probablemente debería ser 'echoPage.processErrorPartial'
+                newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t('echoPage.processErrorPartial') });
+            }
+            return newMessages;
+        });
+        setStreamingAssistantText(null);
     } finally {
-      setLoading(false);
+        setLoading(false);
     }
-  };
+};
 
-  const handleNewChat = () => {
+const handleNewChat = () => {
     setMessages([
-      { role: 'ciro', content: t('ciroPage.initialGreeting', { assistantName: assistantName }) },
+        // Aquí el t('ciroPage.initialGreeting') probablemente debería ser 'echoPage.initialGreeting'
+        { role: 'echo', content: t('echoPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
     setSaveAnimationStatus({});
@@ -365,29 +391,29 @@ export default function CiroPage() {
     setAttachedFilePreviews([]); // CAMBIO: Limpiar array de previsualizaciones
     setSelectedImage(null); // Limpiar imagen en modal
     if (isMobile) {
-      setShowMobileSidebar(false);
+        setShowMobileSidebar(false);
     }
-  };
+};
 
-  const scrollToMessage = (index: number) => {
+const scrollToMessage = (index: number) => {
     const messageElement = messageRefs[index]?.current;
     const container = scrollRef.current;
     if (messageElement && container) {
-      const relativeOffset = messageElement.offsetTop - container.offsetTop;
-      container.scrollTo({ top: relativeOffset - 40, behavior: 'smooth' });
-      if (isMobile) {
-        setShowMobileSidebar(false);
-      }
+        const relativeOffset = messageElement.offsetTop - container.offsetTop;
+        container.scrollTo({ top: relativeOffset - 40, behavior: 'smooth' });
+        if (isMobile) {
+            setShowMobileSidebar(false);
+        }
     }
-  };
+};
 
-  // NUEVA FUNCIÓN: Manejar el envío con la tecla "Enter"
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+// NUEVA FUNCIÓN: Manejar el envío con la tecla "Enter"
+const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) { // Si es Enter y no se presiona Shift
-      e.preventDefault(); // Evitar el salto de línea por defecto
-      handleSubmit(e as unknown as React.FormEvent); // Llamar a la función de envío
+        e.preventDefault(); // Evitar el salto de línea por defecto
+        handleSubmit(e as unknown as React.FormEvent); // Llamar a la función de envío
     }
-  };
+};
 
   if (!isLoaded) {
     return (

@@ -188,85 +188,92 @@ export default function SofiaPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const value = inputRef.current?.value.trim();
+    const trimmedValue = value || ''; // Ensure value is always a string
 
-    const trimmedValue = value || '';
-
-    // Si no hay texto ni archivos, no hacer nada
-    if (!trimmedValue && attachedFiles.length === 0) return; // CAMBIO: Verificar array de archivos
+    // If no text or file, do nothing
+    if (!trimmedValue && attachedFiles.length === 0) return;
 
     if (!isLoaded || !user || !user.id) {
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('sofiaPage.authError') }]);
-      console.error(`Error: Usuario no autenticado o ID no disponible para ${assistantName}.`);
+      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.authError') }]);
+      console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
       return;
     }
     const currentUserId = user.id;
 
+    // CREATE THE USER MESSAGE OBJECT WITH FILE INFORMATION
     let userMessage: ChatMessageWithFile;
-    const contentParts: ContentPart[] = []; // Para construir el contenido multimodal
-    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = []; // CAMBIO: Array para adjuntos del mensaje en UI
+    const contentParts: ContentPart[] = []; // To build multimodal content
+    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = []; // Array para adjuntos del mensaje en UI
+    const filesToSend: { base64: string; name: string; type: string; }[] = []; // Array para enviar al backend
 
     if (trimmedValue) {
       contentParts.push({ type: 'text', text: trimmedValue });
     }
 
-    const filesToSend: { base64: string; name: string; type: string; }[] = []; // CAMBIO: Array para enviar al backend
+    // CAMBIO: Crear un array de promesas para la lectura de todos los archivos adjuntos
+    const fileReadingPromises = attachedFiles.map(file => {
+        return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+                const base64Content = reader.result as string;
+                resolve({
+                    base64: base64Content,
+                    name: file.name,
+                    type: file.type,
+                    // Si es una imagen, la URL de previsualización es el propio base64 (Data URL)
+                    previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
+                });
+            };
+            reader.onerror = reject;
+            reader.readAsDataURL(file); // Leer el archivo como Data URL (Base64)
+        });
+    });
 
-    // CAMBIO: Procesar cada archivo adjunto
-    for (let i = 0; i < attachedFiles.length; i++) {
-      const file = attachedFiles[i];
-      const previewUrl = attachedFilePreviews[i]; // Obtener la preview correspondiente
+    // ESPERAR A QUE TODOS LOS ARCHIVOS SE HAYAN LEÍDO Y CONVERTIDO A BASE64
+    const resolvedFiles = await Promise.all(fileReadingPromises);
 
-      if (file.type.startsWith('image/')) {
-        // Asegúrate de que la previewUrl es válida para la imagen
-        if (previewUrl) {
-          contentParts.push({
-            type: 'image_url',
-            image_url: { url: previewUrl }
-          });
+    // CAMBIO: Procesar los archivos resueltos para construir el mensaje del usuario y el array filesToSend
+    resolvedFiles.forEach(fileData => {
+        // Añadir al 'content' del mensaje para el LLM (lo que el modelo verá en el prompt)
+        if (fileData.type.startsWith('image/')) {
+            // Para imágenes, usar el tipo 'image_url' con el base64 como URL
+            contentParts.push({
+                type: 'image_url',
+                image_url: { url: fileData.previewUrl! } // 'previewUrl' ya es el base64 con el prefijo
+            });
+        } else {
+            // Para archivos que no son imágenes, agregar un marcador de posición de texto
+            contentParts.push({
+                type: 'text',
+                text: `[Archivo adjunto: ${fileData.name}, tipo: ${fileData.type}]`
+            });
         }
+
+        // Añadir a 'messageFileAttachments' para la previsualización en la UI del mensaje del usuario
         messageFileAttachments.push({
-          name: file.name,
-          type: file.type,
-          previewUrl: previewUrl || undefined, // Guardar la URL Base64 para la UI
+            name: fileData.name,
+            type: fileData.type,
+            previewUrl: fileData.previewUrl, // Tendrá la URL Base64 para imágenes, undefined para otros
         });
-        // Convertir a Base64 para el backend. Esto se hará de forma asíncrona.
-        // Para simplificar, la conversión a Base64 se hace aquí mismo para cada archivo.
-        const reader = new FileReader();
-        const base64Promise = new Promise<string>((resolve, reject) => {
-          reader.onloadend = () => resolve(reader.result as string);
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
-        });
+
+        // Añadir a 'filesToSend' para enviarlo al backend de la IA (para herramientas como Drive)
         filesToSend.push({
-          base64: await base64Promise, // ESPERAR aquí para asegurar que el base64 está listo
-          name: file.name,
-          type: file.type,
+            base64: fileData.base64,
+            name: fileData.name,
+            type: fileData.type,
         });
-      } else {
-        // Para archivos que no son imágenes, agregar un marcador de posición de texto
-        contentParts.push({
-          type: 'text',
-          text: `[Archivo adjunto: ${file.name}, tipo: ${file.type}]`
-        });
-        messageFileAttachments.push({
-          name: file.name,
-          type: file.type,
-          previewUrl: undefined, // No preview para no-imágenes
-        });
-        // Si necesitas enviar documentos al backend, también deberías convertirlos a base64 aquí
-      }
-    }
+    });
 
     userMessage = {
       role: 'user',
-      content: contentParts, // El contenido es un array de ContentPart
-      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined, // CAMBIO: Si hay adjuntos, asignarlos
+      content: contentParts, // Content es un array de ContentPart (texto + imágenes)
+      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined, // Si hay adjuntos, asignarlos
     };
 
-    setMessages(prev => [...prev, userMessage]); // Añadir el mensaje al chat
+    setMessages(prev => [...prev, userMessage]); // Add message to chat
     if (inputRef.current) inputRef.current.value = '';
-    setAttachedFiles([]); // Limpiar archivos adjuntos
-    setAttachedFilePreviews([]); // Limpiar previsualizaciones
+    setAttachedFiles([]); // Clear attached files
+    setAttachedFilePreviews([]); // Ya no es estrictamente necesario, se genera en resolvedFiles
 
     setLoading(true);
     setStreamingAssistantText(null);
