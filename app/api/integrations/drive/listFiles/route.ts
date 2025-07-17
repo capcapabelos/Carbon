@@ -1,7 +1,7 @@
 // app/api/integrations/drive/listFiles/route.ts
-import { NextRequest, NextResponse } from 'next/server'; // <--- ¡¡¡AÑADE ESTA IMPORTACIÓN!!!
+import { NextRequest, NextResponse } from 'next/server';
 import { google } from 'googleapis';
-import { ensureDriveTokensAreValid } from '@/lib/google-auth';
+import { ensureDriveTokensAreValid } from '@/lib/google-auth'; // Asegúrate de que esta ruta sea correcta
 
 export async function GET(req: NextRequest) {
   const userId = req.headers.get('X-User-Id');
@@ -10,37 +10,41 @@ export async function GET(req: NextRequest) {
   }
 
   const { searchParams } = new URL(req.url);
-  const query = searchParams.get('query') || undefined;
   
-  let mimeTypeFilter = searchParams.get('mime_type');
-  if (mimeTypeFilter === 'undefined' || mimeTypeFilter === 'null') {
-      mimeTypeFilter = undefined;
+  // ⭐ CORRECCIÓN: Manejo correcto de query parameters que pueden ser null o cadenas vacías
+  // Se inicializan como 'string | undefined' para permitir 'undefined'
+  const query = searchParams.get('query') || undefined; // Si es null o "", será undefined
+
+  let mimeTypeFilter: string | undefined;
+  const rawMimeType = searchParams.get('mime_type');
+  if (rawMimeType !== null && rawMimeType !== '' && rawMimeType !== 'undefined' && rawMimeType !== 'null') {
+    mimeTypeFilter = rawMimeType;
   }
 
-  let folderId = searchParams.get('folder_id');
-  if (folderId === 'undefined' || folderId === 'null') {
-      folderId = undefined;
+  let folderId: string | undefined;
+  const rawFolderId = searchParams.get('folder_id');
+  if (rawFolderId !== null && rawFolderId !== '' && rawFolderId !== 'undefined' && rawFolderId !== 'null') {
+    folderId = rawFolderId;
   }
 
-  // --- SOLUCIÓN A PRUEBA DE BALAS PARA maxResults ---
+  // --- SOLUCIÓN A PRUEBA DE BALAS PARA maxResults (Mantenida del original) ---
   const maxResultsParam = searchParams.get('max_results');
-  let maxResults: number; // Declarar como 'let' para poder asignarle un valor
+  let maxResults: number;
   
   console.log("DEBUG DRIVE LIST: Valor crudo de 'max_results' del searchParams:", maxResultsParam);
 
-  // Intenta parsear solo si el valor no es null o 'undefined' como cadena
   if (maxResultsParam !== null && maxResultsParam !== 'undefined') {
-      const parsed = parseInt(maxResultsParam, 10);
-      if (!isNaN(parsed)) {
-          maxResults = parsed;
-          console.log("DEBUG DRIVE LIST: 'max_results' parseado con éxito:", maxResults);
-      } else {
-          maxResults = 10; // Si no es un número válido, usar el valor por defecto
-          console.log("DEBUG DRIVE LIST: 'max_results' no es un número válido, usando por defecto:", maxResults);
-      }
+    const parsed = parseInt(maxResultsParam, 10);
+    if (!isNaN(parsed)) {
+      maxResults = parsed;
+      console.log("DEBUG DRIVE LIST: 'max_results' parseado con éxito:", maxResults);
+    } else {
+      maxResults = 10;
+      console.log("DEBUG DRIVE LIST: 'max_results' no es un número válido, usando por defecto:", maxResults);
+    }
   } else {
-      maxResults = 10; // Si es null o 'undefined', usar el valor por defecto
-      console.log("DEBUG DRIVE LIST: 'max_results' es undefined/null, usando por defecto:", maxResults);
+    maxResults = 10;
+    console.log("DEBUG DRIVE LIST: 'max_results' es undefined/null, usando por defecto:", maxResults);
   }
   // --- FIN SOLUCIÓN A PRUEBA DE BALAS ---
 
@@ -50,6 +54,7 @@ export async function GET(req: NextRequest) {
 
     const queryParts: string[] = [];
 
+    // Solo añadir 'query' si tiene un valor real (no undefined, null, o cadenas "undefined"/"null")
     if (query && query !== 'undefined' && query !== 'null') {
       queryParts.push(`fullText contains '${query}'`);
     }
@@ -61,12 +66,13 @@ export async function GET(req: NextRequest) {
     if (folderId) {
       queryParts.push(`'${folderId}' in parents`);
     } else {
+      // Si no se especifica folderId, buscar en la raíz y no en la papelera
       queryParts.push(`'root' in parents and trashed = false`);
     }
 
     const finalQ = queryParts.length > 0 ? queryParts.join(' and ') : undefined;
 
-    console.log("DEBUG DRIVE LIST: Valor final de maxResults enviado a Google Drive:", maxResults); // Renombrado para claridad
+    console.log("DEBUG DRIVE LIST: Valor final de maxResults enviado a Google Drive:", maxResults);
     console.log("DEBUG DRIVE LIST: Cadena 'q' FINAL enviada a Google Drive:", finalQ || "Ninguna (undefined)");
 
     const res = await drive.files.list({
