@@ -80,20 +80,40 @@ export async function POST(req: NextRequest) {
 
     const gmail = google.gmail({ version: 'v1', auth: oauth2Client });
 
+    let actualEmailId = email_id; // Variable para almacenar el ID real del correo
+
+    // ⭐⭐⭐ MODIFICACIÓN CLAVE: Manejar 'latest' como email_id ⭐⭐⭐
+    if (email_id === 'latest') {
+      console.log('Intentando obtener el ID del correo más reciente para la respuesta...');
+      // Usar la misma lógica de listEmails para obtener el último mensaje
+      const listRes = await gmail.users.messages.list({ userId: 'me', maxResults: 1, q: 'in:inbox' }); // Añadir 'in:inbox' para asegurar que busca en la bandeja de entrada
+      if (listRes.data.messages && listRes.data.messages.length > 0) {
+        actualEmailId = listRes.data.messages[0].id;
+        console.log(`Obtenido ID del correo más reciente: ${actualEmailId}`);
+      } else {
+        return NextResponse.json({ status: "error", message: "No se encontraron correos recientes en la bandeja de entrada para responder." }, { status: 200 });
+      }
+    }
+    // ⭐⭐⭐ FIN MODIFICACIÓN CLAVE ⭐⭐⭐
+
+    // Obtener el mensaje original para extraer threadId y headers para la respuesta
     const originalMessage = await gmail.users.messages.get({
       userId: 'me',
-      id: email_id,
-      format: 'metadata',
-      // ⭐ ELIMINADO: 'headers: ['From', 'Subject', 'References', 'In-Reply-To', 'To', 'Cc']'
+      id: actualEmailId, // Usamos el ID real aquí
+      format: 'metadata', // metadata es suficiente para headers
     });
 
     const originalHeaders = originalMessage.data.payload?.headers;
-    const originalFrom = originalHeaders?.find(h => h.name === 'From')?.value || '';
-    const originalSubject = originalHeaders?.find(h => h.name === 'Subject')?.value || 'No Subject';
-    const originalReferences = originalHeaders?.find(h => h.name === 'References')?.value || '';
-    const originalInReplyTo = originalHeaders?.find(h => h.name === 'In-Reply-To')?.value || '';
-    const originalTo = originalHeaders?.find(h => h.name === 'To')?.value || '';
-    const originalCc = originalHeaders?.find(h => h.name === 'Cc')?.value || '';
+    if (!originalHeaders) {
+      return NextResponse.json({ status: "error", message: "No se pudieron obtener las cabeceras del mensaje original para la respuesta." }, { status: 200 });
+    }
+
+    const originalFrom = originalHeaders.find(h => h.name === 'From')?.value || '';
+    const originalSubject = originalHeaders.find(h => h.name === 'Subject')?.value || 'No Subject';
+    const originalReferences = originalHeaders.find(h => h.name === 'References')?.value || '';
+    const originalInReplyTo = originalHeaders.find(h => h.name === 'In-Reply-To')?.value || '';
+    const originalTo = originalHeaders.find(h => h.name === 'To')?.value || '';
+    const originalCc = originalHeaders.find(h => h.name === 'Cc')?.value || '';
 
     const extractEmailAddresses = (str: string): string[] => {
       const emailRegex = /([a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+\.[a-zA-Z0-9._-]+)/g;
@@ -120,6 +140,7 @@ export async function POST(req: NextRequest) {
         replyTo = [originalSenderEmail];
     }
     
+    // Asegurarse de que el asunto de respuesta comience con "Re:"
     const replySubject = originalSubject.startsWith('Re:') ? originalSubject : `Re: ${originalSubject}`;
 
     const emailLines: string[] = [];
@@ -129,11 +150,12 @@ export async function POST(req: NextRequest) {
 
     emailLines.push(`Subject: =?utf-8?B?${Buffer.from(replySubject).toString('base64')}?=`);
     emailLines.push('MIME-Version: 1.0');
-    emailLines.push('Content-Type: text/html; charset=UTF-8');
+    emailLines.push('Content-Type: text/html; charset=UTF-8'); // Usar text/html para mejor formato
     emailLines.push('Content-Transfer-Encoding: base64');
-    emailLines.push(`In-Reply-To: <${email_id}>`);
-    emailLines.push(`References: ${originalReferences} <${email_id}>`);
+    emailLines.push(`In-Reply-To: <${actualEmailId}>`); // Usamos el ID real aquí
+    emailLines.push(`References: ${originalReferences} <${actualEmailId}>`); // Usamos el ID real aquí
     emailLines.push('');
+    // Codificar el cuerpo en base64
     emailLines.push(Buffer.from(body).toString('base64'));
 
     const rawMessage = emailLines.join('\r\n');
@@ -147,16 +169,16 @@ export async function POST(req: NextRequest) {
       userId: 'me',
       requestBody: {
         raw: encodedMessage,
-        threadId: originalMessage.data.threadId,
+        threadId: originalMessage.data.threadId, // Asociar la respuesta al hilo original
       },
     });
 
-    console.log(`✅ Respuesta enviada con éxito al correo ID ${email_id} para el usuario ${userId}`);
+    console.log(`✅ Respuesta enviada con éxito al correo ID ${actualEmailId} para el usuario ${userId}`);
     return NextResponse.json({
       status: "success",
-      message: `Respuesta enviada con éxito al correo ID ${email_id}.`,
+      message: `Respuesta enviada con éxito al correo ID ${actualEmailId}.`,
       action_details: {
-        replied_to_email_id: email_id,
+        replied_to_email_id: actualEmailId,
         reply_subject: replySubject,
         recipients: replyTo,
       }
@@ -167,4 +189,8 @@ export async function POST(req: NextRequest) {
     const errorMessage = error.response?.data?.error?.message || error.message || 'Unknown error during Gmail reply.';
     return NextResponse.json({ status: "error", message: `Error al responder al correo electrónico de Gmail: ${errorMessage}` }, { status: 200 });
   }
+}
+
+export async function GET() {
+  return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
 }

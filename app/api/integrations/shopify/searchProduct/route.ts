@@ -35,13 +35,11 @@ export async function GET(req: Request) {
       return NextResponse.json({ status: "error", message: "Shopify access token or domain is missing in DB. Por favor, reconecta tu tienda Shopify." }, { status: 200 });
     }
 
-    // 2. Realizar la llamada GET a la API de Shopify para buscar productos por título
-    // Usaremos el parámetro 'title' para una búsqueda simple por nombre.
-    // También se podría usar el parámetro 'query' para una búsqueda más avanzada (ej: 'query=title:camisa status:active')
-    const shopifyApiUrl = `https://${shop_domain}/admin/api/${SHOPIFY_API_VERSION}/products.json?title=${encodeURIComponent(query)}`;
-    // Alternativa más potente: products.json?query=title:"${encodeURIComponent(query)}"* (para búsqueda "contiene")
-    // O si quieres que devuelva pocos campos para ser ligero: &fields=id,title
-
+    // 2. Realizar la llamada GET a la API de Shopify para buscar productos
+    // MODIFICACIÓN CLAVE: Usamos el parámetro 'query' para una búsqueda más avanzada
+    // 'title:*${encodeURIComponent(query)}*' buscará títulos que contengan la palabra en cualquier parte.
+    const shopifyApiUrl = `https://${shop_domain}/admin/api/${SHOPIFY_API_VERSION}/products.json?query=title:*${encodeURIComponent(query)}*`;
+    
     console.log(`Searching Shopify products from: ${shopifyApiUrl}`);
 
     const response = await fetch(shopifyApiUrl, {
@@ -70,7 +68,6 @@ export async function GET(req: Request) {
       id: product.id,
       title: product.title,
       status: product.status,
-      // Puedes añadir más campos útiles como precio de la primera variante, SKU, etc.
       first_variant_price: product.variants && product.variants.length > 0 ? parseFloat(product.variants[0].price) : null,
       first_variant_sku: product.variants && product.variants.length > 0 ? product.variants[0].sku : null,
     }));

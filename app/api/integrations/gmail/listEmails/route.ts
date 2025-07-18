@@ -15,7 +15,11 @@ export async function GET(req: NextRequest) {
   const query = searchParams.get('query') || undefined;
   const maxResults = parseInt(searchParams.get('max_results') || '10', 10);
   const labelsParam = searchParams.get('labels');
-  const labels = labelsParam ? labelsParam.split(',') : undefined;
+  
+  // --- MODIFICACIÓN CLAVE AQUÍ ---
+  // Asegurarse de que 'labels' sea undefined si labelsParam es nulo o la cadena "undefined"
+  const labels = (labelsParam && labelsParam !== 'undefined') ? labelsParam.split(',') : undefined;
+  // -------------------------------
 
   try {
     const { data: connectionData, error: fetchError } = await supabase
@@ -108,12 +112,9 @@ export async function GET(req: NextRequest) {
           userId: 'me',
           id: message.id,
           format: 'metadata',
-          // ⭐ REMOVED 'headers' PROPERTY HERE
         });
 
         const payload = msgDetailsResponse.data.payload;
-        // Even with format: 'metadata', `headers` might be undefined if there's an issue with the message.
-        // Keep the optional chaining for safety.
         const headers = payload?.headers;
 
         const subject = headers?.find(h => h.name === 'Subject')?.value || 'No Subject';

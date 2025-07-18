@@ -2,14 +2,14 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { askEcho } from '@/lib/ai/clients/askEcho';
-import { detectEchoIntent } from '@/lib/ai/intent/echo'; // Asumo que tienes este import
+import { detectEchoIntent } from '@/lib/ai/intent/echo';
 import supabaseAdmin from '@/lib/db/client';
 
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
-import { selectRelevantTools } from '@/lib/ai/tools/selectRelevantTools'; // ✅ AÑADIDO: Importa selectRelevantTools
+import { selectRelevantTools } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
-import type { Tool } from '@/lib/ai/tools/availableTools'; // ✅ AÑADIDO: Importa Tool para tipado
+import type { Tool } from '@/lib/ai/tools/availableTools';
 
 interface SummarizeMessage {
   role: 'user' | 'assistant';
@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
     console.error('❌ Error general al intentar obtener assistant_settings para Echo:', err);
   }
 
-  const isTrivialPrompt = (!files || files.length === 0) && /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(effectivePrompt.trim());
+  // La variable isTrivialPrompt y su lógica han sido eliminadas.
 
   const processedClientHistory: SummarizeMessage[] = history
     ? history
@@ -90,7 +90,8 @@ export async function POST(req: NextRequest) {
 
   let finalHistoryForLLM: ChatMessage[] = [];
 
-  if (!isTrivialPrompt && processedClientHistory.length > 0) {
+  // Se ha eliminado la condición `!isTrivialPrompt` aquí.
+  if (processedClientHistory.length > 0) {
       if (processedClientHistory.length > 2) {
           console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido. Resumiendo a "papilla" para Echo...`);
           finalHistoryForLLM = await summarizeChatHistory(processedClientHistory);
@@ -108,39 +109,30 @@ export async function POST(req: NextRequest) {
 
   let systemPrompt = '';
 
-  if (!isTrivialPrompt) {
-    systemPrompt = await getSystemPromptWithBrain({
-      assistantId: 'echo',
-      roleDescription: 'a specialized AI assistant for customer communication and automation in ecommerce stores',
-      tone: assistantSettings.tone,
-      detailed: assistantSettings.detailed,
-      userId,
-      prompt: effectivePrompt,
-      isFirstMessage: chatHistoryLength === 0,
-      chatHistoryLength: chatHistoryLength,
-      accountStoreKey: 'blue',
-    });
-  } else {
-    systemPrompt = `You are Echo, a specialized AI assistant for customer communication and automation in ecommerce stores. Use a warm, friendly and helpful tone.`;
-  }
+  // Se ha eliminado la condición `!isTrivialPrompt` aquí.
+  systemPrompt = await getSystemPromptWithBrain({
+    assistantId: 'echo',
+    roleDescription: 'a specialized AI assistant for customer communication and automation in ecommerce stores',
+    tone: assistantSettings.tone,
+    detailed: assistantSettings.detailed,
+    userId,
+    prompt: effectivePrompt,
+    isFirstMessage: chatHistoryLength === 0,
+    chatHistoryLength: chatHistoryLength,
+    accountStoreKey: 'blue',
+  });
 
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 
   let toolsToSend: Tool[] = [];
-  if (!isTrivialPrompt) {
-    // ⭐⭐⭐ MODIFICACIÓN QUIRÚRGICA CLAVE ⭐⭐⭐
-    // Llama a selectRelevantTools para obtener solo las herramientas necesarias
-    toolsToSend = await selectRelevantTools(effectivePrompt);
-    console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
-    if (toolsToSend.length === 0) {
-        console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
-    }
-    // ⭐⭐⭐ FIN MODIFICACIÓN QUIRÚRGICA CLAVE ⭐⭐⭐
+  // Se ha eliminado la condición `!isTrivialPrompt` aquí.
+  toolsToSend = await selectRelevantTools(effectivePrompt);
+  console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
+  if (toolsToSend.length === 0) {
+      console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
   }
 
   try {
-    // ⭐⭐⭐ MODIFICACIÓN QUIRÚRGICA CLAVE ⭐⭐⭐
-    // Pasa las herramientas seleccionadas a askEcho
     const stream = await askEcho(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend);
 
     return new NextResponse(stream, {

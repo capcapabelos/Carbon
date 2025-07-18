@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
     console.error('❌ Error general al intentar obtener assistant_settings para Tariq:', err);
   }
 
-  const isTrivialPrompt = (!files || files.length === 0) && /gracias|ok|vale|de nada|perfecto|👌|👍|😊|entendido/i.test(effectivePrompt.trim());
+  // La variable isTrivialPrompt y su lógica han sido eliminadas.
 
   const processedClientHistory: SummarizeMessage[] = history
     ? history
@@ -90,7 +90,8 @@ export async function POST(req: NextRequest) {
 
   let finalHistoryForLLM: ChatMessage[] = [];
 
-  if (!isTrivialPrompt && processedClientHistory.length > 0) {
+  // Se ha eliminado la condición `!isTrivialPrompt` aquí.
+  if (processedClientHistory.length > 0) {
     if (processedClientHistory.length > 2) {
       console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido. Resumiendo a "papilla" para Tariq...`);
       finalHistoryForLLM = await summarizeChatHistory(processedClientHistory);
@@ -108,39 +109,30 @@ export async function POST(req: NextRequest) {
 
   let systemPrompt = '';
 
-  if (!isTrivialPrompt) {
-    systemPrompt = await getSystemPromptWithBrain({
-      assistantId: 'tariq',
-      roleDescription: 'an expert content creator and campaign strategist for ecommerce brands',
-      tone: assistantSettings.tone,
-      detailed: assistantSettings.detailed,
-      userId,
-      prompt: effectivePrompt,
-      isFirstMessage: chatHistoryLength === 0,
-      chatHistoryLength: chatHistoryLength,
-      accountStoreKey: 'blue',
-    });
-  } else {
-    systemPrompt = `You are Tariq, an expert content creator and campaign strategist for ecommerce brands. Use a warm, friendly and helpful tone.`;
-  }
+  // Se ha eliminado la condición `!isTrivialPrompt` aquí.
+  systemPrompt = await getSystemPromptWithBrain({
+    assistantId: 'tariq',
+    roleDescription: 'an expert content creator and campaign strategist for ecommerce brands',
+    tone: assistantSettings.tone,
+    detailed: assistantSettings.detailed,
+    userId,
+    prompt: effectivePrompt,
+    isFirstMessage: chatHistoryLength === 0,
+    chatHistoryLength: chatHistoryLength,
+    accountStoreKey: 'blue',
+  });
 
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 
   let toolsToSend: Tool[] = [];
-  if (!isTrivialPrompt) {
-    // ⭐⭐⭐ MODIFICACIÓN QUIRÚRGICA CLAVE ⭐⭐⭐
-    // Llama a selectRelevantTools para obtener solo las herramientas necesarias
-    toolsToSend = await selectRelevantTools(effectivePrompt);
-    console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
-    if (toolsToSend.length === 0) {
-        console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
-    }
-    // ⭐⭐⭐ FIN MODIFICACIÓN QUIRÚRGICA CLAVE ⭐⭐⭐
+  // Se ha eliminado la condición `!isTrivialPrompt` aquí.
+  toolsToSend = await selectRelevantTools(effectivePrompt);
+  console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
+  if (toolsToSend.length === 0) {
+      console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
   }
   
   try {
-    // ⭐⭐⭐ MODIFICACIÓN QUIRÚRGICA CLAVE ⭐⭐⭐
-    // Pasa las herramientas seleccionadas a askTariq
     const stream = await askTariq(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend);
 
     return new NextResponse(stream, {

@@ -984,18 +984,18 @@ export const listLinkedInManagedOrganizationsTool: Tool = {
 
 // ✅ Exporta un array con TODAS las herramientas disponibles
 export const allAvailableTools: Tool[] = [
-  notionConnectTool,
-  shopifyConnectTool,
-  instagramConnectTool,
-  facebookConnectTool,
-  googleDriveConnectTool,
-  googleCalendarConnectTool,
-  gmailConnectTool,
-  linkedinConnectTool,
-  createShopifyProductTool,
-  getShopifySalesSummaryTool,
-  getShopifyOrdersTool,
-  updateShopifyProductStockTool,
+  notionConnectTool, //✅ 
+  shopifyConnectTool, //✅
+  instagramConnectTool, //✅
+  facebookConnectTool, //✅
+  googleDriveConnectTool, //✅
+  googleCalendarConnectTool, //✅
+  gmailConnectTool, //✅
+  linkedinConnectTool, //✅
+  createShopifyProductTool, //✅
+  getShopifySalesSummaryTool, //✅
+  getShopifyOrdersTool, //✅
+  updateShopifyProductStockTool, //✅
   updateShopifyProductPriceTool,
   getShopifyProductDetailsTool,
   searchShopifyProductTool,

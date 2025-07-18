@@ -17,7 +17,7 @@ export async function GET(request: Request) {
 
   // Shopify OAuth setup (NO CAMBIA)
   const redirectUri = `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/shopify/callback`;
-  const scopes = ['read_products', 'write_products']; // Adjust scopes as needed
+  const scopes = ['read_products', 'write_products', 'read_orders', 'write_inventory']; // Adjust scopes as needed
   const installUrl = `https://${shop}/admin/oauth/authorize?client_id=${process.env.NEXT_PUBLIC_SHOPIFY_API_KEY
     }&scope=${scopes.join(',')}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${userId}`;
 
