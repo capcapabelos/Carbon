@@ -1,7 +1,7 @@
 // lib/ai/tools/indexToolsForSearch.ts
 import { allAvailableTools } from './availableTools';
 import { saveBrainEmbedding } from '@/lib/brain/saveEmbedding';
-import { v4 as uuidv4 } from 'uuid'; // Importa uuid para generar IDs únicos
+import { v4 as uuidv4 } from 'uuid';
 
 /**
  * Función para generar embeddings para cada herramienta y guardarlos en el "brain".
@@ -10,27 +10,28 @@ import { v4 as uuidv4 } from 'uuid'; // Importa uuid para generar IDs únicos
 export async function indexToolsForEmbeddingSearch() {
   console.log("🚀 Iniciando la indexación de herramientas para búsqueda semántica...");
 
-  const toolIndexingAssistantId = 'tool-selector'; // ID especial para las definiciones de herramientas
-  const toolIndexingType = 'tool_definition'; // Tipo especial para diferenciar en el brain
+  const toolIndexingAssistantId = 'tool-selector'; 
+  const toolIndexingType = 'tool_definition'; 
 
   for (const tool of allAvailableTools) {
     const toolName = tool.function.name;
-    const internalDescription = `Herramienta: ${toolName}. Descripción: ${tool.function.description}`;
+    // ⭐⭐⭐ MODIFICACIÓN QUIRÚRGICA AQUÍ ⭐⭐⭐
+    // Crear una descripción interna más directa y orientada a la acción para el embedding
+    const actionDescription = tool.function.description.split('.')[0]; // Toma la primera frase para concisión
+    const internalEmbeddingContent = `Función: ${toolName}. ¿Qué hace?: ${actionDescription}.`;
+    // ⭐⭐⭐ FIN MODIFICACIÓN QUIRÚRGICA ⭐⭐⭐
 
     try {
-      // Genera un UUID para el documentId, como lo harías normalmente para otros elementos del brain.
-      // Así, no se rompe tu lógica existente que espera UUIDs en `document_id`.
       const newDocumentId = uuidv4(); 
 
       await saveBrainEmbedding({
-        userId: 'system', // O un userId específico para configuraciones del sistema si lo prefieres
+        userId: 'system', 
         assistantId: toolIndexingAssistantId,
-        content: internalDescription, // El texto del que se generará el embedding
-        documentId: newDocumentId, // Ahora es un UUID
+        content: internalEmbeddingContent, // ✅ Usamos la nueva descripción orientada a la acción
+        documentId: newDocumentId, 
         type: toolIndexingType,
         source: 'tool_definition',
         category: 'tooling',
-        // ⭐⭐ AÑADE ESTO: Guarda el nombre de la herramienta en el campo metadata ⭐⭐
         metadata: { tool_name: toolName } 
       });
       console.log(`✅ Indexada herramienta: ${toolName} con document_id: ${newDocumentId}`);

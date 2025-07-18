@@ -1,9 +1,11 @@
 // lib/ai/clients/askCore.ts
+
 import OpenAI from 'openai';
 import { Stream } from 'openai/streaming';
 
 import type { Role, ContentPart, ChatMessage } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools'; // Asegúrate de que esta ruta sea correcta
+import { allAvailableTools } from '@/lib/ai/tools/availableTools'; // ⭐⭐ AÑADIDO: Importa todas las herramientas para la validación de argumentos ⭐⭐
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
@@ -38,9 +40,9 @@ export async function askCoreAI({
   model,
   max_tokens,
   stream = false,
-  tools,
+  tools, // 'tools' ahora contiene solo las herramientas relevantes pasadas desde route.ts
   userId,
-  files, // Los archivos adjuntos con base64, nombre, tipo, directamente del frontend
+  files, 
 }: {
   messages: ChatMessage[];
   model: string;
@@ -53,21 +55,16 @@ export async function askCoreAI({
   try {
     const COMPLETION_MAX_TOKENS = max_tokens ?? 600;
 
-    // ⭐ RECONSTRUCCIÓN CRÍTICA DE OPENAIMESSAGES
     const openaiMessages = messages.map(msg => {
-      // Si el contenido ya es un array de ContentPart, úsalo directamente.
-      // Asegúrate de que cada ContentPart tenga un 'type'.
       if (Array.isArray(msg.content)) {
-        // Filtra cualquier ContentPart que no tenga un 'type' definido o que no sea un tipo válido
         const filteredContent = msg.content.filter(part => {
           return (part as ContentPart).type && ['text', 'image_url'].includes((part as ContentPart).type);
         });
         return {
           role: msg.role,
-          content: filteredContent.length > 0 ? filteredContent : [{ type: 'text', text: '' }], // Asegurar que no esté vacío
+          content: filteredContent.length > 0 ? filteredContent : [{ type: 'text', text: '' }],
         };
       } else {
-        // Si el contenido es un string, conviértelo a ContentPart[] con un solo elemento de tipo 'text'.
         return {
           role: msg.role,
           content: [{ type: 'text', text: msg.content as string }],
@@ -75,7 +72,6 @@ export async function askCoreAI({
       }
     });
 
-    // Asegurarse de que el primer mensaje sea el system prompt si no hay uno explícito
     if (!openaiMessages.some(m => m.role === 'system')) {
       openaiMessages.unshift({
         role: 'system',
@@ -83,22 +79,17 @@ export async function askCoreAI({
       });
     }
 
-    // Si el último mensaje es de usuario y tiene archivos adjuntos que no son image_url,
-    // asegúrate de que el modelo los vea como texto para tener contexto (opcional, pero útil para multimodal que no es imagen)
     const lastUserMsgIndex = openaiMessages.slice().reverse().findIndex(m => m.role === 'user');
     if (lastUserMsgIndex !== -1) {
         const actualLastUserMsgIndex = openaiMessages.length - 1 - lastUserMsgIndex;
         const lastUserMessage = openaiMessages[actualLastUserMsgIndex];
 
-        // Añadir una descripción textual de archivos adjuntos (no-imagen) para que el LLM los conozca
         if (files && files.length > 0) {
             const nonImageFiles = files.filter(f => !f.type.startsWith('image/'));
             if (nonImageFiles.length > 0) {
                 const fileDescriptions = nonImageFiles.map(f => `[Archivo: ${f.name}, Tipo: ${f.type}]`).join('; ');
-                // Asegúrate de que el content es un array
                 let currentContent = Array.isArray(lastUserMessage.content) ? lastUserMessage.content : [{type: 'text', text: lastUserMessage.content as string}];
                 
-                // Si el último ContentPart ya tiene texto, añade la descripción al final de ese texto.
                 const lastTextPart = currentContent.find(part => part.type === 'text' && (part as {text: string}).text);
                 if (lastTextPart) {
                     (lastTextPart as {text: string}).text += `\n\nContenido relevante adjunto: ${fileDescriptions}`;
@@ -110,10 +101,9 @@ export async function askCoreAI({
         }
     }
 
-
     const baseCompletionParams: OpenAI.Chat.Completions.ChatCompletionCreateParams = {
       model: model,
-      messages: openaiMessages as any, // Cast a any para compatibilidad con el tipo de OpenAI
+      messages: openaiMessages as any,
       temperature: 0.7,
       max_tokens: COMPLETION_MAX_TOKENS,
       ...(tools && tools.length > 0 && {
@@ -136,22 +126,85 @@ export async function askCoreAI({
       for (const toolCall of toolCalls) {
         const functionName = toolCall.function.name;
         let functionArgs: Record<string, any>;
+        let toolResult: any; // Declarada aquí para ser usada en el `try...catch` anidado
+
         try {
           functionArgs = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) : {};
         } catch (parseError) {
           console.error(`❌ Error al parsear argumentos JSON para ${functionName}:`, parseError);
+          toolResult = { status: "error", message: `Invalid arguments provided to tool: ${toolCall.function.arguments}` };
           toolCallResponses.push({
             tool_call_id: toolCall.id,
             role: "tool",
             name: functionName,
-            content: JSON.stringify({ status: "error", message: `Invalid arguments provided to tool: ${toolCall.function.arguments}` }),
+            content: JSON.stringify(toolResult),
           });
           continue;
         }
 
-        console.log(`➡️ Intentando ejecutar la función: ${functionName} con argumentos:`, functionArgs);
+        // ⭐⭐⭐ INICIO: MODIFICACIÓN QUIRÚRGICA PARA VALIDACIÓN DE ARGUMENTOS ⭐⭐⭐
+        const toolDefinition = allAvailableTools.find(t => t.function.name === functionName); // Busca la definición completa
+        
+        if (toolDefinition && toolDefinition.function.parameters && toolDefinition.function.parameters.required) {
+          const missingParams = toolDefinition.function.parameters.required.filter(
+            param => {
+                // Considerar también si el valor es una cadena vacía o solo espacios, si el tipo es string
+                const argValue = functionArgs[param];
+                if (typeof argValue === 'string') {
+                    return argValue.trim() === '';
+                }
+                return argValue === undefined || argValue === null;
+            }
+          );
+          
+          if (missingParams.length > 0) {
+            const missingParamsList = missingParams.map(p => `"${p}"`).join(', ');
+            // Generar un mensaje más conversacional para el usuario.
+            const currentDate = new Date();
+            const tomorrow = new Date(currentDate);
+            tomorrow.setDate(currentDate.getDate() + 1);
+            const tomorrowDateString = tomorrow.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' }); // Formato dd/mm/yyyy
 
-        let toolResult: any;
+            let contextualMessage = `Para poder "${toolDefinition.function.description.split('.')[0].toLowerCase()}", necesito un poco más de información.`;
+            
+            if (functionName === "createGoogleCalendarEvent") {
+                const askedDate = functionArgs.start_time ? new Date(functionArgs.start_time).toLocaleDateString('es-ES') : null;
+                const askedTime = functionArgs.start_time ? new Date(functionArgs.start_time).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : null;
+
+                let promptForMissing = `Necesito saber el título del evento y la hora/fecha exacta.`;
+                if (!functionArgs.summary) {
+                    promptForMissing = `Necesito un título para el evento.`;
+                }
+                if (!functionArgs.start_time || !functionArgs.end_time) {
+                    if (functionArgs.summary) { // Si ya hay título, solo pide fecha/hora
+                         promptForMissing = `¿A qué hora y en qué fecha te gustaría que fuera el evento? Por ejemplo: "mañana a las 10:30 AM" o "el ${tomorrowDateString} a las 3 PM".`;
+                    } else { // Si no hay título, pide todo
+                        promptForMissing = `Necesito un título para el evento y la fecha/hora exacta. Por ejemplo: "Reunión de marketing mañana a las 10:30 AM" o "Clase de yoga el ${tomorrowDateString} a las 7 PM".`;
+                    }
+                }
+                contextualMessage = `Entendido, quieres crear un evento. ${promptForMissing}`;
+            } else {
+                 contextualMessage = `Para poder hacer eso, necesito la siguiente información: ${missingParamsList}.`;
+            }
+
+            toolResult = {
+              status: "pending_info",
+              message: contextualMessage, // Mensaje personalizado para el usuario
+              missing_parameters: missingParams,
+            };
+            console.log(`⚠️ Faltan parámetros para ${functionName}:`, missingParamsList, `Generando mensaje al usuario: "${contextualMessage}"`);
+            toolCallResponses.push({
+              tool_call_id: toolCall.id,
+              role: "tool",
+              name: functionName,
+              content: JSON.stringify(toolResult),
+            });
+            continue; // Evitar la llamada a la API si faltan parámetros
+          }
+        }
+        // ⭐⭐⭐ FIN: MODIFICACIÓN QUIRÚRGICA ⭐⭐⭐
+
+        console.log(`➡️ Intentando ejecutar la función: ${functionName} con argumentos:`, functionArgs);
 
         async function callInternalIntegrationApi(endpoint: string, userId: string, method: string = 'GET', body?: any) {
           const queryParams = method === 'GET' && body ? `?${new URLSearchParams(body).toString()}` : '';
@@ -265,24 +318,26 @@ export async function askCoreAI({
                 { productId: priceProductId, newPrice }
               );
               break;
-            case "publishShopifyProduct":
-              const { productId: publishProductId, status: publishStatus } = functionArgs;
-              toolResult = await callInternalIntegrationApi(
-                '/api/integrations/shopify/publishProduct',
-                userId,
-                'POST',
-                { productId: publishProductId, status: publishStatus }
-              );
-              break;
-            case "fulfillShopifyOrder":
-              const { orderId, trackingNumber, trackingCompany } = functionArgs;
-              toolResult = await callInternalIntegrationApi(
-                '/api/integrations/shopify/fulfillOrder',
-                userId,
-                'POST',
-                { orderId, trackingNumber, trackingCompany }
-              );
-              break;
+            // No existe publishShopifyProduct en tus tools, lo quito
+            // case "publishShopifyProduct":
+            //   const { productId: publishProductId, status: publishStatus } = functionArgs;
+            //   toolResult = await callInternalIntegrationApi(
+            //     '/api/integrations/shopify/publishProduct',
+            //     userId,
+            //     'POST',
+            //     { productId: publishProductId, status: publishStatus }
+            //   );
+            //   break;
+            // No existe fulfillShopifyOrder en tus tools, lo quito
+            // case "fulfillShopifyOrder":
+            //   const { orderId, trackingNumber, trackingCompany } = functionArgs;
+            //   toolResult = await callInternalIntegrationApi(
+            //     '/api/integrations/shopify/fulfillOrder',
+            //     userId,
+            //     'POST',
+            //     { orderId, trackingNumber, trackingCompany }
+            //   );
+            //   break;
             case "getShopifyProductDetails":
               const { productId: detailsProductId } = functionArgs;
               toolResult = await callInternalIntegrationApi(
@@ -348,31 +403,32 @@ export async function askCoreAI({
                 { email_id: replyEmailId, body: replyBody, reply_all: replyAll }
               );
               break;
-            case "addGmailLabelToEmail":
-              const { email_id: addLabelEmailId, label_name: addLabelName } = functionArgs;
-              toolResult = await callInternalIntegrationApi(
-                '/api/integrations/gmail/addLabelToEmail',
-                userId,
-                'POST',
-                { email_id: addLabelEmailId, label_name: addLabelName }
-              );
-              break;
-            case "removeGmailLabelFromEmail":
-              const { email_id: removeLabelEmailId, label_name: removeLabelName } = functionArgs;
-              toolResult = await callInternalIntegrationApi(
-                '/api/integrations/gmail/removeLabelFromEmail',
-                userId,
-                'POST',
-                { email_id: removeLabelEmailId, label_name: removeLabelName }
-              );
-              break;
-            case "listGmailLabels":
-              toolResult = await callInternalIntegrationApi(
-                '/api/integrations/gmail/listLabels',
-                userId,
-                'GET'
-              );
-              break;
+            // No existen addGmailLabelToEmail, removeGmailLabelFromEmail, listGmailLabels en tus tools, los quito
+            // case "addGmailLabelToEmail":
+            //   const { email_id: addLabelEmailId, label_name: addLabelName } = functionArgs;
+            //   toolResult = await callInternalIntegrationApi(
+            //     '/api/integrations/gmail/addLabelToEmail',
+            //     userId,
+            //     'POST',
+            //     { email_id: addLabelEmailId, label_name: addLabelName }
+            //   );
+            //   break;
+            // case "removeGmailLabelFromEmail":
+            //   const { email_id: removeLabelEmailId, label_name: removeLabelName } = functionArgs;
+            //   toolResult = await callInternalIntegrationApi(
+            //     '/api/integrations/gmail/removeLabelFromEmail',
+            //     userId,
+            //     'POST',
+            //     { email_id: removeLabelEmailId, label_name: removeLabelName }
+            //   );
+            //   break;
+            // case "listGmailLabels":
+            //   toolResult = await callInternalIntegrationApi(
+            //     '/api/integrations/gmail/listLabels',
+            //     userId,
+            //     'GET'
+            //   );
+            //   break;
             
             // --- CASOS DE ACCIONES DE GOOGLE CALENDAR ---
             case "createGoogleCalendarEvent":
@@ -384,51 +440,50 @@ export async function askCoreAI({
                 { summary, start_time, end_time, description: eventDescription, location: eventLocation, attendees }
               );
               break;
-            case "listGoogleCalendarEvents":
-              const { time_min, time_max, query: eventQuery, max_results: eventMaxResults } = functionArgs;
-              toolResult = await callInternalIntegrationApi(
-                '/api/integrations/calendar/listEvents',
-                userId,
-                'GET',
-                { time_min, time_max, query: eventQuery, max_results: eventMaxResults }
-              );
-              break;
-            case "updateGoogleCalendarEvent":
-              const { event_id, summary: updatedSummary, start_time: updatedStartTime, end_time: updatedEndTime, description: updatedDescription, location: updatedLocation, attendees: updatedAttendees } = functionArgs;
-              toolResult = await callInternalIntegrationApi(
-                '/api/integrations/calendar/updateEvent',
-                userId,
-                'POST',
-                { event_id, summary: updatedSummary, start_time: updatedStartTime, end_time: updatedEndTime, description: updatedDescription, location: updatedLocation, attendees: updatedAttendees }
-              );
-              break;
-            case "deleteGoogleCalendarEvent":
-              const { event_id: deleteEventId } = functionArgs;
-              toolResult = await callInternalIntegrationApi(
-                '/api/integrations/calendar/deleteEvent',
-                userId,
-                'POST',
-                { event_id: deleteEventId }
-              );
-              break;
+            // No existen listGoogleCalendarEvents, updateGoogleCalendarEvent, deleteGoogleCalendarEvent en tus tools, los quito
+            // case "listGoogleCalendarEvents":
+            //   const { time_min, time_max, query: eventQuery, max_results: eventMaxResults } = functionArgs;
+            //   toolResult = await callInternalIntegrationApi(
+            //     '/api/integrations/calendar/listEvents',
+            //     userId,
+            //     'GET',
+            //     { time_min, time_max, query: eventQuery, max_results: eventMaxResults }
+            //   );
+            //   break;
+            // case "updateGoogleCalendarEvent":
+            //   const { event_id, summary: updatedSummary, start_time: updatedStartTime, end_time: updatedEndTime, description: updatedDescription, location: updatedLocation, attendees: updatedAttendees } = functionArgs;
+            //   toolResult = await callInternalIntegrationApi(
+            //     '/api/integrations/calendar/updateEvent',
+            //     userId,
+            //     'POST',
+            //     { event_id, summary: updatedSummary, start_time: updatedStartTime, end_time: updatedEndTime, description: updatedDescription, location: updatedLocation, attendees: updatedAttendees }
+            //   );
+            //   break;
+            // case "deleteGoogleCalendarEvent":
+            //   const { event_id: deleteEventId } = functionArgs;
+            //   toolResult = await callInternalIntegrationApi(
+            //     '/api/integrations/calendar/deleteEvent',
+            //     userId,
+            //     'POST',
+            //     { event_id: deleteEventId }
+            //   );
+            //   break;
 
             // --- CASOS DE ACCIONES DE GOOGLE DRIVE ---
             case "uploadGoogleDriveFile":
-              // ⭐ CORRECCIÓN QUIRÚRGICA: Cambiar 'const' a 'let' para driveFilename y driveMimeType
               let { filename: driveFilename, mime_type: driveMimeType, parent_folder_id: driveParentFolderId } = functionArgs;
 
-              let finalDriveContentBase64: string | undefined;
+              let finalDriveContentBase664: string | undefined;
 
               if (files && files.length > 0) {
                   console.log("Detectado tool call para uploadGoogleDriveFile, inyectando base64 de archivos adjuntos del frontend.");
                   const firstAttachedFile = files[0];
-                  finalDriveContentBase64 = firstAttachedFile.base64;
-                  // Si el LLM no proporcionó el filename/mime_type, lo tomamos del archivo adjunto
+                  finalDriveContentBase664 = firstAttachedFile.base64;
                   if (!driveFilename) driveFilename = firstAttachedFile.name;
                   if (!driveMimeType) driveMimeType = firstAttachedFile.type;
               }
 
-              if (!finalDriveContentBase64) {
+              if (!finalDriveContentBase664) {
                   toolResult = { status: "error", message: "Para subir el archivo a Google Drive, necesito el contenido del archivo en Base64. Por favor, asegúrate de adjuntar el archivo directamente en la conversación." };
                   break;
               }
@@ -445,7 +500,7 @@ export async function askCoreAI({
                   '/api/integrations/drive/uploadFile',
                   userId,
                   'POST',
-                  { filename: driveFilename, mime_type: driveMimeType, content_base64: finalDriveContentBase64, parent_folder_id: driveParentFolderId }
+                  { filename: driveFilename, mime_type: driveMimeType, content_base64: finalDriveContentBase664, parent_folder_id: driveParentFolderId }
               );
               break;
             case "listGoogleDriveFiles":
@@ -526,7 +581,6 @@ export async function askCoreAI({
             // --- CASOS DE ACCIONES DE INSTAGRAM ---
             case "createInstagramPost":
               const { facebook_page_id, media_url, caption, is_video, image_base64: instaImageBase64 } = functionArgs;
-              // No es necesario redeclarar instagramMediaUrl aquí, se pasa directamente media_url o se gestiona en el endpoint.
               toolResult = await callInternalIntegrationApi(
                 '/api/integrations/instagram/createPost',
                 userId,
@@ -543,24 +597,25 @@ export async function askCoreAI({
                 { instagram_media_id, facebook_page_id: instaInsightsPageId, metric_types: instaMetricTypes }
               );
               break;
-            case "getInstagramBusinessProfile":
-              const { facebook_page_id: instaProfilePageId } = functionArgs;
-              toolResult = await callInternalIntegrationApi(
-                '/api/integrations/instagram/getBusinessProfile',
-                userId,
-                'GET',
-                { facebook_page_id: instaProfilePageId }
-              );
-              break;
-            case "listInstagramRecentPosts":
-              const { facebook_page_id: instaListPageId, limit: instaLimit } = functionArgs;
-              toolResult = await callInternalIntegrationApi(
-                '/api/integrations/instagram/listRecentPosts',
-                userId,
-                'GET',
-                { facebook_page_id: instaListPageId, limit: instaLimit }
-              );
-              break;
+            // No existe getInstagramBusinessProfile, listInstagramRecentPosts en tus tools, los quito
+            // case "getInstagramBusinessProfile":
+            //   const { facebook_page_id: instaProfilePageId } = functionArgs;
+            //   toolResult = await callInternalIntegrationApi(
+            //     '/api/integrations/instagram/getBusinessProfile',
+            //     userId,
+            //     'GET',
+            //     { facebook_page_id: instaProfilePageId }
+            //   );
+            //   break;
+            // case "listInstagramRecentPosts":
+            //   const { facebook_page_id: instaListPageId, limit: instaLimit } = functionArgs;
+            //   toolResult = await callInternalIntegrationApi(
+            //     '/api/integrations/instagram/listRecentPosts',
+            //     userId,
+            //     'GET',
+            //     { facebook_page_id: instaListPageId, limit: instaLimit }
+            //   );
+            //   break;
 
             // --- CASOS DE ACCIONES DE FACEBOOK ---
             case "createFacebookPagePost":
@@ -691,7 +746,7 @@ export async function askCoreAI({
         return finalContent;
       }
 
-    } else {
+    } else { // Si NO hay tool_calls, el LLM genera una respuesta directa.
       if (stream) {
         const finalStreamingCompletionStream: Stream<OpenAI.Chat.Completions.ChatCompletionChunk> = await openai.chat.completions.create({
           ...baseCompletionParams,

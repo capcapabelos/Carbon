@@ -1,7 +1,8 @@
 // lib/ai/clients/askEcho.ts
+
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage, AttachedFile } from '@/lib/ai/types';
-import { allAvailableTools } from '@/lib/ai/tools/availableTools';
+import { Tool } from '@/lib/ai/tools/availableTools'; // ✅ Importa Tool (ya estaba)
 
 const defaultPrompt = `You are Echo, a specialized AI assistant for customer communication and automation in ecommerce stores. Your core functions involve managing customer reviews, answering FAQs, translating, and crafting automated emails (cart abandonment, post-purchase, upsell).
 
@@ -20,10 +21,11 @@ General Guidelines:
 export async function askEcho(
   prompt: string,
   intent: AiIntent,
-  userId: string, // ⭐ CAMBIO CLAVE: Aceptar userId aquí
+  userId: string,
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
-  files?: AttachedFile[]
+  files?: AttachedFile[],
+  tools?: Tool[] // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
 ): Promise<ReadableStream> {
   if (!userId) {
     throw new Error("User ID is required for Echo operations.");
@@ -36,7 +38,7 @@ export async function askEcho(
     history,
     stream: true,
     files,
-    tools: allAvailableTools,
-    userId, // ⭐ CAMBIO CLAVE: Pasar userId a askBaseAI
+    tools: tools || [], // ✅ MODIFICADO: Pasa SOLO las herramientas seleccionadas (o un array vacío)
+    userId,
   });
 }

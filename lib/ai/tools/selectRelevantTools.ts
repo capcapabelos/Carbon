@@ -28,7 +28,7 @@ export async function selectRelevantTools(userQuery: string): Promise<Tool[]> {
       query: userQuery,
       queryEmbedding: queryEmbedding,
       topK: 5, // Recupera 5 candidatos por si la similitud no es perfecta
-      similarityThreshold: 0.60, // Ajusta este umbral
+      similarityThreshold: 0.25, // Ajusta este umbral
       allowedTypes: [toolIndexingType], // Filtrar solo por definiciones de herramientas
     });
 

@@ -1,8 +1,9 @@
 // lib/ai/clients/askCiro.ts
+
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
 import type { AttachedFile } from '@/lib/ai/types';
-import { allAvailableTools } from '@/lib/ai/tools/availableTools';
+import { Tool } from '@/lib/ai/tools/availableTools'; // ✅ Importa Tool (ya estaba)
 
 const defaultPrompt = `You are Ciro, an expert ecommerce data advisor.
 
@@ -16,10 +17,11 @@ Respond with clarity, focus on actionable data, and always suggest ways to impro
 export async function askCiro(
   prompt: string,
   intent: AiIntent,
-  userId: string, // ⭐ CAMBIO CLAVE: Aceptar userId aquí
+  userId: string,
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
-  files?: AttachedFile[]
+  files?: AttachedFile[],
+  tools?: Tool[] // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
 ): Promise<ReadableStream> {
   if (!userId) {
     throw new Error("User ID is required for Ciro operations.");
@@ -32,7 +34,7 @@ export async function askCiro(
     history,
     stream: true,
     files,
-    tools: allAvailableTools,
-    userId, // ⭐ CAMBIO CLAVE: Pasar userId a askBaseAI
+    tools: tools || [], // ✅ MODIFICADO: Pasa SOLO las herramientas seleccionadas (o un array vacío)
+    userId,
   });
 }

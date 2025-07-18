@@ -1,13 +1,15 @@
 // app/api/echo/route.ts
+
 import { NextRequest, NextResponse } from 'next/server';
-// import { auth } from '@clerk/nextjs/server'; // Comentado si no lo usas directamente para obtener el userId aquí
 import { askEcho } from '@/lib/ai/clients/askEcho';
 import { detectEchoIntent } from '@/lib/ai/intent/echo'; // Asumo que tienes este import
 import supabaseAdmin from '@/lib/db/client';
 
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
-import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types'; 
+import { selectRelevantTools } from '@/lib/ai/tools/selectRelevantTools'; // ✅ AÑADIDO: Importa selectRelevantTools
+import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
+import type { Tool } from '@/lib/ai/tools/availableTools'; // ✅ AÑADIDO: Importa Tool para tipado
 
 interface SummarizeMessage {
   role: 'user' | 'assistant';
@@ -16,7 +18,7 @@ interface SummarizeMessage {
 
 interface EchoRequest {
   prompt: string;
-  userId: string; // ✅ Asegurado que userId se recibe aquí
+  userId: string;
   history: ChatMessage[];
   files?: {
     base64: string;
@@ -33,11 +35,9 @@ interface AssistantSettings {
 export async function POST(req: NextRequest) {
   const { prompt, userId, history, files } = await req.json() as EchoRequest;
 
-  // ⭐ CAMBIO QUIRÚRGICO #1: Validación de userId al inicio
   if (!userId) {
     return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
   }
-  // ------------------------------------
 
   if (!prompt && (!files || files.length === 0)) {
     return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
@@ -111,7 +111,7 @@ export async function POST(req: NextRequest) {
   if (!isTrivialPrompt) {
     systemPrompt = await getSystemPromptWithBrain({
       assistantId: 'echo',
-      roleDescription: 'a specialized AI assistant for customer communication and automation in ecommerce stores', // Corregí el roleDescription según tu askEcho.ts
+      roleDescription: 'a specialized AI assistant for customer communication and automation in ecommerce stores',
       tone: assistantSettings.tone,
       detailed: assistantSettings.detailed,
       userId,
@@ -121,14 +121,27 @@ export async function POST(req: NextRequest) {
       accountStoreKey: 'blue',
     });
   } else {
-    systemPrompt = `You are Echo, a specialized AI assistant for customer communication and automation in ecommerce stores. Use a warm, friendly and helpful tone.`; // Corregí el systemPrompt por defecto
+    systemPrompt = `You are Echo, a specialized AI assistant for customer communication and automation in ecommerce stores. Use a warm, friendly and helpful tone.`;
   }
 
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 
+  let toolsToSend: Tool[] = [];
+  if (!isTrivialPrompt) {
+    // ⭐⭐⭐ MODIFICACIÓN QUIRÚRGICA CLAVE ⭐⭐⭐
+    // Llama a selectRelevantTools para obtener solo las herramientas necesarias
+    toolsToSend = await selectRelevantTools(effectivePrompt);
+    console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
+    if (toolsToSend.length === 0) {
+        console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
+    }
+    // ⭐⭐⭐ FIN MODIFICACIÓN QUIRÚRGICA CLAVE ⭐⭐⭐
+  }
+
   try {
-    // ⭐ CAMBIO QUIRÚRGICO #2: Pasar userId a askEcho
-    const stream = await askEcho(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files);
+    // ⭐⭐⭐ MODIFICACIÓN QUIRÚRGICA CLAVE ⭐⭐⭐
+    // Pasa las herramientas seleccionadas a askEcho
+    const stream = await askEcho(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend);
 
     return new NextResponse(stream, {
       headers: {
