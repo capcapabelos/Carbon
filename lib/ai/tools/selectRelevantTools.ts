@@ -1,87 +1,64 @@
 // lib/ai/tools/selectRelevantTools.ts
-import OpenAI from 'openai';
-import { allAvailableTools, getSummarizedTools, SummarizedTool, Tool } from './availableTools'; // Importa todo lo necesario
-
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY!,
-});
+import { allAvailableTools, Tool } from './availableTools';
+import { searchRelevantChunks } from '@/lib/brain/searchRelevantChunks';
+import { generateEmbeddings } from '@/lib/brain/saveEmbedding'; 
 
 /**
- * Selecciona las herramientas más relevantes para la consulta del usuario utilizando un LLM económico.
+ * Selecciona las herramientas más relevantes para la consulta del usuario
+ * utilizando búsqueda de similitud vectorial sobre los embeddings de las herramientas.
  * @param userQuery La consulta del usuario.
  * @returns Un array de objetos Tool (definiciones completas) de las herramientas seleccionadas.
  */
 export async function selectRelevantTools(userQuery: string): Promise<Tool[]> {
-  const summarizedTools = getSummarizedTools();
-
-  if (summarizedTools.length === 0) {
-    console.warn("No hay herramientas disponibles para seleccionar.");
+  if (!userQuery || userQuery.trim().length < 3) {
     return [];
   }
 
-  // Construir el prompt para el modelo de selección
-  const toolListPrompt = summarizedTools.map(tool => `- ${tool.name}: ${tool.description}`).join('\n');
+  const toolIndexingAssistantId = 'tool-selector'; 
+  const toolIndexingType = 'tool_definition'; 
 
-  const selectionPrompt = `
-    Eres un asistente diseñado para identificar las herramientas más relevantes para una consulta de usuario.
-    Dada la siguiente consulta del usuario y una lista de herramientas disponibles, devuelve los NOMBRES exactos de las herramientas que son más relevantes para cumplir con la solicitud del usuario.
-    Si no hay herramientas relevantes, devuelve "NONE".
-    Devuelve solo una lista de nombres de herramientas separados por comas, sin explicaciones ni texto adicional.
+  console.log(`⚙️ Buscando herramientas relevantes para: "${userQuery}" usando embeddings.`);
 
-    Consulta del usuario: "${userQuery}"
-
-    Herramientas disponibles:
-    ${toolListPrompt}
-
-    Ejemplos:
-    Consulta: "Quiero enviar un email"
-    Respuesta: sendGmailEmail
-
-    Consulta: "Listar mis archivos de Drive"
-    Respuesta: listGoogleDriveFiles
-
-    Consulta: "Actualiza mi perfil de LinkedIn"
-    Respuesta: getLinkedInPersonalProfile, updateLinkedInProfile (asumiendo que existe updateLinkedInProfile)
-
-    Consulta: "Hola"
-    Respuesta: NONE
-
-    Herramientas relevantes (nombres separados por comas):
-  `;
-
-  console.log("⚙️ Llamando al modelo de selección de herramientas (gpt-3.5-turbo)...");
   try {
-    const response = await openai.chat.completions.create({
-      model: 'gpt-3.5-turbo-0125', // Modelo económico para esta tarea
-      messages: [{ role: 'user', content: selectionPrompt }],
-      temperature: 0.0, // Queremos una respuesta determinista
-      max_tokens: 100, // Suficiente para una lista de nombres de herramientas
+    const queryEmbedding = await generateEmbeddings(userQuery);
+
+    const { chunks: relevantToolChunks } = await searchRelevantChunks({
+      userId: 'system', // Usar el mismo userId con el que se indexaron las herramientas
+      assistantId: toolIndexingAssistantId,
+      query: userQuery,
+      queryEmbedding: queryEmbedding,
+      topK: 5, // Recupera 5 candidatos por si la similitud no es perfecta
+      similarityThreshold: 0.60, // Ajusta este umbral
+      allowedTypes: [toolIndexingType], // Filtrar solo por definiciones de herramientas
     });
 
-    const selectedToolNamesRaw = response.choices[0].message?.content?.trim() || "";
-    console.log(`✅ Modelo de selección respondió: "${selectedToolNamesRaw}"`);
-
-    if (selectedToolNamesRaw.toUpperCase() === "NONE" || !selectedToolNamesRaw) {
-      return []; // No se seleccionó ninguna herramienta
+    if (relevantToolChunks.length === 0) {
+      console.log("➖ No se encontraron herramientas relevantes mediante búsqueda de embeddings.");
+      return [];
     }
 
-    const selectedNames = selectedToolNamesRaw.split(',').map(name => name.trim());
+    // ⭐⭐ CAMBIO CLAVE: Obtener el nombre de la herramienta del campo metadata ⭐⭐
+    const selectedToolNames = relevantToolChunks
+      .map(chunk => chunk.metadata?.tool_name)
+      .filter((name): name is string => typeof name === 'string'); // Filtrar undefined/null
 
-    // Filtrar las definiciones completas de las herramientas seleccionadas
-    const relevantTools: Tool[] = allAvailableTools.filter(tool =>
-      selectedNames.includes(tool.function.name)
+    if (selectedToolNames.length === 0) {
+        console.warn("⚠️ Se encontraron chunks de herramientas, pero no se pudo extraer el nombre de la herramienta de su metadata.");
+        return [];
+    }
+
+    console.log(`✅ Herramientas candidatas encontradas (por similitud):`, selectedToolNames);
+
+    const finalRelevantTools: Tool[] = allAvailableTools.filter(tool =>
+      selectedToolNames.includes(tool.function.name)
     );
 
-    if (relevantTools.length === 0 && selectedNames.length > 0) {
-        console.warn(`⚠️ El modelo sugirió herramientas que no se encontraron en allAvailableTools: ${selectedNames.join(', ')}`);
-    }
+    console.log(`✨ Herramientas finales seleccionadas para el LLM principal:`, finalRelevantTools.map(t => t.function.name));
 
-    return relevantTools;
+    return finalRelevantTools;
 
   } catch (error) {
-    console.error("❌ Error al seleccionar herramientas:", error);
-    // En caso de error, por seguridad, podríamos devolver todas las herramientas o ninguna,
-    // dependiendo de la tolerancia al fallo. Por ahora, devolvemos ninguna.
+    console.error("❌ Error al seleccionar herramientas usando embeddings:", error);
     return [];
   }
 }

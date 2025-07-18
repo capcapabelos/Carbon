@@ -49,7 +49,7 @@ export const notionConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkNotionConnection",
-    description: "Verifica si la integración con Notion está activa y el asistente puede interactuar con bases de datos o páginas.",
+    description: "Verifica si la integración con Notion está activa y si el asistente puede interactuar con tus bases de datos o páginas. Usa esta herramienta para diagnosticar problemas de conexión o confirmar acceso a Notion.",
     parameters: {
       type: "object",
       properties: {},
@@ -62,7 +62,7 @@ export const shopifyConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkShopifyConnection",
-    description: "Verifica si la integración con Shopify está activa y el asistente puede interactuar con la tienda, productos o pedidos.",
+    description: "Verifica si la integración con Shopify está activa y si el asistente puede acceder a tu tienda, productos, pedidos o clientes. Útil para confirmar la conexión de Shopify.",
     parameters: {
       type: "object",
       properties: {},
@@ -75,7 +75,7 @@ export const instagramConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkInstagramConnection",
-    description: "Verifica si la integración con Instagram está activa y el asistente puede acceder a datos de la cuenta o publicaciones.",
+    description: "Verifica si la integración con Instagram está activa. Permite al asistente acceder a datos de tu cuenta de Instagram Business o publicaciones. Útil para diagnosticar problemas de conexión a Instagram.",
     parameters: {
       type: "object",
       properties: {},
@@ -88,7 +88,7 @@ export const facebookConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkFacebookConnection",
-    description: "Verifica si la integración con Facebook (páginas, anuncios, etc.) está activa y el asistente puede interactuar.",
+    description: "Verifica si la integración con Facebook (páginas, anuncios, etc.) está activa. Usa esta herramienta para confirmar que el asistente puede interactuar con tus activos de Facebook.",
     parameters: {
       type: "object",
       properties: {},
@@ -101,7 +101,7 @@ export const googleDriveConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkGoogleDriveConnection",
-    description: "Verifica si la integración con Google Drive está activa y el asistente puede gestionar archivos o carpetas.",
+    description: "Verifica si la integración con Google Drive está activa. El asistente puede gestionar, subir o listar archivos y carpetas en Google Drive. Útil para comprobar la conexión a Drive.",
     parameters: {
       type: "object",
       properties: {},
@@ -114,7 +114,7 @@ export const googleCalendarConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkGoogleCalendarConnection",
-    description: "Verifica si la integración con Google Calendar está activa y el asistente puede gestionar eventos o calendarios.",
+    description: "Verifica si la integración con Google Calendar está activa. Permite al asistente gestionar eventos, crear citas o añadir recordatorios. Útil para confirmar la conexión al Calendario de Google.",
     parameters: {
       type: "object",
       properties: {},
@@ -127,7 +127,7 @@ export const gmailConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkGmailConnection",
-    description: "Verifica si la integración con Gmail está activa y el asistente puede gestionar correos electrónicos.",
+    description: "Verifica si la integración con Gmail está activa. El asistente puede enviar, listar o leer correos electrónicos. Útil para comprobar la conexión a Gmail.",
     parameters: {
       type: "object",
       properties: {},
@@ -140,7 +140,7 @@ export const linkedinConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkLinkedInConnection",
-    description: "Verifica si la integración con LinkedIn está activa y el asistente puede acceder a datos de perfil o publicaciones.",
+    description: "Verifica si la integración con LinkedIn está activa. El asistente puede acceder a datos de perfil personal o publicaciones. Útil para confirmar la conexión a LinkedIn.",
     parameters: {
       type: "object",
       properties: {},
@@ -157,7 +157,7 @@ export const createShopifyProductTool: Tool = {
   type: "function",
   function: {
     name: "createShopifyProduct",
-    description: "Crea un nuevo producto en la tienda Shopify del usuario. Útil para añadir nuevos artículos al catálogo de la tienda con un nombre, precio, descripción, y opcionalmente una imagen. Si se proporciona una imagen, el LLM debe asegurarse de incluir el base64 de la misma.",
+    description: "Crea un **nuevo producto** en tu tienda Shopify. Usa esta herramienta para **añadir productos** al catálogo, especificando su nombre, precio, descripción y una imagen (opcionalmente en Base64).",
     parameters: {
       type: "object",
       properties: {
@@ -175,7 +175,7 @@ export const createShopifyProductTool: Tool = {
         },
         image_base64: {
           type: "string",
-          description: "La imagen del producto en formato Base64, incluyendo el prefijo MIME (ej: 'data:image/jpeg;base64,...'). Este campo es opcional."
+          description: "La imagen del producto en formato Base64, incluyendo el prefijo MIME (ej: 'data:image/jpeg;base64,...'). Este campo es opcional. NO NECESITAS PEDIR ESTO AL USUARIO; se gestiona automáticamente si adjunta un archivo."
         },
       },
       required: ["name", "price", "description"]
@@ -188,7 +188,7 @@ export const getShopifySalesSummaryTool: Tool = {
   type: "function",
   function: {
     name: "getShopifySalesSummary",
-    description: "Obtiene un resumen de ventas de la tienda Shopify (ingresos totales, número de pedidos, valor medio de pedido) para un período de tiempo específico. Útil para informes rápidos de rendimiento y análisis financiero.",
+    description: "Obtiene un **resumen de ventas** de tu tienda Shopify, incluyendo ingresos totales, número de pedidos y valor medio de pedido. Útil para informes rápidos de rendimiento o análisis financiero. Puedes especificar el período: 'hoy', 'ayer', 'últimos 7 días', 'este mes', 'el mes pasado', 'este año', 'el año pasado'.",
     parameters: {
       type: "object",
       properties: {
@@ -208,7 +208,7 @@ export const getShopifyOrdersTool: Tool = {
   type: "function",
   function: {
     name: "getShopifyOrders",
-    description: "Obtiene una lista de pedidos de la tienda Shopify, opcionalmente filtrados por estado o cantidad. Útil para la gestión y seguimiento de pedidos.",
+    description: "Obtiene una **lista de pedidos** de tu tienda Shopify. Puedes filtrar por estado ('open', 'closed', 'cancelled', 'unfulfilled', 'fulfilled') y limitar la cantidad. Útil para la gestión y seguimiento de pedidos.",
     parameters: {
       type: "object",
       properties: {
@@ -232,7 +232,7 @@ export const updateShopifyProductStockTool: Tool = {
   type: "function",
   function: {
     name: "updateShopifyProductStock",
-    description: "Actualiza el nivel de inventario de un producto específico en Shopify. Requiere el ID numérico del producto y la nueva cantidad de stock.",
+    description: "Actualiza el **nivel de inventario (stock)** de un producto específico en Shopify. Requiere el ID numérico del producto y la nueva cantidad de stock. Usa esta herramienta para **cambiar la cantidad disponible** de un producto.",
     parameters: {
       type: "object",
       properties: {
@@ -255,7 +255,7 @@ export const updateShopifyProductPriceTool: Tool = {
   type: "function",
   function: {
     name: "updateShopifyProductPrice",
-    description: "Actualiza el precio de venta de un producto específico en Shopify. Requiere el ID numérico del producto y el nuevo precio.",
+    description: "Actualiza el **precio de venta** de un producto específico en Shopify. Requiere el ID numérico del producto y el nuevo precio. Usa esta herramienta para **cambiar el precio** de un artículo en tu tienda.",
     parameters: {
       type: "object",
       properties: {
@@ -273,63 +273,16 @@ export const updateShopifyProductPriceTool: Tool = {
   }
 };
 
-// Shopify: 6. Publicar/Archivar Producto
-export const publishShopifyProductTool: Tool = {
-  type: "function",
-  function: {
-    name: "publishShopifyProduct",
-    description: "Cambia el estado de publicación de un producto en Shopify (por ejemplo, publicarlo, ponerlo en borrador o archivarlo). Requiere el ID numérico del producto y el nuevo estado deseado.",
-    parameters: {
-      type: "object",
-      properties: {
-        productId: {
-          type: "string",
-          description: "El ID numérico único del producto de Shopify cuyo estado de publicación se desea cambiar."
-        },
-        status: {
-          type: "string",
-          description: "El nuevo estado de publicación del producto.",
-          enum: ["active", "draft", "archived"] // Opciones de estado de Shopify
-        }
-      },
-      required: ["productId", "status"]
-    }
-  }
-};
 
-// Shopify: 7. Cumplir Pedido
-export const fulfillShopifyOrderTool: Tool = {
-  type: "function",
-  function: {
-    name: "fulfillShopifyOrder",
-    description: "Marca un pedido de Shopify como cumplido (enviado) y, opcionalmente, añade información de seguimiento. Requiere el ID numérico del pedido.",
-    parameters: {
-      type: "object",
-      properties: {
-        orderId: {
-          type: "string",
-          description: "El ID numérico único del pedido de Shopify que se desea cumplir."
-        },
-        trackingNumber: {
-          type: "string",
-          description: "El número de seguimiento para este cumplimiento. Opcional si el transportista no lo proporciona aún."
-        },
-        trackingCompany: {
-          type: "string",
-          description: "El nombre de la empresa de transporte (ej: 'Correos', 'DHL', 'UPS'). Opcional."
-        }
-      },
-      required: ["orderId"]
-    }
-  }
-};
 
-// Shopify: 8. Obtener Detalles de Producto (Descripción del parámetro clarificada)
+
+
+// Shopify: 8. Obtener Detalles de Producto
 export const getShopifyProductDetailsTool: Tool = {
   type: "function",
   function: {
     name: "getShopifyProductDetails",
-    description: "Obtiene todos los detalles disponibles de un producto específico en Shopify. **Requiere el ID numérico único del producto de Shopify.** Útil para obtener información detallada sobre un artículo del catálogo.",
+    description: "Obtiene todos los **detalles disponibles de un producto específico** en Shopify. Requiere el ID numérico único del producto. Útil para obtener información detallada sobre un artículo del catálogo de tu tienda.",
     parameters: {
       type: "object",
       properties: {
@@ -348,7 +301,7 @@ export const searchShopifyProductTool: Tool = {
   type: "function",
   function: {
     name: "searchShopifyProduct",
-    description: "Busca productos en la tienda Shopify por su título o una parte de él. Devuelve una lista de productos que coinciden con la consulta, incluyendo sus IDs y nombres. Útil cuando se necesita encontrar un producto por su nombre para luego realizar otra acción.",
+    description: "Busca productos en tu tienda Shopify por su título o una parte de él. Devuelve una lista de productos que coinciden, incluyendo sus IDs y nombres. Útil cuando necesitas **encontrar un producto por nombre** para luego realizar otra acción (ej: 'actualizar stock de X producto').",
     parameters: {
       type: "object",
       properties: {
@@ -369,7 +322,7 @@ export const sendGmailEmailTool: Tool = {
   type: "function",
   function: {
     name: "sendGmailEmail",
-    description: "Envía un correo electrónico a uno o varios destinatarios. Incluye opciones para asunto, cuerpo, CC, BCC y adjuntos.",
+    description: "Envía un **correo electrónico** a uno o varios destinatarios. Permite especificar asunto, cuerpo, CC, BCC y adjuntos. Usa esta herramienta para **mandar emails**.",
     parameters: {
       type: "object",
       properties: {
@@ -401,7 +354,7 @@ export const listGmailEmailsTool: Tool = {
   type: "function",
   function: {
     name: "listGmailEmails",
-    description: "Lista correos electrónicos de la bandeja de entrada o de una búsqueda específica. Permite filtrar por cadena de búsqueda o etiquetas.",
+    description: "Lista **correos electrónicos** de tu bandeja de entrada o de una búsqueda específica. Permite filtrar por cadena de búsqueda o etiquetas. Útil para **ver emails recibidos**.",
     parameters: {
       type: "object",
       properties: {
@@ -419,7 +372,7 @@ export const readGmailEmailTool: Tool = {
   type: "function",
   function: {
     name: "readGmailEmail",
-    description: "Lee el contenido completo de un correo electrónico específico. Requiere el ID único del correo.",
+    description: "Lee el **contenido completo de un correo electrónico** específico. Requiere el ID único del correo. Usa esta herramienta para **abrir o leer un email**.",
     parameters: {
       type: "object",
       properties: {
@@ -435,7 +388,7 @@ export const createGmailDraftTool: Tool = {
   type: "function",
   function: {
     name: "createGmailDraft",
-    description: "Crea un borrador de correo electrónico con destinatarios, asunto, cuerpo y adjuntos opcionales.",
+    description: "Crea un **borrador de correo electrónico** con destinatarios, asunto, cuerpo y adjuntos opcionales. Usa esta herramienta para **preparar un email sin enviarlo**.",
     parameters: {
       type: "object",
       properties: {
@@ -467,7 +420,7 @@ export const replyToGmailEmailTool: Tool = {
   type: "function",
   function: {
     name: "replyToGmailEmail",
-    description: "Responde a un correo electrónico existente. Permite responder a todos los destinatarios originales.",
+    description: "Responde a un **correo electrónico existente**. Permite responder a todos los destinatarios originales. Usa esta herramienta para **contestar un email**.",
     parameters: {
       type: "object",
       properties: {
@@ -480,53 +433,6 @@ export const replyToGmailEmailTool: Tool = {
   },
 };
 
-// Gmail: 6. Añadir Etiqueta a Email
-export const addGmailLabelToEmailTool: Tool = {
-  type: "function",
-  function: {
-    name: "addGmailLabelToEmail",
-    description: "Añade una etiqueta a un correo electrónico específico. Requiere el ID del correo y el nombre de la etiqueta.",
-    parameters: {
-      type: "object",
-      properties: {
-        email_id: { type: "string", description: "El ID del correo electrónico al que se desea añadir la etiqueta." },
-        label_name: { type: "string", description: "El nombre de la etiqueta a añadir (ej. 'Importante', 'Trabajo')." },
-      },
-      required: ["email_id", "label_name"],
-    },
-  },
-};
-
-// Gmail: 7. Eliminar Etiqueta de Email
-export const removeGmailLabelFromEmailTool: Tool = {
-  type: "function",
-  function: {
-    name: "removeGmailLabelFromEmail",
-    description: "Elimina una etiqueta de un correo electrónico específico. Requiere el ID del correo y el nombre de la etiqueta.",
-    parameters: {
-      type: "object",
-      properties: {
-        email_id: { type: "string", description: "El ID del correo electrónico del que se desea eliminar la etiqueta." },
-        label_name: { type: "string", description: "El nombre de la etiqueta a eliminar." },
-      },
-      required: ["email_id", "label_name"],
-    },
-  },
-};
-
-// Gmail: 8. Listar Etiquetas
-export const listGmailLabelsTool: Tool = {
-  type: "function",
-  function: {
-    name: "listGmailLabels",
-    description: "Lista todas las etiquetas disponibles en la cuenta de Gmail del usuario.",
-    parameters: {
-      type: "object",
-      properties: {},
-      required: [],
-    },
-  },
-};
 
 // --- DEFINICIONES DE HERRAMIENTAS DE ACCIÓN DE GOOGLE CALENDAR ---
 
@@ -535,25 +441,25 @@ export const createGoogleCalendarEventTool: Tool = {
   type: "function",
   function: {
     name: "createGoogleCalendarEvent",
-    description: "Crea un nuevo evento en el calendario principal del usuario de Google Calendar. Útil para agendar reuniones, citas o recordatorios.",
+    description: "Crea un **nuevo evento o recordatorio** en tu calendario principal de Google. Usa esta herramienta para **agendar reuniones**, **citas** o **añadir avisos y recordatorios** con título, fecha, hora, descripción y asistentes.",
     parameters: {
       type: "object",
       properties: {
         summary: {
           type: "string",
-          description: "El título o resumen del evento (ej: 'Reunión con Cliente')."
+          description: "El título o resumen del evento o recordatorio (ej: 'Reunión con Cliente', 'Recordatorio: Pagar Factura')."
         },
         start_time: {
           type: "string",
-          description: "La fecha y hora de inicio del evento en formato ISO 8601 (ej: '2025-07-20T10:00:00Z' para UTC o '2025-07-20T10:00:00-05:00' para zona horaria específica)."
+          description: "La fecha y hora de inicio del evento o recordatorio en formato ISO 8601 (ej: '2025-07-20T10:00:00Z' para UTC o '2025-07-20T10:00:00-05:00' para zona horaria específica). Este campo es obligatorio."
         },
         end_time: {
           type: "string",
-          description: "La fecha y hora de fin del evento en formato ISO 8601. Debe ser posterior a start_time."
+          description: "La fecha y hora de fin del evento o recordatorio en formato ISO 8601. Debe ser posterior a start_time. Este campo es obligatorio."
         },
         description: {
           type: "string",
-          description: "Una descripción detallada del evento."
+          description: "Una descripción detallada del evento o recordatorio."
         },
         location: {
           type: "string",
@@ -572,102 +478,6 @@ export const createGoogleCalendarEventTool: Tool = {
   }
 };
 
-// Calendar: 2. Listar Eventos
-export const listGoogleCalendarEventsTool: Tool = {
-  type: "function",
-  function: {
-    name: "listGoogleCalendarEvents",
-    description: "Lista los eventos del calendario principal del usuario de Google Calendar para un período de tiempo o una consulta específica. Útil para consultar la agenda.",
-    parameters: {
-      type: "object",
-      properties: {
-        time_min: {
-          type: "string",
-          description: "La fecha y hora de inicio mínima para filtrar eventos en formato ISO 8601 (ej: '2025-07-20T00:00:00Z'). Por defecto es la hora actual."
-        },
-        time_max: {
-          type: "string",
-          description: "La fecha y hora de fin máxima para filtrar eventos en formato ISO 8601 (ej: '2025-07-20T23:59:59Z'). Por defecto es 24 horas después de time_min."
-        },
-        query: {
-          type: "string",
-          description: "Una cadena de texto para buscar eventos por título, descripción o ubicación."
-        },
-        max_results: {
-          type: "number",
-          description: "El número máximo de eventos a devolver. Por defecto es 10.",
-          default: 10
-        },
-      },
-      required: []
-    }
-  }
-};
-
-// Calendar: 3. Actualizar Evento
-export const updateGoogleCalendarEventTool: Tool = {
-  type: "function",
-  function: {
-    name: "updateGoogleCalendarEvent",
-    description: "Actualiza los detalles de un evento existente en el calendario principal de Google Calendar. Requiere el ID del evento y los campos a modificar.",
-    parameters: {
-      type: "object",
-      properties: {
-        event_id: {
-          type: "string",
-          description: "El ID único del evento a actualizar."
-        },
-        summary: {
-          type: "string",
-          description: "El nuevo título o resumen del evento."
-        },
-        start_time: {
-          type: "string",
-          description: "La nueva fecha y hora de inicio en formato ISO 8601."
-        },
-        end_time: {
-          type: "string",
-          description: "La nueva fecha y hora de fin en formato ISO 8601."
-        },
-        description: {
-          type: "string",
-          description: "La nueva descripción del evento."
-        },
-        location: {
-          type: "string",
-          description: "La nueva ubicación del evento."
-        },
-        attendees: {
-          type: "array",
-          items: {
-            type: "string"
-          },
-          description: "Lista actualizada de direcciones de correo electrónico de los asistentes."
-        },
-      },
-      required: ["event_id"] // Requiere al menos el ID, los demás son opcionales para la actualización
-    }
-  }
-};
-
-// Calendar: 4. Eliminar Evento
-export const deleteGoogleCalendarEventTool: Tool = {
-  type: "function",
-  function: {
-    name: "deleteGoogleCalendarEvent",
-    description: "Elimina un evento específico del calendario principal del usuario de Google Calendar. Requiere el ID del evento.",
-    parameters: {
-      type: "object",
-      properties: {
-        event_id: {
-          type: "string",
-          description: "El ID único del evento a eliminar."
-        }
-      },
-      required: ["event_id"]
-    }
-  }
-};
 
 
 // --- DEFINICIONES DE HERRAMIENTAS DE ACCIÓN DE GOOGLE DRIVE ---
@@ -677,7 +487,7 @@ export const uploadGoogleDriveFileTool: Tool = {
   type: "function",
   function: {
     name: "uploadGoogleDriveFile",
-    description: "Sube un archivo (documento o imagen) a Google Drive del usuario. Este asistente gestionará automáticamente la extracción del contenido del archivo adjunto proporcionado por el usuario. **NO NECESITAS PEDIR AL USUARIO EL CONTENIDO BASE64, NI INTENTAR GENERARLO.** Simplemente usa esta herramienta si el usuario ha adjuntado un archivo y su intención es subirlo a Drive. Proporciona el `filename`, `mime_type` (si puedes inferirlo del adjunto) y opcionalmente el `parent_folder_id`.",
+    description: "Sube un **archivo (documento o imagen)** a tu Google Drive. Usa esta herramienta para **guardar documentos** o **subir imágenes** a tu Drive. Proporciona el nombre del archivo y el tipo (ej: 'application/pdf').",
     parameters: {
       type: "object",
       properties: {
@@ -693,10 +503,8 @@ export const uploadGoogleDriveFileTool: Tool = {
           type: "string",
           description: "El ID de la carpeta en Google Drive donde se subirá el archivo. Si no se proporciona, se subirá a la raíz de My Drive."
         },
-        // ⭐ ¡IMPORTANTE! content_base64 ya no está aquí como un parámetro que el LLM deba generar.
-        // Se gestiona mediante la inyección en askCore.ts
       },
-      required: ["filename", "mime_type"] // Solo estos son requeridos para que el LLM llame a la función
+      required: ["filename", "mime_type"]
     }
   }
 };
@@ -706,7 +514,7 @@ export const listGoogleDriveFilesTool: Tool = {
   type: "function",
   function: {
     name: "listGoogleDriveFiles",
-    description: "Lista archivos y carpetas en Google Drive del usuario. Se puede filtrar por consulta, tipo MIME o un ID de carpeta específica. Útil para buscar documentos o ver contenido de carpetas.",
+    description: "Lista **archivos y carpetas** en tu Google Drive. Puedes buscar por consulta, tipo (documento, imagen, carpeta) o en una carpeta específica. Útil para **encontrar documentos**, **ver contenido de carpetas** o **buscar archivos**.",
     parameters: {
       type: "object",
       properties: {
@@ -738,7 +546,7 @@ export const shareGoogleDriveFileTool: Tool = {
   type: "function",
   function: {
     name: "shareGoogleDriveFile",
-    description: "Comparte un archivo o carpeta en Google Drive con una persona específica, otorgándole un rol (lector, editor, comentador).",
+    description: "Comparte un **archivo o carpeta** en Google Drive con una persona, otorgándole permisos (lector, editor, comentador). Usa esta herramienta para **dar acceso a un documento** o **compartir una carpeta**.",
     parameters: {
       type: "object",
       properties: {
@@ -766,7 +574,7 @@ export const createGoogleDriveFolderTool: Tool = {
   type: "function",
   function: {
     name: "createGoogleDriveFolder",
-    description: "Crea una nueva carpeta en Google Drive. Opcionalmente, puede especificar una carpeta padre.",
+    description: "Crea una **nueva carpeta** en Google Drive. Puedes especificar una carpeta padre. Útil para **organizar archivos** o **crear directorios**.",
     parameters: {
       type: "object",
       properties: {
@@ -789,7 +597,7 @@ export const getGoogleDriveFileDetailsTool: Tool = {
   type: "function",
   function: {
     name: "getGoogleDriveFileDetails",
-    description: "Obtiene detalles completos de un archivo o carpeta específica en Google Drive, incluyendo su URL de visualización web.",
+    description: "Obtiene **detalles completos de un archivo o carpeta específica** en Google Drive, incluyendo su URL de visualización web. Usa esta herramienta para **conseguir el enlace de un documento** o **información sobre un archivo/carpeta**.",
     parameters: {
       type: "object",
       properties: {
@@ -811,7 +619,7 @@ export const createNotionPageTool: Tool = {
   type: "function",
   function: {
     name: "createNotionPage",
-    description: "Crea una nueva página en Notion. Se puede crear como página independiente o como un elemento dentro de una base de datos existente. Es OBLIGATORIO proporcionar el ID de la página o base de datos padre (parent_id) donde se creará la nueva página.",
+    description: "Crea una **nueva página** en Notion, ya sea independiente o como un elemento en una base de datos existente. Necesitas el ID de la página o base de datos padre. Útil para **añadir notas**, **crear documentos** o **nuevos elementos en bases de datos** de Notion.",
     parameters: {
       type: "object",
       properties: {
@@ -825,7 +633,6 @@ export const createNotionPageTool: Tool = {
         },
         parent_id: {
           type: "string",
-          // ⭐ CAMBIO QUIRÚRGICO en la descripción: Eliminar el placeholder literal y enfatizar UUID.
           description: "El ID REAL de la base de datos (para is_database_item: true) o el ID REAL de la página padre (para is_database_item: false) donde se creará la nueva página. Debe ser un formato UUID (ej: 'c9f8d7b6-5e4c-3a2b-1d0e-9f8c7b6a5d4e')."
         },
         is_database_item: {
@@ -848,7 +655,7 @@ export const updateNotionPageTool: Tool = {
   type: "function",
   function: {
     name: "updateNotionPage",
-    description: "Actualiza el contenido o las propiedades de una página existente en Notion. Requiere el ID de la página y los datos a actualizar.",
+    description: "Actualiza el **contenido o las propiedades de una página existente** en Notion. Requiere el ID de la página y los datos a modificar. Usa esta herramienta para **editar una página** o **cambiar información** en Notion.",
     parameters: {
       type: "object",
       properties: {
@@ -863,7 +670,6 @@ export const updateNotionPageTool: Tool = {
         properties_to_update: {
           type: "object",
           description: "Un objeto JSON con las propiedades de la página a actualizar (ej: { 'Estado': { 'select': { 'name': 'Completado' } }, 'Prioridad': { 'number': 3 } }). Las claves deben ser los nombres o IDs de las propiedades de la base de datos.",
-          // additionalProperties: true
         }
       },
       required: ["page_id"]
@@ -876,7 +682,7 @@ export const searchNotionTool: Tool = {
   type: "function",
   function: {
     name: "searchNotion",
-    description: "Busca **contenido existente** (páginas o bases de datos) en Notion por título o una palabra clave. Útil para encontrar información o verificar si un documento ya existe. NO usar para crear contenido nuevo.",
+    description: "Busca **contenido existente** (páginas o bases de datos) en Notion por título o palabra clave. Útil para **encontrar información** o **verificar si un documento ya existe** en Notion.",
     parameters: {
       type: "object",
       properties: {
@@ -900,7 +706,7 @@ export const getNotionPageContentTool: Tool = {
   type: "function",
   function: {
     name: "getNotionPageContent",
-    description: "Obtiene el contenido de una página específica de Notion como texto plano o Markdown. Útil para leer notas, documentos o descripciones.",
+    description: "Obtiene el **contenido de una página específica** de Notion como texto plano o Markdown. Útil para **leer notas**, **documentos** o **descripciones** de Notion.",
     parameters: {
       type: "object",
       properties: {
@@ -922,7 +728,7 @@ export const createInstagramPostTool: Tool = {
   type: "function",
   function: {
     name: "createInstagramPost",
-    description: "Crea y publica un nuevo post de imagen o video en un perfil de Instagram Business vinculado a una página de Facebook. Se requiere el ID de la página de Facebook asociada y la URL del medio o el base64 de la imagen. La URL debe ser pública.",
+    description: "Crea y **publica un nuevo post de imagen o video** en tu perfil de Instagram Business. Requiere el ID de la página de Facebook asociada y la URL del medio o el base64 de la imagen. Usa esta herramienta para **subir publicaciones a Instagram**.",
     parameters: {
       type: "object",
       properties: {
@@ -958,7 +764,7 @@ export const getInstagramPostInsightsTool: Tool = {
   type: "function",
   function: {
     name: "getInstagramPostInsights",
-    description: "Obtiene métricas y estadísticas de rendimiento para un post específico de Instagram (ej: likes, comentarios, alcance, impresiones). Requiere el ID del post de Instagram (media_id) y el ID de la página de Facebook asociada.",
+    description: "Obtiene **métricas y estadísticas de rendimiento** para un post específico de Instagram (ej: likes, comentarios, alcance, impresiones). Requiere el ID del post y el ID de la página de Facebook asociada. Útil para **analizar el rendimiento de publicaciones de Instagram**.",
     parameters: {
       type: "object",
       properties: {
@@ -974,8 +780,6 @@ export const getInstagramPostInsightsTool: Tool = {
           type: "array",
           items: { type: "string" },
           description: "Lista de métricas a obtener (ej: 'likes', 'comments_count', 'reach', 'impressions').",
-          // ⭐ CORRECCIÓN QUIRÚRGICA: Eliminar la propiedad 'default' aquí
-          // default: ["likes", "comments_count", "reach", "impressions"] 
         }
       },
       required: ["instagram_media_id", "facebook_page_id"]
@@ -983,48 +787,6 @@ export const getInstagramPostInsightsTool: Tool = {
   }
 };
 
-// Instagram: 3. Obtener Perfil de Negocio
-export const getInstagramBusinessProfileTool: Tool = {
-  type: "function",
-  function: {
-    name: "getInstagramBusinessProfile",
-    description: "Obtiene información básica de la cuenta de Instagram Business vinculada a una página de Facebook (ej: nombre de usuario, biografía, recuento de seguidores, ID de la cuenta de Instagram).",
-    parameters: {
-      type: "object",
-      properties: {
-        facebook_page_id: {
-          type: "string",
-          description: "El ID de la página de Facebook a la que está vinculada la cuenta de Instagram Business."
-        }
-      },
-      required: ["facebook_page_id"]
-    }
-  }
-};
-
-// Instagram: 4. Listar Publicaciones Recientes
-export const listInstagramRecentPostsTool: Tool = {
-  type: "function",
-  function: {
-    name: "listInstagramRecentPosts",
-    description: "Lista las publicaciones más recientes de una cuenta de Instagram Business vinculada a una página de Facebook. Útil para ver el historial de contenido publicado.",
-    parameters: {
-      type: "object",
-      properties: {
-        facebook_page_id: {
-          type: "string",
-          description: "El ID de la página de Facebook a la que está vinculada la cuenta de Instagram Business."
-        },
-        limit: {
-          type: "number",
-          description: "El número máximo de publicaciones a devolver. Por defecto es 10.",
-          default: 10
-        }
-      },
-      required: ["facebook_page_id"]
-    }
-  }
-};
 
 // --- NUEVAS DEFINICIONES DE HERRAMIENTAS DE ACCIÓN PARA FACEBOOK ---
 
@@ -1033,7 +795,7 @@ export const createFacebookPagePostTool: Tool = {
   type: "function",
   function: {
     name: "createFacebookPagePost",
-    description: "Crea y publica un nuevo post de texto, imagen o video en una página de Facebook gestionada por el usuario. Se requiere el ID de la página.",
+    description: "Crea y **publica un nuevo post** (texto, imagen o video) en una página de Facebook que gestionas. Se requiere el ID de la página y el mensaje. Útil para **subir publicaciones a tu página de Facebook**.",
     parameters: {
       type: "object",
       properties: {
@@ -1068,12 +830,11 @@ export const createFacebookPagePostTool: Tool = {
 };
 
 // Facebook: 2. Obtener Métricas de Página
-
-  export const getFacebookPageInsightsTool: Tool = {
+export const getFacebookPageInsightsTool: Tool = {
   type: "function",
   function: {
     name: "getFacebookPageInsights",
-    description: "Obtiene métricas de rendimiento para una página específica de Facebook (ej: fans, alcance, impresiones). Requiere el ID de la página.",
+    description: "Obtiene **métricas de rendimiento** para una página específica de Facebook (ej: fans, alcance, impresiones). Requiere el ID de la página. Útil para **analizar el rendimiento de tu página de Facebook**.",
     parameters: {
       type: "object",
       properties: {
@@ -1085,8 +846,6 @@ export const createFacebookPagePostTool: Tool = {
           type: "array",
           items: { type: "string" },
           description: "Lista de métricas a obtener (ej: 'page_fans', 'page_impressions', 'page_post_engagements').",
-          // ⭐ CORRECCIÓN QUIRÚRGICA: Eliminar la propiedad 'default' aquí
-          // default: ["page_fans", "page_impressions", "page_post_engagements"]
         },
         period: {
           type: "string",
@@ -1104,7 +863,7 @@ export const getFacebookPageDetailsTool: Tool = {
   type: "function",
   function: {
     name: "getFacebookPageDetails",
-    description: "Obtiene detalles básicos de una página de Facebook gestionada por el usuario (ej: nombre, categoría, URL). Requiere el ID de la página.",
+    description: "Obtiene **detalles básicos de una página de Facebook** que gestionas (ej: nombre, categoría, URL). Requiere el ID de la página. Útil para **ver información de tu página de Facebook**.",
     parameters: {
       type: "object",
       properties: {
@@ -1123,7 +882,7 @@ export const listFacebookManagedPagesTool: Tool = {
   type: "function",
   function: {
     name: "listFacebookManagedPages",
-    description: "Lista todas las páginas de Facebook que el usuario puede gestionar con su cuenta conectada. Útil para obtener los IDs de página antes de realizar otras acciones.",
+    description: "Lista todas las **páginas de Facebook que puedes gestionar** con tu cuenta conectada. Útil para **obtener los IDs de página** antes de realizar otras acciones (ej: publicar un post).",
     parameters: {
       type: "object",
       properties: {},
@@ -1139,7 +898,7 @@ export const createLinkedInPostTool: Tool = {
   type: "function",
   function: {
     name: "createLinkedInPost",
-    description: "Crea una nueva publicación en LinkedIn. Se puede publicar en el perfil personal o en una página de empresa. Incluye texto, y opcionalmente una URL o una imagen (adjunta por el usuario).",
+    description: "Crea una **nueva publicación en LinkedIn**, ya sea en tu perfil personal o en una página de empresa. Incluye texto, y opcionalmente una URL o una imagen (adjunta). Usa esta herramienta para **publicar en LinkedIn**.",
     parameters: {
       type: "object",
       properties: {
@@ -1149,7 +908,7 @@ export const createLinkedInPostTool: Tool = {
         },
         visibility: {
           type: "string",
-          enum: ["PUBLIC", "CONNECTIONS"], // Más opciones si la API lo permite
+          enum: ["PUBLIC", "CONNECTIONS"], 
           description: "La visibilidad del post ('PUBLIC' para todos, 'CONNECTIONS' para conexiones). Por defecto es 'PUBLIC'.",
           default: "PUBLIC"
         },
@@ -1167,7 +926,7 @@ export const createLinkedInPostTool: Tool = {
         },
         image_base64: {
           type: "string",
-          description: "El contenido de la imagen en formato Base64. El asistente inyectará esto automáticamente si un archivo es adjuntado. Este será procesado por el endpoint para subir la imagen a LinkedIn antes de crear el post. NO NECESITAS PEDIR AL USUARIO ESTO."
+          description: "El contenido de la imagen en formato Base64. El asistente inyectará esto automáticamente si un archivo es adjuntado. NO NECESITAS PEDIR AL USUARIO ESTO."
         }
       },
       required: ["text_content"]
@@ -1180,7 +939,7 @@ export const getLinkedInPersonalProfileTool: Tool = {
   type: "function",
   function: {
     name: "getLinkedInPersonalProfile",
-    description: "Obtiene información básica del perfil personal de LinkedIn del usuario autenticado (ej: ID, nombre, apellido, foto de perfil). Útil para obtener el URN del perfil para publicaciones.",
+    description: "Obtiene **información básica de tu perfil personal de LinkedIn** (ej: ID, nombre, apellido, foto de perfil). Útil para **ver tu perfil de LinkedIn** o conseguir tu URN para publicaciones.",
     parameters: {
       type: "object",
       properties: {},
@@ -1194,11 +953,11 @@ export const getLinkedInOrganizationDetailsTool: Tool = {
   type: "function",
   function: {
     name: "getLinkedInOrganizationDetails",
-    description: "Obtiene detalles de una página de empresa específica de LinkedIn (ej: nombre, URL, número de seguidores, ID de la organización). Requiere el ID de la organización (URN).",
+    description: "Obtiene **detalles de una página de empresa específica de LinkedIn** (ej: nombre, URL, número de seguidores, ID de la organización). Requiere el ID de la organización (URN). Útil para **ver información de páginas de LinkedIn**.",
     parameters: {
       type: "object",
       properties: {
-        organization_urn: { // Cambiado a URN para consistencia con LinkedIn API
+        organization_urn: { 
           type: "string",
           description: "El URN único de la página de empresa de LinkedIn (ej: 'urn:li:organization:12345'). Se puede obtener con listLinkedInManagedOrganizations."
         }
@@ -1213,7 +972,7 @@ export const listLinkedInManagedOrganizationsTool: Tool = {
   type: "function",
   function: {
     name: "listLinkedInManagedOrganizations",
-    description: "Lista las páginas de empresa de LinkedIn que el usuario puede gestionar con su cuenta conectada. Útil para obtener los URNs de las organizaciones para publicaciones o detalles.",
+    description: "Lista las **páginas de empresa de LinkedIn que puedes gestionar** con tu cuenta. Útil para **obtener los URNs de las organizaciones** para publicaciones o detalles.",
     parameters: {
       type: "object",
       properties: {},
@@ -1238,8 +997,6 @@ export const allAvailableTools: Tool[] = [
   getShopifyOrdersTool,
   updateShopifyProductStockTool,
   updateShopifyProductPriceTool,
-  publishShopifyProductTool,
-  fulfillShopifyOrderTool,
   getShopifyProductDetailsTool,
   searchShopifyProductTool,
   sendGmailEmailTool,
@@ -1247,14 +1004,8 @@ export const allAvailableTools: Tool[] = [
   readGmailEmailTool,
   createGmailDraftTool,
   replyToGmailEmailTool,
-  addGmailLabelToEmailTool,
-  removeGmailLabelFromEmailTool,
-  listGmailLabelsTool,
   // --- Nuevas herramientas de Google Calendar ---
   createGoogleCalendarEventTool,
-  listGoogleCalendarEventsTool,
-  updateGoogleCalendarEventTool,
-  deleteGoogleCalendarEventTool,
   // --- Nuevas herramientas de Google Drive ---
   uploadGoogleDriveFileTool,
   listGoogleDriveFilesTool,
@@ -1269,8 +1020,6 @@ export const allAvailableTools: Tool[] = [
   // --- Nuevas herramientas de Instagram ---
   createInstagramPostTool,
   getInstagramPostInsightsTool,
-  getInstagramBusinessProfileTool,
-  listInstagramRecentPostsTool,
   // --- Nuevas herramientas de Facebook ---
   createFacebookPagePostTool,
   getFacebookPageInsightsTool,

@@ -36,23 +36,21 @@ export interface AttachedFile {
   type: string; // Tipo MIME del archivo (ej. 'image/png')
 }
 
-// ⭐⭐⭐ Interfaz que representa un fragmento de información del "Brain" con su vector de embedding ⭐⭐⭐
-// Es crucial que esta interfaz refleje las propiedades que recuperas de tu tabla 'brain_items'
+// ⭐⭐⭐ MODIFICACIÓN QUIRÚRGICA ⭐⭐⭐
+// Interfaz que representa un fragmento de información del "Brain" con su vector de embedding
 export interface ChunkWithVector {
-  document_id: string; // ✅ Identificador único del fragmento de documento (TEXTO, como en brain_items.id)
+  document_id: string; // ✅ Identificador único del fragmento de documento (UUID guardado como string)
   content: string;     // Contenido del fragmento (el texto real)
   embedding: number[]; // El vector de embedding asociado al contenido
   similarity: number;  // La puntuación de similitud (relevancia) con la query del usuario
-  type: string | null;   // Tipo de contenido (ej. 'text', 'link', 'file')
+  type: 'text' | 'link' | 'file' | 'tool_definition' | string; // ✅ Añadido 'tool_definition' y `string` para flexibilidad
   category: string | null; // Categoría del contenido
   source: string | null; // Fuente de donde proviene el contenido
   estimated_tokens: number | null; // Estimación de tokens del contenido
-  // Asegúrate de que si hay otras columnas en 'public.brain_items' que tu `searchRelevantChunks`
-  // recupera y que vas a usar, estén incluidas aquí.
+  metadata?: Record<string, any>; // ✅ CRÍTICO: Añadido para almacenar el nombre de la herramienta
 }
 
 // ⭐⭐⭐ Interfaz para el resultado de una búsqueda en el "Brain" ⭐⭐⭐
-// Combina los chunks encontrados y el embedding de la query
 export interface SearchResult {
   chunks: ChunkWithVector[]; // Array de los fragmentos de Brain encontrados y filtrados
   queryEmbedding: number[];  // El vector de embedding de la consulta original del usuario

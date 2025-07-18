@@ -1,40 +1,38 @@
 // lib/brain/saveEmbedding.ts
-// ❌ ELIMINA: Ya no usaremos @vercel/postgres o 'sql' de Neon
-// import { sql } from '@vercel/postgres'; // O cualquier otra importación de 'sql'
+
 import OpenAI from 'openai';
 import { splitIntoChunks } from './splitIntoChunks';
-// ✅ AÑADE: Importa el cliente de Supabase
 import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que esta ruta sea correcta para tu supabaseAdmin
+import { v4 as uuidv4 } from 'uuid'; // ✅ Añadido: Importa uuid para generar IDs únicos
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY!,
 });
 
+// ⭐⭐⭐ MODIFICACIÓN QUIRÚRGICA ⭐⭐⭐
 type EmbeddingInput = {
   userId: string;
   assistantId: string;
   content: string;
-  documentId: string; // ✅ ahora obligatorio para vincular con brain_items
-  type?: 'text' | 'link' | 'file';
+  documentId: string; // Sigue siendo string, pero ahora se espera que sea un UUID para compatibilidad
+  type?: 'text' | 'link' | 'file' | 'tool_definition' | string; // ✅ Añadido: 'tool_definition' y `string` para flexibilidad
   folder?: string | null;
   source?: string | null;
   category?: string | null;
+  metadata?: Record<string, any>; // ✅ Añadido: Campo opcional para metadata
 };
 
-// Asumo que tienes una función para generar embeddings (ej. con OpenAI/Cohere)
-// que devuelve un array de números.
-// Si no la tienes, aquí estaría tu lógica de generación de embeddings.
-async function generateEmbeddings(text: string): Promise<number[]> {
+// Función para generar embeddings
+export async function generateEmbeddings(text: string): Promise<number[]> {
   console.log(`🧩 Generando embedding para chunk:\n`, text.slice(0, 80) + '...');
   
   const embeddingRes = await openai.embeddings.create({
-    model: 'text-embedding-3-small', // O tu modelo preferido
+    model: 'text-embedding-3-small', // Usa el modelo con el que indexas tu brain
     input: text,
   });
 
   return embeddingRes.data[0].embedding;
 }
-
 
 export async function saveBrainEmbedding({
   userId,
@@ -45,6 +43,7 @@ export async function saveBrainEmbedding({
   folder = null,
   source = null,
   category = null,
+  metadata = {}, // ✅ Añadido: metadata con valor por defecto vacío
 }: EmbeddingInput) {
   if (!content || content.length < 10) {
     console.warn('⚠️ No se puede generar embedding: Contenido es muy corto o vacío.');
@@ -52,36 +51,31 @@ export async function saveBrainEmbedding({
   }
 
   try {
-    const chunks = splitIntoChunks(content); // splitIntoChunks debe estar definido en el mismo archivo o importado
+    const chunks = splitIntoChunks(content); // splitIntoChunks debe estar definido o importado
 
     for (const chunk of chunks) {
       console.log(`🧩 Embedding para chunk:\n`, chunk.slice(0, 80) + '...');
-
-      // La estimación de tokens no se guarda en este momento en la tabla brain_embeddings según el esquema
-      // const estimatedTokens = Math.ceil(chunk.length / 4); 
       
       const vector = await generateEmbeddings(chunk);
-      // const vectorString = `[${vector.join(',')}]`; // Ya no es necesario si la columna es de tipo VECTOR
 
-      // CAMBIO CLAVE: Migración de `await sql` a `supabaseAdmin.from().insert()`
       const { data, error } = await supabaseAdmin
-        .from('brain_embeddings') // Asegúrate de que esta es la tabla correcta
+        .from('brain_embeddings')
         .insert([
           {
             user_id: userId,
             assistant_id: assistantId,
-            content: chunk, // El contenido original del que se generó el embedding
-            embedding: vector, // El vector numérico (Supabase maneja el tipo VECTOR directamente)
-            // estimated_tokens: estimatedTokens, // Descomenta si tu tabla brain_embeddings tiene esta columna
+            content: chunk,
+            embedding: vector,
             type: type,
-            folder_id: folder, // Asegúrate de que el nombre de columna sea correcto (folder_id o folder)
+            folder_id: folder,
             source: source,
             category: category,
-            document_id: documentId,
-            created_at: new Date().toISOString(), // Usar ISO string para TIMESTAMP WITH TIME ZONE
+            document_id: documentId, // Será el UUID generado por indexToolsForSearch
+            created_at: new Date().toISOString(),
+            metadata: metadata, // ✅ CRÍTICO: Pasa el objeto metadata aquí
           },
         ])
-        .select(); // Opcional: para obtener el registro insertado de vuelta
+        .select();
 
       if (error) {
         console.error('❌ Error saving embedding to Supabase DB:', error);
@@ -98,12 +92,6 @@ export async function saveBrainEmbedding({
   }
 }
 
-// Asegúrate de que splitIntoChunks también esté definido o importado
-// Ejemplo de splitIntoChunks (si no lo tienes):
-// function splitIntoChunks(text: string, chunkSize = 500): string[] {
-//   const chunks = [];
-//   for (let i = 0; i < text.length; i += chunkSize) {
-//     chunks.push(text.slice(i, i + chunkSize));
-//   }
-//   return chunks;
-// }
+// Asumo que splitIntoChunks está definido en este archivo o importado.
+// Ejemplo:
+// export function splitIntoChunks(text: string, chunkSize = 500): string[] { /* ... */ }
