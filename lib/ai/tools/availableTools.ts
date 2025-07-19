@@ -736,17 +736,17 @@ export const createInstagramPostTool: Tool = {
   type: "function",
   function: {
     name: "createInstagramPost",
-    description: "Crea y **publica un nuevo post de imagen o video** en tu perfil de Instagram Business. Requiere el ID de la página de Facebook asociada y la URL del medio o el base64 de la imagen. Usa esta herramienta para **subir publicaciones a Instagram**.",
+    description: "Crea y **publica un nuevo post de imagen o video** en tu perfil de Instagram Business. Requiere el **ID REAL de la página de Facebook asociada (UUID numérico)**. Si el usuario no proporciona un ID válido (ej. solo el nombre o una URL), el asistente debe intentar obtenerlo con 'listFacebookManagedPages' o, si no es posible, **preguntar al usuario por el ID numérico exacto**. Para el contenido del post, se prefiere usar **'image_base64' (inyectado automáticamente si hay un adjunto)** sobre 'media_url'.",
     parameters: {
       type: "object",
       properties: {
         facebook_page_id: {
           type: "string",
-          description: "El ID de la página de Facebook a la que está vinculada la cuenta de Instagram Business. Se puede obtener con listFacebookManagedPages."
+          description: "El ID REAL (UUID numérico) de la página de Facebook vinculada a la cuenta de Instagram Business. **Es crucial que sea un ID existente y que la integración tenga permisos.**"
         },
         media_url: {
           type: "string",
-          description: "La URL de la imagen o video a publicar. Esta URL debe ser públicamente accesible. Opcional si se proporciona image_base64."
+          description: "La URL de la imagen o video a publicar. Debe ser públicamente accesible y directa al archivo. **Usar solo si NO se proporciona 'image_base64'.**"
         },
         caption: {
           type: "string",
@@ -754,15 +754,14 @@ export const createInstagramPostTool: Tool = {
         },
         is_video: {
           type: "boolean",
-          description: "True si el medio es un video, falso si es una imagen. Por defecto es falso (imagen).",
-          default: false
+          description: "True si el medio es un video, falso si es una imagen. Por defecto es falso (imagen)."
         },
         image_base64: {
           type: "string",
-          description: "El contenido de la imagen en formato Base64. Útil si la imagen se carga directamente desde el usuario y no desde una URL pública. El asistente inyectará esto automáticamente si un archivo es adjuntado. NO NECESITAS PEDIR AL USUARIO ESTO."
+          description: "El contenido de la imagen en formato Base64 (incluyendo el prefijo data:...). **Importante: El asistente inyectará esto automáticamente si un archivo de imagen es adjuntado. NO PIDAS AL USUARIO ESTO directamete; asume que está disponible si adjunta un archivo.**"
         }
       },
-      required: ["facebook_page_id"] // media_url o image_base64 serán validados en el endpoint
+      required: ["facebook_page_id"]
     }
   }
 };
@@ -799,40 +798,29 @@ export const getInstagramPostInsightsTool: Tool = {
 // --- NUEVAS DEFINICIONES DE HERRAMIENTAS DE ACCIÓN PARA FACEBOOK ---
 
 // Facebook: 1. Publicar Post en Página
-export const createFacebookPagePostTool: Tool = {
+
+  export const createFacebookPagePostTool: Tool = {
   type: "function",
   function: {
     name: "createFacebookPagePost",
-    description: "Crea y **publica un nuevo post** (texto, imagen o video) en una página de Facebook que gestionas. Se requiere el ID de la página y el mensaje. Útil para **subir publicaciones a tu página de Facebook**.",
+    description: "Crea y **publica un nuevo post (texto, con enlace, imagen o video) en una página de Facebook que gestionas**. Requiere el **ID REAL de la página de Facebook (UUID numérico)**. Si el usuario no proporciona un ID válido (ej. solo el nombre o una URL), el asistente debe intentar obtenerlo con 'listFacebookManagedPages' o, si no es posible, **preguntar al usuario por el ID numérico exacto**. Si el post incluye una imagen/video, se prefiere usar **'image_base64' (inyectado automáticamente si hay un adjunto)** sobre 'image_url' o 'video_url'.",
     parameters: {
       type: "object",
       properties: {
         page_id: {
           type: "string",
-          description: "El ID de la página de Facebook donde se publicará el post. Se puede obtener con listFacebookManagedPages."
+          description: "El ID REAL (UUID numérico) de la página de Facebook donde se publicará el post. **Es crucial que sea un ID existente y que la integración tenga permisos.**"
         },
-        message: {
-          type: "string",
-          description: "El texto principal del post."
-        },
-        link_url: {
-          type: "string",
-          description: "Una URL para adjuntar al post. Opcional."
-        },
-        image_url: {
-          type: "string",
-          description: "La URL de una imagen para adjuntar al post. Debe ser públicamente accesible. Opcional si se proporciona image_base64."
-        },
-        video_url: {
-          type: "string",
-          description: "La URL de un video para adjuntar al post. Debe ser públicamente accesible. Opcional."
-        },
+        message: { type: "string", description: "El texto principal del post. Opcional." },
+        link_url: { type: "string", description: "Una URL de enlace para adjuntar al post. Opcional." },
+        image_url: { type: "string", description: "URL de la imagen. Debe ser públicamente accesible. **Usar solo si NO se proporciona 'image_base64'.**" },
+        video_url: { type: "string", description: "URL del video. Debe ser públicamente accesible. **Usar solo si NO se proporciona 'image_base64'.**" },
         image_base64: {
           type: "string",
-          description: "El contenido de la imagen en formato Base64. Útil si la imagen se carga directamente desde el usuario y no desde una URL pública. El asistente inyectará esto automáticamente si un archivo es adjuntado. NO NECESITAS PEDIR AL USUARIO ESTO."
+          description: "El contenido de la imagen/video en formato Base64 (para publicaciones directas). **El asistente inyectará esto automáticamente si un archivo es adjuntado. NO PIDAS AL USUARIO ESTO directamete.**"
         }
       },
-      required: ["page_id", "message"]
+      required: ["page_id"] // Mensaje o medio serán validados en el endpoint
     }
   }
 };
@@ -906,38 +894,25 @@ export const createLinkedInPostTool: Tool = {
   type: "function",
   function: {
     name: "createLinkedInPost",
-    description: "Crea una **nueva publicación en LinkedIn**, ya sea en tu perfil personal o en una página de empresa. Incluye texto, y opcionalmente una URL o una imagen (adjunta). Usa esta herramienta para **publicar en LinkedIn**.",
+    description: "Crea y **publica un nuevo post de texto, con enlace o con imagen/video** en tu perfil personal o en una página de LinkedIn que gestionas. Requiere 'text_content' y 'visibility' para posts de texto simple. Si es un post en una organización, se necesita 'target_urn' (ID de la organización). Si el post incluye una imagen/video, se prefiere usar **'image_base64' (inyectado automáticamente si hay un adjunto)** sobre 'image_url'.",
     parameters: {
       type: "object",
       properties: {
-        text_content: {
-          type: "string",
-          description: "El contenido principal del post de LinkedIn."
-        },
-        visibility: {
-          type: "string",
-          enum: ["PUBLIC", "CONNECTIONS"], 
-          description: "La visibilidad del post ('PUBLIC' para todos, 'CONNECTIONS' para conexiones). Por defecto es 'PUBLIC'.",
-          default: "PUBLIC"
-        },
+        text_content: { type: "string", description: "El texto principal del post. Requerido para posts de solo texto." },
+        visibility: { type: "string", enum: ["PUBLIC", "CONNECTIONS"], description: "La visibilidad del post. 'PUBLIC' para todos, 'CONNECTIONS' para tus conexiones. Por defecto es 'PUBLIC'." },
         target_urn: {
           type: "string",
-          description: "El URN del perfil personal (ej: 'urn:li:person:YOUR_ID') o de la página de empresa (ej: 'urn:li:organization:YOUR_ORG_ID') donde se publicará. Si no se proporciona, se intentará publicar en el perfil personal del usuario autenticado. Se puede obtener el URN de las herramientas 'getLinkedInPersonalProfile' o 'listLinkedInManagedOrganizations'."
+          description: "El URN (ID) de la organización o perfil personal donde se publicará el post (ej: 'urn:li:organization:12345'). **Si no lo conoces, usa 'getLinkedInPersonalProfile' o 'listLinkedInManagedOrganizations' para obtenerlo, o pregunta al usuario.**"
         },
-        share_url: {
-          type: "string",
-          description: "Una URL para adjuntar al post. Opcional."
-        },
-        image_url: {
-          type: "string",
-          description: "La URL de una imagen a adjuntar al post. Debe ser públicamente accesible. Opcional si se proporciona image_base64. LinkedIn requiere que las imágenes estén previamente subidas a un servicio accesible por URL."
-        },
+        share_url: { type: "string", description: "Una URL de enlace para adjuntar al post. Opcional." },
+        image_url: { type: "string", description: "URL de la imagen. Debe ser públicamente accesible. **Usar solo si NO se proporciona 'image_base64'.**" },
         image_base64: {
           type: "string",
-          description: "El contenido de la imagen en formato Base64. El asistente inyectará esto automáticamente si un archivo es adjuntado. NO NECESITAS PEDIR AL USUARIO ESTO."
+          description: "El contenido de la imagen en formato Base64 (para publicaciones directas). **El asistente inyectará esto automáticamente si un archivo de imagen es adjuntado. NO PIDAS AL USUARIO ESTO directamete.**"
         }
       },
-      required: ["text_content"]
+      // Requerir al menos 'text_content' o 'image_base64'/'image_url' en tu endpoint
+      required: ["text_content", "visibility"] 
     }
   }
 };
@@ -1021,10 +996,10 @@ export const allAvailableTools: Tool[] = [
   createGoogleDriveFolderTool, //✅
   getGoogleDriveFileDetailsTool, //❌ necesita id del file o no lo encuentra
   // --- Nuevas herramientas de Notion ---
-  createNotionPageTool, //❌
-  updateNotionPageTool, //❌
-  searchNotionTool, //❌
-  getNotionPageContentTool, //❌
+  createNotionPageTool, //✅ pero le tiens que dar la url de una pagina existente para que funciones
+  updateNotionPageTool, //✅ igual 
+  searchNotionTool,  //❌
+  getNotionPageContentTool, //✅ necesitas a url de la pagina, hacer video tipo video de drive demostrando como se hace para que los usurios vean
   // --- Nuevas herramientas de Instagram ---
   createInstagramPostTool, //❌
   getInstagramPostInsightsTool, //❌

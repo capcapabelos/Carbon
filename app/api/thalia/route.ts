@@ -119,28 +119,31 @@ export async function POST(req: NextRequest) {
         accountStoreKey: 'blue',
     });
 
-    // ⭐⭐⭐ INICIO: Modificaciones para Thalia (igual que otros asistentes) ⭐⭐⭐
-    // 1. Instrucciones sobre archivos adjuntos en el systemPrompt
+    // ⭐⭐⭐ ESTE BLOQUE HA SIDO ELIMINADO DE AQUÍ ⭐⭐⭐
+    /*
     if (files && files.length > 0) {
         const fileDescriptions = files.map(file => {
             return `"${file.name}" (tipo: ${file.type})`;
         }).join(', ');
         systemPrompt += `\n\nINSTRUCCIONES CLAVE SOBRE ARCHIVOS: El usuario ha proporcionado los siguientes archivos adjuntos: ${fileDescriptions}. Si el usuario te pide realizar una acción con estos archivos que requiera su contenido (ej. subir a Drive, adjuntar a una publicación), **TIENES DISPONIBLE el contenido en Base64 de estos archivos**. Al llamar a la herramienta pertinente (ej. 'uploadGoogleDriveFile', 'createInstagramPost', 'createFacebookPagePost', 'createLinkedInPost'), debes usar el 'filename', 'mime_type' y, crucialmente, el **'content_base64' REAL del archivo adjunto correspondiente**. NO uses placeholders como '<contenido en Base64 de la imagen>'; usa los datos reales que se te han proporcionado implícitamente a través de los adjuntos.`;
     }
+    */
+    // ⭐⭐⭐ FIN DEL BLOQUE ELIMINADO ⭐⭐⭐
 
-    // 2. Instrucciones para el LLM si no se seleccionan herramientas
+    console.log('📡 systemPrompt generado:\n', systemPrompt);
+
     let toolsToSend: Tool[] = [];
     toolsToSend = await selectRelevantTools(effectivePrompt);
     console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
+    
+    // ⭐⭐⭐ ESTE BLOQUE SE MANTIENE ⭐⭐⭐
     if (toolsToSend.length === 0) {
         console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
         systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica que no posees o no pudiste obtener, explícaselo al usuario de forma clara y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
     }
-    // ⭐⭐⭐ FIN: Modificaciones para Thalia ⭐⭐⭐
+    // ⭐⭐⭐ FIN DEL BLOQUE QUE SE MANTIENE ⭐⭐⭐
 
     try {
-        // Asegúrate de que askThalia también acepte 'files' y 'tools' como parámetros,
-        // y que los pase correctamente a askBaseAI si es su siguiente capa.
         const stream = await askThalia(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend);
 
         return new NextResponse(stream, {
