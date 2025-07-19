@@ -65,8 +65,6 @@ export async function POST(req: NextRequest) {
     console.error('❌ Error general al intentar obtener assistant_settings para Sofía:', err);
   }
 
-  // La variable isTrivialPrompt y su lógica han sido eliminadas.
-
   const processedClientHistory: SummarizeMessage[] = history
     ? history
         .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
@@ -90,7 +88,6 @@ export async function POST(req: NextRequest) {
 
   let finalHistoryForLLM: ChatMessage[] = [];
 
-  // Se ha eliminado la condición `!isTrivialPrompt` aquí.
   if (processedClientHistory.length > 0) {
       if (processedClientHistory.length > 2) {
           console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido. Resumiendo a "papilla" para Sofía...`);
@@ -109,7 +106,6 @@ export async function POST(req: NextRequest) {
 
   let systemPrompt = '';
 
-  // Se ha eliminado la condición `!isTrivialPrompt` aquí.
   systemPrompt = await getSystemPromptWithBrain({
     assistantId: 'sofia',
     roleDescription: 'an AI marketing assistant for ecommerce stores',
@@ -122,17 +118,28 @@ export async function POST(req: NextRequest) {
     accountStoreKey: 'blue',
   });
 
-  console.log('📡 systemPrompt generado:\n', systemPrompt);
+  // ⭐⭐⭐ INICIO: Modificaciones para Sofía (igual que Echo, Ciro y Mara) ⭐⭐⭐
+  // 1. Instrucciones sobre archivos adjuntos en el systemPrompt
+  if (files && files.length > 0) {
+      const fileDescriptions = files.map(file => {
+          return `"${file.name}" (tipo: ${file.type})`;
+      }).join(', ');
+      systemPrompt += `\n\nINSTRUCCIONES CLAVE SOBRE ARCHIVOS: El usuario ha proporcionado los siguientes archivos adjuntos: ${fileDescriptions}. Si el usuario te pide realizar una acción con estos archivos que requiera su contenido (ej. subir a Drive, adjuntar a una publicación), **TIENES DISPONIBLE el contenido en Base64 de estos archivos**. Al llamar a la herramienta pertinente (ej. 'uploadGoogleDriveFile', 'createInstagramPost', 'createFacebookPagePost', 'createLinkedInPost'), debes usar el 'filename', 'mime_type' y, crucialmente, el **'content_base64' REAL del archivo adjunto correspondiente**. NO uses placeholders como '<contenido en Base64 de la imagen>'; usa los datos reales que se te han proporcionado implícitamente a través de los adjuntos.`;
+  }
 
+  // 2. Instrucciones para el LLM si no se seleccionan herramientas
   let toolsToSend: Tool[] = [];
-  // Se ha eliminado la condición `!isTrivialPrompt` aquí.
   toolsToSend = await selectRelevantTools(effectivePrompt);
   console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
   if (toolsToSend.length === 0) {
       console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
+      systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica que no posees o no pudiste obtener, explícaselo al usuario de forma clara y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
   }
+  // ⭐⭐⭐ FIN: Modificaciones para Sofía ⭐⭐⭐
 
   try {
+    // Asegúrate de que askSofia también acepte 'files' y 'tools' como parámetros,
+    // y que los pase correctamente a askBaseAI si es su siguiente capa.
     const stream = await askSofia(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend);
 
     return new NextResponse(stream, {

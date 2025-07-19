@@ -388,15 +388,16 @@ export const createGmailDraftTool: Tool = {
   type: "function",
   function: {
     name: "createGmailDraft",
-    description: "Crea un **borrador de correo electrónico** con destinatarios, asunto, cuerpo y adjuntos opcionales. Usa esta herramienta para **preparar un email sin enviarlo**.",
+    // Sugerencia de descripción mejorada:
+    description: "Genera y guarda un **nuevo borrador de correo electrónico** en Gmail. Puedes especificar destinatarios, asunto, cuerpo y adjuntos. Esta herramienta es para **preparar un email para su revisión o envío posterior**, no lo envía directamente ni lo usa para responder a un hilo existente.",
     parameters: {
       type: "object",
       properties: {
-        to: { type: "array", items: { type: "string" }, description: "Lista de direcciones de correo electrónico de los destinatarios principales." },
-        subject: { type: "string", description: "El asunto del borrador." },
+        to: { type: "array", items: { type: "string" }, description: "Lista de direcciones de correo electrónico de los destinatarios principales del borrador." },
+        subject: { type: "string", description: "El asunto del borrador del correo." },
         body: { type: "string", description: "El contenido del cuerpo del borrador (puede ser HTML o texto plano)." },
-        cc: { type: "array", items: { type: "string" }, description: "Lista opcional de direcciones de correo electrónico para copia (CC)." },
-        bcc: { type: "array", items: { type: "string" }, description: "Lista opcional de direcciones de correo electrónico para copia oculta (BCC)." },
+        cc: { type: "array", items: { type: "string" }, description: "Lista opcional de direcciones de correo electrónico para copia (CC) del borrador." },
+        bcc: { type: "array", items: { type: "string" }, description: "Lista opcional de direcciones de correo electrónico para copia oculta (BCC) del borrador." },
         attachments: {
           type: "array",
           items: {
@@ -407,10 +408,10 @@ export const createGmailDraftTool: Tool = {
             },
             required: ["filename", "content"],
           },
-          description: "Lista opcional de archivos adjuntos."
+          description: "Lista opcional de archivos adjuntos para el borrador."
         },
       },
-      required: [],
+      required: ["to", "subject", "body"], // Agregado 'to', 'subject', 'body' como requeridos si siempre quieres que tengan estos campos
     },
   },
 };
@@ -487,7 +488,7 @@ export const uploadGoogleDriveFileTool: Tool = {
   type: "function",
   function: {
     name: "uploadGoogleDriveFile",
-    description: "Sube un **archivo (documento o imagen)** a tu Google Drive. Usa esta herramienta para **guardar documentos** o **subir imágenes** a tu Drive. Proporciona el nombre del archivo y el tipo (ej: 'application/pdf').",
+    description: "Sube un **archivo (documento o imagen)** a tu Google Drive. Usa esta herramienta para **guardar documentos** o **subir imágenes** a tu Drive. Requiere el nombre del archivo, su tipo MIME y el **contenido real del archivo codificado en Base64**.",
     parameters: {
       type: "object",
       properties: {
@@ -499,12 +500,19 @@ export const uploadGoogleDriveFileTool: Tool = {
           type: "string",
           description: "El tipo MIME del archivo (ej: 'application/pdf', 'image/png', 'text/plain'). Si el usuario proporciona un archivo adjunto, este debe ser el tipo MIME detectado del archivo adjunto. Ejemplos comunes: 'application/pdf', 'image/jpeg', 'image/png', 'text/plain', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' (para .docx), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' (para .xlsx)."
         },
+        // --- ¡CAMBIO CLAVE AQUÍ! ---
+        content_base64: {
+          type: "string",
+          description: "El contenido del archivo codificado en Base64. **Es esencial que este sea el contenido binario del archivo adjunto, no un nombre de archivo ni una URL.** El asistente debe obtener este contenido del archivo adjunto proporcionado por el usuario."
+        },
+        // --- FIN CAMBIO CLAVE ---
         parent_folder_id: {
           type: "string",
           description: "El ID de la carpeta en Google Drive donde se subirá el archivo. Si no se proporciona, se subirá a la raíz de My Drive."
         },
       },
-      required: ["filename", "mime_type"]
+      // --- ¡CAMBIO CLAVE AQUÍ! Se añade content_base64 a los campos requeridos ---
+      required: ["filename", "mime_type", "content_base64"]
     }
   }
 };
@@ -619,7 +627,7 @@ export const createNotionPageTool: Tool = {
   type: "function",
   function: {
     name: "createNotionPage",
-    description: "Crea una **nueva página** en Notion, ya sea independiente o como un elemento en una base de datos existente. Necesitas el ID de la página o base de datos padre. Útil para **añadir notas**, **crear documentos** o **nuevos elementos en bases de datos** de Notion.",
+    description: "Crea una nueva página de Notion , pregunta por El **ID REAL y existente** de la base de datos o página padre en Notion donde se creará la nueva página, si el usurio no te lo dá (ej: 'c9f8d7b6-5e4c-3a2b-1d0e-9f8c7b6a5d4e'). **Este ID NO debe ser inventado; si no lo tienes, debes preguntar al usuario o buscarlo con otra herramienta.",
     parameters: {
       type: "object",
       properties: {
@@ -995,41 +1003,41 @@ export const allAvailableTools: Tool[] = [
   createShopifyProductTool, //✅
   getShopifySalesSummaryTool, //✅
   getShopifyOrdersTool, //✅
-  updateShopifyProductStockTool, //✅
-  updateShopifyProductPriceTool,
-  getShopifyProductDetailsTool,
-  searchShopifyProductTool,
-  sendGmailEmailTool,
-  listGmailEmailsTool,
-  readGmailEmailTool,
-  createGmailDraftTool,
-  replyToGmailEmailTool,
+  updateShopifyProductStockTool, //✅ solo acepta ID del producto 
+  updateShopifyProductPriceTool, //✅ solo acepta ID del producto  //REFINAR COMPORTAMIENTO 
+  getShopifyProductDetailsTool, //✅ solo acepta ID del producto
+  searchShopifyProductTool, //✅
+  sendGmailEmailTool, //✅
+  listGmailEmailsTool, //✅ tenemos que añadir una accion para responder a emails de maner masiva y tnemeos que añadir un promt para cuadno el llm no encuntra herrmanenta no confunda al usurio diciendo que lo ha echo
+  readGmailEmailTool, //✅ tenemos que mejorar mucho el refinecontext para que el llm sea capaz de enlazar los emnjsaes anteriores con la query actual y no se pierda por ejemplo , si yo le doy el correo de mi padre con typo y le digo dime el ultimo mensaje que me puso, y me dice que no encontro ninguno (porque hay un typo en el correo) y yo sin ningun contetxo le pongo en la siguiente query tan solo el correo bien sin ningun conettxo que es lo que haria el usurio, no va a llamar a la tool correcta porque le falta conexto enriquecido.
+  createGmailDraftTool, //✅
+  replyToGmailEmailTool, //❌
   // --- Nuevas herramientas de Google Calendar ---
-  createGoogleCalendarEventTool,
+  createGoogleCalendarEventTool,  //✅
   // --- Nuevas herramientas de Google Drive ---
-  uploadGoogleDriveFileTool,
-  listGoogleDriveFilesTool,
-  shareGoogleDriveFileTool,
-  createGoogleDriveFolderTool,
-  getGoogleDriveFileDetailsTool,
+  uploadGoogleDriveFileTool, //✅
+  listGoogleDriveFilesTool, //✅
+  shareGoogleDriveFileTool, //❌ necesita ID y permiso de lectua (verificar)
+  createGoogleDriveFolderTool, //✅
+  getGoogleDriveFileDetailsTool, //❌ necesita id del file o no lo encuentra
   // --- Nuevas herramientas de Notion ---
-  createNotionPageTool,
-  updateNotionPageTool,
-  searchNotionTool,
-  getNotionPageContentTool,
+  createNotionPageTool, //❌
+  updateNotionPageTool, //❌
+  searchNotionTool, //❌
+  getNotionPageContentTool, //❌
   // --- Nuevas herramientas de Instagram ---
-  createInstagramPostTool,
-  getInstagramPostInsightsTool,
+  createInstagramPostTool, //❌
+  getInstagramPostInsightsTool, //❌
   // --- Nuevas herramientas de Facebook ---
-  createFacebookPagePostTool,
-  getFacebookPageInsightsTool,
-  getFacebookPageDetailsTool,
-  listFacebookManagedPagesTool,
+  createFacebookPagePostTool, //❌
+  getFacebookPageInsightsTool, //❌
+  getFacebookPageDetailsTool, //❌
+  listFacebookManagedPagesTool, //❌
   // --- Nuevas herramientas de LinkedIn ---
-  createLinkedInPostTool,
-  getLinkedInPersonalProfileTool,
-  getLinkedInOrganizationDetailsTool,
-  listLinkedInManagedOrganizationsTool,
+  createLinkedInPostTool, //❌
+  getLinkedInPersonalProfileTool, //❌
+  getLinkedInOrganizationDetailsTool, //❌
+  listLinkedInManagedOrganizationsTool, //❌
 ];
 
 // Nueva interfaz para la versión resumida de la herramienta

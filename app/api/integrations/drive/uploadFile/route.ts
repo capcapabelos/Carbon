@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { google } from 'googleapis';
 import { ensureDriveTokensAreValid } from '@/lib/google-auth'; // Importa la función de validación de tokens
+import { Readable } from 'stream'; // ⭐⭐⭐ AÑADIDO: Importar Readable de 'stream' ⭐⭐⭐
 
 export async function POST(req: NextRequest) {
   const userId = req.headers.get('X-User-Id');
@@ -9,9 +10,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: "error", message: 'User ID missing. Authentication required.' }, { status: 401 });
   }
 
-  const { filename, mime_type, content_base64, parent_folder_id } = await req.json();
+  // --- ¡CAMBIO CLAVE AQUÍ! Capturamos el cuerpo completo antes de desestructurar ---
+  const requestBody = await req.json();
+  console.log('DEBUG: Cuerpo de la petición recibido en uploadFile:', requestBody); // <-- LOG DE DEPURACIÓN
+
+  const { filename, mime_type, content_base64, parent_folder_id } = requestBody; // <-- Desestructuramos desde el cuerpo capturado
 
   if (!filename || !mime_type || !content_base64) {
+    console.log('DEBUG: Fallo en la validación de parámetros requeridos:', { filename, mime_type, content_base64 }); // <-- LOG DE DEPURACIÓN
     return NextResponse.json({ status: "error", message: 'Missing required parameters: filename, mime_type, and content_base64.' }, { status: 400 });
   }
 
@@ -23,6 +29,12 @@ export async function POST(req: NextRequest) {
     // Extraer el contenido Base64 sin el prefijo "data:mime_type;base64,"
     const base64Data = content_base64.split(',')[1] || content_base64;
     const decodedContent = Buffer.from(base64Data, 'base64');
+
+    // ⭐⭐⭐ INICIO: MODIFICACIÓN QUIRÚRGICA CLAVE (Crear Readable stream desde Buffer) ⭐⭐⭐
+    const fileStream = new Readable();
+    fileStream.push(decodedContent);
+    fileStream.push(null); // Indica el final del stream
+    // ⭐⭐⭐ FIN: MODIFICACIÓN QUIRÚRGICA CLAVE ⭐⭐⭐
 
     const fileMetadata: any = {
       name: filename,
@@ -37,7 +49,7 @@ export async function POST(req: NextRequest) {
       requestBody: fileMetadata,
       media: {
         mimeType: mime_type,
-        body: decodedContent,
+        body: fileStream, // <-- ¡Ahora pasamos el stream al body!
       },
       fields: 'id, name, mimeType, webViewLink, parents', // Solicitar campos específicos
     });

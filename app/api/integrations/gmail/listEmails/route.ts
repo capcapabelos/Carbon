@@ -12,14 +12,15 @@ export async function GET(req: NextRequest) {
   }
 
   const { searchParams } = new URL(req.url);
-  const query = searchParams.get('query') || undefined;
+  const queryParam = searchParams.get('query');
+  // --- CORRECCIÓN CLAVE AQUÍ ---
+  const query = (queryParam && queryParam !== 'undefined') ? queryParam : undefined;
+  // -----------------------------
   const maxResults = parseInt(searchParams.get('max_results') || '10', 10);
   const labelsParam = searchParams.get('labels');
-  
-  // --- MODIFICACIÓN CLAVE AQUÍ ---
+
   // Asegurarse de que 'labels' sea undefined si labelsParam es nulo o la cadena "undefined"
   const labels = (labelsParam && labelsParam !== 'undefined') ? labelsParam.split(',') : undefined;
-  // -------------------------------
 
   try {
     const { data: connectionData, error: fetchError } = await supabase
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
       .eq('user_id', userId)
       .eq('service_type', 'gmail')
       .single();
-    
+
     if (fetchError || !connectionData || !connectionData.access_token) {
       console.error(`Gmail connection not found for user ${userId}:`, fetchError?.message);
       return NextResponse.json({ status: "error", message: "Gmail integration not connected for this user or tokens missing. Por favor, conecta tu cuenta de Gmail." }, { status: 200 });
@@ -57,7 +58,7 @@ export async function GET(req: NextRequest) {
           console.log('Token de Gmail refrescado y actualizado en DB.');
         } else {
           console.warn('Fallo al obtener nuevo token de Gmail después del refresco.');
-          return NextResponse.json({ status: "error", message: "Failed to refresh Gmail access token. Por favor, reautentica tu cuenta de Gmail." }, { status: 403 });
+          return NextResponse.json({ status: "error", message: "Failed to refresh Gmail access token. Por favor, reautentiza tu cuenta de Gmail." }, { status: 403 });
         }
       } catch (refreshErr: any) {
         console.error('Error durante el refresco del token de Gmail:', refreshErr);
@@ -87,14 +88,22 @@ export async function GET(req: NextRequest) {
     const listOptions: any = {
       userId: 'me',
       maxResults: maxResults,
-      q: query,
+      q: query, // Ahora 'query' será undefined si se pasó "undefined" en la URL
     };
+
+    // Si no se proporciona una consulta específica, busca en la bandeja de entrada.
+    if (!listOptions.q) {
+        listOptions.q = 'in:inbox';
+    }
 
     if (labels && labels.length > 0) {
       listOptions.labelIds = labels;
     }
 
+    console.log('DEBUG: Opciones de listado de Gmail API:', listOptions); // <-- LOG DE DEPURACIÓN
     const res = await gmail.users.messages.list(listOptions);
+    console.log('DEBUG: Respuesta cruda de Gmail API (solo data):', res.data); // <-- LOG DE DEPURACIÓN
+
     const messages = res.data.messages;
 
     if (!messages || messages.length === 0) {

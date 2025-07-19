@@ -65,8 +65,6 @@ export async function POST(req: NextRequest) {
     console.error('❌ Error general al intentar obtener assistant_settings para Echo:', err);
   }
 
-  // La variable isTrivialPrompt y su lógica han sido eliminadas.
-
   const processedClientHistory: SummarizeMessage[] = history
     ? history
         .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
@@ -90,7 +88,6 @@ export async function POST(req: NextRequest) {
 
   let finalHistoryForLLM: ChatMessage[] = [];
 
-  // Se ha eliminado la condición `!isTrivialPrompt` aquí.
   if (processedClientHistory.length > 0) {
       if (processedClientHistory.length > 2) {
           console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido. Resumiendo a "papilla" para Echo...`);
@@ -109,7 +106,6 @@ export async function POST(req: NextRequest) {
 
   let systemPrompt = '';
 
-  // Se ha eliminado la condición `!isTrivialPrompt` aquí.
   systemPrompt = await getSystemPromptWithBrain({
     assistantId: 'echo',
     roleDescription: 'a specialized AI assistant for customer communication and automation in ecommerce stores',
@@ -122,15 +118,54 @@ export async function POST(req: NextRequest) {
     accountStoreKey: 'blue',
   });
 
+  // ⭐⭐⭐ INICIO DEL CAMBIO CLAVE: Inyectar instrucciones sobre archivos adjuntos ⭐⭐⭐
+  if (files && files.length > 0) {
+      const fileDescriptions = files.map(file => {
+          return `"${file.name}" (tipo: ${file.type})`;
+      }).join(', ');
+      systemPrompt += `\n\nINSTRUCCIONES CLAVE SOBRE ARCHIVOS: El usuario ha proporcionado los siguientes archivos adjuntos: ${fileDescriptions}. Si el usuario te pide realizar una acción con estos archivos que requiera su contenido (ej. subir a Drive), **TIENES DISPONIBLE el contenido en Base64 de estos archivos**. Al llamar a la herramienta pertinente (ej. 'uploadGoogleDriveFile'), debes usar el 'filename', 'mime_type' y, crucialmente, el **'content_base64' REAL del archivo adjunto correspondiente**. NO uses placeholders como '<contenido en Base64 de la imagen>'; usa los datos reales que se te han proporcionado implícitamente a través de los adjuntos.`;
+  }
+  // ⭐⭐⭐ FIN DEL CAMBIO CLAVE ⭐⭐⭐
+
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 
   let toolsToSend: Tool[] = [];
-  // Se ha eliminado la condición `!isTrivialPrompt` aquí.
   toolsToSend = await selectRelevantTools(effectivePrompt);
   console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
+
+  // ⭐⭐⭐ CAMBIO QUIRÚRGICO 1: Instrucciones para el LLM si no se seleccionan herramientas ⭐⭐⭐
   if (toolsToSend.length === 0) {
-      console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
+    console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
+    systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica (como el ID de un correo, un destinatario, etc.) que no posees o no pudiste obtener, explícaselo al usuario de forma clara y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
   }
+  // ⭐⭐⭐ FIN CAMBIO QUIRÚRGICO 1 ⭐⭐⭐
+
+  // ⭐⭐⭐ CAMBIO QUIRÚRGICO 2: Inyectar resultados de herramientas previas en el historial (Explicación y placeholder) ⭐⭐⭐
+  // IMPORTANTE: Los logs que me proporcionaste anteriormente ("➡️ Intentando ejecutar la función: ..." y "✅ Respuesta de la API interna...")
+  // sugieren que la ejecución de las herramientas y la adición de sus resultados al historial
+  // ya está ocurriendo en algún lugar de tu flujo (posiblemente dentro de 'askEcho' o en una capa previa).
+  //
+  // Para que el LLM pueda "ver" el ID del correo listado por 'listGmailEmails' y usarlo para 'replyToGmailEmail',
+  // el *resultado exitoso* de la llamada a 'listGmailEmails' (que incluye el 'id' del correo)
+  // DEBE ser procesado y añadido al 'finalHistoryForLLM' como un mensaje de rol 'tool'
+  // ANTES de que 'askEcho' sea llamado con la *siguiente* consulta del usuario (ej: "respóndele...").
+  //
+  // Un ejemplo conceptual de cómo el resultado de una herramienta podría ser inyectado:
+  //
+  // if (toolExecutionWasSuccessful && toolExecutionResult.toolName === 'listGmailEmails') {
+  //   const listedEmails = toolExecutionResult.data.emails; // O como se estructure tu 'data'
+  //   if (listedEmails && listedEmails.length > 0) {
+  //     finalHistoryForLLM.push({
+  //       role: 'tool',
+  //       content: `La herramienta 'listGmailEmails' listó los siguientes correos: ${JSON.stringify(listedEmails.map(e => ({ id: e.id, subject: e.subject, from: e.from })))}`
+  //     });
+  //   }
+  // }
+  //
+  // Asegúrate de que los resultados de las herramientas se propaguen al 'finalHistoryForLLM'
+  // en la parte de tu código que maneja la ejecución de la herramienta,
+  // antes de que se genere la próxima respuesta del LLM.
+  // ⭐⭐⭐ FIN CAMBIO QUIRÚRGICO 2 ⭐⭐⭐
 
   try {
     const stream = await askEcho(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend);

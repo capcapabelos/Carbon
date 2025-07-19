@@ -1,11 +1,9 @@
-// lib/ai/clients/askCore.ts
-
 import OpenAI from 'openai';
 import { Stream } from 'openai/streaming';
 
 import type { Role, ContentPart, ChatMessage } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools'; // Asegúrate de que esta ruta sea correcta
-import { allAvailableTools } from '@/lib/ai/tools/availableTools'; // ⭐⭐ AÑADIDO: Importa todas las herramientas para la validación de argumentos ⭐⭐
+import { allAvailableTools } from '@/lib/ai/tools/availableTools'; // ✅ Importa todas las herramientas para la validación de argumentos
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
@@ -126,83 +124,95 @@ export async function askCoreAI({
       for (const toolCall of toolCalls) {
         const functionName = toolCall.function.name;
         let functionArgs: Record<string, any>;
-        let toolResult: any; // Declarada aquí para ser usada en el `try...catch` anidado
+        let toolResult: any;
 
+        // ⭐⭐⭐ INICIO DE LA MODIFICACIÓN QUIRÚRGICA CLAVE ⭐⭐⭐
+        // Primero, intentar parsear los argumentos generados por el LLM.
+        // Si fallan (por ser truncados, como el Base64 largo), lo manejamos.
         try {
           functionArgs = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) : {};
         } catch (parseError) {
-          console.error(`❌ Error al parsear argumentos JSON para ${functionName}:`, parseError);
-          toolResult = { status: "error", message: `Invalid arguments provided to tool: ${toolCall.function.arguments}` };
-          toolCallResponses.push({
-            tool_call_id: toolCall.id,
-            role: "tool",
-            name: functionName,
-            content: JSON.stringify(toolResult),
-          });
-          continue;
+          console.error(`❌ Error inicial al parsear argumentos JSON para ${functionName}:`, parseError);
+          // Si el parseo falla, asumimos que es por un Base64 truncado o similar
+          // e inicializamos functionArgs como un objeto vacío para intentar inyectar los valores.
+          functionArgs = {};
         }
 
-        // ⭐⭐⭐ INICIO: MODIFICACIÓN QUIRÚRGICA PARA VALIDACIÓN DE ARGUMENTOS ⭐⭐⭐
-        const toolDefinition = allAvailableTools.find(t => t.function.name === functionName); // Busca la definición completa
+        // Si la herramienta es 'uploadGoogleDriveFile' Y tenemos archivos adjuntos
+        if (functionName === 'uploadGoogleDriveFile' && files && files.length > 0) {
+          console.log("DEBUG: Detectado tool call para uploadGoogleDriveFile. Inyectando Base64 real de archivos adjuntos.");
+          const firstAttachedFile = files[0]; // Asumimos el primer archivo para este ejemplo. Puedes refinar esto.
+
+          // Inyectamos/Sobrescribimos los argumentos con los valores reales del archivo
+          functionArgs.content_base64 = firstAttachedFile.base64;
+          // Aseguramos que filename y mime_type también sean los del archivo real, si el LLM no los dio o dio algo genérico
+          functionArgs.filename = functionArgs.filename || firstAttachedFile.name; 
+          functionArgs.mime_type = functionArgs.mime_type || firstAttachedFile.type;
+
+          // NOTA: Con esta inyección, la validación de 'missingParams' que sigue ya no debería fallar para estos campos.
+        }
+        // ⭐⭐⭐ FIN DE LA MODIFICACIÓN QUIRÚRGICA CLAVE ⭐⭐⭐
+        
+        // --- INICIO: Lógica de Validación de Argumentos (ya existente, pero ahora después de la inyección) ---
+        const toolDefinition = allAvailableTools.find(t => t.function.name === functionName);
         
         if (toolDefinition && toolDefinition.function.parameters && toolDefinition.function.parameters.required) {
-          const missingParams = toolDefinition.function.parameters.required.filter(
-            param => {
-                // Considerar también si el valor es una cadena vacía o solo espacios, si el tipo es string
-                const argValue = functionArgs[param];
-                if (typeof argValue === 'string') {
-                    return argValue.trim() === '';
-                }
-                return argValue === undefined || argValue === null;
-            }
-          );
-          
-          if (missingParams.length > 0) {
-            const missingParamsList = missingParams.map(p => `"${p}"`).join(', ');
-            // Generar un mensaje más conversacional para el usuario.
-            const currentDate = new Date();
-            const tomorrow = new Date(currentDate);
-            tomorrow.setDate(currentDate.getDate() + 1);
-            const tomorrowDateString = tomorrow.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' }); // Formato dd/mm/yyyy
-
-            let contextualMessage = `Para poder "${toolDefinition.function.description.split('.')[0].toLowerCase()}", necesito un poco más de información.`;
-            
-            if (functionName === "createGoogleCalendarEvent") {
-                const askedDate = functionArgs.start_time ? new Date(functionArgs.start_time).toLocaleDateString('es-ES') : null;
-                const askedTime = functionArgs.start_time ? new Date(functionArgs.start_time).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : null;
-
-                let promptForMissing = `Necesito saber el título del evento y la hora/fecha exacta.`;
-                if (!functionArgs.summary) {
-                    promptForMissing = `Necesito un título para el evento.`;
-                }
-                if (!functionArgs.start_time || !functionArgs.end_time) {
-                    if (functionArgs.summary) { // Si ya hay título, solo pide fecha/hora
-                         promptForMissing = `¿A qué hora y en qué fecha te gustaría que fuera el evento? Por ejemplo: "mañana a las 10:30 AM" o "el ${tomorrowDateString} a las 3 PM".`;
-                    } else { // Si no hay título, pide todo
-                        promptForMissing = `Necesito un título para el evento y la fecha/hora exacta. Por ejemplo: "Reunión de marketing mañana a las 10:30 AM" o "Clase de yoga el ${tomorrowDateString} a las 7 PM".`;
+            const missingParams = toolDefinition.function.parameters.required.filter(
+                param => {
+                    const argValue = functionArgs[param];
+                    if (typeof argValue === 'string') {
+                        return argValue.trim() === '';
                     }
+                    return argValue === undefined || argValue === null;
                 }
-                contextualMessage = `Entendido, quieres crear un evento. ${promptForMissing}`;
-            } else {
-                 contextualMessage = `Para poder hacer eso, necesito la siguiente información: ${missingParamsList}.`;
-            }
+            );
+            
+            if (missingParams.length > 0) {
+                const missingParamsList = missingParams.map(p => `"${p}"`).join(', ');
+                const currentDate = new Date();
+                const tomorrow = new Date(currentDate);
+                tomorrow.setDate(currentDate.getDate() + 1);
+                const tomorrowDateString = tomorrow.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
-            toolResult = {
-              status: "pending_info",
-              message: contextualMessage, // Mensaje personalizado para el usuario
-              missing_parameters: missingParams,
-            };
-            console.log(`⚠️ Faltan parámetros para ${functionName}:`, missingParamsList, `Generando mensaje al usuario: "${contextualMessage}"`);
-            toolCallResponses.push({
-              tool_call_id: toolCall.id,
-              role: "tool",
-              name: functionName,
-              content: JSON.stringify(toolResult),
-            });
-            continue; // Evitar la llamada a la API si faltan parámetros
-          }
+                let contextualMessage = `Para poder "${toolDefinition.function.description.split('.')[0].toLowerCase()}", necesito un poco más de información.`;
+                
+                if (functionName === "createGoogleCalendarEvent") {
+                    const askedDate = functionArgs.start_time ? new Date(functionArgs.start_time).toLocaleDateString('es-ES') : null;
+                    const askedTime = functionArgs.start_time ? new Date(functionArgs.start_time).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : null;
+
+                    let promptForMissing = `Necesito saber el título del evento y la hora/fecha exacta.`;
+                    if (!functionArgs.summary) {
+                        promptForMissing = `Necesito un título para el evento.`;
+                    }
+                    if (!functionArgs.start_time || !functionArgs.end_time) {
+                        if (functionArgs.summary) {
+                                promptForMissing = `¿A qué hora y en qué fecha te gustaría que fuera el evento? Por ejemplo: "mañana a las 10:30 AM" o "el ${tomorrowDateString} a las 3 PM".`;
+                        } else {
+                            promptForMissing = `Necesito un título para el evento y la fecha/hora exacta. Por ejemplo: "Reunión de marketing mañana a las 10:30 AM" o "Clase de yoga el ${tomorrowDateString} a las 7 PM".`;
+                        }
+                    }
+                    contextualMessage = `Entendido, quieres crear un evento. ${promptForMissing}`;
+                } else {
+                    contextualMessage = `Para poder hacer eso, necesito la siguiente información: ${missingParamsList}.`;
+                }
+
+                toolResult = {
+                    status: "pending_info",
+                    message: contextualMessage,
+                    missing_parameters: missingParams,
+                };
+                console.log(`⚠️ Faltan parámetros para ${functionName}:`, missingParamsList, `Generando mensaje al usuario: "${contextualMessage}"`);
+                toolCallResponses.push({
+                    tool_call_id: toolCall.id,
+                    role: "tool",
+                    name: functionName,
+                    content: JSON.stringify(toolResult),
+                });
+                continue;
+            }
         }
-        // ⭐⭐⭐ FIN: MODIFICACIÓN QUIRÚRGICA ⭐⭐⭐
+        // --- FIN: Lógica de Validación de Argumentos ---
+
 
         console.log(`➡️ Intentando ejecutar la función: ${functionName} con argumentos:`, functionArgs);
 
@@ -318,26 +328,6 @@ export async function askCoreAI({
                 { productId: priceProductId, newPrice }
               );
               break;
-            // No existe publishShopifyProduct en tus tools, lo quito
-            // case "publishShopifyProduct":
-            //   const { productId: publishProductId, status: publishStatus } = functionArgs;
-            //   toolResult = await callInternalIntegrationApi(
-            //     '/api/integrations/shopify/publishProduct',
-            //     userId,
-            //     'POST',
-            //     { productId: publishProductId, status: publishStatus }
-            //   );
-            //   break;
-            // No existe fulfillShopifyOrder en tus tools, lo quito
-            // case "fulfillShopifyOrder":
-            //   const { orderId, trackingNumber, trackingCompany } = functionArgs;
-            //   toolResult = await callInternalIntegrationApi(
-            //     '/api/integrations/shopify/fulfillOrder',
-            //     userId,
-            //     'POST',
-            //     { orderId, trackingNumber, trackingCompany }
-            //   );
-            //   break;
             case "getShopifyProductDetails":
               const { productId: detailsProductId } = functionArgs;
               toolResult = await callInternalIntegrationApi(
@@ -403,32 +393,6 @@ export async function askCoreAI({
                 { email_id: replyEmailId, body: replyBody, reply_all: replyAll }
               );
               break;
-            // No existen addGmailLabelToEmail, removeGmailLabelFromEmail, listGmailLabels en tus tools, los quito
-            // case "addGmailLabelToEmail":
-            //   const { email_id: addLabelEmailId, label_name: addLabelName } = functionArgs;
-            //   toolResult = await callInternalIntegrationApi(
-            //     '/api/integrations/gmail/addLabelToEmail',
-            //     userId,
-            //     'POST',
-            //     { email_id: addLabelEmailId, label_name: addLabelName }
-            //   );
-            //   break;
-            // case "removeGmailLabelFromEmail":
-            //   const { email_id: removeLabelEmailId, label_name: removeLabelName } = functionArgs;
-            //   toolResult = await callInternalIntegrationApi(
-            //     '/api/integrations/gmail/removeLabelFromEmail',
-            //     userId,
-            //     'POST',
-            //     { email_id: removeLabelEmailId, label_name: removeLabelName }
-            //   );
-            //   break;
-            // case "listGmailLabels":
-            //   toolResult = await callInternalIntegrationApi(
-            //     '/api/integrations/gmail/listLabels',
-            //     userId,
-            //     'GET'
-            //   );
-            //   break;
             
             // --- CASOS DE ACCIONES DE GOOGLE CALENDAR ---
             case "createGoogleCalendarEvent":
@@ -440,69 +404,22 @@ export async function askCoreAI({
                 { summary, start_time, end_time, description: eventDescription, location: eventLocation, attendees }
               );
               break;
-            // No existen listGoogleCalendarEvents, updateGoogleCalendarEvent, deleteGoogleCalendarEvent en tus tools, los quito
-            // case "listGoogleCalendarEvents":
-            //   const { time_min, time_max, query: eventQuery, max_results: eventMaxResults } = functionArgs;
-            //   toolResult = await callInternalIntegrationApi(
-            //     '/api/integrations/calendar/listEvents',
-            //     userId,
-            //     'GET',
-            //     { time_min, time_max, query: eventQuery, max_results: eventMaxResults }
-            //   );
-            //   break;
-            // case "updateGoogleCalendarEvent":
-            //   const { event_id, summary: updatedSummary, start_time: updatedStartTime, end_time: updatedEndTime, description: updatedDescription, location: updatedLocation, attendees: updatedAttendees } = functionArgs;
-            //   toolResult = await callInternalIntegrationApi(
-            //     '/api/integrations/calendar/updateEvent',
-            //     userId,
-            //     'POST',
-            //     { event_id, summary: updatedSummary, start_time: updatedStartTime, end_time: updatedEndTime, description: updatedDescription, location: updatedLocation, attendees: updatedAttendees }
-            //   );
-            //   break;
-            // case "deleteGoogleCalendarEvent":
-            //   const { event_id: deleteEventId } = functionArgs;
-            //   toolResult = await callInternalIntegrationApi(
-            //     '/api/integrations/calendar/deleteEvent',
-            //     userId,
-            //     'POST',
-            //     { event_id: deleteEventId }
-            //   );
-            //   break;
-
+            
             // --- CASOS DE ACCIONES DE GOOGLE DRIVE ---
             case "uploadGoogleDriveFile":
-              let { filename: driveFilename, mime_type: driveMimeType, parent_folder_id: driveParentFolderId } = functionArgs;
-
-              let finalDriveContentBase664: string | undefined;
-
-              if (files && files.length > 0) {
-                  console.log("Detectado tool call para uploadGoogleDriveFile, inyectando base64 de archivos adjuntos del frontend.");
-                  const firstAttachedFile = files[0];
-                  finalDriveContentBase664 = firstAttachedFile.base64;
-                  if (!driveFilename) driveFilename = firstAttachedFile.name;
-                  if (!driveMimeType) driveMimeType = firstAttachedFile.type;
-              }
-
-              if (!finalDriveContentBase664) {
-                  toolResult = { status: "error", message: "Para subir el archivo a Google Drive, necesito el contenido del archivo en Base64. Por favor, asegúrate de adjuntar el archivo directamente en la conversación." };
-                  break;
-              }
-              if (!driveFilename) {
-                  toolResult = { status: "error", message: "No se pudo determinar el nombre del archivo para subir a Google Drive. Por favor, asegúrate de que el archivo adjunto tiene un nombre." };
-                  break;
-              }
-              if (!driveMimeType) {
-                  toolResult = { status: "error", message: "No se pudo determinar el tipo MIME del archivo para subir a Google Drive. Por favor, asegúrate de que el archivo adjunto tiene un tipo MIME válido." };
-                  break;
-
-              }
-              toolResult = await callInternalIntegrationApi(
-                  '/api/integrations/drive/uploadFile',
-                  userId,
-                  'POST',
-                  { filename: driveFilename, mime_type: driveMimeType, content_base64: finalDriveContentBase664, parent_folder_id: driveParentFolderId }
-              );
-              break;
+                // Los argumentos ya han sido procesados e inyectados con el Base64 real más arriba
+                const { filename: driveFilename, mime_type: driveMimeType, content_base64: finalDriveContentBase64, parent_folder_id: driveParentFolderId } = functionArgs;
+                
+                // NOTA: Las validaciones de Base64, filename y mime_type se hacen en el endpoint de la API
+                // o pueden ser revisadas aquí antes de la llamada si se quiere más granularidad.
+                
+                toolResult = await callInternalIntegrationApi(
+                    '/api/integrations/drive/uploadFile',
+                    userId,
+                    'POST',
+                    { filename: driveFilename, mime_type: driveMimeType, content_base64: finalDriveContentBase64, parent_folder_id: driveParentFolderId }
+                );
+                break;
             case "listGoogleDriveFiles":
               const { query: driveQuery, mime_type: driveMimeTypeFilter, folder_id, max_results: driveMaxResults } = functionArgs;
               toolResult = await callInternalIntegrationApi(
@@ -597,26 +514,7 @@ export async function askCoreAI({
                 { instagram_media_id, facebook_page_id: instaInsightsPageId, metric_types: instaMetricTypes }
               );
               break;
-            // No existe getInstagramBusinessProfile, listInstagramRecentPosts en tus tools, los quito
-            // case "getInstagramBusinessProfile":
-            //   const { facebook_page_id: instaProfilePageId } = functionArgs;
-            //   toolResult = await callInternalIntegrationApi(
-            //     '/api/integrations/instagram/getBusinessProfile',
-            //     userId,
-            //     'GET',
-            //     { facebook_page_id: instaProfilePageId }
-            //   );
-            //   break;
-            // case "listInstagramRecentPosts":
-            //   const { facebook_page_id: instaListPageId, limit: instaLimit } = functionArgs;
-            //   toolResult = await callInternalIntegrationApi(
-            //     '/api/integrations/instagram/listRecentPosts',
-            //     userId,
-            //     'GET',
-            //     { facebook_page_id: instaListPageId, limit: instaLimit }
-            //   );
-            //   break;
-
+            
             // --- CASOS DE ACCIONES DE FACEBOOK ---
             case "createFacebookPagePost":
               const { page_id, message, link_url, image_url, video_url, image_base64: fbImageBase64 } = functionArgs;
