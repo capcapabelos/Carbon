@@ -3,7 +3,7 @@
 // Este archivo es el corazón del sistema de tipos. ¡Asegúrate de que esté actualizado!
 
 
-export type Role = 'system' | 'user' | 'assistant' | 'sofia' | 'ciro' | 'echo' | 'mara' | 'tariq' | 'thalia'; // Roles de los asistentes
+export type Role = 'system' | 'user' | 'assistant' | 'sofia' | 'ciro' | 'echo' | 'mara' | 'tariq' | 'thalia' | 'tool'; // Roles de los asistentes. ⭐ Añadido 'tool' para mensajes de herramientas ⭐
 
 
 // Unión discriminada para el contenido multimodal de un mensaje (texto, imágenes)
@@ -21,6 +21,8 @@ export type ContentPart =
 export type ChatMessage = {
   role: Role;
   content: string | ContentPart[]; // El contenido puede ser una cadena o un array de partes multimodales
+  // ⭐ AÑADIDO: `name` es opcional y se usa para el rol 'tool' ⭐
+  name?: string; 
 };
 
 // Tipo que describe la intención detectada por la IA (para selección de modelo o herramienta)
@@ -54,4 +56,12 @@ export interface ChunkWithVector {
 export interface SearchResult {
   chunks: ChunkWithVector[]; // Array de los fragmentos de Brain encontrados y filtrados
   queryEmbedding: number[];  // El vector de embedding de la consulta original del usuario
+}
+
+// ⭐⭐ NUEVA INTERFAZ: Para el estado del modal de acción (MOVIDO AQUÍ) ⭐⭐
+export interface ActionModalState {
+  type: 'modal_action';
+  functionName: string; // El nombre de la función (ej: 'createGoogleCalendarEvent')
+  arguments: any; // Los argumentos originales de la función
+  result: any;    // El resultado de la ejecución de la función
 }
