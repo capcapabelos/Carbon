@@ -10,6 +10,8 @@ import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
 import { selectRelevantTools } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
+// ⭐ IMPORTAMOS ActionModalState para poder manejar su retorno ⭐
+import type { ActionModalState } from '@/lib/ai/types';
 
 interface SummarizeMessage {
     role: 'user' | 'assistant';
@@ -25,6 +27,7 @@ interface ThaliaRequest {
         name: string;
         type: string;
     }[];
+    isModalConfirmation?: boolean; // ⭐ AÑADIDO: Nuevo flag para confirmación de modal ⭐
 }
 
 interface AssistantSettings {
@@ -33,13 +36,15 @@ interface AssistantSettings {
 }
 
 export async function POST(req: NextRequest) {
-    const { prompt, userId, history, files } = await req.json() as ThaliaRequest;
+    // ⭐ MODIFICADO: Desestructurar isModalConfirmation del cuerpo de la petición ⭐
+    const { prompt, userId, history, files, isModalConfirmation } = await req.json() as ThaliaRequest;
 
     if (!userId) {
         return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
     }
 
-    if (!prompt && (!files || files.length === 0)) {
+    // Se permite que el prompt esté vacío si es una confirmación de modal
+    if (!prompt && (!files || files.length === 0) && !isModalConfirmation) {
         return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
     }
 
@@ -109,7 +114,7 @@ export async function POST(req: NextRequest) {
 
     systemPrompt = await getSystemPromptWithBrain({
         assistantId: 'thalia',
-        roleDescription: 'an AI assistant specialized in ecommerce operations and management',
+        roleDescription: 'an AI assistant specialized in ecommerce operations and management', // Ajustado a tu prompt
         tone: assistantSettings.tone,
         detailed: assistantSettings.detailed,
         userId,
@@ -119,40 +124,40 @@ export async function POST(req: NextRequest) {
         accountStoreKey: 'blue',
     });
 
-    // ⭐⭐⭐ ESTE BLOQUE HA SIDO ELIMINADO DE AQUÍ ⭐⭐⭐
-    /*
-    if (files && files.length > 0) {
-        const fileDescriptions = files.map(file => {
-            return `"${file.name}" (tipo: ${file.type})`;
-        }).join(', ');
-        systemPrompt += `\n\nINSTRUCCIONES CLAVE SOBRE ARCHIVOS: El usuario ha proporcionado los siguientes archivos adjuntos: ${fileDescriptions}. Si el usuario te pide realizar una acción con estos archivos que requiera su contenido (ej. subir a Drive, adjuntar a una publicación), **TIENES DISPONIBLE el contenido en Base64 de estos archivos**. Al llamar a la herramienta pertinente (ej. 'uploadGoogleDriveFile', 'createInstagramPost', 'createFacebookPagePost', 'createLinkedInPost'), debes usar el 'filename', 'mime_type' y, crucialmente, el **'content_base64' REAL del archivo adjunto correspondiente**. NO uses placeholders como '<contenido en Base64 de la imagen>'; usa los datos reales que se te han proporcionado implícitamente a través de los adjuntos.`;
-    }
-    */
-    // ⭐⭐⭐ FIN DEL BLOQUE ELIMINADO ⭐⭐⭐
-
     console.log('📡 systemPrompt generado:\n', systemPrompt);
 
     let toolsToSend: Tool[] = [];
-    toolsToSend = await selectRelevantTools(effectivePrompt);
-    console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
-    
-    // ⭐⭐⭐ ESTE BLOQUE SE MANTIENE ⭐⭐⭐
-    if (toolsToSend.length === 0) {
-        console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
-        systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica que no posees o no pudiste obtener, explícaselo al usuario de forma clara y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
+    // ⭐ MODIFICADO: Solo selecciona tools si NO es confirmación de modal ⭐
+    if (!isModalConfirmation) { 
+        toolsToSend = await selectRelevantTools(effectivePrompt);
+        console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
+        
+        if (toolsToSend.length === 0) {
+            console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
+            systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica que no posees o no pudiste obtener, explícaselo al usuario de forma clara y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
+        }
+    } else {
+        console.log("ℹ️ Es una confirmación de modal, no se seleccionarán nuevas herramientas para el LLM.");
     }
-    // ⭐⭐⭐ FIN DEL BLOQUE QUE SE MANTIENE ⭐⭐⭐
 
     try {
-        const stream = await askThalia(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend);
+        // ⭐ MODIFICADO: askThalia ahora puede devolver un ReadableStream O un objeto JSON de ActionModalState ⭐
+        const responseFromThalia = await askThalia(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation);
 
-        return new NextResponse(stream, {
-            headers: {
-                'Content-Type': 'text/plain',
-                'Cache-Control': 'no-cache',
-                'Connection': 'keep-alive',
-            },
-        });
+        // ⭐ NUEVA LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
+        if (typeof responseFromThalia === 'object' && responseFromThalia !== null && 'type' in responseFromThalia && responseFromThalia.type === 'modal_action') {
+            console.log('✅ API: Recibida una acción de modal desde askThalia. Enviando JSON al frontend.');
+            return NextResponse.json(responseFromThalia, { status: 200 });
+        } else {
+            console.log('✅ API: Recibida una respuesta en stream desde askThalia. Enviando stream al frontend.');
+            return new NextResponse(responseFromThalia as ReadableStream, { // 'as ReadableStream' para tipado
+                headers: {
+                    'Content-Type': 'text/plain',
+                    'Cache-Control': 'no-cache',
+                    'Connection': 'keep-alive',
+                },
+            });
+        }
     } catch (err) {
         console.error('❌ Thalia API error:', err);
         const errorStream = new ReadableStream({
