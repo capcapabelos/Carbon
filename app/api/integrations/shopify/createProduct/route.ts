@@ -9,10 +9,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ status: "error", message: "User ID missing" }, { status: 401 });
   }
 
-  // 1. Obtener los datos del producto (incluida la imagen Base64) del cuerpo de la petición
-  const { name, price, description, image_base64 } = await req.json(); // ⭐ CAMBIO QUIRÚRGICO: Recibir image_base64
+  const { name, price, description, image_base64 } = await req.json();
 
-  // Validación básica de los datos recibidos
   if (!name || typeof name !== 'string' || name.trim() === '') {
     return NextResponse.json({ status: "error", message: "El nombre del producto es obligatorio y debe ser una cadena de texto." }, { status: 400 });
   }
@@ -24,7 +22,6 @@ export async function POST(req: Request) {
   }
 
   try {
-    // 2. Obtener el access_token y shop_domain del usuario desde Supabase
     const { data: connectionData, error: fetchError } = await supabase
       .from('api_connections')
       .select('access_token, shop_domain')
@@ -42,7 +39,6 @@ export async function POST(req: Request) {
       return NextResponse.json({ status: "error", message: "Shopify access token or domain is missing in DB. Por favor, reconecta tu tienda Shopify." }, { status: 200 });
     }
 
-    // --- Parte 1: Crear el Producto ---
     const productPayload = {
       product: {
         title: name,
@@ -76,10 +72,8 @@ export async function POST(req: Request) {
 
     let imageUploadMessage = '';
 
-    // --- Parte 2: Adjuntar la Imagen (si se proporcionó) ---
     if (image_base64 && typeof image_base64 === 'string' && image_base64.startsWith('data:image/')) {
       try {
-        // Shopify espera el Base64 *sin* el prefijo 'data:image/png;base64,'
         const base64WithoutPrefix = image_base64.split(',')[1];
         if (!base64WithoutPrefix) {
             throw new Error("Invalid image_base64 format: prefix missing after split.");
@@ -88,7 +82,7 @@ export async function POST(req: Request) {
         const imagePayload = {
           image: {
             attachment: base64WithoutPrefix,
-            filename: `${name.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_image.png` // Genera un nombre de archivo
+            filename: `${name.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_image.png`
           }
         };
 
@@ -116,16 +110,21 @@ export async function POST(req: Request) {
         imageUploadMessage = ` (pero hubo un error inesperado al subir la imagen: ${imageE.message})`;
       }
     } else if (image_base64) {
-        // Esto captura casos donde image_base64 existe pero no tiene el formato esperado
         imageUploadMessage = ` (pero la imagen proporcionada no tiene un formato Base64 válido y no pudo adjuntarse).`;
     }
 
-    // 5. Devolver una respuesta de éxito al LLM
-    return NextResponse.json({
+    // ⭐ ESTE ES EL BLOQUE DE RETORNO CON action_details ⭐
+      return NextResponse.json({
       status: "success",
       message: `¡Producto "${createdProduct.product.title}" creado exitosamente en Shopify con el precio de ${createdProduct.product.variants[0].price} ${createdProduct.product.variants[0].price_currency || 'USD'}! El producto ya está activo.${imageUploadMessage}`,
-      product_id: createdProduct.product.id,
-      product_url: `https://${shop_domain}/admin/products/${createdProduct.product.id}`
+      action_details: {
+        product_id: createdProduct.product.id.toString(),
+        product_name: createdProduct.product.title,
+        // ⭐ CAMBIO AQUÍ: Asegurar que product_price sea un número usando parseFloat ⭐
+        product_price: parseFloat(createdProduct.product.variants[0].price), 
+        product_description: description,
+        product_url: `https://${shop_domain}/admin/products/${createdProduct.product.id}`
+      }
     }, { status: 200 });
 
   } catch (e: any) {

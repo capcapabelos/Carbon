@@ -1,7 +1,7 @@
 // app/api/mara/route.ts
 
 import { NextRequest, NextResponse } from 'next/server';
-import { askMara } from '@/lib/ai/clients/askMara';
+import { askMara } from '@/lib/ai/clients/askMara'; // Importa el cliente askMara
 import { detectMaraIntent } from '@/lib/ai/intent/mara';
 import supabaseAdmin from '@/lib/db/client';
 
@@ -10,43 +10,51 @@ import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
 import { selectRelevantTools } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
+import type { AttachedFile } from '@/lib/ai/types'; // Asegúrate de que este tipo esté definido
 
+// Interfaz para mensajes que se resumen (texto plano)
 interface SummarizeMessage {
   role: 'user' | 'assistant';
   content: string;
 }
 
+// Interfaz para el cuerpo de la petición de Mara
 interface MaraRequest {
   prompt: string;
   userId: string;
   history: ChatMessage[];
-  files?: {
-    base64: string;
-    name: string;
-    type: string;
-  }[];
+  files?: AttachedFile[];
+  isModalConfirmation?: boolean; // ⭐ AÑADIDO: Nuevo flag para confirmación de modal ⭐
 }
 
+// Interfaz para la configuración del asistente
 interface AssistantSettings {
   tone: 'friendly' | 'professional' | 'playful' | 'direct';
   detailed: boolean;
 }
 
 export async function POST(req: NextRequest) {
-  const { prompt, userId, history, files } = await req.json() as MaraRequest;
+  // ⭐ MODIFICADO: Desestructurar isModalConfirmation del cuerpo de la petición ⭐
+  const { prompt, userId, history, files, isModalConfirmation } = await req.json() as MaraRequest;
 
   if (!userId) {
     return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
   }
 
-  if (!prompt && (!files || files.length === 0)) {
+  // Se permite que el prompt esté vacío si es una confirmación de modal,
+  // ya que el prompt real es "interno" generado por handleModalCloseAndAssistantResponse
+  if (!prompt && (!files || files.length === 0) && !isModalConfirmation) {
     return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
   }
 
+  // Si no hay prompt, pero hay archivos, se genera un prompt por defecto para que el LLM sepa que debe analizarlos.
+  // Si es una confirmación de modal, el prompt ya viene generado desde el frontend.
   const effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
 
+  // Detecta la intención del usuario (si es relevante para tu lógica interna)
   const intent = detectMaraIntent(effectivePrompt, true);
 
+  // Intenta obtener la configuración del asistente desde la base de datos
   let assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
   try {
     const { data, error } = await supabaseAdmin
@@ -56,7 +64,7 @@ export async function POST(req: NextRequest) {
       .eq('assistant_id', 'mara')
       .single();
 
-    if (error && error.code !== 'PGRST116') {
+    if (error && error.code !== 'PGRST116') { // PGRST116 es "no rows found"
       console.warn(`⚠️ Error fetching assistant_settings for Mara from Supabase:`, error);
     } else if (data) {
       assistantSettings = data;
@@ -65,6 +73,7 @@ export async function POST(req: NextRequest) {
     console.error('❌ Error general al intentar obtener assistant_settings para Mara:', err);
   }
 
+  // Preprocesar el historial de chat para enviarlo al LLM o resumirlo
   const processedClientHistory: SummarizeMessage[] = history
     ? history
         .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
@@ -104,8 +113,8 @@ export async function POST(req: NextRequest) {
       }
   }
 
+  // Generar el prompt del sistema, posiblemente enriquecido con información del "Brain"
   let systemPrompt = '';
-
   systemPrompt = await getSystemPromptWithBrain({
     assistantId: 'mara',
     roleDescription: 'a growth-focused AI strategist for ecommerce businesses',
@@ -118,42 +127,51 @@ export async function POST(req: NextRequest) {
     accountStoreKey: 'blue',
   });
 
-  // ⭐⭐⭐ ELIMINADO: Bloque de instrucciones sobre archivos en el systemPrompt ⭐⭐⭐
-  /*
-  if (files && files.length > 0) {
-      const fileDescriptions = files.map(file => {
-          return `"${file.name}" (tipo: ${file.type})`;
-      }).join(', ');
-      systemPrompt += `\n\nINSTRUCCIONES CLAVE SOBRE ARCHIVOS: El usuario ha proporcionado los siguientes archivos adjuntos: ${fileDescriptions}. Si el usuario te pide realizar una acción con estos archivos que requiera su contenido (ej. subir a Drive, adjuntar a una publicación), **TIENES DISPONIBLE el contenido en Base64 de estos archivos**. Al llamar a la herramienta pertinente (ej. 'uploadGoogleDriveFile', 'createInstagramPost', 'createFacebookPagePost', 'createLinkedInPost'), debes usar el 'filename', 'mime_type' y, crucialmente, el **'content_base64' REAL del archivo adjunto correspondiente**. NO uses placeholders como '<contenido en Base64 de la imagen>'; usa los datos reales que se te han proporcionado implícitamente a través de los adjuntos.`;
-  }
-  */
-  // ⭐⭐⭐ FIN ELIMINADO ⭐⭐⭐
-
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 
+  // Seleccionar herramientas relevantes para la consulta del usuario
+  // Si es una confirmación de modal, no necesitamos seleccionar herramientas de nuevo
   let toolsToSend: Tool[] = [];
-  toolsToSend = await selectRelevantTools(effectivePrompt);
-  console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
-  
-  // ⭐⭐⭐ ESTE BLOQUE SE MANTIENE ⭐⭐⭐
-  if (toolsToSend.length === 0) {
-    console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
-    systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica que no posees o no pudiste obtener, explícaselo al usuario de forma clara y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
+  if (!isModalConfirmation) { // ⭐ MODIFICADO: Solo selecciona tools si NO es confirmación de modal ⭐
+    toolsToSend = await selectRelevantTools(effectivePrompt);
+    console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
+    
+    // Añadir una instrucción al prompt si no se encontraron herramientas relevantes
+    if (toolsToSend.length === 0) {
+      console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
+      systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica que no posees o no pudiste obtener, explícaselo al usuario de forma clara y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
+    }
+  } else {
+      console.log("ℹ️ Es una confirmación de modal, no se seleccionarán nuevas herramientas para el LLM.");
   }
-  // ⭐⭐⭐ FIN DEL BLOQUE QUE SE MANTIENE ⭐⭐⭐
+
 
   try {
-    const stream = await askMara(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend);
+    // ⭐ MODIFICADO: Pasar el flag isModalConfirmation a askMara ⭐
+    const responseFromMara = await askMara(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation);
 
-    return new NextResponse(stream, {
-      headers: {
-        'Content-Type': 'text/plain',
-        'Cache-Control': 'no-cache',
-        'Connection': 'keep-alive',
-      },
-    });
+    // ⭐ NUEVA LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
+    if (typeof responseFromMara === 'object' && responseFromMara !== null && 'type' in responseFromMara && responseFromMara.type === 'modal_action') {
+        console.log('✅ API: Recibida una acción de modal desde askMara. Enviando JSON al frontend.');
+        // Si askMara devuelve un objeto de acción, lo enviamos directamente como JSON.
+        // El frontend interpretará este JSON para mostrar el modal.
+        return NextResponse.json(responseFromMara, { status: 200 });
+    } else {
+        // Si askMara devuelve un ReadableStream (que es el caso para respuestas de texto normales
+        // o cuando una herramienta no requiere modal o falló la validación inicial),
+        // lo enviamos como un stream de texto plano.
+        console.log('✅ API: Recibida una respuesta en stream desde askMara. Enviando stream al frontend.');
+        return new NextResponse(responseFromMara as ReadableStream, {
+            headers: {
+                'Content-Type': 'text/plain',
+                'Cache-Control': 'no-cache',
+                'Connection': 'keep-alive',
+            },
+        });
+    }
   } catch (err) {
     console.error('❌ Mara API error:', err);
+    // En caso de error, siempre devuelve un stream de error para que el frontend pueda mostrarlo.
     const errorStream = new ReadableStream({
       start(controller) {
         controller.enqueue(new TextEncoder().encode(`Lo siento, ocurrió un error al procesar tu solicitud: ${err instanceof Error ? err.message : String(err)}`));

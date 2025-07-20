@@ -17,6 +17,7 @@ Clarification needed if prompt lacks store info, traffic data, goals.
 Job: Help store owners make better decisions and grow. Be clear and decisive.
 `;
 
+// ⭐ MODIFICADO: La firma de askMara ahora acepta isModalConfirmation y devuelve el tipo correcto ⭐
 export async function askMara(
   prompt: string,
   intent: AiIntent,
@@ -24,20 +25,23 @@ export async function askMara(
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
   files?: AttachedFile[],
-  tools?: Tool[] // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
-): Promise<ReadableStream> {
+  tools?: Tool[], // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
+  isModalConfirmation?: boolean // ⭐ AÑADIDO: Nuevo flag isModalConfirmation ⭐
+): Promise<ReadableStream | { type: 'modal_action'; functionName: string; arguments: any; result: any; }> { // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
   if (!userId) {
     throw new Error("User ID is required for Mara operations.");
   }
 
+  // ⭐ MODIFICADO: Pasar isModalConfirmation a askBaseAI ⭐
   return await askBaseAI({
     prompt,
     intent,
     systemPrompt,
     history,
-    stream: true,
+    stream: true, // Mantener streaming por defecto para respuestas normales
     files,
     tools: tools || [], // ✅ MODIFICADO: Pasa SOLO las herramientas seleccionadas (o un array vacío)
     userId,
+    isModalConfirmation, // ⭐ AÑADIDO: Pasa el flag isModalConfirmation ⭐
   });
 }

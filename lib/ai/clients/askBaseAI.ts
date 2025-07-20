@@ -8,9 +8,12 @@ import type { AttachedFile } from '@/lib/ai/types';
 // Importa la interfaz Tool desde su fuente única de verdad
 import type { Tool } from '@/lib/ai/tools/availableTools';
 
+// Importa la interfaz ActionModalState para el tipo de retorno
+import type { ActionModalState } from '@/components/dashboard/MaraPage'; // ⭐ Importa ActionModalState desde MaraPage ⭐
+
 // NO DEFINIR interface Tool {} AQUÍ. DEBE SER IMPORTADA.
 
-// Definiciones de sobrecarga para askBaseAI
+// ⭐ MODIFICADO: Definiciones de sobrecarga para askBaseAI (AÑADIDO isModalConfirmation) ⭐
 export async function askBaseAI(input: {
   prompt: string;
   intent: AiIntent;
@@ -19,8 +22,9 @@ export async function askBaseAI(input: {
   stream: true; // Cuando se pide streaming explícitamente, devuelve un ReadableStream
   files?: AttachedFile[];
   tools?: Tool[];
-  userId: string; // ⭐ CAMBIO CLAVE: userId añadido
-}): Promise<ReadableStream>;
+  userId: string;
+  isModalConfirmation?: boolean; // ⭐ AÑADIDO ⭐
+}): Promise<ReadableStream | ActionModalState>; // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
 
 export async function askBaseAI(input: {
   prompt: string;
@@ -30,8 +34,9 @@ export async function askBaseAI(input: {
   stream?: false; // Cuando no se pide streaming, devuelve un string
   files?: AttachedFile[];
   tools?: Tool[];
-  userId: string; // ⭐ CAMBIO CLAVE: userId añadido
-}): Promise<string>;
+  userId: string;
+  isModalConfirmation?: boolean; // ⭐ AÑADIDO ⭐
+}): Promise<string | ActionModalState>; // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
 
 // Implementación de la función askBaseAI
 export async function askBaseAI({
@@ -42,7 +47,8 @@ export async function askBaseAI({
   stream = false,
   files,
   tools,
-  userId, // ⭐ CAMBIO CLAVE: Recibe userId
+  userId,
+  isModalConfirmation = false, // ⭐ AÑADIDO y valor por defecto ⭐
 }: {
   prompt: string;
   intent: AiIntent;
@@ -51,7 +57,8 @@ export async function askBaseAI({
   stream?: boolean;
   files?: AttachedFile[];
   tools?: Tool[];
-  userId: string; // ⭐ CAMBIO CLAVE: Tipo de userId
+  userId: string;
+  isModalConfirmation?: boolean; // ⭐ AÑADIDO ⭐
 }) {
   const model = (files && files.length > 0) ? 'gpt-4o' : (intent.model === 'gpt-4' ? 'gpt-4' : 'gpt-3.5-turbo');
 
@@ -91,27 +98,17 @@ export async function askBaseAI({
 
   const desiredCompletionMaxTokens = 600;
 
-  let result: string | ReadableStream;
-
-  if (stream) {
-    result = await askCoreAI({
-      messages,
-      model,
-      max_tokens: desiredCompletionMaxTokens,
-      stream: true,
-      tools,
-      userId, // ⭐ CAMBIO CLAVE: Pasa userId a askCoreAI
-    });
-  } else {
-    result = await askCoreAI({
-      messages,
-      model,
-      max_tokens: desiredCompletionMaxTokens,
-      stream: false,
-      tools,
-      userId, // ⭐ CAMBIO CLAVE: Pasa userId a askCoreAI
-    });
-  }
+  // ⭐ MODIFICADO: Pasa isModalConfirmation a askCoreAI en ambos casos ⭐
+  const result = await askCoreAI({
+    messages,
+    model,
+    max_tokens: desiredCompletionMaxTokens,
+    stream: stream, // Usa el valor 'stream' original
+    tools,
+    userId,
+    files, // Pasa los archivos por si askCoreAI necesita inyectar Base64
+    isModalConfirmation, // ⭐ AÑADIDO: Pasa el flag isModalConfirmation ⭐
+  });
 
   return result;
 }
