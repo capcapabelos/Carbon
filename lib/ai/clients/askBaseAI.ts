@@ -8,37 +8,38 @@ import type { AttachedFile } from '@/lib/ai/types';
 // Importa la interfaz Tool desde su fuente única de verdad
 import type { Tool } from '@/lib/ai/tools/availableTools';
 
-// ⭐⭐⭐ CORRECCIÓN QUIRÚRGICA AQUÍ ⭐⭐⭐
-// Importa la interfaz ActionModalState para el tipo de retorno
-// DEBE APUNTAR A TU ARCHIVO CENTRALIZADO DE TIPOS (lib/ai/types.ts)
+// ⭐ CORRECCIÓN QUIRÚRGICA: Importa ActionModalState desde tu archivo de tipos centralizado ⭐
 import type { ActionModalState } from '@/lib/ai/types'; 
 
 // NO DEFINIR interface Tool {} AQUÍ. DEBE SER IMPORTADA.
 
 // ⭐ MODIFICADO: Definiciones de sobrecarga para askBaseAI (AÑADIDO isModalConfirmation) ⭐
+// La primera sobrecarga para cuando se pide streaming explícitamente
 export async function askBaseAI(input: {
   prompt: string;
   intent: AiIntent;
   systemPrompt: string;
   history: ChatMessage[];
-  stream: true; // Cuando se pide streaming explícitamente, devuelve un ReadableStream
+  stream: true; // Aquí se espera 'true' literal
   files?: AttachedFile[];
   tools?: Tool[];
   userId: string;
   isModalConfirmation?: boolean;
-}): Promise<ReadableStream | ActionModalState>; // Este tipo de retorno es correcto
+}): Promise<ReadableStream | ActionModalState>; // Tipo de retorno si 'stream' es true
 
+// La segunda sobrecarga para cuando no se pide streaming (o se pide 'false')
 export async function askBaseAI(input: {
   prompt: string;
   intent: AiIntent;
   systemPrompt: string;
   history: ChatMessage[];
-  stream?: false; // Cuando no se pide streaming, devuelve un string
+  stream?: false; // Aquí se espera 'false' literal o undefined
   files?: AttachedFile[];
   tools?: Tool[];
   userId: string;
   isModalConfirmation?: boolean;
-}): Promise<string | ActionModalState>; // Este tipo de retorno es correcto
+}): Promise<string | ActionModalState>; // Tipo de retorno si 'stream' es false o undefined
+
 
 // Implementación de la función askBaseAI
 export async function askBaseAI({
@@ -50,17 +51,17 @@ export async function askBaseAI({
   files,
   tools,
   userId,
-  isModalConfirmation = false, // ⭐ AÑADIDO y valor por defecto ⭐
+  isModalConfirmation = false, 
 }: {
   prompt: string;
   intent: AiIntent;
   systemPrompt: string;
   history: ChatMessage[];
-  stream?: boolean;
+  stream?: boolean; // Aquí la variable `stream` es un booleano normal
   files?: AttachedFile[];
   tools?: Tool[];
   userId: string;
-  isModalConfirmation?: boolean; // ⭐ AÑADIDO ⭐
+  isModalConfirmation?: boolean;
 }) {
   const model = (files && files.length > 0) ? 'gpt-4o' : (intent.model === 'gpt-4' ? 'gpt-4' : 'gpt-3.5-turbo');
 
@@ -100,17 +101,33 @@ export async function askBaseAI({
 
   const desiredCompletionMaxTokens = 600;
 
-  // ⭐ MODIFICADO: Pasa isModalConfirmation a askCoreAI en ambos casos ⭐
-  const result = await askCoreAI({
-    messages,
-    model,
-    max_tokens: desiredCompletionMaxTokens,
-    stream: stream, // Usa el valor 'stream' original
-    tools,
-    userId,
-    files, // Pasa los archivos por si askCoreAI necesita inyectar Base64
-    isModalConfirmation, // ⭐ AÑADIDO: Pasa el flag isModalConfirmation ⭐
-  });
+  let result: string | ReadableStream | ActionModalState; // Añadido ActionModalState al tipo de `result`
+
+  // ⭐⭐ CORRECCIÓN QUIRÚRGICA: Llamada a askCoreAI con literales de tipo 'stream' ⭐⭐
+  if (stream === true) { // Si stream es true, llamamos la sobrecarga que espera `stream: true`
+    result = await askCoreAI({
+      messages,
+      model,
+      max_tokens: desiredCompletionMaxTokens,
+      stream: true, // Literal `true`
+      tools,
+      userId,
+      files,
+      isModalConfirmation,
+    });
+  } else { // Si stream es false (o undefined, que por defecto lo convierte a false)
+    result = await askCoreAI({
+      messages,
+      model,
+      max_tokens: desiredCompletionMaxTokens,
+      stream: false, // Literal `false`
+      tools,
+      userId,
+      files,
+      isModalConfirmation,
+    });
+  }
+  // ⭐⭐ FIN CORRECCIÓN QUIRÚRGICA ⭐⭐
 
   return result;
 }
