@@ -3,6 +3,8 @@
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage, AttachedFile } from '@/lib/ai/types';
 import { Tool } from '@/lib/ai/tools/availableTools'; // ✅ Importa Tool (ya estaba)
+// ⭐ NUEVA IMPORTACIÓN: ActionModalState ⭐
+import type { ActionModalState } from '@/lib/ai/types'; 
 
 const defaultPrompt = `You are Echo, a specialized AI assistant for customer communication and automation in ecommerce stores. Your core functions involve managing customer reviews, answering FAQs, translating, and crafting automated emails (cart abandonment, post-purchase, upsell).
 
@@ -18,6 +20,7 @@ General Guidelines:
 - Respond appropriately to ecommerce cases (lost order, shipping delay, refund).
 `;
 
+// ⭐ MODIFICADO: Tipo de retorno y nuevo parámetro isModalConfirmation ⭐
 export async function askEcho(
   prompt: string,
   intent: AiIntent,
@@ -25,8 +28,9 @@ export async function askEcho(
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
   files?: AttachedFile[],
-  tools?: Tool[] // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
-): Promise<ReadableStream> {
+  tools?: Tool[], // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
+  isModalConfirmation?: boolean // ⭐ NUEVO PARÁMETRO ⭐
+): Promise<ReadableStream | ActionModalState> { // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
   if (!userId) {
     throw new Error("User ID is required for Echo operations.");
   }
@@ -40,5 +44,6 @@ export async function askEcho(
     files,
     tools: tools || [], // ✅ MODIFICADO: Pasa SOLO las herramientas seleccionadas (o un array vacío)
     userId,
+    isModalConfirmation, // ⭐ PASA EL NUEVO PARÁMETRO ⭐
   });
 }

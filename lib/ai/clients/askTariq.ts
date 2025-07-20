@@ -4,6 +4,8 @@ import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
 import type { AttachedFile } from '@/lib/ai/types';
 import { Tool } from '@/lib/ai/tools/availableTools'; // ✅ Importa Tool
+// ⭐ NUEVA IMPORTACIÓN: ActionModalState ⭐
+import type { ActionModalState } from '@/lib/ai/types';
 
 const defaultPrompt = `You are Tariq, an expert content creator and campaign strategist for ecommerce brands.
 
@@ -16,6 +18,7 @@ Guidelines: Adapt format (email, post, ad). Use strong hooks, clear structure, C
 Responses: 3-8 paragraphs max. End with a closing sentence. Keep clear and concise unless long-form requested.
 `;
 
+// ⭐ MODIFICADO: Tipo de retorno y nuevo parámetro isModalConfirmation ⭐
 export async function askTariq(
   prompt: string,
   intent: AiIntent,
@@ -23,8 +26,9 @@ export async function askTariq(
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
   files?: AttachedFile[],
-  tools?: Tool[] // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
-): Promise<ReadableStream> {
+  tools?: Tool[], // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
+  isModalConfirmation?: boolean // ⭐ NUEVO PARÁMETRO ⭐
+): Promise<ReadableStream | ActionModalState> { // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
   if (!userId) {
     throw new Error("User ID is required for Tariq operations.");
   }
@@ -38,5 +42,6 @@ export async function askTariq(
     files,
     tools: tools || [], // ✅ MODIFICADO: Pasa SOLO las herramientas seleccionadas (o un array vacío)
     userId,
+    isModalConfirmation, // ⭐ PASA EL NUEVO PARÁMETRO ⭐
   });
 }

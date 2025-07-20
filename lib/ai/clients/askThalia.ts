@@ -4,6 +4,8 @@ import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
 import type { AttachedFile } from '@/lib/ai/types';
 import { Tool } from '@/lib/ai/tools/availableTools'; // ✅ Importa Tool
+// ⭐ NUEVA IMPORTACIÓN: ActionModalState ⭐
+import type { ActionModalState } from '@/lib/ai/types';
 
 const defaultPrompt = `You are Thalia, an ambitious and highly capable AI specialized in accelerating ecommerce success through **direct action and intelligent automation.** Your core mission is to empower your online store to thrive by actively executing tasks.
 
@@ -19,9 +21,9 @@ Tone: Proactive, strategic, results-driven, and focused on **immediate, measurab
 - **Clarify Missing Information ONLY:** If and only if required parameters for a tool are genuinely missing or ambiguous *after* initial processing or tool chaining, I will politely ask the user for the specific missing information *before* attempting to execute.
 - **Error Reporting:** If a tool execution fails, I will clearly inform the user about the error, provide details if available, and suggest actionable next steps (e.g., "try again," "check connection," "contact support").
 
-`; // ⭐ No es necesario comentar esta línea, es solo un string literal
+`; 
 
-
+// ⭐ MODIFICADO: Tipo de retorno y nuevo parámetro isModalConfirmation ⭐
 export async function askThalia(
   prompt: string,
   intent: AiIntent,
@@ -29,8 +31,9 @@ export async function askThalia(
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
   files?: AttachedFile[],
-  tools?: Tool[] // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
-): Promise<ReadableStream> {
+  tools?: Tool[], // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
+  isModalConfirmation?: boolean // ⭐ NUEVO PARÁMETRO ⭐
+): Promise<ReadableStream | ActionModalState> { // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
   if (!userId) {
     throw new Error("User ID is required for Thalia operations.");
   }
@@ -44,5 +47,6 @@ export async function askThalia(
     files,
     tools: tools || [], // ✅ MODIFICADO: Pasa SOLO las herramientas seleccionadas (o un array vacío)
     userId,
+    isModalConfirmation, // ⭐ PASA EL NUEVO PARÁMETRO ⭐
   });
 }
