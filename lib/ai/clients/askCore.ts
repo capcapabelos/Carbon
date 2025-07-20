@@ -657,6 +657,7 @@ export async function askCoreAI({
         // para que genere la respuesta de confirmación.
         if (toolResult && toolResult.status !== "pending_info") { // No añadir pending_info como tool response
             secondResponseMessages.push({
+              //@ts-ignore
                 tool_call_id: primaryToolCall?.id || "modal_confirmation_tool_call", // Usa el ID original o uno ficticio
                 role: "tool",
                 name: functionName || "modal_confirmation", // Usa el nombre de la función o uno genérico

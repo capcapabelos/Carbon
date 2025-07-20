@@ -19,6 +19,7 @@ import InstagramPostModal from '@/components/dashboard/modals/InstagramPostModal
 import FacebookPagePostModal from '@/components/dashboard/modals/FacebookPagePostModal';
 import LinkedInPostModal from '@/components/dashboard/modals/LinkedInPostModal';
 import NotionPageModal from '@/components/dashboard/modals/NotionPageModal';
+import SendGmailEmailModal from '@/components/dashboard/modals/SendGmailEmailModal';
 
 
 // Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
@@ -57,6 +58,7 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onC
     createFacebookPagePost: FacebookPagePostModal,
     createLinkedInPost: LinkedInPostModal,
     createNotionPage: NotionPageModal,
+    sendGmailEmail: SendGmailEmailModal,
     // Añade aquí cualquier otro modal que crees
   };
 

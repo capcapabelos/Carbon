@@ -10,6 +10,23 @@ import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 
+// 1. Importar ActionModalState
+import type { ActionModalState } from '@/lib/ai/types';
+
+// 2. Importar Componentes de Modales:
+// ⭐ IMPORTAR TODOS LOS MODALES ESPECÍFICOS ⭐
+import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
+import GmailDraftModal from '@/components/dashboard/modals/GmailDraftModal';
+import ShopifyProductModal from '@/components/dashboard/modals/ShopifyProductModal';
+import GoogleDriveUploadModal from '@/components/dashboard/modals/GoogleDriveUploadModal';
+import InstagramPostModal from '@/components/dashboard/modals/InstagramPostModal';
+import FacebookPagePostModal from '@/components/dashboard/modals/FacebookPagePostModal';
+import LinkedInPostModal from '@/components/dashboard/modals/LinkedInPostModal';
+import NotionPageModal from '@/components/dashboard/modals/NotionPageModal';
+import SendGmailEmailModal from '@/components/dashboard/modals/SendGmailEmailModal';
+
+
+
 // Interface extending ChatMessage to include file attachment info for the UI
 interface ChatMessageWithFile extends ChatMessage {
   fileAttachments?: { // CAMBIO: Ahora es un array para múltiples adjuntos
@@ -18,6 +35,49 @@ interface ChatMessageWithFile extends ChatMessage {
     previewUrl?: string; // Base64 URL for images or icon for documents
   }[];
 }
+
+// 3. Definir el Componente ActionModalManager:
+// Dentro de page.tsx, antes del export default function EchoPage()
+interface ActionModalManagerProps {
+  modalState: ActionModalState | null;
+  onClose: (modalFunctionResult: ActionModalState) => void;
+}
+
+const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onClose }) => {
+  if (!modalState) return null;
+
+  const ModalComponents: { [key: string]: React.ComponentType<any> } = {
+    createGoogleCalendarEvent: CalendarEventModal,
+    createGmailDraft: GmailDraftModal,
+    createShopifyProduct: ShopifyProductModal,
+    uploadGoogleDriveFile: GoogleDriveUploadModal,
+    createInstagramPost: InstagramPostModal,
+    createFacebookPagePost: FacebookPagePostModal,
+    createLinkedInPost: LinkedInPostModal,
+    createNotionPage: NotionPageModal,
+    // ⭐ ¡FALTA ESTE! AÑADIR AQUI
+    sendGmailEmail: SendGmailEmailModal, // <-- AÑADE ESTA LÍNEA
+    // Asegúrate de añadir aquí cualquier otro modal que crees
+  };
+
+  const SpecificModal = ModalComponents[modalState.functionName];
+
+  if (!SpecificModal) {
+    console.warn(`No hay componente de modal definido para la función: ${modalState.functionName}`);
+    return null;
+  }
+
+  const detailsToPass = modalState.result.action_details || modalState.result;
+
+  return (
+    <SpecificModal
+      isOpen={true}
+      onClose={() => onClose(modalState)}
+      actionDetails={detailsToPass}
+      initialArgs={modalState.arguments}
+    />
+  );
+};
 
 export default function EchoPage() {
   const { darkMode } = useDarkMode();
@@ -51,6 +111,10 @@ export default function EchoPage() {
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
   const [selectedImage, setSelectedImage] = useState<string | null>(null); // NUEVO ESTADO para el modal de imagen en grande
+
+  // 4. Estado showActionModal:
+  // Dentro de EchoPage component
+  const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
 
   // Colors and gradients for Echo (Serene and Professional Green)
   const primaryColor = '#10B981'; // Main green
@@ -87,11 +151,12 @@ export default function EchoPage() {
     };
   }, []);
 
+  // 7. Actualizar useEffect de scrollRef:
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
     }
-  }, [messages, loading, streamingAssistantText]);
+  }, [messages, loading, streamingAssistantText, showActionModal]); // <-- Añadido showActionModal
 
   // Function to save to Brain
   const saveToBrain = async (text: string, messageIndex: number) => {
@@ -187,8 +252,83 @@ export default function EchoPage() {
     }
   };
 
+  // 5. Función handleModalCloseAndAssistantResponse:
+  const handleModalCloseAndAssistantResponse = async (modalActionState: ActionModalState) => {
+    setShowActionModal(null); // Primero, cierra el modal visualmente
+
+    if (!user || !user.id) {
+        console.error('Error: Usuario no autenticado o ID no disponible para generar respuesta tras modal.');
+        return;
+    }
+
+    setLoading(true); // Muestra el indicador de carga
+    setStreamingAssistantText(null); // Limpia texto de streaming previo
+
+    let accumulatedContent = '';
+
+    try {
+        const prevHistory = messages.slice(-10)
+            .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+            .map(m => ({
+                role: m.role,
+                content: typeof m.content === 'string'
+                    ? m.content
+                    : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+            }));
+
+        // El prompt interno informa al LLM que la acción ha sido completada.
+        const internalPrompt = `La acción de herramienta '${modalActionState.functionName}' ha sido completada con el siguiente resultado: ${JSON.stringify(modalActionState.result)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
+
+        const res = await fetch('/api/echo', { // <--- RUTA CORRECTA: /api/echo
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                prompt: internalPrompt, // El prompt interno para el LLM
+                userId: user.id,
+                history: prevHistory, // Historial conversacional
+                isModalConfirmation: true, // FLAG CLAVE: Es una confirmación de modal
+            }),
+        });
+
+        if (!res.ok) {
+            let errorData;
+            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+        }
+
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+
+        const readStream = async () => {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) { break; }
+                const chunk = decoder.decode(value, { stream: true });
+                accumulatedContent += chunk;
+                setStreamingAssistantText(accumulatedContent);
+            }
+        };
+        await readStream();
+
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        setStreamingAssistantText(null);
+        setLoading(false);
+
+    } catch (error: any) {
+        console.error('Error al generar respuesta del asistente después del modal:', error);
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: `Lo siento, no pude generar una confirmación de la acción. Hubo un error: ${error.message || 'Error desconocido'}` }]);
+        setStreamingAssistantText(null);
+        setLoading(false);
+    }
+  };
+
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // 6. También, añade setShowActionModal(null); al principio de handleSubmit para limpiar cualquier modal abierto antes de una nueva consulta.
+    setShowActionModal(null);
     const value = inputRef.current?.value.trim();
     const trimmedValue = value || ''; // Ensure value is always a string
 
@@ -214,21 +354,21 @@ export default function EchoPage() {
 
     // CAMBIO: Crear un array de promesas para la lectura de todos los archivos adjuntos
     const fileReadingPromises = attachedFiles.map(file => {
-        return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-                const base64Content = reader.result as string;
-                resolve({
-                    base64: base64Content,
-                    name: file.name,
-                    type: file.type,
-                    // Si es una imagen, la URL de previsualización es el propio base64 (Data URL)
-                    previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
-                });
-            };
-            reader.onerror = reject;
-            reader.readAsDataURL(file); // Leer el archivo como Data URL (Base64)
-        });
+      return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const base64Content = reader.result as string;
+          resolve({
+            base64: base64Content,
+            name: file.name,
+            type: file.type,
+            // Si es una imagen, la URL de previsualización es el propio base64 (Data URL)
+            previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
+          });
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file); // Leer el archivo como Data URL (Base64)
+      });
     });
 
     // ESPERAR A QUE TODOS LOS ARCHIVOS SE HAYAN LEÍDO Y CONVERTIDO A BASE64
@@ -236,34 +376,34 @@ export default function EchoPage() {
 
     // CAMBIO: Procesar los archivos resueltos para construir el mensaje del usuario y el array filesToSend
     resolvedFiles.forEach(fileData => {
-        // Añadir al 'content' del mensaje para el LLM (lo que el modelo verá en el prompt)
-        if (fileData.type.startsWith('image/')) {
-            // Para imágenes, usar el tipo 'image_url' con el base64 como URL
-            contentParts.push({
-                type: 'image_url',
-                image_url: { url: fileData.previewUrl! } // 'previewUrl' ya es el base64 con el prefijo
-            });
-        } else {
-            // Para archivos que no son imágenes, agregar un marcador de posición de texto
-            contentParts.push({
-                type: 'text',
-                text: `[Archivo adjunto: ${fileData.name}, tipo: ${fileData.type}]`
-            });
-        }
-
-        // Añadir a 'messageFileAttachments' para la previsualización en la UI del mensaje del usuario
-        messageFileAttachments.push({
-            name: fileData.name,
-            type: fileData.type,
-            previewUrl: fileData.previewUrl, // Tendrá la URL Base64 para imágenes, undefined para otros
+      // Añadir al 'content' del mensaje para el LLM (lo que el modelo verá en el prompt)
+      if (fileData.type.startsWith('image/')) {
+        // Para imágenes, usar el tipo 'image_url' con el base64 como URL
+        contentParts.push({
+          type: 'image_url',
+          image_url: { url: fileData.previewUrl! } // 'previewUrl' ya es el base64 con el prefijo
         });
-
-        // Añadir a 'filesToSend' para enviarlo al backend de la IA (para herramientas como Drive)
-        filesToSend.push({
-            base64: fileData.base64,
-            name: fileData.name,
-            type: fileData.type,
+      } else {
+        // Para archivos que no son imágenes, agregar un marcador de posición de texto
+        contentParts.push({
+          type: 'text',
+          text: `[Archivo adjunto: ${fileData.name}, tipo: ${fileData.type}]`
         });
+      }
+
+      // Añadir a 'messageFileAttachments' para la previsualización en la UI del mensaje del usuario
+      messageFileAttachments.push({
+        name: fileData.name,
+        type: fileData.type,
+        previewUrl: fileData.previewUrl, // Tendrá la URL Base64 para imágenes, undefined para otros
+      });
+
+      // Añadir a 'filesToSend' para enviarlo al backend de la IA (para herramientas como Drive)
+      filesToSend.push({
+        base64: fileData.base64,
+        name: fileData.name,
+        type: fileData.type,
+      });
     });
 
     userMessage = {
@@ -312,33 +452,46 @@ export default function EchoPage() {
         body: JSON.stringify(body), // Send body with optional files
       });
 
-      if (!res.ok || !res.body) {
-        throw new Error(`HTTP error! status: ${res.status}`);
+      // 6. Modificar handleSubmit:
+      if (!res.ok) {
+        let errorData;
+        try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+        throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
       }
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
+      const contentType = res.headers.get('content-type');
+      if (contentType && contentType.includes('application/json')) {
+        const actionResponse: ActionModalState = await res.json();
+        console.log('✅ Frontend: Recibida respuesta JSON de acción:', actionResponse);
+        setShowActionModal(actionResponse);
+        setLoading(false);
+      } else {
+        // Lógica para procesar ReadableStream (ya la tienes, solo asegúrate de que esté dentro de este else)
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
 
-      const readStream = async () => {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) {
-            break;
+        const readStream = async () => {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) {
+              break;
+            }
+            const chunk = decoder.decode(value, { stream: true });
+            accumulatedContent += chunk;
+            setStreamingAssistantText(accumulatedContent);
           }
-          const chunk = decoder.decode(value, { stream: true });
-          accumulatedContent += chunk;
-          setStreamingAssistantText(accumulatedContent);
+        };
+
+        await readStream();
+
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        setStreamingAssistantText(null);
+        setLoading(false);
+
+        if (trimmedValue && trimmedValue.length > 8) {
+          const summary = summarizeMessage(trimmedValue);
+          setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
         }
-      };
-
-      await readStream();
-
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-      setStreamingAssistantText(null);
-
-      if (trimmedValue && trimmedValue.length > 8) {
-        const summary = summarizeMessage(trimmedValue);
-        setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
       }
 
     } catch (error) {
@@ -368,6 +521,8 @@ export default function EchoPage() {
     setAttachedFiles([]); // CAMBIO: Limpiar array de archivos adjuntos
     setAttachedFilePreviews([]); // CAMBIO: Limpiar array de previsualizaciones
     setSelectedImage(null); // Limpiar imagen en modal
+    // 9. Limpiar handleNewChat:
+    setShowActionModal(null); // Asegúrate de que setShowActionModal(null); se llama también al iniciar un nuevo chat.
     if (isMobile) {
       setShowMobileSidebar(false);
     }
@@ -838,8 +993,8 @@ export default function EchoPage() {
             </div>
           ))}
 
-          {/* Typing Indicator */}
-          {loading && streamingAssistantText === null && (
+          {/* ⭐ También es probable que necesites ajustar el indicador de Typing para que no se muestre cuando el modal está activo ⭐ */}
+          {loading && streamingAssistantText === null && !showActionModal && (
             <div
               style={{
                 alignSelf: 'flex-start',
@@ -1117,6 +1272,13 @@ export default function EchoPage() {
           )}
         </form>
       </section>
+
+      {/* 8. Renderizar ActionModalManager: */}
+      {/* ⭐ RENDERIZADO CENTRALIZADO DE MODALES DE ACCIÓN ⭐ */}
+      <ActionModalManager
+        modalState={showActionModal}
+        onClose={handleModalCloseAndAssistantResponse}
+      />
 
       {/* CAMBIO: Modal para ver imagen en grande */}
       {selectedImage && (

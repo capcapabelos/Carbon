@@ -1,8 +1,6 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-// Eliminar FileText y FileSpreadsheet si solo se usan en las burbujas de mensaje con un solo archivo,
-// ya que la nueva lógica de adjuntos generales los hace innecesarios aquí.
 import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
@@ -12,6 +10,21 @@ import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 
+// 1. Importar ActionModalState
+import type { ActionModalState } from '@/lib/ai/types';
+
+// 2. Importar Componentes de Modales:
+// ⭐ IMPORTAR TODOS LOS MODALES ESPECÍFICOS ⭐
+import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
+import GmailDraftModal from '@/components/dashboard/modals/GmailDraftModal';
+import ShopifyProductModal from '@/components/dashboard/modals/ShopifyProductModal';
+import GoogleDriveUploadModal from '@/components/dashboard/modals/GoogleDriveUploadModal';
+import InstagramPostModal from '@/components/dashboard/modals/InstagramPostModal';
+import FacebookPagePostModal from '@/components/dashboard/modals/FacebookPagePostModal';
+import LinkedInPostModal from '@/components/dashboard/modals/LinkedInPostModal';
+import NotionPageModal from '@/components/dashboard/modals/NotionPageModal';
+import SendGmailEmailModal from '@/components/dashboard/modals/SendGmailEmailModal';
+
 // Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
 interface ChatMessageWithFile extends ChatMessage {
   fileAttachments?: { // CAMBIO: Ahora es un array para múltiples adjuntos
@@ -20,6 +33,48 @@ interface ChatMessageWithFile extends ChatMessage {
     previewUrl?: string; // URL Base64 para imágenes o icono para documentos
   }[];
 }
+
+// 3. Definir el Componente ActionModalManager:
+// Dentro de page.tsx, antes del export default function TariqPage()
+interface ActionModalManagerProps {
+  modalState: ActionModalState | null;
+  onClose: (modalFunctionResult: ActionModalState) => void;
+}
+
+const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onClose }) => {
+  if (!modalState) return null;
+
+  const ModalComponents: { [key: string]: React.ComponentType<any> } = {
+    createGoogleCalendarEvent: CalendarEventModal,
+    createGmailDraft: GmailDraftModal,
+    createShopifyProduct: ShopifyProductModal,
+    uploadGoogleDriveFile: GoogleDriveUploadModal,
+    createInstagramPost: InstagramPostModal,
+    createFacebookPagePost: FacebookPagePostModal,
+    createLinkedInPost: LinkedInPostModal,
+    createNotionPage: NotionPageModal,
+    sendGmailEmail: SendGmailEmailModal,
+    // Asegúrate de añadir aquí cualquier otro modal que crees
+  };
+
+  const SpecificModal = ModalComponents[modalState.functionName];
+
+  if (!SpecificModal) {
+    console.warn(`No hay componente de modal definido para la función: ${modalState.functionName}`);
+    return null;
+  }
+
+  const detailsToPass = modalState.result.action_details || modalState.result;
+
+  return (
+    <SpecificModal
+      isOpen={true}
+      onClose={() => onClose(modalState)}
+      actionDetails={detailsToPass}
+      initialArgs={modalState.arguments}
+    />
+  );
+};
 
 export default function TariqPage() {
   const { darkMode } = useDarkMode();
@@ -49,6 +104,10 @@ export default function TariqPage() {
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
+
+  // 4. Estado showActionModal:
+  // Dentro de TariqPage component
+  const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
 
   // CAMBIO: Ahora son arrays para múltiples archivos y previsualizaciones
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
@@ -89,11 +148,12 @@ export default function TariqPage() {
     };
   }, []);
 
+  // 7. Actualizar useEffect de scrollRef:
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
     }
-  }, [messages, loading, streamingAssistantText]);
+  }, [messages, loading, streamingAssistantText, showActionModal]); // <-- Añadido showActionModal
 
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
@@ -187,8 +247,82 @@ export default function TariqPage() {
     }
   };
 
+  // 5. Función handleModalCloseAndAssistantResponse:
+  const handleModalCloseAndAssistantResponse = async (modalActionState: ActionModalState) => {
+    setShowActionModal(null); // Primero, cierra el modal visualmente
+
+    if (!user || !user.id) {
+        console.error('Error: Usuario no autenticado o ID no disponible para generar respuesta tras modal.');
+        return;
+    }
+
+    setLoading(true); // Muestra el indicador de carga
+    setStreamingAssistantText(null); // Limpia texto de streaming previo
+
+    let accumulatedContent = '';
+
+    try {
+        const prevHistory = messages.slice(-10)
+            .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+            .map(m => ({
+                role: m.role,
+                content: typeof m.content === 'string'
+                    ? m.content
+                    : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+            }));
+
+        // El prompt interno informa al LLM que la acción ha sido completada.
+        const internalPrompt = `La acción de herramienta '${modalActionState.functionName}' ha sido completada con el siguiente resultado: ${JSON.stringify(modalActionState.result)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
+
+        const res = await fetch('/api/tariq', { // <--- RUTA CORRECTA: /api/tariq
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                prompt: internalPrompt, // El prompt interno para el LLM
+                userId: user.id,
+                history: prevHistory, // Historial conversacional
+                isModalConfirmation: true, // FLAG CLAVE: Es una confirmación de modal
+            }),
+        });
+
+        if (!res.ok) {
+            let errorData;
+            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+        }
+
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+
+        const readStream = async () => {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) { break; }
+                const chunk = decoder.decode(value, { stream: true });
+                accumulatedContent += chunk;
+                setStreamingAssistantText(accumulatedContent);
+            }
+        };
+        await readStream();
+
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        setStreamingAssistantText(null);
+        setLoading(false);
+
+    } catch (error: any) {
+        console.error('Error al generar respuesta del asistente después del modal:', error);
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: `Lo siento, no pude generar una confirmación de la acción. Hubo un error: ${error.message || 'Error desconocido'}` }]);
+        setStreamingAssistantText(null);
+        setLoading(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // 6. También, añade setShowActionModal(null); al principio de handleSubmit para limpiar cualquier modal abierto antes de una nueva consulta.
+    setShowActionModal(null);
     const value = inputRef.current?.value.trim();
     const trimmedValue = value || ''; // Ensure value is always a string
 
@@ -196,7 +330,7 @@ export default function TariqPage() {
     if (!trimmedValue && attachedFiles.length === 0) return;
 
     if (!isLoaded || !user || !user.id) {
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.authError') }]);
+      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('tariqPage.authError') }]); // <-- Clave de traducción específica
       console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
       return;
     }
@@ -305,7 +439,7 @@ export default function TariqPage() {
       }
 
 
-      const res = await fetch('/api/tariq', {
+      const res = await fetch('/api/tariq', { // <-- Ruta correcta para Tariq
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -313,33 +447,46 @@ export default function TariqPage() {
         body: JSON.stringify(body),
       });
 
-      if (!res.ok || !res.body) {
-        throw new Error(`HTTP error! status: ${res.status}`);
+      if (!res.ok) {
+        let errorData;
+        try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+        throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
       }
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
+      const contentType = res.headers.get('content-type');
+      if (contentType && contentType.includes('application/json')) {
+        const actionResponse: ActionModalState = await res.json();
+        console.log('✅ Frontend: Recibida respuesta JSON de acción:', actionResponse);
+        setShowActionModal(actionResponse);
+        setLoading(false);
+        return; // <-- Asegura que el return está justo después de setLoading(false);
+      } else {
+        // Lógica para procesar ReadableStream (ya la tienes, solo asegúrate de que esté dentro de este else)
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
 
-      const readStream = async () => {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) {
-            break;
+        const readStream = async () => {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) {
+              break;
+            }
+            const chunk = decoder.decode(value, { stream: true });
+            accumulatedContent += chunk;
+            setStreamingAssistantText(accumulatedContent);
           }
-          const chunk = decoder.decode(value, { stream: true });
-          accumulatedContent += chunk;
-          setStreamingAssistantText(accumulatedContent);
+        };
+
+        await readStream();
+
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        setStreamingAssistantText(null);
+        setLoading(false); // Movido para que se ejecute siempre al finalizar el stream
+
+        if (trimmedValue && trimmedValue.length > 8) {
+          const summary = summarizeMessage(trimmedValue);
+          setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
         }
-      };
-
-      await readStream();
-
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-      setStreamingAssistantText(null);
-
-      if (trimmedValue && trimmedValue.length > 8) {
-        const summary = summarizeMessage(trimmedValue);
-        setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
       }
 
     } catch (error) {
@@ -347,9 +494,9 @@ export default function TariqPage() {
       setMessages(prev => {
         const newMessages = [...prev];
         if (!accumulatedContent.trim()) {
-          newMessages.push({ role: assistantName.toLowerCase() as Role, content: t('tariqPage.contactError') });
+          newMessages.push({ role: assistantName.toLowerCase() as Role, content: t('tariqPage.contactError') }); // <-- Clave de traducción específica
         } else {
-          newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t('tariqPage.processErrorPartial') });
+          newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t('tariqPage.processErrorPartial') }); // <-- Clave de traducción específica
         }
         return newMessages;
       });
@@ -369,6 +516,8 @@ export default function TariqPage() {
     setAttachedFiles([]); // CAMBIO: Limpiar array de archivos adjuntos
     setAttachedFilePreviews([]); // CAMBIO: Limpiar array de previsualizaciones
     setSelectedImage(null); // Limpiar imagen en modal
+    // 9. Limpiar handleNewChat:
+    setShowActionModal(null); // Asegúrate de que setShowActionModal(null); se llama también al iniciar un nuevo chat.
     if (isMobile) {
       setShowMobileSidebar(false);
     }
@@ -839,8 +988,8 @@ export default function TariqPage() {
             </div>
           ))}
 
-          {/* Typing Indicator */}
-          {loading && streamingAssistantText === null && (
+          {/* ⭐ También es probable que necesites ajustar el indicador de Typing para que no se muestre cuando el modal está activo ⭐ */}
+          {loading && streamingAssistantText === null && !showActionModal && (
             <div
               style={{
                 alignSelf: 'flex-start',
@@ -896,9 +1045,9 @@ export default function TariqPage() {
           {attachedFiles.length > 0 && (
             <div style={{
               display: 'flex',
-              flexWrap: 'wrap', // Permite que las previsualizaciones salten de línea
-              gap: '0.5rem', // Espacio entre las miniaturas
-              marginBottom: '0.5rem', // Espacio por debajo de las previsualizaciones
+              flexWrap: 'wrap',
+              gap: '0.5rem',
+              marginBottom: '0.5rem',
             }}>
               {attachedFiles.map((file, index) => (
                 <div key={`preview-${index}`} style={{
@@ -1117,6 +1266,13 @@ export default function TariqPage() {
           )}
         </form>
       </section>
+
+      {/* 8. Renderizar ActionModalManager: */}
+      {/* ⭐ RENDERIZADO CENTRALIZADO DE MODALES DE ACCIÓN ⭐ */}
+      <ActionModalManager
+        modalState={showActionModal}
+        onClose={handleModalCloseAndAssistantResponse}
+      />
 
       {/* CAMBIO: Modal para ver imagen en grande */}
       {selectedImage && (

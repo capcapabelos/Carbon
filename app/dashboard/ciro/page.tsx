@@ -10,6 +10,21 @@ import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 
+// 1. Importar ActionModalState
+import type { ActionModalState } from '@/lib/ai/types';
+
+// 2. Importar Componentes de Modales:
+// ⭐ IMPORTAR TODOS LOS MODALES ESPECÍFICOS ⭐
+import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
+import GmailDraftModal from '@/components/dashboard/modals/GmailDraftModal';
+import ShopifyProductModal from '@/components/dashboard/modals/ShopifyProductModal';
+import GoogleDriveUploadModal from '@/components/dashboard/modals/GoogleDriveUploadModal';
+import InstagramPostModal from '@/components/dashboard/modals/InstagramPostModal';
+import FacebookPagePostModal from '@/components/dashboard/modals/FacebookPagePostModal';
+import LinkedInPostModal from '@/components/dashboard/modals/LinkedInPostModal';
+import NotionPageModal from '@/components/dashboard/modals/NotionPageModal';
+import SendGmailEmailModal from '@/components/dashboard/modals/SendGmailEmailModal';
+
 // Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
 interface ChatMessageWithFile extends ChatMessage {
   fileAttachments?: { // CAMBIO: Ahora es un array para múltiples adjuntos
@@ -18,6 +33,49 @@ interface ChatMessageWithFile extends ChatMessage {
     previewUrl?: string; // URL Base64 para imágenes o icono para documentos
   }[];
 }
+
+// 3. Definir el Componente ActionModalManager:
+// Dentro de page.tsx, antes del export default function CiroPage()
+interface ActionModalManagerProps {
+  modalState: ActionModalState | null;
+  onClose: (modalFunctionResult: ActionModalState) => void;
+}
+
+const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onClose }) => {
+  if (!modalState) return null;
+
+  const ModalComponents: { [key: string]: React.ComponentType<any> } = {
+    createGoogleCalendarEvent: CalendarEventModal,
+    createGmailDraft: GmailDraftModal,
+    createShopifyProduct: ShopifyProductModal,
+    uploadGoogleDriveFile: GoogleDriveUploadModal,
+    createInstagramPost: InstagramPostModal,
+    createFacebookPagePost: FacebookPagePostModal,
+    createLinkedInPost: LinkedInPostModal,
+    createNotionPage: NotionPageModal,
+    sendGmailEmail: SendGmailEmailModal,
+    // Asegúrate de añadir aquí cualquier otro modal que crees
+  };
+
+  const SpecificModal = ModalComponents[modalState.functionName];
+
+  if (!SpecificModal) {
+    console.warn(`No hay componente de modal definido para la función: ${modalState.functionName}`);
+    return null; 
+  }
+
+  const detailsToPass = modalState.result.action_details || modalState.result;
+
+  return (
+    <SpecificModal
+      isOpen={true}
+      onClose={() => onClose(modalState)}
+      actionDetails={detailsToPass}
+      initialArgs={modalState.arguments}
+    />
+  );
+};
+
 
 export default function CiroPage() {
   const { darkMode } = useDarkMode();
@@ -52,6 +110,10 @@ export default function CiroPage() {
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
   const [selectedImage, setSelectedImage] = useState<string | null>(null); // NUEVO ESTADO para el modal de imagen en grande
+
+  // 4. Estado showActionModal:
+  // Dentro de CiroPage component
+  const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
 
   // Colores y gradientes para Ciro (Azul Sereno y Profesional)
   const primaryColor = '#3B82F6'; // Azul principal
@@ -89,11 +151,12 @@ export default function CiroPage() {
     };
   }, []);
 
+  // 7. Actualizar useEffect de scrollRef:
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
     }
-  }, [messages, loading, streamingAssistantText]);
+  }, [messages, loading, streamingAssistantText, showActionModal]); // <-- Añadido
 
   // Function to save to Brain
   const saveToBrain = async (text: string, messageIndex: number) => {
@@ -189,8 +252,83 @@ export default function CiroPage() {
     }
   };
 
-const handleSubmit = async (e: React.FormEvent) => {
+  // 5. Función handleModalCloseAndAssistantResponse:
+  const handleModalCloseAndAssistantResponse = async (modalActionState: ActionModalState) => {
+    setShowActionModal(null); // Primero, cierra el modal visualmente
+
+    if (!user || !user.id) {
+        console.error('Error: Usuario no autenticado o ID no disponible para generar respuesta tras modal.');
+        return;
+    }
+
+    setLoading(true); // Muestra el indicador de carga
+    setStreamingAssistantText(null); // Limpia texto de streaming previo
+
+    let accumulatedContent = '';
+
+    try {
+        const prevHistory = messages.slice(-10)
+            .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+            .map(m => ({
+                role: m.role,
+                content: typeof m.content === 'string'
+                    ? m.content
+                    : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+            }));
+
+        // El prompt interno informa al LLM que la acción ha sido completada.
+        const internalPrompt = `La acción de herramienta '${modalActionState.functionName}' ha sido completada con el siguiente resultado: ${JSON.stringify(modalActionState.result)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
+
+        const res = await fetch('/api/ciro', { // <--- RUTA CORRECTA: /api/ciro
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                prompt: internalPrompt, // El prompt interno para el LLM
+                userId: user.id,
+                history: prevHistory, // Historial conversacional
+                isModalConfirmation: true, // FLAG CLAVE: Es una confirmación de modal
+            }),
+        });
+
+        if (!res.ok) {
+            let errorData;
+            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+        }
+
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+
+        const readStream = async () => {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) { break; }
+                const chunk = decoder.decode(value, { stream: true });
+                accumulatedContent += chunk;
+                setStreamingAssistantText(accumulatedContent);
+            }
+        };
+        await readStream();
+
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        setStreamingAssistantText(null);
+        setLoading(false);
+
+    } catch (error: any) {
+        console.error('Error al generar respuesta del asistente después del modal:', error);
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: `Lo siento, no pude generar una confirmación de la acción. Hubo un error: ${error.message || 'Error desconocido'}` }]);
+        setStreamingAssistantText(null);
+        setLoading(false);
+    }
+  };
+
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // 6. También, añade setShowActionModal(null); al principio de handleSubmit para limpiar cualquier modal abierto antes de una nueva consulta.
+    setShowActionModal(null); 
     const value = inputRef.current?.value.trim();
     const trimmedValue = value || ''; // Ensure value is always a string
 
@@ -306,20 +444,20 @@ const handleSubmit = async (e: React.FormEvent) => {
 
         // --- LÍNEAS DE DEPURACIÓN AÑADIDAS AQUÍ (Frontend) ---
         console.log("DEBUG FRONTEND ENVÍO: Contenido del body ANTES del fetch:");
-        console.log("  prompt:", body.prompt);
-        console.log("  userId:", body.userId);
-        console.log("  history (length):", body.history.length);
-        console.log("  files (length):", body.files?.length);
+        console.log("   prompt:", body.prompt);
+        console.log("   userId:", body.userId);
+        console.log("   history (length):", body.history.length);
+        console.log("   files (length):", body.files?.length);
         if (body.files && body.files.length > 0) {
             const fileForDebug = body.files[0];
-            console.log("  Primer archivo a enviar (name):", fileForDebug.name);
-            console.log("  Primer archivo a enviar (type):", fileForDebug.type);
-            console.log("  Primer archivo a enviar (base64 length):", fileForDebug.base64?.length);
-            console.log("  Primer archivo a enviar (base64 start):", fileForDebug.base64?.substring(0, 50) + "...");
+            console.log("   Primer archivo a enviar (name):", fileForDebug.name);
+            console.log("   Primer archivo a enviar (type):", fileForDebug.type);
+            console.log("   Primer archivo a enviar (base64 length):", fileForDebug.base64?.length);
+            console.log("   Primer archivo a enviar (base64 start):", fileForDebug.base64?.substring(0, 50) + "...");
             // Asegurarse de que el string no sea más corto que 50 antes de intentar substring(length - 50)
-            console.log("  Primer archivo a enviar (base64 end):", fileForDebug.base64?.substring(Math.max(0, fileForDebug.base64.length - 50)));
+            console.log("   Primer archivo a enviar (base64 end):", fileForDebug.base64?.substring(Math.max(0, fileForDebug.base64.length - 50)));
         } else {
-            console.log("  ¡ADVERTENCIA! No hay archivos en el 'body.files' que se va a enviar.");
+            console.log("   ¡ADVERTENCIA! No hay archivos en el 'body.files' que se va a enviar.");
         }
         // --- FIN LÍNEAS DE DEPURACIÓN ---
 
@@ -331,33 +469,43 @@ const handleSubmit = async (e: React.FormEvent) => {
             body: JSON.stringify(body), // Enviamos el body con el archivo opcional
         });
 
-        if (!res.ok || !res.body) {
-            throw new Error(`HTTP error! status: ${res.status}`);
+        // 6. Modificar handleSubmit:
+        // Dentro de handleSubmit, ajusta el bloque if (!res.ok) { ... } y el else que maneja el stream para que detecte y maneje las respuestas JSON de modal_action
+        if (!res.ok) {
+            let errorData;
+            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
         }
 
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-
-        const readStream = async () => {
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) {
-                    break;
+        const contentType = res.headers.get('content-type');
+        if (contentType && contentType.includes('application/json')) {
+            const actionResponse: ActionModalState = await res.json();
+            console.log('✅ Frontend: Recibida respuesta JSON de acción:', actionResponse);
+            setShowActionModal(actionResponse);
+            setLoading(false);
+        } else {
+            // Lógica para procesar ReadableStream (ya la tienes, solo asegúrate de que esté dentro de este else)
+            const reader = res.body!.getReader();
+            const decoder = new TextDecoder();
+            
+            const readStream = async () => {
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) { break; }
+                    const chunk = decoder.decode(value, { stream: true });
+                    accumulatedContent += chunk;
+                    setStreamingAssistantText(accumulatedContent);
                 }
-                const chunk = decoder.decode(value, { stream: true });
-                accumulatedContent += chunk;
-                setStreamingAssistantText(accumulatedContent);
+            };
+            await readStream(); // Asegúrate de que readStream se llama y se espera
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+            setStreamingAssistantText(null);
+            setLoading(false);
+            // ... (resto de lógica de summary) ...
+            if (trimmedValue && trimmedValue.length > 8) {
+                const summary = summarizeMessage(trimmedValue);
+                setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
             }
-        };
-
-        await readStream();
-
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-        setStreamingAssistantText(null);
-
-        if (trimmedValue && trimmedValue.length > 8) {
-            const summary = summarizeMessage(trimmedValue);
-            setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
         }
 
     } catch (error) {
@@ -377,12 +525,12 @@ const handleSubmit = async (e: React.FormEvent) => {
     } finally {
         setLoading(false);
     }
-};
+  };
 
-const handleNewChat = () => {
+  const handleNewChat = () => {
     setMessages([
-        // Aquí el t('ciroPage.initialGreeting') probablemente debería ser 'echoPage.initialGreeting'
-        { role: 'echo', content: t('echoPage.initialGreeting', { assistantName: assistantName }) },
+      // Aquí el t('ciroPage.initialGreeting') probablemente debería ser 'echoPage.initialGreeting'
+      { role: 'echo', content: t('echoPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
     setSaveAnimationStatus({});
@@ -390,30 +538,32 @@ const handleNewChat = () => {
     setAttachedFiles([]); // CAMBIO: Limpiar array de archivos adjuntos
     setAttachedFilePreviews([]); // CAMBIO: Limpiar array de previsualizaciones
     setSelectedImage(null); // Limpiar imagen en modal
+    // 9. Limpiar handleNewChat:
+    setShowActionModal(null); // Asegúrate de que setShowActionModal(null); se llama también al iniciar un nuevo chat.
     if (isMobile) {
-        setShowMobileSidebar(false);
+      setShowMobileSidebar(false);
     }
-};
+  };
 
-const scrollToMessage = (index: number) => {
+  const scrollToMessage = (index: number) => {
     const messageElement = messageRefs[index]?.current;
     const container = scrollRef.current;
     if (messageElement && container) {
-        const relativeOffset = messageElement.offsetTop - container.offsetTop;
-        container.scrollTo({ top: relativeOffset - 40, behavior: 'smooth' });
-        if (isMobile) {
-            setShowMobileSidebar(false);
-        }
+      const relativeOffset = messageElement.offsetTop - container.offsetTop;
+      container.scrollTo({ top: relativeOffset - 40, behavior: 'smooth' });
+      if (isMobile) {
+        setShowMobileSidebar(false);
+      }
     }
-};
+  };
 
-// NUEVA FUNCIÓN: Manejar el envío con la tecla "Enter"
-const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+  // NUEVA FUNCIÓN: Manejar el envío con la tecla "Enter"
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) { // Si es Enter y no se presiona Shift
-        e.preventDefault(); // Evitar el salto de línea por defecto
-        handleSubmit(e as unknown as React.FormEvent); // Llamar a la función de envío
+      e.preventDefault(); // Evitar el salto de línea por defecto
+      handleSubmit(e as unknown as React.FormEvent); // Llamar a la función de envío
     }
-};
+  };
 
   if (!isLoaded) {
     return (
@@ -860,8 +1010,8 @@ const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
             </div>
           ))}
 
-          {/* Typing Indicator */}
-          {loading && streamingAssistantText === null && (
+          {/* 8. También es probable que necesites ajustar el indicador de Typing para que no se muestre cuando el modal está activo */}
+          {loading && streamingAssistantText === null && !showActionModal && (
             <div
               style={{
                 alignSelf: 'flex-start',
@@ -1138,6 +1288,13 @@ const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
           )}
         </form>
       </section>
+
+      {/* 8. Renderizar ActionModalManager: */}
+      {/* ⭐ RENDERIZADO CENTRALIZADO DE MODALES DE ACCIÓN ⭐ */}
+      <ActionModalManager 
+        modalState={showActionModal} 
+        onClose={handleModalCloseAndAssistantResponse} 
+      />
 
       {/* CAMBIO: Modal para ver imagen en grande */}
       {selectedImage && (
