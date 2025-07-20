@@ -8,8 +8,10 @@ import type { AttachedFile } from '@/lib/ai/types';
 // Importa la interfaz Tool desde su fuente única de verdad
 import type { Tool } from '@/lib/ai/tools/availableTools';
 
+// ⭐⭐⭐ CORRECCIÓN QUIRÚRGICA AQUÍ ⭐⭐⭐
 // Importa la interfaz ActionModalState para el tipo de retorno
-import type { ActionModalState } from '@/components/dashboard/MaraPage'; // ⭐ Importa ActionModalState desde MaraPage ⭐
+// DEBE APUNTAR A TU ARCHIVO CENTRALIZADO DE TIPOS (lib/ai/types.ts)
+import type { ActionModalState } from '@/lib/ai/types'; 
 
 // NO DEFINIR interface Tool {} AQUÍ. DEBE SER IMPORTADA.
 
@@ -23,8 +25,8 @@ export async function askBaseAI(input: {
   files?: AttachedFile[];
   tools?: Tool[];
   userId: string;
-  isModalConfirmation?: boolean; // ⭐ AÑADIDO ⭐
-}): Promise<ReadableStream | ActionModalState>; // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
+  isModalConfirmation?: boolean;
+}): Promise<ReadableStream | ActionModalState>; // Este tipo de retorno es correcto
 
 export async function askBaseAI(input: {
   prompt: string;
@@ -35,8 +37,8 @@ export async function askBaseAI(input: {
   files?: AttachedFile[];
   tools?: Tool[];
   userId: string;
-  isModalConfirmation?: boolean; // ⭐ AÑADIDO ⭐
-}): Promise<string | ActionModalState>; // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
+  isModalConfirmation?: boolean;
+}): Promise<string | ActionModalState>; // Este tipo de retorno es correcto
 
 // Implementación de la función askBaseAI
 export async function askBaseAI({
