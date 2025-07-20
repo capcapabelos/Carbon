@@ -9,7 +9,7 @@ import type { AttachedFile } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
 
 // ⭐ CORRECCIÓN QUIRÚRGICA: Importa ActionModalState desde tu archivo de tipos centralizado ⭐
-import type { ActionModalState } from '@/lib/ai/types'; 
+import type { ActionModalState } from '@/lib/ai/types';
 
 // NO DEFINIR interface Tool {} AQUÍ. DEBE SER IMPORTADA.
 
@@ -51,7 +51,7 @@ export async function askBaseAI({
   files,
   tools,
   userId,
-  isModalConfirmation = false, 
+  isModalConfirmation = false,
 }: {
   prompt: string;
   intent: AiIntent;

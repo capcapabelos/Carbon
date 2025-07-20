@@ -488,7 +488,7 @@ export const uploadGoogleDriveFileTool: Tool = {
   type: "function",
   function: {
     name: "uploadGoogleDriveFile",
-    description: "Sube un **archivo (documento o imagen)** a tu Google Drive. Usa esta herramienta para **guardar documentos** o **subir imágenes** a tu Drive. Requiere el nombre del archivo, su tipo MIME y el **contenido real del archivo codificado en Base64**.",
+    description: "Sube un **archivo (documento o imagen)** a tu Google Drive. Usa esta herramienta para **guardar documentos** o **subir imágenes** a tu Drive. Requiere el nombre del archivo y su tipo MIME. El contenido del archivo se obtiene directamente de los adjuntos del usuario.", // Descripción ajustada
     parameters: {
       type: "object",
       properties: {
@@ -500,19 +500,12 @@ export const uploadGoogleDriveFileTool: Tool = {
           type: "string",
           description: "El tipo MIME del archivo (ej: 'application/pdf', 'image/png', 'text/plain'). Si el usuario proporciona un archivo adjunto, este debe ser el tipo MIME detectado del archivo adjunto. Ejemplos comunes: 'application/pdf', 'image/jpeg', 'image/png', 'text/plain', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' (para .docx), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' (para .xlsx)."
         },
-        // --- ¡CAMBIO CLAVE AQUÍ! ---
-        content_base64: {
-          type: "string",
-          description: "El contenido del archivo codificado en Base64. **Es esencial que este sea el contenido binario del archivo adjunto, no un nombre de archivo ni una URL.** El asistente debe obtener este contenido del archivo adjunto proporcionado por el usuario."
-        },
-        // --- FIN CAMBIO CLAVE ---
         parent_folder_id: {
           type: "string",
           description: "El ID de la carpeta en Google Drive donde se subirá el archivo. Si no se proporciona, se subirá a la raíz de My Drive."
         },
       },
-      // --- ¡CAMBIO CLAVE AQUÍ! Se añade content_base64 a los campos requeridos ---
-      required: ["filename", "mime_type", "content_base64"]
+      required: ["filename", "mime_type"] // <-- ¡SOLO ESTOS SON REQUERIDOS POR EL LLM!
     }
   }
 };

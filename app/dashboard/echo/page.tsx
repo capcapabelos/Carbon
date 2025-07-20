@@ -24,6 +24,11 @@ import FacebookPagePostModal from '@/components/dashboard/modals/FacebookPagePos
 import LinkedInPostModal from '@/components/dashboard/modals/LinkedInPostModal';
 import NotionPageModal from '@/components/dashboard/modals/NotionPageModal';
 import SendGmailEmailModal from '@/components/dashboard/modals/SendGmailEmailModal';
+import ShopifyProductStockModal from '@/components/dashboard/modals/ShopifyProductStockModal';
+import ShopifyProductPriceModal from '@/components/dashboard/modals/ShopifyProductPriceModal';
+import GoogleDriveShareFileModal from '@/components/dashboard/modals/GoogleDriveShareFileModal';
+import GoogleDriveCreateFolderModal from '@/components/dashboard/modals/GoogleDriveCreateFolderModal';
+import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdateModal';
 
 
 
@@ -57,6 +62,11 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onC
     createNotionPage: NotionPageModal,
     // ⭐ ¡FALTA ESTE! AÑADIR AQUI
     sendGmailEmail: SendGmailEmailModal, // <-- AÑADE ESTA LÍNEA
+     updateShopifyProductStock: ShopifyProductStockModal,
+  updateShopifyProductPrice: ShopifyProductPriceModal,
+  shareGoogleDriveFile: GoogleDriveShareFileModal,
+  createGoogleDriveFolder: GoogleDriveCreateFolderModal,
+  updateNotionPage: NotionPageUpdateModal,
     // Asegúrate de añadir aquí cualquier otro modal que crees
   };
 

@@ -20,6 +20,11 @@ import FacebookPagePostModal from '@/components/dashboard/modals/FacebookPagePos
 import LinkedInPostModal from '@/components/dashboard/modals/LinkedInPostModal';
 import NotionPageModal from '@/components/dashboard/modals/NotionPageModal';
 import SendGmailEmailModal from '@/components/dashboard/modals/SendGmailEmailModal';
+import ShopifyProductStockModal from '@/components/dashboard/modals/ShopifyProductStockModal';
+import ShopifyProductPriceModal from '@/components/dashboard/modals/ShopifyProductPriceModal';
+import GoogleDriveShareFileModal from '@/components/dashboard/modals/GoogleDriveShareFileModal';
+import GoogleDriveCreateFolderModal from '@/components/dashboard/modals/GoogleDriveCreateFolderModal';
+import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdateModal';
 
 
 // Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
@@ -59,6 +64,11 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onC
     createLinkedInPost: LinkedInPostModal,
     createNotionPage: NotionPageModal,
     sendGmailEmail: SendGmailEmailModal,
+     updateShopifyProductStock: ShopifyProductStockModal,
+  updateShopifyProductPrice: ShopifyProductPriceModal,
+  shareGoogleDriveFile: GoogleDriveShareFileModal,
+  createGoogleDriveFolder: GoogleDriveCreateFolderModal,
+  updateNotionPage: NotionPageUpdateModal,
     // Añade aquí cualquier otro modal que crees
   };
 

@@ -3,7 +3,7 @@ import { Stream } from 'openai/streaming';
 
 import type { Role, ContentPart, ChatMessage } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
-import { allAvailableTools } from '@/lib/ai/tools/availableTools'; 
+import { allAvailableTools } from '@/lib/ai/tools/availableTools';
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
@@ -49,10 +49,10 @@ async function callInternalIntegrationApi(endpoint: string, userId: string, meth
   }
 }
 
-
+// ⭐ ACTUALIZACIÓN: Lista de herramientas que requieren modal ⭐
 const TOOLS_REQUIRING_MODAL: string[] = [
   "createGoogleCalendarEvent",
-  "sendGmailEmail", 
+  "sendGmailEmail",
   "createGmailDraft",
   "createShopifyProduct",
   "createInstagramPost",
@@ -60,6 +60,12 @@ const TOOLS_REQUIRING_MODAL: string[] = [
   "createLinkedInPost",
   "uploadGoogleDriveFile",
   "createNotionPage",
+  // ✨ NUEVAS HERRAMIENTAS QUE REQUIEREN MODAL ✨
+  "updateShopifyProductStock",
+  "updateShopifyProductPrice",
+  "shareGoogleDriveFile",
+  "createGoogleDriveFolder",
+  "updateNotionPage",
 ];
 
 // Definiciones de sobrecarga
@@ -72,7 +78,7 @@ export async function askCoreAI(input: {
   userId: string;
   files?: { base64: string; name: string; type: string; }[];
   isModalConfirmation?: boolean;
-}): Promise<ReadableStream>;
+}): Promise<ReadableStream | { type: 'modal_action'; functionName: string; arguments: any; result: any; }>; // Añadido ActionModalState
 
 export async function askCoreAI(input: {
   messages: ChatMessage[];
@@ -83,7 +89,7 @@ export async function askCoreAI(input: {
   userId: string;
   files?: { base64: string; name: string; type: string; }[];
   isModalConfirmation?: boolean;
-}): Promise<string | { type: 'modal_action'; functionName: string; arguments: any; result: any; }>;
+}): Promise<string | { type: 'modal_action'; functionName: string; arguments: any; result: any; }>; // Añadido ActionModalState
 
 
 // Implementación principal
@@ -94,7 +100,7 @@ export async function askCoreAI({
   stream = false,
   tools,
   userId,
-  files, 
+  files,
   isModalConfirmation = false,
 }: {
   messages: ChatMessage[];
@@ -143,7 +149,7 @@ export async function askCoreAI({
             if (nonImageFiles.length > 0) {
                 const fileDescriptions = nonImageFiles.map(f => `[Archivo: ${f.name}, Tipo: ${f.type}]`).join('; ');
                 let currentContent = Array.isArray(lastUserMessage.content) ? lastUserMessage.content : [{type: 'text', text: lastUserMessage.content as string}];
-                
+
                 const lastTextPart = currentContent.find(part => part.type === 'text' && (part as {text: string}).text);
                 if (lastTextPart) {
                     (lastTextPart as {text: string}).text += `\n\nContenido relevante adjunto: ${fileDescriptions}`;
@@ -168,6 +174,7 @@ export async function askCoreAI({
     const hasTools = tools && tools.length > 0;
     if (hasTools) {
       (commonParams as any).tools = tools;
+      // ⭐ CAMBIO CRÍTICO: tool_choice ahora es 'none' si es una confirmación de modal
       (commonParams as any).tool_choice = isModalConfirmation ? "none" : "auto";
     }
 
@@ -181,13 +188,13 @@ export async function askCoreAI({
 
     // ⭐ Lógica principal de ejecución de herramienta o respuesta LLM ⭐
     // Procesa toolCalls SOLO si existen Y NO es una confirmación de modal.
-    if (toolCalls && toolCalls.length > 0 && !isModalConfirmation) { 
+    if (toolCalls && toolCalls.length > 0 && !isModalConfirmation) {
       console.log("⚙️ El modelo sugiere llamar a herramientas:", toolCalls);
-      
+
       const primaryToolCall = toolCalls[0];
       const functionName = primaryToolCall.function.name;
       let functionArgs: Record<string, any>;
-      let toolResult: any = { status: "error", message: "Resultado de herramienta no inicializado o error en la llamada." }; 
+      let toolResult: any = { status: "error", message: "Resultado de herramienta no inicializado o error en la llamada." };
 
       try {
         functionArgs = primaryToolCall.function.arguments ? JSON.parse(primaryToolCall.function.arguments) : {};
@@ -201,7 +208,7 @@ export async function askCoreAI({
         console.log("DEBUG: Detectado tool call para uploadGoogleDriveFile. Inyectando Base64 real de archivos adjuntos.");
         const firstAttachedFile = files[0];
         functionArgs.content_base64 = firstAttachedFile.base64;
-        functionArgs.filename = functionArgs.filename || firstAttachedFile.name; 
+        functionArgs.filename = functionArgs.filename || firstAttachedFile.name;
         functionArgs.mime_type = functionArgs.mime_type || firstAttachedFile.type;
       }
       if (functionName === 'createInstagramPost' && files && files.length > 0) {
@@ -229,7 +236,7 @@ export async function askCoreAI({
 
       // --- Lógica de Validación de Argumentos ---
       const toolDefinition = allAvailableTools.find(t => t.function.name === functionName);
-      
+
       if (toolDefinition && toolDefinition.function.parameters && toolDefinition.function.parameters.required) {
           const missingParams = toolDefinition.function.parameters.required.filter(
               param => {
@@ -240,7 +247,7 @@ export async function askCoreAI({
                   return argValue === undefined || argValue === null;
               }
           );
-          
+
           if (missingParams.length > 0) {
               const missingParamsList = missingParams.map(p => `"${p}"`).join(', ');
               toolResult = {
@@ -358,6 +365,15 @@ export async function askCoreAI({
               'POST',
               { productId: stockProductId, newStock }
             );
+            // ⭐ IMPORTANTE: Asegúrate de que tu API de Shopify devuelva 'old_stock' y 'product_title' para el modal
+            // Ejemplo de cómo podría ser el toolResult esperado si tu API lo devuelve:
+            // toolResult = {
+            //   status: 'success',
+            //   message: 'Stock actualizado.',
+            //   product_title: 'Mi Producto de Prueba',
+            //   old_stock: 70, // <-- Necesitas esto de tu API
+            //   new_stock: newStock
+            // };
             break;
           case "updateShopifyProductPrice":
             const { productId: priceProductId, newPrice } = functionArgs;
@@ -367,6 +383,15 @@ export async function askCoreAI({
               'POST',
               { productId: priceProductId, newPrice }
             );
+            // ⭐ IMPORTANTE: Asegúrate de que tu API de Shopify devuelva 'old_price' y 'product_title' para el modal
+            // Ejemplo de cómo podría ser el toolResult esperado si tu API lo devuelve:
+            // toolResult = {
+            //   status: 'success',
+            //   message: 'Precio actualizado.',
+            //   product_title: 'Mi Producto de Prueba',
+            //   old_price: '25.00', // <-- Necesitas esto de tu API
+            //   new_price: newPrice
+            // };
             break;
           case "getShopifyProductDetails":
             const { productId: detailsProductId } = functionArgs;
@@ -433,7 +458,7 @@ export async function askCoreAI({
               { email_id: replyEmailId, body: replyBody, reply_all: replyAll }
             );
             break;
-          
+
           // --- CASOS DE ACCIONES DE GOOGLE CALENDAR ---
           case "createGoogleCalendarEvent":
             const { summary: eventSummary, start_time: eventStartTime, end_time: eventEndTime, description: eventDescription, location: eventLocation, attendees } = functionArgs;
@@ -444,7 +469,7 @@ export async function askCoreAI({
               { summary: eventSummary, start_time: eventStartTime, end_time: eventEndTime, description: eventDescription, location: eventLocation, attendees }
             );
             break;
-          
+
           // --- CASOS DE ACCIONES DE GOOGLE DRIVE ---
           case "uploadGoogleDriveFile":
             const { filename: driveFilename, mime_type: driveMimeType, content_base64: finalDriveContentBase64, parent_folder_id: driveParentFolderId } = functionArgs;
@@ -472,6 +497,16 @@ export async function askCoreAI({
               'POST',
               { file_id, recipient_email, role }
             );
+            // ⭐ IMPORTANTE: Asegúrate de que tu API de Drive devuelva 'file_name', 'shared_to' y 'role' para el modal
+            // Ejemplo de cómo podría ser el toolResult esperado si tu API lo devuelve:
+            // toolResult = {
+            //   status: 'success',
+            //   message: 'Archivo compartido.',
+            //   file_name: 'Documento Secreto.pdf',
+            //   shared_to: [recipient_email],
+            //   role: role,
+            //   web_view_link: 'https://link.to.shared.file'
+            // };
             break;
           case "createGoogleDriveFolder":
             const { folder_name, parent_folder_id: newFolderParentId } = functionArgs;
@@ -481,6 +516,15 @@ export async function askCoreAI({
               'POST',
               { folder_name, parent_folder_id: newFolderParentId }
             );
+            // ⭐ IMPORTANTE: Asegúrate de que tu API de Drive devuelva 'folder_name', 'folder_id' y 'web_view_link' para el modal
+            // Ejemplo de cómo podría ser el toolResult esperado si tu API lo devuelve:
+            // toolResult = {
+            //   status: 'success',
+            //   message: 'Carpeta creada.',
+            //   folder_name: folder_name,
+            //   folder_id: 'algún-id-generado',
+            //   web_view_link: 'https://link.to.new.folder'
+            // };
             break;
           case "getGoogleDriveFileDetails":
             const { file_id: driveFileDetailsId } = functionArgs;
@@ -491,7 +535,7 @@ export async function askCoreAI({
               { file_id: driveFileDetailsId }
             );
             break;
-          
+
           // --- CASOS DE ACCIONES DE NOTION ---
           case "createNotionPage":
             const { title, content, parent_id, is_database_item, properties } = functionArgs;
@@ -510,6 +554,14 @@ export async function askCoreAI({
               'POST',
               { page_id: notionPageId, new_content, properties_to_update }
             );
+            // ⭐ IMPORTANTE: Asegúrate de que tu API de Notion devuelva 'page_title' y 'page_url' para el modal
+            // Ejemplo de cómo podría ser el toolResult esperado si tu API lo devuelve:
+            // toolResult = {
+            //   status: 'success',
+            //   message: 'Página actualizada.',
+            //   page_title: 'Mi Página de Notion Actualizada',
+            //   page_url: 'https://notion.so/updated-page-url'
+            // };
             break;
           case "searchNotion":
             const { query: notionSearchQuery, filter_property } = functionArgs;
@@ -549,7 +601,7 @@ export async function askCoreAI({
               { instagram_media_id, facebook_page_id: instaInsightsPageId, metric_types: instaMetricTypes }
             );
             break;
-          
+
           // --- CASOS DE ACCIONES DE FACEBOOK ---
           case "createFacebookPagePost":
             const { page_id, message, link_url, image_url, video_url, image_base64: fbImageBase64 } = functionArgs;
@@ -634,18 +686,25 @@ export async function askCoreAI({
       // ⭐ Si la herramienta requiere un modal Y la ejecución fue exitosa Y NO es una confirmación de modal ⭐
       if (TOOLS_REQUIRING_MODAL.includes(functionName) && toolResult.status === 'success' && !isModalConfirmation) {
           console.log(`✨ Herramienta '${functionName}' ejecutada con éxito y requiere modal. Devolviendo JSON al frontend.`);
+          // ⭐ Corregir la estructura de toolResult para incluir action_details si es necesario por el modal
+          const finalResultForModal = {
+              status: toolResult.status,
+              message: toolResult.message,
+              action_details: toolResult.data || toolResult // Usar 'data' o el resultado completo
+          };
+
           return {
               type: 'modal_action',
               functionName: functionName,
               arguments: functionArgs,
-              result: toolResult
+              result: finalResultForModal // Pasa el resultado formateado
           };
       } else {
         // En este bloque se manejan:
         // 1. Respuestas del LLM después de ejecutar una herramienta (si no hay modal o el modal no es de confirmación).
         // 2. Respuestas del LLM después de que el usuario cerró un modal (isModalConfirmation = true).
         // 3. Respuestas del LLM pidiendo más información (pending_info).
-        
+
         const secondResponseMessages = [
           ...openaiMessages,
           initialNonStreamingCompletion.choices[0].message, // El mensaje original del LLM (Tool Call o respuesta directa)
@@ -656,18 +715,18 @@ export async function askCoreAI({
         // Aquí se asegura que el resultado de la herramienta (toolResult) sea pasado al LLM
         // para que genere la respuesta de confirmación.
         if (toolResult && toolResult.status !== "pending_info") { // No añadir pending_info como tool response
-            secondResponseMessages.push({
-              //@ts-ignore
-                tool_call_id: primaryToolCall?.id || "modal_confirmation_tool_call", // Usa el ID original o uno ficticio
-                role: "tool",
-                name: functionName || "modal_confirmation", // Usa el nombre de la función o uno genérico
-                content: JSON.stringify(toolResult),
-            });
+          secondResponseMessages.push({
+            //@ts-ignore
+              tool_call_id: primaryToolCall?.id || "modal_confirmation_tool_call", // Usa el ID original o uno ficticio
+              role: "tool",
+              name: functionName || "modal_confirmation", // Usa el nombre de la función o uno genérico
+              content: JSON.stringify(toolResult),
+          });
         } else if (toolResult && toolResult.status === "pending_info") {
-             // Si el status es pending_info, ya se manejó arriba y devolvió un stream
-             // Este else if es para evitar que se añada toolResult dos veces o de forma incorrecta
+              // Si el status es pending_info, ya se manejó arriba y devolvió un stream
+              // Este else if es para evitar que se añada toolResult dos veces o de forma incorrecta
         }
-        
+
 
         const finalCompletionParams: OpenAI.Chat.Completions.ChatCompletionCreateParams = {
             model: model,
@@ -718,7 +777,7 @@ export async function askCoreAI({
     } else { // Si NO hay tool_calls (y NO es una confirmación de modal que genere tool_calls)
              // Esto es para cuando el LLM simplemente responde a un prompt sin necesidad de tool_calls.
              // O si es una confirmación de modal pero toolCalls está vacío (lo cual no debería pasar si el prompt es bueno)
-      
+
       const finalCompletionParams: OpenAI.Chat.Completions.ChatCompletionCreateParams = {
         model: model,
         messages: openaiMessages as any,

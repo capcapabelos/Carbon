@@ -11,7 +11,7 @@ import { selectRelevantTools } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
 // ⭐ IMPORTAMOS ActionModalState para poder manejar su retorno ⭐
-import type { ActionModalState } from '@/lib/ai/types'; 
+import type { ActionModalState } from '@/lib/ai/types';
 
 interface SummarizeMessage {
   role: 'user' | 'assistant';
@@ -125,21 +125,21 @@ export async function POST(req: NextRequest) {
     chatHistoryLength: chatHistoryLength,
     accountStoreKey: 'blue',
   });
-  
+
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 
   let toolsToSend: Tool[] = [];
   // ⭐ MODIFICADO: Solo selecciona tools si NO es confirmación de modal ⭐
-  if (!isModalConfirmation) { 
+  if (!isModalConfirmation) {
     toolsToSend = await selectRelevantTools(effectivePrompt);
     console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
-    
+
     if (toolsToSend.length === 0) {
       console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
       systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica que no posees o no pudiste obtener, explícaselo al usuario de forma clara y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
     }
   } else {
-      console.log("ℹ️ Es una confirmación de modal, no se seleccionarán nuevas herramientas para el LLM.");
+    console.log("ℹ️ Es una confirmación de modal, no se seleccionarán nuevas herramientas para el LLM.");
   }
 
   try {
