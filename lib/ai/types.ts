@@ -21,8 +21,8 @@ export type ContentPart =
 export type ChatMessage = {
   role: Role;
   content: string | ContentPart[]; // El contenido puede ser una cadena o un array de partes multimodales
-  // ⭐ AÑADIDO: `name` es opcional y se usa para el rol 'tool' ⭐
-  name?: string; 
+  name?: string; // `name` es opcional y se usa para el rol 'tool'
+  tool_call_id?: string; // ⭐ AÑADIDO: ID de la llamada a herramienta para mensajes de tipo 'tool' ⭐
 };
 
 // Tipo que describe la intención detectada por la IA (para selección de modelo o herramienta)
