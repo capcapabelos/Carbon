@@ -1,5 +1,5 @@
 import OpenAI from 'openai';
-import { Stream } = from 'openai/streaming';
+import { Stream } from 'openai/streaming';
 
 import type { Role, ContentPart, ChatMessage } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
@@ -21,7 +21,7 @@ async function callInternalIntegrationApi(endpoint: string, userId: string, meth
     'Content-Type': 'application/json',
     'X-User-Id': userId,
   };
-
+//jj
   const options: RequestInit = {
     method,
     headers,
