@@ -91,8 +91,8 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
   if (!modalState) return null;
 
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
-    createGoogleCalendarEvent: CalendarEventModal, //✅
-    createGmailDraft: GmailDraftModal, // ✅
+    createGoogleCalendarEvent: CalendarEventModal,
+    createGmailDraft: GmailDraftModal,
     createShopifyProduct: ShopifyProductModal,
     uploadGoogleDriveFile: GoogleDriveUploadModal,
     createInstagramPost: InstagramPostModal,
@@ -312,8 +312,23 @@ export default function TariqPage() {
   ) => {
     setShowActionModal(null); // Primero, cierra el modal visualmente
 
+    if (status === 'cancelled') {
+      // Si el usuario CANCELÓ, no hacemos ninguna llamada al backend adicional.
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: assistantName.toLowerCase() as Role,
+          content: t('tariqPage.actionCancelled') || 'Acción cancelada por el usuario.',
+        },
+      ]);
+      setLoading(false); // Asegúrate de que no quede en estado de carga
+      setStreamingAssistantText(null);
+      return; // Termina la función aquí
+    }
+
+    // Si status es 'confirmed', continuamos con la lógica existente de llamar al backend
     if (!user || !user.id || !originalModalState) {
-      console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante.');
+      console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante para generar respuesta tras confirmación.');
       setLoading(false);
       return;
     }
@@ -322,28 +337,6 @@ export default function TariqPage() {
     setStreamingAssistantText(null); // Limpia texto de streaming previo
 
     let accumulatedContent = '';
-    let internalPrompt: string;
-    let confirmedActionData: { functionName: string; arguments: ModifiedToolArgs | null; } | undefined;
-
-
-    if (status === 'cancelled') {
-        console.log(`ℹ️ Acción '${originalModalState.functionName}' cancelada por el usuario.`);
-        // Informa al LLM que la acción fue cancelada, incluyendo los argumentos originales para contexto.
-        internalPrompt = `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}'. Los detalles de la acción propuesta eran: ${JSON.stringify(originalModalState.arguments)}. Por favor, genera una respuesta amigable al usuario confirmando la cancelación y ofreciendo ayuda adicional. No intentes ejecutar ninguna herramienta.`;
-        confirmedActionData = {
-            functionName: originalModalState.functionName,
-            arguments: null, // O un objeto vacío, o un flag `cancelled: true` si tu backend lo usa. Null es claro.
-        };
-    } else { // status === 'confirmed'
-        console.log(`✅ Acción '${originalModalState.functionName}' confirmada por el usuario.`);
-        // El prompt interno informa al LLM que la acción ha sido completada.
-        // Incluimos los argumentos modificados o los originales si no se modificaron.
-        internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. El resultado preliminar fue: ${JSON.stringify(originalModalState.result)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
-        confirmedActionData = {
-            functionName: originalModalState.functionName,
-            arguments: modifiedArgs || originalModalState.arguments, // Usa los argumentos modificados o los originales
-        };
-    }
 
     try {
       const prevHistory = messages.slice(-10)
@@ -355,6 +348,10 @@ export default function TariqPage() {
             : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
         }));
 
+      // El prompt interno informa al LLM que la acción ha sido completada.
+      // Incluimos los argumentos modificados o los originales si no se modificaron.
+      const internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. El resultado preliminar fue: ${JSON.stringify(originalModalState.result)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
+
       const res = await fetch('/api/tariq', { // <--- RUTA CORRECTA: /api/tariq
         method: 'POST',
         headers: {
@@ -364,8 +361,12 @@ export default function TariqPage() {
           prompt: internalPrompt, // El prompt interno para el LLM
           userId: user.id,
           history: prevHistory, // Historial conversacional
-          isModalConfirmation: true, // FLAG CLAVE: Es una confirmación/cancelación de modal
-          confirmedAction: confirmedActionData, // ⭐ Envía los datos de la acción o la señal de cancelación ⭐
+          isModalConfirmation: true, // FLAG CLAVE: Es una confirmación de modal
+          // ⭐ NUEVO: Envía la acción confirmada con los argumentos finales ⭐
+          confirmedAction: {
+            functionName: originalModalState.functionName,
+            arguments: modifiedArgs || originalModalState.arguments, // Usa los argumentos modificados o los originales
+          },
           files: attachedFiles, // Asegúrate de reenviar los archivos si la herramienta los necesita
         }),
       });
@@ -396,11 +397,11 @@ export default function TariqPage() {
 
     } catch (error: any) {
       console.error('Error al generar respuesta del asistente después del modal:', error);
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: `Lo siento, no pude generar una respuesta. Hubo un error: ${error.message || 'Error desconocido'}` }]);
+      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: `Lo siento, no pude generar una confirmación de la acción. Hubo un error: ${error.message || 'Error desconocido'}` }]);
       setStreamingAssistantText(null);
       setLoading(false);
     } finally {
-        setAttachedFiles([]);
+        setAttachedFiles([]); // Limpia los archivos adjuntos después de cualquier operación confirmada o cancelada
         setAttachedFilePreviews([]);
     }
   };

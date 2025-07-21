@@ -2,50 +2,24 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { askSofia } from '@/lib/ai/clients/askSofia';
-import { detectSofiaIntent } from '@/lib/ai/intent/sofia'; // Asegúrate de que esta ruta sea correcta
+import { detectSofiaIntent } from '@/lib/ai/intent/sofia';
 import supabaseAdmin from '@/lib/db/client';
 
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
 import { selectRelevantTools } from '@/lib/ai/tools/selectRelevantTools';
-// ⭐ IMPORTAMOS ActionModalState, SummarizeMessage, ChatMessage, ContentPart, Role desde types.ts ⭐
-import type { ChatMessage, ContentPart, Role, ActionModalState, SummarizeMessage } from '@/lib/ai/types';
+import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
+// ⭐ IMPORTAMOS ActionModalState para poder manejar su retorno ⭐
+import type { ActionModalState } from '@/lib/ai/types';
 
-
-// Interfaz para los argumentos modificados que vienen del frontend
-interface ModifiedToolArgs {
-  summary?: string;
-  start_time?: string;
-  end_time?: string;
-  description?: string;
-  location?: string;
-  attendees?: string[];
-  to?: string | string[];
-  subject?: string;
-  body?: string;
-  cc?: string | string[];
-  bcc?: string | string[];
-  attachments?: Array<{ filename: string; content: string }>;
-  name?: string;
-  price?: number;
-  productId?: string;
-  newStock?: number;
-  newPrice?: number;
-  file_id?: string;
-  recipient_email?: string;
-  role?: string;
-  folder_name?: string;
-  parent_folder_id?: string;
-  page_id?: string;
-  new_content?: string;
-  properties_to_update?: any;
-  // Añade aquí todas las propiedades que puedan ser modificadas en CUALQUIER modal.
+interface SummarizeMessage {
+  role: 'user' | 'assistant';
+  content: string;
 }
 
-// ⭐ MODIFICADO: Interfaz para la petición de Sofía (añade confirmedAction) ⭐
 interface SofiaRequest {
-  prompt: string | ContentPart[]; // El prompt puede ser texto o multimodal
+  prompt: string;
   userId: string;
   history: ChatMessage[];
   files?: {
@@ -53,8 +27,7 @@ interface SofiaRequest {
     name: string;
     type: string;
   }[];
-  isModalConfirmation?: boolean; // Flag para confirmación de modal
-  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs | null; }; // Argumentos confirmados/modificados desde el modal
+  isModalConfirmation?: boolean; // ⭐ AÑADIDO: Nuevo flag para confirmación de modal ⭐
 }
 
 interface AssistantSettings {
@@ -63,36 +36,21 @@ interface AssistantSettings {
 }
 
 export async function POST(req: NextRequest) {
-  // ⭐ MODIFICADO: Desestructurar isModalConfirmation y confirmedAction del cuerpo de la petición ⭐
-  const { prompt, userId, history, files, isModalConfirmation, confirmedAction } = await req.json() as SofiaRequest;
+  // ⭐ MODIFICADO: Desestructurar isModalConfirmation del cuerpo de la petición ⭐
+  const { prompt, userId, history, files, isModalConfirmation } = await req.json() as SofiaRequest;
 
   if (!userId) {
     return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
   }
 
-  // Se permite que el prompt esté vacío si es una confirmación de modal o si hay archivos
-  // El `prompt` aquí puede ser un `string` o un `ContentPart[]`
-  let effectivePromptForIntent: string;
-  if (Array.isArray(prompt)) {
-    effectivePromptForIntent = prompt.filter(part => part.type === 'text')
-                                     .map(part => (part as { text: string }).text)
-                                     .join(' ')
-                                     .trim();
-  } else {
-    effectivePromptForIntent = prompt.trim();
-  }
-
-  // Si el prompt textual está vacío pero hay archivos, genera un prompt por defecto
-  if (!effectivePromptForIntent && (!files || files.length === 0) && !isModalConfirmation) {
+  // Se permite que el prompt esté vacío si es una confirmación de modal
+  if (!prompt && (!files || files.length === 0) && !isModalConfirmation) {
     return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
   }
-  
-  // Si no hay prompt textual pero hay archivos, genera un prompt por defecto para que el LLM sepa que debe analizarlos.
-  const finalEffectivePrompt = effectivePromptForIntent || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
 
+  const effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
 
-  // La detección de intención debería usar el texto puro, no el Base64
-  const intent = detectSofiaIntent(finalEffectivePrompt, true);
+  const intent = detectSofiaIntent(effectivePrompt, true);
 
   let assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
   try {
@@ -100,7 +58,7 @@ export async function POST(req: NextRequest) {
       .from('assistant_settings')
       .select('tone, detailed')
       .eq('user_id', userId)
-      .eq('assistant_id', 'sofia') // ID del asistente "sofia"
+      .eq('assistant_id', 'sofia')
       .single();
 
     if (error && error.code !== 'PGRST116') {
@@ -153,14 +111,13 @@ export async function POST(req: NextRequest) {
 
   let systemPrompt = '';
 
-  // ⭐ MODIFICADO: Pasar `prompt` original a `getSystemPromptWithBrain` ya que ahora maneja ContentPart[] ⭐
   systemPrompt = await getSystemPromptWithBrain({
-    assistantId: 'sofia', // ID del asistente "sofia"
+    assistantId: 'sofia',
     roleDescription: 'an AI marketing assistant for ecommerce stores',
     tone: assistantSettings.tone,
     detailed: assistantSettings.detailed,
     userId,
-    prompt: prompt, // Pasa el prompt original (que puede ser string o ContentPart[])
+    prompt: effectivePrompt,
     isFirstMessage: chatHistoryLength === 0,
     chatHistoryLength: chatHistoryLength,
     accountStoreKey: 'blue',
@@ -171,8 +128,7 @@ export async function POST(req: NextRequest) {
   let toolsToSend: Tool[] = [];
   // ⭐ MODIFICADO: Solo selecciona tools si NO es confirmación de modal ⭐
   if (!isModalConfirmation) { 
-    // `selectRelevantTools` también debe usar solo texto para los embeddings
-    toolsToSend = await selectRelevantTools(finalEffectivePrompt); // Usa el prompt ya filtrado para la intención
+    toolsToSend = await selectRelevantTools(effectivePrompt);
     console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
     
     if (toolsToSend.length === 0) {
@@ -185,8 +141,7 @@ export async function POST(req: NextRequest) {
 
   try {
     // ⭐ MODIFICADO: askSofia ahora puede devolver un ReadableStream O un objeto JSON de ActionModalState ⭐
-    // ⭐ PASA confirmedAction al askSofia ⭐
-    const responseFromSofia = await askSofia(finalEffectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation, confirmedAction);
+    const responseFromSofia = await askSofia(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation);
 
     // ⭐ NUEVA LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
     if (typeof responseFromSofia === 'object' && responseFromSofia !== null && 'type' in responseFromSofia && responseFromSofia.type === 'modal_action') {
@@ -220,3 +175,18 @@ export async function POST(req: NextRequest) {
     });
   }
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

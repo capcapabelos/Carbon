@@ -8,10 +8,13 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
-// ⭐ IMPORTACIONES ACTUALIZADAS: Asegurarse de importar todo lo necesario de types.ts ⭐
-import type { ChatMessage, Role, ContentPart, ActionModalState, SummarizeMessage } from '@/lib/ai/types';
+import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 
-// Importar todos los componentes de modales
+// 1. Importar ActionModalState
+import type { ActionModalState } from '@/lib/ai/types';
+
+// 2. Importar Componentes de Modales:
+// ⭐ IMPORTAR TODOS LOS MODALES ESPECÍFICOS ⭐
 import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
 import GmailDraftModal from '@/components/dashboard/modals/GmailDraftModal';
 import ShopifyProductModal from '@/components/dashboard/modals/ShopifyProductModal';
@@ -29,58 +32,21 @@ import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdat
 
 // Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
 interface ChatMessageWithFile extends ChatMessage {
-  fileAttachments?: {
+  fileAttachments?: { // CAMBIO: Ahora es un array para múltiples adjuntos
     name: string;
     type: string;
-    previewUrl?: string;
+    previewUrl?: string; // URL Base64 para imágenes o icono para documentos
   }[];
 }
 
-// Interfaz para los argumentos que pueden ser modificados por el usuario en el modal.
-// Debe ser lo suficientemente flexible para contener argumentos de cualquier herramienta.
-interface ModifiedToolArgs {
-  summary?: string;
-  start_time?: string;
-  end_time?: string;
-  description?: string;
-  location?: string;
-  attendees?: string[];
-  to?: string | string[];
-  subject?: string;
-  body?: string;
-  cc?: string | string[];
-  bcc?: string | string[];
-  attachments?: Array<{ filename: string; content: string }>;
-  name?: string;
-  price?: number;
-  productId?: string;
-  newStock?: number;
-  newPrice?: number;
-  file_id?: string;
-  recipient_email?: string;
-  role?: string;
-  folder_name?: string;
-  parent_folder_id?: string;
-  page_id?: string;
-  new_content?: string;
-  properties_to_update?: any;
-  // Agrega aquí todas las propiedades que puedan ser modificadas en CUALQUIER modal.
-}
-
-
-// Definir el Componente ActionModalManager
+// 3. Definir el Componente ActionModalManager:
+// Dentro de page.tsx, antes del export default function SofiaPage()
 interface ActionModalManagerProps {
   modalState: ActionModalState | null;
-  // ⭐ MODIFICADO: onModalAction ahora recibe el estado (confirmado/cancelado) y los argumentos modificados ⭐
-  onModalAction: (
-    status: 'confirmed' | 'cancelled',
-    modifiedArgs?: ModifiedToolArgs,
-    originalModalState?: ActionModalState // Pasar el estado original para referencia
-  ) => void;
-  t: (key: string, options?: Record<string, any>) => string; // Pasar la función de traducción
+  onClose: (modalFunctionResult: ActionModalState) => void;
 }
 
-const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => {
+const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onClose }) => {
   if (!modalState) return null;
 
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
@@ -93,19 +59,18 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     createLinkedInPost: LinkedInPostModal,
     createNotionPage: NotionPageModal,
     sendGmailEmail: SendGmailEmailModal,
-    updateShopifyProductStock: ShopifyProductStockModal,
-    updateShopifyProductPrice: ShopifyProductPriceModal,
-    shareGoogleDriveFile: GoogleDriveShareFileModal,
-    createGoogleDriveFolder: GoogleDriveCreateFolderModal,
-    updateNotionPage: NotionPageUpdateModal,
+     updateShopifyProductStock: ShopifyProductStockModal,
+  updateShopifyProductPrice: ShopifyProductPriceModal,
+  shareGoogleDriveFile: GoogleDriveShareFileModal,
+  createGoogleDriveFolder: GoogleDriveCreateFolderModal,
+  updateNotionPage: NotionPageUpdateModal,
     // Asegúrate de añadir aquí cualquier otro modal que crees
   };
 
   const SpecificModal = ModalComponents[modalState.functionName];
 
   if (!SpecificModal) {
-    console.warn(`No hay componente de modal definido para la función: ${modalState.functionName}. Cerrando el modal.`);
-    // Opcional: Podrías querer notificar al usuario o tener un modal genérico de fallback aquí.
+    console.warn(`No hay componente de modal definido para la función: ${modalState.functionName}`);
     return null;
   }
 
@@ -114,21 +79,12 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
   return (
     <SpecificModal
       isOpen={true}
-      // ⭐ MODIFICADO: Las funciones onConfirm y onCancel pasan el estado y los argumentos al ActionModalManager ⭐
-      onConfirm={(modifiedArgs: ModifiedToolArgs) => onModalAction('confirmed', modifiedArgs, modalState)}
-      onCancel={() => onModalAction('cancelled', undefined, modalState)}
+      onClose={() => onClose(modalState)}
       actionDetails={detailsToPass}
       initialArgs={modalState.arguments}
-      t={t} // Pasa la función de traducción a los modales específicos
     />
   );
 };
-
-// ⭐ NUEVA INTERFAZ: Para los elementos del historial en la barra lateral ⭐
-interface SidebarHistoryItem {
-  summary: string;
-  index: number;
-}
 
 export default function SofiaPage() {
   const { darkMode } = useDarkMode();
@@ -136,52 +92,53 @@ export default function SofiaPage() {
   const { t } = useLanguage();
 
   const assistantName = "Sofía";
-  const storeKey = 'blue'; // Asegúrate de que esto sea correcto para Sofía si tiene un 'storeKey' diferente.
+  const storeKey = 'blue';
 
   const [messages, setMessages] = useState<ChatMessageWithFile[]>([
     {
-      role: 'sofia', // Rol del asistente, minúsculas.
+      role: 'sofia',
       content: t('sofiaPage.initialGreeting', { assistantName: assistantName }),
     },
   ]);
-  // ⭐ CORRECCIÓN CLAVE: Usar SidebarHistoryItem[] para el estado historyItems ⭐
-  const [historyItems, setHistoryItems] = useState<SidebarHistoryItem[]>([]);
+  const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
   const [loading, setLoading] = useState(false);
   const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // messageRefs ajustado para el nuevo esquema de claves y posibles bloques de archivo
-  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
+  // messageRefs ajustado para incluir la posible previsualización de archivos del usuario si se cuenta como un "mensaje" completo en el índice
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length)); // CAMBIO: Adaptado para múltiples adjuntos
+
+  // 4. Estado showActionModal:
+  // Dentro de SofiaPage component
+  const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
 
-  const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
-
+  // CAMBIO: Ahora son arrays para múltiples archivos y previsualizaciones
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
-  const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [selectedImage, setSelectedImage] = useState<string | null>(null); // NUEVO ESTADO para el modal de imagen en grande
 
-  // Colores para Sofía
-  const primaryColor = '#FF5722'; // Un tono de naranja vibrante para Sofía
-  const sofiaGradient = 'linear-gradient(135deg, #FF7043, #FF9800)'; // Degradado de naranja a naranja-amarillo
-  const accentColorLightMode = '#EA580C'; // Un naranja más oscuro para el modo claro
+  const primaryColor = '#FF5722';
+  const sofiaGradient = 'linear-gradient(135deg, #FF7043, #FF9800)';
+  const accentColorLightMode = '#EA580C';
 
-  // Estilos de burbuja y página adaptados a Sofía
   const userBubbleBg = sofiaGradient;
   const userBubbleText = '#fff';
-  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)'; // Fondo sutil
-  const assistantBubbleText = darkMode ? '#e2e8f0' : '#2d3748'; // Texto contrastado
-  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)'; // Sombra suave
-  const pageBg = darkMode ? '#1a202c' : '#f8fbfc'; // Fondo de página
-  const sidebarBg = darkMode ? '#1a202c' : '#ffffff'; // Fondo de barra lateral
-  const textColor = darkMode ? '#e2e8f0' : '#2d3748'; // Color de texto general
-  const borderColor = darkMode ? '#4a5568' : '#cbd5e0'; // Color de borde
-  const modalBg = darkMode ? '#2d3748' : '#fff'; // Fondo de modal
-  const modalBorder = darkMode ? '#4a5568' : '#e2e8f0'; // Borde de modal
+  // Modificaciones para la burbuja del asistente:
+  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)'; // Color muy sutil
+  const assistantBubbleText = darkMode ? '#e2e8f0' : '#2d3748';
+  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)'; // Sombra sutil para perfilar
+  const pageBg = darkMode ? '#1a202c' : '#f8fbfc';
+  const sidebarBg = darkMode ? '#1a202c' : '#ffffff';
+  const textColor = darkMode ? '#e2e8f0' : '#2d3748';
+  const borderColor = darkMode ? '#4a5568' : '#cbd5e0';
+  const modalBg = darkMode ? '#2d3748' : '#fff';
+  const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
 
 
   useEffect(() => {
@@ -200,11 +157,12 @@ export default function SofiaPage() {
     };
   }, []);
 
+  // 7. Actualizar useEffect de scrollRef:
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
     }
-  }, [messages, loading, streamingAssistantText, showActionModal]);
+  }, [messages, loading, streamingAssistantText, showActionModal]); // <-- Añadido showActionModal
 
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
@@ -250,13 +208,14 @@ export default function SofiaPage() {
     }
   };
 
+  // CAMBIO: Manejador para el cambio de múltiples archivos
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
+    const files = Array.from(e.target.files || []); // Convertir FileList a array
     let newFiles = [...attachedFiles];
     let newPreviews = [...attachedFilePreviews];
 
     for (const file of files) {
-      if (newFiles.length >= 3) {
+      if (newFiles.length >= 3) { // Límite de 3 imágenes
         alert(t('sofiaPage.maxFilesWarning') || 'You can only attach up to 3 files.');
         break;
       }
@@ -266,21 +225,25 @@ export default function SofiaPage() {
         const reader = new FileReader();
         reader.onloadend = () => {
           newPreviews.push(reader.result as string);
-          setAttachedFilePreviews([...newPreviews]);
+          setAttachedFilePreviews([...newPreviews]); // Asegurarse de actualizar el estado con el nuevo array
         };
         reader.readAsDataURL(file);
       } else {
-        newPreviews.push('');
+        // Para tipos de archivo no imagen, se podría usar un placeholder o ícono.
+        // Por simplicidad, por ahora no generamos previewUrl para no imágenes.
+        newPreviews.push(''); // Deja un espacio en el array de previews
       }
     }
     setAttachedFiles(newFiles);
+    // Nota: setAttachedFilePreviews se actualiza asíncronamente dentro del reader.onloadend
+    // Por eso usamos una copia del array y lo actualizamos de forma inmutable.
   };
 
   const handleAttachFile = (fileType: 'image' | 'document') => {
     setShowAttachModal(false);
 
     if (fileInputRef.current) {
-      fileInputRef.current.multiple = true;
+      fileInputRef.current.multiple = true; // CAMBIO: Habilitar selección múltiple
       switch (fileType) {
         case 'image':
           fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
@@ -293,146 +256,116 @@ export default function SofiaPage() {
     }
   };
 
-  // ⭐ Función handleModalCloseAndAssistantResponse: Unificada para confirmación y cancelación ⭐
-  const handleModalCloseAndAssistantResponse = async (
-    status: 'confirmed' | 'cancelled',
-    modifiedArgs?: ModifiedToolArgs,
-    originalModalState?: ActionModalState // Pasar el estado original para referencia
-  ) => {
+  // 5. Función handleModalCloseAndAssistantResponse:
+  const handleModalCloseAndAssistantResponse = async (modalActionState: ActionModalState) => {
     setShowActionModal(null); // Primero, cierra el modal visualmente
 
-    if (!user || !user.id || !originalModalState) {
-      console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante.');
-      setLoading(false);
-      return;
+    if (!user || !user.id) {
+        console.error('Error: Usuario no autenticado o ID no disponible para generar respuesta tras modal.');
+        return;
     }
 
     setLoading(true); // Muestra el indicador de carga
     setStreamingAssistantText(null); // Limpia texto de streaming previo
 
     let accumulatedContent = '';
-    let internalPrompt: string;
-    let confirmedActionData: { functionName: string; arguments: ModifiedToolArgs | null; } | undefined;
-
-    if (status === 'cancelled') {
-        console.log(`ℹ️ Acción '${originalModalState.functionName}' cancelada por el usuario.`);
-        internalPrompt = `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}'. Los detalles de la acción propuesta eran: ${JSON.stringify(originalModalState.arguments)}. Por favor, genera una respuesta amigable al usuario confirmando la cancelación y ofreciendo ayuda adicional. No intentes ejecutar ninguna herramienta.`;
-        confirmedActionData = {
-            functionName: originalModalState.functionName,
-            arguments: null, // Indica que la acción fue cancelada
-        };
-    } else { // status === 'confirmed'
-        console.log(`✅ Acción '${originalModalState.functionName}' confirmada por el usuario.`);
-        internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. El resultado preliminar fue: ${JSON.stringify(originalModalState.result)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
-        confirmedActionData = {
-            functionName: originalModalState.functionName,
-            arguments: modifiedArgs || originalModalState.arguments,
-        };
-    }
 
     try {
-      // ⭐ MODIFICACIÓN CLAVE: Filtrar Base64 de los mensajes para el LLM en la segunda llamada (post-modal) ⭐
-      const prevHistoryForLLM = messages.slice(-10) // Mantén el slice para el tamaño del historial
-        .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-        .map(m => {
-          if (m.role === 'user' && Array.isArray(m.content)) {
-            // Filtrar ContentParts para remover image_url, manteniendo solo el texto
-            const filteredContent = m.content.filter(part => part.type === 'text');
-            return {
-              role: m.role,
-              content: filteredContent, // Envía solo el texto para el LLM
-            };
-          }
-          return {
-            role: m.role,
-            // Asegura que el content sea solo texto si es array (ej. de previous assistant messages)
-            content: typeof m.content === 'string' ? m.content : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-          };
+        const prevHistory = messages.slice(-10)
+            .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+            .map(m => ({
+                role: m.role,
+                content: typeof m.content === 'string'
+                    ? m.content
+                    : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+            }));
+
+        // El prompt interno informa al LLM que la acción ha sido completada.
+        const internalPrompt = `La acción de herramienta '${modalActionState.functionName}' ha sido completada con el siguiente resultado: ${JSON.stringify(modalActionState.result)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
+
+        const res = await fetch('/api/sofia', { // <--- RUTA CORRECTA: /api/sofia
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                prompt: internalPrompt, // El prompt interno para el LLM
+                userId: user.id,
+                history: prevHistory, // Historial conversacional
+                isModalConfirmation: true, // FLAG CLAVE: Es una confirmación de modal
+            }),
         });
 
-      const res = await fetch('/api/sofia', { // Ruta específica de Sofía
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: internalPrompt,
-          userId: user.id,
-          history: prevHistoryForLLM, // Usa el historial filtrado
-          isModalConfirmation: true, // Siempre true para esta segunda llamada
-          confirmedAction: confirmedActionData, // Pasa el objeto con los argumentos finales o null
-          files: attachedFiles, // Reenviar archivos adjuntos si son relevantes
-        }),
-      });
-
-      if (!res.ok) {
-        let errorData;
-        try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
-        throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
-      }
-
-      const reader = res.body!.getReader();
-      const decoder = new TextDecoder();
-
-      const readStream = async () => {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) { break; }
-          const chunk = decoder.decode(value, { stream: true });
-          accumulatedContent += chunk;
-          setStreamingAssistantText(accumulatedContent);
+        if (!res.ok) {
+            let errorData;
+            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
         }
-      };
-      await readStream();
 
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-      setStreamingAssistantText(null);
-      setLoading(false);
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+
+        const readStream = async () => {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) { break; }
+                const chunk = decoder.decode(value, { stream: true });
+                accumulatedContent += chunk;
+                setStreamingAssistantText(accumulatedContent);
+            }
+        };
+        await readStream();
+
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        setStreamingAssistantText(null);
+        setLoading(false);
 
     } catch (error: any) {
-      console.error('Error al generar respuesta del asistente después del modal:', error);
-      const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
-      const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
-      setMessages(prev => {
-        const newMessages = [...prev];
-        if (!accumulatedContent.trim()) {
-            newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
-        } else {
-            newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
-        }
-        return newMessages;
-      });
-      setStreamingAssistantText(null);
-      setLoading(false);
-    } finally {
-        // Limpia los archivos adjuntos después de cualquier operación confirmada o cancelada
-        setAttachedFiles([]);
-        setAttachedFilePreviews([]);
+        console.error('Error al generar respuesta del asistente después del modal:', error);
+        setMessages(prev => {
+          const newMessages = [...prev];
+          const errorContactKey = assistantName.toLowerCase() + 'Page.contactError'; // <-- Clave de traducción específica
+          const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial'; // <-- Clave de traducción específica
+          if (!accumulatedContent.trim()) {
+              newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
+          } else {
+              newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
+          }
+          return newMessages;
+        });
+        setStreamingAssistantText(null);
+        setLoading(false);
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setShowActionModal(null); // Limpia cualquier modal abierto antes de una nueva consulta.
+    // 6. También, añade setShowActionModal(null); al principio de handleSubmit para limpiar cualquier modal abierto antes de una nueva consulta.
+    setShowActionModal(null);
     const value = inputRef.current?.value.trim();
-    const trimmedValue = value || '';
+    const trimmedValue = value || ''; // Ensure value is always a string
 
+    // If no text or file, do nothing
     if (!trimmedValue && attachedFiles.length === 0) return;
 
     if (!isLoaded || !user || !user.id) {
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('sofiaPage.authError') }]);
+      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('sofiaPage.authError') }]); // <-- Clave de traducción específica
       console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
       return;
     }
     const currentUserId = user.id;
 
+    // CREATE THE USER MESSAGE OBJECT WITH FILE INFORMATION
     let userMessage: ChatMessageWithFile;
-    const contentParts: ContentPart[] = [];
-    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
-    const filesToSend: { base64: string; name: string; type: string; }[] = [];
+    const contentParts: ContentPart[] = []; // To build multimodal content
+    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = []; // Array para adjuntos del mensaje en UI
+    const filesToSend: { base64: string; name: string; type: string; }[] = []; // Array para enviar al backend
 
     if (trimmedValue) {
       contentParts.push({ type: 'text', text: trimmedValue });
     }
 
+    // CAMBIO: Crear un array de promesas para la lectura de todos los archivos adjuntos
     const fileReadingPromises = attachedFiles.map(file => {
         return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
             const reader = new FileReader();
@@ -442,33 +375,43 @@ export default function SofiaPage() {
                     base64: base64Content,
                     name: file.name,
                     type: file.type,
+                    // Si es una imagen, la URL de previsualización es el propio base64 (Data URL)
                     previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
                 });
             };
             reader.onerror = reject;
-            reader.readAsDataURL(file);
+            reader.readAsDataURL(file); // Leer el archivo como Data URL (Base64)
         });
     });
 
+    // ESPERAR A QUE TODOS LOS ARCHIVOS SE HAYAN LEÍDO Y CONVERTIDO A BASE64
     const resolvedFiles = await Promise.all(fileReadingPromises);
 
+    // CAMBIO: Procesar los archivos resueltos para construir el mensaje del usuario y el array filesToSend
     resolvedFiles.forEach(fileData => {
+        // Añadir al 'content' del mensaje para el LLM (lo que el modelo verá en el prompt)
         if (fileData.type.startsWith('image/')) {
+            // Para imágenes, usar el tipo 'image_url' con el base64 como URL
             contentParts.push({
                 type: 'image_url',
-                image_url: { url: fileData.previewUrl! }
+                image_url: { url: fileData.previewUrl! } // 'previewUrl' ya es el base64 con el prefijo
             });
         } else {
+            // Para archivos que no son imágenes, agregar un marcador de posición de texto
             contentParts.push({
                 type: 'text',
                 text: `[Archivo adjunto: ${fileData.name}, tipo: ${fileData.type}]`
             });
         }
+
+        // Añadir a 'messageFileAttachments' para la previsualización en la UI del mensaje del usuario
         messageFileAttachments.push({
             name: fileData.name,
             type: fileData.type,
-            previewUrl: fileData.previewUrl,
+            previewUrl: fileData.previewUrl, // Tendrá la URL Base64 para imágenes, undefined para otros
         });
+
+        // Añadir a 'filesToSend' para enviarlo al backend de la IA (para herramientas como Drive)
         filesToSend.push({
             base64: fileData.base64,
             name: fileData.name,
@@ -479,13 +422,13 @@ export default function SofiaPage() {
     userMessage = {
       role: 'user',
       content: contentParts, // Content es un array de ContentPart (texto + imágenes)
-      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
+      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined, // Si hay adjuntos, asignarlos
     };
 
-    setMessages(prev => [...prev, userMessage]);
+    setMessages(prev => [...prev, userMessage]); // Add message to chat
     if (inputRef.current) inputRef.current.value = '';
-    setAttachedFiles([]);
-    setAttachedFilePreviews([]);
+    setAttachedFiles([]); // Clear attached files
+    setAttachedFilePreviews([]); // Ya no es estrictamente necesario, se genera en resolvedFiles
 
     setLoading(true);
     setStreamingAssistantText(null);
@@ -493,40 +436,32 @@ export default function SofiaPage() {
     let accumulatedContent = '';
 
     try {
-      // ⭐ MODIFICACIÓN CLAVE: Filtrar Base64 de los mensajes del historial para el LLM en la primera llamada (inicial) ⭐
-      const prevHistoryForLLM = messages.slice(-10) // Mantén el slice para el tamaño del historial
-        .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-        .map(m => {
-          if (m.role === 'user' && Array.isArray(m.content)) {
-            // Filtrar ContentParts para remover image_url, manteniendo solo el texto
-            const filteredContent = m.content.filter(part => part.type === 'text');
-            return {
-              role: m.role,
-              content: filteredContent, // Envía solo el texto para el LLM
-            };
-          }
-          return {
-            role: m.role,
-            // Asegura que el content sea solo texto si es array (ej. de previous assistant messages)
-            content: typeof m.content === 'string' ? m.content : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-          };
-        });
+      // Procesar historial para el backend: Convertir ContentPart[] a string para summarizeChatHistory
+      const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+        .map(m => ({
+          role: m.role,
+          content: typeof m.content === 'string'
+            ? m.content
+            : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+        }));
 
-
-      // ⭐ MODIFICACIÓN CLAVE: El prompt que se envía a la API de Sofía ahora puede ser ContentPart[] ⭐
-      const body: { prompt: string | ContentPart[]; userId: string; history: ChatMessage[]; files?: { base64: string; name: string; type: string; }[]; } = {
-        prompt: contentParts, // ⭐ Envía el contentParts original del userMessage (incluyendo imagen si aplica) ⭐
+      // Preparar el cuerpo de la solicitud para el backend
+      const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = { // CAMBIO: 'file' a 'files' array
+        prompt: trimmedValue, // El texto del prompt principal
         userId: currentUserId,
-        history: prevHistoryForLLM, // Usa el historial filtrado
+        history: prevHistory,
       };
 
+      // CAMBIO: Si hay archivos para enviar, añadirlos al body
       if (filesToSend.length > 0) {
         body.files = filesToSend;
       }
 
       const res = await fetch('/api/sofia', { // <-- Ruta correcta para Sofia
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify(body),
       });
 
@@ -539,45 +474,50 @@ export default function SofiaPage() {
       const contentType = res.headers.get('content-type');
       if (contentType && contentType.includes('application/json')) {
         const actionResponse: ActionModalState = await res.json();
-        console.log('✅ Frontend: Recibida respuesta JSON de acción:', actionResponse);
+        console.log('✅ Frontend: Recibida respuesta JSON de acción (FULL OBJECT):', actionResponse);
         console.log('DEBUG: modalState.result que llega al frontend:', actionResponse.result);
         console.log('DEBUG: modalState.result.action_details que llega al frontend:', actionResponse.result.action_details);
 
         setShowActionModal(actionResponse);
         setLoading(false);
-        return;
+        return; // ⭐ ¡CRÍTICO! Este return detiene la ejecución de handleSubmit aquí. ⭐
       } else {
+        // Este es el bloque para el ReadableStream (respuesta de chat normal)
         const reader = res.body!.getReader();
         const decoder = new TextDecoder();
 
         const readStream = async () => {
           while (true) {
             const { done, value } = await reader.read();
-            if (done) { break; }
+            if (done) {
+              break;
+            }
             const chunk = decoder.decode(value, { stream: true });
             accumulatedContent += chunk;
             setStreamingAssistantText(accumulatedContent);
           }
         };
+
         await readStream();
 
         setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
         setStreamingAssistantText(null);
-        setLoading(false);
+        setLoading(false); // Movido para que se ejecute siempre al finalizar el stream
 
         if (trimmedValue && trimmedValue.length > 8) {
           const summary = summarizeMessage(trimmedValue);
-          // ⭐ CORRECCIÓN: Ahora `setHistoryItems` espera `SidebarHistoryItem` ⭐
           setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
         }
       }
 
     } catch (error: any) {
       console.error('Error fetching stream:', error);
-      const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
-      const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
       setMessages(prev => {
         const newMessages = [...prev];
+        // Usa las claves de traducción correctas para el asistente actual (sofiaPage.contactError)
+        const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
+        const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
+
         if (!accumulatedContent.trim()) {
             newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
         } else {
@@ -588,10 +528,15 @@ export default function SofiaPage() {
       setStreamingAssistantText(null);
       setLoading(false);
     } finally {
-      // Limpia los archivos adjuntos después de cualquier operación confirmada o cancelada
-      // Estas líneas se ejecutan después de que `handleSubmit` o `handleModalCloseAndAssistantResponse` terminan
-      setAttachedFiles([]); // Asegurarse de limpiar en finally para ambos flujos
-      setAttachedFilePreviews([]);
+      // Este finally se ejecuta SIEMPRE, incluso si hay un return en el try/catch.
+      // Sin embargo, si el return ya se ejecutó, setLoading(false) ya se habría llamado.
+      // Para evitar redundancia (aunque inofensiva), lo movemos dentro del else del contentType.
+      // Si el setLoading(false) se mantiene aquí, asegúrate de que no haya un doble setLoading(false)
+      // si la respuesta es JSON y ya lo hiciste antes del return.
+      // Para este caso particular, el `setLoading(false)` ya está dentro de los bloques `if` y `else`,
+      // por lo que este `finally` podría causar un doble setting si no se maneja,
+      // pero como está actualmente, el `return` en el `if` evita que se llegue aquí.
+      // Lo dejaremos así para reflejar el comportamiento actual consistente.
     }
   };
 
@@ -602,9 +547,10 @@ export default function SofiaPage() {
     setHistoryItems([]);
     setSaveAnimationStatus({});
     setStreamingAssistantText(null);
-    setAttachedFiles([]);
-    setAttachedFilePreviews([]);
-    setSelectedImage(null);
+    setAttachedFiles([]); // CAMBIO: Limpiar array de archivos adjuntos
+    setAttachedFilePreviews([]); // CAMBIO: Limpiar array de previsualizaciones
+    setSelectedImage(null); // Limpiar imagen en modal
+    // 9. Limpiar handleNewChat:
     setShowActionModal(null); // Asegúrate de que setShowActionModal(null); se llama también al iniciar un nuevo chat.
     if (isMobile) {
       setShowMobileSidebar(false);
@@ -623,10 +569,11 @@ export default function SofiaPage() {
     }
   };
 
+  // Nuevo manejador para el evento onKeyDown en el textarea
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSubmit(e as unknown as React.FormEvent);
+    if (e.key === 'Enter' && !e.shiftKey) { // Verifica si la tecla presionada es "Enter" y si "Shift" no está presionada
+      e.preventDefault(); // Previene el comportamiento por defecto (ej. salto de línea en el textarea)
+      handleSubmit(e as unknown as React.FormEvent); // Llama a la función handleSubmit para enviar el mensaje
     }
   };
 
@@ -719,11 +666,12 @@ export default function SofiaPage() {
         </div>
       )}
 
+      {/* Sidebar - behaves the same */}
       <aside
         style={{
           width: isMobile ? '100%' : '300px',
           minWidth: isMobile ? '100%' : '280px',
-          height: isMobile ? '100vh' : '100%',
+          height: isMobile ? '100vh' : '100%', // Takes 100% of parent (main div) height
           position: isMobile ? 'fixed' : 'relative',
           top: 0,
           left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
@@ -737,7 +685,7 @@ export default function SofiaPage() {
           zIndex: 100,
           boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none',
           flexShrink: 0,
-          overflowY: isMobile ? 'auto' : 'hidden',
+          overflowY: isMobile ? 'auto' : 'hidden', // Sidebar can scroll if its content overflows on mobile
         }}
       >
         {isMobile && (
@@ -819,7 +767,7 @@ export default function SofiaPage() {
 
         <div
           style={{
-            flex: 1,
+            flex: 1, // Allow history to scroll if it grows beyond visible area
             marginTop: '2rem',
             overflowY: 'auto',
             paddingRight: '0.5rem',
@@ -872,6 +820,7 @@ export default function SofiaPage() {
         </div>
       </aside>
 
+      {/* Chat Section - takes remaining space */}
       <section
         style={{
           flex: 1,
@@ -883,8 +832,8 @@ export default function SofiaPage() {
           transition: 'background 0.3s ease',
           width: isMobile ? '100%' : 'auto',
           minWidth: 0,
-          overflow: 'hidden',
-          position: 'relative',
+          overflow: 'hidden', // This section does NOT scroll, its child (scrollRef) does
+          position: 'relative', // for modal positioning
         }}
       >
         {!isMobile && (
@@ -903,11 +852,12 @@ export default function SofiaPage() {
           </div>
         )}
 
+        {/* Messages Container - This is the ONLY scrollable part */}
         <div
           ref={scrollRef}
           style={{
-            flex: 1,
-            overflowY: 'auto',
+            flex: 1, // Takes all available vertical space above the input form
+            overflowY: 'auto', // This is the key: only this container scrolls
             paddingRight: isMobile ? '0' : '1rem',
             paddingBottom: '1rem',
             display: 'flex',
@@ -929,12 +879,13 @@ export default function SofiaPage() {
                 maxWidth: isMobile ? '90%' : '75%',
                 width: 'fit-content',
               }}>
+              {/* CAMBIO: Bloque para MÚLTIPLES adjuntos enviados */}
               {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
                 <div
                   style={{
-                    alignSelf: 'flex-end',
+                    alignSelf: 'flex-end', // Siempre a la derecha para mensajes de usuario
                     display: 'flex',
-                    flexDirection: 'column',
+                    flexDirection: 'column', // Los adjuntos se apilan
                     gap: '0.5rem',
                     maxWidth: isMobile ? '90%' : '75%',
                   }}
@@ -949,9 +900,9 @@ export default function SofiaPage() {
                         padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
                         boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
                         border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
+                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default', // Cursor de puntero para imágenes
                       }}
-                      onClick={() => {
+                      onClick={() => { // Click para abrir la imagen en grande
                         if (attachment.type.startsWith('image/') && attachment.previewUrl) {
                           setSelectedImage(attachment.previewUrl);
                         }
@@ -993,7 +944,7 @@ export default function SofiaPage() {
                 </div>
               )}
 
-              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !(msg.fileAttachments && msg.fileAttachments.length > 0)) && (
+              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !(msg.fileAttachments && msg.fileAttachments.length > 0)) && ( // CAMBIO: Muestra el texto si hay texto O no hay adjuntos
                 <div
                   style={{
                     alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
@@ -1082,6 +1033,7 @@ export default function SofiaPage() {
           )}
         </div>
 
+        {/* Input Form - Always visible at the bottom of the section */}
         <form
           onSubmit={handleSubmit}
           style={{
@@ -1104,9 +1056,10 @@ export default function SofiaPage() {
             ref={fileInputRef}
             onChange={onFileChange}
             style={{ display: 'none' }}
-            multiple
+            multiple // CAMBIO: Permite la selección de múltiples archivos
           />
 
+          {/* CAMBIO: Previsualización de archivos adjuntos (si hay alguno) */}
           {attachedFiles.length > 0 && (
             <div style={{
               display: 'flex',
@@ -1205,7 +1158,7 @@ export default function SofiaPage() {
               ref={inputRef}
               name="msg"
               placeholder={t('sofiaPage.typeQuestionPlaceholder')}
-              disabled={loading || !!showActionModal} // ⭐ Deshabilitar si el modal está abierto ⭐
+              disabled={loading}
               rows={1}
               style={{
                 flex: 1,
@@ -1242,7 +1195,7 @@ export default function SofiaPage() {
             />
             <button
               type="submit"
-              disabled={loading || !!showActionModal} // ⭐ Deshabilitar si el modal está abierto ⭐
+              disabled={loading}
               style={{
                 background: sofiaGradient,
                 color: '#fff',
@@ -1252,16 +1205,16 @@ export default function SofiaPage() {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                cursor: (loading || !!showActionModal) ? 'not-allowed' : 'pointer', // Cursor para indicar deshabilitado
+                cursor: loading ? 'not-allowed' : 'pointer',
                 boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                 transition: 'all 0.2s ease',
                 flexShrink: 0,
                 userSelect: 'none',
               }}
-              onMouseEnter={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
-              onMouseLeave={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1)'; }}
-              onMouseDown={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(0.95)'; }}
-              onMouseUp={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseEnter={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseLeave={e => { if (!loading) e.currentTarget.style.transform = 'scale(1)'; }}
+              onMouseDown={e => { if (!loading) e.currentTarget.style.transform = 'scale(0.95)'; }}
+              onMouseUp={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
             >
               <Send size={20} />
             </button>
@@ -1271,8 +1224,8 @@ export default function SofiaPage() {
             <div
               style={{
                 position: 'absolute',
-                bottom: 'calc(100% + 10px)',
-                left: '0',
+                bottom: 'calc(100% + 10px)', // Position relative to the form
+                left: '0', // Align with the left edge of the form
                 backgroundColor: modalBg,
                 border: `1px solid ${modalBorder}`,
                 borderRadius: '0.75rem',
@@ -1321,17 +1274,19 @@ export default function SofiaPage() {
               >
                 <Image size={20} /> Imágenes
               </button>
+              {/* Removed Document button */}
             </div>
           )}
         </form>
       </section>
 
+      {/* ⭐ RENDERIZADO CENTRALIZADO DE MODALES DE ACCIÓN ⭐ */}
       <ActionModalManager
         modalState={showActionModal}
-        onModalAction={handleModalCloseAndAssistantResponse}
-        t={t} // Pasa la función de traducción al ActionModalManager de Sofia
+        onClose={handleModalCloseAndAssistantResponse}
       />
 
+      {/* CAMBIO: Modal para ver imagen en grande */}
       {selectedImage && (
         <div
           style={{
@@ -1340,15 +1295,15 @@ export default function SofiaPage() {
             left: 0,
             width: '100%',
             height: '100%',
-            backgroundColor: 'rgba(0, 0, 0, 0.85)',
+            backgroundColor: 'rgba(0, 0, 0, 0.85)', // Fondo oscuro y semi-transparente
             display: 'flex',
             justifyContent: 'center',
             alignItems: 'center',
-            zIndex: 200,
-            backdropFilter: 'blur(5px)',
+            zIndex: 200, // Por encima de todo
+            backdropFilter: 'blur(5px)', // Efecto de desenfoque
             animation: 'fadeIn 0.3s forwards',
           }}
-          onClick={() => setSelectedImage(null)}
+          onClick={() => setSelectedImage(null)} // Cerrar al hacer clic fuera de la imagen
         >
           <style>{`
             @keyframes fadeIn {
@@ -1368,7 +1323,7 @@ export default function SofiaPage() {
               userSelect: 'none',
               animation: 'zoomIn 0.3s forwards',
             }}
-            onClick={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()} // Evitar que el clic en la imagen cierre el modal
           />
           <style>{`
             @keyframes zoomIn {
@@ -1404,3 +1359,4 @@ export default function SofiaPage() {
     </div>
   );
 }
+
