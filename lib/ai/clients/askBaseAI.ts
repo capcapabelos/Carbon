@@ -104,12 +104,14 @@ export async function askBaseAI({
 }) {
   const model = (files && files.length > 0) ? 'gpt-4o' : (intent.model === 'gpt-4' ? 'gpt-4' : 'gpt-3.5-turbo');
 
-  // ⭐ CORRECCIÓN CLAVE: Usar 'history' en lugar de 'messages' aquí ⭐
+  // ⭐ CORRECCIÓN CLAVE: Usar 'history' y asegurar el tipo literal 'text' para ContentPart ⭐
   const openaiMessages = history.map(msg => { 
     if (Array.isArray(msg.content)) {
-      const filteredContent = msg.content.filter(part => {
-        return (part as ContentPart).type && ['text', 'image_url'].includes((part as ContentPart).type);
-      });
+      const filteredContent: ContentPart[] = msg.content.filter(part => { // Tipar como ContentPart[]
+        // Asegurarse de que `part.type` sea un literal ('text' o 'image_url')
+        return part.type === 'text' || part.type === 'image_url';
+      }) as ContentPart[]; // Castear de vuelta a ContentPart[]
+      
       return {
         role: msg.role,
         content: filteredContent.length > 0 ? filteredContent : [{ type: 'text', text: '' }],
@@ -117,7 +119,7 @@ export async function askBaseAI({
     } else {
       return {
         role: msg.role,
-        content: [{ type: 'text', text: msg.content as string }],
+        content: [{ type: 'text', text: msg.content as string }], // Asegurar tipo literal 'text'
       };
     }
   });
@@ -126,13 +128,10 @@ export async function askBaseAI({
   if (!openaiMessages.some(m => m.role === 'system')) {
     openaiMessages.unshift({
       role: 'system',
-      content: [{ type: 'text', text: systemPrompt }], // Usar systemPrompt del parámetro
+      content: [{ type: 'text', text: systemPrompt }], // Asegurar tipo literal 'text'
     });
   } else {
-    // Si ya hay un mensaje de sistema, asegúrate de que el contenido sea el systemPrompt actualizado.
-    // Esto es un punto avanzado si quieres que el systemPrompt sea dinámico y actualice un system message existente.
-    // Para la mayoría de los casos, la inyección simple en `unshift` es suficiente si el historial no lo tiene.
-    // Si `systemPrompt` es la fuente de verdad, podrías buscar el system message existente y actualizarlo.
+    // Si ya hay un mensaje de sistema, se asume que es el correcto o se gestiona en capas superiores.
   }
 
   const desiredCompletionMaxTokens = 600;
@@ -149,7 +148,8 @@ export async function askBaseAI({
       userId,
       files,
       isModalConfirmation,
-      confirmedAction,
+      // ⭐ CORRECCIÓN: Pasar confirmedAction tal cual, que ya incluye null en su tipo ⭐
+      confirmedAction, 
     });
   } else {
     result = await askCoreAI({
@@ -161,6 +161,7 @@ export async function askBaseAI({
       userId,
       files,
       isModalConfirmation,
+      // ⭐ CORRECCIÓN: Pasar confirmedAction tal cual, que ya incluye null en su tipo ⭐
       confirmedAction,
     });
   }

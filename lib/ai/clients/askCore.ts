@@ -105,7 +105,8 @@ export async function askCoreAI(input: {
   userId: string;
   files?: { base64: string; name: string; type: string; }[];
   isModalConfirmation?: boolean;
-  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs; };
+  // ⭐ CORRECCIÓN CLAVE: Permitir `null` en `arguments` aquí ⭐
+  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs | null; };
 }): Promise<ReadableStream | { type: 'modal_action'; functionName: string; arguments: any; result: any; }>;
 
 export async function askCoreAI(input: {
@@ -117,9 +118,9 @@ export async function askCoreAI(input: {
   userId: string;
   files?: { base64: string; name: string; type: string; }[];
   isModalConfirmation?: boolean;
-  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs; };
+  // ⭐ CORRECCIÓN CLAVE: Permitir `null` en `arguments` aquí ⭐
+  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs | null; };
 }): Promise<string | { type: 'modal_action'; functionName: string; arguments: any; result: any; }>;
-
 
 // Implementación principal
 export async function askCoreAI({
