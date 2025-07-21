@@ -47,35 +47,31 @@ interface ModifiedToolArgs {
 // ⭐ MODIFICADO: Definiciones de sobrecarga para askBaseAI (Permitir 'arguments: ModifiedToolArgs | null') ⭐
 // La primera sobrecarga para cuando se pide streaming explícitamente
 export async function askBaseAI(input: {
-  // ⭐ CORRECCIÓN: 'prompt' puede ser string o ContentPart[] en la sobrecarga ⭐
   prompt: string | ContentPart[]; 
   intent: AiIntent;
   systemPrompt: string;
   history: ChatMessage[];
-  stream: true; // Aquí se espera 'true' literal
+  stream: true;
   files?: AttachedFile[];
   tools?: Tool[];
   userId: string;
   isModalConfirmation?: boolean;
-  // ⭐ CORRECCIÓN: 'arguments' puede ser ModifiedToolArgs o null ⭐
   confirmedAction?: { functionName: string; arguments: ModifiedToolArgs | null; };
-}): Promise<ReadableStream | ActionModalState>; // Tipo de retorno si 'stream' es true
+}): Promise<ReadableStream | ActionModalState>;
 
 // La segunda sobrecarga para cuando no se pide streaming (o se pide 'false')
 export async function askBaseAI(input: {
-  // ⭐ CORRECCIÓN: 'prompt' puede ser string o ContentPart[] en la sobrecarga ⭐
   prompt: string | ContentPart[];
   intent: AiIntent;
   systemPrompt: string;
   history: ChatMessage[];
-  stream?: false; // Aquí se espera 'false' literal o undefined
+  stream?: false;
   files?: AttachedFile[];
   tools?: Tool[];
   userId: string;
   isModalConfirmation?: boolean;
-  // ⭐ CORRECCIÓN: 'arguments' puede ser ModifiedToolArgs o null ⭐
   confirmedAction?: { functionName: string; arguments: ModifiedToolArgs | null; };
-}): Promise<string | ActionModalState>; // Tipo de retorno si 'stream' es false o undefined
+}): Promise<string | ActionModalState>;
 
 
 // Implementación de la función askBaseAI
@@ -105,34 +101,49 @@ export async function askBaseAI({
   const model = (files && files.length > 0) ? 'gpt-4o' : (intent.model === 'gpt-4' ? 'gpt-4' : 'gpt-3.5-turbo');
 
   // ⭐ CORRECCIÓN CLAVE: Usar 'history' y asegurar el tipo literal 'text' para ContentPart ⭐
-  const openaiMessages = history.map(msg => { 
+  const openaiMessages: ChatMessage[] = history.map(msg => { // Aseguramos que el array resultante sea ChatMessage[]
     if (Array.isArray(msg.content)) {
-      const filteredContent: ContentPart[] = msg.content.filter(part => { // Tipar como ContentPart[]
-        // Asegurarse de que `part.type` sea un literal ('text' o 'image_url')
-        return part.type === 'text' || part.type === 'image_url';
-      }) as ContentPart[]; // Castear de vuelta a ContentPart[]
+      // Mapear cada ContentPart para asegurar el tipo literal 'type'
+      const mappedContent: ContentPart[] = msg.content.map(part => {
+        if (part.type === 'text') {
+          return { type: 'text', text: part.text }; // Asegurar literal 'text'
+        } else if (part.type === 'image_url') {
+          return { type: 'image_url', image_url: part.image_url }; // Asegurar literal 'image_url'
+        }
+        // Fallback o manejo de otros tipos si los hubiera
+        return { type: 'text', text: '' }; // Fallback seguro
+      });
       
       return {
         role: msg.role,
-        content: filteredContent.length > 0 ? filteredContent : [{ type: 'text', text: '' }],
+        content: mappedContent.length > 0 ? mappedContent : [{ type: 'text', text: '' }],
+        name: msg.name, // Preservar name si existe
+        tool_call_id: msg.tool_call_id // Preservar tool_call_id si existe
       };
     } else {
+      // Si el contenido es un string simple, convertirlo a ContentPart literal
       return {
         role: msg.role,
         content: [{ type: 'text', text: msg.content as string }], // Asegurar tipo literal 'text'
+        name: msg.name,
+        tool_call_id: msg.tool_call_id
       };
     }
   });
 
   // Asegurarse de que el mensaje de sistema esté al principio si no está ya
-  if (!openaiMessages.some(m => m.role === 'system')) {
+  const existingSystemMessageIndex = openaiMessages.findIndex(m => m.role === 'system');
+  if (existingSystemMessageIndex === -1) {
     openaiMessages.unshift({
       role: 'system',
       content: [{ type: 'text', text: systemPrompt }], // Asegurar tipo literal 'text'
     });
   } else {
-    // Si ya hay un mensaje de sistema, se asume que es el correcto o se gestiona en capas superiores.
+    // Si ya existe un mensaje de sistema, puedes optar por actualizarlo o dejarlo.
+    // Para una "precisión quirúrgica", si ya existe, asumimos que el más relevante ya está.
+    // Opcional: openaiMessages[existingSystemMessageIndex].content = [{ type: 'text', text: systemPrompt }];
   }
+
 
   const desiredCompletionMaxTokens = 600;
 
