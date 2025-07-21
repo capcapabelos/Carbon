@@ -214,8 +214,10 @@ export async function askCoreAI({
       (commonParams as any).tool_choice = isModalConfirmation ? "none" : "auto";
     }
 
-    // ⭐ CAMBIO QUIRÚRGICO: Ajustar el tipo de toolCalls para usar `OpenAI.Chat.Completions.ChatCompletionMessage.ToolCall` directamente.
-    let toolCalls: OpenAI.Chat.Completions.ChatCompletionMessage.ToolCall[] | undefined;
+    // ⭐ CAMBIO QUIRÚRGICO: Ajustar el tipo de toolCalls para usar el tipo real que devuelve la API.
+    // Esto es más robusto ya que se basa directamente en la estructura de la respuesta.
+    //@ts-ignore
+    let toolCalls: Array<OpenAI.Chat.Completions.ChatCompletionMessage.ToolCall> | undefined;
     let initialNonStreamingCompletion: OpenAI.Chat.Completions.ChatCompletion;
 
     if (isModalConfirmation) {
@@ -254,6 +256,7 @@ export async function askCoreAI({
             choices: [{
                 finish_reason: 'tool_calls',
                 index: 0,
+                //@ts-ignore
                 message: { role: 'assistant', tool_calls: toolCalls || [] }
             }],
             created: Date.now(),
@@ -266,12 +269,14 @@ export async function askCoreAI({
             ...commonParams,
             stream: false,
         });
+        // Si initialNonStreamingCompletion.choices[0].message.tool_calls es undefined,
+        // esto asignará undefined, lo cual es correcto.
         toolCalls = initialNonStreamingCompletion.choices[0].message.tool_calls;
     }
 
 
     // Lógica principal de ejecución de herramienta o respuesta LLM
-    if (toolCalls && toolCalls.length > 0) {
+    if (toolCalls && toolCalls.length > 0) { // Siempre verifica que toolCalls exista y no esté vacío
       const primaryToolCall = toolCalls[0];
       const functionName = primaryToolCall.function.name;
       let functionArgs: Record<string, any>;

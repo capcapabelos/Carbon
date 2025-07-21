@@ -15,7 +15,7 @@ Be clear, efficient, ecommerce-focused, and multilingual.
 
 `;
 
-// ⭐ MODIFICADO: Tipo de retorno y nuevo parámetro isModalConfirmation ⭐
+// ⭐ CAMBIO QUIRÚRGICO: Tipo de retorno y nuevo parámetro isModalCancelled ⭐
 export async function askSofia(
   prompt: string,
   intent: AiIntent,
@@ -24,7 +24,8 @@ export async function askSofia(
   systemPrompt: string = defaultPrompt,
   files?: AttachedFile[],
   tools?: Tool[], // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
-  isModalConfirmation?: boolean // ⭐ NUEVO PARÁMETRO ⭐
+  isModalConfirmation?: boolean, // ⭐ NUEVO PARÁMETRO ⭐
+  isModalCancelled?: boolean // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
 ): Promise<ReadableStream | ActionModalState> { // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
   if (!userId) {
     throw new Error("User ID is required for Sofia operations.");
@@ -40,6 +41,6 @@ export async function askSofia(
     tools: tools || [], // ✅ MODIFICADO: Pasa SOLO las herramientas seleccionadas (o un array vacío)
     userId,
     isModalConfirmation, // ⭐ PASA EL NUEVO PARÁMETRO ⭐
+    isModalCancelled,    // ⭐ CAMBIO QUIRÚRGICO: PASA EL NUEVO PARÁMETRO ⭐
   });
 }
-

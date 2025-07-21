@@ -39,14 +39,53 @@ interface ChatMessageWithFile extends ChatMessage {
   }[];
 }
 
+// ⭐ CAMBIO QUIRÚRGICO: Interfaz ModifiedToolArgs (copiada de TariqPage/SofiaPage) ⭐
+// Interfaz para los argumentos iniciales que el LLM usó para la herramienta
+// y que pueden ser modificados por el usuario en el modal.
+// Esta interfaz debe ser lo suficientemente flexible para contener argumentos de cualquier tool.
+interface ModifiedToolArgs {
+  summary?: string;
+  start_time?: string;
+  end_time?: string;
+  description?: string;
+  location?: string;
+  attendees?: string[];
+  to?: string | string[];
+  subject?: string;
+  body?: string;
+  cc?: string | string[];
+  bcc?: string | string[];
+  attachments?: Array<{ filename: string; content: string }>;
+  name?: string;
+  price?: number;
+  productId?: string;
+  newStock?: number;
+  newPrice?: number;
+  file_id?: string;
+  recipient_email?: string;
+  role?: string;
+  folder_name?: string;
+  parent_folder_id?: string;
+  page_id?: string;
+  new_content?: string;
+  properties_to_update?: any;
+}
+
+
 // 3. Definir el Componente ActionModalManager:
 // Dentro de page.tsx, antes del export default function CiroPage()
 interface ActionModalManagerProps {
   modalState: ActionModalState | null;
-  onClose: (modalFunctionResult: ActionModalState) => void;
+  // ⭐ CAMBIO QUIRÚRGICO: onModalAction ahora recibe el estado (confirmed/cancelled) y los argumentos modificados ⭐
+  onModalAction: (
+    status: 'confirmed' | 'cancelled',
+    modifiedArgs?: ModifiedToolArgs,
+    originalModalState?: ActionModalState // Pasar el estado original para referencia
+  ) => void;
+  t: (key: string, options?: Record<string, any>) => string; // Asegúrate de pasar 't'
 }
 
-const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onClose }) => {
+const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onAction: onModalAction, t }) => { // ⭐ CAMBIO QUIRÚRGICO: Alias onAction to onModalAction for clarity ⭐
   if (!modalState) return null;
 
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
@@ -59,29 +98,33 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onC
     createLinkedInPost: LinkedInPostModal,
     createNotionPage: NotionPageModal,
     sendGmailEmail: SendGmailEmailModal,
-     updateShopifyProductStock: ShopifyProductStockModal,
-  updateShopifyProductPrice: ShopifyProductPriceModal,
-  shareGoogleDriveFile: GoogleDriveShareFileModal,
-  createGoogleDriveFolder: GoogleDriveCreateFolderModal,
-  updateNotionPage: NotionPageUpdateModal,
+    updateShopifyProductStock: ShopifyProductStockModal,
+    updateShopifyProductPrice: ShopifyProductPriceModal,
+    shareGoogleDriveFile: GoogleDriveShareFileModal,
+    createGoogleDriveFolder: GoogleDriveCreateFolderModal,
+    updateNotionPage: NotionPageUpdateModal,
     // Asegúrate de añadir aquí cualquier otro modal que crees
   };
 
   const SpecificModal = ModalComponents[modalState.functionName];
 
   if (!SpecificModal) {
-    console.warn(`No hay componente de modal definido para la función: ${modalState.functionName}`);
-    return null; 
+    console.warn(`No hay componente de modal definido para la función: ${modalState.functionName}. Cerrando el modal.`);
+    return null;
   }
 
-  const detailsToPass = modalState.result.action_details || modalState.result;
+  // ⭐ CAMBIO QUIRÚRGICO: Acceder a action_details de forma más segura.
+  const detailsToPass = modalState.result && modalState.result.action_details ? modalState.result.action_details : {};
 
   return (
     <SpecificModal
       isOpen={true}
-      onClose={() => onClose(modalState)}
+      // ⭐ CAMBIO QUIRÚRGICO: Las funciones onConfirm y onCancel pasan el estado y los argumentos al ActionModalManager ⭐
+      onConfirm={(modifiedArgs: ModifiedToolArgs) => onModalAction('confirmed', modifiedArgs, modalState)}
+      onCancel={() => onModalAction('cancelled', undefined, modalState)} // Pasa `undefined` para `modifiedArgs` al cancelar
       actionDetails={detailsToPass}
       initialArgs={modalState.arguments}
+      t={t} // Pasa la función de traducción
     />
   );
 };
@@ -107,8 +150,7 @@ export default function CiroPage() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // messageRefs ajustado para el nuevo esquema de claves y posibles bloques de archivo
-  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length)); // CAMBIO: Adaptado para múltiples adjuntos
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
 
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
@@ -116,22 +158,20 @@ export default function CiroPage() {
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
 
-  // CAMBIO: Ahora son arrays para múltiples archivos y previsualizaciones
-  const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
-  const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
-  const [selectedImage, setSelectedImage] = useState<string | null>(null); // NUEVO ESTADO para el modal de imagen en grande
-
-  // 4. Estado showActionModal:
-  // Dentro de CiroPage component
   const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
 
-  // Colores y gradientes para Ciro (Azul Sereno y Profesional)
+  const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
+  const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
+
+  // ⭐ CAMBIO: Colores de Ciro ⭐
   const primaryColor = '#3B82F6'; // Azul principal
+  const ciroGradient = 'linear-gradient(135deg, #3B82F6, #60A5FA)'; // Un degradado azul
   const accentColor = darkMode ? '#2563EB' : '#1D4ED8'; // Azul más oscuro para acentos o bordes
-  const userBubbleBg = primaryColor; // Burbuja de usuario en azul sólido
+
+  const userBubbleBg = ciroGradient;
   const userBubbleText = '#fff';
 
-  // MODIFICACIONES CLAVE AQUÍ: Fondo de burbuja de asistente y sombra para "perfilado elegante"
   const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)'; // Fondo casi invisible
   const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151'; // Texto: gris claro/oscuro
   const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)'; // Sombra sutil para perfilar
@@ -262,12 +302,17 @@ export default function CiroPage() {
     }
   };
 
-  // 5. Función handleModalCloseAndAssistantResponse:
-  const handleModalCloseAndAssistantResponse = async (modalActionState: ActionModalState) => {
+  // ⭐ CAMBIO QUIRÚRGICO: Función handleModalCloseAndAssistantResponse (copiada de TariqPage/SofiaPage) ⭐
+  const handleModalCloseAndAssistantResponse = async (
+    status: 'confirmed' | 'cancelled',
+    modifiedArgs?: ModifiedToolArgs,
+    originalModalState?: ActionModalState // Pasar el estado original para referencia
+  ) => {
     setShowActionModal(null); // Primero, cierra el modal visualmente
 
-    if (!user || !user.id) {
-        console.error('Error: Usuario no autenticado o ID no disponible para generar respuesta tras modal.');
+    if (!user || !user.id || !originalModalState) {
+        console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante para generar respuesta tras confirmación/cancelación.');
+        setLoading(false);
         return;
     }
 
@@ -275,6 +320,35 @@ export default function CiroPage() {
     setStreamingAssistantText(null); // Limpia texto de streaming previo
 
     let accumulatedContent = '';
+    const currentUserId = user.id;
+
+    const filesToSendProcessed: { base64: string; name: string; type: string; }[] = []; 
+    if (attachedFiles.length > 0) {
+        const fileReadingPromises = attachedFiles.map(file => {
+            return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                    const base64Content = reader.result as string;
+                    resolve({
+                        base64: base64Content,
+                        name: file.name,
+                        type: file.type,
+                        previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
+                    });
+                };
+                reader.onerror = reject;
+                reader.readAsDataURL(file);
+            });
+        });
+        const resolvedFiles = await Promise.all(fileReadingPromises);
+        resolvedFiles.forEach(fileData => {
+            filesToSendProcessed.push({
+                base64: fileData.base64,
+                name: fileData.name,
+                type: fileData.type,
+            });
+        });
+    }
 
     try {
         const prevHistory = messages.slice(-10)
@@ -286,20 +360,48 @@ export default function CiroPage() {
                     : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
             }));
 
-        // El prompt interno informa al LLM que la acción ha sido completada.
-        const internalPrompt = `La acción de herramienta '${modalActionState.functionName}' ha sido completada con el siguiente resultado: ${JSON.stringify(modalActionState.result)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
+        let requestBody: {
+            prompt: string;
+            userId: string;
+            history: any[];
+            files?: { base64: string; name: string; type: string; }[];
+            isModalConfirmation?: boolean;
+            isModalCancelled?: boolean;
+            confirmedAction?: {
+                functionName: string;
+                arguments: ModifiedToolArgs;
+            };
+        };
 
-        const res = await fetch('/api/ciro', { // <--- RUTA CORRECTA: /api/ciro
+        if (status === 'cancelled') {
+            console.log("ℹ️ Frontend: Acción de modal CANCELADA por el usuario. Notificando al backend.");
+            requestBody = {
+                prompt: `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}' con los detalles preliminares: ${JSON.stringify(originalModalState.arguments)}.`,
+                userId: currentUserId,
+                history: prevHistory,
+                isModalCancelled: true,
+            };
+        } else { // status === 'confirmed'
+            console.log("ℹ️ Frontend: Acción de modal CONFIRMADA por el usuario. Enviando argumentos modificados al backend.");
+            const internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
+
+            requestBody = {
+                prompt: internalPrompt,
+                userId: currentUserId,
+                history: prevHistory,
+                isModalConfirmation: true,
+                confirmedAction: {
+                    functionName: originalModalState.functionName,
+                    arguments: modifiedArgs || originalModalState.arguments,
+                },
+                files: filesToSendProcessed,
+            };
+        }
+
+        const res = await fetch('/api/ciro', { // ⭐ CAMBIO: Ruta a /api/ciro ⭐
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-                prompt: internalPrompt, // El prompt interno para el LLM
-                userId: user.id,
-                history: prevHistory, // Historial conversacional
-                isModalConfirmation: true, // FLAG CLAVE: Es una confirmación de modal
-            }),
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody),
         });
 
         if (!res.ok) {
@@ -328,41 +430,50 @@ export default function CiroPage() {
 
     } catch (error: any) {
         console.error('Error al generar respuesta del asistente después del modal:', error);
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: `Lo siento, no pude generar una confirmación de la acción. Hubo un error: ${error.message || 'Error desconocido'}` }]);
+        setMessages(prev => {
+          const newMessages = [...prev];
+          const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
+          const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
+          if (!accumulatedContent.trim()) {
+              newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
+          } else {
+              newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
+          }
+          return newMessages;
+        });
         setStreamingAssistantText(null);
         setLoading(false);
+    } finally {
+        setAttachedFiles([]);
+        setAttachedFilePreviews([]);
     }
   };
 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // 6. También, añade setShowActionModal(null); al principio de handleSubmit para limpiar cualquier modal abierto antes de una nueva consulta.
-    setShowActionModal(null); 
+    setShowActionModal(null);
     const value = inputRef.current?.value.trim();
-    const trimmedValue = value || ''; // Ensure value is always a string
+    const trimmedValue = value || '';
 
-    // If no text or file, do nothing
     if (!trimmedValue && attachedFiles.length === 0) return;
 
     if (!isLoaded || !user || !user.id) {
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.authError') }]);
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('ciroPage.authError') }]); // ⭐ CAMBIO: Clave de traducción ⭐
         console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
         return;
     }
     const currentUserId = user.id;
 
-    // CREATE THE USER MESSAGE OBJECT WITH FILE INFORMATION
     let userMessage: ChatMessageWithFile;
-    const contentParts: ContentPart[] = []; // To build multimodal content
-    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = []; // Array para adjuntos del mensaje en UI
-    const filesToSend: { base64: string; name: string; type: string; }[] = []; // Array para enviar al backend
+    const contentParts: ContentPart[] = [];
+    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
+    const filesToSend: { base64: string; name: string; type: string; }[] = [];
 
     if (trimmedValue) {
         contentParts.push({ type: 'text', text: trimmedValue });
     }
 
-    // CAMBIO: Crear un array de promesas para la lectura de todos los archivos adjuntos
     const fileReadingPromises = attachedFiles.map(file => {
         return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
             const reader = new FileReader();
@@ -376,37 +487,31 @@ export default function CiroPage() {
                 });
             };
             reader.onerror = reject;
-            reader.readAsDataURL(file); // Leer el archivo como Data URL (Base64)
+            reader.readAsDataURL(file);
         });
     });
 
-    // ESPERAR A QUE TODOS LOS ARCHIVOS SE HAYAN LEÍDO Y CONVERTIDO A BASE64
     const resolvedFiles = await Promise.all(fileReadingPromises);
 
-    // CAMBIO: Procesar los archivos resueltos para construir el mensaje del usuario y el array filesToSend
     resolvedFiles.forEach(fileData => {
-        // Añadir al 'content' del mensaje para el LLM (lo que el modelo verá en el prompt)
         if (fileData.type.startsWith('image/')) {
             contentParts.push({
                 type: 'image_url',
-                image_url: { url: fileData.previewUrl! } // Usa el Base64 como URL para la imagen
+                image_url: { url: fileData.previewUrl! }
             });
         } else {
-            // Para archivos que no son imágenes, agregar un marcador de posición de texto
             contentParts.push({
                 type: 'text',
                 text: `[Archivo adjunto: ${fileData.name}, tipo: ${fileData.type}]`
             });
         }
 
-        // Añadir a 'messageFileAttachments' para la previsualización en la UI del mensaje del usuario
         messageFileAttachments.push({
             name: fileData.name,
             type: fileData.type,
             previewUrl: fileData.previewUrl,
         });
 
-        // Añadir a 'filesToSend' para enviarlo al backend de la IA
         filesToSend.push({
             base64: fileData.base64,
             name: fileData.name,
@@ -416,14 +521,14 @@ export default function CiroPage() {
 
     userMessage = {
         role: 'user',
-        content: contentParts, // Content es un array de ContentPart (texto + imágenes)
-        fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined, // Si hay adjuntos, asignarlos
+        content: contentParts,
+        fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
     };
 
-    setMessages(prev => [...prev, userMessage]); // Add message to chat
+    setMessages(prev => [...prev, userMessage]);
     if (inputRef.current) inputRef.current.value = '';
-    setAttachedFiles([]); // Clear attached files
-    setAttachedFilePreviews([]); // Ya no es estrictamente necesario, se genera en resolvedFiles
+    setAttachedFiles([]);
+    setAttachedFilePreviews([]);
 
     setLoading(true);
     setStreamingAssistantText(null);
@@ -431,7 +536,6 @@ export default function CiroPage() {
     let accumulatedContent = '';
 
     try {
-        // Process history for backend: Convert ContentPart[] to string for summarizeChatHistory
         const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
             .map(m => ({
                 role: m.role,
@@ -440,47 +544,24 @@ export default function CiroPage() {
                     : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
             }));
 
-        // Prepare request body for backend
         const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
-            prompt: trimmedValue, // Main prompt text
+            prompt: trimmedValue,
             userId: currentUserId,
             history: prevHistory,
         };
 
-        // Si hay archivos para enviar, añadirlos al body
         if (filesToSend.length > 0) {
             body.files = filesToSend;
         }
 
-        // --- LÍNEAS DE DEPURACIÓN AÑADIDAS AQUÍ (Frontend) ---
-        console.log("DEBUG FRONTEND ENVÍO: Contenido del body ANTES del fetch:");
-        console.log("   prompt:", body.prompt);
-        console.log("   userId:", body.userId);
-        console.log("   history (length):", body.history.length);
-        console.log("   files (length):", body.files?.length);
-        if (body.files && body.files.length > 0) {
-            const fileForDebug = body.files[0];
-            console.log("   Primer archivo a enviar (name):", fileForDebug.name);
-            console.log("   Primer archivo a enviar (type):", fileForDebug.type);
-            console.log("   Primer archivo a enviar (base64 length):", fileForDebug.base64?.length);
-            console.log("   Primer archivo a enviar (base64 start):", fileForDebug.base64?.substring(0, 50) + "...");
-            // Asegurarse de que el string no sea más corto que 50 antes de intentar substring(length - 50)
-            console.log("   Primer archivo a enviar (base64 end):", fileForDebug.base64?.substring(Math.max(0, fileForDebug.base64.length - 50)));
-        } else {
-            console.log("   ¡ADVERTENCIA! No hay archivos en el 'body.files' que se va a enviar.");
-        }
-        // --- FIN LÍNEAS DE DEPURACIÓN ---
-
-        const res = await fetch('/api/ciro', { // <--- RUTA CORRECTA: /api/ciro
+        const res = await fetch('/api/ciro', { // ⭐ CAMBIO: Ruta a /api/ciro ⭐
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
             },
-            body: JSON.stringify(body), // Enviamos el body con el archivo opcional
+            body: JSON.stringify(body),
         });
 
-        // 6. Modificar handleSubmit:
-        // Dentro de handleSubmit, ajusta el bloque if (!res.ok) { ... } y el else que maneja el stream para que detecte y maneje las respuestas JSON de modal_action
         if (!res.ok) {
             let errorData;
             try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
@@ -493,63 +574,67 @@ export default function CiroPage() {
             console.log('✅ Frontend: Recibida respuesta JSON de acción:', actionResponse);
             setShowActionModal(actionResponse);
             setLoading(false);
+            return;
         } else {
-            // Lógica para procesar ReadableStream (ya la tienes, solo asegúrate de que esté dentro de este else)
             const reader = res.body!.getReader();
             const decoder = new TextDecoder();
-            
+
             const readStream = async () => {
                 while (true) {
                     const { done, value } = await reader.read();
-                    if (done) { break; }
+                    if (done) {
+                        break;
+                    }
                     const chunk = decoder.decode(value, { stream: true });
                     accumulatedContent += chunk;
                     setStreamingAssistantText(accumulatedContent);
                 }
             };
-            await readStream(); // Asegúrate de que readStream se llama y se espera
+
+            await readStream();
+
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
             setStreamingAssistantText(null);
             setLoading(false);
-            // ... (resto de lógica de summary) ...
+
             if (trimmedValue && trimmedValue.length > 8) {
                 const summary = summarizeMessage(trimmedValue);
                 setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
             }
         }
 
-    } catch (error) {
+    } catch (error: any) {
         console.error('Error fetching stream:', error);
         setMessages(prev => {
             const newMessages = [...prev];
+            const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
+            const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
             if (!accumulatedContent.trim()) {
-                // Aquí el t('ciroPage.contactError') probablemente debería ser 'echoPage.contactError' si estás en EchoPage
-                newMessages.push({ role: assistantName.toLowerCase() as Role, content: t('echoPage.contactError') });
+                newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
             } else {
-                // Aquí el t('ciroPage.processErrorPartial') probablemente debería ser 'echoPage.processErrorPartial'
-                newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t('echoPage.processErrorPartial') });
+                newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
             }
             return newMessages;
         });
         setStreamingAssistantText(null);
     } finally {
         setLoading(false);
+        setAttachedFiles([]);
+        setAttachedFilePreviews([]);
     }
   };
 
   const handleNewChat = () => {
     setMessages([
-      // Aquí el t('ciroPage.initialGreeting') probablemente debería ser 'echoPage.initialGreeting'
-      { role: 'echo', content: t('echoPage.initialGreeting', { assistantName: assistantName }) },
+      { role: 'ciro', content: t('ciroPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
     setSaveAnimationStatus({});
     setStreamingAssistantText(null);
-    setAttachedFiles([]); // CAMBIO: Limpiar array de archivos adjuntos
-    setAttachedFilePreviews([]); // CAMBIO: Limpiar array de previsualizaciones
-    setSelectedImage(null); // Limpiar imagen en modal
-    // 9. Limpiar handleNewChat:
-    setShowActionModal(null); // Asegúrate de que setShowActionModal(null); se llama también al iniciar un nuevo chat.
+    setAttachedFiles([]);
+    setAttachedFilePreviews([]);
+    setSelectedImage(null);
+    setShowActionModal(null);
     if (isMobile) {
       setShowMobileSidebar(false);
     }
@@ -567,11 +652,10 @@ export default function CiroPage() {
     }
   };
 
-  // NUEVA FUNCIÓN: Manejar el envío con la tecla "Enter"
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) { // Si es Enter y no se presiona Shift
-      e.preventDefault(); // Evitar el salto de línea por defecto
-      handleSubmit(e as unknown as React.FormEvent); // Llamar a la función de envío
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSubmit(e as unknown as React.FormEvent);
     }
   };
 
@@ -622,18 +706,17 @@ export default function CiroPage() {
     <div
       style={{
         display: 'flex',
-        height: '100vh', // Contenedor principal siempre toma el 100% del viewport
+        height: '100vh',
         background: pageBg,
         color: textColor,
         fontFamily: `'Inter', 'Segoe UI', sans-serif`,
         borderRadius: isMobile ? '0' : '1rem',
-        overflow: 'hidden', // Evita el scroll del layout completo
+        overflow: 'hidden',
         transition: 'background 0.3s ease, color 0.3s ease, border-radius 0.3s ease',
         boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)',
-        flexDirection: isMobile ? 'column' : 'row', // Layout responsivo principal
+        flexDirection: isMobile ? 'column' : 'row',
       }}
     >
-      {/* Mobile Header (Conditional) */}
       {isMobile && !showMobileSidebar && (
         <div
           style={{
@@ -641,7 +724,7 @@ export default function CiroPage() {
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '1rem',
-            backgroundColor: pageBg, // Usa pageBg para mantener la consistencia
+            backgroundColor: pageBg,
             borderBottom: `1px solid ${borderColor}`,
             flexShrink: 0,
           }}
@@ -665,29 +748,27 @@ export default function CiroPage() {
         </div>
       )}
 
-      {/* Sidebar (Conditional Rendering and Positioning for Mobile) */}
       <aside
         style={{
           width: isMobile ? '100%' : '300px',
-          minWidth: isMobile ? '100%' : '280px', // Min-width para desktop
-          height: isMobile ? '100vh' : '100%', // 100% de la altura del padre (main div)
+          minWidth: isMobile ? '100%' : '280px',
+          height: isMobile ? '100vh' : '100%',
           position: isMobile ? 'fixed' : 'relative',
           top: 0,
           left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
           background: sidebarBg,
-          color: textColor, // Usa textColor para el texto general
+          color: textColor,
           padding: '2rem 1.5rem',
           display: 'flex',
           flexDirection: 'column',
-          borderRight: isMobile ? 'none' : `1px solid ${borderColor}`, // Border Right
+          borderRight: isMobile ? 'none' : `1px solid ${borderColor}`,
           transition: 'left 0.3s ease, background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
           zIndex: 100,
-          boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none', // Sombra para sidebar móvil
-          flexShrink: 0, // Evita que se encoja
-          overflowY: isMobile ? 'auto' : 'hidden', // Sidebar puede scrollear en móvil si su contenido es largo
+          boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none',
+          flexShrink: 0,
+          overflowY: isMobile ? 'auto' : 'hidden',
         }}
       >
-        {/* Mobile Sidebar Header */}
         {isMobile && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
             <button
@@ -709,14 +790,13 @@ export default function CiroPage() {
           </div>
         )}
 
-        {/* Sidebar Content */}
         <div>
           <div
             style={{
               width: '100%',
               height: '160px',
               backgroundColor: darkMode ? '#262626' : '#FFFFFF',
-              borderRadius: '1.25rem', // Ajustado a 1.25rem para consistencia con Sofia
+              borderRadius: '1.25rem',
               marginBottom: '1.5rem',
               display: 'flex',
               alignItems: 'center',
@@ -742,10 +822,10 @@ export default function CiroPage() {
               marginTop: '2rem',
               marginBottom: '1rem',
               padding: '0.8rem 1.25rem',
-              background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff', // Fondo adaptado al modo oscuro/claro
-              color: darkMode ? '#fff' : primaryColor, // Color de texto principal
+              background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff',
+              color: darkMode ? '#fff' : primaryColor,
               borderRadius: '0.75rem',
-              border: `1px solid ${darkMode ? '#4a5568' : accentColor}`, // Borde con accentColor para consistencia
+              border: `1px solid ${darkMode ? '#4a5568' : accentColor}`,
               fontWeight: 600,
               cursor: 'pointer',
               width: '100%',
@@ -754,7 +834,7 @@ export default function CiroPage() {
               justifyContent: 'center',
               gap: '0.5rem',
               transition: 'all 0.2s ease',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.05)', // Sombra consistente
+              boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
               userSelect: 'none',
             }}
             onMouseEnter={e => {
@@ -770,10 +850,9 @@ export default function CiroPage() {
           </button>
         </div>
 
-        {/* History Section within Sidebar */}
         <div
           style={{
-            flex: 1, // Permite que la sección de historial se desplace si el contenido es largo
+            flex: 1,
             marginTop: '2rem',
             overflowY: 'auto',
             paddingRight: '0.5rem',
@@ -826,23 +905,21 @@ export default function CiroPage() {
         </div>
       </aside>
 
-      {/* Main Chat Section (Flexible and Content Scrollable) */}
       <section
         style={{
-          flex: 1, // Ocupa el espacio restante horizontalmente en desktop
+          flex: 1,
           display: isMobile && showMobileSidebar ? 'none' : 'flex',
-          flexDirection: 'column', // Los hijos se apilan verticalmente
+          flexDirection: 'column',
           padding: isMobile ? '1rem' : '2.5rem 3rem',
           paddingTop: isMobile ? '1rem' : '2.5rem',
           background: pageBg,
           transition: 'background 0.3s ease',
-          width: isMobile ? '100%' : 'auto', // Ancho auto para desktop flex row
-          minWidth: 0, // Permite que se encoja
-          overflow: 'hidden', // La sección en sí no scrollea, delega el scroll a un hijo
-          position: 'relative', // Para el posicionamiento del modal de adjuntos
+          width: isMobile ? '100%' : 'auto',
+          minWidth: 0,
+          overflow: 'hidden',
+          position: 'relative',
         }}
       >
-        {/* Welcome Section (hidden on mobile for full chat experience) */}
         {!isMobile && (
           <div style={{ flexShrink: 0, marginBottom: '2rem' }}>
             <h1
@@ -850,7 +927,7 @@ export default function CiroPage() {
                 fontSize: '2.8rem',
                 fontWeight: 800,
                 marginBottom: '0.5rem',
-                color: textColor, // Usa textColor para el color del título
+                color: textColor,
                 letterSpacing: '-0.03em',
               }}
             >
@@ -859,43 +936,38 @@ export default function CiroPage() {
           </div>
         )}
 
-        {/* Chat Messages Container (THE ONLY SCROLLABLE PART) */}
         <div
           ref={scrollRef}
           style={{
-            flex: 1, // Toma todo el espacio vertical disponible por encima del formulario
-            overflowY: 'auto', // Habilita el scroll vertical aquí
+            flex: 1,
+            overflowY: 'auto',
             paddingRight: isMobile ? '0' : '1rem',
-            paddingBottom: '1rem', // Pequeño padding para evitar que el último mensaje toque el borde del form
+            paddingBottom: '1rem',
             display: 'flex',
             flexDirection: 'column',
             gap: '1rem',
             scrollbarWidth: 'thin',
             scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
-            WebkitOverflowScrolling: 'touch', // Scroll suave en iOS
+            WebkitOverflowScrolling: 'touch',
           }}
         >
           {allMessagesToRender.map((msg, i) => (
-            // Contenedor de cada mensaje (burbuja + adjunto si existe)
-            <div
-              key={`message-block-${i}`}
-              ref={messageRefs[i]} // Ref para el scroll a mensajes específicos
+            <div key={`message-block-${i}`}
+              ref={messageRefs[i]}
               style={{
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.5rem', // Espacio entre adjunto y texto dentro de la misma "burbuja" de mensaje
-                alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', // Alineación derecha/izquierda
-                maxWidth: isMobile ? '90%' : '75%', // Ancho máximo de la burbuja
-                width: 'fit-content', // El ancho se ajusta al contenido hasta el maxWidth
-              }}
-            >
-              {/* CAMBIO: Bloque para MÚLTIPLES adjuntos enviados */}
+                gap: '0.5rem',
+                alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                maxWidth: isMobile ? '90%' : '75%',
+                width: 'fit-content',
+              }}>
               {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
                 <div
                   style={{
-                    alignSelf: 'flex-end', // Siempre a la derecha para mensajes de usuario
+                    alignSelf: 'flex-end',
                     display: 'flex',
-                    flexDirection: 'column', // Los adjuntos se apilan
+                    flexDirection: 'column',
                     gap: '0.5rem',
                     maxWidth: isMobile ? '90%' : '75%',
                   }}
@@ -910,9 +982,9 @@ export default function CiroPage() {
                         padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
                         boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
                         border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default', // Cursor de puntero para imágenes
+                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
                       }}
-                      onClick={() => { // Click para abrir la imagen en grande
+                      onClick={() => {
                         if (attachment.type.startsWith('image/') && attachment.previewUrl) {
                           setSelectedImage(attachment.previewUrl);
                         }
@@ -924,7 +996,7 @@ export default function CiroPage() {
                           alt={`Archivo adjunto: ${attachment.name}`}
                           style={{
                             maxWidth: '100%',
-                            maxHeight: '180px', // Altura máxima para imágenes grandes en el chat
+                            maxHeight: '180px',
                             width: 'auto',
                             height: 'auto',
                             display: 'block',
@@ -943,7 +1015,6 @@ export default function CiroPage() {
                           color: textColor,
                           fontSize: '0.9rem',
                         }}>
-                          {/* Icono genérico para documentos si no es imagen, usando Paperclip para consistencia */}
                           <Paperclip size={24} color={primaryColor} />
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {attachment.name}
@@ -955,19 +1026,18 @@ export default function CiroPage() {
                 </div>
               )}
 
-              {/* Bloque para el texto del mensaje (BURBUJA NORMAL) */}
-              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !(msg.fileAttachments && msg.fileAttachments.length > 0)) && ( // CAMBIO: Muestra el texto si hay texto O no hay adjuntos
+              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !(msg.fileAttachments && msg.fileAttachments.length > 0)) && (
                 <div
                   style={{
                     alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                    background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg, // APLICADO: Fondo sutil
+                    background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
                     color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
                     padding: '0.75rem 1rem',
                     borderRadius: '1.25rem',
                     borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
                     borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
                     maxWidth: '100%',
-                    boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, // APLICADO: Sombra sutil
+                    boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
                     position: 'relative',
                     transition: 'all 0.2s ease',
                     fontSize: isMobile ? '0.95rem' : 'inherit',
@@ -981,7 +1051,7 @@ export default function CiroPage() {
                         : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
                     }
                   />
-                  {msg.role !== 'user' && ( // Botón de guardar en Brain (solo para mensajes del asistente)
+                  {msg.role !== 'user' && (
                     <button
                       onClick={() => saveToBrain(
                         typeof msg.content === 'string'
@@ -994,7 +1064,7 @@ export default function CiroPage() {
                         position: 'absolute',
                         bottom: '-8px',
                         right: '-8px',
-                        backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'), // Color de guardado
+                        backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'),
                         color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'),
                         borderRadius: '50%',
                         padding: '6px',
@@ -1020,22 +1090,22 @@ export default function CiroPage() {
             </div>
           ))}
 
-          {/* 8. También es probable que necesites ajustar el indicador de Typing para que no se muestre cuando el modal está activo */}
           {loading && streamingAssistantText === null && !showActionModal && (
             <div
               style={{
                 alignSelf: 'flex-start',
-                background: assistantBubbleBg, // APLICADO: Fondo sutil
+                background: assistantBubbleBg,
                 color: assistantBubbleText,
                 padding: '0.75rem 1.25rem',
                 borderRadius: '1.25rem',
                 borderTopLeftRadius: '0.5rem',
                 maxWidth: isMobile ? '85%' : '50%',
-                boxShadow: assistantBubbleShadow, // APLICADO: Sombra sutil
+                boxShadow: assistantBubbleShadow,
                 display: 'flex',
                 gap: '0.5rem',
                 alignItems: 'center',
                 justifyContent: 'center',
+                whiteSpace: 'nowrap',
               }}
             >
               <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
@@ -1046,71 +1116,68 @@ export default function CiroPage() {
           )}
         </div>
 
-        {/* Input Form (Always visible at the bottom) */}
         <form
           onSubmit={handleSubmit}
           style={{
-            flexShrink: 0, // Crucial: la barra de entrada no se encoge
+            flexShrink: 0,
             padding: '1rem 0',
             display: 'flex',
-            flexDirection: 'column', // Permite apilar la previsualización del archivo y el input
-            gap: '0.5rem', // Espacio entre previsualización y input
-            alignItems: 'flex-start', // Alinea el contenido a la izquierda
+            flexDirection: 'column',
+            gap: '0.5rem',
+            alignItems: 'flex-start',
             backgroundColor: pageBg,
             borderTop: `1px solid ${borderColor}`,
             transition: 'background-color 0.3s ease, border-color 0.3s ease',
             width: '100%',
-            position: 'relative', // Para el posicionamiento absoluto del modal de adjuntos
-            marginTop: 'auto', // Empuja el formulario hacia el fondo en un contenedor flex column
+            position: 'relative',
+            marginTop: 'auto',
           }}
         >
-          {/* Input de archivo oculto */}
           <input
             type="file"
             ref={fileInputRef}
             onChange={onFileChange}
             style={{ display: 'none' }}
-            multiple // CAMBIO: Permite la selección de múltiples archivos
+            multiple
           />
 
-          {/* CAMBIO: Previsualización de archivos adjuntos (si hay alguno) */}
           {attachedFiles.length > 0 && (
             <div style={{
               display: 'flex',
-              flexWrap: 'wrap', // Permite que las previsualizaciones salten de línea
-              gap: '0.5rem', // Espacio entre las miniaturas
-              marginBottom: '0.5rem', // Espacio por debajo de las previsualizaciones
+              flexWrap: 'wrap',
+              gap: '0.5rem',
+              marginBottom: '0.5rem',
             }}>
               {attachedFiles.map((file, index) => (
                 <div key={`preview-${index}`} style={{
                   display: 'flex',
                   alignItems: 'center',
-                  padding: '0.4rem 0.6rem', // Padding reducido para hacerlo más compacto
-                  gap: '0.5rem', // Espacio reducido
-                  backgroundColor: darkMode ? '#2d3748' : '#fff', // Fondo adaptado
+                  padding: '0.4rem 0.6rem',
+                  gap: '0.5rem',
+                  backgroundColor: darkMode ? '#2d3748' : '#fff',
                   border: `1px solid ${modalBorder}`,
-                  borderRadius: '0.5rem', // Bordes redondeados más pequeños
-                  maxWidth: isMobile ? '80%' : '350px', // Ancho máximo responsivo
+                  borderRadius: '0.5rem',
+                  maxWidth: isMobile ? '80%' : '350px',
                   boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
                   transition: 'all 0.2s ease',
                 }}>
                   {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
                     <img src={attachedFilePreviews[index]} alt="Preview" style={{
-                      width: '24px', // Tamaño de miniatura
-                      height: '24px', // Tamaño de miniatura
+                      width: '24px',
+                      height: '24px',
                       objectFit: 'cover',
-                      borderRadius: '0.25rem', // Bordes de imagen más pequeños
+                      borderRadius: '0.25rem',
                       flexShrink: 0
                     }} />
                   ) : (
-                    <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} /> // Icono más pequeño para documento
+                    <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
                   )}
                   <span style={{
                     flexGrow: 1,
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
-                    fontSize: '0.8rem', // Tamaño de fuente más pequeño
+                    fontSize: '0.8rem',
                     color: textColor,
                   }}>
                     {file.name}
@@ -1126,7 +1193,7 @@ export default function CiroPage() {
                       border: 'none',
                       color: textColor,
                       cursor: 'pointer',
-                      padding: '0.1rem', // Padding del botón X
+                      padding: '0.1rem',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -1136,16 +1203,14 @@ export default function CiroPage() {
                     }}
                     title="Eliminar adjunto"
                   >
-                    <XCircle size={14} /> {/* Tamaño del icono X */}
+                    <XCircle size={14} />
                   </button>
                 </div>
               ))}
             </div>
           )}
 
-          {/* Contenedor del input de texto y botones de acción */}
           <div style={{ display: 'flex', width: '100%', gap: '0.75rem', alignItems: 'flex-end' }}>
-            {/* Botón de adjuntar */}
             <button
               type="button"
               onClick={() => setShowAttachModal(!showAttachModal)}
@@ -1170,28 +1235,27 @@ export default function CiroPage() {
               <Paperclip size={24} />
             </button>
 
-            {/* Textarea de entrada de mensaje */}
             <textarea
               ref={inputRef}
               name="msg"
               placeholder={t('ciroPage.typeQuestionPlaceholder')}
-              disabled={loading}
+              disabled={loading || !!showActionModal}
               rows={1}
               style={{
                 flex: 1,
-                padding: '1rem 1.25rem', // Padding interior consistente
-                borderRadius: '1.5rem', // Bordes redondeados
+                padding: '1rem 1.25rem',
+                borderRadius: '1.5rem',
                 border: `1px solid ${borderColor}`,
                 fontSize: '1rem',
-                backgroundColor: darkMode ? '#2d3748' : '#fff', // Fondo adaptado
+                backgroundColor: darkMode ? '#2d3748' : '#fff',
                 color: textColor,
                 boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)',
                 transition: 'all 0.2s ease',
                 outline: 'none',
                 resize: 'none',
-                minHeight: '2.8rem', // Altura mínima para una línea
-                maxHeight: '150px', // Altura máxima antes de que aparezca el scroll interno
-                overflowY: 'auto', // Scroll interno del textarea
+                minHeight: '2.8rem',
+                maxHeight: '150px',
+                overflowY: 'auto',
                 scrollbarWidth: 'thin',
                 scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
               }}
@@ -1203,19 +1267,18 @@ export default function CiroPage() {
                 e.target.style.borderColor = borderColor;
                 e.target.style.boxShadow = 'inset 0 1px 3px rgba(0,0,0,0.05)';
               }}
-              onInput={(e) => { // Auto-resize del textarea
+              onInput={(e) => {
                 const target = e.target as HTMLTextAreaElement;
                 target.style.height = 'auto';
                 target.style.height = `${target.scrollHeight}px`;
               }}
-              onKeyDown={handleKeyDown} // APLICADO: Envío al presionar Enter
+              onKeyDown={handleKeyDown}
             />
-            {/* Botón de enviar */}
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !!showActionModal}
               style={{
-                background: primaryColor, // Usa primaryColor para el botón de enviar de Ciro
+                background: ciroGradient,
                 color: '#fff',
                 border: 'none',
                 padding: '0.8rem',
@@ -1223,28 +1286,27 @@ export default function CiroPage() {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                cursor: loading ? 'not-allowed' : 'pointer',
+                cursor: (loading || !!showActionModal) ? 'not-allowed' : 'pointer',
                 boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                 transition: 'all 0.2s ease',
                 flexShrink: 0,
                 userSelect: 'none',
               }}
-              onMouseEnter={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
-              onMouseLeave={e => { if (!loading) e.currentTarget.style.transform = 'scale(1)'; }}
-              onMouseDown={e => { if (!loading) e.currentTarget.style.transform = 'scale(0.95)'; }}
-              onMouseUp={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseEnter={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseLeave={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1)'; }}
+              onMouseDown={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(0.95)'; }}
+              onMouseUp={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
             >
               <Send size={20} />
             </button>
-          </div> {/* Fin del contenedor del input y botones */}
+          </div>
 
-          {/* Modal de adjuntar (posicionamiento absoluto relativo al form) */}
           {showAttachModal && (
             <div
               style={{
                 position: 'absolute',
-                bottom: 'calc(100% + 10px)', // Posicionado encima del formulario
-                left: '0', // Alineado a la izquierda del formulario
+                bottom: 'calc(100% + 10px)',
+                left: '0',
                 backgroundColor: modalBg,
                 border: `1px solid ${modalBorder}`,
                 borderRadius: '0.75rem',
@@ -1252,9 +1314,9 @@ export default function CiroPage() {
                 padding: '0.75rem',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.5rem', // Espacio reducido en el modal
+                gap: '0.5rem',
                 zIndex: 101,
-                minWidth: '160px', // Ancho mínimo reducido
+                minWidth: '160px',
                 transition: 'all 0.2s ease',
                 opacity: 0,
                 animation: 'fadeInUp 0.3s forwards',
@@ -1278,12 +1340,12 @@ export default function CiroPage() {
                   display: 'flex',
                   alignItems: 'center',
                   gap: '0.75rem',
-                  padding: '0.6rem 0.8rem', // Padding reducido
+                  padding: '0.6rem 0.8rem',
                   borderRadius: '0.5rem',
                   border: 'none',
                   background: 'none',
                   color: textColor,
-                  fontSize: '0.95rem', // Fuente ligeramente más pequeña
+                  fontSize: '0.95rem',
                   cursor: 'pointer',
                   transition: 'background-color 0.2s ease',
                   userSelect: 'none',
@@ -1293,20 +1355,17 @@ export default function CiroPage() {
               >
                 <Image size={20} /> Imágenes
               </button>
-              {/* Botón de Documentos eliminado según la última instrucción */}
             </div>
           )}
         </form>
       </section>
 
-      {/* 8. Renderizar ActionModalManager: */}
-      {/* ⭐ RENDERIZADO CENTRALIZADO DE MODALES DE ACCIÓN ⭐ */}
-      <ActionModalManager 
-        modalState={showActionModal} 
-        onClose={handleModalCloseAndAssistantResponse} 
+      <ActionModalManager
+        modalState={showActionModal}
+        onModalAction={handleModalCloseAndAssistantResponse}
+        t={t}
       />
 
-      {/* CAMBIO: Modal para ver imagen en grande */}
       {selectedImage && (
         <div
           style={{
@@ -1315,15 +1374,15 @@ export default function CiroPage() {
             left: 0,
             width: '100%',
             height: '100%',
-            backgroundColor: 'rgba(0, 0, 0, 0.85)', // Fondo oscuro y semi-transparente
+            backgroundColor: 'rgba(0, 0, 0, 0.85)',
             display: 'flex',
             justifyContent: 'center',
             alignItems: 'center',
-            zIndex: 200, // Por encima de todo
-            backdropFilter: 'blur(5px)', // Efecto de desenfoque
+            zIndex: 200,
+            backdropFilter: 'blur(5px)',
             animation: 'fadeIn 0.3s forwards',
           }}
-          onClick={() => setSelectedImage(null)} // Cerrar al hacer clic fuera de la imagen
+          onClick={() => setSelectedImage(null)}
         >
           <style>{`
             @keyframes fadeIn {
@@ -1343,7 +1402,7 @@ export default function CiroPage() {
               userSelect: 'none',
               animation: 'zoomIn 0.3s forwards',
             }}
-            onClick={(e) => e.stopPropagation()} // Evitar que el clic en la imagen cierre el modal
+            onClick={(e) => e.stopPropagation()}
           />
           <style>{`
             @keyframes zoomIn {
