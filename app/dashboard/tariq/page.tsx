@@ -112,20 +112,20 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
 
   if (!SpecificModal) {
     console.warn(`No hay componente de modal definido para la función: ${modalState.functionName}. Cerrando el modal.`);
-    // Si no hay un componente de modal específico, cerramos el modal.
-    // Podrías añadir un modal genérico de fallback aquí.
     return null;
   }
 
-  const detailsToPass = modalState.result.action_details || modalState.result;
+  // ⭐ CAMBIO QUIRÚRGICO: Acceder a action_details de forma más segura.
+  // modalState.result puede ser undefined si el modal se abre antes de la ejecución de la acción.
+  // En ese caso, pasamos un objeto vacío.
+  const detailsToPass = modalState.result && modalState.result.action_details ? modalState.result.action_details : {};
 
   return (
     <SpecificModal
       isOpen={true}
-      // ⭐ MODIFICADO: Las funciones onConfirm y onCancel pasan el estado y los argumentos al ActionModalManager ⭐
       onConfirm={(modifiedArgs: ModifiedToolArgs) => onModalAction('confirmed', modifiedArgs, modalState)}
       onCancel={() => onModalAction('cancelled', undefined, modalState)}
-      actionDetails={detailsToPass}
+      actionDetails={detailsToPass} // Pasa los detalles procesados
       initialArgs={modalState.arguments}
       t={t} // Pasa la función de traducción
     />
@@ -153,7 +153,7 @@ export default function TariqPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   // messageRefs ajustado para el nuevo esquema de claves y posibles bloques de archivo
-  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length)); // CAMBIO: Adaptado para múltiples adjuntos
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
 
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
@@ -312,94 +312,105 @@ export default function TariqPage() {
   ) => {
     setShowActionModal(null); // Primero, cierra el modal visualmente
 
-    if (status === 'cancelled') {
-      // Si el usuario CANCELÓ, no hacemos ninguna llamada al backend adicional.
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: assistantName.toLowerCase() as Role,
-          content: t('tariqPage.actionCancelled') || 'Acción cancelada por el usuario.',
-        },
-      ]);
-      setLoading(false); // Asegúrate de que no quede en estado de carga
-      setStreamingAssistantText(null);
-      return; // Termina la función aquí
-    }
-
-    // Si status es 'confirmed', continuamos con la lógica existente de llamar al backend
     if (!user || !user.id || !originalModalState) {
-      console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante para generar respuesta tras confirmación.');
-      setLoading(false);
-      return;
+        console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante para generar respuesta tras confirmación/cancelación.');
+        setLoading(false);
+        return;
     }
 
     setLoading(true); // Muestra el indicador de carga
     setStreamingAssistantText(null); // Limpia texto de streaming previo
 
     let accumulatedContent = '';
+    const currentUserId = user.id;
 
     try {
-      const prevHistory = messages.slice(-10)
-        .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-        .map(m => ({
-          role: m.role,
-          content: typeof m.content === 'string'
-            ? m.content
-            : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-        }));
+        const prevHistory = messages.slice(-10)
+            .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+            .map(m => ({
+                role: m.role,
+                content: typeof m.content === 'string'
+                    ? m.content
+                    : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+            }));
 
-      // El prompt interno informa al LLM que la acción ha sido completada.
-      // Incluimos los argumentos modificados o los originales si no se modificaron.
-      const internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. El resultado preliminar fue: ${JSON.stringify(originalModalState.result)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
+        let requestBody: {
+            prompt: string;
+            userId: string;
+            history: any[];
+            files?: { base64: string; name: string; type: string; }[];
+            isModalConfirmation?: boolean;
+            isModalCancelled?: boolean; // ⭐ CAMBIO CLAVE: Nuevo flag para la cancelación
+            confirmedAction?: {
+                functionName: string;
+                arguments: ModifiedToolArgs;
+            };
+        };
 
-      const res = await fetch('/api/tariq', { // <--- RUTA CORRECTA: /api/tariq
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          prompt: internalPrompt, // El prompt interno para el LLM
-          userId: user.id,
-          history: prevHistory, // Historial conversacional
-          isModalConfirmation: true, // FLAG CLAVE: Es una confirmación de modal
-          // ⭐ NUEVO: Envía la acción confirmada con los argumentos finales ⭐
-          confirmedAction: {
-            functionName: originalModalState.functionName,
-            arguments: modifiedArgs || originalModalState.arguments, // Usa los argumentos modificados o los originales
-          },
-          files: attachedFiles, // Asegúrate de reenviar los archivos si la herramienta los necesita
-        }),
-      });
+        if (status === 'cancelled') {
+            console.log("ℹ️ Frontend: Acción de modal CANCELADA por el usuario. Notificando al backend.");
+            // ⭐ CAMBIO CLAVE: Enviar al backend un prompt de cancelación
+            requestBody = {
+                prompt: `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}' con los detalles preliminares: ${JSON.stringify(originalModalState.arguments)}.`,
+                userId: currentUserId,
+                history: prevHistory,
+                isModalCancelled: true, // ⭐ FLAG CLAVE para el backend ⭐
+            };
+        } else { // status === 'confirmed'
+            console.log("ℹ️ Frontend: Acción de modal CONFIRMADA por el usuario. Enviando argumentos modificados al backend.");
+            // El prompt interno informa al LLM que la acción ha sido confirmada con los argumentos finales.
+            // ⭐ Asegúrate de que este JSON.stringify(modifiedArgs) es lo que askCoreAI.ts espera parsear
+            const internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
 
-      if (!res.ok) {
-        let errorData;
-        try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
-        throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
-      }
-
-      const reader = res.body!.getReader();
-      const decoder = new TextDecoder();
-
-      const readStream = async () => {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) { break; }
-          const chunk = decoder.decode(value, { stream: true });
-          accumulatedContent += chunk;
-          setStreamingAssistantText(accumulatedContent);
+            requestBody = {
+                prompt: internalPrompt, // El prompt interno para el LLM
+                userId: currentUserId,
+                history: prevHistory, // Historial conversacional
+                isModalConfirmation: true, // FLAG CLAVE: Es una confirmación de modal
+                // ⭐ NUEVO: Envía la acción confirmada con los argumentos finales ⭐
+                confirmedAction: {
+                    functionName: originalModalState.functionName,
+                    arguments: modifiedArgs || originalModalState.arguments, // Usa los argumentos modificados o los originales
+                },
+                files: attachedFiles, // Asegúrate de reenviar los archivos si la herramienta los necesita
+            };
         }
-      };
-      await readStream();
 
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-      setStreamingAssistantText(null);
-      setLoading(false);
+        const res = await fetch('/api/tariq', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody),
+        });
+
+        if (!res.ok) {
+            let errorData;
+            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+        }
+
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+
+        const readStream = async () => {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) { break; }
+                const chunk = decoder.decode(value, { stream: true });
+                accumulatedContent += chunk;
+                setStreamingAssistantText(accumulatedContent);
+            }
+        };
+        await readStream();
+
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        setStreamingAssistantText(null);
+        setLoading(false);
 
     } catch (error: any) {
-      console.error('Error al generar respuesta del asistente después del modal:', error);
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: `Lo siento, no pude generar una confirmación de la acción. Hubo un error: ${error.message || 'Error desconocido'}` }]);
-      setStreamingAssistantText(null);
-      setLoading(false);
+        console.error('Error al generar respuesta del asistente después del modal:', error);
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: `Lo siento, no pude generar una respuesta sobre la acción. Hubo un error: ${error.message || 'Error desconocido'}` }]);
+        setStreamingAssistantText(null);
+        setLoading(false);
     } finally {
         setAttachedFiles([]); // Limpia los archivos adjuntos después de cualquier operación confirmada o cancelada
         setAttachedFilePreviews([]);
@@ -739,7 +750,7 @@ export default function TariqPage() {
           borderRight: isMobile ? 'none' : `1px solid ${borderColor}`,
           transition: 'left 0.3s ease, background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
           zIndex: 100,
-          boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none',
+          boxShadow: '0 0 20px rgba(0,0,0,0.3)', // Box shadow consistent across mobile/desktop when open
           flexShrink: 0,
           overflowY: isMobile ? 'auto' : 'hidden',
         }}
@@ -1093,6 +1104,7 @@ export default function TariqPage() {
                 gap: '0.5rem',
                 alignItems: 'center',
                 justifyContent: 'center',
+                whiteSpace: 'nowrap', // Added to keep dots on one line
               }}
             >
               <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
@@ -1360,7 +1372,7 @@ export default function TariqPage() {
       {/* ⭐ RENDERIZADO CENTRALIZADO DE MODALES DE ACCIÓN ⭐ */}
       <ActionModalManager
         modalState={showActionModal}
-        onModalAction={handleModalCloseAndAssistantResponse} // ⭐ MODIFICADO: Cambiado a onModalAction ⭐
+        onModalAction={handleModalCloseAndAssistantResponse}
         t={t}
       />
 
