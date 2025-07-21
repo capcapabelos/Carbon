@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
-import { useMessageRefs } => '@/hooks/useMessageRefs';
+import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
@@ -694,78 +694,36 @@ export default function ThaliaPage() {
     allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: streamingAssistantText });
   }
 
-  return (
-    <div
-      style={{
-        display: 'flex',
-        height: '100vh',
-        background: pageBg,
-        color: textColor,
-        fontFamily: `'Inter', 'Segoe UI', sans-serif`,
-        borderRadius: isMobile ? '0' : '1rem',
-        overflow: 'hidden',
-        transition: 'background 0.3s ease, color 0.3s ease, border-radius 0.3s ease',
-        boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)',
-        flexDirection: isMobile ? 'column' : 'row',
-      }}
-    >
-      {isMobile && !showMobileSidebar && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '1rem',
-            backgroundColor: pageBg,
-            borderBottom: `1px solid ${borderColor}`,
-            flexShrink: 0,
-          }}
-        >
-          <button
-            onClick={() => setShowMobileSidebar(true)}
-            aria-label="Open chat history"
-            style={{
-              background: 'none',
-              border: 'none',
-              color: textColor,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-            }}
-          >
-            <Menu size={24} />
-            <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{assistantName}</span>
-          </button>
-        </div>
-      )}
-
-      <aside
+    return (
+      <div
         style={{
-          width: isMobile ? '100%' : '300px',
-          minWidth: isMobile ? '100%' : '280px',
-          height: isMobile ? '100vh' : '100%',
-          position: 'fixed', // Fixed for mobile sidebar
-          top: 0,
-          left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0', // Position on/off screen for mobile
-          background: sidebarBg,
-          color: textColor,
-          padding: '2rem 1.5rem',
           display: 'flex',
-          flexDirection: 'column',
-          borderRight: isMobile ? 'none' : `1px solid ${borderColor}`,
-          transition: 'left 0.3s ease, background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
-          zIndex: 100,
-          boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none', // Shadow for mobile sidebar
-          flexShrink: 0,
-          overflowY: isMobile ? 'auto' : 'hidden', // Sidebar can scroll on mobile if content is long
+          height: '100vh',
+          background: pageBg,
+          color: textColor,
+          fontFamily: `'Inter', 'Segoe UI', sans-serif`,
+          borderRadius: isMobile ? '0' : '1rem',
+          overflow: 'hidden',
+          transition: 'background 0.3s ease, color 0.3s ease, border-radius 0.3s ease',
+          boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)',
+          flexDirection: isMobile ? 'column' : 'row',
         }}
       >
-        {isMobile && (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
+        {isMobile && !showMobileSidebar && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '1rem',
+              backgroundColor: pageBg,
+              borderBottom: `1px solid ${borderColor}`,
+              flexShrink: 0,
+            }}
+          >
             <button
-              onClick={() => setShowMobileSidebar(false)}
-              aria-label="Close chat history"
+              onClick={() => setShowMobileSidebar(true)}
+              aria-label="Open chat history"
               style={{
                 background: 'none',
                 border: 'none',
@@ -776,659 +734,699 @@ export default function ThaliaPage() {
                 gap: '0.5rem',
               }}
             >
-              <ArrowLeft size={24} />
-              <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{t('thaliaPage.historyTitle')}</span>
+              <Menu size={24} />
+              <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{assistantName}</span>
             </button>
           </div>
         )}
-
-        <div>
-          <div
-            style={{
-              width: '100%',
-              height: '160px',
-              backgroundColor: darkMode ? '#262626' : '#FFFFFF',
-              borderRadius: '1.25rem',
-              marginBottom: '1.5rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontWeight: 600,
-              fontSize: '1.1rem',
-              color: darkMode ? '#A0A0A0' : '#6B7280',
-              boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
-              transition: 'background-color 0.3s ease, color 0.3s ease',
-            }}
-          >
-            [ Thalia Image Placeholder ]
-          </div>
-
-          <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem', color: textColor }}>{assistantName}</h2>
-          <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5, color: textColor }}>
-            {t('thaliaPage.assistantRole')}
-          </p>
-
-          <button
-            onClick={handleNewChat}
-            style={{
-              marginTop: '2rem',
-              marginBottom: '1rem',
-              padding: '0.8rem 1.25rem',
-              background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff',
-              color: darkMode ? '#fff' : primaryColor,
-              borderRadius: '0.75rem',
-              border: `1px solid ${darkMode ? '#4a5568' : accentColor}`,
-              fontWeight: 600,
-              cursor: 'pointer',
-              width: '100%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.5rem',
-              transition: 'all 0.2s ease',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
-              userSelect: 'none',
-            }}
-            onMouseEnter={e => {
-              e.currentTarget.style.transform = 'translateY(-2px)';
-              e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)';
-            }}
-            onMouseLeave={e => {
-              e.currentTarget.style.transform = 'translateY(0)';
-              e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)';
-            }}
-          >
-            <Sparkles size={18} /> {t('thaliaPage.newChatButton')}
-          </button>
-        </div>
-
-        <div
+  
+        <aside
           style={{
-            flex: 1,
-            marginTop: '2rem',
-            overflowY: 'auto',
-            paddingRight: '0.5rem',
-            scrollbarWidth: 'thin',
-            scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
-          }}
-        >
-          <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1rem', color: textColor }}>{t('thaliaPage.historyTitle')}</h4>
-          <ul style={{ listStyle: 'none', padding: 0 }}>
-            {historyItems.map((item, idx) => (
-              <li key={idx} style={{ marginBottom: '0.75rem' }}>
-                <button
-                  onClick={() => scrollToMessage(item.index)}
-                  style={{
-                    display: 'block',
-                    width: '100%',
-                    textAlign: 'left',
-                    padding: '0.6rem 0.75rem',
-                    background: 'none',
-                    border: 'none',
-                    borderRadius: '0.5rem',
-                    color: textColor,
-                    fontSize: '0.875rem',
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    transition: 'background-color 0.2s ease, color 0.2s ease',
-                    userSelect: 'none',
-                  }}
-                  onMouseEnter={e => {
-                    e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
-                    e.currentTarget.style.color = darkMode ? '#FFFFFF' : '#1F2937';
-                  }}
-                  onMouseLeave={e => {
-                    e.currentTarget.style.backgroundColor = 'transparent';
-                    e.currentTarget.style.color = textColor;
-                  }}
-                >
-                  {item.summary}
-                </button>
-              </li>
-            ))}
-            {historyItems.length === 0 && (
-              <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
-                {t('thaliaPage.noHistory')}
-              </p>
-            )}
-          </ul>
-        </div>
-      </aside>
-
-      <section
-        style={{
-          flex: 1,
-          display: isMobile && showMobileSidebar ? 'none' : 'flex',
-          flexDirection: 'column',
-          padding: isMobile ? '1rem' : '2.5rem 3rem',
-          paddingTop: isMobile ? '1rem' : '2.5rem',
-          background: pageBg,
-          transition: 'background 0.3s ease',
-          width: isMobile ? '100%' : 'auto',
-          minWidth: 0,
-          overflow: 'hidden',
-          position: 'relative',
-        }}
-      >
-        {!isMobile && (
-          <div style={{ flexShrink: 0, marginBottom: '2rem' }}>
-            <h1
-              style={{
-                fontSize: '2.8rem',
-                fontWeight: 800,
-                marginBottom: '0.5rem',
-                color: textColor,
-                letterSpacing: '-0.03em',
-              }}
-            >
-              {t('thaliaPage.initialGreeting', { assistantName: assistantName })}
-            </h1>
-          </div>
-        )}
-
-        <div
-          ref={scrollRef}
-          style={{
-            flex: 1,
-            overflowY: 'auto',
-            paddingRight: isMobile ? '0' : '1rem',
-            paddingBottom: '1rem',
+            width: isMobile ? '100%' : '300px',
+            minWidth: isMobile ? '100%' : '280px',
+            height: isMobile ? '100vh' : '100%',
+            position: isMobile ? 'fixed' : 'relative',
+            top: 0,
+            left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
+            background: sidebarBg,
+            color: textColor,
+            padding: '2rem 1.5rem',
             display: 'flex',
             flexDirection: 'column',
-            gap: '1rem',
-            scrollbarWidth: 'thin',
-            scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
-            WebkitOverflowScrolling: 'touch',
+            borderRight: isMobile ? 'none' : `1px solid ${borderColor}`,
+            transition: 'left 0.3s ease, background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
+            zIndex: 100,
+            boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none',
+            flexShrink: 0,
+            overflowY: isMobile ? 'auto' : 'hidden',
           }}
         >
-          {allMessagesToRender.map((msg, i) => (
+          {isMobile && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
+              <button
+                onClick={() => setShowMobileSidebar(false)}
+                aria-label="Close chat history"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: textColor,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                }}
+              >
+                <ArrowLeft size={24} />
+                <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{t('sofiaPage.historyTitle')}</span>
+              </button>
+            </div>
+          )}
+  
+          <div>
             <div
-              key={`message-block-${i}`}
-              ref={messageRefs[i]}
               style={{
+                width: '100%',
+                height: '160px',
+                backgroundColor: darkMode ? '#262626' : '#FFFFFF',
+                borderRadius: '1.25rem',
+                marginBottom: '1.5rem',
                 display: 'flex',
-                flexDirection: 'column',
-                gap: '0.5rem',
-                alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                maxWidth: isMobile ? '90%' : '75%',
-                width: 'fit-content',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontWeight: 600,
+                fontSize: '1.1rem',
+                color: darkMode ? '#A0A0A0' : '#6B7280',
+                boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
+                transition: 'background-color 0.3s ease, color 0.3s ease',
               }}
             >
-              {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
-                <div
-                  style={{
-                    alignSelf: 'flex-end',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '0.5rem',
-                    maxWidth: isMobile ? '90%' : '75%',
-                  }}
-                >
-                  {msg.fileAttachments.map((attachment, idx) => (
-                    <div
-                      key={`attachment-${i}-${idx}`}
-                      style={{
-                        borderRadius: '0.75rem',
-                        overflow: 'hidden',
-                        backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
-                        padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
-                        boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
-                        border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
-                      }}
-                      onClick={() => {
-                        if (attachment.type.startsWith('image/') && attachment.previewUrl) {
-                          setSelectedImage(attachment.previewUrl);
-                        }
-                      }}
-                    >
-                      {attachment.previewUrl && attachment.type.startsWith('image/') ? (
-                        <img
-                          src={attachment.previewUrl}
-                          alt={`Archivo adjunto: ${attachment.name}`}
-                          style={{
-                            maxWidth: '100%',
-                            maxHeight: '180px',
-                            width: 'auto',
-                            height: 'auto',
-                            display: 'block',
-                            borderRadius: '0.4rem',
-                            objectFit: 'contain',
-                            boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
-                            border: 'none',
-                          }}
-                        />
-                      ) : (
-                        <div style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.75rem',
-                          flexGrow: 1,
-                          color: textColor,
-                          fontSize: '0.9rem',
-                        }}>
-                          <Paperclip size={24} color={primaryColor} />
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {attachment.name}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
+              [ Sofia Image Placeholder ]
+            </div>
+  
+            <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem', color: textColor }}>{assistantName}</h2>
+            <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5, color: textColor }}>
+              {t('sofiaPage.assistantRole')}
+            </p>
+  
+            <button
+              onClick={handleNewChat}
+              style={{
+                marginTop: '2rem',
+                marginBottom: '1rem',
+                padding: '0.8rem 1.25rem',
+                background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff',
+                color: darkMode ? '#fff' : primaryColor,
+                borderRadius: '0.75rem',
+                border: `1px solid ${darkMode ? '#4a5568' : accentColor}`,
+                fontWeight: 600,
+                cursor: 'pointer',
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.5rem',
+                transition: 'all 0.2s ease',
+                boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
+                userSelect: 'none',
+              }}
+              onMouseEnter={e => {
+                e.currentTarget.style.transform = 'translateY(-2px)';
+                e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)';
+              }}
+              onMouseLeave={e => {
+                e.currentTarget.style.transform = 'translateY(0)';
+                e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)';
+              }}
+            >
+              <Sparkles size={18} /> {t('sofiaPage.newChatButton')}
+            </button>
+          </div>
+  
+          <div
+            style={{
+              flex: 1,
+              marginTop: '2rem',
+              overflowY: 'auto',
+              paddingRight: '0.5rem',
+              scrollbarWidth: 'thin',
+              scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+            }}
+          >
+            <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1rem', color: textColor }}>{t('sofiaPage.historyTitle')}</h4>
+            <ul style={{ listStyle: 'none', padding: 0 }}>
+              {historyItems.map((item, idx) => (
+                <li key={idx} style={{ marginBottom: '0.75rem' }}>
+                  <button
+                    onClick={() => scrollToMessage(item.index)}
+                    style={{
+                      display: 'block',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '0.6rem 0.75rem',
+                      background: 'none',
+                      border: 'none',
+                      borderRadius: '0.5rem',
+                      color: textColor,
+                      fontSize: '0.875rem',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      transition: 'background-color 0.2s ease, color 0.2s ease',
+                      userSelect: 'none',
+                    }}
+                    onMouseEnter={e => {
+                      e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
+                      e.currentTarget.style.color = darkMode ? '#FFFFFF' : '#1F2937';
+                    }}
+                    onMouseLeave={e => {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                      e.currentTarget.style.color = textColor;
+                    }}
+                  >
+                    {item.summary}
+                  </button>
+                </li>
+              ))}
+              {historyItems.length === 0 && (
+                <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
+                  {t('sofiaPage.noHistory')}
+                </p>
               )}
-
-              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !(msg.fileAttachments && msg.fileAttachments.length > 0)) && (
-                <div
-                  style={{
-                    alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                    background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
-                    color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
-                    padding: '0.75rem 1rem',
-                    borderRadius: '1.25rem',
-                    borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
-                    borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
-                    maxWidth: '100%',
-                    boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
-                    position: 'relative',
-                    transition: 'all 0.2s ease',
-                    fontSize: isMobile ? '0.95rem' : 'inherit',
-                    wordBreak: 'break-word',
-                  }}
-                >
-                  <MarkdownMessage
-                    text={
-                      typeof msg.content === 'string'
-                        ? msg.content
-                        : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
-                    }
-                  />
-                  {msg.role !== 'user' && (
-                    <button
-                      onClick={() => saveToBrain(
+            </ul>
+          </div>
+        </aside>
+  
+        <section
+          style={{
+            flex: 1,
+            display: isMobile && showMobileSidebar ? 'none' : 'flex',
+            flexDirection: 'column',
+            padding: isMobile ? '1rem' : '2.5rem 3rem',
+            paddingTop: isMobile ? '1rem' : '2.5rem',
+            background: pageBg,
+            transition: 'background 0.3s ease',
+            width: isMobile ? '100%' : 'auto',
+            minWidth: 0,
+            overflow: 'hidden',
+            position: 'relative',
+          }}
+        >
+          {!isMobile && (
+            <div style={{ flexShrink: 0, marginBottom: '2rem' }}>
+              <h1
+                style={{
+                  fontSize: '2.8rem',
+                  fontWeight: 800,
+                  marginBottom: '0.5rem',
+                  color: textColor,
+                  letterSpacing: '-0.03em',
+                }}
+              >
+                {t('ThaliaPage.initialGreeting', { assistantName: assistantName })}
+              </h1>
+            </div>
+          )}
+  
+          <div
+            ref={scrollRef}
+            style={{
+              flex: 1,
+              overflowY: 'auto',
+              paddingRight: isMobile ? '0' : '1rem',
+              paddingBottom: '1rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '1rem',
+              scrollbarWidth: 'thin',
+              scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+              WebkitOverflowScrolling: 'touch',
+            }}
+          >
+            {allMessagesToRender.map((msg, i) => (
+              <div key={`message-block-${i}`}
+                ref={messageRefs[i]}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.5rem',
+                  alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                  maxWidth: isMobile ? '90%' : '75%',
+                  width: 'fit-content',
+                }}>
+                {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
+                  <div
+                    style={{
+                      alignSelf: 'flex-end',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.5rem',
+                      maxWidth: isMobile ? '90%' : '75%',
+                    }}
+                  >
+                    {msg.fileAttachments.map((attachment, idx) => (
+                      <div
+                        key={`attachment-${i}-${idx}`}
+                        style={{
+                          borderRadius: '0.75rem',
+                          overflow: 'hidden',
+                          backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
+                          padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
+                          boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
+                          border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
+                          cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
+                        }}
+                        onClick={() => {
+                          if (attachment.type.startsWith('image/') && attachment.previewUrl) {
+                            setSelectedImage(attachment.previewUrl);
+                          }
+                        }}
+                      >
+                        {attachment.previewUrl && attachment.type.startsWith('image/') ? (
+                          <img
+                            src={attachment.previewUrl}
+                            alt={`Archivo adjunto: ${attachment.name}`}
+                            style={{
+                              maxWidth: '100%',
+                              maxHeight: '180px',
+                              width: 'auto',
+                              height: 'auto',
+                              display: 'block',
+                              borderRadius: '0.4rem',
+                              objectFit: 'contain',
+                              boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
+                              border: 'none',
+                            }}
+                          />
+                        ) : (
+                          <div style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.75rem',
+                            flexGrow: 1,
+                            color: textColor,
+                            fontSize: '0.9rem',
+                          }}>
+                            <Paperclip size={24} color={primaryColor} />
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {attachment.name}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+  
+                {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !(msg.fileAttachments && msg.fileAttachments.length > 0)) && (
+                  <div
+                    style={{
+                      alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                      background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
+                      color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
+                      padding: '0.75rem 1rem',
+                      borderRadius: '1.25rem',
+                      borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
+                      borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
+                      maxWidth: '100%',
+                      boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
+                      position: 'relative',
+                      transition: 'all 0.2s ease',
+                      fontSize: isMobile ? '0.95rem' : 'inherit',
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    <MarkdownMessage
+                      text={
                         typeof msg.content === 'string'
                           ? msg.content
-                          : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(''),
-                        i
-                      )}
-                      title="Guardar en Brain"
+                          : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
+                      }
+                    />
+                    {msg.role !== 'user' && (
+                      <button
+                        onClick={() => saveToBrain(
+                          typeof msg.content === 'string'
+                            ? msg.content
+                            : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(''),
+                          i
+                        )}
+                        title="Guardar en Brain"
+                        style={{
+                          position: 'absolute',
+                          bottom: '-8px',
+                          right: '-8px',
+                          backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'),
+                          color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'),
+                          borderRadius: '50%',
+                          padding: '6px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          border: 'none',
+                          cursor: 'pointer',
+                          boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
+                          transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
+                          transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)',
+                          userSelect: 'none',
+                        }}
+                        onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(0.9)')}
+                        onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
+                        onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
+                      >
+                        {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+  
+            {loading && streamingAssistantText === null && !showActionModal && (
+              <div
+                style={{
+                  alignSelf: 'flex-start',
+                  background: assistantBubbleBg,
+                  color: assistantBubbleText,
+                  padding: '0.75rem 1.25rem',
+                  borderRadius: '1.25rem',
+                  borderTopLeftRadius: '0.5rem',
+                  maxWidth: isMobile ? '85%' : '50%',
+                  boxShadow: assistantBubbleShadow,
+                  display: 'flex',
+                  gap: '0.5rem',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
+                <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.2s' }} />
+                <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.4s' }} />
+                <style>{`@keyframes bounce { 0% { transform: translateY(0); opacity: 0.7; } 100% { transform: translateY(-6px); opacity: 1; } }`}</style>
+              </div>
+            )}
+          </div>
+  
+          <form
+            onSubmit={handleSubmit}
+            style={{
+              flexShrink: 0,
+              padding: '1rem 0',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.5rem',
+              alignItems: 'flex-start',
+              backgroundColor: pageBg,
+              borderTop: `1px solid ${borderColor}`,
+              transition: 'background-color 0.3s ease, border-color 0.3s ease',
+              width: '100%',
+              position: 'relative',
+              marginTop: 'auto',
+            }}
+          >
+            <input
+              type="file"
+              ref={fileInputRef}
+              onChange={onFileChange}
+              style={{ display: 'none' }}
+              multiple
+            />
+  
+            {attachedFiles.length > 0 && (
+              <div style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '0.5rem',
+                marginBottom: '0.5rem',
+              }}>
+                {attachedFiles.map((file, index) => (
+                  <div key={`preview-${index}`} style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    padding: '0.4rem 0.6rem',
+                    gap: '0.5rem',
+                    backgroundColor: darkMode ? '#2d3748' : '#fff',
+                    border: `1px solid ${modalBorder}`,
+                    borderRadius: '0.5rem',
+                    maxWidth: isMobile ? '80%' : '350px',
+                    boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
+                    transition: 'all 0.2s ease',
+                  }}>
+                    {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
+                      <img src={attachedFilePreviews[index]} alt="Preview" style={{
+                        width: '24px',
+                        height: '24px',
+                        objectFit: 'cover',
+                        borderRadius: '0.25rem',
+                        flexShrink: 0
+                      }} />
+                    ) : (
+                      <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
+                    )}
+                    <span style={{
+                      flexGrow: 1,
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      fontSize: '0.8rem',
+                      color: textColor,
+                    }}>
+                      {file.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttachedFiles(prev => prev.filter((_, i) => i !== index));
+                        setAttachedFilePreviews(prev => prev.filter((_, i) => i !== index));
+                      }}
                       style={{
-                        position: 'absolute',
-                        bottom: '-8px',
-                        right: '-8px',
-                        backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'),
-                        color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'),
-                        borderRadius: '50%',
-                        padding: '6px',
+                        background: 'none',
+                        border: 'none',
+                        color: textColor,
+                        cursor: 'pointer',
+                        padding: '0.1rem',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        border: 'none',
-                        cursor: 'pointer',
-                        boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
-                        transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
-                        transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)',
+                        borderRadius: '50%',
+                        flexShrink: 0,
                         userSelect: 'none',
                       }}
-                      onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(0.9)')}
-                      onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
-                      onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
+                      title="Eliminar adjunto"
                     >
-                      {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />}
+                      <XCircle size={14} />
                     </button>
-                  )}
-                </div>
-              )}
-            </div>
-          ))}
-
-          {loading && streamingAssistantText === null && !showActionModal && (
-            <div
-              style={{
-                alignSelf: 'flex-start',
-                background: assistantBubbleBg,
-                color: assistantBubbleText,
-                padding: '0.75rem 1.25rem',
-                borderRadius: '1.25rem',
-                borderTopLeftRadius: '0.5rem',
-                maxWidth: isMobile ? '85%' : '50%',
-                boxShadow: assistantBubbleShadow,
-                display: 'flex',
-                gap: '0.5rem',
-                alignItems: 'center',
-                justifyContent: 'center',
-                textAlign: 'center',
-              }}
-            >
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.2s' }} />
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.4s' }} />
-              <style>{`@keyframes bounce { 0% { transform: translateY(0); opacity: 0.7; } 100% { transform: translateY(-6px); opacity: 1; } }`}</style>
-            </div>
-          )}
-        </div>
-
-        <form
-          onSubmit={handleSubmit}
-          style={{
-            flexShrink: 0,
-            padding: '1rem 0',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '0.5rem',
-            alignItems: 'flex-start',
-            backgroundColor: pageBg,
-            borderTop: `1px solid ${borderColor}`,
-            transition: 'background-color 0.3s ease, border-color 0.3s ease',
-            width: '100%',
-            position: 'relative',
-            marginTop: 'auto',
-          }}
-        >
-          <input
-            type="file"
-            ref={fileInputRef}
-            onChange={onFileChange}
-            style={{ display: 'none' }}
-            multiple
-          />
-
-          {attachedFiles.length > 0 && (
-            <div style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: '0.5rem',
-              marginBottom: '0.5rem',
-            }}>
-              {attachedFiles.map((file, index) => (
-                <div key={`preview-${index}`} style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  padding: '0.4rem 0.6rem',
-                  gap: '0.5rem',
-                  backgroundColor: darkMode ? '#2d3748' : '#fff',
-                  border: `1px solid ${modalBorder}`,
-                  borderRadius: '0.5rem',
-                  maxWidth: isMobile ? '80%' : '350px',
-                  boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
-                  transition: 'all 0.2s ease',
-                }}>
-                  {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
-                    <img src={attachedFilePreviews[index]} alt="Preview" style={{
-                      width: '24px',
-                      height: '24px',
-                      objectFit: 'cover',
-                      borderRadius: '0.25rem',
-                      flexShrink: 0
-                    }} />
-                  ) : (
-                    <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
-                  )}
-                  <span style={{
-                    flexGrow: 1,
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    fontSize: '0.8rem',
-                    color: textColor,
-                  }}>
-                    {file.name}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAttachedFiles(prev => prev.filter((_, i) => i !== index));
-                      setAttachedFilePreviews(prev => prev.filter((_, i) => i !== index));
-                    }}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: textColor,
-                      cursor: 'pointer',
-                      padding: '0.1rem',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      borderRadius: '50%',
-                      flexShrink: 0,
-                      userSelect: 'none',
-                    }}
-                    title="Eliminar adjunto"
-                  >
-                    <XCircle size={14} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div style={{ display: 'flex', width: '100%', gap: '0.75rem', alignItems: 'flex-end' }}>
-            <button
-              type="button"
-              onClick={() => setShowAttachModal(!showAttachModal)}
-              style={{
-                background: 'none',
-                border: 'none',
-                color: textColor,
-                padding: '0.6rem',
-                borderRadius: '50%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-                transition: 'background-color 0.2s ease',
-                flexShrink: 0,
-                userSelect: 'none',
-              }}
-              onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-              onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-              title="Adjuntar archivo"
-            >
-              <Paperclip size={24} />
-            </button>
-
-            <textarea
-              ref={inputRef}
-              name="msg"
-              placeholder={t('thaliaPage.typeQuestionPlaceholder')}
-              disabled={loading || !!showActionModal}
-              rows={1}
-              style={{
-                flex: 1,
-                padding: '1rem 1.25rem',
-                borderRadius: '1.5rem',
-                border: `1px solid ${borderColor}`,
-                fontSize: '1rem',
-                backgroundColor: darkMode ? '#2d3748' : '#fff',
-                color: textColor,
-                boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)',
-                transition: 'all 0.2s ease',
-                outline: 'none',
-                resize: 'none',
-                minHeight: '2.8rem',
-                maxHeight: '150px',
-                overflowY: 'auto',
-                scrollbarWidth: 'thin',
-                scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
-              }}
-              onFocus={e => {
-                e.target.style.borderColor = primaryColor;
-                e.target.style.boxShadow = `0 0 0 3px ${primaryColor}40`;
-              }}
-              onBlur={e => {
-                e.target.style.borderColor = borderColor;
-                e.target.style.boxShadow = 'inset 0 1px 3px rgba(0,0,0,0.05)';
-              }}
-              onInput={(e) => {
-                const target = e.target as HTMLTextAreaElement;
-                target.style.height = 'auto';
-                target.style.height = `${target.scrollHeight}px`;
-              }}
-              onKeyDown={handleKeyDown}
-            />
-            <button
-              type="submit"
-              disabled={loading || !!showActionModal}
-              style={{
-                background: thaliaGradient, // ⭐ CAMBIO: Degradado de Thalia ⭐
-                color: '#fff',
-                border: 'none',
-                padding: '0.8rem',
-                borderRadius: '50%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: (loading || !!showActionModal) ? 'not-allowed' : 'pointer',
-                boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
-                transition: 'all 0.2s ease',
-                flexShrink: 0,
-                userSelect: 'none',
-              }}
-              onMouseEnter={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
-              onMouseLeave={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1)'; }}
-              onMouseDown={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(0.95)'; }}
-              onMouseUp={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
-            >
-              <Send size={20} />
-            </button>
-          </div>
-
-          {showAttachModal && (
-            <div
-              style={{
-                position: 'absolute',
-                bottom: 'calc(100% + 10px)',
-                left: '0',
-                backgroundColor: modalBg,
-                border: `1px solid ${modalBorder}`,
-                borderRadius: '0.75rem',
-                boxShadow: '0 4px 15px rgba(0,0,0,0.2)',
-                padding: '0.75rem',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '0.5rem',
-                zIndex: 101,
-                minWidth: '160px',
-                transition: 'all 0.2s ease',
-                opacity: 0,
-                animation: 'fadeInUp 0.3s forwards',
-              }}
-            >
-              <style>{`
-                @keyframes fadeInUp {
-                  from {
-                    opacity: 0;
-                    transform: translateY(10px);
-                  }
-                  to {
-                    opacity: 1;
-                    transform: translateY(0);
-                  }
-                }
-              `}</style>
+                  </div>
+                ))}
+              </div>
+            )}
+  
+            <div style={{ display: 'flex', width: '100%', gap: '0.75rem', alignItems: 'flex-end' }}>
               <button
-                onClick={() => handleAttachFile('image')}
+                type="button"
+                onClick={() => setShowAttachModal(!showAttachModal)}
                 style={{
+                  background: 'none',
+                  border: 'none',
+                  color: textColor,
+                  padding: '0.6rem',
+                  borderRadius: '50%',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '0.75rem',
-                  padding: '0.6rem 0.8rem',
-                  borderRadius: '0.5rem',
-                  border: 'none',
-                  background: 'none',
-                  color: textColor,
-                  fontSize: '0.95rem',
+                  justifyContent: 'center',
                   cursor: 'pointer',
                   transition: 'background-color 0.2s ease',
+                  flexShrink: 0,
                   userSelect: 'none',
                 }}
                 onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
                 onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                title="Adjuntar archivo"
               >
-                <Image size={20} /> Imágenes
+                <Paperclip size={24} />
+              </button>
+  
+              <textarea
+                ref={inputRef}
+                name="msg"
+                placeholder={t('sofiaPage.typeQuestionPlaceholder')}
+                disabled={loading || !!showActionModal}
+                rows={1}
+                style={{
+                  flex: 1,
+                  padding: '1rem 1.25rem',
+                  borderRadius: '1.5rem',
+                  border: `1px solid ${borderColor}`,
+                  fontSize: '1rem',
+                  backgroundColor: darkMode ? '#2d3748' : '#fff',
+                  color: textColor,
+                  boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)',
+                  transition: 'all 0.2s ease',
+                  outline: 'none',
+                  resize: 'none',
+                  minHeight: '2.8rem',
+                  maxHeight: '150px',
+                  overflowY: 'auto',
+                  scrollbarWidth: 'thin',
+                  scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
+                }}
+                onFocus={e => {
+                  e.target.style.borderColor = primaryColor;
+                  e.target.style.boxShadow = `0 0 0 3px ${primaryColor}40`;
+                }}
+                onBlur={e => {
+                  e.target.style.borderColor = borderColor;
+                  e.target.style.boxShadow = 'inset 0 1px 3px rgba(0,0,0,0.05)';
+                }}
+                onInput={(e) => {
+                  const target = e.target as HTMLTextAreaElement;
+                  target.style.height = 'auto';
+                  target.style.height = `${target.scrollHeight}px`;
+                }}
+                onKeyDown={handleKeyDown}
+              />
+              <button
+                type="submit"
+                disabled={loading || !!showActionModal}
+                style={{
+                  background: thaliaGradient,
+                  color: '#fff',
+                  border: 'none',
+                  padding: '0.8rem',
+                  borderRadius: '50%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: (loading || !!showActionModal) ? 'not-allowed' : 'pointer',
+                  boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+                  transition: 'all 0.2s ease',
+                  flexShrink: 0,
+                  userSelect: 'none',
+                }}
+                onMouseEnter={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
+                onMouseLeave={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1)'; }}
+                onMouseDown={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(0.95)'; }}
+                onMouseUp={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              >
+                <Send size={20} />
               </button>
             </div>
-          )}
-        </form>
-      </section>
-
-      <ActionModalManager
-        modalState={showActionModal}
-        onModalAction={handleModalCloseAndAssistantResponse}
-        t={t}
-      />
-
-      {selectedImage && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            width: '100%',
-            height: '100%',
-            backgroundColor: 'rgba(0, 0, 0, 0.85)',
-            display: 'flex',
-            justifyContent: 'center',
-            alignItems: 'center',
-            zIndex: 200,
-            backdropFilter: 'blur(5px)',
-            animation: 'fadeIn 0.3s forwards',
-          }}
-          onClick={() => setSelectedImage(null)}
-        >
-          <style>{`
-            @keyframes fadeIn {
-              from { opacity: 0; }
-              to { opacity: 1; }
-            }
-          `}</style>
-          <img
-            src={selectedImage}
-            alt="Vista previa de la imagen"
+  
+            {showAttachModal && (
+              <div
+                style={{
+                  position: 'absolute',
+                  bottom: 'calc(100% + 10px)',
+                  left: '0',
+                  backgroundColor: modalBg,
+                  border: `1px solid ${modalBorder}`,
+                  borderRadius: '0.75rem',
+                  boxShadow: '0 4px 15px rgba(0,0,0,0.2)',
+                  padding: '0.75rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.5rem',
+                  zIndex: 101,
+                  minWidth: '160px',
+                  transition: 'all 0.2s ease',
+                  opacity: 0,
+                  animation: 'fadeInUp 0.3s forwards',
+                }}
+              >
+                <style>{`
+                  @keyframes fadeInUp {
+                    from {
+                      opacity: 0;
+                      transform: translateY(10px);
+                    }
+                    to {
+                      opacity: 1;
+                      transform: translateY(0);
+                    }
+                  }
+                `}</style>
+                <button
+                  onClick={() => handleAttachFile('image')}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.75rem',
+                    padding: '0.6rem 0.8rem',
+                    borderRadius: '0.5rem',
+                    border: 'none',
+                    background: 'none',
+                    color: textColor,
+                    fontSize: '0.95rem',
+                    cursor: 'pointer',
+                    transition: 'background-color 0.2s ease',
+                    userSelect: 'none',
+                  }}
+                  onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+                  onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                >
+                  <Image size={20} /> Imágenes
+                </button>
+              </div>
+            )}
+          </form>
+        </section>
+  
+        <ActionModalManager
+          modalState={showActionModal}
+          onModalAction={handleModalCloseAndAssistantResponse} // ⭐ CAMBIO QUIRÚRGICO: Usar onModalAction para consistencia ⭐
+          t={t}
+        />
+  
+        {selectedImage && (
+          <div
             style={{
-              maxWidth: '90%',
-              maxHeight: '90%',
-              objectFit: 'contain',
-              borderRadius: '0.75rem',
-              boxShadow: '0 8px 30px rgba(0,0,0,0.5)',
-              userSelect: 'none',
-              animation: 'zoomIn 0.3s forwards',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          />
-          <style>{`
-            @keyframes zoomIn {
-              from { transform: scale(0.9); opacity: 0.8; }
-              to { transform: scale(1); opacity: 1; }
-            }
-          `}</style>
-          <button
-            onClick={() => setSelectedImage(null)}
-            style={{
-              position: 'absolute',
-              top: isMobile ? '10px' : '20px',
-              right: isMobile ? '10px' : '20px',
-              background: 'rgba(255, 255, 255, 0.2)',
-              border: 'none',
-              borderRadius: '50%',
-              padding: '10px',
-              cursor: 'pointer',
-              color: '#fff',
-              fontSize: '1.5rem',
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              width: '100%',
+              height: '100%',
+              backgroundColor: 'rgba(0, 0, 0, 0.85)',
               display: 'flex',
               justifyContent: 'center',
               alignItems: 'center',
-              transition: 'background-color 0.2s ease',
+              zIndex: 200,
+              backdropFilter: 'blur(5px)',
+              animation: 'fadeIn 0.3s forwards',
             }}
-            onMouseEnter={e => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.4)'}
-            onMouseLeave={e => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.2)'}
+            onClick={() => setSelectedImage(null)}
           >
-            <XCircle size={30} />
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
+            <style>{`
+              @keyframes fadeIn {
+                from { opacity: 0; }
+                to { opacity: 1; }
+              }
+            `}</style>
+            <img
+              src={selectedImage}
+              alt="Vista previa de la imagen"
+              style={{
+                maxWidth: '90%',
+                maxHeight: '90%',
+                objectFit: 'contain',
+                borderRadius: '0.75rem',
+                boxShadow: '0 8px 30px rgba(0,0,0,0.5)',
+                userSelect: 'none',
+                animation: 'zoomIn 0.3s forwards',
+              }}
+              onClick={(e) => e.stopPropagation()}
+            />
+            <style>{`
+              @keyframes zoomIn {
+                from { transform: scale(0.9); opacity: 0.8; }
+                to { transform: scale(1); opacity: 1; }
+              }
+            `}</style>
+            <button
+              onClick={() => setSelectedImage(null)}
+              style={{
+                position: 'absolute',
+                top: isMobile ? '10px' : '20px',
+                right: isMobile ? '10px' : '20px',
+                background: 'rgba(255, 255, 255, 0.2)',
+                border: 'none',
+                borderRadius: '50%',
+                padding: '10px',
+                cursor: 'pointer',
+                color: '#fff',
+                fontSize: '1.5rem',
+                display: 'flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                transition: 'background-color 0.2s ease',
+              }}
+              onMouseEnter={e => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.4)'}
+              onMouseLeave={e => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.2)'}
+            >
+              <XCircle size={30} />
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
