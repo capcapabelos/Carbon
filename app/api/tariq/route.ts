@@ -2,18 +2,24 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { askTariq } from '@/lib/ai/clients/askTariq';
-import { detectTariqIntent } from '@/lib/ai/intent/tariq'; // Asumo que tienes este import
+import { detectTariqIntent } from '@/lib/ai/intent/tariq';
 import supabaseAdmin from '@/lib/db/client';
 
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
 import { selectRelevantTools } from '@/lib/ai/tools/selectRelevantTools';
-import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
+// ⭐ Importar SummarizeMessage desde los tipos compartidos ⭐
+import type { ChatMessage, ContentPart, Role, ActionModalState, SummarizeMessage } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
-// ⭐ IMPORTAMOS ActionModalState para poder manejar su retorno ⭐
-import type { ActionModalState } from '@/lib/ai/types';
 
-// Interfaz para los argumentos modificados que vienen del frontend
+
+// ⭐ Elimina esta sección si existe aquí, ya que ahora la importamos: ⭐
+// interface SummarizeMessage {
+//   role: 'user' | 'assistant';
+//   content: string;
+// }
+
+
 interface ModifiedToolArgs {
   summary?: string;
   start_time?: string;
@@ -40,9 +46,7 @@ interface ModifiedToolArgs {
   page_id?: string;
   new_content?: string;
   properties_to_update?: any;
-  // Añade aquí todas las propiedades que puedan ser modificadas en CUALQUIER modal.
 }
-
 
 interface TariqRequest {
   prompt: string;
@@ -53,8 +57,8 @@ interface TariqRequest {
     name: string;
     type: string;
   }[];
-  isModalConfirmation?: boolean; // ⭐ AÑADIDO: Nuevo flag para confirmación de modal ⭐
-  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs; }; // ⭐ NUEVO: Para enviar argumentos modificados desde el modal ⭐
+  isModalConfirmation?: boolean;
+  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs; };
 }
 
 interface AssistantSettings {
@@ -63,21 +67,16 @@ interface AssistantSettings {
 }
 
 export async function POST(req: NextRequest) {
-  // ⭐ MODIFICADO: Desestructurar isModalConfirmation y confirmedAction del cuerpo de la petición ⭐
   const { prompt, userId, history, files, isModalConfirmation, confirmedAction } = await req.json() as TariqRequest;
 
   if (!userId) {
     return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
   }
 
-  // Se permite que el prompt esté vacío si es una confirmación de modal,
-  // ya que el prompt real es "interno" generado por handleModalCloseAndAssistantResponse
   if (!prompt && (!files || files.length === 0) && !isModalConfirmation) {
     return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
   }
 
-  // Si no hay prompt, pero hay archivos, se genera un prompt por defecto para que el LLM sepa que debe analizarlos.
-  // Si es una confirmación de modal, el prompt ya viene generado desde el frontend.
   const effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
 
   const intent = detectTariqIntent(effectivePrompt, true);
@@ -100,6 +99,7 @@ export async function POST(req: NextRequest) {
     console.error('❌ Error general al intentar obtener assistant_settings para Tariq:', err);
   }
 
+  // Ahora `SummarizeMessage` está disponible a través de la importación
   const processedClientHistory: SummarizeMessage[] = history
     ? history
         .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
@@ -156,9 +156,6 @@ export async function POST(req: NextRequest) {
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 
   let toolsToSend: Tool[] = [];
-  // ⭐ MODIFICADO: Solo selecciona tools si NO es confirmación de modal.
-  // Si es una confirmación de modal, no queremos que el LLM proponga nuevas herramientas.
-  // La herramienta ya viene definida en `confirmedAction`.
   if (!isModalConfirmation) {
     toolsToSend = await selectRelevantTools(effectivePrompt);
     console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
@@ -172,21 +169,14 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // ⭐ MODIFICADO: askTariq ahora puede devolver un ReadableStream O un objeto JSON de ActionModalState ⭐
     const responseFromTariq = await askTariq(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation, confirmedAction);
 
-    // ⭐ NUEVA LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
     if (typeof responseFromTariq === 'object' && responseFromTariq !== null && 'type' in responseFromTariq && responseFromTariq.type === 'modal_action') {
         console.log('✅ API: Recibida una acción de modal desde askTariq. Enviando JSON al frontend.');
-        // Si askTariq devuelve un objeto de acción, lo enviamos directamente como JSON.
-        // El frontend interpretará este JSON para mostrar el modal.
         return NextResponse.json(responseFromTariq, { status: 200 });
     } else {
-        // Si askTariq devuelve un ReadableStream (que es el caso para respuestas de texto normales
-        // o cuando una herramienta no requiere modal o falló la validación inicial),
-        // lo enviamos como un stream de texto plano.
         console.log('✅ API: Recibida una respuesta en stream desde askTariq. Enviando stream al frontend.');
-        return new NextResponse(responseFromTariq as ReadableStream, { // 'as ReadableStream' para tipado
+        return new NextResponse(responseFromTariq as ReadableStream, {
             headers: {
                 'Content-Type': 'text/plain',
                 'Cache-Control': 'no-cache',
@@ -196,7 +186,6 @@ export async function POST(req: NextRequest) {
     }
   } catch (err) {
     console.error('❌ Tariq API error:', err);
-    // En caso de error, siempre devuelve un stream de error para que el frontend pueda mostrarlo.
     const errorStream = new ReadableStream({
       start(controller) {
         controller.enqueue(new TextEncoder().encode(`Lo siento, ocurrió un error al procesar tu solicitud: ${err instanceof Error ? err.message : String(err)}`));

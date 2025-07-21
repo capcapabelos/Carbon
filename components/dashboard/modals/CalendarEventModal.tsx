@@ -1,4 +1,7 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
+import { useDarkMode } from '@/context/DarkModeContext';
+import { useLanguage } from '@/context/LanguageContext';
+import { Calendar as CalendarIcon, MapPin, Users, Info } from 'lucide-react'; // Iconos para un toque visual
 
 // Interfaz para los detalles del evento tal como los devuelve tu API interna
 interface ActionDetails {
@@ -7,7 +10,6 @@ interface ActionDetails {
   event_start: string; // Formato ISO 8601
   event_end: string;   // Formato ISO 8601
   event_url?: string;  // URL para ver el evento en Google Calendar
-  // Puedes añadir más campos aquí si tu API los devuelve (ej: location, attendees)
 }
 
 // Interfaz para los argumentos iniciales que el LLM usó para la herramienta
@@ -22,148 +24,231 @@ interface InitialArgs {
 
 interface CalendarEventModalProps {
   isOpen: boolean;
-  onClose: () => void; // Función para cerrar el modal
-  actionDetails: ActionDetails; // Detalles del evento ya creado
-  initialArgs?: InitialArgs; // Argumentos que el LLM usó para crear el evento (opcional, para contexto)
+  onConfirm: (modifiedArgs: InitialArgs) => void;
+  onCancel: () => void;
+  actionDetails: ActionDetails;
+  initialArgs?: InitialArgs;
+  t: (key: string, options?: Record<string, any>) => string; // Asegúrate de pasar 't'
 }
 
 export default function CalendarEventModal({
   isOpen,
-  onClose,
+  onConfirm,
+  onCancel,
   actionDetails,
   initialArgs,
+  t, // Recibe la función de traducción
 }: CalendarEventModalProps) {
-  if (!isOpen) return null; // No renderizar si no está abierto
+  if (!isOpen) return null;
+
+  const { darkMode } = useDarkMode();
+
+  const [editedSummary, setEditedSummary] = useState(initialArgs?.summary || '');
+  const [editedDescription, setEditedDescription] = useState(initialArgs?.description || '');
+  const [editedLocation, setEditedLocation] = useState(initialArgs?.location || '');
+  const [editedAttendees, setEditedAttendees] = useState(initialArgs?.attendees?.join(', ') || '');
+  const [editedStartTime, setEditedStartTime] = useState(initialArgs?.start_time || '');
+  const [editedEndTime, setEditedEndTime] = useState(initialArgs?.end_time || '');
+
+  // Sincronizar estado local con initialArgs cuando cambian
+  useEffect(() => {
+    if (initialArgs) {
+      setEditedSummary(initialArgs.summary || '');
+      setEditedDescription(initialArgs.description || '');
+      setEditedLocation(initialArgs.location || '');
+      setEditedAttendees(initialArgs.attendees?.join(', ') || '');
+      // Asegúrate de que las fechas estén en formato YYYY-MM-DDTHH:MM para datetime-local
+      setEditedStartTime(initialArgs.start_time ? initialArgs.start_time.substring(0, 16) : '');
+      setEditedEndTime(initialArgs.end_time ? initialArgs.end_time.substring(0, 16) : '');
+    }
+  }, [initialArgs]);
 
   // Función para formatear fechas y horas de forma legible
   const formatDate = (isoString: string) => {
     try {
       const date = new Date(isoString);
-      // Opciones para un formato amigable que incluya día, fecha y hora
+      // Usar opciones más cortas para minimalismo
       const options: Intl.DateTimeFormatOptions = {
-        weekday: 'long', // ej: "lunes"
-        year: 'numeric',
-        month: 'long',   // ej: "julio"
+        month: 'short',
         day: 'numeric',
         hour: '2-digit',
         minute: '2-digit',
-        hour12: true, // Para formato AM/PM
       };
-      return date.toLocaleString('es-ES', options);
+      return date.toLocaleString(t('localeCode'), options); // Usa el código de idioma de tu contexto
     } catch (e) {
-      console.error("Error al formatear fecha:", isoString, e);
-      return isoString; // Devuelve el string original si hay error de formato
+      return isoString;
     }
+  };
+
+  const handleConfirm = () => {
+    const modifiedArgs: InitialArgs = {
+      summary: editedSummary,
+      // Asegúrate de que las fechas vuelvan a un formato ISO completo si tu API lo requiere
+      start_time: editedStartTime + ':00.000Z', // Añade segundos y Z para ISO si falta
+      end_time: editedEndTime + ':00.000Z',
+      description: editedDescription,
+      location: editedLocation,
+      attendees: editedAttendees.split(',').map(s => s.trim()).filter(s => s.length > 0),
+    };
+    onConfirm(modifiedArgs);
+  };
+
+  // Estilos
+  const modalBg = darkMode ? '#2d3748' : '#fff';
+  const textColor = darkMode ? '#e2e8f0' : '#2d3748';
+  const lightTextColor = darkMode ? '#a0aec0' : '#555';
+  const inputBg = darkMode ? '#3a475a' : '#f0f0f0';
+  const inputBorder = darkMode ? '#4a5568' : '#ccc';
+  const primaryButtonBg = 'linear-gradient(135deg, #00BFFF, #00CED1)'; // Mara gradient
+  const primaryButtonHoverBg = 'linear-gradient(135deg, #00A3D9, #00AFB2)';
+
+  const inputStyle = {
+    padding: '0.5rem',
+    borderRadius: '0.3rem',
+    border: `1px solid ${inputBorder}`,
+    backgroundColor: inputBg,
+    color: textColor,
+    width: '100%',
+    boxSizing: 'border-box', // Importante para padding y border en el width
+  };
+
+  const labelStyle = {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '0.2rem',
+    marginBottom: '0.7rem', // Espaciado entre campos
+  };
+
+  const buttonStyle = {
+    padding: '0.75rem 1.25rem',
+    borderRadius: '0.5rem',
+    fontWeight: 'bold',
+    cursor: 'pointer',
+    transition: 'all 0.2s ease',
+  };
+
+  const cancelButtonHover = {
+    backgroundColor: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)',
+    transform: 'translateY(-1px)',
+  };
+  const confirmButtonHover = {
+    background: primaryButtonHoverBg,
+    transform: 'translateY(-1px)',
   };
 
   return (
     <div style={{
-      position: 'fixed',
-      top: 0,
-      left: 0,
-      right: 0,
-      bottom: 0,
-      backgroundColor: 'rgba(0,0,0,0.7)', // Fondo semi-transparente oscuro
-      display: 'flex',
-      justifyContent: 'center',
-      alignItems: 'center',
-      zIndex: 1000, // Asegura que esté por encima de la aplicación principal
-      padding: '1rem', // Padding para móviles
+      position: 'fixed', inset: 0,
+      backgroundColor: 'rgba(0,0,0,0.7)',
+      display: 'flex', justifyContent: 'center', alignItems: 'center',
+      zIndex: 1000, padding: '1rem',
     }}>
       <div style={{
-        backgroundColor: '#fff', // Fondo blanco para el modal
-        padding: '2rem',
-        borderRadius: '1rem',
-        boxShadow: '0 8px 30px rgba(0,0,0,0.3)',
-        maxWidth: '550px', // Ancho máximo
-        width: '100%',     // Asegura que ocupe el 100% hasta el maxWidth
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '1.25rem', // Espaciado entre elementos
-        color: '#333',     // Color de texto oscuro
-        fontFamily: `'Inter', 'Segoe UI', sans-serif`,
-        animation: 'scaleIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards', // Animación de entrada
+        backgroundColor: modalBg,
+        padding: '1.5rem', // Padding más compacto
+        borderRadius: '0.75rem', // Bordes ligeramente más pequeños
+        boxShadow: '0 6px 20px rgba(0,0,0,0.3)', // Sombra más sutil
+        maxWidth: '450px', // Ancho máximo más pequeño
+        width: '100%',
+        display: 'flex', flexDirection: 'column', gap: '1rem', // Espaciado más compacto
+        color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`,
+        animation: 'scaleIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards',
       }}>
-        {/* Estilos para la animación de entrada */}
         <style>{`
           @keyframes scaleIn {
-            from { transform: scale(0.9); opacity: 0; }
+            from { transform: scale(0.95); opacity: 0; } /* Animación más sutil */
             to { transform: scale(1); opacity: 1; }
           }
         `}</style>
 
-        <h2 style={{ fontSize: '1.8rem', fontWeight: '800', marginBottom: '0.5rem', color: '#2d3748' }}>
-          📅 Evento Agendado
+        <h2 style={{ fontSize: '1.4rem', fontWeight: '700', marginBottom: '0.5rem', color: textColor, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <CalendarIcon size={24} /> {t('calendarEventModal.title')}
         </h2>
-        
-        <p style={{ fontSize: '1rem', lineHeight: '1.5', color: '#555' }}>
-          Mara ha creado este evento en tu calendario. Por favor, revísalo y confirma.
+
+        <p style={{ fontSize: '0.875rem', lineHeight: '1.4', color: lightTextColor, marginBottom: '0.5rem' }}>
+          {t('calendarEventModal.shortDescription') || 'Revisa y ajusta los detalles del evento antes de confirmarlo.'}
         </p>
-        
-        <div style={{
-          backgroundColor: '#f8f8f8', // Fondo ligeramente gris para los detalles
-          padding: '1.2rem',
-          borderRadius: '0.75rem',
-          border: '1px solid #eee',
-          fontSize: '0.95rem',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '0.7rem',
-        }}>
-          <p><strong>Título:</strong> {actionDetails.event_summary}</p>
-          <p><strong>Comienza:</strong> {formatDate(actionDetails.event_start)}</p>
-          <p><strong>Termina:</strong> {formatDate(actionDetails.event_end)}</p>
-          {initialArgs?.description && <p><strong>Descripción:</strong> {initialArgs.description}</p>}
-          {initialArgs?.location && <p><strong>Ubicación:</strong> {initialArgs.location}</p>}
-          {initialArgs?.attendees && initialArgs.attendees.length > 0 && (
-            <p><strong>Asistentes:</strong> {initialArgs.attendees.join(', ')}</p>
-          )}
-          {actionDetails.event_url && (
-            <p style={{ marginTop: '0.5rem' }}>
-              <strong>Ver en Google Calendar:</strong> {' '}
-              <a 
-                href={actionDetails.event_url} 
-                target="_blank" 
-                rel="noopener noreferrer" 
-                style={{ color: '#007bff', textDecoration: 'none', fontWeight: '600' }}
-                onMouseEnter={e => e.currentTarget.style.textDecoration = 'underline'}
-                onMouseLeave={e => e.currentTarget.style.textDecoration = 'none'}
-              >
-                Abrir enlace
-              </a>
-            </p>
-          )}
+
+        <div style={{ /* No hay div de sección para hacerlo más plano */ }}>
+          {/* CAMPOS EDITABLES */}
+          <label style={labelStyle}>
+            <strong style={{ color: textColor }}>{t('calendarEventModal.summaryLabel')}:</strong>
+            <input type="text" value={editedSummary} onChange={(e) => setEditedSummary(e.target.value)} style={inputStyle} />
+          </label>
+          <label style={labelStyle}>
+            <strong style={{ color: textColor }}>{t('calendarEventModal.startTimeLabel')}:</strong>
+            <input type="datetime-local" value={editedStartTime} onChange={(e) => setEditedStartTime(e.target.value)} style={inputStyle} />
+          </label>
+          <label style={labelStyle}>
+            <strong style={{ color: textColor }}>{t('calendarEventModal.endTimeLabel')}:</strong>
+            <input type="datetime-local" value={editedEndTime} onChange={(e) => setEditedEndTime(e.target.value)} style={inputStyle} />
+          </label>
+          <label style={labelStyle}>
+            <strong style={{ color: textColor }}>{t('calendarEventModal.locationLabel')}:</strong>
+            <input type="text" value={editedLocation} onChange={(e) => setEditedLocation(e.target.value)} style={inputStyle} />
+          </label>
+          <label style={labelStyle}>
+            <strong style={{ color: textColor }}>{t('calendarEventModal.attendeesLabel')}:</strong>
+            <input type="text" value={editedAttendees} onChange={(e) => setEditedAttendees(e.target.value)} placeholder="email1@ejemplo.com, email2@ejemplo.com" style={inputStyle} />
+          </label>
+          <label style={{ ...labelStyle, marginBottom: 0 }}> {/* Último campo sin margen inferior extra */}
+            <strong style={{ color: textColor }}>{t('calendarEventModal.descriptionLabel')}:</strong>
+            <textarea value={editedDescription} onChange={(e) => setEditedDescription(e.target.value)} rows={2} style={{ ...inputStyle, resize: 'vertical', minHeight: '60px' }} />
+          </label>
+
+          {/* Detalles originales colapsables o más discretos */}
+          <details style={{ marginTop: '0.8rem', fontSize: '0.85rem', color: lightTextColor, borderTop: `1px dashed ${inputBorder}`, paddingTop: '0.8rem' }}>
+            <summary style={{ fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem', userSelect: 'none' }}>
+              <Info size={16} /> {t('calendarEventModal.originalDetailsSummary') || 'Ver detalles originales'}
+            </summary>
+            <div style={{ marginTop: '0.5rem', marginLeft: '0.5rem' }}>
+              <p><strong>{t('calendarEventModal.originalSummary')}:</strong> {actionDetails.event_summary}</p>
+              <p><strong>{t('calendarEventModal.originalStartTime')}:</strong> {formatDate(actionDetails.event_start)}</p>
+              <p><strong>{t('calendarEventModal.originalEndTime')}:</strong> {formatDate(actionDetails.event_end)}</p>
+              {actionDetails.event_url && (
+                <p style={{ marginTop: '0.5rem' }}>
+                  <a
+                    href={actionDetails.event_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ color: primaryButtonBg.includes('linear-gradient') ? 'inherit' : primaryButtonBg, textDecoration: 'none', fontWeight: '600' }}
+                    onMouseEnter={e => e.currentTarget.style.textDecoration = 'underline'}
+                    onMouseLeave={e => e.currentTarget.style.textDecoration = 'none'}
+                  >
+                    {t('common.viewInCalendar')}
+                  </a>
+                </p>
+              )}
+            </div>
+          </details>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '1.5rem' }}>
-          {/* Botón de Cancelar (o 'Deshacer') - Opcional */}
-          {/* Para implementar "cancelar", necesitarías una nueva llamada API a un endpoint que elimine el evento */}
-          {/* <button
-            onClick={() => { console.log("Lógica para CANCELAR evento con ID:", actionDetails.event_id); onClose(); }}
-            style={{
-              padding: '0.75rem 1.5rem', borderRadius: '0.5rem', border: '1px solid #ccc',
-              backgroundColor: '#f0f0f0', color: '#555', fontWeight: 'bold', cursor: 'pointer',
-              transition: 'all 0.2s ease',
-            }}
-            onMouseEnter={e => e.currentTarget.style.backgroundColor = '#e0e0e0'}
-            onMouseLeave={e => e.currentTarget.style.backgroundColor = '#f0f0f0'}
-          >
-            Cancelar
-          </button> */}
-
-          {/* Botón de Confirmar (simplemente cierra el modal) */}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}> {/* Espaciado más compacto */}
+          {/* Botón de Cancelar */}
           <button
-            onClick={onClose}
+            onClick={onCancel}
             style={{
-              padding: '0.75rem 1.5rem', borderRadius: '0.5rem', border: 'none',
-              backgroundColor: '#00CED1', color: '#fff', fontWeight: 'bold', cursor: 'pointer',
-              boxShadow: '0 4px 10px rgba(0,0,0,0.15)',
-              transition: 'all 0.2s ease',
+              ...buttonStyle,
+              border: `1px solid ${inputBorder}`, background: 'none', color: textColor,
             }}
-            onMouseEnter={e => { e.currentTarget.style.backgroundColor = '#00AFB2'; e.currentTarget.style.transform = 'translateY(-1px)'; }}
-            onMouseLeave={e => { e.currentTarget.style.backgroundColor = '#00CED1'; e.currentTarget.style.transform = 'translateY(0)'; }}
+            onMouseEnter={e => { Object.assign(e.currentTarget.style, cancelButtonHover); }}
+            onMouseLeave={e => { Object.assign(e.currentTarget.style, { backgroundColor: 'transparent', transform: 'translateY(0)' }); }}
           >
-            Confirmar
+            {t('common.cancelButton')}
+          </button>
+
+          {/* Botón de Confirmar */}
+          <button
+            onClick={handleConfirm}
+            style={{
+              ...buttonStyle,
+              border: 'none', background: primaryButtonBg, color: '#fff',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
+            }}
+            onMouseEnter={e => { Object.assign(e.currentTarget.style, confirmButtonHover); }}
+            onMouseLeave={e => { Object.assign(e.currentTarget.style, { background: primaryButtonBg, transform: 'translateY(0)' }); }}
+          >
+            {t('common.confirmButton')}
           </button>
         </div>
       </div>

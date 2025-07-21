@@ -1,7 +1,7 @@
-// lib/brain/getSystemPromptWithBrain.ts
 import { searchRelevantChunks } from './searchRelevantChunks';
 import { refineContext } from './refineContext';
-import supabaseAdmin from '@/lib/db/client'; // Necesario para consultar permisos
+import supabaseAdmin from '@/lib/db/client';
+import { ContentPart } from '@/lib/ai/types'; // Asegúrate de importar ContentPart
 
 type ToneType = 'friendly' | 'professional' | 'playful' | 'direct';
 
@@ -17,8 +17,8 @@ export async function getSystemPromptWithBrain({
   roleDescription,
   tone = 'friendly',
   detailed = true,
-  userId, // userId de Clerk (ej: user_...)
-  prompt,
+  userId,
+  prompt, // Puede ser string o ContentPart[]
   topK = 1,
   maxCharPerChunk = 540,
   toneInstructions = defaultToneInstructions,
@@ -31,7 +31,7 @@ export async function getSystemPromptWithBrain({
   tone?: ToneType;
   detailed?: boolean;
   userId: string;
-  prompt: string;
+  prompt: string | ContentPart[]; // Tipo actualizado
   topK?: number;
   maxCharPerChunk?: number;
   toneInstructions?: Record<string, string>;
@@ -41,20 +41,18 @@ export async function getSystemPromptWithBrain({
 }) {
   console.log(`[getSystemPromptWithBrain] Received chatHistoryLength: ${chatHistoryLength}`);
 
-  // ⭐⭐⭐ NUEVA LÓGICA: Obtener permisos de acceso para este usuario y asistente ⭐⭐⭐
-  let restrictedBrainItemIds: string[] = []; // IDs de los ítems restringidos
+  let restrictedBrainItemIds: string[] = [];
 
   try {
     const { data: permissions, error: permissionsError } = await supabaseAdmin
       .from('brain_access_permissions')
-      .select('item_id') // Solo necesitamos el ID del item
-      .eq('user_id', userId) // Filtrar por el user_id de Clerk
-      .eq('assistant_id', assistantId) // Filtrar por el asistente actual
-      .eq('allowed', false); // Solo queremos los que están explícitamente restringidos
+      .select('item_id')
+      .eq('user_id', userId)
+      .eq('assistant_id', assistantId)
+      .eq('allowed', false);
 
     if (permissionsError) {
       console.error('Error fetching brain_access_permissions in getSystemPromptWithBrain:', permissionsError);
-      // Continuar sin restricciones si hay un error en la DB (para no romper la app)
     } else if (permissions) {
       restrictedBrainItemIds = permissions.map(p => p.item_id);
       console.log(`[getSystemPromptWithBrain] Items restringidos para ${assistantId} y usuario ${userId}:`, restrictedBrainItemIds);
@@ -62,29 +60,57 @@ export async function getSystemPromptWithBrain({
   } catch (err) {
     console.error('Error general fetching brain_access_permissions in getSystemPromptWithBrain:', err);
   }
-  // ⭐⭐⭐ FIN NUEVA LÓGICA ⭐⭐⭐
+
+  let textOnlyPromptForEmbedding: string;
+  if (Array.isArray(prompt)) {
+    textOnlyPromptForEmbedding = prompt
+      .filter(part => part.type === 'text')
+      .map(part => (part as { text: string }).text)
+      .join(' ')
+      .trim();
+  } else {
+    textOnlyPromptForEmbedding = prompt.trim();
+  }
+
+  // ⭐⭐ INICIO DE LA CORRECCIÓN DE LONGITUD DE QUERY ⭐⭐
+  const EMBEDDING_MAX_CHARS = 8000; // Un límite seguro para evitar sobrepasar los 8192 tokens.
+                                   // Un token es aproximadamente 4 caracteres para inglés.
+                                   // 8192 tokens * 4 chars/token = 32768 caracteres.
+                                   // 8000 caracteres es un límite muy seguro.
+
+  if (textOnlyPromptForEmbedding.length > EMBEDDING_MAX_CHARS) {
+    console.warn(`⚠️ La consulta para el embedding es demasiado larga (${textOnlyPromptForEmbedding.length} chars). Se truncará a ${EMBEDDING_MAX_CHARS} caracteres.`);
+    textOnlyPromptForEmbedding = textOnlyPromptForEmbedding.substring(0, EMBEDDING_MAX_CHARS);
+  }
+
+  if (textOnlyPromptForEmbedding.length < 3) {
+      console.warn(`[getSystemPromptWithBrain] Prompt para embedding muy corto o vacío (${textOnlyPromptForEmbedding.length} caracteres). Saltando búsqueda de chunks relevantes.`);
+      // Si la query es demasiado corta o vacía después de filtrar y truncar, no es útil para embeddings.
+      return `You are ${capitalize(assistantId)}, ${roleDescription}.
+
+${defaultToneInstructions[tone] || defaultToneInstructions['friendly']}
+
+${(chatHistoryLength === 0) ? '¡**Utiliza la indormacion del usurio para dar tu primera respuesta como saludo cordial y actitud proactiva.**' : 'Mantén el enfoque en la consulta actual y proporciona respuestas útiles y bien estructuradas. Tu tienes que hacer el trabajo. Sé **conciso y orientado a las soluciones**, Sé ambicioso, tu objetivo es que el negocio del usurio crezca.'}
+
+Contexto relevante sobre el usuario y su negocio:
+(No hay información adicional relevante del "Brain" disponible para esta consulta).`.trim();
+  }
+  // ⭐⭐ FIN DE LA CORRECCIÓN DE LONGITUD DE QUERY ⭐⭐
 
 
-  // Primero, buscamos los chunks más relevantes (ahora pueden ser 1 o 2, o más si ajustas topK)
   const { chunks: brainChunks, queryEmbedding } = await searchRelevantChunks({
     userId,
     assistantId,
-    query: prompt,
+    query: textOnlyPromptForEmbedding, // Usamos el texto filtrado y truncado aquí
     topK,
   });
 
-  // ⭐⭐⭐ MODIFICACIÓN CLAVE: Filtrar brainChunks por los permisos ⭐⭐⭐
   const filteredBrainChunks = brainChunks.filter(chunk => {
-    // Si el item_id de este chunk está en la lista de restringidos, lo excluimos.
-    // Asumimos que chunk.id es el ID del brain_item.
-    // Si no está en la lista de restringidos, o la lista está vacía, se permite por defecto.
     return !restrictedBrainItemIds.includes(chunk.document_id);
   });
   console.log(`[getSystemPromptWithBrain] Chunks de Brain encontrados: ${brainChunks.length}. Chunks filtrados por permisos: ${filteredBrainChunks.length}`);
 
-
   let accountLines: string[] = [];
-  // --- Lógica para recuperar y procesar la información de la cuenta SOLO si es la primera interacción ---
   if (chatHistoryLength === 0) {
     let accountDataFromDB = null;
     try {
@@ -137,11 +163,9 @@ export async function getSystemPromptWithBrain({
   console.log("[getSystemPromptWithBrain] accountLines generated:", accountLines);
 
 
-  // Refinar los chunks obtenidos usando gpt-3.5-turbo para extraer solo lo relevante
-  // ⭐⭐⭐ CAMBIO CLAVE: Usamos filteredBrainChunks en lugar de brainChunks aquí ⭐⭐⭐
   const refinedBrainContext = await refineContext({
-    query: prompt,
-    chunks: filteredBrainChunks, // PASAMOS SOLO LOS CHUNKS PERMITIDOS
+    query: textOnlyPromptForEmbedding, // Usamos el texto filtrado y truncado aquí
+    chunks: filteredBrainChunks,
     maxOutputTokens: maxCharPerChunk / 4,
   });
 

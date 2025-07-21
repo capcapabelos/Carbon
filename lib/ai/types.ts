@@ -38,6 +38,13 @@ export interface AttachedFile {
   type: string; // Tipo MIME del archivo (ej. 'image/png')
 }
 
+// ⭐⭐ NUEVA INTERFAZ: Para mensajes que se van a resumir o procesar sin partes complejas (para historial de chat) ⭐⭐
+export interface SummarizeMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+
 // ⭐⭐⭐ MODIFICACIÓN QUIRÚRGICA ⭐⭐⭐
 // Interfaz que representa un fragmento de información del "Brain" con su vector de embedding
 export interface ChunkWithVector {
