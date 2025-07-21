@@ -95,22 +95,7 @@ interface ModifiedToolArgs {
 }
 
 
-// ⭐⭐ CORRECCIÓN CLAVE: Mover este tipo ANTES de las definiciones de sobrecarga ⭐⭐
-type AskCoreAIImplementationInput = {
-  messages: ChatMessage[];
-  model: string;
-  max_tokens: number;
-  stream?: boolean; 
-  tools?: Tool[];
-  userId: string;
-  files?: { base64: string; name: string; type: string; }[];
-  isModalConfirmation?: boolean;
-  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs | null; };
-};
-
-
 // Definiciones de sobrecarga
-// Estas deben estar justas antes de la implementación de la función.
 export async function askCoreAI(input: {
   messages: ChatMessage[];
   model: string;
@@ -136,8 +121,21 @@ export async function askCoreAI(input: {
 }): Promise<string | { type: 'modal_action'; functionName: string; arguments: any; result: any; }>;
 
 
+// ⭐⭐ NUEVO TIPO: Combina todas las entradas posibles para la implementación ⭐⭐
+type AskCoreAIImplementationInput = {
+  messages: ChatMessage[];
+  model: string;
+  max_tokens: number;
+  stream?: boolean; 
+  tools?: Tool[];
+  userId: string;
+  files?: { base64: string; name: string; type: string; }[];
+  isModalConfirmation?: boolean;
+  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs | null; };
+};
+
+
 // Implementación principal
-// Ahora sigue inmediatamente después de la última sobrecarga.
 export async function askCoreAI({
   messages,
   model,
@@ -148,11 +146,10 @@ export async function askCoreAI({
   files,
   isModalConfirmation = false,
   confirmedAction,
-}: AskCoreAIImplementationInput) { // ⭐ Usamos el tipo combinado aquí para la implementación ⭐
+}: AskCoreAIImplementationInput) {
   try {
     const COMPLETION_MAX_TOKENS = max_tokens ?? 600;
 
-    // ⭐ CORRECCIÓN CLAVE: Usar 'as const' para los tipos literales en la construcción de ContentPart ⭐
     const openaiMessages: ChatMessage[] = messages.map(msg => {
       const role: Role = msg.role; 
 
@@ -243,46 +240,50 @@ export async function askCoreAI({
     }
 
     let functionName: string | null = null;
-    let functionArgs: Record<string, any> | null = null;
+    // functionArgs se inicializará en los bloques if/else según corresponda
     let toolResult: any = { status: "error", message: "Resultado de herramienta no inicializado o error en la llamada." };
 
     if (isModalConfirmation && confirmedAction) {
         functionName = confirmedAction.functionName;
-        functionArgs = confirmedAction.arguments as Record<string, any> | null; 
+        // ⭐ CORRECCIÓN CLAVE: Definir functionArgs como una variable local aquí y solo cuando no es null ⭐
+        let argsForToolExecution: Record<string, any>; 
 
-        if (functionArgs === null) {
+        if (confirmedAction.arguments === null) { // La acción fue cancelada
             console.log(`❌ La acción '${functionName}' fue cancelada por el usuario.`);
             toolResult = { status: "cancelled", message: `La acción '${functionName}' ha sido cancelada por el usuario.` };
-        } else {
-            console.log(`✅ Recibida confirmación para ejecutar la función: ${functionName} con argumentos:`, functionArgs);
+        } else { // La acción fue confirmada y tiene argumentos (functionArgs NO es null aquí)
+            argsForToolExecution = confirmedAction.arguments; // TypeScript sabe que NO es null aquí.
+            console.log(`✅ Recibida confirmación para ejecutar la función: ${functionName} con argumentos:`, argsForToolExecution);
 
             try {
+                // ⭐ MOVIDO: Este bloque ahora está DENTRO del `else` para asegurar que argsForToolExecution NO es null ⭐
                 if (functionName === 'uploadGoogleDriveFile' && files && files.length > 0) {
                   const firstAttachedFile = files[0];
-                  functionArgs.content_base64 = firstAttachedFile.base64;
-                  functionArgs.filename = functionArgs.filename || firstAttachedFile.name;
-                  functionArgs.mime_type = firstAttachedFile.type;
+                  argsForToolExecution.content_base64 = firstAttachedFile.base64;
+                  argsForToolExecution.filename = argsForToolExecution.filename || firstAttachedFile.name;
+                  argsForToolExecution.mime_type = firstAttachedFile.type;
                 }
                 if (functionName === 'createInstagramPost' && files && files.length > 0) {
                   const firstAttachedImage = files.find(f => f.type.startsWith('image/'));
                   if (firstAttachedImage) {
-                    functionArgs.image_base64 = firstAttachedImage.base64;
-                    functionArgs.is_video = firstAttachedImage.type.startsWith('video/');
+                    argsForToolExecution.image_base64 = firstAttachedImage.base64;
+                    argsForToolExecution.is_video = firstAttachedImage.type.startsWith('video/');
                   }
                 }
                 if (functionName === 'createFacebookPagePost' && files && files.length > 0) {
                   const firstAttachedMedia = files.find(f => f.type.startsWith('image/') || f.type.startsWith('video/'));
                   if (firstAttachedMedia) {
-                    functionArgs.image_base64 = firstAttachedMedia.base64;
+                    argsForToolExecution.image_base64 = firstAttachedMedia.base64;
                   }
                 }
                 if (functionName === 'createLinkedInPost' && files && files.length > 0) {
                   const firstAttachedImage = files.find(f => f.type.startsWith('image/'));
                   if (firstAttachedImage) {
-                    functionArgs.image_base64 = firstAttachedImage.base64;
+                    argsForToolExecution.image_base64 = firstAttachedImage.base64;
                   }
                 }
 
+                // ⭐ Ahora se usa `argsForToolExecution` para la llamada a la API interna ⭐
                 switch (functionName) {
                     case "checkNotionConnection":
                     case "checkShopifyConnection":
@@ -296,104 +297,104 @@ export async function askCoreAI({
                       break;
 
                     case "createShopifyProduct":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/shopify/createProduct', userId, 'POST', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/shopify/createProduct', userId, 'POST', argsForToolExecution);
                       break;
                     case "getShopifySalesSummary":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/shopify/getSalesSummary', userId, 'GET', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/shopify/getSalesSummary', userId, 'GET', argsForToolExecution);
                       break;
                     case "getShopifyOrders":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/shopify/getOrders', userId, 'GET', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/shopify/getOrders', userId, 'GET', argsForToolExecution);
                       break;
                     case "updateShopifyProductStock":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/shopify/updateProductStock', userId, 'POST', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/shopify/updateProductStock', userId, 'POST', argsForToolExecution);
                       break;
                     case "updateShopifyProductPrice":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/shopify/updateProductPrice', userId, 'POST', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/shopify/updateProductPrice', userId, 'POST', argsForToolExecution);
                       break;
                     case "getShopifyProductDetails":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/shopify/getProductDetails', userId, 'GET', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/shopify/getProductDetails', userId, 'GET', argsForToolExecution);
                       break;
                     case "searchShopifyProduct":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/shopify/searchProduct', userId, 'GET', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/shopify/searchProduct', userId, 'GET', argsForToolExecution);
                       break;
 
                     case "sendGmailEmail":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/gmail/sendEmail', userId, 'POST', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/gmail/sendEmail', userId, 'POST', argsForToolExecution);
                       break;
                     case "listGmailEmails":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/gmail/listEmails', userId, 'GET', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/gmail/listEmails', userId, 'GET', argsForToolExecution);
                       break;
                     case "readGmailEmail":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/gmail/readEmail', userId, 'GET', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/gmail/readEmail', userId, 'GET', argsForToolExecution);
                       break;
                     case "createGmailDraft":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/gmail/createDraft', userId, 'POST', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/gmail/createDraft', userId, 'POST', argsForToolExecution);
                       break;
                     case "replyToGmailEmail":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/gmail/replyToEmail', userId, 'POST', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/gmail/replyToEmail', userId, 'POST', argsForToolExecution);
                       break;
 
                     case "createGoogleCalendarEvent":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/calendar/createEvent', userId, 'POST', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/calendar/createEvent', userId, 'POST', argsForToolExecution);
                       break;
 
                     case "uploadGoogleDriveFile":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/drive/uploadFile', userId, 'POST', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/drive/uploadFile', userId, 'POST', argsForToolExecution);
                       break;
                     case "listGoogleDriveFiles":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/drive/listFiles', userId, 'GET', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/drive/listFiles', userId, 'GET', argsForToolExecution);
                       break;
                     case "shareGoogleDriveFile":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/drive/shareFile', userId, 'POST', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/drive/shareFile', userId, 'POST', argsForToolExecution);
                       break;
                     case "createGoogleDriveFolder":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/drive/createFolder', userId, 'POST', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/drive/createFolder', userId, 'POST', argsForToolExecution);
                       break;
                     case "getGoogleDriveFileDetails":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/drive/getFileDetails', userId, 'GET', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/drive/getFileDetails', userId, 'GET', argsForToolExecution);
                       break;
 
                     case "createNotionPage":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/notion/createPage', userId, 'POST', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/notion/createPage', userId, 'POST', argsForToolExecution);
                       break;
                     case "updateNotionPage":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/notion/updatePage', userId, 'POST', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/notion/updatePage', userId, 'POST', argsForToolExecution);
                       break;
                     case "searchNotion":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/notion/search', userId, 'GET', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/notion/search', userId, 'GET', argsForToolExecution);
                       break;
                     case "getNotionPageContent":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/notion/getPageContent', userId, 'GET', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/notion/getPageContent', userId, 'GET', argsForToolExecution);
                       break;
 
                     case "createInstagramPost":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/instagram/createPost', userId, 'POST', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/instagram/createPost', userId, 'POST', argsForToolExecution);
                       break;
                     case "getInstagramPostInsights":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/instagram/getPostInsights', userId, 'GET', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/instagram/getPostInsights', userId, 'GET', argsForToolExecution);
                       break;
 
                     case "createFacebookPagePost":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/facebook/createPagePost', userId, 'POST', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/facebook/createPagePost', userId, 'POST', argsForToolExecution);
                       break;
                     case "getFacebookPageInsights":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/facebook/getPageInsights', userId, 'GET', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/facebook/getPageInsights', userId, 'GET', argsForToolExecution);
                       break;
                     case "getFacebookPageDetails":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/facebook/getPageDetails', userId, 'GET', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/facebook/getPageDetails', userId, 'GET', argsForToolExecution);
                       break;
                     case "listFacebookManagedPages":
                       toolResult = await callInternalIntegrationApi('/api/integrations/facebook/listManagedPages', userId, 'GET');
                       break;
 
                     case "createLinkedInPost":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/linkedin/createPost', userId, 'POST', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/linkedin/createPost', userId, 'POST', argsForToolExecution);
                       break;
                     case "getLinkedInPersonalProfile":
                       toolResult = await callInternalIntegrationApi('/api/integrations/linkedin/getPersonalProfile', userId, 'GET');
                       break;
                     case "getLinkedInOrganizationDetails":
-                      toolResult = await callInternalIntegrationApi('/api/integrations/linkedin/getOrganizationDetails', userId, 'GET', functionArgs);
+                      toolResult = await callInternalIntegrationApi('/api/integrations/linkedin/getOrganizationDetails', userId, 'GET', argsForToolExecution);
                       break;
                     case "listLinkedInManagedOrganizations":
                       toolResult = await callInternalIntegrationApi('/api/integrations/linkedin/listManagedOrganizations', userId, 'GET');
@@ -422,7 +423,8 @@ export async function askCoreAI({
                         type: "function",
                         function: {
                             name: functionName,
-                            arguments: JSON.stringify(functionArgs === null ? {} : functionArgs)
+                            // Si functionArgs es null, JSON.stringify({}) para evitar errores
+                            arguments: JSON.stringify(confirmedAction.arguments === null ? {} : confirmedAction.arguments)
                         }
                     }
                 ]
@@ -479,36 +481,39 @@ export async function askCoreAI({
         const primaryToolCall = toolCalls[0];
         functionName = primaryToolCall.function.name;
         
+        let initialFunctionArgs: Record<string, any>; // Usar una nueva variable aquí
+
         try {
-            functionArgs = primaryToolCall.function.arguments ? JSON.parse(primaryToolCall.function.arguments) : {};
+            initialFunctionArgs = primaryToolCall.function.arguments ? JSON.parse(primaryToolCall.function.arguments) : {};
         } catch (parseError) {
             console.error(`❌ Error inicial al parsear argumentos JSON para ${functionName}:`, parseError);
-            functionArgs = {};
+            initialFunctionArgs = {};
         }
 
+        // ⭐ Mover la inyección de Base64 para el LLM en la fase inicial a usar `initialFunctionArgs` ⭐
         if (functionName === 'uploadGoogleDriveFile' && files && files.length > 0) {
           const firstAttachedFile = files[0];
-          functionArgs.content_base64 = firstAttachedFile.base64;
-          functionArgs.filename = functionArgs.filename || firstAttachedFile.name;
-          functionArgs.mime_type = firstAttachedFile.type;
+          initialFunctionArgs.content_base64 = firstAttachedFile.base64;
+          initialFunctionArgs.filename = initialFunctionArgs.filename || firstAttachedFile.name;
+          initialFunctionArgs.mime_type = firstAttachedFile.type;
         }
         if (functionName === 'createInstagramPost' && files && files.length > 0) {
           const firstAttachedImage = files.find(f => f.type.startsWith('image/'));
           if (firstAttachedImage) {
-            functionArgs.image_base64 = firstAttachedImage.base64;
-            functionArgs.is_video = firstAttachedImage.type.startsWith('video/');
+            initialFunctionArgs.image_base64 = firstAttachedImage.base64;
+            initialFunctionArgs.is_video = firstAttachedImage.type.startsWith('video/');
           }
         }
         if (functionName === 'createFacebookPagePost' && files && files.length > 0) {
           const firstAttachedMedia = files.find(f => f.type.startsWith('image/') || f.type.startsWith('video/'));
           if (firstAttachedMedia) {
-            functionArgs.image_base64 = firstAttachedMedia.base64;
+            initialFunctionArgs.image_base64 = firstAttachedMedia.base64;
           }
         }
         if (functionName === 'createLinkedInPost' && files && files.length > 0) {
           const firstAttachedImage = files.find(f => f.type.startsWith('image/'));
           if (firstAttachedImage) {
-            functionArgs.image_base64 = firstAttachedImage.base64;
+            initialFunctionArgs.image_base64 = firstAttachedImage.base64;
           }
         }
 
@@ -517,7 +522,7 @@ export async function askCoreAI({
         if (toolDefinition && toolDefinition.function.parameters && toolDefinition.function.parameters.required) {
             const missingParams = toolDefinition.function.parameters.required.filter(
                 param => {
-                    const argValue = functionArgs[param];
+                    const argValue = initialFunctionArgs[param]; // Usar initialFunctionArgs aquí
                     if (typeof argValue === 'string') {
                         return argValue.trim() === '';
                     }
@@ -582,7 +587,7 @@ export async function askCoreAI({
             switch (functionName) {
                 case "createGmailDraft":
                     try {
-                        preliminaryResult = await callInternalIntegrationApi('/api/integrations/gmail/createDraft', userId, 'POST', functionArgs);
+                        preliminaryResult = await callInternalIntegrationApi('/api/integrations/gmail/createDraft', userId, 'POST', initialFunctionArgs); // Usar initialFunctionArgs aquí
                     } catch (preExecError: any) {
                         console.warn(`⚠️ Error durante la pre-ejecución o obtención de detalles para el modal de ${functionName}:`, preExecError);
                         preliminaryResult = { status: "error", message: `No se pudieron obtener detalles para el modal. Error: ${preExecError.message}` };
@@ -590,7 +595,7 @@ export async function askCoreAI({
                     break;
                 case "createGoogleCalendarEvent":
                     try {
-                        preliminaryResult = await callInternalIntegrationApi('/api/integrations/calendar/createEvent', userId, 'POST', { ...functionArgs, dryRun: true });
+                        preliminaryResult = await callInternalIntegrationApi('/api/integrations/calendar/createEvent', userId, 'POST', { ...initialFunctionArgs, dryRun: true }); // Usar initialFunctionArgs aquí
                     } catch (preExecError: any) {
                         console.warn(`⚠️ Error durante la pre-ejecución o obtención de detalles para el modal de ${functionName}:`, preExecError);
                         preliminaryResult = { status: "error", message: `No se pudieron obtener detalles para el modal. Error: ${preExecError.message}` };
@@ -603,11 +608,11 @@ export async function askCoreAI({
             return {
                 type: 'modal_action',
                 functionName: functionName,
-                arguments: functionArgs,
+                arguments: initialFunctionArgs, // Usar initialFunctionArgs para el modal
                 result: preliminaryResult
             };
         } else {
-            console.log(`➡️ Intentando ejecutar la función (sin modal): ${functionName} con argumentos:`, functionArgs);
+            console.log(`➡️ Intentando ejecutar la función (sin modal): ${functionName} con argumentos:`, initialFunctionArgs); // Usar initialFunctionArgs aquí
 
             try {
                 switch (functionName) {
@@ -661,7 +666,7 @@ export async function askCoreAI({
                             }`,
                             userId,
                             'GET',
-                            functionArgs
+                            initialFunctionArgs // Usar initialFunctionArgs aquí
                         );
                         break;
 
