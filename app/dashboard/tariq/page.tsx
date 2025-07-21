@@ -324,6 +324,36 @@ export default function TariqPage() {
     let accumulatedContent = '';
     const currentUserId = user.id;
 
+    // ⭐ CAMBIO QUIRÚRGICO: Definir filesToSendProcessed aquí para que esté disponible en ambos branches ⭐
+    const filesToSendProcessed: { base64: string; name: string; type: string; }[] = []; 
+    if (attachedFiles.length > 0) {
+        const fileReadingPromises = attachedFiles.map(file => {
+            return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                    const base64Content = reader.result as string;
+                    resolve({
+                        base64: base64Content,
+                        name: file.name,
+                        type: file.type,
+                        previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
+                    });
+                };
+                reader.onerror = reject;
+                reader.readAsDataURL(file);
+            });
+        });
+        const resolvedFiles = await Promise.all(fileReadingPromises);
+        resolvedFiles.forEach(fileData => {
+            filesToSendProcessed.push({
+                base64: fileData.base64,
+                name: fileData.name,
+                type: fileData.type,
+            });
+        });
+    }
+
+
     try {
         const prevHistory = messages.slice(-10)
             .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
@@ -340,7 +370,7 @@ export default function TariqPage() {
             history: any[];
             files?: { base64: string; name: string; type: string; }[];
             isModalConfirmation?: boolean;
-            isModalCancelled?: boolean; // ⭐ CAMBIO CLAVE: Nuevo flag para la cancelación
+            isModalCancelled?: boolean; 
             confirmedAction?: {
                 functionName: string;
                 arguments: ModifiedToolArgs;
@@ -349,30 +379,26 @@ export default function TariqPage() {
 
         if (status === 'cancelled') {
             console.log("ℹ️ Frontend: Acción de modal CANCELADA por el usuario. Notificando al backend.");
-            // ⭐ CAMBIO CLAVE: Enviar al backend un prompt de cancelación
             requestBody = {
                 prompt: `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}' con los detalles preliminares: ${JSON.stringify(originalModalState.arguments)}.`,
                 userId: currentUserId,
                 history: prevHistory,
-                isModalCancelled: true, // ⭐ FLAG CLAVE para el backend ⭐
+                isModalCancelled: true, 
             };
         } else { // status === 'confirmed'
             console.log("ℹ️ Frontend: Acción de modal CONFIRMADA por el usuario. Enviando argumentos modificados al backend.");
-            // El prompt interno informa al LLM que la acción ha sido confirmada con los argumentos finales.
-            // ⭐ Asegúrate de que este JSON.stringify(modifiedArgs) es lo que askCoreAI.ts espera parsear
             const internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
 
             requestBody = {
-                prompt: internalPrompt, // El prompt interno para el LLM
+                prompt: internalPrompt, 
                 userId: currentUserId,
-                history: prevHistory, // Historial conversacional
-                isModalConfirmation: true, // FLAG CLAVE: Es una confirmación de modal
-                // ⭐ NUEVO: Envía la acción confirmada con los argumentos finales ⭐
+                history: prevHistory, 
+                isModalConfirmation: true, 
                 confirmedAction: {
                     functionName: originalModalState.functionName,
-                    arguments: modifiedArgs || originalModalState.arguments, // Usa los argumentos modificados o los originales
+                    arguments: modifiedArgs || originalModalState.arguments, 
                 },
-                files: attachedFiles, // Asegúrate de reenviar los archivos si la herramienta los necesita
+                files: filesToSendProcessed, // ⭐ CAMBIO QUIRÚRGICO: Usa filesToSendProcessed aquí ⭐
             };
         }
 
@@ -419,32 +445,28 @@ export default function TariqPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // 6. También, añade setShowActionModal(null); al principio de handleSubmit para limpiar cualquier modal abierto antes de una nueva consulta.
     setShowActionModal(null);
     const value = inputRef.current?.value.trim();
-    const trimmedValue = value || ''; // Ensure value is always a string
+    const trimmedValue = value || ''; 
 
-    // If no text or file, do nothing
     if (!trimmedValue && attachedFiles.length === 0) return;
 
     if (!isLoaded || !user || !user.id) {
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('tariqPage.authError') }]); // <-- Clave de traducción específica
+      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('tariqPage.authError') }]); 
       console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
       return;
     }
     const currentUserId = user.id;
 
-    // CREATE THE USER MESSAGE OBJECT WITH FILE INFORMATION
     let userMessage: ChatMessageWithFile;
-    const contentParts: ContentPart[] = []; // To build multimodal content
-    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = []; // Array para adjuntos del mensaje en UI
-    const filesToSend: { base64: string; name: string; type: string; }[] = []; // Array para enviar al backend
+    const contentParts: ContentPart[] = []; 
+    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = []; 
+    const filesToSend: { base64: string; name: string; type: string; }[] = []; 
 
     if (trimmedValue) {
       contentParts.push({ type: 'text', text: trimmedValue });
     }
 
-    // CAMBIO: Crear un array de promesas para la lectura de todos los archivos adjuntos
     const fileReadingPromises = attachedFiles.map(file => {
         return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
             const reader = new FileReader();
@@ -454,43 +476,35 @@ export default function TariqPage() {
                     base64: base64Content,
                     name: file.name,
                     type: file.type,
-                    // Si es una imagen, la URL de previsualización es el propio base64 (Data URL)
                     previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
                 });
             };
             reader.onerror = reject;
-            reader.readAsDataURL(file); // Leer el archivo como Data URL (Base64)
+            reader.readAsDataURL(file); 
         });
     });
 
-    // ESPERAR A QUE TODOS LOS ARCHIVOS SE HAYAN LEÍDO Y CONVERTIDO A BASE64
     const resolvedFiles = await Promise.all(fileReadingPromises);
 
-    // CAMBIO: Procesar los archivos resueltos para construir el mensaje del usuario y el array filesToSend
     resolvedFiles.forEach(fileData => {
-        // Añadir al 'content' del mensaje para el LLM (lo que el modelo verá en el prompt)
         if (fileData.type.startsWith('image/')) {
-            // Para imágenes, usar el tipo 'image_url' con el base64 como URL
             contentParts.push({
                 type: 'image_url',
-                image_url: { url: fileData.previewUrl! } // 'previewUrl' ya es el base64 con el prefijo
+                image_url: { url: fileData.previewUrl! }
             });
         } else {
-            // Para archivos que no son imágenes, agregar un marcador de posición de texto
             contentParts.push({
                 type: 'text',
                 text: `[Archivo adjunto: ${fileData.name}, tipo: ${fileData.type}]`
             });
         }
 
-        // Añadir a 'messageFileAttachments' para la previsualización en la UI del mensaje del usuario
         messageFileAttachments.push({
             name: fileData.name,
             type: fileData.type,
-            previewUrl: fileData.previewUrl, // Tendrá la URL Base64 para imágenes, undefined para otros
+            previewUrl: fileData.previewUrl, 
         });
 
-        // Añadir a 'filesToSend' para enviarlo al backend de la IA (para herramientas como Drive)
         filesToSend.push({
             base64: fileData.base64,
             name: fileData.name,
@@ -500,14 +514,14 @@ export default function TariqPage() {
 
     userMessage = {
       role: 'user',
-      content: contentParts, // Content es un array de ContentPart (texto + imágenes)
-      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined, // Si hay adjuntos, asignarlos
+      content: contentParts, 
+      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined, 
     };
 
-    setMessages(prev => [...prev, userMessage]); // Add message to chat
+    setMessages(prev => [...prev, userMessage]); 
     if (inputRef.current) inputRef.current.value = '';
-    setAttachedFiles([]); // Clear attached files
-    setAttachedFilePreviews([]); // Ya no es estrictamente necesario, se genera en resolvedFiles
+    setAttachedFiles([]); 
+    setAttachedFilePreviews([]); 
 
     setLoading(true);
     setStreamingAssistantText(null);
@@ -515,7 +529,6 @@ export default function TariqPage() {
     let accumulatedContent = '';
 
     try {
-      // Procesar historial para el backend: Convertir ContentPart[] a string para summarizeChatHistory
       const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
         .map(m => ({
           role: m.role,
@@ -524,20 +537,18 @@ export default function TariqPage() {
             : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
         }));
 
-      // Preparar el cuerpo de la solicitud para el backend
-      const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = { // CAMBIO: 'file' a 'files' array
-        prompt: trimmedValue, // El texto del prompt principal
+      const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = { 
+        prompt: trimmedValue, 
         userId: currentUserId,
         history: prevHistory,
       };
 
-      // CAMBIO: Si hay archivos para enviar, añadirlos al body
       if (filesToSend.length > 0) {
         body.files = filesToSend;
       }
 
 
-      const res = await fetch('/api/tariq', { // <-- Ruta correcta para Tariq
+      const res = await fetch('/api/tariq', { 
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -557,9 +568,8 @@ export default function TariqPage() {
         console.log('✅ Frontend: Recibida respuesta JSON de acción:', actionResponse);
         setShowActionModal(actionResponse);
         setLoading(false);
-        return; // <-- Asegura que el return está justo después de setLoading(false);
+        return; 
       } else {
-        // Lógica para procesar ReadableStream (ya la tienes, solo asegúrate de que esté dentro de este else)
         const reader = res.body!.getReader();
         const decoder = new TextDecoder();
 
@@ -579,7 +589,7 @@ export default function TariqPage() {
 
         setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
         setStreamingAssistantText(null);
-        setLoading(false); // Movido para que se ejecute siempre al finalizar el stream
+        setLoading(false); 
 
         if (trimmedValue && trimmedValue.length > 8) {
           const summary = summarizeMessage(trimmedValue);
@@ -592,16 +602,16 @@ export default function TariqPage() {
       setMessages(prev => {
         const newMessages = [...prev];
         if (!accumulatedContent.trim()) {
-          newMessages.push({ role: assistantName.toLowerCase() as Role, content: t('tariqPage.contactError') }); // <-- Clave de traducción específica
+          newMessages.push({ role: assistantName.toLowerCase() as Role, content: t('tariqPage.contactError') }); 
         } else {
-          newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t('tariqPage.processErrorPartial') }); // <-- Clave de traducción específica
+          newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t('tariqPage.processErrorPartial') }); 
         }
         return newMessages;
       });
       setStreamingAssistantText(null);
     } finally {
       setLoading(false);
-      setAttachedFiles([]); // Limpiar archivos adjuntos después de la operación
+      setAttachedFiles([]); 
       setAttachedFilePreviews([]);
     }
   };
@@ -613,11 +623,10 @@ export default function TariqPage() {
     setHistoryItems([]);
     setSaveAnimationStatus({});
     setStreamingAssistantText(null);
-    setAttachedFiles([]); // CAMBIO: Limpiar array de archivos adjuntos
-    setAttachedFilePreviews([]); // CAMBIO: Limpiar array de previsualizaciones
-    setSelectedImage(null); // Limpiar imagen en modal
-    // 9. Limpiar handleNewChat:
-    setShowActionModal(null); // Asegúrate de que setShowActionModal(null); se llama también al iniciar un nuevo chat.
+    setAttachedFiles([]); 
+    setAttachedFilePreviews([]); 
+    setSelectedImage(null); 
+    setShowActionModal(null); 
     if (isMobile) {
       setShowMobileSidebar(false);
     }
@@ -635,11 +644,10 @@ export default function TariqPage() {
     }
   };
 
-  // NUEVA FUNCIÓN: Manejar el envío con la tecla "Enter"
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) { // Si es Enter y no se presiona Shift
-      e.preventDefault(); // Evitar el salto de línea por defecto
-      handleSubmit(e as unknown as React.FormEvent); // Llamar a la función de envío
+    if (e.key === 'Enter' && !e.shiftKey) { 
+      e.preventDefault(); 
+      handleSubmit(e as unknown as React.FormEvent); 
     }
   };
 
