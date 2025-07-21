@@ -1,3 +1,5 @@
+// lib/ai/clients/askCore.ts
+
 import OpenAI from 'openai';
 import { Stream } from 'openai/streaming';
 
@@ -163,7 +165,7 @@ export async function askCoreAI({
         }
     }
 
-    // ⭐ CAMBIO QUIRÚRGICO: Lógica para manejar la cancelación de un modal (corregido el error de tool_choice) ⭐
+    // Lógica para manejar la cancelación de un modal (corregido el error de tool_choice)
     if (isModalCancelled) {
       console.log("ℹ️ Modal cancelado por el usuario. Generando respuesta de reacción.");
       const cancellationPrompt = "El usuario ha cancelado la acción de herramienta propuesta. Por favor, genera una breve y empática respuesta reconociendo la cancelación. Por ejemplo, 'Entendido, he cancelado la operación' o 'No hay problema, la acción ha sido deshecha'.";
@@ -176,14 +178,12 @@ export async function askCoreAI({
         },
       ];
 
-      // ⭐ CORRECCIÓN: NO PASAR 'tools' ni 'tool_choice' en la llamada para evitar el error 400 ⭐
       const cancelledCompletionStream: Stream<OpenAI.Chat.Completions.ChatCompletionChunk> = await openai.chat.completions.create({
         model: model,
         messages: cancellationMessages as any,
         temperature: 0.7,
         max_tokens: COMPLETION_MAX_TOKENS,
         stream: true,
-        // Eliminadas las propiedades 'tools' y 'tool_choice'
       });
 
       return new ReadableStream({
@@ -214,6 +214,7 @@ export async function askCoreAI({
       (commonParams as any).tool_choice = isModalConfirmation ? "none" : "auto";
     }
 
+    // ⭐ CAMBIO QUIRÚRGICO: Ajustar el tipo de toolCalls para usar `OpenAI.Chat.Completions.ChatCompletionMessage.ToolCall` directamente.
     let toolCalls: OpenAI.Chat.Completions.ChatCompletionMessage.ToolCall[] | undefined;
     let initialNonStreamingCompletion: OpenAI.Chat.Completions.ChatCompletion;
 
