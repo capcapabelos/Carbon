@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
-import { useMessageRefs } from '@/hooks/useMessageRefs';
+import { useMessageRefs } => '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
@@ -86,7 +86,6 @@ interface ActionModalManagerProps {
   t: (key: string, options?: Record<string, any>) => string; // Asegúrate de pasar 't'
 }
 
-// ⭐ CAMBIO QUIRÚRGICO: Corregido el alias `onClose` a usar `onModalAction` directamente ⭐
 const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => {
   if (!modalState) return null;
 
@@ -459,7 +458,8 @@ export default function ThaliaPage() {
     let userMessage: ChatMessageWithFile;
     const contentParts: ContentPart[] = [];
     const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
-    const filesToSend: { base64: string; name: string; string; }[] = [];
+    // ⭐ CAMBIO QUIRÚRGICO: Corregida la definición de 'filesToSend' aquí ⭐
+    const filesToSend: { base64: string; name: string; type: string; }[] = []; 
 
     if (trimmedValue) {
         contentParts.push({ type: 'text', text: trimmedValue });
@@ -745,9 +745,9 @@ export default function ThaliaPage() {
           width: isMobile ? '100%' : '300px',
           minWidth: isMobile ? '100%' : '280px',
           height: isMobile ? '100vh' : '100%',
-          position: isMobile ? 'fixed' : 'relative',
+          position: 'fixed', // Fixed for mobile sidebar
           top: 0,
-          left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
+          left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0', // Position on/off screen for mobile
           background: sidebarBg,
           color: textColor,
           padding: '2rem 1.5rem',
@@ -756,9 +756,9 @@ export default function ThaliaPage() {
           borderRight: isMobile ? 'none' : `1px solid ${borderColor}`,
           transition: 'left 0.3s ease, background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
           zIndex: 100,
-          boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none',
+          boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none', // Shadow for mobile sidebar
           flexShrink: 0,
-          overflowY: isMobile ? 'auto' : 'hidden',
+          overflowY: isMobile ? 'auto' : 'hidden', // Sidebar can scroll on mobile if content is long
         }}
       >
         {isMobile && (
@@ -1272,7 +1272,7 @@ export default function ThaliaPage() {
               type="submit"
               disabled={loading || !!showActionModal}
               style={{
-                background: primaryColor,
+                background: thaliaGradient, // ⭐ CAMBIO: Degradado de Thalia ⭐
                 color: '#fff',
                 border: 'none',
                 padding: '0.8rem',
