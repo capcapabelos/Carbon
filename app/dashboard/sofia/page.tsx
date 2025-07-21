@@ -124,6 +124,12 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
   );
 };
 
+// ⭐ NUEVA INTERFAZ: Para los elementos del historial en la barra lateral ⭐
+interface SidebarHistoryItem {
+  summary: string;
+  index: number;
+}
+
 export default function SofiaPage() {
   const { darkMode } = useDarkMode();
   const { user, isLoaded } = useUser();
@@ -138,7 +144,8 @@ export default function SofiaPage() {
       content: t('sofiaPage.initialGreeting', { assistantName: assistantName }),
     },
   ]);
-  const [historyItems, setHistoryItems] = useState<SummarizeMessage[]>([]); // Usar SummarizeMessage para el historial
+  // ⭐ CORRECCIÓN CLAVE: Usar SidebarHistoryItem[] para el estado historyItems ⭐
+  const [historyItems, setHistoryItems] = useState<SidebarHistoryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -486,7 +493,7 @@ export default function SofiaPage() {
     let accumulatedContent = '';
 
     try {
-      // ⭐ MODIFICACIÓN CLAVE: Filtrar Base64 de los mensajes para el LLM en la primera llamada (inicial) ⭐
+      // ⭐ MODIFICACIÓN CLAVE: Filtrar Base64 de los mensajes del historial para el LLM en la primera llamada (inicial) ⭐
       const prevHistoryForLLM = messages.slice(-10) // Mantén el slice para el tamaño del historial
         .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
         .map(m => {
@@ -506,6 +513,7 @@ export default function SofiaPage() {
         });
 
 
+      // ⭐ MODIFICACIÓN CLAVE: El prompt que se envía a la API de Sofía ahora puede ser ContentPart[] ⭐
       const body: { prompt: string | ContentPart[]; userId: string; history: ChatMessage[]; files?: { base64: string; name: string; type: string; }[]; } = {
         prompt: contentParts, // ⭐ Envía el contentParts original del userMessage (incluyendo imagen si aplica) ⭐
         userId: currentUserId,
@@ -559,6 +567,7 @@ export default function SofiaPage() {
 
         if (trimmedValue && trimmedValue.length > 8) {
           const summary = summarizeMessage(trimmedValue);
+          // ⭐ CORRECCIÓN: Ahora `setHistoryItems` espera `SidebarHistoryItem` ⭐
           setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
         }
       }
@@ -581,8 +590,8 @@ export default function SofiaPage() {
     } finally {
       // Limpia los archivos adjuntos después de cualquier operación confirmada o cancelada
       // Estas líneas se ejecutan después de que `handleSubmit` o `handleModalCloseAndAssistantResponse` terminan
-      // setAttachedFiles([]);
-      // setAttachedFilePreviews([]);
+      setAttachedFiles([]); // Asegurarse de limpiar en finally para ambos flujos
+      setAttachedFilePreviews([]);
     }
   };
 
