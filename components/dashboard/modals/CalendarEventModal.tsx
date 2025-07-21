@@ -74,8 +74,12 @@ export default function CalendarEventModal({
         hour: '2-digit',
         minute: '2-digit',
       };
-      return date.toLocaleString(t('localeCode'), options); // Usa el código de idioma de tu contexto
+      // Asegúrate de que `t('localeCode')` devuelva un string válido para `toLocaleString`
+      // como 'es-ES' o 'en-US'. Si es solo 'es' o 'en', algunas implementaciones pueden fallar.
+      const locale = t('localeCode') || 'en-US'; 
+      return date.toLocaleString(locale, options); 
     } catch (e) {
+      console.error("Error al formatear fecha:", isoString, e); // Añadir log del error real
       return isoString;
     }
   };
@@ -84,8 +88,9 @@ export default function CalendarEventModal({
     const modifiedArgs: InitialArgs = {
       summary: editedSummary,
       // Asegúrate de que las fechas vuelvan a un formato ISO completo si tu API lo requiere
-      start_time: editedStartTime + ':00.000Z', // Añade segundos y Z para ISO si falta
-      end_time: editedEndTime + ':00.000Z',
+      // Si editedStartTime es YYYY-MM-DDTHH:MM, añadir :00.000Z para ISO 8601 completo
+      start_time: editedStartTime ? `${editedStartTime}:00.000Z` : '', 
+      end_time: editedEndTime ? `${editedEndTime}:00.000Z` : '',
       description: editedDescription,
       location: editedLocation,
       attendees: editedAttendees.split(',').map(s => s.trim()).filter(s => s.length > 0),
@@ -102,24 +107,25 @@ export default function CalendarEventModal({
   const primaryButtonBg = 'linear-gradient(135deg, #00BFFF, #00CED1)'; // Mara gradient
   const primaryButtonHoverBg = 'linear-gradient(135deg, #00A3D9, #00AFB2)';
 
-  const inputStyle = {
+  // ⭐ CORRECCIÓN CLAVE: Tipar explícitamente los objetos de estilo como React.CSSProperties ⭐
+  const inputStyle: React.CSSProperties = {
     padding: '0.5rem',
     borderRadius: '0.3rem',
     border: `1px solid ${inputBorder}`,
     backgroundColor: inputBg,
     color: textColor,
     width: '100%',
-    boxSizing: 'border-box', // Importante para padding y border en el width
+    boxSizing: 'border-box',
   };
 
-  const labelStyle = {
+  const labelStyle: React.CSSProperties = {
     display: 'flex',
-    flexDirection: 'column',
+    flexDirection: 'column', // TypeScript ahora sabe que este es un valor válido para FlexDirection
     gap: '0.2rem',
-    marginBottom: '0.7rem', // Espaciado entre campos
+    marginBottom: '0.7rem',
   };
 
-  const buttonStyle = {
+  const buttonStyle: React.CSSProperties = {
     padding: '0.75rem 1.25rem',
     borderRadius: '0.5rem',
     fontWeight: 'bold',
@@ -127,11 +133,11 @@ export default function CalendarEventModal({
     transition: 'all 0.2s ease',
   };
 
-  const cancelButtonHover = {
+  const cancelButtonHover: React.CSSProperties = {
     backgroundColor: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)',
     transform: 'translateY(-1px)',
   };
-  const confirmButtonHover = {
+  const confirmButtonHover: React.CSSProperties = {
     background: primaryButtonHoverBg,
     transform: 'translateY(-1px)',
   };
@@ -145,18 +151,18 @@ export default function CalendarEventModal({
     }}>
       <div style={{
         backgroundColor: modalBg,
-        padding: '1.5rem', // Padding más compacto
-        borderRadius: '0.75rem', // Bordes ligeramente más pequeños
-        boxShadow: '0 6px 20px rgba(0,0,0,0.3)', // Sombra más sutil
-        maxWidth: '450px', // Ancho máximo más pequeño
+        padding: '1.5rem',
+        borderRadius: '0.75rem',
+        boxShadow: '0 6px 20px rgba(0,0,0,0.3)',
+        maxWidth: '450px',
         width: '100%',
-        display: 'flex', flexDirection: 'column', gap: '1rem', // Espaciado más compacto
+        display: 'flex', flexDirection: 'column', gap: '1rem',
         color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`,
         animation: 'scaleIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards',
       }}>
         <style>{`
           @keyframes scaleIn {
-            from { transform: scale(0.95); opacity: 0; } /* Animación más sutil */
+            from { transform: scale(0.95); opacity: 0; }
             to { transform: scale(1); opacity: 1; }
           }
         `}</style>
@@ -169,7 +175,7 @@ export default function CalendarEventModal({
           {t('calendarEventModal.shortDescription') || 'Revisa y ajusta los detalles del evento antes de confirmarlo.'}
         </p>
 
-        <div style={{ /* No hay div de sección para hacerlo más plano */ }}>
+        <div>
           {/* CAMPOS EDITABLES */}
           <label style={labelStyle}>
             <strong style={{ color: textColor }}>{t('calendarEventModal.summaryLabel')}:</strong>
@@ -191,7 +197,7 @@ export default function CalendarEventModal({
             <strong style={{ color: textColor }}>{t('calendarEventModal.attendeesLabel')}:</strong>
             <input type="text" value={editedAttendees} onChange={(e) => setEditedAttendees(e.target.value)} placeholder="email1@ejemplo.com, email2@ejemplo.com" style={inputStyle} />
           </label>
-          <label style={{ ...labelStyle, marginBottom: 0 }}> {/* Último campo sin margen inferior extra */}
+          <label style={{ ...labelStyle, marginBottom: 0 }}>
             <strong style={{ color: textColor }}>{t('calendarEventModal.descriptionLabel')}:</strong>
             <textarea value={editedDescription} onChange={(e) => setEditedDescription(e.target.value)} rows={2} style={{ ...inputStyle, resize: 'vertical', minHeight: '60px' }} />
           </label>
@@ -223,7 +229,7 @@ export default function CalendarEventModal({
           </details>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}> {/* Espaciado más compacto */}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}>
           {/* Botón de Cancelar */}
           <button
             onClick={onCancel}
