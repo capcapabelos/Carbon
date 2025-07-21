@@ -13,10 +13,36 @@ import type { Tool } from '@/lib/ai/tools/availableTools';
 // ⭐ IMPORTAMOS ActionModalState para poder manejar su retorno ⭐
 import type { ActionModalState } from '@/lib/ai/types';
 
-interface SummarizeMessage {
-  role: 'user' | 'assistant';
-  content: string;
+// Interfaz para los argumentos modificados que vienen del frontend
+interface ModifiedToolArgs {
+  summary?: string;
+  start_time?: string;
+  end_time?: string;
+  description?: string;
+  location?: string;
+  attendees?: string[];
+  to?: string | string[];
+  subject?: string;
+  body?: string;
+  cc?: string | string[];
+  bcc?: string | string[];
+  attachments?: Array<{ filename: string; content: string }>;
+  name?: string;
+  price?: number;
+  productId?: string;
+  newStock?: number;
+  newPrice?: number;
+  file_id?: string;
+  recipient_email?: string;
+  role?: string;
+  folder_name?: string;
+  parent_folder_id?: string;
+  page_id?: string;
+  new_content?: string;
+  properties_to_update?: any;
+  // Añade aquí todas las propiedades que puedan ser modificadas en CUALQUIER modal.
 }
+
 
 interface TariqRequest {
   prompt: string;
@@ -28,6 +54,7 @@ interface TariqRequest {
     type: string;
   }[];
   isModalConfirmation?: boolean; // ⭐ AÑADIDO: Nuevo flag para confirmación de modal ⭐
+  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs; }; // ⭐ NUEVO: Para enviar argumentos modificados desde el modal ⭐
 }
 
 interface AssistantSettings {
@@ -36,8 +63,8 @@ interface AssistantSettings {
 }
 
 export async function POST(req: NextRequest) {
-  // ⭐ MODIFICADO: Desestructurar isModalConfirmation del cuerpo de la petición ⭐
-  const { prompt, userId, history, files, isModalConfirmation } = await req.json() as TariqRequest;
+  // ⭐ MODIFICADO: Desestructurar isModalConfirmation y confirmedAction del cuerpo de la petición ⭐
+  const { prompt, userId, history, files, isModalConfirmation, confirmedAction } = await req.json() as TariqRequest;
 
   if (!userId) {
     return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
@@ -129,7 +156,9 @@ export async function POST(req: NextRequest) {
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 
   let toolsToSend: Tool[] = [];
-  // ⭐ MODIFICADO: Solo selecciona tools si NO es confirmación de modal ⭐
+  // ⭐ MODIFICADO: Solo selecciona tools si NO es confirmación de modal.
+  // Si es una confirmación de modal, no queremos que el LLM proponga nuevas herramientas.
+  // La herramienta ya viene definida en `confirmedAction`.
   if (!isModalConfirmation) {
     toolsToSend = await selectRelevantTools(effectivePrompt);
     console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
@@ -144,7 +173,7 @@ export async function POST(req: NextRequest) {
 
   try {
     // ⭐ MODIFICADO: askTariq ahora puede devolver un ReadableStream O un objeto JSON de ActionModalState ⭐
-    const responseFromTariq = await askTariq(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation);
+    const responseFromTariq = await askTariq(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation, confirmedAction);
 
     // ⭐ NUEVA LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
     if (typeof responseFromTariq === 'object' && responseFromTariq !== null && 'type' in responseFromTariq && responseFromTariq.type === 'modal_action') {

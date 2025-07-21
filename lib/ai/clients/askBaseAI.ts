@@ -13,7 +13,38 @@ import type { ActionModalState } from '@/lib/ai/types';
 
 // NO DEFINIR interface Tool {} AQUÍ. DEBE SER IMPORTADA.
 
-// ⭐ MODIFICADO: Definiciones de sobrecarga para askBaseAI (AÑADIDO isModalConfirmation) ⭐
+// Interfaz para los argumentos modificados que vienen del frontend
+interface ModifiedToolArgs {
+  summary?: string;
+  start_time?: string;
+  end_time?: string;
+  description?: string;
+  location?: string;
+  attendees?: string[];
+  to?: string | string[]; // Puede ser string o array de strings
+  subject?: string;
+  body?: string;
+  cc?: string | string[];
+  bcc?: string | string[];
+  attachments?: Array<{ filename: string; content: string }>;
+  name?: string;
+  price?: number;
+  productId?: string;
+  newStock?: number;
+  newPrice?: number;
+  file_id?: string;
+  recipient_email?: string;
+  role?: string;
+  folder_name?: string;
+  parent_folder_id?: string;
+  page_id?: string;
+  new_content?: string;
+  properties_to_update?: any;
+  // Añade aquí todas las propiedades que puedan ser modificadas en CUALQUIER modal.
+}
+
+
+// ⭐ MODIFICADO: Definiciones de sobrecarga para askBaseAI (AÑADIDO isModalConfirmation y confirmedAction) ⭐
 // La primera sobrecarga para cuando se pide streaming explícitamente
 export async function askBaseAI(input: {
   prompt: string;
@@ -25,6 +56,7 @@ export async function askBaseAI(input: {
   tools?: Tool[];
   userId: string;
   isModalConfirmation?: boolean;
+  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs; }; // ⭐ NUEVO PARÁMETRO ⭐
 }): Promise<ReadableStream | ActionModalState>; // Tipo de retorno si 'stream' es true
 
 // La segunda sobrecarga para cuando no se pide streaming (o se pide 'false')
@@ -38,6 +70,7 @@ export async function askBaseAI(input: {
   tools?: Tool[];
   userId: string;
   isModalConfirmation?: boolean;
+  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs; }; // ⭐ NUEVO PARÁMETRO ⭐
 }): Promise<string | ActionModalState>; // Tipo de retorno si 'stream' es false o undefined
 
 
@@ -52,6 +85,7 @@ export async function askBaseAI({
   tools,
   userId,
   isModalConfirmation = false,
+  confirmedAction, // ⭐ NUEVO: Recibe el confirmedAction ⭐
 }: {
   prompt: string;
   intent: AiIntent;
@@ -62,6 +96,7 @@ export async function askBaseAI({
   tools?: Tool[];
   userId: string;
   isModalConfirmation?: boolean;
+  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs; }; // ⭐ NUEVO ⭐
 }) {
   const model = (files && files.length > 0) ? 'gpt-4o' : (intent.model === 'gpt-4' ? 'gpt-4' : 'gpt-3.5-turbo');
 
@@ -114,6 +149,7 @@ export async function askBaseAI({
       userId,
       files,
       isModalConfirmation,
+      confirmedAction, // ⭐ PASA EL NUEVO PARÁMETRO ⭐
     });
   } else { // Si stream es false (o undefined, que por defecto lo convierte a false)
     result = await askCoreAI({
@@ -125,6 +161,7 @@ export async function askBaseAI({
       userId,
       files,
       isModalConfirmation,
+      confirmedAction, // ⭐ PASA EL NUEVO PARÁMETRO ⭐
     });
   }
   // ⭐⭐ FIN CORRECCIÓN QUIRÚRGICA ⭐⭐

@@ -39,19 +39,60 @@ interface ChatMessageWithFile extends ChatMessage {
   }[];
 }
 
+// Interfaz para los argumentos iniciales que el LLM usó para la herramienta
+// y que pueden ser modificados por el usuario en el modal.
+// Esta interfaz debe ser lo suficientemente flexible para contener argumentos de cualquier tool.
+// Una solución más robusta podría ser un tipo genérico o un mapeo más explícito.
+interface ModifiedToolArgs {
+  summary?: string;
+  start_time?: string;
+  end_time?: string;
+  description?: string;
+  location?: string;
+  attendees?: string[];
+  to?: string | string[]; // Puede ser string o array de strings
+  subject?: string;
+  body?: string;
+  cc?: string | string[];
+  bcc?: string | string[];
+  attachments?: Array<{ filename: string; content: string }>;
+  name?: string;
+  price?: number;
+  productId?: string;
+  newStock?: number;
+  newPrice?: number;
+  file_id?: string;
+  recipient_email?: string;
+  role?: string;
+  folder_name?: string;
+  parent_folder_id?: string;
+  page_id?: string;
+  new_content?: string;
+  properties_to_update?: any;
+  // Añade aquí todas las propiedades que puedan ser modificadas en CUALQUIER modal.
+}
+
+
 // 3. Definir el Componente ActionModalManager:
 // Dentro de page.tsx, antes del export default function TariqPage()
 interface ActionModalManagerProps {
   modalState: ActionModalState | null;
-  onClose: (modalFunctionResult: ActionModalState) => void;
+  // ⭐ MODIFICADO: onModalAction ahora recibe el estado (confirmado/cancelado) y los argumentos modificados ⭐
+  onModalAction: (
+    status: 'confirmed' | 'cancelled',
+    modifiedArgs?: ModifiedToolArgs,
+    originalModalState?: ActionModalState // Pasar el estado original para referencia
+  ) => void;
+  // Pasar la función de traducción si los modales internos la necesitan
+  t: (key: string, options?: Record<string, any>) => string;
 }
 
-const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onClose }) => {
+const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => {
   if (!modalState) return null;
 
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
-    createGoogleCalendarEvent: CalendarEventModal,
-    createGmailDraft: GmailDraftModal,
+    createGoogleCalendarEvent: CalendarEventModal, //✅
+    createGmailDraft: GmailDraftModal, // ✅
     createShopifyProduct: ShopifyProductModal,
     uploadGoogleDriveFile: GoogleDriveUploadModal,
     createInstagramPost: InstagramPostModal,
@@ -59,18 +100,20 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onC
     createLinkedInPost: LinkedInPostModal,
     createNotionPage: NotionPageModal,
     sendGmailEmail: SendGmailEmailModal,
-     updateShopifyProductStock: ShopifyProductStockModal, // <- Añadir
-  updateShopifyProductPrice: ShopifyProductPriceModal, // <- Añadir
-  shareGoogleDriveFile: GoogleDriveShareFileModal,     // <- Añadir
-  createGoogleDriveFolder: GoogleDriveCreateFolderModal, // <- Añadir
-  updateNotionPage: NotionPageUpdateModal,   
+    updateShopifyProductStock: ShopifyProductStockModal,
+    updateShopifyProductPrice: ShopifyProductPriceModal,
+    shareGoogleDriveFile: GoogleDriveShareFileModal,
+    createGoogleDriveFolder: GoogleDriveCreateFolderModal,
+    updateNotionPage: NotionPageUpdateModal,
     // Asegúrate de añadir aquí cualquier otro modal que crees
   };
 
   const SpecificModal = ModalComponents[modalState.functionName];
 
   if (!SpecificModal) {
-    console.warn(`No hay componente de modal definido para la función: ${modalState.functionName}`);
+    console.warn(`No hay componente de modal definido para la función: ${modalState.functionName}. Cerrando el modal.`);
+    // Si no hay un componente de modal específico, cerramos el modal.
+    // Podrías añadir un modal genérico de fallback aquí.
     return null;
   }
 
@@ -79,9 +122,12 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onC
   return (
     <SpecificModal
       isOpen={true}
-      onClose={() => onClose(modalState)}
+      // ⭐ MODIFICADO: Las funciones onConfirm y onCancel pasan el estado y los argumentos al ActionModalManager ⭐
+      onConfirm={(modifiedArgs: ModifiedToolArgs) => onModalAction('confirmed', modifiedArgs, modalState)}
+      onCancel={() => onModalAction('cancelled', undefined, modalState)}
       actionDetails={detailsToPass}
       initialArgs={modalState.arguments}
+      t={t} // Pasa la función de traducción
     />
   );
 };
@@ -258,74 +304,104 @@ export default function TariqPage() {
   };
 
   // 5. Función handleModalCloseAndAssistantResponse:
-  const handleModalCloseAndAssistantResponse = async (modalActionState: ActionModalState) => {
+  // ⭐ MODIFICADO: onModalAction ahora recibe el estado (confirmado/cancelado) y los argumentos modificados ⭐
+  const handleModalCloseAndAssistantResponse = async (
+    status: 'confirmed' | 'cancelled',
+    modifiedArgs?: ModifiedToolArgs,
+    originalModalState?: ActionModalState // Pasar el estado original para referencia
+  ) => {
     setShowActionModal(null); // Primero, cierra el modal visualmente
 
-    if (!user || !user.id) {
-        console.error('Error: Usuario no autenticado o ID no disponible para generar respuesta tras modal.');
-        return;
+    if (!user || !user.id || !originalModalState) {
+      console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante.');
+      setLoading(false);
+      return;
     }
 
     setLoading(true); // Muestra el indicador de carga
     setStreamingAssistantText(null); // Limpia texto de streaming previo
 
     let accumulatedContent = '';
+    let internalPrompt: string;
+    let confirmedActionData: { functionName: string; arguments: ModifiedToolArgs | null; } | undefined;
+
+
+    if (status === 'cancelled') {
+        console.log(`ℹ️ Acción '${originalModalState.functionName}' cancelada por el usuario.`);
+        // Informa al LLM que la acción fue cancelada, incluyendo los argumentos originales para contexto.
+        internalPrompt = `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}'. Los detalles de la acción propuesta eran: ${JSON.stringify(originalModalState.arguments)}. Por favor, genera una respuesta amigable al usuario confirmando la cancelación y ofreciendo ayuda adicional. No intentes ejecutar ninguna herramienta.`;
+        confirmedActionData = {
+            functionName: originalModalState.functionName,
+            arguments: null, // O un objeto vacío, o un flag `cancelled: true` si tu backend lo usa. Null es claro.
+        };
+    } else { // status === 'confirmed'
+        console.log(`✅ Acción '${originalModalState.functionName}' confirmada por el usuario.`);
+        // El prompt interno informa al LLM que la acción ha sido completada.
+        // Incluimos los argumentos modificados o los originales si no se modificaron.
+        internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. El resultado preliminar fue: ${JSON.stringify(originalModalState.result)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
+        confirmedActionData = {
+            functionName: originalModalState.functionName,
+            arguments: modifiedArgs || originalModalState.arguments, // Usa los argumentos modificados o los originales
+        };
+    }
 
     try {
-        const prevHistory = messages.slice(-10)
-            .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-            .map(m => ({
-                role: m.role,
-                content: typeof m.content === 'string'
-                    ? m.content
-                    : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-            }));
+      const prevHistory = messages.slice(-10)
+        .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+        .map(m => ({
+          role: m.role,
+          content: typeof m.content === 'string'
+            ? m.content
+            : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+        }));
 
-        // El prompt interno informa al LLM que la acción ha sido completada.
-        const internalPrompt = `La acción de herramienta '${modalActionState.functionName}' ha sido completada con el siguiente resultado: ${JSON.stringify(modalActionState.result)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
+      const res = await fetch('/api/tariq', { // <--- RUTA CORRECTA: /api/tariq
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          prompt: internalPrompt, // El prompt interno para el LLM
+          userId: user.id,
+          history: prevHistory, // Historial conversacional
+          isModalConfirmation: true, // FLAG CLAVE: Es una confirmación/cancelación de modal
+          confirmedAction: confirmedActionData, // ⭐ Envía los datos de la acción o la señal de cancelación ⭐
+          files: attachedFiles, // Asegúrate de reenviar los archivos si la herramienta los necesita
+        }),
+      });
 
-        const res = await fetch('/api/tariq', { // <--- RUTA CORRECTA: /api/tariq
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-                prompt: internalPrompt, // El prompt interno para el LLM
-                userId: user.id,
-                history: prevHistory, // Historial conversacional
-                isModalConfirmation: true, // FLAG CLAVE: Es una confirmación de modal
-            }),
-        });
+      if (!res.ok) {
+        let errorData;
+        try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+        throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+      }
 
-        if (!res.ok) {
-            let errorData;
-            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
-            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+
+      const readStream = async () => {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) { break; }
+          const chunk = decoder.decode(value, { stream: true });
+          accumulatedContent += chunk;
+          setStreamingAssistantText(accumulatedContent);
         }
+      };
+      await readStream();
 
-        const reader = res.body!.getReader();
-        const decoder = new TextDecoder();
-
-        const readStream = async () => {
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) { break; }
-                const chunk = decoder.decode(value, { stream: true });
-                accumulatedContent += chunk;
-                setStreamingAssistantText(accumulatedContent);
-            }
-        };
-        await readStream();
-
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-        setStreamingAssistantText(null);
-        setLoading(false);
+      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+      setStreamingAssistantText(null);
+      setLoading(false);
 
     } catch (error: any) {
-        console.error('Error al generar respuesta del asistente después del modal:', error);
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: `Lo siento, no pude generar una confirmación de la acción. Hubo un error: ${error.message || 'Error desconocido'}` }]);
-        setStreamingAssistantText(null);
-        setLoading(false);
+      console.error('Error al generar respuesta del asistente después del modal:', error);
+      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: `Lo siento, no pude generar una respuesta. Hubo un error: ${error.message || 'Error desconocido'}` }]);
+      setStreamingAssistantText(null);
+      setLoading(false);
+    } finally {
+        setAttachedFiles([]);
+        setAttachedFilePreviews([]);
     }
   };
 
@@ -513,6 +589,8 @@ export default function TariqPage() {
       setStreamingAssistantText(null);
     } finally {
       setLoading(false);
+      setAttachedFiles([]); // Limpiar archivos adjuntos después de la operación
+      setAttachedFilePreviews([]);
     }
   };
 
@@ -1153,7 +1231,7 @@ export default function TariqPage() {
               ref={inputRef}
               name="msg"
               placeholder={t('tariqPage.typeQuestionPlaceholder')}
-              disabled={loading}
+              disabled={loading || !!showActionModal} // Deshabilitar si el modal está abierto
               rows={1}
               style={{
                 flex: 1,
@@ -1191,7 +1269,7 @@ export default function TariqPage() {
             {/* Send button */}
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !!showActionModal} // Deshabilitar si el modal está abierto
               style={{
                 background: primaryColor,
                 color: '#fff',
@@ -1201,16 +1279,16 @@ export default function TariqPage() {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                cursor: loading ? 'not-allowed' : 'pointer',
+                cursor: (loading || !!showActionModal) ? 'not-allowed' : 'pointer',
                 boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                 transition: 'all 0.2s ease',
                 flexShrink: 0,
                 userSelect: 'none',
               }}
-              onMouseEnter={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
-              onMouseLeave={e => { if (!loading) e.currentTarget.style.transform = 'scale(1)'; }}
-              onMouseDown={e => { if (!loading) e.currentTarget.style.transform = 'scale(0.95)'; }}
-              onMouseUp={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseEnter={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseLeave={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1)'; }}
+              onMouseDown={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(0.95)'; }}
+              onMouseUp={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
             >
               <Send size={20} />
             </button>
@@ -1281,7 +1359,8 @@ export default function TariqPage() {
       {/* ⭐ RENDERIZADO CENTRALIZADO DE MODALES DE ACCIÓN ⭐ */}
       <ActionModalManager
         modalState={showActionModal}
-        onClose={handleModalCloseAndAssistantResponse}
+        onModalAction={handleModalCloseAndAssistantResponse} // ⭐ MODIFICADO: Cambiado a onModalAction ⭐
+        t={t}
       />
 
       {/* CAMBIO: Modal para ver imagen en grande */}
