@@ -164,10 +164,10 @@ export default function MaraPage() {
   const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
 
-  // ⭐ CAMBIO: Colores y gradientes de Mara (Turquesa) ⭐
-  const primaryColor = '#00CED1';
-  const maraGradient = 'linear-gradient(135deg, #00BFFF, #00CED1)';
-  const accentColorLightMode = '#40E0D0'; // Podrías usar este o un color derivado del degradado
+  // ⭐ CAMBIO QUIRÚRGICO: Definición correcta de accentColor ⭐
+  const primaryColor = '#00CED1'; // Turquesa
+  const maraGradient = 'linear-gradient(135deg, #00BFFF, #00CED1)'; // Un degradado turquesa
+  const accentColor = darkMode ? '#00A3D9' : '#00AFB2'; // Un color de acento definido para ambos modos.
 
   const userBubbleBg = maraGradient;
   const userBubbleText = '#fff';
@@ -272,7 +272,7 @@ export default function MaraPage() {
         };
         reader.readAsDataURL(file);
       } else {
-        newPreviews.push('');
+        newPreviews.push(''); // Deja un espacio en el array de previews para documentos
       }
     }
     setAttachedFiles(newFiles);
@@ -575,6 +575,7 @@ export default function MaraPage() {
         console.log('✅ Frontend: Recibida respuesta JSON de acción (FULL OBJECT):', actionResponse);
         setShowActionModal(actionResponse);
         setLoading(false);
+        return;
       } else {
         const reader = res.body!.getReader();
         const decoder = new TextDecoder();
@@ -632,7 +633,7 @@ export default function MaraPage() {
     setAttachedFiles([]);
     setAttachedFilePreviews([]);
     setSelectedImage(null);
-    setShowActionModal(null);
+    setShowActionModal(null); // ⭐ LIMPIAR MODAL al iniciar nuevo chat ⭐
     if (isMobile) {
       setShowMobileSidebar(false);
     }
@@ -701,6 +702,7 @@ export default function MaraPage() {
         flexDirection: isMobile ? 'column' : 'row',
       }}
     >
+      {/* Mobile Header (Conditional) */}
       {isMobile && !showMobileSidebar && (
         <div
           style={{
@@ -724,6 +726,7 @@ export default function MaraPage() {
         </div>
       )}
 
+      {/* Sidebar (Conditional Rendering and Positioning for Mobile) */}
       <aside
         style={{
           width: isMobile ? '100%' : '300px', minWidth: isMobile ? '100%' : '280px',
@@ -754,6 +757,7 @@ export default function MaraPage() {
           </div>
         )}
 
+        {/* Sidebar Content */}
         <div>
           <div
             style={{
@@ -778,7 +782,7 @@ export default function MaraPage() {
               marginTop: '2rem', marginBottom: '1rem', padding: '0.8rem 1.25rem',
               background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff',
               color: darkMode ? '#fff' : primaryColor, borderRadius: '0.75rem',
-              border: `1px solid ${darkMode ? '#4a5568' : accentColor}`,
+              border: `1px solid ${darkMode ? '#4a5568' : accentColor}`, // ⭐ CAMBIO: Usar accentColor aquí ⭐
               fontWeight: 600, cursor: 'pointer', width: '100%', display: 'flex',
               alignItems: 'center', justifyContent: 'center', gap: '0.5rem',
               transition: 'all 0.2s ease', boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
@@ -993,7 +997,7 @@ export default function MaraPage() {
             </div>
           ))}
 
-          {loading && streamingAssistantText === null && !showActionModal && (
+          {loading && streamingAssistantText === null && !showActionModal && ( // ⭐ NO MOSTRAR TYPING SI HAY MODAL ⭐
             <div
               style={{
                 alignSelf: 'flex-start', background: assistantBubbleBg, color: assistantBubbleText,
@@ -1123,11 +1127,19 @@ export default function MaraPage() {
               type="submit"
               disabled={loading || !!showActionModal}
               style={{
-                background: maraGradient, color: '#fff', border: 'none', padding: '0.8rem',
-                borderRadius: '50%', display: 'flex', alignItems: 'center',
-                justifyContent: 'center', cursor: (loading || !!showActionModal) ? 'not-allowed' : 'pointer',
-                boxShadow: '0 4px 10px rgba(0,0,0,0.2)', transition: 'all 0.2s ease',
-                flexShrink: 0, userSelect: 'none',
+                background: maraGradient,
+                color: '#fff',
+                border: 'none',
+                padding: '0.8rem',
+                borderRadius: '50%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: (loading || !!showActionModal) ? 'not-allowed' : 'pointer',
+                boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+                transition: 'all 0.2s ease',
+                flexShrink: 0,
+                userSelect: 'none',
               }}
               onMouseEnter={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
               onMouseLeave={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1)'; }}
