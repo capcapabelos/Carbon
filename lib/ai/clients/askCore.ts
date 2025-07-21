@@ -1,5 +1,5 @@
 import OpenAI from 'openai';
-import { Stream } from 'openai/streaming';
+import { Stream } from 'openai/streaming'; // Corrección de sintaxis: `Stream } =` a `Stream }`
 
 import type { Role, ContentPart, ChatMessage } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
@@ -21,7 +21,7 @@ async function callInternalIntegrationApi(endpoint: string, userId: string, meth
     'Content-Type': 'application/json',
     'X-User-Id': userId,
   };
-//jj
+
   const options: RequestInit = {
     method,
     headers,
@@ -95,7 +95,21 @@ interface ModifiedToolArgs {
 }
 
 
-// Definiciones de sobrecarga (Estas son las que me proporcionaste y están correctas para los tipos de input)
+// ⭐⭐ CORRECCIÓN CLAVE: Mover este tipo ANTES de las definiciones de sobrecarga ⭐⭐
+type AskCoreAIImplementationInput = {
+  messages: ChatMessage[];
+  model: string;
+  max_tokens: number;
+  stream?: boolean; 
+  tools?: Tool[];
+  userId: string;
+  files?: { base64: string; name: string; type: string; }[];
+  isModalConfirmation?: boolean;
+  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs | null; };
+};
+
+
+// Definiciones de sobrecarga
 export async function askCoreAI(input: {
   messages: ChatMessage[];
   model: string;
@@ -121,64 +135,54 @@ export async function askCoreAI(input: {
 }): Promise<string | { type: 'modal_action'; functionName: string; arguments: any; result: any; }>;
 
 
-// ⭐⭐ NUEVO TIPO: Combina todas las entradas posibles para la implementación ⭐⭐
-// Esto asegura que la firma de la implementación sea compatible con todas las sobrecargas.
-// Usamos `Parameters<typeof askCoreAI>[0]` para obtener el tipo del primer argumento
-// de la primera sobrecarga, y así para la segunda.
-type AskCoreAIAllInputTypes = Parameters<typeof askCoreAI>[0] | Parameters<typeof askCoreAI>[1];
-
-
 // Implementación principal
+// Ahora sigue inmediatamente después de la última sobrecarga
 export async function askCoreAI({
   messages,
   model,
   max_tokens,
-  stream = false, // Con valor por defecto
+  stream = false,
   tools,
   userId,
   files,
-  isModalConfirmation = false, // Con valor por defecto
+  isModalConfirmation = false,
   confirmedAction,
-}: AskCoreAIAllInputTypes) { // ⭐ Usamos el nuevo tipo combinado aquí para la implementación ⭐
+}: AskCoreAIImplementationInput) { // ⭐ Usamos el tipo combinado aquí ⭐
   try {
     const COMPLETION_MAX_TOKENS = max_tokens ?? 600;
 
-    // ⭐ CORRECCIÓN CLAVE: Asegurar el tipo literal 'text'/'image_url' para ContentPart ⭐
+    // ⭐ CORRECCIÓN CLAVE: Usar 'as const' para los tipos literales en la construcción de ContentPart ⭐
     const openaiMessages: ChatMessage[] = messages.map(msg => {
-      const role: Role = msg.role; // Asegurarse de que el 'role' sea un tipo Role válido
+      const role: Role = msg.role; 
 
       if (Array.isArray(msg.content)) {
         const mappedContent: ContentPart[] = msg.content.map(part => {
           if (part.type === 'text') {
-            return { type: 'text' as const, text: part.text }; // Forzar el literal '"text"'
+            return { type: 'text' as const, text: part.text };
           } else if (part.type === 'image_url') {
-            return { type: 'image_url' as const, image_url: part.image_url }; // Forzar el literal '"image_url"'
+            return { type: 'image_url' as const, image_url: part.image_url };
           }
-          // Fallback para tipos desconocidos, aunque ContentPart ya es una unión discriminada
-          return { type: 'text' as const, text: '' }; // Fallback seguro
+          return { type: 'text' as const, text: '' };
         });
         
         return {
           role: role,
           content: mappedContent.length > 0 ? mappedContent : [{ type: 'text' as const, text: '' }],
-          name: msg.name, // Preservar name si existe
-          tool_call_id: msg.tool_call_id // Preservar tool_call_id si existe
+          name: msg.name,
+          tool_call_id: msg.tool_call_id
         };
       } else {
-        // Contenido es un string simple, convertirlo a ContentPart literal
         return {
           role: role,
-          content: [{ type: 'text' as const, text: msg.content as string }], // Forzar el literal '"text"'
+          content: [{ type: 'text' as const, text: msg.content as string }],
           name: msg.name,
           tool_call_id: msg.tool_call_id
         };
       }
     });
 
-    // Asegurarse de que el mensaje de sistema esté al principio si no está ya
     const existingSystemMessageIndex = openaiMessages.findIndex(m => m.role === 'system');
     if (existingSystemMessageIndex === -1) {
-      // Usar 'system' como literal y forzar 'text' como literal
       openaiMessages.unshift({
         role: 'system',
         content: [{ type: 'text' as const, text: 'You are a helpful AI assistant.' }],
@@ -195,7 +199,6 @@ export async function askCoreAI({
             const nonImageFiles = files.filter(f => !f.type.startsWith('image/'));
             if (nonImageFiles.length > 0) {
                 const fileDescriptions = nonImageFiles.map(f => `[Archivo: ${f.name}, Tipo: ${f.type}]`).join('; ');
-                // Asegurar que currentContent es ContentPart[] y usar as const para el tipo literal
                 let currentContent: ContentPart[] = Array.isArray(lastUserMessage.content) ? lastUserMessage.content.map(part => {
                     if (part.type === 'text') return { type: 'text' as const, text: part.text };
                     if (part.type === 'image_url') return { type: 'image_url' as const, image_url: part.image_url };
@@ -244,7 +247,6 @@ export async function askCoreAI({
 
     if (isModalConfirmation && confirmedAction) {
         functionName = confirmedAction.functionName;
-        // Asumiendo que confirmedAction.arguments es ya Record<string, any> | null
         functionArgs = confirmedAction.arguments as Record<string, any> | null; 
 
         if (functionArgs === null) {
