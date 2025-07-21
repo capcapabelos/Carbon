@@ -28,6 +28,7 @@ interface ThaliaRequest {
         type: string;
     }[];
     isModalConfirmation?: boolean; // ⭐ AÑADIDO: Nuevo flag para confirmación de modal ⭐
+    isModalCancelled?: boolean; // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
 }
 
 interface AssistantSettings {
@@ -36,19 +37,20 @@ interface AssistantSettings {
 }
 
 export async function POST(req: NextRequest) {
-    // ⭐ MODIFICADO: Desestructurar isModalConfirmation del cuerpo de la petición ⭐
-    const { prompt, userId, history, files, isModalConfirmation } = await req.json() as ThaliaRequest;
+    // ⭐ CAMBIO QUIRÚRGICO: Desestructurar isModalConfirmation y isModalCancelled del cuerpo de la petición ⭐
+    const { prompt, userId, history, files, isModalConfirmation, isModalCancelled } = await req.json() as ThaliaRequest;
 
     if (!userId) {
         return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
     }
 
-    // Se permite que el prompt esté vacío si es una confirmación de modal
-    if (!prompt && (!files || files.length === 0) && !isModalConfirmation) {
+    // ⭐ CAMBIO QUIRÚRGICO: Se permite que el prompt esté vacío si es una confirmación O una CANCELACIÓN de modal ⭐
+    if (!prompt && (!files || files.length === 0) && !isModalConfirmation && !isModalCancelled) {
         return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
     }
 
-    const effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
+    // ⭐ CAMBIO QUIRÚRGICO: Ajustar la generación del prompt efectivo para cancelación también ⭐
+    const effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : (isModalCancelled ? "Respuesta a una cancelación de usuario." : 'Hola.'));
 
     const intent = detectThaliaIntent(effectivePrompt, true);
 
@@ -127,8 +129,8 @@ export async function POST(req: NextRequest) {
     console.log('📡 systemPrompt generado:\n', systemPrompt);
 
     let toolsToSend: Tool[] = [];
-    // ⭐ MODIFICADO: Solo selecciona tools si NO es confirmación de modal ⭐
-    if (!isModalConfirmation) { 
+    // ⭐ CAMBIO QUIRÚRGICO: Solo selecciona tools si NO es confirmación de modal Y NO es cancelación de modal ⭐
+    if (!isModalConfirmation && !isModalCancelled) { 
         toolsToSend = await selectRelevantTools(effectivePrompt);
         console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
         
@@ -137,14 +139,15 @@ export async function POST(req: NextRequest) {
             systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica que no posees o no pudiste obtener, explícaselo al usuario de forma clara y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
         }
     } else {
-        console.log("ℹ️ Es una confirmación de modal, no se seleccionarán nuevas herramientas para el LLM.");
+        // ⭐ CAMBIO QUIRÚRGICO: Log para confirmación/cancelación sin selección de herramientas ⭐
+        console.log(`ℹ️ Es una ${isModalConfirmation ? 'confirmación' : 'cancelación'} de modal, no se seleccionarán nuevas herramientas para el LLM.`);
     }
 
     try {
-        // ⭐ MODIFICADO: askThalia ahora puede devolver un ReadableStream O un objeto JSON de ActionModalState ⭐
-        const responseFromThalia = await askThalia(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation);
+        // ⭐ CAMBIO QUIRÚRGICO: askThalia ahora recibe el flag isModalCancelled ⭐
+        const responseFromThalia = await askThalia(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation, isModalCancelled);
 
-        // ⭐ NUEVA LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
+        // ⭐ LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
         if (typeof responseFromThalia === 'object' && responseFromThalia !== null && 'type' in responseFromThalia && responseFromThalia.type === 'modal_action') {
             console.log('✅ API: Recibida una acción de modal desde askThalia. Enviando JSON al frontend.');
             return NextResponse.json(responseFromThalia, { status: 200 });

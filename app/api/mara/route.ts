@@ -11,6 +11,7 @@ import { selectRelevantTools } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
 import type { AttachedFile } from '@/lib/ai/types'; // Asegúrate de que este tipo esté definido
+import type { ActionModalState } from '@/lib/ai/types'; // ⭐ CAMBIO QUIRÚRGICO: Importado para el tipo de retorno ⭐
 
 // Interfaz para mensajes que se resumen (texto plano)
 interface SummarizeMessage {
@@ -25,6 +26,7 @@ interface MaraRequest {
   history: ChatMessage[];
   files?: AttachedFile[];
   isModalConfirmation?: boolean; // ⭐ AÑADIDO: Nuevo flag para confirmación de modal ⭐
+  isModalCancelled?: boolean; // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
 }
 
 // Interfaz para la configuración del asistente
@@ -34,22 +36,20 @@ interface AssistantSettings {
 }
 
 export async function POST(req: NextRequest) {
-  // ⭐ MODIFICADO: Desestructurar isModalConfirmation del cuerpo de la petición ⭐
-  const { prompt, userId, history, files, isModalConfirmation } = await req.json() as MaraRequest;
+  // ⭐ CAMBIO QUIRÚRGICO: Desestructurar isModalConfirmation y isModalCancelled del cuerpo de la petición ⭐
+  const { prompt, userId, history, files, isModalConfirmation, isModalCancelled } = await req.json() as MaraRequest;
 
   if (!userId) {
     return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
   }
 
-  // Se permite que el prompt esté vacío si es una confirmación de modal,
-  // ya que el prompt real es "interno" generado por handleModalCloseAndAssistantResponse
-  if (!prompt && (!files || files.length === 0) && !isModalConfirmation) {
+  // ⭐ CAMBIO QUIRÚRGICO: Se permite que el prompt esté vacío si es una confirmación O una CANCELACIÓN de modal ⭐
+  if (!prompt && (!files || files.length === 0) && !isModalConfirmation && !isModalCancelled) {
     return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
   }
 
-  // Si no hay prompt, pero hay archivos, se genera un prompt por defecto para que el LLM sepa que debe analizarlos.
-  // Si es una confirmación de modal, el prompt ya viene generado desde el frontend.
-  const effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
+  // ⭐ CAMBIO QUIRÚRGICO: Ajustar la generación del prompt efectivo para cancelación también ⭐
+  const effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : (isModalCancelled ? "Respuesta a una cancelación de usuario." : 'Hola.'));
 
   // Detecta la intención del usuario (si es relevante para tu lógica interna)
   const intent = detectMaraIntent(effectivePrompt, true);
@@ -132,7 +132,8 @@ export async function POST(req: NextRequest) {
   // Seleccionar herramientas relevantes para la consulta del usuario
   // Si es una confirmación de modal, no necesitamos seleccionar herramientas de nuevo
   let toolsToSend: Tool[] = [];
-  if (!isModalConfirmation) { // ⭐ MODIFICADO: Solo selecciona tools si NO es confirmación de modal ⭐
+  // ⭐ CAMBIO QUIRÚRGICO: Solo selecciona tools si NO es confirmación de modal Y NO es cancelación de modal ⭐
+  if (!isModalConfirmation && !isModalCancelled) {
     toolsToSend = await selectRelevantTools(effectivePrompt);
     console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
     
@@ -142,24 +143,22 @@ export async function POST(req: NextRequest) {
       systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica que no posees o no pudiste obtener, explícaselo al usuario de forma clara y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
     }
   } else {
-      console.log("ℹ️ Es una confirmación de modal, no se seleccionarán nuevas herramientas para el LLM.");
+    // ⭐ CAMBIO QUIRÚRGICO: Log para confirmación/cancelación sin selección de herramientas ⭐
+    console.log(`ℹ️ Es una ${isModalConfirmation ? 'confirmación' : 'cancelación'} de modal, no se seleccionarán nuevas herramientas para el LLM.`);
   }
 
 
   try {
-    // ⭐ MODIFICADO: Pasar el flag isModalConfirmation a askMara ⭐
-    const responseFromMara = await askMara(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation);
+    // ⭐ CAMBIO QUIRÚRGICO: askMara ahora recibe el flag isModalCancelled ⭐
+    const responseFromMara = await askMara(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation, isModalCancelled);
 
-    // ⭐ NUEVA LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
+    // ⭐ LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
     if (typeof responseFromMara === 'object' && responseFromMara !== null && 'type' in responseFromMara && responseFromMara.type === 'modal_action') {
         console.log('✅ API: Recibida una acción de modal desde askMara. Enviando JSON al frontend.');
         // Si askMara devuelve un objeto de acción, lo enviamos directamente como JSON.
         // El frontend interpretará este JSON para mostrar el modal.
         return NextResponse.json(responseFromMara, { status: 200 });
     } else {
-        // Si askMara devuelve un ReadableStream (que es el caso para respuestas de texto normales
-        // o cuando una herramienta no requiere modal o falló la validación inicial),
-        // lo enviamos como un stream de texto plano.
         console.log('✅ API: Recibida una respuesta en stream desde askMara. Enviando stream al frontend.');
         return new NextResponse(responseFromMara as ReadableStream, {
             headers: {

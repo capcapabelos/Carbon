@@ -41,14 +41,52 @@ interface ChatMessageWithFile extends ChatMessage {
   }[];
 }
 
+// ⭐ CAMBIO QUIRÚRGICO: Interfaz ModifiedToolArgs (copiada de TariqPage/SofiaPage) ⭐
+// Interfaz para los argumentos iniciales que el LLM usó para la herramienta
+// y que pueden ser modificados por el usuario en el modal.
+// Esta interfaz debe ser lo suficientemente flexible para contener argumentos de cualquier tool.
+interface ModifiedToolArgs {
+  summary?: string;
+  start_time?: string;
+  end_time?: string;
+  description?: string;
+  location?: string;
+  attendees?: string[];
+  to?: string | string[];
+  subject?: string;
+  body?: string;
+  cc?: string | string[];
+  bcc?: string | string[];
+  attachments?: Array<{ filename: string; content: string }>;
+  name?: string;
+  price?: number;
+  productId?: string;
+  newStock?: number;
+  newPrice?: number;
+  file_id?: string;
+  recipient_email?: string;
+  role?: string;
+  folder_name?: string;
+  parent_folder_id?: string;
+  page_id?: string;
+  new_content?: string;
+  properties_to_update?: any;
+}
+
 // 3. Definir el Componente ActionModalManager:
 // Dentro de page.tsx, antes del export default function EchoPage()
 interface ActionModalManagerProps {
   modalState: ActionModalState | null;
-  onClose: (modalFunctionResult: ActionModalState) => void;
+  // ⭐ CAMBIO QUIRÚRGICO: onModalAction ahora recibe el estado (confirmed/cancelled) y los argumentos modificados ⭐
+  onModalAction: (
+    status: 'confirmed' | 'cancelled',
+    modifiedArgs?: ModifiedToolArgs,
+    originalModalState?: ActionModalState // Pasar el estado original para referencia
+  ) => void;
+  t: (key: string, options?: Record<string, any>) => string; // Asegúrate de pasar 't'
 }
 
-const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onClose }) => {
+const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => { // ⭐ CAMBIO QUIRÚRGICO: `onClose` cambiado a `onModalAction` ⭐
   if (!modalState) return null;
 
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
@@ -60,31 +98,34 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onC
     createFacebookPagePost: FacebookPagePostModal,
     createLinkedInPost: LinkedInPostModal,
     createNotionPage: NotionPageModal,
-    // ⭐ ¡FALTA ESTE! AÑADIR AQUI
-    sendGmailEmail: SendGmailEmailModal, // <-- AÑADE ESTA LÍNEA
-     updateShopifyProductStock: ShopifyProductStockModal,
-  updateShopifyProductPrice: ShopifyProductPriceModal,
-  shareGoogleDriveFile: GoogleDriveShareFileModal,
-  createGoogleDriveFolder: GoogleDriveCreateFolderModal,
-  updateNotionPage: NotionPageUpdateModal,
+    sendGmailEmail: SendGmailEmailModal, // ⭐ CORRECCIÓN: Añadido este modal ⭐
+    updateShopifyProductStock: ShopifyProductStockModal,
+    updateShopifyProductPrice: ShopifyProductPriceModal,
+    shareGoogleDriveFile: GoogleDriveShareFileModal,
+    createGoogleDriveFolder: GoogleDriveCreateFolderModal,
+    updateNotionPage: NotionPageUpdateModal,
     // Asegúrate de añadir aquí cualquier otro modal que crees
   };
 
   const SpecificModal = ModalComponents[modalState.functionName];
 
   if (!SpecificModal) {
-    console.warn(`No hay componente de modal definido para la función: ${modalState.functionName}`);
+    console.warn(`No hay componente de modal definido para la función: ${modalState.functionName}. Cerrando el modal.`);
     return null;
   }
 
-  const detailsToPass = modalState.result.action_details || modalState.result;
+  // ⭐ CAMBIO QUIRÚRGICO: Acceder a action_details de forma más segura.
+  const detailsToPass = modalState.result && modalState.result.action_details ? modalState.result.action_details : {};
 
   return (
     <SpecificModal
       isOpen={true}
-      onClose={() => onClose(modalState)}
+      // ⭐ CAMBIO QUIRÚRGICO: Las funciones onConfirm y onCancel pasan el estado y los argumentos al ActionModalManager ⭐
+      onConfirm={(modifiedArgs: ModifiedToolArgs) => onModalAction('confirmed', modifiedArgs, modalState)}
+      onCancel={() => onModalAction('cancelled', undefined, modalState)} // Pasa `undefined` para `modifiedArgs` al cancelar
       actionDetails={detailsToPass}
       initialArgs={modalState.arguments}
+      t={t} // Pasa la función de traducción
     />
   );
 };
@@ -94,12 +135,12 @@ export default function EchoPage() {
   const { user, isLoaded } = useUser();
   const { t } = useLanguage();
 
-  const assistantName = "Echo";
-  const storeKey = 'blue';
+  const assistantName = "Echo"; // <--- Nombre del asistente: Echo
+  const storeKey = 'blue'; // O el storeKey que uses para Echo
 
   const [messages, setMessages] = useState<ChatMessageWithFile[]>([
     {
-      role: 'echo',
+      role: 'echo', // <--- Rol del asistente
       content: t('echoPage.initialGreeting', { assistantName: assistantName }),
     },
   ]);
@@ -109,42 +150,39 @@ export default function EchoPage() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // messageRefs adjusted to include potential user file preview if counted as a full "message" in the index
-  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length)); // CAMBIO: Adaptado para múltiples adjuntos
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
 
-  // CAMBIO: Ahora son arrays para múltiples archivos y previsualizaciones
-  const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
-  const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
-  const [selectedImage, setSelectedImage] = useState<string | null>(null); // NUEVO ESTADO para el modal de imagen en grande
-
-  // 4. Estado showActionModal:
-  // Dentro de EchoPage component
   const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
 
-  // Colors and gradients for Echo (Serene and Professional Green)
+  const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
+  const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
+
+  // ⭐ CAMBIO: Colores de Echo ⭐
   const primaryColor = '#10B981'; // Main green
+  const echoGradient = 'linear-gradient(135deg, #10B981, #34D399)'; // A green gradient
   const accentColor = darkMode ? '#059669' : '#047857'; // Darker green for accents or borders
-  const userBubbleBg = primaryColor; // User bubble in solid green
+
+  const userBubbleBg = echoGradient;
   const userBubbleText = '#fff';
 
-  // MODIFICACIONES CLAVE AQUÍ: Fondo de burbuja de asistente y sombra para "perfilado elegante"
-  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)'; // Fondo casi invisible
-  const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151'; // Text: light/dark gray
-  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)'; // Sombra sutil para perfilar
+  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)';
+  const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
+  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)';
 
-  const pageBg = darkMode ? '#1a202c' : '#f8fbfc'; // Page background: almost black/almost white
-  const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6'; // Sidebar background: dark/light gray
-  const textColor = darkMode ? '#E0E0E0' : '#374151'; // General text color
-  const borderColor = darkMode ? '#333333' : '#D1D5DB'; // Border color
-  const modalBg = darkMode ? '#2d3748' : '#fff'; // Modal colors
+  const pageBg = darkMode ? '#171717' : '#F9FAFB';
+  const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
+  const textColor = darkMode ? '#E0E0E0' : '#374151';
+  const borderColor = darkMode ? '#333333' : '#D1D5DB';
+  const modalBg = darkMode ? '#2d3748' : '#fff';
   const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
 
-  // --- Effect for Mobile View Detection ---
+
   useEffect(() => {
     const mediaQuery = window.matchMedia('(max-width: 767px)');
     const handleMediaQueryChange = (event: MediaQueryListEvent) => {
@@ -161,14 +199,12 @@ export default function EchoPage() {
     };
   }, []);
 
-  // 7. Actualizar useEffect de scrollRef:
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
     }
-  }, [messages, loading, streamingAssistantText, showActionModal]); // <-- Añadido showActionModal
+  }, [messages, loading, streamingAssistantText, showActionModal]);
 
-  // Function to save to Brain
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
       console.error('Error: User not authenticated or ID not available to save to Brain.');
@@ -183,7 +219,7 @@ export default function EchoPage() {
       type: 'text',
       title: `Message from ${assistantName} - ${new Date().toLocaleTimeString()}`,
       content: text,
-      source: `chat-${assistantName.toLowerCase()}`, // Dynamic source
+      source: `chat-${assistantName.toLowerCase()}`,
       category: null,
       fileUrl: null,
       position: 0,
@@ -213,14 +249,13 @@ export default function EchoPage() {
     }
   };
 
-  // CAMBIO: Handler for multiple file change
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []); // Convertir FileList a array
+    const files = Array.from(e.target.files || []);
     let newFiles = [...attachedFiles];
     let newPreviews = [...attachedFilePreviews];
 
     for (const file of files) {
-      if (newFiles.length >= 3) { // Límite de 3 imágenes
+      if (newFiles.length >= 3) {
         alert(t('echoPage.maxFilesWarning') || 'You can only attach up to 3 files.');
         break;
       }
@@ -230,26 +265,21 @@ export default function EchoPage() {
         const reader = new FileReader();
         reader.onloadend = () => {
           newPreviews.push(reader.result as string);
-          setAttachedFilePreviews([...newPreviews]); // Asegurarse de actualizar el estado con el nuevo array
+          setAttachedFilePreviews([...newPreviews]);
         };
         reader.readAsDataURL(file);
       } else {
-        // Para tipos de archivo no imagen, se podría usar un placeholder o ícono.
-        // Por simplicidad, por ahora no generamos previewUrl para no imágenes.
-        newPreviews.push(''); // Deja un espacio en el array de previews
+        newPreviews.push('');
       }
     }
     setAttachedFiles(newFiles);
-    // Nota: setAttachedFilePreviews se actualiza asíncronamente dentro del reader.onloadend
-    // Por eso usamos una copia del array y lo actualizamos de forma inmutable.
   };
 
-  // Handler for attach file modal
   const handleAttachFile = (fileType: 'image' | 'document') => {
-    setShowAttachModal(false); // Close modal once type is selected
+    setShowAttachModal(false);
 
     if (fileInputRef.current) {
-      fileInputRef.current.multiple = true; // CAMBIO: Habilitar selección múltiple
+      fileInputRef.current.multiple = true;
       switch (fileType) {
         case 'image':
           fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
@@ -258,16 +288,21 @@ export default function EchoPage() {
           fileInputRef.current.accept = '.pdf,.doc,.docx,.txt,.csv,.xlsx';
           break;
       }
-      fileInputRef.current.click(); // Open file explorer
+      fileInputRef.current.click();
     }
   };
 
-  // 5. Función handleModalCloseAndAssistantResponse:
-  const handleModalCloseAndAssistantResponse = async (modalActionState: ActionModalState) => {
+  // ⭐ CAMBIO QUIRÚRGICO: Función handleModalCloseAndAssistantResponse (copiada de TariqPage/SofiaPage) ⭐
+  const handleModalCloseAndAssistantResponse = async (
+    status: 'confirmed' | 'cancelled',
+    modifiedArgs?: ModifiedToolArgs,
+    originalModalState?: ActionModalState // Pasar el estado original para referencia
+  ) => {
     setShowActionModal(null); // Primero, cierra el modal visualmente
 
-    if (!user || !user.id) {
-        console.error('Error: Usuario no autenticado o ID no disponible para generar respuesta tras modal.');
+    if (!user || !user.id || !originalModalState) {
+        console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante para generar respuesta tras confirmación/cancelación.');
+        setLoading(false);
         return;
     }
 
@@ -275,6 +310,35 @@ export default function EchoPage() {
     setStreamingAssistantText(null); // Limpia texto de streaming previo
 
     let accumulatedContent = '';
+    const currentUserId = user.id;
+
+    const filesToSendProcessed: { base64: string; name: string; type: string; }[] = []; 
+    if (attachedFiles.length > 0) {
+        const fileReadingPromises = attachedFiles.map(file => {
+            return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                    const base64Content = reader.result as string;
+                    resolve({
+                        base64: base64Content,
+                        name: file.name,
+                        type: file.type,
+                        previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
+                    });
+                };
+                reader.onerror = reject;
+                reader.readAsDataURL(file);
+            });
+        });
+        const resolvedFiles = await Promise.all(fileReadingPromises);
+        resolvedFiles.forEach(fileData => {
+            filesToSendProcessed.push({
+                base64: fileData.base64,
+                name: fileData.name,
+                type: fileData.type,
+            });
+        });
+    }
 
     try {
         const prevHistory = messages.slice(-10)
@@ -286,20 +350,48 @@ export default function EchoPage() {
                     : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
             }));
 
-        // El prompt interno informa al LLM que la acción ha sido completada.
-        const internalPrompt = `La acción de herramienta '${modalActionState.functionName}' ha sido completada con el siguiente resultado: ${JSON.stringify(modalActionState.result)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
+        let requestBody: {
+            prompt: string;
+            userId: string;
+            history: any[];
+            files?: { base64: string; name: string; type: string; }[];
+            isModalConfirmation?: boolean;
+            isModalCancelled?: boolean;
+            confirmedAction?: {
+                functionName: string;
+                arguments: ModifiedToolArgs;
+            };
+        };
 
-        const res = await fetch('/api/echo', { // <--- RUTA CORRECTA: /api/echo
+        if (status === 'cancelled') {
+            console.log("ℹ️ Frontend: Acción de modal CANCELADA por el usuario. Notificando al backend.");
+            requestBody = {
+                prompt: `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}' con los detalles preliminares: ${JSON.stringify(originalModalState.arguments)}.`,
+                userId: currentUserId,
+                history: prevHistory,
+                isModalCancelled: true,
+            };
+        } else { // status === 'confirmed'
+            console.log("ℹ️ Frontend: Acción de modal CONFIRMADA por el usuario. Enviando argumentos modificados al backend.");
+            const internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
+
+            requestBody = {
+                prompt: internalPrompt,
+                userId: currentUserId,
+                history: prevHistory,
+                isModalConfirmation: true,
+                confirmedAction: {
+                    functionName: originalModalState.functionName,
+                    arguments: modifiedArgs || originalModalState.arguments,
+                },
+                files: filesToSendProcessed,
+            };
+        }
+
+        const res = await fetch('/api/echo', { // ⭐ CAMBIO: Ruta a /api/echo ⭐
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-                prompt: internalPrompt, // El prompt interno para el LLM
-                userId: user.id,
-                history: prevHistory, // Historial conversacional
-                isModalConfirmation: true, // FLAG CLAVE: Es una confirmación de modal
-            }),
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody),
         });
 
         if (!res.ok) {
@@ -328,104 +420,105 @@ export default function EchoPage() {
 
     } catch (error: any) {
         console.error('Error al generar respuesta del asistente después del modal:', error);
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: `Lo siento, no pude generar una confirmación de la acción. Hubo un error: ${error.message || 'Error desconocido'}` }]);
+        setMessages(prev => {
+          const newMessages = [...prev];
+          const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
+          const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
+          if (!accumulatedContent.trim()) {
+              newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
+          } else {
+              newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
+          }
+          return newMessages;
+        });
         setStreamingAssistantText(null);
         setLoading(false);
+    } finally {
+        setAttachedFiles([]);
+        setAttachedFilePreviews([]);
     }
   };
 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // 6. También, añade setShowActionModal(null); al principio de handleSubmit para limpiar cualquier modal abierto antes de una nueva consulta.
     setShowActionModal(null);
     const value = inputRef.current?.value.trim();
-    const trimmedValue = value || ''; // Ensure value is always a string
+    const trimmedValue = value || '';
 
-    // If no text or file, do nothing
     if (!trimmedValue && attachedFiles.length === 0) return;
 
     if (!isLoaded || !user || !user.id) {
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.authError') }]);
-      console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
-      return;
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.authError') }]); // ⭐ CAMBIO: Clave de traducción ⭐
+        console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
+        return;
     }
     const currentUserId = user.id;
 
-    // CREATE THE USER MESSAGE OBJECT WITH FILE INFORMATION
     let userMessage: ChatMessageWithFile;
-    const contentParts: ContentPart[] = []; // To build multimodal content
-    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = []; // Array para adjuntos del mensaje en UI
-    const filesToSend: { base64: string; name: string; type: string; }[] = []; // Array para enviar al backend
+    const contentParts: ContentPart[] = [];
+    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
+    const filesToSend: { base64: string; name: string; type: string; }[] = [];
 
     if (trimmedValue) {
-      contentParts.push({ type: 'text', text: trimmedValue });
+        contentParts.push({ type: 'text', text: trimmedValue });
     }
 
-    // CAMBIO: Crear un array de promesas para la lectura de todos los archivos adjuntos
     const fileReadingPromises = attachedFiles.map(file => {
-      return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const base64Content = reader.result as string;
-          resolve({
-            base64: base64Content,
-            name: file.name,
-            type: file.type,
-            // Si es una imagen, la URL de previsualización es el propio base64 (Data URL)
-            previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
-          });
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(file); // Leer el archivo como Data URL (Base64)
-      });
+        return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+                const base64Content = reader.result as string;
+                resolve({
+                    base64: base64Content,
+                    name: file.name,
+                    type: file.type,
+                    previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
+                });
+            };
+            reader.onerror = reject;
+            reader.readAsDataURL(file);
+        });
     });
 
-    // ESPERAR A QUE TODOS LOS ARCHIVOS SE HAYAN LEÍDO Y CONVERTIDO A BASE64
     const resolvedFiles = await Promise.all(fileReadingPromises);
 
-    // CAMBIO: Procesar los archivos resueltos para construir el mensaje del usuario y el array filesToSend
     resolvedFiles.forEach(fileData => {
-      // Añadir al 'content' del mensaje para el LLM (lo que el modelo verá en el prompt)
-      if (fileData.type.startsWith('image/')) {
-        // Para imágenes, usar el tipo 'image_url' con el base64 como URL
-        contentParts.push({
-          type: 'image_url',
-          image_url: { url: fileData.previewUrl! } // 'previewUrl' ya es el base64 con el prefijo
-        });
-      } else {
-        // Para archivos que no son imágenes, agregar un marcador de posición de texto
-        contentParts.push({
-          type: 'text',
-          text: `[Archivo adjunto: ${fileData.name}, tipo: ${fileData.type}]`
-        });
-      }
+        if (fileData.type.startsWith('image/')) {
+            contentParts.push({
+                type: 'image_url',
+                image_url: { url: fileData.previewUrl! }
+            });
+        } else {
+            contentParts.push({
+                type: 'text',
+                text: `[Archivo adjunto: ${fileData.name}, tipo: ${fileData.type}]`
+            });
+        }
 
-      // Añadir a 'messageFileAttachments' para la previsualización en la UI del mensaje del usuario
-      messageFileAttachments.push({
-        name: fileData.name,
-        type: fileData.type,
-        previewUrl: fileData.previewUrl, // Tendrá la URL Base64 para imágenes, undefined para otros
-      });
+        messageFileAttachments.push({
+            name: fileData.name,
+            type: fileData.type,
+            previewUrl: fileData.previewUrl,
+        });
 
-      // Añadir a 'filesToSend' para enviarlo al backend de la IA (para herramientas como Drive)
-      filesToSend.push({
-        base64: fileData.base64,
-        name: fileData.name,
-        type: fileData.type,
-      });
+        filesToSend.push({
+            base64: fileData.base64,
+            name: fileData.name,
+            type: fileData.type,
+        });
     });
 
     userMessage = {
-      role: 'user',
-      content: contentParts, // Content es un array de ContentPart (texto + imágenes)
-      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined, // Si hay adjuntos, asignarlos
+        role: 'user',
+        content: contentParts,
+        fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
     };
 
-    setMessages(prev => [...prev, userMessage]); // Add message to chat
+    setMessages(prev => [...prev, userMessage]);
     if (inputRef.current) inputRef.current.value = '';
-    setAttachedFiles([]); // Clear attached files
-    setAttachedFilePreviews([]); // Ya no es estrictamente necesario, se genera en resolvedFiles
+    setAttachedFiles([]);
+    setAttachedFilePreviews([]);
 
     setLoading(true);
     setStreamingAssistantText(null);
@@ -433,91 +526,91 @@ export default function EchoPage() {
     let accumulatedContent = '';
 
     try {
-      // Process history for backend: Convert ContentPart[] to string for summarizeChatHistory
-      const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-        .map(m => ({
-          role: m.role,
-          content: typeof m.content === 'string'
-            ? m.content
-            : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-        }));
+        const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+            .map(m => ({
+                role: m.role,
+                content: typeof m.content === 'string'
+                    ? m.content
+                    : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+            }));
 
-      // Prepare request body for backend
-      const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = { // CAMBIO: 'file' a 'files' array
-        prompt: trimmedValue, // Main prompt text
-        userId: currentUserId,
-        history: prevHistory,
-      };
-
-      // CAMBIO: Si hay archivos para enviar, añadirlos al body
-      if (filesToSend.length > 0) {
-        body.files = filesToSend;
-      }
-
-      const res = await fetch('/api/echo', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body), // Send body with optional files
-      });
-
-      // 6. Modificar handleSubmit:
-      if (!res.ok) {
-        let errorData;
-        try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
-        throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
-      }
-
-      const contentType = res.headers.get('content-type');
-      if (contentType && contentType.includes('application/json')) {
-        const actionResponse: ActionModalState = await res.json();
-        console.log('✅ Frontend: Recibida respuesta JSON de acción:', actionResponse);
-        setShowActionModal(actionResponse);
-        setLoading(false);
-      } else {
-        // Lógica para procesar ReadableStream (ya la tienes, solo asegúrate de que esté dentro de este else)
-        const reader = res.body!.getReader();
-        const decoder = new TextDecoder();
-
-        const readStream = async () => {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) {
-              break;
-            }
-            const chunk = decoder.decode(value, { stream: true });
-            accumulatedContent += chunk;
-            setStreamingAssistantText(accumulatedContent);
-          }
+        const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
+            prompt: trimmedValue,
+            userId: currentUserId,
+            history: prevHistory,
         };
 
-        await readStream();
-
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-        setStreamingAssistantText(null);
-        setLoading(false);
-
-        if (trimmedValue && trimmedValue.length > 8) {
-          const summary = summarizeMessage(trimmedValue);
-          setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+        if (filesToSend.length > 0) {
+            body.files = filesToSend;
         }
-      }
 
-    } catch (error) {
-      console.error('Error fetching stream:', error);
-      setMessages(prev => {
-        const newMessages = [...prev];
-        if (!accumulatedContent.trim()) {
-          newMessages.push({ role: assistantName.toLowerCase() as Role, content: t('echoPage.contactError') });
+        const res = await fetch('/api/echo', { // ⭐ CAMBIO: Ruta a /api/echo ⭐
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(body),
+        });
+
+        if (!res.ok) {
+            let errorData;
+            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+        }
+
+        const contentType = res.headers.get('content-type');
+        if (contentType && contentType.includes('application/json')) {
+            const actionResponse: ActionModalState = await res.json();
+            console.log('✅ Frontend: Recibida respuesta JSON de acción:', actionResponse);
+            setShowActionModal(actionResponse);
+            setLoading(false);
+            return;
         } else {
-          newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t('echoPage.processErrorPartial') });
+            const reader = res.body!.getReader();
+            const decoder = new TextDecoder();
+
+            const readStream = async () => {
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) {
+                        break;
+                    }
+                    const chunk = decoder.decode(value, { stream: true });
+                    accumulatedContent += chunk;
+                    setStreamingAssistantText(accumulatedContent);
+                }
+            };
+
+            await readStream();
+
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+            setStreamingAssistantText(null);
+            setLoading(false);
+
+            if (trimmedValue && trimmedValue.length > 8) {
+                const summary = summarizeMessage(trimmedValue);
+                setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+            }
         }
-        return newMessages;
-      });
-      setStreamingAssistantText(null);
+
+    } catch (error: any) {
+        console.error('Error fetching stream:', error);
+        setMessages(prev => {
+            const newMessages = [...prev];
+            const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
+            const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
+            if (!accumulatedContent.trim()) {
+                newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
+            } else {
+                newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
+            }
+            return newMessages;
+        });
+        setStreamingAssistantText(null);
     } finally {
-      setLoading(false);
+        setLoading(false);
+        setAttachedFiles([]);
+        setAttachedFilePreviews([]);
     }
   };
 
@@ -528,11 +621,10 @@ export default function EchoPage() {
     setHistoryItems([]);
     setSaveAnimationStatus({});
     setStreamingAssistantText(null);
-    setAttachedFiles([]); // CAMBIO: Limpiar array de archivos adjuntos
-    setAttachedFilePreviews([]); // CAMBIO: Limpiar array de previsualizaciones
-    setSelectedImage(null); // Limpiar imagen en modal
-    // 9. Limpiar handleNewChat:
-    setShowActionModal(null); // Asegúrate de que setShowActionModal(null); se llama también al iniciar un nuevo chat.
+    setAttachedFiles([]);
+    setAttachedFilePreviews([]);
+    setSelectedImage(null);
+    setShowActionModal(null);
     if (isMobile) {
       setShowMobileSidebar(false);
     }
@@ -550,11 +642,10 @@ export default function EchoPage() {
     }
   };
 
-  // NUEVA FUNCIÓN: Manejar el envío con la tecla "Enter"
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) { // Si es Enter y no se presiona Shift
-      e.preventDefault(); // Evitar el salto de línea por defecto
-      handleSubmit(e as unknown as React.FormEvent); // Llamar a la función de envío
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSubmit(e as unknown as React.FormEvent);
     }
   };
 
@@ -572,7 +663,7 @@ export default function EchoPage() {
         alignItems: 'center',
         transition: 'background 0.3s ease, color 0.3s ease',
       }}>
-        Loading assistant...
+        Cargando asistente...
       </div>
     );
   }
@@ -605,18 +696,17 @@ export default function EchoPage() {
     <div
       style={{
         display: 'flex',
-        height: '100vh', // Main container always takes 100% of viewport height
+        height: '100vh',
         background: pageBg,
         color: textColor,
         fontFamily: `'Inter', 'Segoe UI', sans-serif`,
         borderRadius: isMobile ? '0' : '1rem',
-        overflow: 'hidden', // Prevents full layout scroll
+        overflow: 'hidden',
         transition: 'background 0.3s ease, color 0.3s ease, border-radius 0.3s ease',
         boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)',
-        flexDirection: isMobile ? 'column' : 'row', // Main responsive layout
+        flexDirection: isMobile ? 'column' : 'row',
       }}
     >
-      {/* Mobile Header (Conditional) */}
       {isMobile && !showMobileSidebar && (
         <div
           style={{
@@ -624,7 +714,7 @@ export default function EchoPage() {
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '1rem',
-            backgroundColor: pageBg, // Use pageBg for consistency
+            backgroundColor: pageBg,
             borderBottom: `1px solid ${borderColor}`,
             flexShrink: 0,
           }}
@@ -648,29 +738,27 @@ export default function EchoPage() {
         </div>
       )}
 
-      {/* Sidebar (Conditional Rendering and Positioning for Mobile) */}
       <aside
         style={{
           width: isMobile ? '100%' : '300px',
-          minWidth: isMobile ? '100%' : '280px', // Min-width for desktop
-          height: isMobile ? '100vh' : '100%', // 100% of parent height (main div)
+          minWidth: isMobile ? '100%' : '280px',
+          height: isMobile ? '100vh' : '100%',
           position: isMobile ? 'fixed' : 'relative',
           top: 0,
           left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
           background: sidebarBg,
-          color: textColor, // Use textColor for general text
+          color: textColor,
           padding: '2rem 1.5rem',
           display: 'flex',
           flexDirection: 'column',
-          borderRight: isMobile ? 'none' : `1px solid ${borderColor}`, // Border Right
+          borderRight: isMobile ? 'none' : `1px solid ${borderColor}`,
           transition: 'left 0.3s ease, background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
           zIndex: 100,
-          boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none', // Shadow for mobile sidebar
-          flexShrink: 0, // Prevents shrinking
-          overflowY: isMobile ? 'auto' : 'hidden', // Sidebar can scroll on mobile if content is long
+          boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none',
+          flexShrink: 0,
+          overflowY: isMobile ? 'auto' : 'hidden',
         }}
       >
-        {/* Mobile Sidebar Header */}
         {isMobile && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
             <button
@@ -692,14 +780,13 @@ export default function EchoPage() {
           </div>
         )}
 
-        {/* Sidebar Content */}
         <div>
           <div
             style={{
               width: '100%',
               height: '160px',
               backgroundColor: darkMode ? '#262626' : '#FFFFFF',
-              borderRadius: '1.25rem', // Adjusted to 1.25rem for Sofia consistency
+              borderRadius: '1.25rem',
               marginBottom: '1.5rem',
               display: 'flex',
               alignItems: 'center',
@@ -725,10 +812,10 @@ export default function EchoPage() {
               marginTop: '2rem',
               marginBottom: '1rem',
               padding: '0.8rem 1.25rem',
-              background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff', // Background adapted to dark/light mode
-              color: darkMode ? '#fff' : primaryColor, // Main text color
+              background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff',
+              color: darkMode ? '#fff' : primaryColor,
               borderRadius: '0.75rem',
-              border: `1px solid ${darkMode ? '#4a5568' : accentColor}`, // Border with accentColor for consistency
+              border: `1px solid ${darkMode ? '#4a5568' : accentColor}`,
               fontWeight: 600,
               cursor: 'pointer',
               width: '100%',
@@ -737,7 +824,7 @@ export default function EchoPage() {
               justifyContent: 'center',
               gap: '0.5rem',
               transition: 'all 0.2s ease',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.05)', // Consistent shadow
+              boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
               userSelect: 'none',
             }}
             onMouseEnter={e => {
@@ -753,10 +840,9 @@ export default function EchoPage() {
           </button>
         </div>
 
-        {/* History Section within Sidebar */}
         <div
           style={{
-            flex: 1, // Allows history section to scroll if content is long
+            flex: 1,
             marginTop: '2rem',
             overflowY: 'auto',
             paddingRight: '0.5rem',
@@ -809,23 +895,21 @@ export default function EchoPage() {
         </div>
       </aside>
 
-      {/* Main Chat Section (Flexible and Content Scrollable) */}
       <section
         style={{
-          flex: 1, // Takes remaining horizontal space on desktop
+          flex: 1,
           display: isMobile && showMobileSidebar ? 'none' : 'flex',
-          flexDirection: 'column', // Children stack vertically
+          flexDirection: 'column',
           padding: isMobile ? '1rem' : '2.5rem 3rem',
           paddingTop: isMobile ? '1rem' : '2.5rem',
           background: pageBg,
           transition: 'background 0.3s ease',
-          width: isMobile ? '100%' : 'auto', // Auto width for desktop flex row
-          minWidth: 0, // Allows it to shrink
-          overflow: 'hidden', // Section itself doesn't scroll, delegates scroll to child
-          position: 'relative', // For absolute positioning of attachment modal
+          width: isMobile ? '100%' : 'auto',
+          minWidth: 0,
+          overflow: 'hidden',
+          position: 'relative',
         }}
       >
-        {/* Welcome Section (hidden on mobile for full chat experience) */}
         {!isMobile && (
           <div style={{ flexShrink: 0, marginBottom: '2rem' }}>
             <h1
@@ -833,7 +917,7 @@ export default function EchoPage() {
                 fontSize: '2.8rem',
                 fontWeight: 800,
                 marginBottom: '0.5rem',
-                color: textColor, // Use textColor for title color
+                color: textColor,
                 letterSpacing: '-0.03em',
               }}
             >
@@ -842,43 +926,38 @@ export default function EchoPage() {
           </div>
         )}
 
-        {/* Chat Messages Container (THE ONLY SCROLLABLE PART) */}
         <div
           ref={scrollRef}
           style={{
-            flex: 1, // Takes all available vertical space above the form
-            overflowY: 'auto', // Enables vertical scrolling here
+            flex: 1,
+            overflowY: 'auto',
             paddingRight: isMobile ? '0' : '1rem',
-            paddingBottom: '1rem', // Small padding to prevent last message touching form border
+            paddingBottom: '1rem',
             display: 'flex',
             flexDirection: 'column',
             gap: '1rem',
             scrollbarWidth: 'thin',
             scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
-            WebkitOverflowScrolling: 'touch', // Smooth scrolling on iOS
+            WebkitOverflowScrolling: 'touch',
           }}
         >
           {allMessagesToRender.map((msg, i) => (
-            // Container for each message (bubble + attachment if exists)
-            <div
-              key={`message-block-${i}`}
-              ref={messageRefs[i]} // Ref for scrolling to specific messages
+            <div key={`message-block-${i}`}
+              ref={messageRefs[i]}
               style={{
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.5rem', // Space between attachment and text within the same "message bubble"
-                alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', // Right/left alignment
-                maxWidth: isMobile ? '90%' : '75%', // Maximum bubble width
-                width: 'fit-content', // Width adjusts to content up to maxWidth
-              }}
-            >
-              {/* CAMBIO: Bloque para MÚLTIPLES adjuntos enviados */}
+                gap: '0.5rem',
+                alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                maxWidth: isMobile ? '90%' : '75%',
+                width: 'fit-content',
+              }}>
               {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
                 <div
                   style={{
-                    alignSelf: 'flex-end', // Siempre a la derecha para mensajes de usuario
+                    alignSelf: 'flex-end',
                     display: 'flex',
-                    flexDirection: 'column', // Los adjuntos se apilan
+                    flexDirection: 'column',
                     gap: '0.5rem',
                     maxWidth: isMobile ? '90%' : '75%',
                   }}
@@ -893,9 +972,9 @@ export default function EchoPage() {
                         padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
                         boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
                         border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default', // Cursor de puntero para imágenes
+                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
                       }}
-                      onClick={() => { // Click para abrir la imagen en grande
+                      onClick={() => {
                         if (attachment.type.startsWith('image/') && attachment.previewUrl) {
                           setSelectedImage(attachment.previewUrl);
                         }
@@ -907,7 +986,7 @@ export default function EchoPage() {
                           alt={`Attached file: ${attachment.name}`}
                           style={{
                             maxWidth: '100%',
-                            maxHeight: '180px', // Max height for large images in chat
+                            maxHeight: '180px',
                             width: 'auto',
                             height: 'auto',
                             display: 'block',
@@ -926,7 +1005,6 @@ export default function EchoPage() {
                           color: textColor,
                           fontSize: '0.9rem',
                         }}>
-                          {/* Generic icon for documents if not image, using Paperclip for consistency */}
                           <Paperclip size={24} color={primaryColor} />
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {attachment.name}
@@ -938,23 +1016,22 @@ export default function EchoPage() {
                 </div>
               )}
 
-              {/* Block for message text (NORMAL BUBBLE) */}
-              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !(msg.fileAttachments && msg.fileAttachments.length > 0)) && ( // CAMBIO: Muestra el texto si hay texto O no hay adjuntos
+              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !(msg.fileAttachments && msg.fileAttachments.length > 0)) && (
                 <div
                   style={{
                     alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                    background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg, // APLICADO: Fondo sutil
+                    background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
                     color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
                     padding: '0.75rem 1rem',
                     borderRadius: '1.25rem',
                     borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
                     borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
                     maxWidth: '100%',
-                    boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, // APLICADO: Sombra sutil
+                    boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
                     position: 'relative',
                     transition: 'all 0.2s ease',
                     fontSize: isMobile ? '0.95rem' : 'inherit',
-                    wordBreak: 'break-word', // Ensures long words break
+                    wordBreak: 'break-word',
                   }}
                 >
                   <MarkdownMessage
@@ -964,7 +1041,7 @@ export default function EchoPage() {
                         : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
                     }
                   />
-                  {msg.role !== 'user' && ( // Save to Brain button (only for assistant messages)
+                  {msg.role !== 'user' && (
                     <button
                       onClick={() => saveToBrain(
                         typeof msg.content === 'string'
@@ -977,7 +1054,7 @@ export default function EchoPage() {
                         position: 'absolute',
                         bottom: '-8px',
                         right: '-8px',
-                        backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'), // Save color
+                        backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'),
                         color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'),
                         borderRadius: '50%',
                         padding: '6px',
@@ -1003,23 +1080,22 @@ export default function EchoPage() {
             </div>
           ))}
 
-          {/* ⭐ También es probable que necesites ajustar el indicador de Typing para que no se muestre cuando el modal está activo ⭐ */}
           {loading && streamingAssistantText === null && !showActionModal && (
             <div
               style={{
                 alignSelf: 'flex-start',
-                background: assistantBubbleBg, // APLICADO: Fondo sutil
+                background: assistantBubbleBg,
                 color: assistantBubbleText,
                 padding: '0.75rem 1.25rem',
                 borderRadius: '1.25rem',
                 borderTopLeftRadius: '0.5rem',
                 maxWidth: isMobile ? '85%' : '50%',
-                boxShadow: assistantBubbleShadow, // APLICADO: Sombra sutil
+                boxShadow: assistantBubbleShadow,
                 display: 'flex',
                 gap: '0.5rem',
                 alignItems: 'center',
                 justifyContent: 'center',
-                textAlign: 'center', // Center the typing indicator content
+                textAlign: 'center',
               }}
             >
               <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
@@ -1030,71 +1106,68 @@ export default function EchoPage() {
           )}
         </div>
 
-        {/* Input Form (Always visible at the bottom) */}
         <form
           onSubmit={handleSubmit}
           style={{
-            flexShrink: 0, // Crucial: input bar does not shrink
+            flexShrink: 0,
             padding: '1rem 0',
             display: 'flex',
-            flexDirection: 'column', // Allows stacking file preview and input
-            gap: '0.5rem', // Space between preview and input
-            alignItems: 'flex-start', // Align content to the left
+            flexDirection: 'column',
+            gap: '0.5rem',
+            alignItems: 'flex-start',
             backgroundColor: pageBg,
             borderTop: `1px solid ${borderColor}`,
             transition: 'background-color 0.3s ease, border-color 0.3s ease',
             width: '100%',
-            position: 'relative', // For absolute positioning of attachment modal
-            marginTop: 'auto', // Pushes the form to the bottom in a flex column container
+            position: 'relative',
+            marginTop: 'auto',
           }}
         >
-          {/* Hidden file input */}
           <input
             type="file"
             ref={fileInputRef}
             onChange={onFileChange}
             style={{ display: 'none' }}
-            multiple // CAMBIO: Permite la selección de múltiples archivos
+            multiple
           />
 
-          {/* CAMBIO: Previsualización de archivos adjuntos (si hay alguno) */}
           {attachedFiles.length > 0 && (
             <div style={{
               display: 'flex',
-              flexWrap: 'wrap', // Permite que las previsualizaciones salten de línea
-              gap: '0.5rem', // Espacio entre las miniaturas
-              marginBottom: '0.5rem', // Espacio por debajo de las previsualizaciones
+              flexWrap: 'wrap',
+              gap: '0.5rem',
+              marginBottom: '0.5rem',
             }}>
               {attachedFiles.map((file, index) => (
                 <div key={`preview-${index}`} style={{
                   display: 'flex',
                   alignItems: 'center',
-                  padding: '0.4rem 0.6rem', // Reduced padding for compactness
-                  gap: '0.5rem', // Reduced spacing
-                  backgroundColor: darkMode ? '#2d3748' : '#fff', // Adapted background
+                  padding: '0.4rem 0.6rem',
+                  gap: '0.5rem',
+                  backgroundColor: darkMode ? '#2d3748' : '#fff',
                   border: `1px solid ${modalBorder}`,
-                  borderRadius: '0.5rem', // Smaller rounded corners
-                  maxWidth: isMobile ? '80%' : '350px', // Responsive max width
+                  borderRadius: '0.5rem',
+                  maxWidth: isMobile ? '80%' : '350px',
                   boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
                   transition: 'all 0.2s ease',
                 }}>
                   {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
                     <img src={attachedFilePreviews[index]} alt="Preview" style={{
-                      width: '24px', // Thumbnail size
-                      height: '24px', // Thumbnail size
+                      width: '24px',
+                      height: '24px',
                       objectFit: 'cover',
-                      borderRadius: '0.25rem', // Smaller image borders
+                      borderRadius: '0.25rem',
                       flexShrink: 0
                     }} />
                   ) : (
-                    <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} /> // Smaller icon for document
+                    <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
                   )}
                   <span style={{
                     flexGrow: 1,
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
-                    fontSize: '0.8rem', // Smaller font size
+                    fontSize: '0.8rem',
                     color: textColor,
                   }}>
                     {file.name}
@@ -1110,7 +1183,7 @@ export default function EchoPage() {
                       border: 'none',
                       color: textColor,
                       cursor: 'pointer',
-                      padding: '0.1rem', // X button padding
+                      padding: '0.1rem',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -1120,16 +1193,14 @@ export default function EchoPage() {
                     }}
                     title="Remove attachment"
                   >
-                    <XCircle size={14} /> {/* X icon size */}
+                    <XCircle size={14} />
                   </button>
                 </div>
               ))}
             </div>
           )}
 
-          {/* Text input and action buttons container */}
           <div style={{ display: 'flex', width: '100%', gap: '0.75rem', alignItems: 'flex-end' }}>
-            {/* Attach button */}
             <button
               type="button"
               onClick={() => setShowAttachModal(!showAttachModal)}
@@ -1154,28 +1225,27 @@ export default function EchoPage() {
               <Paperclip size={24} />
             </button>
 
-            {/* Message input textarea */}
             <textarea
               ref={inputRef}
               name="msg"
               placeholder={t('echoPage.typeQuestionPlaceholder')}
-              disabled={loading}
+              disabled={loading || !!showActionModal}
               rows={1}
               style={{
                 flex: 1,
-                padding: '1rem 1.25rem', // Consistent inner padding
-                borderRadius: '1.5rem', // Rounded corners
+                padding: '1rem 1.25rem',
+                borderRadius: '1.5rem',
                 border: `1px solid ${borderColor}`,
                 fontSize: '1rem',
-                backgroundColor: darkMode ? '#2d3748' : '#fff', // Adapted background
+                backgroundColor: darkMode ? '#2d3748' : '#fff',
                 color: textColor,
                 boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)',
                 transition: 'all 0.2s ease',
                 outline: 'none',
                 resize: 'none',
-                minHeight: '2.8rem', // Minimum height for one line
-                maxHeight: '150px', // Maximum height before internal scroll appears
-                overflowY: 'auto', // Internal textarea scroll
+                minHeight: '2.8rem',
+                maxHeight: '150px',
+                overflowY: 'auto',
                 scrollbarWidth: 'thin',
                 scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
               }}
@@ -1187,19 +1257,18 @@ export default function EchoPage() {
                 e.target.style.borderColor = borderColor;
                 e.target.style.boxShadow = 'inset 0 1px 3px rgba(0,0,0,0.05)';
               }}
-              onInput={(e) => { // Auto-resize textarea
+              onInput={(e) => {
                 const target = e.target as HTMLTextAreaElement;
                 target.style.height = 'auto';
                 target.style.height = `${target.scrollHeight}px`;
               }}
-              onKeyDown={handleKeyDown} // APLICADO: Envío al presionar Enter
+              onKeyDown={handleKeyDown}
             />
-            {/* Send button */}
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !!showActionModal}
               style={{
-                background: primaryColor, // Use primaryColor for Echo's send button
+                background: echoGradient,
                 color: '#fff',
                 border: 'none',
                 padding: '0.8rem',
@@ -1207,28 +1276,27 @@ export default function EchoPage() {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                cursor: loading ? 'not-allowed' : 'pointer',
+                cursor: (loading || !!showActionModal) ? 'not-allowed' : 'pointer',
                 boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                 transition: 'all 0.2s ease',
                 flexShrink: 0,
                 userSelect: 'none',
               }}
-              onMouseEnter={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
-              onMouseLeave={e => { if (!loading) e.currentTarget.style.transform = 'scale(1)'; }}
-              onMouseDown={e => { if (!loading) e.currentTarget.style.transform = 'scale(0.95)'; }}
-              onMouseUp={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseEnter={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseLeave={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1)'; }}
+              onMouseDown={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(0.95)'; }}
+              onMouseUp={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
             >
               <Send size={20} />
             </button>
-          </div> {/* End of input and buttons container */}
+          </div>
 
-          {/* Attach modal (absolute positioning relative to form) */}
           {showAttachModal && (
             <div
               style={{
                 position: 'absolute',
-                bottom: 'calc(100% + 10px)', // Positioned above the form
-                left: '0', // Aligned to the left of the form
+                bottom: 'calc(100% + 10px)',
+                left: '0',
                 backgroundColor: modalBg,
                 border: `1px solid ${modalBorder}`,
                 borderRadius: '0.75rem',
@@ -1236,9 +1304,9 @@ export default function EchoPage() {
                 padding: '0.75rem',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.5rem', // Reduced spacing in the modal
+                gap: '0.5rem',
                 zIndex: 101,
-                minWidth: '160px', // Reduced min-width
+                minWidth: '160px',
                 transition: 'all 0.2s ease',
                 opacity: 0,
                 animation: 'fadeInUp 0.3s forwards',
@@ -1262,12 +1330,12 @@ export default function EchoPage() {
                   display: 'flex',
                   alignItems: 'center',
                   gap: '0.75rem',
-                  padding: '0.6rem 0.8rem', // Reduced padding
+                  padding: '0.6rem 0.8rem',
                   borderRadius: '0.5rem',
                   border: 'none',
                   background: 'none',
                   color: textColor,
-                  fontSize: '0.95rem', // Slightly smaller font
+                  fontSize: '0.95rem',
                   cursor: 'pointer',
                   transition: 'background-color 0.2s ease',
                   userSelect: 'none',
@@ -1275,22 +1343,19 @@ export default function EchoPage() {
                 onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
                 onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
               >
-                <Image size={20} /> Images
+                <Image size={20} /> Imágenes
               </button>
-              {/* Document button removed as per last instruction */}
             </div>
           )}
         </form>
       </section>
 
-      {/* 8. Renderizar ActionModalManager: */}
-      {/* ⭐ RENDERIZADO CENTRALIZADO DE MODALES DE ACCIÓN ⭐ */}
       <ActionModalManager
         modalState={showActionModal}
-        onClose={handleModalCloseAndAssistantResponse}
+        onModalAction={handleModalCloseAndAssistantResponse}
+        t={t}
       />
 
-      {/* CAMBIO: Modal para ver imagen en grande */}
       {selectedImage && (
         <div
           style={{
@@ -1299,15 +1364,15 @@ export default function EchoPage() {
             left: 0,
             width: '100%',
             height: '100%',
-            backgroundColor: 'rgba(0, 0, 0, 0.85)', // Fondo oscuro y semi-transparente
+            backgroundColor: 'rgba(0, 0, 0, 0.85)',
             display: 'flex',
             justifyContent: 'center',
             alignItems: 'center',
-            zIndex: 200, // Por encima de todo
-            backdropFilter: 'blur(5px)', // Efecto de desenfoque
+            zIndex: 200,
+            backdropFilter: 'blur(5px)',
             animation: 'fadeIn 0.3s forwards',
           }}
-          onClick={() => setSelectedImage(null)} // Cerrar al hacer clic fuera de la imagen
+          onClick={() => setSelectedImage(null)}
         >
           <style>{`
             @keyframes fadeIn {
@@ -1327,7 +1392,7 @@ export default function EchoPage() {
               userSelect: 'none',
               animation: 'zoomIn 0.3s forwards',
             }}
-            onClick={(e) => e.stopPropagation()} // Evitar que el clic en la imagen cierre el modal
+            onClick={(e) => e.stopPropagation()}
           />
           <style>{`
             @keyframes zoomIn {

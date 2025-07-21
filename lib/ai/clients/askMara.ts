@@ -5,6 +5,8 @@ import type { AiIntent, ChatMessage } from '@/lib/ai/types';
 import type { AttachedFile } from '@/lib/ai/types';
 import { Tool } from '@/lib/ai/tools/availableTools'; // ✅ Importa Tool (ya estaba)
 
+import type { ActionModalState } from '@/lib/ai/types'; // ⭐ CAMBIO QUIRÚRGICO: Importado para el tipo de retorno ⭐
+
 const defaultPrompt = `You are Mara, a growth-focused AI strategist for ecommerce businesses.
 
 Role: Help stores audit (friction points, issues), suggest CRO/AOV improvements, recommend actionable sales/retention/growth strategies, find trending products/market opportunities.
@@ -17,7 +19,7 @@ Clarification needed if prompt lacks store info, traffic data, goals.
 Job: Help store owners make better decisions and grow. Be clear and decisive.
 `;
 
-// ⭐ MODIFICADO: La firma de askMara ahora acepta isModalConfirmation y devuelve el tipo correcto ⭐
+// ⭐ CAMBIO QUIRÚRGICO: La firma de askMara ahora acepta isModalCancelled y devuelve el tipo correcto ⭐
 export async function askMara(
   prompt: string,
   intent: AiIntent,
@@ -26,13 +28,14 @@ export async function askMara(
   systemPrompt: string = defaultPrompt,
   files?: AttachedFile[],
   tools?: Tool[], // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
-  isModalConfirmation?: boolean // ⭐ AÑADIDO: Nuevo flag isModalConfirmation ⭐
-): Promise<ReadableStream | { type: 'modal_action'; functionName: string; arguments: any; result: any; }> { // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
+  isModalConfirmation?: boolean, // ⭐ AÑADIDO: Nuevo flag isModalConfirmation ⭐
+  isModalCancelled?: boolean // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
+): Promise<ReadableStream | ActionModalState> { // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
   if (!userId) {
     throw new Error("User ID is required for Mara operations.");
   }
 
-  // ⭐ MODIFICADO: Pasar isModalConfirmation a askBaseAI ⭐
+  // ⭐ CAMBIO QUIRÚRGICO: Pasar isModalConfirmation y isModalCancelled a askBaseAI ⭐
   return await askBaseAI({
     prompt,
     intent,
@@ -43,5 +46,6 @@ export async function askMara(
     tools: tools || [], // ✅ MODIFICADO: Pasa SOLO las herramientas seleccionadas (o un array vacío)
     userId,
     isModalConfirmation, // ⭐ AÑADIDO: Pasa el flag isModalConfirmation ⭐
+    isModalCancelled,    // ⭐ CAMBIO QUIRÚRGICO: Pasa el flag isModalCancelled ⭐
   });
 }

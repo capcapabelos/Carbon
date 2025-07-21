@@ -85,7 +85,8 @@ interface ActionModalManagerProps {
   t: (key: string, options?: Record<string, any>) => string; // Asegúrate de pasar 't'
 }
 
-const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onAction: onModalAction, t }) => { // ⭐ CAMBIO QUIRÚRGICO: Alias onAction to onModalAction for clarity ⭐
+// ⭐ CAMBIO QUIRÚRGICO: Corregido el alias `onAction` a usar `onModalAction` directamente ⭐
+const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => {
   if (!modalState) return null;
 
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
@@ -184,7 +185,6 @@ export default function CiroPage() {
   const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
 
 
-  // --- Effect for Mobile View Detection ---
   useEffect(() => {
     const mediaQuery = window.matchMedia('(max-width: 767px)');
     const handleMediaQueryChange = (event: MediaQueryListEvent) => {
@@ -201,14 +201,12 @@ export default function CiroPage() {
     };
   }, []);
 
-  // 7. Actualizar useEffect de scrollRef:
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
     }
-  }, [messages, loading, streamingAssistantText, showActionModal]); // <-- Añadido
+  }, [messages, loading, streamingAssistantText, showActionModal]);
 
-  // Function to save to Brain
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
       console.error('Error: Usuario no autenticado o ID no disponible para guardar en Brain.');
@@ -253,7 +251,6 @@ export default function CiroPage() {
     }
   };
 
-  // CAMBIO: Handler for multiple file change
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []); // Convertir FileList a array
     let newFiles = [...attachedFiles];
@@ -1362,7 +1359,7 @@ export default function CiroPage() {
 
       <ActionModalManager
         modalState={showActionModal}
-        onModalAction={handleModalCloseAndAssistantResponse}
+        onModalAction={handleModalCloseAndAssistantResponse} // ⭐ CAMBIO QUIRÚRGICO: Usar onModalAction para consistencia ⭐
         t={t}
       />
 

@@ -39,7 +39,7 @@ interface ChatMessageWithFile extends ChatMessage {
   }[];
 }
 
-// ⭐ CAMBIO QUIRÚRGICO: Interfaz ModifiedToolArgs (copiada de TariqPage) ⭐
+// ⭐ CAMBIO QUIRÚRGICO: Interfaz ModifiedToolArgs (copiada de TariqPage/SofiaPage) ⭐
 // Interfaz para los argumentos iniciales que el LLM usó para la herramienta
 // y que pueden ser modificados por el usuario en el modal.
 // Esta interfaz debe ser lo suficientemente flexible para contener argumentos de cualquier tool.
@@ -85,6 +85,7 @@ interface ActionModalManagerProps {
   t: (key: string, options?: Record<string, any>) => string; // Asegúrate de pasar 't'
 }
 
+// ⭐ CAMBIO QUIRÚRGICO: Corregido el alias `onAction` a usar `onModalAction` directamente ⭐
 const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => {
   if (!modalState) return null;
 
@@ -129,17 +130,18 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
   );
 };
 
+
 export default function SofiaPage() {
   const { darkMode } = useDarkMode();
   const { user, isLoaded } = useUser();
   const { t } = useLanguage();
 
-  const assistantName = "Sofía";
-  const storeKey = 'blue';
+  const assistantName = "Sofia"; // <--- Nombre del asistente: Sofia
+  const storeKey = 'purple'; // ⭐ CAMBIO: Clave de almacenamiento para Sofia ⭐
 
   const [messages, setMessages] = useState<ChatMessageWithFile[]>([
     {
-      role: 'sofia',
+      role: 'sofia', // <--- Rol del asistente
       content: t('sofiaPage.initialGreeting', { assistantName: assistantName }),
     },
   ]);
@@ -150,6 +152,7 @@ export default function SofiaPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
+
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
@@ -162,20 +165,23 @@ export default function SofiaPage() {
   const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
 
-  const primaryColor = '#FF5722';
-  const sofiaGradient = 'linear-gradient(135deg, #FF7043, #FF9800)';
-  const accentColorLightMode = '#EA580C';
+  // ⭐ CAMBIO: Colores de Sofia ⭐
+  const primaryColor = '#8B5CF6'; // Púrpura principal
+  const sofiaGradient = 'linear-gradient(135deg, #8B5CF6, #A78BFA)'; // Un degradado púrpura
+  const accentColor = darkMode ? '#7C3AED' : '#6D28D9'; // Púrpura más oscuro para acentos o bordes
 
   const userBubbleBg = sofiaGradient;
   const userBubbleText = '#fff';
-  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)';
-  const assistantBubbleText = darkMode ? '#e2e8f0' : '#2d3748';
-  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)';
-  const pageBg = darkMode ? '#1a202c' : '#f8fbfc';
-  const sidebarBg = darkMode ? '#1a202c' : '#ffffff';
-  const textColor = darkMode ? '#e2e8f0' : '#2d3748';
-  const borderColor = darkMode ? '#4a5568' : '#cbd5e0';
-  const modalBg = darkMode ? '#2d3748' : '#fff';
+
+  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)'; // Fondo casi invisible
+  const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151'; // Texto: gris claro/oscuro
+  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)'; // Sombra sutil para perfilar
+
+  const pageBg = darkMode ? '#171717' : '#F9FAFB'; // Fondo de página: casi negro/casi blanco
+  const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6'; // Fondo sidebar: gris oscuro/claro
+  const textColor = darkMode ? '#E0E0E0' : '#374151'; // Color de texto general
+  const borderColor = darkMode ? '#333333' : '#D1D5DB'; // Color de bordes
+  const modalBg = darkMode ? '#2d3748' : '#fff'; // Colores del modal
   const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
 
 
@@ -215,7 +221,7 @@ export default function SofiaPage() {
       type: 'text',
       title: `Mensaje de ${assistantName} - ${new Date().toLocaleTimeString()}`,
       content: text,
-      source: `chat-${assistantName.toLowerCase()}`,
+      source: `chat-${assistantName.toLowerCase()}`, // Fuente dinámica
       category: null,
       fileUrl: null,
       position: 0,
@@ -246,12 +252,12 @@ export default function SofiaPage() {
   };
 
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
+    const files = Array.from(e.target.files || []); // Convertir FileList a array
     let newFiles = [...attachedFiles];
     let newPreviews = [...attachedFilePreviews];
 
     for (const file of files) {
-      if (newFiles.length >= 3) {
+      if (newFiles.length >= 3) { // Límite de 3 imágenes
         alert(t('sofiaPage.maxFilesWarning') || 'You can only attach up to 3 files.');
         break;
       }
@@ -261,21 +267,26 @@ export default function SofiaPage() {
         const reader = new FileReader();
         reader.onloadend = () => {
           newPreviews.push(reader.result as string);
-          setAttachedFilePreviews([...newPreviews]);
+          setAttachedFilePreviews([...newPreviews]); // Asegurarse de actualizar el estado con el nuevo array
         };
         reader.readAsDataURL(file);
       } else {
-        newPreviews.push('');
+        // Para tipos de archivo no imagen, se podría usar un placeholder o ícono.
+        // Por simplicidad, por ahora no generamos previewUrl para no imágenes.
+        newPreviews.push(''); // Deja un espacio en el array de previews
       }
     }
     setAttachedFiles(newFiles);
+    // Nota: setAttachedFilePreviews se actualiza asíncronamente dentro del reader.onloadend
+    // Por eso usamos una copia del array y lo actualizamos de forma inmutable.
   };
 
+  // Manejador para el modal de adjuntar archivo
   const handleAttachFile = (fileType: 'image' | 'document') => {
-    setShowAttachModal(false);
+    setShowAttachModal(false); // Cierra el modal una vez seleccionado el tipo
 
     if (fileInputRef.current) {
-      fileInputRef.current.multiple = true;
+      fileInputRef.current.multiple = true; // CAMBIO: Habilitar selección múltiple
       switch (fileType) {
         case 'image':
           fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
@@ -284,11 +295,11 @@ export default function SofiaPage() {
           fileInputRef.current.accept = '.pdf,.doc,.docx,.txt,.csv,.xlsx';
           break;
       }
-      fileInputRef.current.click();
+      fileInputRef.current.click(); // Abre el explorador de archivos
     }
   };
 
-  // ⭐ CAMBIO QUIRÚRGICO: Función handleModalCloseAndAssistantResponse (copiada de TariqPage) ⭐
+  // ⭐ CAMBIO QUIRÚRGICO: Función handleModalCloseAndAssistantResponse (copiada de TariqPage/SofiaPage) ⭐
   const handleModalCloseAndAssistantResponse = async (
     status: 'confirmed' | 'cancelled',
     modifiedArgs?: ModifiedToolArgs,
@@ -308,7 +319,6 @@ export default function SofiaPage() {
     let accumulatedContent = '';
     const currentUserId = user.id;
 
-    // Definir filesToSendProcessed aquí para que esté disponible en ambos branches
     const filesToSendProcessed: { base64: string; name: string; type: string; }[] = []; 
     if (attachedFiles.length > 0) {
         const fileReadingPromises = attachedFiles.map(file => {
@@ -353,7 +363,7 @@ export default function SofiaPage() {
             history: any[];
             files?: { base64: string; name: string; type: string; }[];
             isModalConfirmation?: boolean;
-            isModalCancelled?: boolean; // Nuevo flag para la cancelación
+            isModalCancelled?: boolean;
             confirmedAction?: {
                 functionName: string;
                 arguments: ModifiedToolArgs;
@@ -366,11 +376,10 @@ export default function SofiaPage() {
                 prompt: `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}' con los detalles preliminares: ${JSON.stringify(originalModalState.arguments)}.`,
                 userId: currentUserId,
                 history: prevHistory,
-                isModalCancelled: true, // FLAG CLAVE para el backend
+                isModalCancelled: true,
             };
         } else { // status === 'confirmed'
             console.log("ℹ️ Frontend: Acción de modal CONFIRMADA por el usuario. Enviando argumentos modificados al backend.");
-            // El prompt interno informa al LLM que la acción ha sido confirmada con los argumentos finales.
             const internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
 
             requestBody = {
@@ -382,11 +391,11 @@ export default function SofiaPage() {
                     functionName: originalModalState.functionName,
                     arguments: modifiedArgs || originalModalState.arguments,
                 },
-                files: filesToSendProcessed, // Usa filesToSendProcessed aquí
+                files: filesToSendProcessed,
             };
         }
 
-        const res = await fetch('/api/sofia', { // CAMBIO: Ruta a /api/sofia
+        const res = await fetch('/api/sofia', { // ⭐ CAMBIO: Ruta a /api/sofia ⭐
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(requestBody),
@@ -437,6 +446,7 @@ export default function SofiaPage() {
     }
   };
 
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setShowActionModal(null);
@@ -446,9 +456,9 @@ export default function SofiaPage() {
     if (!trimmedValue && attachedFiles.length === 0) return;
 
     if (!isLoaded || !user || !user.id) {
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('sofiaPage.authError') }]);
-      console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
-      return;
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('sofiaPage.authError') }]); // ⭐ CAMBIO: Clave de traducción ⭐
+        console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
+        return;
     }
     const currentUserId = user.id;
 
@@ -458,7 +468,7 @@ export default function SofiaPage() {
     const filesToSend: { base64: string; name: string; type: string; }[] = [];
 
     if (trimmedValue) {
-      contentParts.push({ type: 'text', text: trimmedValue });
+        contentParts.push({ type: 'text', text: trimmedValue });
     }
 
     const fileReadingPromises = attachedFiles.map(file => {
@@ -507,9 +517,9 @@ export default function SofiaPage() {
     });
 
     userMessage = {
-      role: 'user',
-      content: contentParts,
-      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
+        role: 'user',
+        content: contentParts,
+        fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
     };
 
     setMessages(prev => [...prev, userMessage]);
@@ -523,92 +533,91 @@ export default function SofiaPage() {
     let accumulatedContent = '';
 
     try {
-      const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-        .map(m => ({
-          role: m.role,
-          content: typeof m.content === 'string'
-            ? m.content
-            : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-        }));
+        const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+            .map(m => ({
+                role: m.role,
+                content: typeof m.content === 'string'
+                    ? m.content
+                    : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+            }));
 
-      const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
-        prompt: trimmedValue,
-        userId: currentUserId,
-        history: prevHistory,
-      };
-
-      if (filesToSend.length > 0) {
-        body.files = filesToSend;
-      }
-
-      const res = await fetch('/api/sofia', { // CAMBIO: Ruta a /api/sofia
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      });
-
-      if (!res.ok) {
-        let errorData;
-        try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
-        throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
-      }
-
-      const contentType = res.headers.get('content-type');
-      if (contentType && contentType.includes('application/json')) {
-        const actionResponse: ActionModalState = await res.json();
-        console.log('✅ Frontend: Recibida respuesta JSON de acción (FULL OBJECT):', actionResponse);
-        setShowActionModal(actionResponse);
-        setLoading(false);
-        return;
-      } else {
-        const reader = res.body!.getReader();
-        const decoder = new TextDecoder();
-
-        const readStream = async () => {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) {
-              break;
-            }
-            const chunk = decoder.decode(value, { stream: true });
-            accumulatedContent += chunk;
-            setStreamingAssistantText(accumulatedContent);
-          }
+        const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
+            prompt: trimmedValue,
+            userId: currentUserId,
+            history: prevHistory,
         };
 
-        await readStream();
-
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-        setStreamingAssistantText(null);
-        setLoading(false);
-
-        if (trimmedValue && trimmedValue.length > 8) {
-          const summary = summarizeMessage(trimmedValue);
-          setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+        if (filesToSend.length > 0) {
+            body.files = filesToSend;
         }
-      }
+
+        const res = await fetch('/api/sofia', { // ⭐ CAMBIO: Ruta a /api/sofia ⭐
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(body),
+        });
+
+        if (!res.ok) {
+            let errorData;
+            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+        }
+
+        const contentType = res.headers.get('content-type');
+        if (contentType && contentType.includes('application/json')) {
+            const actionResponse: ActionModalState = await res.json();
+            console.log('✅ Frontend: Recibida respuesta JSON de acción:', actionResponse);
+            setShowActionModal(actionResponse);
+            setLoading(false);
+            return;
+        } else {
+            const reader = res.body!.getReader();
+            const decoder = new TextDecoder();
+
+            const readStream = async () => {
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) {
+                        break;
+                    }
+                    const chunk = decoder.decode(value, { stream: true });
+                    accumulatedContent += chunk;
+                    setStreamingAssistantText(accumulatedContent);
+                }
+            };
+
+            await readStream();
+
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+            setStreamingAssistantText(null);
+            setLoading(false);
+
+            if (trimmedValue && trimmedValue.length > 8) {
+                const summary = summarizeMessage(trimmedValue);
+                setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+            }
+        }
 
     } catch (error: any) {
-      console.error('Error fetching stream:', error);
-      setMessages(prev => {
-        const newMessages = [...prev];
-        const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
-        const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
-        if (!accumulatedContent.trim()) {
-            newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
-        } else {
-            newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
-        }
-        return newMessages;
-      });
-      setStreamingAssistantText(null);
+        console.error('Error fetching stream:', error);
+        setMessages(prev => {
+            const newMessages = [...prev];
+            const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
+            const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
+            if (!accumulatedContent.trim()) {
+                newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
+            } else {
+                newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
+            }
+            return newMessages;
+        });
+        setStreamingAssistantText(null);
     } finally {
-      // Nota: setLoading(false) ya se llama en los bloques try/catch de éxito/error.
-      // Aquí se limpia attachedFiles y attachedFilePreviews.
-      setAttachedFiles([]);
-      setAttachedFilePreviews([]);
+        setLoading(false);
+        setAttachedFiles([]);
+        setAttachedFilePreviews([]);
     }
   };
 
@@ -712,8 +721,8 @@ export default function SofiaPage() {
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '1rem',
-            backgroundColor: darkMode ? '#1a202c' : '#f8fbfc',
-            borderBottom: darkMode ? '1px solid #2d3748' : '1px solid #e2e8f0',
+            backgroundColor: pageBg,
+            borderBottom: `1px solid ${borderColor}`,
             flexShrink: 0,
           }}
         >
@@ -745,11 +754,11 @@ export default function SofiaPage() {
           top: 0,
           left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
           background: sidebarBg,
-          color: darkMode ? '#fff' : '#2d3748',
+          color: textColor,
           padding: '2rem 1.5rem',
           display: 'flex',
           flexDirection: 'column',
-          borderRight: isMobile ? 'none' : (darkMode ? '1px solid #2d3748' : '1px solid #e2e8f0'),
+          borderRight: isMobile ? 'none' : `1px solid ${borderColor}`,
           transition: 'left 0.3s ease, background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
           zIndex: 100,
           boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none',
@@ -783,7 +792,7 @@ export default function SofiaPage() {
             style={{
               width: '100%',
               height: '160px',
-              backgroundColor: darkMode ? '#2d3748' : '#e0e5ea',
+              backgroundColor: darkMode ? '#262626' : '#FFFFFF',
               borderRadius: '1.25rem',
               marginBottom: '1.5rem',
               display: 'flex',
@@ -791,16 +800,16 @@ export default function SofiaPage() {
               justifyContent: 'center',
               fontWeight: 600,
               fontSize: '1.1rem',
-              color: darkMode ? '#a0aec0' : '#4a5568',
+              color: darkMode ? '#A0A0A0' : '#6B7280',
               boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
               transition: 'background-color 0.3s ease, color 0.3s ease',
             }}
           >
-            [ Sofía Image Placeholder ]
+            [ Sofia Image Placeholder ]
           </div>
 
-          <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem', color: darkMode ? '#fff' : '#2d3748' }}>{assistantName}</h2>
-          <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5, color: darkMode ? '#e2e8f0' : '#4a5568' }}>
+          <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem', color: textColor }}>{assistantName}</h2>
+          <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5, color: textColor }}>
             {t('sofiaPage.assistantRole')}
           </p>
 
@@ -813,7 +822,7 @@ export default function SofiaPage() {
               background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff',
               color: darkMode ? '#fff' : primaryColor,
               borderRadius: '0.75rem',
-              border: `1px solid ${darkMode ? '#4a5568' : accentColorLightMode}`,
+              border: `1px solid ${darkMode ? '#4a5568' : accentColor}`,
               fontWeight: 600,
               cursor: 'pointer',
               width: '100%',
@@ -825,10 +834,14 @@ export default function SofiaPage() {
               boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
               userSelect: 'none',
             }}
-            onMouseEnter={e => e.currentTarget.style.transform = 'translateY(-2px)'}
-            onMouseLeave={e => e.currentTarget.style.transform = 'translateY(0)'}
-            onMouseDown={e => e.currentTarget.style.transform = 'translateY(0)'}
-            onMouseUp={e => e.currentTarget.style.transform = 'translateY(-2px)'}
+            onMouseEnter={e => {
+              e.currentTarget.style.transform = 'translateY(-2px)';
+              e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)';
+            }}
+            onMouseLeave={e => {
+              e.currentTarget.style.transform = 'translateY(0)';
+              e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)';
+            }}
           >
             <Sparkles size={18} /> {t('sofiaPage.newChatButton')}
           </button>
@@ -841,10 +854,10 @@ export default function SofiaPage() {
             overflowY: 'auto',
             paddingRight: '0.5rem',
             scrollbarWidth: 'thin',
-            scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
+            scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
           }}
         >
-          <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1rem', color: darkMode ? '#e2e8f0' : '#2d3748' }}>{t('sofiaPage.historyTitle')}</h4>
+          <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1rem', color: textColor }}>{t('sofiaPage.historyTitle')}</h4>
           <ul style={{ listStyle: 'none', padding: 0 }}>
             {historyItems.map((item, idx) => (
               <li key={idx} style={{ marginBottom: '0.75rem' }}>
@@ -858,7 +871,7 @@ export default function SofiaPage() {
                     background: 'none',
                     border: 'none',
                     borderRadius: '0.5rem',
-                    color: darkMode ? '#a0aec0' : '#4a5568',
+                    color: textColor,
                     fontSize: '0.875rem',
                     cursor: 'pointer',
                     whiteSpace: 'nowrap',
@@ -869,11 +882,11 @@ export default function SofiaPage() {
                   }}
                   onMouseEnter={e => {
                     e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
-                    e.currentTarget.style.color = darkMode ? '#fff' : '#000';
+                    e.currentTarget.style.color = darkMode ? '#FFFFFF' : '#1F2937';
                   }}
                   onMouseLeave={e => {
                     e.currentTarget.style.backgroundColor = 'transparent';
-                    e.currentTarget.style.color = darkMode ? '#a0aec0' : '#4a5568';
+                    e.currentTarget.style.color = textColor;
                   }}
                 >
                   {item.summary}
@@ -881,7 +894,7 @@ export default function SofiaPage() {
               </li>
             ))}
             {historyItems.length === 0 && (
-              <p style={{ fontSize: '0.875rem', color: darkMode ? '#a0aec0' : '#718096' }}>
+              <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
                 {t('sofiaPage.noHistory')}
               </p>
             )}
@@ -911,7 +924,7 @@ export default function SofiaPage() {
                 fontSize: '2.8rem',
                 fontWeight: 800,
                 marginBottom: '0.5rem',
-                color: darkMode ? '#fff' : '#2d3748',
+                color: textColor,
                 letterSpacing: '-0.03em',
               }}
             >
@@ -931,7 +944,7 @@ export default function SofiaPage() {
             flexDirection: 'column',
             gap: '1rem',
             scrollbarWidth: 'thin',
-            scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
+            scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
             WebkitOverflowScrolling: 'touch',
           }}
         >
@@ -980,7 +993,7 @@ export default function SofiaPage() {
                           alt={`Archivo adjunto: ${attachment.name}`}
                           style={{
                             maxWidth: '100%',
-                            maxHeight: '200px',
+                            maxHeight: '180px',
                             width: 'auto',
                             height: 'auto',
                             display: 'block',
@@ -1223,7 +1236,7 @@ export default function SofiaPage() {
               ref={inputRef}
               name="msg"
               placeholder={t('sofiaPage.typeQuestionPlaceholder')}
-              disabled={loading || !!showActionModal} // ⭐ CAMBIO QUIRÚRGICO: Deshabilitar si el modal está abierto ⭐
+              disabled={loading || !!showActionModal}
               rows={1}
               style={{
                 flex: 1,
@@ -1260,7 +1273,7 @@ export default function SofiaPage() {
             />
             <button
               type="submit"
-              disabled={loading || !!showActionModal} // ⭐ CAMBIO QUIRÚRGICO: Deshabilitar si el modal está abierto ⭐
+              disabled={loading || !!showActionModal}
               style={{
                 background: sofiaGradient,
                 color: '#fff',
@@ -1270,7 +1283,7 @@ export default function SofiaPage() {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                cursor: (loading || !!showActionModal) ? 'not-allowed' : 'pointer', // ⭐ Cursor not-allowed cuando está deshabilitado ⭐
+                cursor: (loading || !!showActionModal) ? 'not-allowed' : 'pointer',
                 boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                 transition: 'all 0.2s ease',
                 flexShrink: 0,
@@ -1344,10 +1357,9 @@ export default function SofiaPage() {
         </form>
       </section>
 
-      {/* ⭐ RENDERIZADO CENTRALIZADO DE MODALES DE ACCIÓN ⭐ */}
       <ActionModalManager
         modalState={showActionModal}
-        onAction={handleModalCloseAndAssistantResponse} // ⭐ CAMBIO QUIRÚRGICO: Usar onAction para consistencia ⭐
+        onModalAction={handleModalCloseAndAssistantResponse} // ⭐ CAMBIO QUIRÚRGICO: Usar onModalAction para consistencia ⭐
         t={t}
       />
 

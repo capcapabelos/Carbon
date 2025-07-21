@@ -23,7 +23,7 @@ Tone: Proactive, strategic, results-driven, and focused on **immediate, measurab
 
 `; 
 
-// ⭐ MODIFICADO: Tipo de retorno y nuevo parámetro isModalConfirmation ⭐
+// ⭐ CAMBIO QUIRÚRGICO: Tipo de retorno y nuevo parámetro isModalCancelled ⭐
 export async function askThalia(
   prompt: string,
   intent: AiIntent,
@@ -32,7 +32,8 @@ export async function askThalia(
   systemPrompt: string = defaultPrompt,
   files?: AttachedFile[],
   tools?: Tool[], // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
-  isModalConfirmation?: boolean // ⭐ NUEVO PARÁMETRO ⭐
+  isModalConfirmation?: boolean, // ⭐ NUEVO PARÁMETRO ⭐
+  isModalCancelled?: boolean // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
 ): Promise<ReadableStream | ActionModalState> { // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
   if (!userId) {
     throw new Error("User ID is required for Thalia operations.");
@@ -45,8 +46,9 @@ export async function askThalia(
     history,
     stream: true,
     files,
-    tools: tools || [], // ✅ MODIFICADO: Pasa SOLO las herramientas seleccionadas (o un array vacío)
+    tools: tools || [],
     userId,
-    isModalConfirmation, // ⭐ PASA EL NUEVO PARÁMETRO ⭐
+    isModalConfirmation,
+    isModalCancelled, // ⭐ CAMBIO QUIRÚRGICO: PASA EL NUEVO PARÁMETRO ⭐
   });
 }

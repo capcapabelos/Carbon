@@ -1,8 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-// Importar solo los iconos necesarios y XCircle para eliminar adjuntos
-import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react'; // Eliminadas FileText y FileSpreadsheet de aquí
+import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -31,23 +30,64 @@ import GoogleDriveShareFileModal from '@/components/dashboard/modals/GoogleDrive
 import GoogleDriveCreateFolderModal from '@/components/dashboard/modals/GoogleDriveCreateFolderModal';
 import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdateModal';
 
-// Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
+
+
+// Interface extending ChatMessage to include file attachment info for the UI
 interface ChatMessageWithFile extends ChatMessage {
   fileAttachments?: { // CAMBIO: Ahora es un array para múltiples adjuntos
     name: string;
     type: string;
-    previewUrl?: string; // URL Base64 para imágenes o icono para documentos
+    previewUrl?: string; // Base64 URL for images or icon for documents
   }[];
+}
+
+// ⭐ CAMBIO QUIRÚRGICO: Interfaz ModifiedToolArgs (copiada de TariqPage/SofiaPage/CiroPage) ⭐
+// Interfaz para los argumentos iniciales que el LLM usó para la herramienta
+// y que pueden ser modificados por el usuario en el modal.
+// Esta interfaz debe ser lo suficientemente flexible para contener argumentos de cualquier tool.
+interface ModifiedToolArgs {
+  summary?: string;
+  start_time?: string;
+  end_time?: string;
+  description?: string;
+  location?: string;
+  attendees?: string[];
+  to?: string | string[];
+  subject?: string;
+  body?: string;
+  cc?: string | string[];
+  bcc?: string | string[];
+  attachments?: Array<{ filename: string; content: string }>;
+  name?: string;
+  price?: number;
+  productId?: string;
+  newStock?: number;
+  newPrice?: number;
+  file_id?: string;
+  recipient_email?: string;
+  role?: string;
+  folder_name?: string;
+  parent_folder_id?: string;
+  page_id?: string;
+  new_content?: string;
+  properties_to_update?: any;
 }
 
 // 3. Definir el Componente ActionModalManager:
 // Dentro de page.tsx, antes del export default function ThaliaPage()
 interface ActionModalManagerProps {
   modalState: ActionModalState | null;
-  onClose: (modalFunctionResult: ActionModalState) => void;
+  // ⭐ CAMBIO QUIRÚRGICO: onModalAction ahora recibe el estado (confirmed/cancelled) y los argumentos modificados ⭐
+  onModalAction: (
+    status: 'confirmed' | 'cancelled',
+    modifiedArgs?: ModifiedToolArgs,
+    originalModalState?: ActionModalState // Pasar el estado original para referencia
+  ) => void;
+  t: (key: string, options?: Record<string, any>) => string; // Asegúrate de pasar 't'
 }
 
-const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onClose }) => {
+// ⭐ CAMBIO QUIRÚRGICO: Corregido el alias `onClose` a usar `onModalAction` directamente ⭐
+const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => {
   if (!modalState) return null;
 
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
@@ -60,29 +100,33 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onC
     createLinkedInPost: LinkedInPostModal,
     createNotionPage: NotionPageModal,
     sendGmailEmail: SendGmailEmailModal,
-    updateShopifyProductStock: ShopifyProductStockModal, // <- Añadir
-    updateShopifyProductPrice: ShopifyProductPriceModal, // <- Añadir
-    shareGoogleDriveFile: GoogleDriveShareFileModal,     // <- Añadir
-    createGoogleDriveFolder: GoogleDriveCreateFolderModal, // <- Añadir
-    updateNotionPage: NotionPageUpdateModal, 
+    updateShopifyProductStock: ShopifyProductStockModal,
+    updateShopifyProductPrice: ShopifyProductPriceModal,
+    shareGoogleDriveFile: GoogleDriveShareFileModal,
+    createGoogleDriveFolder: GoogleDriveCreateFolderModal,
+    updateNotionPage: NotionPageUpdateModal,
     // Asegúrate de añadir aquí cualquier otro modal que crees
   };
 
   const SpecificModal = ModalComponents[modalState.functionName];
 
   if (!SpecificModal) {
-    console.warn(`No hay componente de modal definido para la función: ${modalState.functionName}`);
+    console.warn(`No hay componente de modal definido para la función: ${modalState.functionName}. Cerrando el modal.`);
     return null;
   }
 
-  const detailsToPass = modalState.result.action_details || modalState.result;
+  // ⭐ CAMBIO QUIRÚRGICO: Acceder a action_details de forma más segura.
+  const detailsToPass = modalState.result && modalState.result.action_details ? modalState.result.action_details : {};
 
   return (
     <SpecificModal
       isOpen={true}
-      onClose={() => onClose(modalState)}
+      // ⭐ CAMBIO QUIRÚRGICO: Las funciones onConfirm y onCancel pasan el estado y los argumentos al ActionModalManager ⭐
+      onConfirm={(modifiedArgs: ModifiedToolArgs) => onModalAction('confirmed', modifiedArgs, modalState)}
+      onCancel={() => onModalAction('cancelled', undefined, modalState)} // Pasa `undefined` para `modifiedArgs` al cancelar
       actionDetails={detailsToPass}
       initialArgs={modalState.arguments}
+      t={t} // Pasa la función de traducción
     />
   );
 };
@@ -92,56 +136,53 @@ export default function ThaliaPage() {
   const { user, isLoaded } = useUser();
   const { t } = useLanguage();
 
-  const assistantName = "Thalia";
-  const storeKey = 'blue';
+  const assistantName = "Thalia"; // <--- Nombre del asistente: Thalia
+  const storeKey = 'pink'; // ⭐ CAMBIO: Clave de almacenamiento para Thalia ⭐
 
   const [messages, setMessages] = useState<ChatMessageWithFile[]>([
     {
-      role: 'thalia',
+      role: 'thalia', // <--- Rol del asistente
       content: t('thaliaPage.initialGreeting', { assistantName: assistantName }),
     },
   ]);
   const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
   const [loading, setLoading] = useState(false);
   const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null); // Tipo correcto para textarea
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // messageRefs ajustado para el nuevo esquema de claves y posibles bloques de archivo
-  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length)); // CAMBIO: Adaptado para múltiples adjuntos
-
-  // 4. Estado showActionModal:
-  // Dentro de ThaliaPage component
-  const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
+  const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
 
-  // CAMBIO: Ahora son arrays para múltiples archivos y previsualizaciones
+  const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
+
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
-  const [selectedImage, setSelectedImage] = useState<string | null>(null); // NUEVO ESTADO para el modal de imagen en grande
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
 
+  // ⭐ CAMBIO: Colores de Thalia (Rosado/Magenta) ⭐
+  const primaryColor = '#EC4899'; // Rosado principal
+  const thaliaGradient = 'linear-gradient(135deg, #EC4899, #F472B6)'; // Un degradado rosado
+  const accentColor = darkMode ? '#DB2777' : '#BE185D'; // Rosado más oscuro para acentos
 
-  // Colores para Thalia (Morado Sereno y Profesional)
-  const primaryColor = '#8B5CF6'; // Morado principal (Ej: Indigo 500)
-  const accentColor = darkMode ? '#7C3AED' : '#6D28D9'; // Morado más oscuro para acentos
-  const userBubbleBg = primaryColor; // Burbuja de usuario en morado sólido
+  const userBubbleBg = thaliaGradient;
   const userBubbleText = '#fff';
 
-  // MODIFICACIONES CLAVE AQUÍ: Burbuja del asistente más sutil y con sombra
-  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)'; // Fondo casi invisible
-  const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151'; // Texto: gris claro/oscuro
-  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)'; // Sombra sutil para perfilar
+  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)';
+  const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
+  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)';
 
-  const pageBg = darkMode ? '#171717' : '#F9FAFB'; // Fondo de página: casi negro/casi blanco
-  const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6'; // Fondo sidebar: gris oscuro/claro
-  const textColor = darkMode ? '#E0E0E0' : '#374151'; // Color de texto general
-  const borderColor = darkMode ? '#333333' : '#D1D5DB'; // Color de bordes
-  const modalBg = darkMode ? '#2d3748' : '#fff'; // Colores del modal
+  const pageBg = darkMode ? '#171717' : '#F9FAFB';
+  const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
+  const textColor = darkMode ? '#E0E0E0' : '#374151';
+  const borderColor = darkMode ? '#333333' : '#D1D5DB';
+  const modalBg = darkMode ? '#2d3748' : '#fff';
   const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
+
 
   useEffect(() => {
     const mediaQuery = window.matchMedia('(max-width: 767px)');
@@ -159,12 +200,11 @@ export default function ThaliaPage() {
     };
   }, []);
 
-  // 7. Actualizar useEffect de scrollRef:
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
     }
-  }, [messages, loading, streamingAssistantText, showActionModal]); // <-- Añadido showActionModal
+  }, [messages, loading, streamingAssistantText, showActionModal]);
 
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
@@ -176,7 +216,7 @@ export default function ThaliaPage() {
 
     const body = {
       userId: user.id,
-      storeKey,
+      storeKey: storeKey,
       type: 'text',
       title: `Mensaje de ${assistantName} - ${new Date().toLocaleTimeString()}`,
       content: text,
@@ -195,6 +235,7 @@ export default function ThaliaPage() {
       });
 
       const data = await res.json();
+
       if (data.success) {
         console.log('✅ Guardado en Brain:', text);
       } else {
@@ -209,14 +250,13 @@ export default function ThaliaPage() {
     }
   };
 
-  // CAMBIO: Manejador para el cambio de múltiples archivos
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []); // Convertir FileList a array
+    const files = Array.from(e.target.files || []);
     let newFiles = [...attachedFiles];
     let newPreviews = [...attachedFilePreviews];
 
     for (const file of files) {
-      if (newFiles.length >= 3) { // Límite de 3 imágenes
+      if (newFiles.length >= 3) {
         alert(t('thaliaPage.maxFilesWarning') || 'You can only attach up to 3 files.');
         break;
       }
@@ -226,25 +266,21 @@ export default function ThaliaPage() {
         const reader = new FileReader();
         reader.onloadend = () => {
           newPreviews.push(reader.result as string);
-          setAttachedFilePreviews([...newPreviews]); // Asegurarse de actualizar el estado con el nuevo array
+          setAttachedFilePreviews([...newPreviews]);
         };
         reader.readAsDataURL(file);
       } else {
-        // Para tipos de archivo no imagen, se podría usar un placeholder o ícono.
-        // Por simplicidad, por ahora no generamos previewUrl para no imágenes.
-        newPreviews.push(''); // Deja un espacio en el array de previews
+        newPreviews.push('');
       }
     }
     setAttachedFiles(newFiles);
-    // Nota: setAttachedFilePreviews se actualiza asíncronamente dentro del reader.onloadend
-    // Por eso usamos una copia del array y lo actualizamos de forma inmutable.
   };
 
   const handleAttachFile = (fileType: 'image' | 'document') => {
     setShowAttachModal(false);
 
     if (fileInputRef.current) {
-      fileInputRef.current.multiple = true; // CAMBIO: Habilitar selección múltiple
+      fileInputRef.current.multiple = true;
       switch (fileType) {
         case 'image':
           fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
@@ -257,12 +293,17 @@ export default function ThaliaPage() {
     }
   };
 
-  // 5. Función handleModalCloseAndAssistantResponse:
-  const handleModalCloseAndAssistantResponse = async (modalActionState: ActionModalState) => {
+  // ⭐ CAMBIO QUIRÚRGICO: Función handleModalCloseAndAssistantResponse (copiada de TariqPage/SofiaPage/CiroPage/MaraPage) ⭐
+  const handleModalCloseAndAssistantResponse = async (
+    status: 'confirmed' | 'cancelled',
+    modifiedArgs?: ModifiedToolArgs,
+    originalModalState?: ActionModalState // Pasar el estado original para referencia
+  ) => {
     setShowActionModal(null); // Primero, cierra el modal visualmente
 
-    if (!user || !user.id) {
-        console.error('Error: Usuario no autenticado o ID no disponible para generar respuesta tras modal.');
+    if (!user || !user.id || !originalModalState) {
+        console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante para generar respuesta tras confirmación/cancelación.');
+        setLoading(false);
         return;
     }
 
@@ -270,6 +311,35 @@ export default function ThaliaPage() {
     setStreamingAssistantText(null); // Limpia texto de streaming previo
 
     let accumulatedContent = '';
+    const currentUserId = user.id;
+
+    const filesToSendProcessed: { base64: string; name: string; type: string; }[] = []; 
+    if (attachedFiles.length > 0) {
+        const fileReadingPromises = attachedFiles.map(file => {
+            return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                    const base64Content = reader.result as string;
+                    resolve({
+                        base64: base64Content,
+                        name: file.name,
+                        type: file.type,
+                        previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
+                    });
+                };
+                reader.onerror = reject;
+                reader.readAsDataURL(file);
+            });
+        });
+        const resolvedFiles = await Promise.all(fileReadingPromises);
+        resolvedFiles.forEach(fileData => {
+            filesToSendProcessed.push({
+                base64: fileData.base64,
+                name: fileData.name,
+                type: fileData.type,
+            });
+        });
+    }
 
     try {
         const prevHistory = messages.slice(-10)
@@ -281,20 +351,48 @@ export default function ThaliaPage() {
                     : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
             }));
 
-        // El prompt interno informa al LLM que la acción ha sido completada.
-        const internalPrompt = `La acción de herramienta '${modalActionState.functionName}' ha sido completada con el siguiente resultado: ${JSON.stringify(modalActionState.result)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
+        let requestBody: {
+            prompt: string;
+            userId: string;
+            history: any[];
+            files?: { base64: string; name: string; type: string; }[];
+            isModalConfirmation?: boolean;
+            isModalCancelled?: boolean;
+            confirmedAction?: {
+                functionName: string;
+                arguments: ModifiedToolArgs;
+            };
+        };
 
-        const res = await fetch('/api/thalia', { // <--- RUTA CORRECTA: /api/thalia
+        if (status === 'cancelled') {
+            console.log("ℹ️ Frontend: Acción de modal CANCELADA por el usuario. Notificando al backend.");
+            requestBody = {
+                prompt: `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}' con los detalles preliminares: ${JSON.stringify(originalModalState.arguments)}.`,
+                userId: currentUserId,
+                history: prevHistory,
+                isModalCancelled: true,
+            };
+        } else { // status === 'confirmed'
+            console.log("ℹ️ Frontend: Acción de modal CONFIRMADA por el usuario. Enviando argumentos modificados al backend.");
+            const internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
+
+            requestBody = {
+                prompt: internalPrompt,
+                userId: currentUserId,
+                history: prevHistory,
+                isModalConfirmation: true,
+                confirmedAction: {
+                    functionName: originalModalState.functionName,
+                    arguments: modifiedArgs || originalModalState.arguments,
+                },
+                files: filesToSendProcessed,
+            };
+        }
+
+        const res = await fetch('/api/thalia', { // ⭐ CAMBIO: Ruta a /api/thalia ⭐
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-                prompt: internalPrompt, // El prompt interno para el LLM
-                userId: user.id,
-                history: prevHistory, // Historial conversacional
-                isModalConfirmation: true, // FLAG CLAVE: Es una confirmación de modal
-            }),
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody),
         });
 
         if (!res.ok) {
@@ -325,8 +423,8 @@ export default function ThaliaPage() {
         console.error('Error al generar respuesta del asistente después del modal:', error);
         setMessages(prev => {
           const newMessages = [...prev];
-          const errorContactKey = assistantName.toLowerCase() + 'Page.contactError'; // <-- Clave de traducción específica
-          const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial'; // <-- Clave de traducción específica
+          const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
+          const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
           if (!accumulatedContent.trim()) {
               newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
           } else {
@@ -336,37 +434,37 @@ export default function ThaliaPage() {
         });
         setStreamingAssistantText(null);
         setLoading(false);
+    } finally {
+        setAttachedFiles([]);
+        setAttachedFilePreviews([]);
     }
   };
 
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // 6. También, añade setShowActionModal(null); al principio de handleSubmit para limpiar cualquier modal abierto antes de una nueva consulta.
     setShowActionModal(null);
     const value = inputRef.current?.value.trim();
-    const trimmedValue = value || ''; // Ensure value is always a string
+    const trimmedValue = value || '';
 
-    // If no text or file, do nothing
     if (!trimmedValue && attachedFiles.length === 0) return;
 
     if (!isLoaded || !user || !user.id) {
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('thaliaPage.authError') }]); // <-- Clave de traducción específica
-      console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
-      return;
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('thaliaPage.authError') }]); // ⭐ CAMBIO: Clave de traducción ⭐
+        console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
+        return;
     }
     const currentUserId = user.id;
 
-    // CREATE THE USER MESSAGE OBJECT WITH FILE INFORMATION
     let userMessage: ChatMessageWithFile;
-    const contentParts: ContentPart[] = []; // To build multimodal content
-    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = []; // Array para adjuntos del mensaje en UI
-    const filesToSend: { base64: string; name: string; type: string; }[] = []; // Array para enviar al backend
+    const contentParts: ContentPart[] = [];
+    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
+    const filesToSend: { base64: string; name: string; string; }[] = [];
 
     if (trimmedValue) {
-      contentParts.push({ type: 'text', text: trimmedValue });
+        contentParts.push({ type: 'text', text: trimmedValue });
     }
 
-    // CAMBIO: Crear un array de promesas para la lectura de todos los archivos adjuntos
     const fileReadingPromises = attachedFiles.map(file => {
         return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
             const reader = new FileReader();
@@ -376,43 +474,35 @@ export default function ThaliaPage() {
                     base64: base64Content,
                     name: file.name,
                     type: file.type,
-                    // Si es una imagen, la URL de previsualización es el propio base64 (Data URL)
                     previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
                 });
             };
             reader.onerror = reject;
-            reader.readAsDataURL(file); // Leer el archivo como Data URL (Base64)
+            reader.readAsDataURL(file);
         });
     });
 
-    // ESPERAR A QUE TODOS LOS ARCHIVOS SE HAYAN LEÍDO Y CONVERTIDO A BASE64
     const resolvedFiles = await Promise.all(fileReadingPromises);
 
-    // CAMBIO: Procesar los archivos resueltos para construir el mensaje del usuario y el array filesToSend
     resolvedFiles.forEach(fileData => {
-        // Añadir al 'content' del mensaje para el LLM (lo que el modelo verá en el prompt)
         if (fileData.type.startsWith('image/')) {
-            // Para imágenes, usar el tipo 'image_url' con el base64 como URL
             contentParts.push({
                 type: 'image_url',
-                image_url: { url: fileData.previewUrl! } // 'previewUrl' ya es el base64 con el prefijo
+                image_url: { url: fileData.previewUrl! }
             });
         } else {
-            // Para archivos que no son imágenes, agregar un marcador de posición de texto
             contentParts.push({
                 type: 'text',
                 text: `[Archivo adjunto: ${fileData.name}, tipo: ${fileData.type}]`
             });
         }
 
-        // Añadir a 'messageFileAttachments' para la previsualización en la UI del mensaje del usuario
         messageFileAttachments.push({
             name: fileData.name,
             type: fileData.type,
-            previewUrl: fileData.previewUrl, // Tendrá la URL Base64 para imágenes, undefined para otros
+            previewUrl: fileData.previewUrl,
         });
 
-        // Añadir a 'filesToSend' para enviarlo al backend de la IA (para herramientas como Drive)
         filesToSend.push({
             base64: fileData.base64,
             name: fileData.name,
@@ -421,23 +511,23 @@ export default function ThaliaPage() {
     });
 
     userMessage = {
-      role: 'user',
-      content: contentParts, // Content es un array de ContentPart (texto + imágenes)
-      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined, // Si hay adjuntos, asignarlos
+        role: 'user',
+        content: contentParts,
+        fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
     };
 
-    setMessages(prev => [...prev, userMessage]); // Add message to chat
+    setMessages(prev => [...prev, userMessage]);
     if (inputRef.current) inputRef.current.value = '';
-    setAttachedFiles([]); // Clear attached files
-    setAttachedFilePreviews([]); // Ya no es estrictamente necesario, se genera en resolvedFiles
+    setAttachedFiles([]);
+    setAttachedFilePreviews([]);
 
     setLoading(true);
     setStreamingAssistantText(null);
+    setShowActionModal(null); // ⭐ IMPORTANTE: Limpiar cualquier modal previo al enviar nueva consulta
 
     let accumulatedContent = '';
 
     try {
-      // Procesar historial para el backend: Convertir ContentPart[] a string para summarizeChatHistory
       const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
         .map(m => ({
           role: m.role,
@@ -446,20 +536,17 @@ export default function ThaliaPage() {
             : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
         }));
 
-      // Preparar el cuerpo de la solicitud para el backend
-      const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = { // CAMBIO: 'file' a 'files' array
-        prompt: trimmedValue, // El texto del prompt principal
+      const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
+        prompt: trimmedValue,
         userId: currentUserId,
         history: prevHistory,
       };
 
-      // CAMBIO: Si hay archivos para enviar, añadirlos al body
       if (filesToSend.length > 0) {
         body.files = filesToSend;
       }
 
-
-      const res = await fetch('/api/thalia', { // <--- RUTA CORRECTA: /api/thalia
+      const res = await fetch('/api/thalia', { // ⭐ CAMBIO: Ruta a /api/thalia ⭐
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -477,14 +564,10 @@ export default function ThaliaPage() {
       if (contentType && contentType.includes('application/json')) {
         const actionResponse: ActionModalState = await res.json();
         console.log('✅ Frontend: Recibida respuesta JSON de acción (FULL OBJECT):', actionResponse);
-        console.log('DEBUG: modalState.result que llega al frontend:', actionResponse.result);
-        console.log('DEBUG: modalState.result.action_details que llega al frontend:', actionResponse.result.action_details);
-
         setShowActionModal(actionResponse);
         setLoading(false);
-        return; // ⭐ ¡CRÍTICO! Este return detiene la ejecución de handleSubmit aquí. ⭐
+        return;
       } else {
-        // Este es el bloque para el ReadableStream (respuesta de chat normal)
         const reader = res.body!.getReader();
         const decoder = new TextDecoder();
 
@@ -516,21 +599,20 @@ export default function ThaliaPage() {
       console.error('Error fetching stream:', error);
       setMessages(prev => {
         const newMessages = [...prev];
-        // Usa las claves de traducción correctas para el asistente actual (ej. thaliaPage.contactError)
         const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
         const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
-
         if (!accumulatedContent.trim()) {
-            newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
+          newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
         } else {
-            newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
+          newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
         }
         return newMessages;
       });
       setStreamingAssistantText(null);
-      setLoading(false);
     } finally {
       setLoading(false);
+      setAttachedFiles([]);
+      setAttachedFilePreviews([]);
     }
   };
 
@@ -541,11 +623,10 @@ export default function ThaliaPage() {
     setHistoryItems([]);
     setSaveAnimationStatus({});
     setStreamingAssistantText(null);
-    setAttachedFiles([]); // CAMBIO: Limpiar array de archivos adjuntos
-    setAttachedFilePreviews([]); // CAMBIO: Limpiar array de previsualizaciones
-    setSelectedImage(null); // Limpiar imagen en modal
-    // 9. Limpiar handleNewChat:
-    setShowActionModal(null); // Asegúrate de que setShowActionModal(null); se llama también al iniciar un nuevo chat.
+    setAttachedFiles([]);
+    setAttachedFilePreviews([]);
+    setSelectedImage(null);
+    setShowActionModal(null);
     if (isMobile) {
       setShowMobileSidebar(false);
     }
@@ -563,11 +644,10 @@ export default function ThaliaPage() {
     }
   };
 
-  // NUEVA FUNCIÓN: Manejar el envío con la tecla "Enter"
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) { // Si es Enter y no se presiona Shift
-      e.preventDefault(); // Evitar el salto de línea por defecto
-      handleSubmit(e as unknown as React.FormEvent); // Llamar a la función de envío
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSubmit(e as unknown as React.FormEvent);
     }
   };
 
@@ -618,18 +698,17 @@ export default function ThaliaPage() {
     <div
       style={{
         display: 'flex',
-        height: '100vh', // Contenedor principal siempre toma el 100% del viewport
+        height: '100vh',
         background: pageBg,
         color: textColor,
         fontFamily: `'Inter', 'Segoe UI', sans-serif`,
         borderRadius: isMobile ? '0' : '1rem',
-        overflow: 'hidden', // Evita el scroll del layout completo
+        overflow: 'hidden',
         transition: 'background 0.3s ease, color 0.3s ease, border-radius 0.3s ease',
         boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)',
-        flexDirection: isMobile ? 'column' : 'row', // Layout responsivo principal
+        flexDirection: isMobile ? 'column' : 'row',
       }}
     >
-      {/* Mobile Header (Conditional) */}
       {isMobile && !showMobileSidebar && (
         <div
           style={{
@@ -661,12 +740,11 @@ export default function ThaliaPage() {
         </div>
       )}
 
-      {/* Sidebar (Conditional Rendering and Positioning for Mobile) */}
       <aside
         style={{
           width: isMobile ? '100%' : '300px',
-          minWidth: isMobile ? '100%' : '280px', // Min-width para desktop
-          height: isMobile ? '100vh' : '100%', // 100% de la altura del padre (main div)
+          minWidth: isMobile ? '100%' : '280px',
+          height: isMobile ? '100vh' : '100%',
           position: isMobile ? 'fixed' : 'relative',
           top: 0,
           left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
@@ -679,8 +757,8 @@ export default function ThaliaPage() {
           transition: 'left 0.3s ease, background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
           zIndex: 100,
           boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none',
-          flexShrink: 0, // Evita que se encoja
-          overflowY: isMobile ? 'auto' : 'hidden', // Sidebar puede scrollear en móvil si su contenido es largo
+          flexShrink: 0,
+          overflowY: isMobile ? 'auto' : 'hidden',
         }}
       >
         {isMobile && (
@@ -710,7 +788,7 @@ export default function ThaliaPage() {
               width: '100%',
               height: '160px',
               backgroundColor: darkMode ? '#262626' : '#FFFFFF',
-              borderRadius: '1.25rem', // Ajustado a 1.25rem para consistencia
+              borderRadius: '1.25rem',
               marginBottom: '1.5rem',
               display: 'flex',
               alignItems: 'center',
@@ -736,10 +814,10 @@ export default function ThaliaPage() {
               marginTop: '2rem',
               marginBottom: '1rem',
               padding: '0.8rem 1.25rem',
-              background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff', // Fondo adaptado al modo oscuro/claro
+              background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff',
               color: darkMode ? '#fff' : primaryColor,
               borderRadius: '0.75rem',
-              border: `1px solid ${darkMode ? '#4a5568' : accentColor}`, // Borde con accentColor para consistencia
+              border: `1px solid ${darkMode ? '#4a5568' : accentColor}`,
               fontWeight: 600,
               cursor: 'pointer',
               width: '100%',
@@ -766,7 +844,7 @@ export default function ThaliaPage() {
 
         <div
           style={{
-            flex: 1, // Permite que la sección de historial se desplace si el contenido es largo
+            flex: 1,
             marginTop: '2rem',
             overflowY: 'auto',
             paddingRight: '0.5rem',
@@ -819,7 +897,6 @@ export default function ThaliaPage() {
         </div>
       </aside>
 
-      {/* Main chat */}
       <section
         style={{
           flex: 1,
@@ -830,12 +907,11 @@ export default function ThaliaPage() {
           background: pageBg,
           transition: 'background 0.3s ease',
           width: isMobile ? '100%' : 'auto',
-          minWidth: 0, // Permite que se encoja
-          overflow: 'hidden', // La sección en sí no scrollea, delega el scroll a un hijo
-          position: 'relative', // Para el posicionamiento del modal de adjuntos
+          minWidth: 0,
+          overflow: 'hidden',
+          position: 'relative',
         }}
       >
-        {/* Welcome Section (hidden on mobile for full chat experience) */}
         {!isMobile && (
           <div style={{ flexShrink: 0, marginBottom: '2rem' }}>
             <h1
@@ -852,7 +928,6 @@ export default function ThaliaPage() {
           </div>
         )}
 
-        {/* Chat Messages Container */}
         <div
           ref={scrollRef}
           style={{
@@ -871,24 +946,22 @@ export default function ThaliaPage() {
           {allMessagesToRender.map((msg, i) => (
             <div
               key={`message-block-${i}`}
-              // La referencia se pone aquí para que el scroll tenga en cuenta todo el bloque de mensaje, incluyendo adjunto.
               ref={messageRefs[i]}
               style={{
                 display: 'flex',
                 flexDirection: 'column',
                 gap: '0.5rem',
-                alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', // Alineación derecha/izquierda
-                maxWidth: isMobile ? '90%' : '75%', // Ancho máximo de la burbuja
-                width: 'fit-content', // El ancho se ajusta al contenido hasta el maxWidth
+                alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                maxWidth: isMobile ? '90%' : '75%',
+                width: 'fit-content',
               }}
             >
-              {/* CAMBIO: Bloque para MÚLTIPLES adjuntos enviados */}
               {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
                 <div
                   style={{
-                    alignSelf: 'flex-end', // Siempre a la derecha para mensajes de usuario
+                    alignSelf: 'flex-end',
                     display: 'flex',
-                    flexDirection: 'column', // Los adjuntos se apilan
+                    flexDirection: 'column',
                     gap: '0.5rem',
                     maxWidth: isMobile ? '90%' : '75%',
                   }}
@@ -903,9 +976,9 @@ export default function ThaliaPage() {
                         padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
                         boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
                         border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default', // Cursor de puntero para imágenes
+                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
                       }}
-                      onClick={() => { // Click para abrir la imagen en grande
+                      onClick={() => {
                         if (attachment.type.startsWith('image/') && attachment.previewUrl) {
                           setSelectedImage(attachment.previewUrl);
                         }
@@ -936,7 +1009,6 @@ export default function ThaliaPage() {
                           color: textColor,
                           fontSize: '0.9rem',
                         }}>
-                          {/* CAMBIO: Usar Paperclip genérico si los iconos específicos no están importados */}
                           <Paperclip size={24} color={primaryColor} />
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {attachment.name}
@@ -948,8 +1020,7 @@ export default function ThaliaPage() {
                 </div>
               )}
 
-              {/* Bloque para el texto del mensaje (BURBUJA NORMAL) */}
-              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !(msg.fileAttachments && msg.fileAttachments.length > 0)) && ( // CAMBIO: Muestra el texto si hay texto O no hay adjuntos
+              {((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !(msg.fileAttachments && msg.fileAttachments.length > 0)) && (
                 <div
                   style={{
                     alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
@@ -1013,7 +1084,7 @@ export default function ThaliaPage() {
             </div>
           ))}
 
-          {loading && streamingAssistantText === null && !showActionModal && ( // <-- Indicador de typing condicional
+          {loading && streamingAssistantText === null && !showActionModal && (
             <div
               style={{
                 alignSelf: 'flex-start',
@@ -1028,6 +1099,7 @@ export default function ThaliaPage() {
                 gap: '0.5rem',
                 alignItems: 'center',
                 justifyContent: 'center',
+                textAlign: 'center',
               }}
             >
               <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
@@ -1044,15 +1116,15 @@ export default function ThaliaPage() {
             flexShrink: 0,
             padding: '1rem 0',
             display: 'flex',
-            flexDirection: 'column', // Set to column to stack the file preview and input field
-            gap: '0.5rem', // Gap between file preview and input
-            alignItems: 'flex-start', // Align contents to the start for better visual flow
+            flexDirection: 'column',
+            gap: '0.5rem',
+            alignItems: 'flex-start',
             backgroundColor: pageBg,
             borderTop: `1px solid ${borderColor}`,
             transition: 'background-color 0.3s ease, border-color 0.3s ease',
             width: '100%',
-            position: 'relative', // For the attach modal positioning
-            marginTop: 'auto', // Pushes it to the bottom when flex-direction is column
+            position: 'relative',
+            marginTop: 'auto',
           }}
         >
           <input
@@ -1060,47 +1132,46 @@ export default function ThaliaPage() {
             ref={fileInputRef}
             onChange={onFileChange}
             style={{ display: 'none' }}
-            multiple // CAMBIO: Permite la selección de múltiples archivos
+            multiple
           />
 
-          {/* CAMBIO: Previsualización de archivos adjuntos (si hay alguno) */}
           {attachedFiles.length > 0 && (
             <div style={{
               display: 'flex',
-              flexWrap: 'wrap', // Permite que las previsualizaciones salten de línea
-              gap: '0.5rem', // Espacio entre las miniaturas
-              marginBottom: '0.5rem', // Espacio por debajo de las previsualizaciones
+              flexWrap: 'wrap',
+              gap: '0.5rem',
+              marginBottom: '0.5rem',
             }}>
               {attachedFiles.map((file, index) => (
                 <div key={`preview-${index}`} style={{
                   display: 'flex',
                   alignItems: 'center',
-                  padding: '0.4rem 0.6rem', // Reduced padding
-                  gap: '0.5rem', // Reduced gap
-                  backgroundColor: darkMode ? '#2d3748' : '#fff', // Fondo adaptado
+                  padding: '0.4rem 0.6rem',
+                  gap: '0.5rem',
+                  backgroundColor: darkMode ? '#2d3748' : '#fff',
                   border: `1px solid ${modalBorder}`,
-                  borderRadius: '0.5rem', // Slightly smaller border-radius
-                  maxWidth: isMobile ? '80%' : '350px', // Adjusted max-width for preview
+                  borderRadius: '0.5rem',
+                  maxWidth: isMobile ? '80%' : '350px',
                   boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
                   transition: 'all 0.2s ease',
                 }}>
                   {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
                     <img src={attachedFilePreviews[index]} alt="Preview" style={{
-                      width: '24px', // Reduced width
-                      height: '24px', // Reduced height
+                      width: '24px',
+                      height: '24px',
                       objectFit: 'cover',
-                      borderRadius: '0.25rem', // Smaller border-radius
+                      borderRadius: '0.25rem',
                       flexShrink: 0
                     }} />
                   ) : (
-                    <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} /> // Icono más pequeño para documento
+                    <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
                   )}
                   <span style={{
                     flexGrow: 1,
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
-                    fontSize: '0.8rem', // Reduced font size
+                    fontSize: '0.8rem',
                     color: textColor,
                   }}>
                     {file.name}
@@ -1116,7 +1187,7 @@ export default function ThaliaPage() {
                       border: 'none',
                       color: textColor,
                       cursor: 'pointer',
-                      padding: '0.1rem', // Reduced padding
+                      padding: '0.1rem',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -1162,15 +1233,15 @@ export default function ThaliaPage() {
               ref={inputRef}
               name="msg"
               placeholder={t('thaliaPage.typeQuestionPlaceholder')}
-              disabled={loading}
+              disabled={loading || !!showActionModal}
               rows={1}
               style={{
                 flex: 1,
-                padding: '1rem 1.25rem', // Padding interior consistente
-                borderRadius: '1.5rem', // Bordes redondeados
+                padding: '1rem 1.25rem',
+                borderRadius: '1.5rem',
                 border: `1px solid ${borderColor}`,
                 fontSize: '1rem',
-                backgroundColor: darkMode ? '#2d3748' : '#fff', // Fondo adaptado
+                backgroundColor: darkMode ? '#2d3748' : '#fff',
                 color: textColor,
                 boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)',
                 transition: 'all 0.2s ease',
@@ -1190,18 +1261,18 @@ export default function ThaliaPage() {
                 e.target.style.borderColor = borderColor;
                 e.target.style.boxShadow = 'inset 0 1px 3px rgba(0,0,0,0.05)';
               }}
-              onInput={(e) => { // Auto-resize del textarea
+              onInput={(e) => {
                 const target = e.target as HTMLTextAreaElement;
                 target.style.height = 'auto';
                 target.style.height = `${target.scrollHeight}px`;
               }}
-              onKeyDown={handleKeyDown} // APLICADO: Envío al presionar Enter
+              onKeyDown={handleKeyDown}
             />
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !!showActionModal}
               style={{
-                background: primaryColor, // Usa primaryColor para el botón de enviar de Thalia
+                background: primaryColor,
                 color: '#fff',
                 border: 'none',
                 padding: '0.8rem',
@@ -1209,27 +1280,27 @@ export default function ThaliaPage() {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                cursor: loading ? 'not-allowed' : 'pointer',
+                cursor: (loading || !!showActionModal) ? 'not-allowed' : 'pointer',
                 boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                 transition: 'all 0.2s ease',
                 flexShrink: 0,
                 userSelect: 'none',
               }}
-              onMouseEnter={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
-              onMouseLeave={e => { if (!loading) e.currentTarget.style.transform = 'scale(1)'; }}
-              onMouseDown={e => { if (!loading) e.currentTarget.style.transform = 'scale(0.95)'; }}
-              onMouseUp={e => { if (!loading) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseEnter={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseLeave={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1)'; }}
+              onMouseDown={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(0.95)'; }}
+              onMouseUp={e => { if (!loading && !showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
             >
               <Send size={20} />
             </button>
-          </div> {/* Fin del contenedor del input y botones */}
+          </div>
 
           {showAttachModal && (
             <div
               style={{
                 position: 'absolute',
-                bottom: 'calc(100% + 10px)', // Posicionado encima del formulario
-                left: '0', // Alineado a la izquierda del formulario
+                bottom: 'calc(100% + 10px)',
+                left: '0',
                 backgroundColor: modalBg,
                 border: `1px solid ${modalBorder}`,
                 borderRadius: '0.75rem',
@@ -1237,9 +1308,9 @@ export default function ThaliaPage() {
                 padding: '0.75rem',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.5rem', // Espacio reducido en el modal
+                gap: '0.5rem',
                 zIndex: 101,
-                minWidth: '160px', // Ancho mínimo reducido
+                minWidth: '160px',
                 transition: 'all 0.2s ease',
                 opacity: 0,
                 animation: 'fadeInUp 0.3s forwards',
@@ -1263,12 +1334,12 @@ export default function ThaliaPage() {
                   display: 'flex',
                   alignItems: 'center',
                   gap: '0.75rem',
-                  padding: '0.6rem 0.8rem', // Padding reducido
+                  padding: '0.6rem 0.8rem',
                   borderRadius: '0.5rem',
                   border: 'none',
                   background: 'none',
                   color: textColor,
-                  fontSize: '0.95rem', // Fuente ligeramente más pequeña
+                  fontSize: '0.95rem',
                   cursor: 'pointer',
                   transition: 'background-color 0.2s ease',
                   userSelect: 'none',
@@ -1278,20 +1349,17 @@ export default function ThaliaPage() {
               >
                 <Image size={20} /> Imágenes
               </button>
-              {/* Botón de Documentos eliminado según la última instrucción */}
             </div>
           )}
         </form>
       </section>
 
-      {/* 8. Renderizar ActionModalManager: */}
-      {/* ⭐ RENDERIZADO CENTRALIZADO DE MODALES DE ACCIÓN ⭐ */}
       <ActionModalManager
         modalState={showActionModal}
-        onClose={handleModalCloseAndAssistantResponse}
+        onModalAction={handleModalCloseAndAssistantResponse}
+        t={t}
       />
 
-      {/* CAMBIO: Modal para ver imagen en grande */}
       {selectedImage && (
         <div
           style={{
@@ -1300,15 +1368,15 @@ export default function ThaliaPage() {
             left: 0,
             width: '100%',
             height: '100%',
-            backgroundColor: 'rgba(0, 0, 0, 0.85)', // Fondo oscuro y semi-transparente
+            backgroundColor: 'rgba(0, 0, 0, 0.85)',
             display: 'flex',
             justifyContent: 'center',
             alignItems: 'center',
-            zIndex: 200, // Por encima de todo
-            backdropFilter: 'blur(5px)', // Efecto de desenfoque
+            zIndex: 200,
+            backdropFilter: 'blur(5px)',
             animation: 'fadeIn 0.3s forwards',
           }}
-          onClick={() => setSelectedImage(null)} // Cerrar al hacer clic fuera de la imagen
+          onClick={() => setSelectedImage(null)}
         >
           <style>{`
             @keyframes fadeIn {
@@ -1328,7 +1396,7 @@ export default function ThaliaPage() {
               userSelect: 'none',
               animation: 'zoomIn 0.3s forwards',
             }}
-            onClick={(e) => e.stopPropagation()} // Evitar que el clic en la imagen cierre el modal
+            onClick={(e) => e.stopPropagation()}
           />
           <style>{`
             @keyframes zoomIn {
