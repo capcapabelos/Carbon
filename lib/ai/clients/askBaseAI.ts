@@ -44,33 +44,33 @@ interface ModifiedToolArgs {
 }
 
 
-// ⭐ MODIFICADO: Definiciones de sobrecarga para askBaseAI (AÑADIDO isModalConfirmation y confirmedAction) ⭐
+// ⭐ MODIFICADO: Definiciones de sobrecarga para askBaseAI (Permitir 'arguments: ModifiedToolArgs | null') ⭐
 // La primera sobrecarga para cuando se pide streaming explícitamente
 export async function askBaseAI(input: {
-  prompt: string;
-  intent: AiIntent;
-  systemPrompt: string;
-  history: ChatMessage[];
+  messages: ChatMessage[];
+  model: string;
+  max_tokens: number;
   stream: true; // Aquí se espera 'true' literal
   files?: AttachedFile[];
   tools?: Tool[];
   userId: string;
   isModalConfirmation?: boolean;
-  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs; }; // ⭐ NUEVO PARÁMETRO ⭐
+  // ⭐ CORRECCIÓN: 'arguments' puede ser ModifiedToolArgs o null ⭐
+  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs | null; };
 }): Promise<ReadableStream | ActionModalState>; // Tipo de retorno si 'stream' es true
 
 // La segunda sobrecarga para cuando no se pide streaming (o se pide 'false')
 export async function askBaseAI(input: {
-  prompt: string;
-  intent: AiIntent;
-  systemPrompt: string;
-  history: ChatMessage[];
+  messages: ChatMessage[];
+  model: string;
+  max_tokens: number;
   stream?: false; // Aquí se espera 'false' literal o undefined
   files?: AttachedFile[];
   tools?: Tool[];
   userId: string;
   isModalConfirmation?: boolean;
-  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs; }; // ⭐ NUEVO PARÁMETRO ⭐
+  // ⭐ CORRECCIÓN: 'arguments' puede ser ModifiedToolArgs o null ⭐
+  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs | null; };
 }): Promise<string | ActionModalState>; // Tipo de retorno si 'stream' es false o undefined
 
 
@@ -96,7 +96,8 @@ export async function askBaseAI({
   tools?: Tool[];
   userId: string;
   isModalConfirmation?: boolean;
-  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs; }; // ⭐ NUEVO ⭐
+  // ⭐ CORRECCIÓN: 'arguments' puede ser ModifiedToolArgs o null en la implementación ⭐
+  confirmedAction?: { functionName: string; arguments: ModifiedToolArgs | null; };
 }) {
   const model = (files && files.length > 0) ? 'gpt-4o' : (intent.model === 'gpt-4' ? 'gpt-4' : 'gpt-3.5-turbo');
 
