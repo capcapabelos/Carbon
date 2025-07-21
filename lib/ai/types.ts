@@ -70,5 +70,5 @@ export interface ActionModalState {
   type: 'modal_action';
   functionName: string; // El nombre de la función (ej: 'createGoogleCalendarEvent')
   arguments: any; // Los argumentos originales de la función
-  result: any;    // El resultado de la ejecución de la función
+  result?: any;  // ⭐ CAMBIO QUIRÚRGICO: Hacer 'result' opcional aquí (añadiendo '?') ⭐
 }
