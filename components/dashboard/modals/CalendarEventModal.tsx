@@ -1,35 +1,34 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
-import { useLanguage } from '@/context/LanguageContext';
-import { Calendar as CalendarIcon, MapPin, Users, Info } from 'lucide-react'; // Iconos para un toque visual
+import {
+  Calendar as CalendarIcon,
+  MapPin,
+  Users,
+  Info,
+  Clock,
+  AlignLeft,
+  ChevronDown,
+  XCircle,
+  Edit,
+} from 'lucide-react';
+import styles from '@/styles/modals/CalendarEventModal.module.css';
 
-// Interfaz para los detalles del evento tal como los devuelve tu API interna
-interface ActionDetails {
-  event_id: string;
-  event_summary: string;
-  event_start: string; // Formato ISO 8601
-  event_end: string;   // Formato ISO 8601
-  event_url?: string;  // URL para ver el evento en Google Calendar
-}
+// Importa el DatePicker
+import DatePicker from 'react-mobile-datepicker';
 
-// Interfaz para los argumentos iniciales que el LLM usó para la herramienta
-interface InitialArgs {
-  summary: string;
-  start_time: string;
-  end_time: string;
-  description?: string;
-  location?: string;
-  attendees?: string[];
-}
+// ***************************************************************
+// CAMBIO CLAVE AQUÍ: ELIMINAMOS LAS IMPORTACIONES DE LOCALES
+// DE react-mobile-datepicker SI NO LOS NECESITAS O NO SE ENCUENTRAN
+// ***************************************************************
+// Si tu librería de traducción (t) te da un 'es' o 'en',
+// react-mobile-datepicker puede intentar usarlo.
+// Si no, podríamos dejarlo en 'en' o 'es' por defecto.
 
-interface CalendarEventModalProps {
-  isOpen: boolean;
-  onConfirm: (modifiedArgs: InitialArgs) => void;
-  onCancel: () => void;
-  actionDetails: ActionDetails;
-  initialArgs?: InitialArgs;
-  t: (key: string, options?: Record<string, any>) => string; // Asegúrate de pasar 't'
-}
+// Objeto de locales para DatePicker (Ahora, si solo usas un idioma, puedes simplificar)
+// Si solo usas español y no hay un sistema de locales complejo:
+// const datePickerLocales: { [key: string]: any } = {
+//   es: 'es', // O simplemente omite esta parte si no pasas un objeto de locales completo
+// };
 
 export default function CalendarEventModal({
   isOpen,
@@ -37,60 +36,90 @@ export default function CalendarEventModal({
   onCancel,
   actionDetails,
   initialArgs,
-  t, // Recibe la función de traducción
+  t,
 }: CalendarEventModalProps) {
+  const modalRef = useRef<HTMLDivElement>(null);
+
   if (!isOpen) return null;
 
   const { darkMode } = useDarkMode();
+
+  // ***************************************************************
+  // CAMBIO CLAVE AQUÍ: Si t('localeCode') no existe o no devuelve un valor útil,
+  // puedes forzarlo a 'es' o 'en' directamente.
+  // Por ejemplo, si tu app siempre está en español:
+  const currentLocale = 'es'; // Forzar el locale a español
+  // O si t('localeCode') te da el código pero no hay archivos de locales en la librería:
+  // const currentLocale = t('localeCode') || 'en'; // Mantener como fallback a 'en'
+  // ***************************************************************
+
 
   const [editedSummary, setEditedSummary] = useState(initialArgs?.summary || '');
   const [editedDescription, setEditedDescription] = useState(initialArgs?.description || '');
   const [editedLocation, setEditedLocation] = useState(initialArgs?.location || '');
   const [editedAttendees, setEditedAttendees] = useState(initialArgs?.attendees?.join(', ') || '');
-  const [editedStartTime, setEditedStartTime] = useState(initialArgs?.start_time || '');
-  const [editedEndTime, setEditedEndTime] = useState(initialArgs?.end_time || '');
 
-  // Sincronizar estado local con initialArgs cuando cambian
+  const [editedStartDate, setEditedStartDate] = useState<Date>(
+    initialArgs?.start_time ? new Date(initialArgs.start_time) : new Date()
+  );
+  const [editedEndDate, setEditedEndDate] = useState<Date>(
+    initialArgs?.end_time ? new Date(initialArgs.end_time) : new Date()
+  );
+
+  const [showStartPicker, setShowStartPicker] = useState(false);
+  const [showEndPicker, setShowEndPicker] = useState(false);
+
   useEffect(() => {
     if (initialArgs) {
       setEditedSummary(initialArgs.summary || '');
       setEditedDescription(initialArgs.description || '');
       setEditedLocation(initialArgs.location || '');
       setEditedAttendees(initialArgs.attendees?.join(', ') || '');
-      // Asegúrate de que las fechas estén en formato YYYY-MM-DDTHH:MM para datetime-local
-      setEditedStartTime(initialArgs.start_time ? initialArgs.start_time.substring(0, 16) : '');
-      setEditedEndTime(initialArgs.end_time ? initialArgs.end_time.substring(0, 16) : '');
+      setEditedStartDate(initialArgs.start_time ? new Date(initialArgs.start_time) : new Date());
+      setEditedEndDate(initialArgs.end_time ? new Date(initialArgs.end_time) : new Date());
     }
   }, [initialArgs]);
 
-  // Función para formatear fechas y horas de forma legible
-  const formatDate = (isoString: string) => {
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (showStartPicker || showEndPicker) return;
+
+      if (modalRef.current && !modalRef.current.contains(event.target as Node)) {
+        onCancel();
+      }
+    };
+    if (isOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [isOpen, onCancel, showStartPicker, showEndPicker]);
+
+
+  const formatDisplayDate = (date: Date) => {
     try {
-      const date = new Date(isoString);
-      // Usar opciones más cortas para minimalismo
       const options: Intl.DateTimeFormatOptions = {
-        month: 'short',
-        day: 'numeric',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
         hour: '2-digit',
         minute: '2-digit',
+        hour12: false,
       };
-      // Asegúrate de que `t('localeCode')` devuelva un string válido para `toLocaleString`
-      // como 'es-ES' o 'en-US'. Si es solo 'es' o 'en', algunas implementaciones pueden fallar.
-      const locale = t('localeCode') || 'en-US'; 
-      return date.toLocaleString(locale, options); 
+      return date.toLocaleString(currentLocale, options).replace(',', '');
     } catch (e) {
-      console.error("Error al formatear fecha:", isoString, e); // Añadir log del error real
-      return isoString;
+      console.error("Error al formatear fecha para display:", date, e);
+      return String(date);
     }
   };
+
 
   const handleConfirm = () => {
     const modifiedArgs: InitialArgs = {
       summary: editedSummary,
-      // Asegúrate de que las fechas vuelvan a un formato ISO completo si tu API lo requiere
-      // Si editedStartTime es YYYY-MM-DDTHH:MM, añadir :00.000Z para ISO 8601 completo
-      start_time: editedStartTime ? `${editedStartTime}:00.000Z` : '', 
-      end_time: editedEndTime ? `${editedEndTime}:00.000Z` : '',
+      start_time: editedStartDate.toISOString(),
+      end_time: editedEndDate.toISOString(),
       description: editedDescription,
       location: editedLocation,
       attendees: editedAttendees.split(',').map(s => s.trim()).filter(s => s.length > 0),
@@ -98,129 +127,121 @@ export default function CalendarEventModal({
     onConfirm(modifiedArgs);
   };
 
-  // Estilos
-  const modalBg = darkMode ? '#2d3748' : '#fff';
-  const textColor = darkMode ? '#e2e8f0' : '#2d3748';
-  const lightTextColor = darkMode ? '#a0aec0' : '#555';
-  const inputBg = darkMode ? '#3a475a' : '#f0f0f0';
-  const inputBorder = darkMode ? '#4a5568' : '#ccc';
-  const primaryButtonBg = 'linear-gradient(135deg, #00BFFF, #00CED1)'; // Mara gradient
-  const primaryButtonHoverBg = 'linear-gradient(135deg, #00A3D9, #00AFB2)';
-
-  // ⭐ CORRECCIÓN CLAVE: Tipar explícitamente los objetos de estilo como React.CSSProperties ⭐
-  const inputStyle: React.CSSProperties = {
-    padding: '0.5rem',
-    borderRadius: '0.3rem',
-    border: `1px solid ${inputBorder}`,
-    backgroundColor: inputBg,
-    color: textColor,
-    width: '100%',
-    boxSizing: 'border-box',
-  };
-
-  const labelStyle: React.CSSProperties = {
-    display: 'flex',
-    flexDirection: 'column', // TypeScript ahora sabe que este es un valor válido para FlexDirection
-    gap: '0.2rem',
-    marginBottom: '0.7rem',
-  };
-
-  const buttonStyle: React.CSSProperties = {
-    padding: '0.75rem 1.25rem',
-    borderRadius: '0.5rem',
-    fontWeight: 'bold',
-    cursor: 'pointer',
-    transition: 'all 0.2s ease',
-  };
-
-  const cancelButtonHover: React.CSSProperties = {
-    backgroundColor: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)',
-    transform: 'translateY(-1px)',
-  };
-  const confirmButtonHover: React.CSSProperties = {
-    background: primaryButtonHoverBg,
-    transform: 'translateY(-1px)',
+  const pickerOptions = {
+    preset: 'datetime',
+    theme: darkMode ? 'dark' : 'ios',
+    date: new Date(),
+    min: new Date(2000, 0, 1),
+    max: new Date(2099, 11, 31),
+    // ***************************************************************
+    // CAMBIO CLAVE AQUÍ: Directamente usamos la cadena de locale.
+    // react-mobile-datepicker puede reconocer 'es' o 'en' directamente
+    // sin necesidad de importar el objeto de locale si no vas a usar uno personalizado.
+    locale: currentLocale, // Pasa la cadena de locale directamente
+    // ***************************************************************
+    confirmText: t('common.confirmButton'),
+    cancelText: t('common.cancelButton'),
   };
 
   return (
-    <div style={{
-      position: 'fixed', inset: 0,
-      backgroundColor: 'rgba(0,0,0,0.7)',
-      display: 'flex', justifyContent: 'center', alignItems: 'center',
-      zIndex: 1000, padding: '1rem',
-    }}>
-      <div style={{
-        backgroundColor: modalBg,
-        padding: '1.5rem',
-        borderRadius: '0.75rem',
-        boxShadow: '0 6px 20px rgba(0,0,0,0.3)',
-        maxWidth: '450px',
-        width: '100%',
-        display: 'flex', flexDirection: 'column', gap: '1rem',
-        color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`,
-        animation: 'scaleIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards',
-      }}>
-        <style>{`
-          @keyframes scaleIn {
-            from { transform: scale(0.95); opacity: 0; }
-            to { transform: scale(1); opacity: 1; }
-          }
-        `}</style>
+    <div className={styles.modalOverlay}>
+      <div className={styles.modalContent} ref={modalRef}>
+        <button className={styles.closeButton} onClick={onCancel} aria-label={t('common.closeModal')}>
+          <XCircle size={20} />
+        </button>
 
-        <h2 style={{ fontSize: '1.4rem', fontWeight: '700', marginBottom: '0.5rem', color: textColor, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <CalendarIcon size={24} /> {t('calendarEventModal.title')}
-        </h2>
+        <div className={styles.modalHeader}>
+          <CalendarIcon size={32} className={styles.headerIcon} />
+          <h2 className={styles.modalTitle}>{t('calendarEventModal.title')}</h2>
+        </div>
 
-        <p style={{ fontSize: '0.875rem', lineHeight: '1.4', color: lightTextColor, marginBottom: '0.5rem' }}>
+        <p className={styles.modalDescription}>
           {t('calendarEventModal.shortDescription') || 'Revisa y ajusta los detalles del evento antes de confirmarlo.'}
         </p>
 
-        <div>
-          {/* CAMPOS EDITABLES */}
-          <label style={labelStyle}>
-            <strong style={{ color: textColor }}>{t('calendarEventModal.summaryLabel')}:</strong>
-            <input type="text" value={editedSummary} onChange={(e) => setEditedSummary(e.target.value)} style={inputStyle} />
-          </label>
-          <label style={labelStyle}>
-            <strong style={{ color: textColor }}>{t('calendarEventModal.startTimeLabel')}:</strong>
-            <input type="datetime-local" value={editedStartTime} onChange={(e) => setEditedStartTime(e.target.value)} style={inputStyle} />
-          </label>
-          <label style={labelStyle}>
-            <strong style={{ color: textColor }}>{t('calendarEventModal.endTimeLabel')}:</strong>
-            <input type="datetime-local" value={editedEndTime} onChange={(e) => setEditedEndTime(e.target.value)} style={inputStyle} />
-          </label>
-          <label style={labelStyle}>
-            <strong style={{ color: textColor }}>{t('calendarEventModal.locationLabel')}:</strong>
-            <input type="text" value={editedLocation} onChange={(e) => setEditedLocation(e.target.value)} style={inputStyle} />
-          </label>
-          <label style={labelStyle}>
-            <strong style={{ color: textColor }}>{t('calendarEventModal.attendeesLabel')}:</strong>
-            <input type="text" value={editedAttendees} onChange={(e) => setEditedAttendees(e.target.value)} placeholder="email1@ejemplo.com, email2@ejemplo.com" style={inputStyle} />
-          </label>
-          <label style={{ ...labelStyle, marginBottom: 0 }}>
-            <strong style={{ color: textColor }}>{t('calendarEventModal.descriptionLabel')}:</strong>
-            <textarea value={editedDescription} onChange={(e) => setEditedDescription(e.target.value)} rows={2} style={{ ...inputStyle, resize: 'vertical', minHeight: '60px' }} />
+        <div className={styles.formSection}>
+          <label className={styles.formLabel}>
+            <span className={styles.labelTitle}>
+              <CalendarIcon size={16} /> {t('calendarEventModal.summaryLabel')}
+            </span>
+            <input type="text" value={editedSummary} onChange={(e) => setEditedSummary(e.target.value)} className={styles.inputField} />
           </label>
 
-          {/* Detalles originales colapsables o más discretos */}
-          <details style={{ marginTop: '0.8rem', fontSize: '0.85rem', color: lightTextColor, borderTop: `1px dashed ${inputBorder}`, paddingTop: '0.8rem' }}>
-            <summary style={{ fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem', userSelect: 'none' }}>
-              <Info size={16} /> {t('calendarEventModal.originalDetailsSummary') || 'Ver detalles originales'}
+          <div className={styles.dateTimeFieldsWrapper}>
+            {/* Campo de inicio */}
+            <label className={styles.formLabel}>
+              <span className={styles.labelTitle}>
+                <Clock size={16} /> {t('calendarEventModal.startTimeLabel')}
+              </span>
+              <div
+                className={styles.customInputField}
+                onClick={() => setShowStartPicker(true)}
+              >
+                <span>{formatDisplayDate(editedStartDate)}</span>
+                <Edit size={18} className={styles.customInputIcon} />
+              </div>
+            </label>
+
+            {/* Campo de fin */}
+            <label className={styles.formLabel}>
+              <span className={styles.labelTitle}>
+                <Clock size={16} /> {t('calendarEventModal.endTimeLabel')}
+              </span>
+              <div
+                className={styles.customInputField}
+                onClick={() => setShowEndPicker(true)}
+              >
+                <span>{formatDisplayDate(editedEndDate)}</span>
+                <Edit size={18} className={styles.customInputIcon} />
+              </div>
+            </label>
+          </div>
+
+          <label className={styles.formLabel}>
+            <span className={styles.labelTitle}>
+              <MapPin size={16} /> {t('calendarEventModal.locationLabel')}
+            </span>
+            <input type="text" value={editedLocation} onChange={(e) => setEditedLocation(e.target.value)} className={styles.inputField} />
+          </label>
+
+          <label className={styles.formLabel}>
+            <span className={styles.labelTitle}>
+              <Users size={16} /> {t('calendarEventModal.attendeesLabel')}
+            </span>
+            <input
+              type="text"
+              value={editedAttendees}
+              onChange={(e) => setEditedAttendees(e.target.value)}
+              placeholder="email1@ejemplo.com, email2@ejemplo.com"
+              className={styles.inputField}
+            />
+          </label>
+
+          <label className={styles.formLabel}>
+            <span className={styles.labelTitle}>
+              <AlignLeft size={16} /> {t('calendarEventModal.descriptionLabel')}
+            </span>
+            <textarea value={editedDescription} onChange={(e) => setEditedDescription(e.target.value)} rows={3} className={styles.inputField} />
+          </label>
+
+          <details className={styles.originalDetails}>
+            <summary className={styles.originalDetailsSummary}>
+              <Info size={18} /> {t('calendarEventModal.originalDetailsSummary') || 'Ver detalles originales'}
+              <ChevronDown size={18} className={styles.summaryChevron} />
             </summary>
-            <div style={{ marginTop: '0.5rem', marginLeft: '0.5rem' }}>
-              <p><strong>{t('calendarEventModal.originalSummary')}:</strong> {actionDetails.event_summary}</p>
-              <p><strong>{t('calendarEventModal.originalStartTime')}:</strong> {formatDate(actionDetails.event_start)}</p>
-              <p><strong>{t('calendarEventModal.originalEndTime')}:</strong> {formatDate(actionDetails.event_end)}</p>
+            <div className={styles.originalDetailsContent}>
+              <p>
+                <strong>{t('calendarEventModal.originalSummary')}:</strong> {actionDetails.event_summary}
+              </p>
+              <p>
+                <strong>{t('calendarEventModal.originalStartTime')}:</strong> {formatDisplayDate(new Date(actionDetails.event_start))}
+              </p>
+              <p>
+                <strong>{t('calendarEventModal.originalEndTime')}:</strong> {formatDisplayDate(new Date(actionDetails.event_end))}
+              </p>
               {actionDetails.event_url && (
-                <p style={{ marginTop: '0.5rem' }}>
-                  <a
-                    href={actionDetails.event_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ color: primaryButtonBg.includes('linear-gradient') ? 'inherit' : primaryButtonBg, textDecoration: 'none', fontWeight: '600' }}
-                    onMouseEnter={e => e.currentTarget.style.textDecoration = 'underline'}
-                    onMouseLeave={e => e.currentTarget.style.textDecoration = 'none'}
-                  >
+                <p>
+                  <a href={actionDetails.event_url} target="_blank" rel="noopener noreferrer" className={styles.viewInCalendarLink}>
                     {t('common.viewInCalendar')}
                   </a>
                 </p>
@@ -229,35 +250,38 @@ export default function CalendarEventModal({
           </details>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}>
-          {/* Botón de Cancelar */}
-          <button
-            onClick={onCancel}
-            style={{
-              ...buttonStyle,
-              border: `1px solid ${inputBorder}`, background: 'none', color: textColor,
-            }}
-            onMouseEnter={e => { Object.assign(e.currentTarget.style, cancelButtonHover); }}
-            onMouseLeave={e => { Object.assign(e.currentTarget.style, { backgroundColor: 'transparent', transform: 'translateY(0)' }); }}
-          >
+        <div className={styles.modalActions}>
+          <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>
             {t('common.cancelButton')}
           </button>
-
-          {/* Botón de Confirmar */}
-          <button
-            onClick={handleConfirm}
-            style={{
-              ...buttonStyle,
-              border: 'none', background: primaryButtonBg, color: '#fff',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
-            }}
-            onMouseEnter={e => { Object.assign(e.currentTarget.style, confirmButtonHover); }}
-            onMouseLeave={e => { Object.assign(e.currentTarget.style, { background: primaryButtonBg, transform: 'translateY(0)' }); }}
-          >
+          <button onClick={handleConfirm} className={`${styles.button} ${styles.confirmButton}`}>
             {t('common.confirmButton')}
           </button>
         </div>
       </div>
+
+      {/* DatePickers flotantes */}
+      <DatePicker
+        value={editedStartDate}
+        isOpen={showStartPicker}
+        onSelect={(date) => {
+          setEditedStartDate(date);
+          setShowStartPicker(false);
+        }}
+        onCancel={() => setShowStartPicker(false)}
+        {...pickerOptions}
+      />
+
+      <DatePicker
+        value={editedEndDate}
+        isOpen={showEndPicker}
+        onSelect={(date) => {
+          setEditedEndDate(date);
+          setShowEndPicker(false);
+        }}
+        onCancel={() => setShowEndPicker(false)}
+        {...pickerOptions}
+      />
     </div>
   );
 }

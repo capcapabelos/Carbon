@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-     "index-tools": "cross-env NEXT_PUBLIC_SUPABASE_URL=https://tubgbhblwmarkyqrbqqx.supabase.co SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InR1YmdiaGJsd21hcmt5cXJicXF4Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc0OTYzNzExMywiZXhwIjoyMDY1MjEzMTEzfQ.r46cDwjrhAjVgzxIj17gjn0ebCHLa-gQg27XebwR5kU OPENAI_API_KEY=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 tsx scripts/index-tools.ts" 
+    "index-tools": "cross-env NEXT_PUBLIC_SUPABASE_URL=https://tubgbhblwmarkyqrbqqx.supabase.co SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InR1YmdiaGJsd21hcmt5cXJicXF4Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc0OTYzNzExMywiZXhwIjoyMDY1MjEzMTEzfQ.r46cDwjrhAjVgzxIj17gjn0ebCHLa-gQg27XebwR5kU OPENAI_API_KEY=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 tsx scripts/index-tools.ts"
   },
   "dependencies": {
     "@clerk/backend": "^2.0.0",
@@ -60,6 +60,7 @@
     "react-icons": "^5.5.0",
     "react-intersection-observer": "^9.16.0",
     "react-markdown": "^10.1.0",
+    "react-mobile-datepicker": "^4.0.2",
     "react-slick": "^0.30.3",
     "recharts": "^2.15.4",
     "remark-gfm": "^4.0.1",

@@ -940,7 +940,7 @@ export default function ThaliaPage() {
               gap: '1rem',
               scrollbarWidth: 'thin',
               scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
-              WebkitOverflowScrolling: 'touch',
+              WebkitOverflowScrolling: 'touch'
             }}
           >
             {allMessagesToRender.map((msg, i) => (
