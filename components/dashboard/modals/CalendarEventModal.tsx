@@ -17,18 +17,40 @@ import styles from '@/styles/modals/CalendarEventModal.module.css';
 import DatePicker from 'react-mobile-datepicker';
 
 // ***************************************************************
-// CAMBIO CLAVE AQUÍ: ELIMINAMOS LAS IMPORTACIONES DE LOCALES
-// DE react-mobile-datepicker SI NO LOS NECESITAS O NO SE ENCUENTRAN
+// Rutas de locales para react-mobile-datepicker.
+// Si no tienes los archivos en 'lib/locales', la librería puede usar sus
+// locales internos con la cadena de idioma directamente (ej. 'es', 'en').
+// NO importamos 'en' y 'es' aquí para evitar errores si no están presentes.
 // ***************************************************************
-// Si tu librería de traducción (t) te da un 'es' o 'en',
-// react-mobile-datepicker puede intentar usarlo.
-// Si no, podríamos dejarlo en 'en' o 'es' por defecto.
 
-// Objeto de locales para DatePicker (Ahora, si solo usas un idioma, puedes simplificar)
-// Si solo usas español y no hay un sistema de locales complejo:
-// const datePickerLocales: { [key: string]: any } = {
-//   es: 'es', // O simplemente omite esta parte si no pasas un objeto de locales completo
-// };
+// Interfaz para los detalles del evento tal como los devuelve tu API interna
+interface ActionDetails {
+  event_id: string;
+  event_summary: string;
+  event_start: string; // Formato ISO 8601
+  event_end: string; // Formato ISO 8601
+  event_url?: string; // URL para ver el evento en Google Calendar
+}
+
+// Interfaz para los argumentos iniciales que el LLM usó para la herramienta
+interface InitialArgs {
+  summary: string;
+  start_time: string;
+  end_time: string;
+  description?: string;
+  location?: string;
+  attendees?: string[];
+}
+
+// ⭐⭐⭐ CORRECCIÓN QUIRÚRGICA: LA INTERFAZ DEBE ESTAR DEFINIDA ANTES DEL COMPONENTE ⭐⭐⭐
+interface CalendarEventModalProps {
+  isOpen: boolean;
+  onConfirm: (modifiedArgs: InitialArgs) => void;
+  onCancel: () => void;
+  actionDetails: ActionDetails;
+  initialArgs?: InitialArgs;
+  t: (key: string, options?: Record<string, any>) => string; // Asegúrate de pasar 't'
+}
 
 export default function CalendarEventModal({
   isOpen,
@@ -43,16 +65,8 @@ export default function CalendarEventModal({
   if (!isOpen) return null;
 
   const { darkMode } = useDarkMode();
-
-  // ***************************************************************
-  // CAMBIO CLAVE AQUÍ: Si t('localeCode') no existe o no devuelve un valor útil,
-  // puedes forzarlo a 'es' o 'en' directamente.
-  // Por ejemplo, si tu app siempre está en español:
-  const currentLocale = 'es'; // Forzar el locale a español
-  // O si t('localeCode') te da el código pero no hay archivos de locales en la librería:
-  // const currentLocale = t('localeCode') || 'en'; // Mantener como fallback a 'en'
-  // ***************************************************************
-
+  // Puedes elegir entre usar t('localeCode') o forzar 'es' si tu app siempre es en español
+  const currentLocale = t('localeCode') || 'en'; // O const currentLocale = 'es';
 
   const [editedSummary, setEditedSummary] = useState(initialArgs?.summary || '');
   const [editedDescription, setEditedDescription] = useState(initialArgs?.description || '');
@@ -82,6 +96,7 @@ export default function CalendarEventModal({
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
+      // Si los pickers están abiertos, no cerrar el modal principal
       if (showStartPicker || showEndPicker) return;
 
       if (modalRef.current && !modalRef.current.contains(event.target as Node)) {
@@ -133,12 +148,7 @@ export default function CalendarEventModal({
     date: new Date(),
     min: new Date(2000, 0, 1),
     max: new Date(2099, 11, 31),
-    // ***************************************************************
-    // CAMBIO CLAVE AQUÍ: Directamente usamos la cadena de locale.
-    // react-mobile-datepicker puede reconocer 'es' o 'en' directamente
-    // sin necesidad de importar el objeto de locale si no vas a usar uno personalizado.
     locale: currentLocale, // Pasa la cadena de locale directamente
-    // ***************************************************************
     confirmText: t('common.confirmButton'),
     cancelText: t('common.cancelButton'),
   };
