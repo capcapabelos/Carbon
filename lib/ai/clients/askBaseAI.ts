@@ -14,7 +14,7 @@ import type { ActionModalState } from '@/lib/ai/types';
 
 // NO DEFINIR interface Tool {} AQUÍ. DEBE SER IMPORTADA.
 
-// ⭐ CAMBIO CLAVE: Añadir isModalCancelled a las sobrecargas y al tipo de entrada ⭐
+// ⭐ CAMBIO CLAVE: Añadir isModalCancelled y confirmedAction a las sobrecargas y al tipo de entrada ⭐
 // La primera sobrecarga para cuando se pide streaming explícitamente
 export async function askBaseAI(input: {
   prompt: string;
@@ -27,6 +27,7 @@ export async function askBaseAI(input: {
   userId: string;
   isModalConfirmation?: boolean;
   isModalCancelled?: boolean; // ⭐ AÑADIDO ⭐
+  confirmedAction?: { functionName: string; arguments: any; }; // ⭐ AÑADIDO ⭐
 }): Promise<ReadableStream | ActionModalState>; // Tipo de retorno si 'stream' es true
 
 // La segunda sobrecarga para cuando no se pide streaming (o se pide 'false')
@@ -41,6 +42,7 @@ export async function askBaseAI(input: {
   userId: string;
   isModalConfirmation?: boolean;
   isModalCancelled?: boolean; // ⭐ AÑADIDO ⭐
+  confirmedAction?: { functionName: string; arguments: any; }; // ⭐ AÑADIDO ⭐
 }): Promise<string | ActionModalState>;
 
 
@@ -56,6 +58,7 @@ export async function askBaseAI({
   userId,
   isModalConfirmation = false,
   isModalCancelled = false, // ⭐ AÑADIDO ⭐
+  confirmedAction, // ⭐ AÑADIDO ⭐
 }: {
   prompt: string;
   intent: AiIntent;
@@ -67,6 +70,7 @@ export async function askBaseAI({
   userId: string;
   isModalConfirmation?: boolean;
   isModalCancelled?: boolean; // ⭐ AÑADIDO ⭐
+  confirmedAction?: { functionName: string; arguments: any; }; // ⭐ AÑADIDO ⭐
 }) {
   const model = (files && files.length > 0) ? 'gpt-4o' : (intent.model === 'gpt-4' ? 'gpt-4' : 'gpt-3.5-turbo');
 
@@ -108,7 +112,7 @@ export async function askBaseAI({
 
   let result: string | ReadableStream | ActionModalState; // Añadido ActionModalState al tipo de `result`
 
-  // ⭐⭐ CORRECCIÓN QUIRÚRGICA: Llamada a askCoreAI con literales de tipo 'stream' y isModalCancelled ⭐⭐
+  // ⭐⭐ CORRECCIÓN QUIRÚRGICA: Llamada a askCoreAI con literales de tipo 'stream', isModalCancelled y confirmedAction ⭐⭐
   if (stream === true) { // Si stream es true, llamamos la sobrecarga que espera `stream: true`
     result = await askCoreAI({
       messages,
@@ -120,6 +124,7 @@ export async function askBaseAI({
       files,
       isModalConfirmation,
       isModalCancelled, // ⭐ PASANDO EL NUEVO FLAG ⭐
+      confirmedAction, // ⭐ PASANDO LA ACCIÓN CONFIRMADA ⭐
     });
   } else { // Si stream es false (o undefined, que por defecto lo convierte a false)
     result = await askCoreAI({
@@ -132,6 +137,7 @@ export async function askBaseAI({
       files,
       isModalConfirmation,
       isModalCancelled, // ⭐ PASANDO EL NUEVO FLAG ⭐
+      confirmedAction, // ⭐ PASANDO LA ACCIÓN CONFIRMADA ⭐
     });
   }
   // ⭐⭐ FIN CORRECCIÓN QUIRÚRGICA ⭐⭐

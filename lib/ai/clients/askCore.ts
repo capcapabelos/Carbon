@@ -68,7 +68,7 @@ const TOOLS_REQUIRING_MODAL: string[] = [
   "updateNotionPage",
 ];
 
-// Definiciones de sobrecarga
+// Definiciones de sobrecarga (actualizadas para incluir `confirmedAction`)
 export async function askCoreAI(input: {
   messages: ChatMessage[];
   model: string;
@@ -79,6 +79,7 @@ export async function askCoreAI(input: {
   files?: { base64: string; name: string; type: string; }[];
   isModalConfirmation?: boolean;
   isModalCancelled?: boolean;
+  confirmedAction?: { functionName: string; arguments: any; }; // ⭐ CAMBIO IMPLEMENTADO: Añadido a las sobrecargas ⭐
 }): Promise<ReadableStream | { type: 'modal_action'; functionName: string; arguments: any; result?: any; }>;
 
 export async function askCoreAI(input: {
@@ -91,10 +92,11 @@ export async function askCoreAI(input: {
   files?: { base64: string; name: string; type: string; }[];
   isModalConfirmation?: boolean;
   isModalCancelled?: boolean;
+  confirmedAction?: { functionName: string; arguments: any; }; // ⭐ CAMBIO IMPLEMENTADO: Añadido a las sobrecargas ⭐
 }): Promise<string | { type: 'modal_action'; functionName: string; arguments: any; result?: any; }>;
 
 
-// Implementación principal
+// Implementación principal (actualizada para incluir `confirmedAction`)
 export async function askCoreAI({
   messages,
   model,
@@ -105,6 +107,7 @@ export async function askCoreAI({
   files,
   isModalConfirmation = false,
   isModalCancelled = false,
+  confirmedAction, // ⭐ CAMBIO IMPLEMENTADO: Añadido como parámetro desestructurado ⭐
 }: {
   messages: ChatMessage[];
   model: string;
@@ -115,6 +118,7 @@ export async function askCoreAI({
   files?: { base64: string; name: string; type: string; }[];
   isModalConfirmation?: boolean;
   isModalCancelled?: boolean;
+  confirmedAction?: { functionName: string; arguments: any; }; // ⭐ CAMBIO IMPLEMENTADO: Añadido al tipo de entrada ⭐
 }) {
   try {
     const COMPLETION_MAX_TOKENS = max_tokens ?? 600;
@@ -221,43 +225,31 @@ export async function askCoreAI({
     let initialNonStreamingCompletion: OpenAI.Chat.Completions.ChatCompletion;
 
     if (isModalConfirmation) {
-        console.log("ℹ️ Es una confirmación de modal. Extrayendo tool_calls y argumentos del último mensaje del usuario.");
-        const lastUserMessage = openaiMessages.slice().reverse().find(m => m.role === 'user');
-        if (lastUserMessage && Array.isArray(lastUserMessage.content) && lastUserMessage.content[0]?.type === 'text') {
-            const internalPromptText = lastUserMessage.content[0].text;
-            const functionNameMatch = internalPromptText.match(/la acción de herramienta '([^']+)' con los siguientes detalles:/);
-            const argsMatch = internalPromptText.match(/detalles: (\s*(\{[\s\S]*?\}|\[[\s\S]*?\]))/); 
-
-            if (functionNameMatch && functionNameMatch[1] && argsMatch && argsMatch[1]) {
-                const actualFunctionName = functionNameMatch[1];
-                let actualFunctionArgs: any;
-                try {
-                    actualFunctionArgs = JSON.parse(argsMatch[1]);
-                    console.log(`✅ [isModalConfirmation] Extraídos functionName: ${actualFunctionName}, args:`, actualFunctionArgs);
-                    toolCalls = [{
-                        id: 'modal_confirmed_call',
-                        type: 'function',
-                        function: {
-                            name: actualFunctionName,
-                            arguments: JSON.stringify(actualFunctionArgs),
-                        }
-                    }];
-                } catch (e) {
-                    console.error("❌ Error al parsear argumentos del internalPrompt en confirmación de modal:", e);
-                    toolCalls = undefined;
+        console.log("ℹ️ Es una confirmación de modal.");
+        // ⭐ CAMBIO IMPLEMENTADO: Usar `confirmedAction` para construir toolCalls
+        if (confirmedAction && confirmedAction.functionName && confirmedAction.arguments) {
+            console.log(`✅ [isModalConfirmation] Usando acción confirmada: functionName: ${confirmedAction.functionName}, args:`, confirmedAction.arguments);
+            toolCalls = [{
+                id: 'modal_confirmed_call',
+                type: 'function',
+                function: {
+                    name: confirmedAction.functionName,
+                    arguments: JSON.stringify(confirmedAction.arguments),
                 }
-            } else {
-              console.warn("⚠️ No se pudo extraer functionName o argumentos del internalPrompt en confirmación de modal.");
-              toolCalls = undefined;
-            }
+            }];
+        } else {
+            console.warn("⚠️ No se encontró confirmedAction o faltan propiedades. No se ejecutará la herramienta en la confirmación del modal.");
+            toolCalls = undefined;
         }
+
+        // Crear una mock completion para simular la respuesta de OpenAI
         initialNonStreamingCompletion = {
             id: 'mock_completion_modal_confirm',
             choices: [{
                 finish_reason: 'tool_calls',
                 index: 0,
                 //@ts-ignore
-                message: { role: 'assistant', tool_calls: toolCalls || [] }
+                message: { role: 'assistant', tool_calls: toolCalls || [] } // Asegurarse de que tool_calls sea un array, incluso si es vacío
             }],
             created: Date.now(),
             model: model,
@@ -337,52 +329,23 @@ export async function askCoreAI({
           );
 
           if (missingParams.length > 0) {
-              const missingParamsList = missingParams.map(p => `"${p}"`).join(', ');
-              toolResult = {
-                  status: "pending_info",
-                  message: `Para poder ejecutar la acción de ${toolDefinition.function.description.split('.')[0].toLowerCase()}, necesito la siguiente información: ${missingParamsList}.`,
-                  missing_parameters: missingParams,
-              };
-              console.log(`⚠️ Faltan parámetros para ${functionName}:`, missingParamsList, `Generando mensaje al usuario: "${toolResult.message}"`);
-
-              const secondResponseMessages = [
-                  ...openaiMessages,
-                  initialNonStreamingCompletion.choices[0].message,
-                  {
-                    tool_call_id: primaryToolCall.id,
-                    role: "tool",
-                    name: functionName,
-                    content: JSON.stringify(toolResult),
-                  }
-              ];
-
-              // Parámetros para la segunda llamada LLM (pidiendo info)
-              const paramsForSecondCall: OpenAI.Chat.Completions.ChatCompletionCreateParams = {
-                  model: model,
-                  messages: secondResponseMessages as any,
-                  temperature: 0.7,
-                  max_tokens: COMPLETION_MAX_TOKENS,
-              };
-              if (hasTools) {
-                (paramsForSecondCall as any).tools = tools;
-                (paramsForSecondCall as any).tool_choice = "auto";
-              }
-
-              const secondCompletionStream: Stream<OpenAI.Chat.Completions.ChatCompletionChunk> = await openai.chat.completions.create({
-                ...paramsForSecondCall,
-                stream: true,
-              });
-              return new ReadableStream({
-                async start(controller) {
-                  for await (const chunk of secondCompletionStream) {
-                    const content = chunk.choices[0]?.delta?.content || '';
-                    if (content) {
-                      controller.enqueue(content);
-                    }
-                  }
-                  controller.close();
-                },
-              });
+            // ⭐ CAMBIO IMPLEMENTADO: Incluir `functionArgs` en el ActionModalState si hay parámetros faltantes ⭐
+            // Esto permite que el modal precargue los argumentos que ya se tienen.
+            toolResult = {
+                status: "pending_info",
+                message: `Para poder ejecutar la acción de ${toolDefinition.function.description.split('.')[0].toLowerCase()}, necesito la siguiente información: ${missingParams.map(p => `"${p}"`).join(', ')}.`,
+                missing_parameters: missingParams,
+                action_details: functionArgs, // Pasar los argumentos actuales
+            };
+            console.log(`⚠️ Faltan parámetros para ${functionName}:`, missingParams.map(p => `"${p}"`).join(', '), `Generando JSON de modal al usuario: "${toolResult.message}"`);
+            
+            // Devolver un JSON de acción para mostrar el modal de "faltan parámetros"
+            return {
+                type: 'modal_action',
+                functionName: functionName,
+                arguments: functionArgs, // Enviar los argumentos que ya se tenían
+                result: toolResult // Enviar el resultado con la info de parámetros faltantes
+            };
           }
       }
 

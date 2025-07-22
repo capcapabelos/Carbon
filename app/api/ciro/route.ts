@@ -30,6 +30,10 @@ interface CiroRequest {
   }[];
   isModalConfirmation?: boolean; // ⭐ AÑADIDO: Nuevo flag para confirmación de modal ⭐
   isModalCancelled?: boolean; // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
+  confirmedAction?: { // ⭐ AÑADIDO: Para pasar la acción confirmada desde el frontend si aplica ⭐
+    functionName: string;
+    arguments: any;
+  };
 }
 
 interface AssistantSettings {
@@ -38,8 +42,8 @@ interface AssistantSettings {
 }
 
 export async function POST(req: NextRequest) {
-  // ⭐ CAMBIO QUIRÚRGICO: Desestructurar isModalConfirmation y isModalCancelled del cuerpo de la petición ⭐
-  const { prompt, userId, history, files, isModalConfirmation, isModalCancelled } = await req.json() as CiroRequest;
+  // ⭐ CAMBIO QUIRÚRGICO: Desestructurar isModalConfirmation, isModalCancelled y confirmedAction del cuerpo de la petición ⭐
+  const { prompt, userId, history, files, isModalConfirmation, isModalCancelled, confirmedAction } = await req.json() as CiroRequest;
 
   if (!userId) {
     return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
@@ -145,8 +149,19 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // ⭐ CAMBIO QUIRÚRGICO: askCiro ahora recibe el flag isModalCancelled ⭐
-    const responseFromCiro = await askCiro(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation, isModalCancelled);
+    // ⭐ CAMBIO IMPLEMENTADO: askCiro ahora recibe el flag isModalCancelled y confirmedAction ⭐
+    const responseFromCiro = await askCiro(
+      effectivePrompt,
+      intent,
+      userId,
+      finalHistoryForLLM,
+      systemPrompt,
+      files,
+      toolsToSend,
+      isModalConfirmation,
+      isModalCancelled,
+      confirmedAction // Pasar la acción confirmada
+    );
 
     // ⭐ LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
     if (typeof responseFromCiro === 'object' && responseFromCiro !== null && 'type' in responseFromCiro && responseFromCiro.type === 'modal_action') {

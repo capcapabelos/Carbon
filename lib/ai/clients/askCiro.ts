@@ -25,7 +25,8 @@ export async function askCiro(
   files?: AttachedFile[],
   tools?: Tool[],
   isModalConfirmation?: boolean, // Necesitarás pasar este flag a askBaseAI
-  isModalCancelled?: boolean // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
+  isModalCancelled?: boolean, // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
+  confirmedAction?: { functionName: string; arguments: any; } // ⭐ CAMBIO IMPLEMENTADO: Nuevo parámetro para la acción confirmada ⭐
 ): Promise<ReadableStream | ActionModalState> { // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
   if (!userId) {
     throw new Error("User ID is required for Ciro operations.");
@@ -43,5 +44,6 @@ export async function askCiro(
     userId,
     isModalConfirmation, // ⭐ Pasa el flag ⭐
     isModalCancelled,    // ⭐ CAMBIO QUIRÚRGICO: Pasa el flag ⭐
+    confirmedAction,     // ⭐ CAMBIO IMPLEMENTADO: Pasa la acción confirmada ⭐
   });
 }
