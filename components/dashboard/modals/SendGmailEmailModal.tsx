@@ -14,6 +14,7 @@ import {
   ChevronDown, // Para detalles colapsables
   CheckCircle, // Para éxito
   XCircle as ErrorCircle, // Para error
+  FileText, // ⭐⭐⭐ CORRECCIÓN: Añadimos FileText aquí ⭐⭐⭐
 } from 'lucide-react';
 import styles from '@/styles/modals/SendGmailEmailModal.module.css'; // Importa el CSS Module
 
@@ -71,8 +72,6 @@ export default function SendGmailEmailModal({
     }
   }, [initialArgs]);
 
-  // Se omite la lógica de cerrar al hacer clic fuera si no se desea ese comportamiento.
-
   const handleConfirm = () => {
     const modifiedArgs: InitialArgs = {
       to: editedTo.split(',').map((s) => s.trim()).filter((s) => s.length > 0),
@@ -80,19 +79,16 @@ export default function SendGmailEmailModal({
       body: editedBody,
       cc: editedCc.split(',').map((s) => s.trim()).filter((s) => s.length > 0),
       bcc: editedBcc.split(',').map((s) => s.trim()).filter((s) => s.length > 0),
-      attachments: initialArgs?.attachments, // Mantener adjuntos originales
+      attachments: initialArgs?.attachments,
     };
     onConfirm(modifiedArgs);
   };
 
-  const statusIcon = actionDetails.message_id ? ( // Suponemos que si hay message_id, fue éxito
+  const statusIcon = actionDetails.message_id ? (
     <CheckCircle size={18} className={styles.successIcon} />
   ) : (
-    // Si no hay message_id, o si tu API devuelve 'status', puedes usarlo:
-    // actionDetails.status === 'success' ? <CheckCircle ... /> : <ErrorCircle ... />
-    <Info size={18} className={styles.detailIcon} /> // Icono por defecto si no hay status claro
+    <Info size={18} className={styles.detailIcon} />
   );
-
 
   return (
     <div className={styles.modalOverlay}>
@@ -111,7 +107,6 @@ export default function SendGmailEmailModal({
         </p>
 
         <div className={styles.formSection}>
-          {/* CAMPO EDITABLE: Para (To) */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
               <AtSign size={16} /> {t('sendGmailEmailModal.toLabel')}
@@ -125,7 +120,6 @@ export default function SendGmailEmailModal({
             />
           </label>
 
-          {/* CAMPO EDITABLE: Asunto (Subject) */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
               <Mail size={16} /> {t('sendGmailEmailModal.subjectLabel')}
@@ -138,7 +132,6 @@ export default function SendGmailEmailModal({
             />
           </label>
 
-          {/* CAMPO EDITABLE: Cuerpo (Body) */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
               <Edit3 size={16} /> {t('sendGmailEmailModal.bodyLabel')}
@@ -146,12 +139,11 @@ export default function SendGmailEmailModal({
             <textarea
               value={editedBody}
               onChange={(e) => setEditedBody(e.target.value)}
-              rows={8} /* Más alto por defecto para el cuerpo del email */
+              rows={8}
               className={styles.inputField}
             />
           </label>
 
-          {/* CAMPO EDITABLE: CC */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
               <Copy size={16} /> {t('sendGmailEmailModal.ccLabel')}
@@ -165,7 +157,6 @@ export default function SendGmailEmailModal({
             />
           </label>
 
-          {/* CAMPO EDITABLE: BCC */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
               <EyeOff size={16} /> {t('sendGmailEmailModal.bccLabel')}
@@ -179,7 +170,6 @@ export default function SendGmailEmailModal({
             />
           </label>
 
-          {/* Mostrar adjuntos si los hay */}
           {initialArgs?.attachments && initialArgs.attachments.length > 0 && (
             <div className={styles.attachmentsSection}>
               <p className={styles.detailItem}>
@@ -196,7 +186,6 @@ export default function SendGmailEmailModal({
             </div>
           )}
 
-          {/* Detalles originales (colapsables) */}
           <details className={styles.originalDetails}>
             <summary className={styles.originalDetailsSummary}>
               <Info size={18} /> {t('sendGmailEmailModal.originalDetails') || 'Ver detalles originales'}
@@ -225,12 +214,10 @@ export default function SendGmailEmailModal({
                   <strong>{t('sendGmailEmailModal.messageIdLabel')}:</strong> {actionDetails.message_id}
                 </p>
               )}
-              {/* No hay 'view email' URL en actionDetails, se omite el enlace */}
             </div>
           </details>
         </div>
 
-        {/* Botones de acción del modal */}
         <div className={styles.modalActions}>
           <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>
             {t('common.cancelButton')}
