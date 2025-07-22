@@ -1,14 +1,16 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
+import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react'; // Eliminados ThumbsUp, ThumbsDown, RefreshCcw, Copy de aquí ya que MessageActions los usa
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
-import { useLanguage } from '@/context/LanguageContext';
-import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
+import { useLanguage } from '@/context/LanguageContext'; // Asegúrate de que esta ruta sea correcta
+
+// Importar el nuevo componente MessageActions
+import MessageActions from '@/components/dashboard/MessageActions';
 
 // 1. Importar ActionModalState
 import type { ActionModalState } from '@/lib/ai/types';
@@ -38,6 +40,7 @@ interface ChatMessageWithFile extends ChatMessage {
     previewUrl?: string; // URL Base64 para imágenes o icono para documentos
   }[];
   isEphemeral?: boolean; // Propiedad para mensajes temporales/informativos (sin burbuja, pálido)
+  userFeedback?: 'like' | 'dislike' | null; // ⭐ NUEVO: Para feedback de usuario (like/dislike) ⭐
 }
 
 // Interfaz para los argumentos iniciales que el LLM usó para la herramienta
@@ -94,6 +97,7 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     createFacebookPagePost: FacebookPagePostModal,
     createLinkedInPost: LinkedInPostModal,
     createNotionPage: NotionPageModal,
+    createGmailEmail: SendGmailEmailModal,
     sendGmailEmail: SendGmailEmailModal,
     updateShopifyProductStock: ShopifyProductStockModal,
     updateShopifyProductPrice: ShopifyProductPriceModal,
@@ -152,7 +156,8 @@ export default function SofiaPage() {
   // Referencia para el AbortController para cancelar peticiones fetch.
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
+  // ⭐ ELIMINADO: saveAnimationStatus ya no es manejado aquí, sino en MessageActions.tsx
+  // const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
@@ -173,9 +178,11 @@ export default function SofiaPage() {
   const userBubbleBg = sofiaGradient;
   const userBubbleText = '#fff';
 
-  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)'; // Fondo casi invisible
+  // ⭐ CAMBIO: assistantBubbleBg ahora es 'transparent' ⭐
+  const assistantBubbleBg = 'transparent'; // Fondo transparente para el asistente
   const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151'; // Texto: gris claro/oscuro
-  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)'; // Sombra sutil para perfilar
+  // ⭐ CAMBIO: assistantBubbleShadow ahora es 'none' ⭐
+  const assistantBubbleShadow = 'none'; // Sin sombra para el asistente
 
   const pageBg = darkMode ? '#171717' : '#F9FAFB'; // Fondo de página: casi negro/casi blanco
   const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6'; // Fondo sidebar: gris oscuro/claro
@@ -207,14 +214,15 @@ export default function SofiaPage() {
     }
   }, [messages, loading, streamingAssistantText, showActionModal]);
 
-  // Función para guardar en el Brain
+  // Función para guardar en el Brain (MANTENIDA, pero el control de animación se mueve)
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
       console.error('Error: Usuario no autenticado o ID no disponible para guardar en Brain.');
       return;
     }
 
-    setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: true }));
+    // ⭐ ELIMINADO: setSaveAnimationStatus ya no se gestiona aquí ⭐
+    // setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: true }));
 
     const body = {
       userId: user.id,
@@ -246,9 +254,10 @@ export default function SofiaPage() {
     } catch (err) {
       console.error('❌ Error de red o al procesar la respuesta al guardar en Brain:', err);
     } finally {
-      setTimeout(() => {
-        setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: false }));
-      }, 800);
+      // ⭐ ELIMINADO: El setTimeout para resetear animación se mueve a MessageActions ⭐
+      // setTimeout(() => {
+      //   setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: false }));
+      // }, 800);
     }
   };
 
@@ -313,7 +322,7 @@ export default function SofiaPage() {
     modifiedArgs?: ModifiedToolArgs,
     originalModalState?: ActionModalState
   ) => {
-    setShowActionModal(null); 
+    setShowActionModal(null);
 
     if (!user || !user.id || !originalModalState) {
         console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante para generar respuesta tras confirmación/cancelación.');
@@ -321,8 +330,8 @@ export default function SofiaPage() {
         return;
     }
 
-    setLoading(true); 
-    setStreamingAssistantText(null); 
+    setLoading(true);
+    setStreamingAssistantText(null);
 
     let accumulatedContent = '';
     const currentUserId = user.id;
@@ -331,7 +340,7 @@ export default function SofiaPage() {
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    const filesToSendProcessed: { base64: string; name: string; type: string; }[] = []; 
+    const filesToSendProcessed: { base64: string; name: string; type: string; }[] = [];
     if (attachedFiles.length > 0) {
         const fileReadingPromises = attachedFiles.map(file => {
             return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
@@ -701,7 +710,8 @@ export default function SofiaPage() {
       { role: 'sofia', content: t('sofiaPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
-    setSaveAnimationStatus({});
+    // ⭐ ELIMINADO: setSaveAnimationStatus ya no se gestiona aquí ⭐
+    // setSaveAnimationStatus({});
     setStreamingAssistantText(null);
     setAttachedFiles([]);
     setAttachedFilePreviews([]);
@@ -1145,12 +1155,12 @@ export default function SofiaPage() {
                       alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
                       background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
                       color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
-                      padding: '0.75rem 1rem',
-                      borderRadius: '1.25rem',
-                      borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
-                      borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
+                      padding: msg.role === 'user' ? '0.75rem 1rem' : '0', // ⭐ CAMBIO: Padding 0 para mensajes del asistente ⭐
+                      borderRadius: msg.role === 'user' ? '1.25rem' : '0', // ⭐ CAMBIO: BorderRadius 0 para mensajes del asistente ⭐
+                      borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0', // ⭐ CAMBIO: BorderRadius 0 para mensajes del asistente ⭐
+                      borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '0', // ⭐ CAMBIO: BorderRadius 0 para mensajes del asistente ⭐
                       maxWidth: '100%',
-                      boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
+                      boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, // ⭐ CAMBIO: assistantBubbleShadow ahora es 'none' ⭐
                       position: 'relative',
                       transition: 'all 0.2s ease',
                       fontSize: isMobile ? '0.95rem' : 'inherit',
@@ -1164,42 +1174,71 @@ export default function SofiaPage() {
                           : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
                       }
                     />
-                    {msg.role !== 'user' && (
-                      <button
-                        onClick={() => saveToBrain(
-                          typeof msg.content === 'string'
-                            ? msg.content
-                            : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(''),
-                          i
-                        )}
-                        title="Guardar en Brain"
-                        style={{
-                          position: 'absolute',
-                          bottom: '-8px',
-                          right: '-8px',
-                          backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'),
-                          color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'),
-                          borderRadius: '50%',
-                          padding: '6px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          border: 'none',
-                          cursor: 'pointer',
-                          boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
-                          transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
-                          transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)',
-                          userSelect: 'none',
-                        }}
-                        onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(0.9)')}
-                        onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
-                        onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
-                      >
-                        {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />}
-                      </button>
-                    )}
+                    {/* El botón de guardar en Brain YA NO ESTÁ AQUÍ. Se ha movido a MessageActions */}
                   </div>
                 )
+              )}
+
+              {/* ⭐ ACTUALIZADO: Componente MessageActions para mensajes del asistente ⭐ */}
+              {msg.role !== 'user' && !msg.isEphemeral && (
+                <MessageActions
+                  messageContent={
+                    typeof msg.content === 'string'
+                      ? msg.content
+                      : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
+                  }
+                  messageId={i} // Pasar el índice del mensaje como ID
+                  onRegenerate={() => {
+                    const lastUserMessage = allMessagesToRender.filter((m, idx) => m.role === 'user' && idx < i).pop();
+
+                    if (lastUserMessage) {
+                      const textContent = typeof lastUserMessage.content === 'string'
+                        ? lastUserMessage.content
+                        : lastUserMessage.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('');
+
+                      if (textContent) {
+                        // Opcional: eliminar el mensaje actual de Sofía y cualquier mensaje posterior
+                        setMessages(prev => prev.filter((_, idx) => idx < i));
+                        // Establecer el texto en el input y simular el envío.
+                        // Esto re-ejecutará la solicitud al backend con el prompt anterior.
+                        if (inputRef.current) {
+                           inputRef.current.value = textContent;
+                           handleSubmit({ preventDefault: () => {} } as React.FormEvent);
+                        }
+                      } else {
+                        alert(t('chatActions.noPreviousTextMessageToRegenerate') || "No hay mensaje de texto anterior para regenerar.");
+                      }
+                    } else {
+                        alert(t('chatActions.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar.");
+                    }
+                  }}
+                  onShare={(contentToShare) => {
+                    if (navigator.share) {
+                      navigator.share({
+                        title: t('chatActions.shareTitle') || 'Mensaje de Sofía',
+                        text: contentToShare,
+                      }).catch((error) => console.error('Error al compartir:', error));
+                    } else {
+                      // Fallback: copiar al portapapeles. Eliminado el alert aquí, MessageActions ya no lo tiene.
+                      navigator.clipboard.writeText(contentToShare).then(() => {
+                        // Opcional: feedback sutil
+                      });
+                    }
+                  }}
+                  // onCopy={() => { /* La prop onCopy ya no es necesaria aquí ya que MessageActions la maneja internamente */ }}
+                  currentUserFeedback={msg.userFeedback}
+                  onSendFeedback={(id, feedback) => {
+                    setMessages(prev =>
+                      prev.map((message, idx) =>
+                        idx === id ? { ...message, userFeedback: feedback } : message
+                      )
+                    );
+                    // Aquí es donde harías la llamada a tu API para guardar el feedback en la base de datos
+                    console.log(`Feedback para mensaje ${id}: ${feedback}`);
+                  }}
+                  onSaveToBrain={saveToBrain} // Pasa la función saveToBrain
+                  // isMessageSaved={!!saveAnimationStatus[i]} // ⭐ ELIMINADO: Ya no es necesaria esta prop ⭐
+                />
               )}
             </div>
           ))}
@@ -1207,19 +1246,17 @@ export default function SofiaPage() {
           {/* Renderizado condicional del texto de streaming EN VIVO (fuera del map) */}
           {/* Este div muestra el texto que se está streameando actualmente y desaparecerá al finalizar o abortar,
               momento en el cual el contenido se consolidará en el array `messages` */}
-          {streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
+          {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
               <div
                 key="streaming-message-sofia" // Clave única para el mensaje de streaming
                 style={{
                   alignSelf: 'flex-start',
-                  background: assistantBubbleBg,
+                  background: assistantBubbleBg, // ⭐ CAMBIO: Usar fondo transparente ⭐
                   color: assistantBubbleText,
-                  padding: '0.75rem 1rem',
-                  borderRadius: '1.25rem',
-                  borderTopLeftRadius: '0.5rem',
-                  borderTopRightRadius: '1.25rem',
+                  padding: '0', // ⭐ CAMBIO: Sin padding para streaming ⭐
+                  borderRadius: '0', // ⭐ CAMBIO: Sin border-radius para streaming ⭐
                   maxWidth: '100%',
-                  boxShadow: assistantBubbleShadow,
+                  boxShadow: assistantBubbleShadow, // ⭐ CAMBIO: Sin sombra para streaming ⭐
                   position: 'relative',
                   transition: 'all 0.2s ease',
                   fontSize: isMobile ? '0.95rem' : 'inherit',
@@ -1235,13 +1272,13 @@ export default function SofiaPage() {
             <div
               style={{
                 alignSelf: 'flex-start',
-                background: assistantBubbleBg,
+                background: assistantBubbleBg, // ⭐ CAMBIO: Usar fondo transparente ⭐
                 color: assistantBubbleText,
-                padding: '0.75rem 1.25rem',
-                borderRadius: '1.25rem',
+                padding: '0.75rem 1.25rem', // Mantener padding para los puntos de carga
+                borderRadius: '1.25rem', // Mantener border-radius para los puntos de carga
                 borderTopLeftRadius: '0.5rem',
                 maxWidth: isMobile ? '85%' : '50%',
-                boxShadow: assistantBubbleShadow,
+                boxShadow: assistantBubbleShadow, // ⭐ CAMBIO: Sin sombra para los puntos de carga ⭐
                 display: 'flex',
                 gap: '0.5rem',
                 alignItems: 'center',
