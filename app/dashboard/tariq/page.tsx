@@ -1,14 +1,18 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
+// Eliminados Plus, Check, ThumbsUp, ThumbsDown, RefreshCcw, Copy de aquí ya que MessageActions los usa
+import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react'; 
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
-import { useLanguage } from '@/context/LanguageContext';
+import { useLanguage } from '@/context/LanguageContext'; // ⭐ VERIFICA ESTA RUTA SI TU CONTEXTO ESTÁ EN OTRA SUBCARPETA (e.g. '@/context/language/LanguageContext') ⭐
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
+
+// Importar el componente MessageActions (que ya tenemos perfectamente configurado)
+import MessageActions from '@/components/dashboard/MessageActions';
 
 // 1. Importar ActionModalState
 import type { ActionModalState } from '@/lib/ai/types';
@@ -32,12 +36,13 @@ import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdat
 
 // Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
 interface ChatMessageWithFile extends ChatMessage {
-  fileAttachments?: { // CAMBIO: Ahora es un array para múltiples adjuntos
+  fileAttachments?: { 
     name: string;
     type: string;
     previewUrl?: string; // URL Base64 para imágenes o icono para documentos
   }[];
   isEphemeral?: boolean; // Propiedad para mensajes temporales/informativos (sin burbuja, pálido)
+  userFeedback?: 'like' | 'dislike' | null; // Añadido para feedback
 }
 
 // Interfaz para los argumentos iniciales que el LLM usó para la herramienta
@@ -120,7 +125,7 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
       onCancel={() => onModalAction('cancelled', undefined, modalState)} // Pasa `undefined` para `modifiedArgs` al cancelar
       actionDetails={detailsToPass}
       initialArgs={modalState.arguments}
-      t={t} // Pasa la función de traducción
+      t={t}
     />
   );
 };
@@ -132,7 +137,8 @@ export default function TariqPage() {
   const { t } = useLanguage();
 
   const assistantName = "Tariq";
-  const storeKey = 'blue';
+  const brainStoreKey = 'tariq'; // Original storeKey para Tariq
+  const savedMessagesStoreKey = 'blue'; // ⭐ storeKey para mensajes guardados en el Brain general ⭐
 
   const [messages, setMessages] = useState<ChatMessageWithFile[]>([
     {
@@ -146,37 +152,34 @@ export default function TariqPage() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // messageRefs ajustado para el nuevo esquema de claves y posibles bloques de archivo
   const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
 
-  // Referencia para el AbortController para cancelar peticiones fetch.
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
+  // ⭐ ELIMINADO: saveAnimationStatus ya no se gestiona aquí, sino en MessageActions.tsx
+  // const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
 
-  // Estado para controlar el modal de acción
   const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
 
-  // CAMBIO: Ahora son arrays para múltiples archivos y previsualizaciones
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
-  const [selectedImage, setSelectedImage] = useState<string | null>(null); // NUEVO ESTADO para el modal de imagen en grande
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
 
   // Colores específicos para Tariq
   const primaryColor = '#C5B358'; // Dorado/Ocre
   const tariqGradient = 'linear-gradient(135deg, #D4AF37, #C5B358)'; // Un degradado dorado
   const accentColor = darkMode ? '#A5912F' : '#9B8731'; // Dorado más oscuro para acentos
   
-  const userBubbleBg = tariqGradient; // Usar el degradado para la burbuja del usuario
+  const userBubbleBg = tariqGradient;
   const userBubbleText = '#fff';
 
-  // MODIFICACIONES CLAVE AQUÍ: Burbuja del asistente más sutil y con sombra
-  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)'; // Fondo casi invisible
+  // MODIFICACIONES CLAVE AQUÍ: Burbuja del asistente más sutil y sin sombra
+  const assistantBubbleBg = 'transparent'; // Fondo transparente para el asistente
   const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
-  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)'; // Sombra sutil para perfilar
+  const assistantBubbleShadow = 'none'; // Sin sombra para el asistente
 
   const pageBg = darkMode ? '#171717' : '#F9FAFB';
   const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
@@ -208,18 +211,16 @@ export default function TariqPage() {
     }
   }, [messages, loading, streamingAssistantText, showActionModal]);
 
-  // Función para guardar en el Brain
+  // Función para guardar en el Brain (USA EL NUEVO savedMessagesStoreKey)
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
       console.error('Error: User not authenticated or ID not available to save to Brain.');
       return;
     }
 
-    setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: true }));
-
     const body = {
       userId: user.id,
-      storeKey: storeKey,
+      storeKey: savedMessagesStoreKey, // ⭐ MODIFICACIÓN CLAVE: Ahora siempre usa 'blue' ⭐
       type: 'text',
       title: `Message from ${assistantName} - ${new Date().toLocaleTimeString()}`,
       content: text,
@@ -247,9 +248,7 @@ export default function TariqPage() {
     } catch (err) {
       console.error('❌ Network error or error processing response when saving to Brain:', err);
     } finally {
-      setTimeout(() => {
-        setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: false }));
-      }, 800);
+      // La animación se maneja completamente en MessageActions.tsx
     }
   };
 
@@ -316,7 +315,7 @@ export default function TariqPage() {
     modifiedArgs?: ModifiedToolArgs,
     originalModalState?: ActionModalState
   ) => {
-    setShowActionModal(null); 
+    setShowActionModal(null);
 
     if (!user || !user.id || !originalModalState) {
         console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante para generar respuesta tras confirmación/cancelación.');
@@ -324,8 +323,8 @@ export default function TariqPage() {
         return;
     }
 
-    setLoading(true); 
-    setStreamingAssistantText(null); 
+    setLoading(true);
+    setStreamingAssistantText(null);
 
     let accumulatedContent = '';
     const currentUserId = user.id;
@@ -334,7 +333,7 @@ export default function TariqPage() {
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    const filesToSendProcessed: { base64: string; name: string; type: string; }[] = []; 
+    const filesToSendProcessed: { base64: string; name: string; type: string; }[] = [];
     if (attachedFiles.length > 0) {
         const fileReadingPromises = attachedFiles.map(file => {
             return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
@@ -378,7 +377,7 @@ export default function TariqPage() {
             history: any[];
             files?: { base64: string; name: string; type: string; }[];
             isModalConfirmation?: boolean;
-            isModalCancelled?: boolean; 
+            isModalCancelled?: boolean;
             confirmedAction?: {
                 functionName: string;
                 arguments: ModifiedToolArgs;
@@ -391,20 +390,20 @@ export default function TariqPage() {
                 prompt: `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}' con los detalles preliminares: ${JSON.stringify(originalModalState.arguments)}.`,
                 userId: currentUserId,
                 history: prevHistory,
-                isModalCancelled: true, 
+                isModalCancelled: true,
             };
         } else { // status === 'confirmed'
             console.log("ℹ️ Frontend: Acción de modal CONFIRMADA por el usuario. Enviando argumentos modificados al backend.");
             const internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
 
             requestBody = {
-                prompt: internalPrompt, 
+                prompt: internalPrompt,
                 userId: currentUserId,
-                history: prevHistory, 
-                isModalConfirmation: true, 
+                history: prevHistory,
+                isModalConfirmation: true,
                 confirmedAction: {
                     functionName: originalModalState.functionName,
-                    arguments: modifiedArgs || originalModalState.arguments, 
+                    arguments: modifiedArgs || originalModalState.arguments,
                 },
                 files: filesToSendProcessed,
             };
@@ -436,7 +435,7 @@ export default function TariqPage() {
             const decoder = new TextDecoder();
 
             const readStream = async () => {
-              try { 
+              try {
                 while (true) {
                   const { done, value } = await reader.read();
                   if (done) { break; }
@@ -447,28 +446,23 @@ export default function TariqPage() {
               } catch (readError: any) {
                 if (readError.name === 'AbortError') {
                   console.log("ℹ️ Lectura del stream abortada durante handleModalCloseAndAssistantResponse.");
-                  // El contenido acumulado se mantiene y se procesará en el bloque catch(AbortError) externo.
                 } else {
-                  throw readError; 
+                  throw readError;
                 }
               }
             };
-            await readStream(); // Esperar la lectura (completa o abortada)
+            await readStream();
 
-            // Si el stream terminó sin AbortError, el contenido se añade aquí normalmente.
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-            setStreamingAssistantText(null); 
+            setStreamingAssistantText(null);
             setLoading(false);
         }
     } catch (error: any) {
-        // ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Punto 3): Manejar AbortError específicamente y consolidar contenido ⭐
         if (error.name === 'AbortError') {
             console.log("ℹ️ Solicitud de asistente abortada por el usuario.");
-            // Si hay contenido acumulado (streamingAssistantText antes de abortar), consolidarlo en messages.
             if (accumulatedContent.trim().length > 0) {
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
             } else {
-                // Si no había contenido (solo loading dots), añadir el mensaje efímero.
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('tariqPage.responseStopped'), isEphemeral: true }]);
             }
         } else {
@@ -485,36 +479,36 @@ export default function TariqPage() {
                 return newMessages;
             });
         }
-        setStreamingAssistantText(null); // Siempre limpiar streamingAssistantText en caso de error/aborto
+        setStreamingAssistantText(null);
         setLoading(false);
     } finally {
         setAttachedFiles([]);
         setAttachedFilePreviews([]);
-        abortControllerRef.current = null; // Limpiar la referencia al AbortController
+        abortControllerRef.current = null;
     }
-};
+  };
 
 
   // Manejador para el envío del formulario de chat
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setShowActionModal(null); // Limpiar cualquier modal activo
+    setShowActionModal(null);
     const value = inputRef.current?.value.trim();
-    const trimmedValue = value || ''; 
+    const trimmedValue = value || '';
 
     if (!trimmedValue && attachedFiles.length === 0) return;
 
     if (!isLoaded || !user || !user.id) {
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('tariqPage.authError') }]); 
+      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('tariqPage.authError') }]);
       console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
       return;
     }
     const currentUserId = user.id;
 
     let userMessage: ChatMessageWithFile;
-    const contentParts: ContentPart[] = []; 
-    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = []; 
-    const filesToSend: { base64: string; name: string; type: string; }[] = []; 
+    const contentParts: ContentPart[] = [];
+    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
+    const filesToSend: { base64: string; name: string; type: string; }[] = [];
 
     if (trimmedValue) {
       contentParts.push({ type: 'text', text: trimmedValue });
@@ -533,7 +527,7 @@ export default function TariqPage() {
                 });
             };
             reader.onerror = reject;
-            reader.readAsDataURL(file); 
+            reader.readAsDataURL(file);
         });
     });
 
@@ -555,7 +549,7 @@ export default function TariqPage() {
         messageFileAttachments.push({
             name: fileData.name,
             type: fileData.type,
-            previewUrl: fileData.previewUrl, 
+            previewUrl: fileData.previewUrl,
         });
 
         filesToSend.push({
@@ -567,21 +561,20 @@ export default function TariqPage() {
 
     userMessage = {
       role: 'user',
-      content: contentParts, 
-      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined, 
+      content: contentParts,
+      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
     };
 
-    setMessages(prev => [...prev, userMessage]); 
+    setMessages(prev => [...prev, userMessage]);
     if (inputRef.current) inputRef.current.value = '';
-    setAttachedFiles([]); 
-    setAttachedFilePreviews([]); 
+    setAttachedFiles([]);
+    setAttachedFilePreviews([]);
 
     setLoading(true);
     setStreamingAssistantText(null);
 
     let accumulatedContent = '';
 
-    // Crea un nuevo AbortController para esta solicitud.
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
@@ -594,8 +587,8 @@ export default function TariqPage() {
             : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
         }));
 
-      const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = { 
-        prompt: trimmedValue, 
+      const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
+        prompt: trimmedValue,
         userId: currentUserId,
         history: prevHistory,
       };
@@ -605,13 +598,13 @@ export default function TariqPage() {
       }
 
 
-      const res = await fetch('/api/tariq', { // ⭐ CAMBIO/AJUSTE IMPLEMENTADO: Ruta a /api/tariq ⭐
+      const res = await fetch('/api/tariq', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body),
-        signal: controller.signal, // Vincula la señal de aborto a la petición
+        signal: controller.signal,
       });
 
       if (!res.ok) {
@@ -626,13 +619,13 @@ export default function TariqPage() {
         console.log('✅ Frontend: Recibida respuesta JSON de acción (FULL OBJECT):', actionResponse);
         setShowActionModal(actionResponse);
         setLoading(false);
-        return; 
+        return;
       } else {
         const reader = res.body!.getReader();
         const decoder = new TextDecoder();
 
         const readStream = async () => {
-          try { 
+          try {
             while (true) {
               const { done, value } = await reader.read();
               if (done) {
@@ -646,16 +639,15 @@ export default function TariqPage() {
             if (readError.name === 'AbortError') {
               console.log("ℹ️ Lectura del stream abortada durante handleSubmit.");
             } else {
-              throw readError; 
+              throw readError;
             }
           }
         };
 
-        await readStream(); // Esperar la lectura (completa o abortada)
+        await readStream();
 
-        // Si el stream terminó sin AbortError, el contenido se añade aquí normalmente.
         setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-        setStreamingAssistantText(null); 
+        setStreamingAssistantText(null);
         setLoading(false);
 
         if (trimmedValue && trimmedValue.length > 8) {
@@ -665,14 +657,11 @@ export default function TariqPage() {
       }
 
     } catch (error: any) {
-      // ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Punto 3): Manejar AbortError específicamente y consolidar contenido ⭐
       if (error.name === 'AbortError') {
         console.log("ℹ️ Solicitud de asistente abortada por el usuario.");
-        // Si hay contenido acumulado (streamingAssistantText antes de abortar), consolidarlo en messages.
         if (accumulatedContent.trim().length > 0) {
           setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
         } else {
-          // Si no había contenido (solo loading dots), añadir el mensaje efímero.
           setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('tariqPage.responseStopped'), isEphemeral: true }]);
         }
       } else {
@@ -682,19 +671,19 @@ export default function TariqPage() {
           const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
           const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
           if (!accumulatedContent.trim()) {
-            newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) }); 
+            newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
           } else {
-            newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) }); 
+            newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
           }
           return newMessages;
         });
       }
-      setStreamingAssistantText(null); // Siempre limpiar streamingAssistantText en caso de error/aborto
+      setStreamingAssistantText(null);
       setLoading(false);
     } finally {
-      setAttachedFiles([]); 
+      setAttachedFiles([]);
       setAttachedFilePreviews([]);
-      abortControllerRef.current = null; // Limpiar la referencia al AbortController
+      abortControllerRef.current = null;
     }
   };
 
@@ -704,13 +693,12 @@ export default function TariqPage() {
       { role: 'tariq', content: t('tariqPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
-    setSaveAnimationStatus({});
+    // No es necesario setSaveAnimationStatus aquí
     setStreamingAssistantText(null);
-    setAttachedFiles([]); 
-    setAttachedFilePreviews([]); 
-    setSelectedImage(null); 
-    setShowActionModal(null); // Limpiar cualquier modal activo al iniciar nuevo chat
-    // Asegurarse de abortar cualquier solicitud activa al iniciar un nuevo chat
+    setAttachedFiles([]);
+    setAttachedFilePreviews([]);
+    setSelectedImage(null);
+    setShowActionModal(null);
     if (abortControllerRef.current) {
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
@@ -735,9 +723,9 @@ export default function TariqPage() {
 
   // Manejador de teclado para enviar con Enter
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) { 
-      e.preventDefault(); 
-      handleSubmit(e as unknown as React.FormEvent); 
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSubmit(e as unknown as React.FormEvent);
     }
   };
 
@@ -780,11 +768,7 @@ export default function TariqPage() {
     );
   }
 
-  // Los mensajes a renderizar son solo los que ya han sido finalizados.
-  // El mensaje de streaming en vivo se maneja por separado en el JSX.
-  const allMessagesToRender = [...messages]; 
-
-  // Color pálido para mensajes efímeros
+  const allMessagesToRender = [...messages];
   const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
 
   return (
@@ -1127,7 +1111,7 @@ export default function TariqPage() {
               )}
 
               {msg.isEphemeral ? (
-                <div 
+                <div
                   style={{
                     alignSelf: 'center', // Centrar el mensaje efímero
                     color: ephemeralMessageColor, // Color pálido
@@ -1144,16 +1128,15 @@ export default function TariqPage() {
                   <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
                 </div>
               ) : (
-                // Lógica de burbuja de chat existente
                 ((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !(msg.fileAttachments && msg.fileAttachments.length > 0)) && (
                   <div
                     style={{
                       alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
                       background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg, // Aplicado el nuevo fondo sutil
                       color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
-                      padding: '0.75rem 1rem',
-                      borderRadius: '1.25rem',
-                      borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
+                      padding: msg.role === 'user' ? '0.75rem 1rem' : '0', // Padding 0 para mensajes del asistente
+                      borderRadius: msg.role === 'user' ? '1.25rem' : '0', // BorderRadius 0 para mensajes del asistente
+                      borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0',
                       borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
                       maxWidth: '100%',
                       boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, // Aplicada la nueva sombra sutil
@@ -1170,60 +1153,75 @@ export default function TariqPage() {
                           : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
                       }
                     />
-                    {msg.role !== 'user' && (
-                      <button
-                        onClick={() => saveToBrain(
-                          typeof msg.content === 'string'
-                            ? msg.content
-                            : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(''),
-                          i
-                        )}
-                        title="Save to Brain"
-                        style={{
-                          position: 'absolute',
-                          bottom: '-8px',
-                          right: '-8px',
-                          backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'),
-                          color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'),
-                          borderRadius: '50%',
-                          padding: '6px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          border: 'none',
-                          cursor: 'pointer',
-                          boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
-                          transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
-                          transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)',
-                          userSelect: 'none',
-                        }}
-                        onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(0.9)')}
-                        onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
-                        onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
-                      >
-                        {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />}
-                      </button>
-                    )}
                   </div>
                 )
+              )}
+
+              {/* Componente MessageActions para mensajes del asistente */}
+              {msg.role !== 'user' && !msg.isEphemeral && (
+                <MessageActions
+                  messageContent={
+                    typeof msg.content === 'string'
+                      ? msg.content
+                      : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
+                  }
+                  messageId={i}
+                  onRegenerate={() => {
+                    const lastUserMessage = allMessagesToRender.filter((m, idx) => m.role === 'user' && idx < i).pop();
+
+                    if (lastUserMessage) {
+                      const textContent = typeof lastUserMessage.content === 'string'
+                        ? lastUserMessage.content
+                        : lastUserMessage.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('');
+
+                      if (textContent) {
+                        setMessages(prev => prev.filter((_, idx) => idx < i));
+                        if (inputRef.current) {
+                           inputRef.current.value = textContent;
+                           handleSubmit({ preventDefault: () => {} } as React.FormEvent);
+                        }
+                      } else {
+                        alert(t('tariqPage.noPreviousTextMessageToRegenerate') || "No hay mensaje de texto anterior para regenerar.");
+                      }
+                    } else {
+                        alert(t('tariqPage.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar.");
+                    }
+                  }}
+                  onShare={(contentToShare) => {
+                    if (navigator.share) {
+                      navigator.share({
+                        title: t('tariqPage.shareTitle') || 'Message from Tariq',
+                        text: contentToShare,
+                      }).catch((error) => console.error('Error al compartir:', error));
+                    } else {
+                      navigator.clipboard.writeText(contentToShare);
+                    }
+                  }}
+                  currentUserFeedback={msg.userFeedback}
+                  onSendFeedback={(id, feedback) => {
+                    setMessages(prev =>
+                      prev.map((message, idx) =>
+                        idx === id ? { ...message, userFeedback: feedback } : message
+                      )
+                    );
+                    console.log(`Feedback for message ${id}: ${feedback}`);
+                  }}
+                  onSaveToBrain={saveToBrain}
+                />
               )}
             </div>
           ))}
 
           {/* Renderizado condicional del texto de streaming EN VIVO (fuera del map) */}
-          {/* Este div muestra el texto que se está streameando actualmente y desaparecerá al finalizar o abortar,
-              momento en el cual el contenido se consolidará en el array `messages` */}
-          {streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
+          {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
               <div
                 key="streaming-message-tariq" // Clave única para el mensaje de streaming
                 style={{
                   alignSelf: 'flex-start',
                   background: assistantBubbleBg,
                   color: assistantBubbleText,
-                  padding: '0.75rem 1rem',
-                  borderRadius: '1.25rem',
-                  borderTopLeftRadius: '0.5rem',
-                  borderTopRightRadius: '1.25rem',
+                  padding: '0', // Sin padding para streaming
+                  borderRadius: '0', // Sin border-radius para streaming
                   maxWidth: '100%',
                   boxShadow: assistantBubbleShadow,
                   position: 'relative',
@@ -1233,7 +1231,6 @@ export default function TariqPage() {
                 }}
               >
                 <MarkdownMessage text={streamingAssistantText} />
-                {/* No save button for streaming message */}
               </div>
           )}
 
@@ -1351,7 +1348,7 @@ export default function TariqPage() {
                       flexShrink: 0,
                       userSelect: 'none',
                     }}
-                    title="Eliminar adjunto"
+                    title="Remove attachment"
                   >
                     <XCircle size={14} />
                   </button>
@@ -1382,7 +1379,7 @@ export default function TariqPage() {
               }}
               onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
               onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-              title="Adjuntar archivo"
+              title="Attach file"
             >
               <Paperclip size={24} />
             </button>
@@ -1392,7 +1389,7 @@ export default function TariqPage() {
               ref={inputRef}
               name="msg"
               placeholder={t('tariqPage.typeQuestionPlaceholder')}
-              disabled={loading || !!showActionModal} // Deshabilitar si el modal está abierto
+              disabled={loading || !!showActionModal} // Disable if modal is open
               rows={1}
               style={{
                 flex: 1,
@@ -1435,20 +1432,19 @@ export default function TariqPage() {
                   ? handleCancelResponse
                   : handleSubmit
               }
-              // El botón SÓLO se deshabilita si hay un modal de acción abierto
-              disabled={!!showActionModal}
+              disabled={!!showActionModal} // Button is ONLY disabled if action modal is open
               style={{
-                background: tariqGradient, // Usar el degradado para el botón de envío
+                background: tariqGradient, // Use Tariq's gradient for send button
                 color: '#fff',
                 border: 'none',
                 padding: '0.8rem',
                 borderRadius: loading || streamingAssistantText !== null ? '0.75rem' : '50%',
-                width: '48px', // Tamaño aumentado
-                height: '48px', // Tamaño aumentado
+                width: '48px', // Increased size
+                height: '48px', // Increased size
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                cursor: !!showActionModal ? 'not-allowed' : 'pointer', // Cursor pointer siempre que no haya un modal
+                cursor: !!showActionModal ? 'not-allowed' : 'pointer', // Pointer cursor always unless modal is open
                 boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                 transition: 'all 0.2s ease',
                 flexShrink: 0,
@@ -1468,7 +1464,7 @@ export default function TariqPage() {
               }}
             >
               {loading || streamingAssistantText !== null ? (
-                // Icono de cuadrado para "parar"
+                // Square icon for "stop"
                 <div style={{
                   width: '20px',
                   height: '20px',
@@ -1476,7 +1472,7 @@ export default function TariqPage() {
                   borderRadius: '2px',
                 }} />
               ) : (
-                // Icono original de avión de papel
+                // Original paper plane icon
                 <Send size={22} />
               )}
             </button>
@@ -1535,8 +1531,9 @@ export default function TariqPage() {
                 onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
                 onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
               >
-                <Image size={20} /> Imágenes
+                <Image size={20} /> Images
               </button>
+              {/* You can add more attachment options here */}
             </div>
           )}
         </form>
@@ -1566,7 +1563,7 @@ export default function TariqPage() {
             backdropFilter: 'blur(5px)',
             animation: 'fadeIn 0.3s forwards',
           }}
-          onClick={() => setSelectedImage(null)} // Cerrar al hacer clic fuera de la imagen
+          onClick={() => setSelectedImage(null)} // Close on clicking outside the image
         >
           <style>{`
             @keyframes fadeIn {
@@ -1576,7 +1573,7 @@ export default function TariqPage() {
           `}</style>
           <img
             src={selectedImage}
-            alt="Vista previa de la imagen"
+            alt="Image preview"
             style={{
               maxWidth: '90%',
               maxHeight: '90%',
@@ -1586,7 +1583,7 @@ export default function TariqPage() {
               userSelect: 'none',
               animation: 'zoomIn 0.3s forwards',
             }}
-            onClick={(e) => e.stopPropagation()} // Evitar que el clic en la imagen cierre el modal
+            onClick={(e) => e.stopPropagation()} // Prevent click on image from closing modal
           />
           <style>{`
             @keyframes zoomIn {

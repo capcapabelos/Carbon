@@ -1,14 +1,18 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
+// Eliminados Plus, Check, ThumbsUp, ThumbsDown, RefreshCcw, Copy de aquí ya que MessageActions los usa
+import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react'; 
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
-import { useLanguage } from '@/context/LanguageContext';
+import { useLanguage } from '@/context/LanguageContext'; // ⭐ VERIFICA ESTA RUTA SI TU CONTEXTO ESTÁ EN OTRA SUBCARPETA (e.g. '@/context/language/LanguageContext') ⭐
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
+
+// Importar el componente MessageActions (que ya tenemos perfectamente configurado)
+import MessageActions from '@/components/dashboard/MessageActions';
 
 // 1. Importar ActionModalState
 import type { ActionModalState } from '@/lib/ai/types';
@@ -30,15 +34,15 @@ import GoogleDriveShareFileModal from '@/components/dashboard/modals/GoogleDrive
 import GoogleDriveCreateFolderModal from '@/components/dashboard/modals/GoogleDriveCreateFolderModal';
 import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdateModal';
 
-
-// Interface extending ChatMessage to include file attachment info for the UI
+// Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
 interface ChatMessageWithFile extends ChatMessage {
-  fileAttachments?: { // CAMBIO: Ahora es un array para múltiples adjuntos
+  fileAttachments?: { 
     name: string;
     type: string;
-    previewUrl?: string; // Base64 URL for images or icon for documents
+    previewUrl?: string; // URL Base64 para imágenes o icono para documentos
   }[];
   isEphemeral?: boolean; // Propiedad para mensajes temporales/informativos (sin burbuja, pálido)
+  userFeedback?: 'like' | 'dislike' | null; // Añadido para feedback
 }
 
 // Interfaz para los argumentos iniciales que el LLM usó para la herramienta
@@ -121,7 +125,7 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
       onCancel={() => onModalAction('cancelled', undefined, modalState)} // Pasa `undefined` para `modifiedArgs` al cancelar
       actionDetails={detailsToPass}
       initialArgs={modalState.arguments}
-      t={t} // Pasa la función de traducción
+      t={t}
     />
   );
 };
@@ -132,12 +136,13 @@ export default function ThaliaPage() {
   const { user, isLoaded } = useUser();
   const { t } = useLanguage();
 
-  const assistantName = "Thalia"; // <--- Nombre del asistente: Thalia
-  const storeKey = 'pink'; // ⭐ CAMBIO: Clave de almacenamiento para Thalia ⭐
+  const assistantName = "Thalia";
+  const brainStoreKey = 'thalia'; // Original storeKey para Thalia
+  const savedMessagesStoreKey = 'blue'; // ⭐ storeKey para mensajes guardados en el Brain general ⭐
 
   const [messages, setMessages] = useState<ChatMessageWithFile[]>([
     {
-      role: 'thalia', // <--- Rol del asistente
+      role: 'thalia',
       content: t('thaliaPage.initialGreeting', { assistantName: assistantName }),
     },
   ]);
@@ -147,26 +152,23 @@ export default function ThaliaPage() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // messageRefs ajustado para el nuevo esquema de claves y posibles bloques de archivo
   const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
 
-  // Referencia para el AbortController para cancelar peticiones fetch.
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
+  // ⭐ ELIMINADO: saveAnimationStatus ya no se gestiona aquí, sino en MessageActions.tsx
+  // const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
 
-  // Estado para controlar el modal de acción
   const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
 
-  // Ahora son arrays para múltiples archivos y previsualizaciones
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
-  const [selectedImage, setSelectedImage] = useState<string | null>(null); // NUEVO ESTADO para el modal de imagen en grande
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
 
-  // ⭐ CAMBIO: Colores de Thalia (Rosado/Magenta) ⭐
+  // Colores específicos para Thalia
   const primaryColor = '#EC4899'; // Rosado principal
   const thaliaGradient = 'linear-gradient(135deg, #EC4899, #F472B6)'; // Un degradado rosado
   const accentColor = darkMode ? '#DB2777' : '#BE185D'; // Rosado más oscuro para acentos
@@ -174,9 +176,9 @@ export default function ThaliaPage() {
   const userBubbleBg = thaliaGradient;
   const userBubbleText = '#fff';
 
-  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)';
+  const assistantBubbleBg = 'transparent'; // Fondo transparente para el asistente
   const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
-  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)';
+  const assistantBubbleShadow = 'none'; // Sin sombra para el asistente
 
   const pageBg = darkMode ? '#171717' : '#F9FAFB';
   const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
@@ -208,18 +210,16 @@ export default function ThaliaPage() {
     }
   }, [messages, loading, streamingAssistantText, showActionModal]);
 
-  // Función para guardar en el Brain
+  // Función para guardar en el Brain (USA EL NUEVO savedMessagesStoreKey)
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
       console.error('Error: Usuario no autenticado o ID no disponible para guardar en Brain.');
       return;
     }
 
-    setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: true }));
-
     const body = {
       userId: user.id,
-      storeKey: storeKey,
+      storeKey: savedMessagesStoreKey, // ⭐ MODIFICACIÓN CLAVE: Ahora siempre usa 'blue' ⭐
       type: 'text',
       title: `Mensaje de ${assistantName} - ${new Date().toLocaleTimeString()}`,
       content: text,
@@ -247,9 +247,7 @@ export default function ThaliaPage() {
     } catch (err) {
       console.error('❌ Error de red o al procesar la respuesta al guardar en Brain:', err);
     } finally {
-      setTimeout(() => {
-        setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: false }));
-      }, 800);
+      // La animación se maneja completamente en MessageActions.tsx
     }
   };
 
@@ -297,24 +295,21 @@ export default function ThaliaPage() {
     }
   };
 
-  // ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Puntos 2 y 3): Función para cancelar la respuesta del asistente ⭐
   const handleCancelResponse = () => {
     if (abortControllerRef.current) {
       console.log("ℹ️ Frontend: Abortando la solicitud de respuesta del asistente.");
-      abortControllerRef.current.abort(); // Llama a abort() en la controladora
-      setLoading(false); // Detener el indicador de carga inmediatamente
-      setStreamingAssistantText(null); // Ocultar la burbuja de streaming en tiempo real inmediatamente
-      // La consolidación del contenido final (o el mensaje efímero) se hará en el catch de fetch
+      abortControllerRef.current.abort();
+      setLoading(false);
+      setStreamingAssistantText(null);
     }
   };
 
-  // Manejador para la acción del modal (confirmar/cancelar)
   const handleModalCloseAndAssistantResponse = async (
     status: 'confirmed' | 'cancelled',
     modifiedArgs?: ModifiedToolArgs,
     originalModalState?: ActionModalState
   ) => {
-    setShowActionModal(null); 
+    setShowActionModal(null);
 
     if (!user || !user.id || !originalModalState) {
         console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante para generar respuesta tras confirmación/cancelación.');
@@ -322,17 +317,16 @@ export default function ThaliaPage() {
         return;
     }
 
-    setLoading(true); 
-    setStreamingAssistantText(null); 
+    setLoading(true);
+    setStreamingAssistantText(null);
 
     let accumulatedContent = '';
     const currentUserId = user.id;
 
-    // Crea un nuevo AbortController para cada nueva solicitud.
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    const filesToSendProcessed: { base64: string; name: string; type: string; }[] = []; 
+    const filesToSendProcessed: { base64: string; name: string; type: string; }[] = [];
     if (attachedFiles.length > 0) {
         const fileReadingPromises = attachedFiles.map(file => {
             return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
@@ -445,28 +439,23 @@ export default function ThaliaPage() {
               } catch (readError: any) {
                 if (readError.name === 'AbortError') {
                   console.log("ℹ️ Lectura del stream abortada durante handleModalCloseAndAssistantResponse.");
-                  // El contenido acumulado se mantiene y se procesará en el bloque catch(AbortError) externo.
                 } else {
                   throw readError;
                 }
               }
             };
-            await readStream(); // Esperar la lectura (completa o abortada)
+            await readStream();
 
-            // Si el stream terminó sin AbortError, el contenido se añade aquí normalmente.
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
             setStreamingAssistantText(null);
             setLoading(false);
         }
     } catch (error: any) {
-        // ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Punto 3): Manejar AbortError específicamente y consolidar contenido ⭐
         if (error.name === 'AbortError') {
             console.log("ℹ️ Solicitud de asistente abortada por el usuario.");
-            // Si hay contenido acumulado (streamingAssistantText antes de abortar), consolidarlo en messages.
             if (accumulatedContent.trim().length > 0) {
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
             } else {
-                // Si no había contenido (solo loading dots), añadir el mensaje efímero.
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('thaliaPage.responseStopped'), isEphemeral: true }]);
             }
         } else {
@@ -483,12 +472,12 @@ export default function ThaliaPage() {
                 return newMessages;
             });
         }
-        setStreamingAssistantText(null); // Siempre limpiar streamingAssistantText en caso de error/aborto
+        setStreamingAssistantText(null);
         setLoading(false);
     } finally {
         setAttachedFiles([]);
         setAttachedFilePreviews([]);
-        abortControllerRef.current = null; // Limpiar la referencia al AbortController
+        abortControllerRef.current = null;
     }
   };
 
@@ -496,7 +485,7 @@ export default function ThaliaPage() {
   // Manejador para el envío del formulario de chat
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setShowActionModal(null); // Limpiar cualquier modal activo
+    setShowActionModal(null);
     const value = inputRef.current?.value.trim();
     const trimmedValue = value || '';
 
@@ -512,7 +501,6 @@ export default function ThaliaPage() {
     let userMessage: ChatMessageWithFile;
     const contentParts: ContentPart[] = [];
     const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
-    // Corregida la definición de 'filesToSend' aquí
     const filesToSend: { base64: string; name: string; type: string; }[] = [];
 
     if (trimmedValue) {
@@ -565,9 +553,9 @@ export default function ThaliaPage() {
     });
 
     userMessage = {
-        role: 'user',
-        content: contentParts,
-        fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
+      role: 'user',
+      content: contentParts,
+      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
     };
 
     setMessages(prev => [...prev, userMessage]);
@@ -580,7 +568,6 @@ export default function ThaliaPage() {
 
     let accumulatedContent = '';
 
-    // Crea un nuevo AbortController para esta solicitud.
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
@@ -604,13 +591,13 @@ export default function ThaliaPage() {
       }
 
 
-      const res = await fetch('/api/thalia', { // ⭐ CAMBIO/AJUSTE IMPLEMENTADO: Ruta a /api/thalia ⭐
+      const res = await fetch('/api/thalia', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body),
-        signal: controller.signal, // Vincula la señal de aborto a la petición
+        signal: controller.signal,
       });
 
       if (!res.ok) {
@@ -650,9 +637,8 @@ export default function ThaliaPage() {
           }
         };
 
-        await readStream(); // Esperar la lectura (completa o abortada)
+        await readStream();
 
-        // Si el stream terminó sin AbortError, el contenido se añade aquí normalmente.
         setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
         setStreamingAssistantText(null);
         setLoading(false);
@@ -664,14 +650,11 @@ export default function ThaliaPage() {
       }
 
     } catch (error: any) {
-      // ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Punto 3): Manejar AbortError específicamente y consolidar contenido ⭐
       if (error.name === 'AbortError') {
         console.log("ℹ️ Solicitud de asistente abortada por el usuario.");
-        // Si hay contenido acumulado (streamingAssistantText antes de abortar), consolidarlo en messages.
         if (accumulatedContent.trim().length > 0) {
           setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
         } else {
-          // Si no había contenido (solo loading dots), añadir el mensaje efímero.
           setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('thaliaPage.responseStopped'), isEphemeral: true }]);
         }
       } else {
@@ -688,12 +671,12 @@ export default function ThaliaPage() {
           return newMessages;
         });
       }
-      setStreamingAssistantText(null); // Siempre limpiar streamingAssistantText en caso de error/aborto
+      setStreamingAssistantText(null);
       setLoading(false);
     } finally {
       setAttachedFiles([]);
       setAttachedFilePreviews([]);
-      abortControllerRef.current = null; // Limpiar la referencia al AbortController
+      abortControllerRef.current = null;
     }
   };
 
@@ -703,13 +686,12 @@ export default function ThaliaPage() {
       { role: 'thalia', content: t('thaliaPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
-    setSaveAnimationStatus({});
+    // No es necesario setSaveAnimationStatus aquí
     setStreamingAssistantText(null);
     setAttachedFiles([]);
     setAttachedFilePreviews([]);
     setSelectedImage(null);
-    setShowActionModal(null); // Limpiar cualquier modal activo al iniciar nuevo chat
-    // Asegurarse de abortar cualquier solicitud activa al iniciar un nuevo chat
+    setShowActionModal(null);
     if (abortControllerRef.current) {
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
@@ -779,11 +761,7 @@ export default function ThaliaPage() {
     );
   }
 
-  // Los mensajes a renderizar son solo los que ya han sido finalizados.
-  // El mensaje de streaming en vivo se maneja por separado en el JSX.
   const allMessagesToRender = [...messages];
-
-  // Color pálido para mensajes efímeros
   const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
 
   return (
@@ -948,6 +926,7 @@ export default function ThaliaPage() {
             paddingRight: '0.5rem',
             scrollbarWidth: 'thin',
             scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+            WebkitOverflowScrolling: 'touch',
           }}
         >
           <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1rem', color: textColor }}>{t('thaliaPage.historyTitle')}</h4>
@@ -1142,19 +1121,18 @@ export default function ThaliaPage() {
                   <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
                 </div>
               ) : (
-                // Lógica de burbuja de chat existente
                 ((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !(msg.fileAttachments && msg.fileAttachments.length > 0)) && (
                   <div
                     style={{
                       alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                      background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
+                      background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg, // Aplicado el nuevo fondo sutil
                       color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
                       padding: '0.75rem 1rem',
                       borderRadius: '1.25rem',
                       borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
                       borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
                       maxWidth: '100%',
-                      boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
+                      boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, // Aplicada la nueva sombra sutil
                       position: 'relative',
                       transition: 'all 0.2s ease',
                       fontSize: isMobile ? '0.95rem' : 'inherit',
@@ -1168,60 +1146,75 @@ export default function ThaliaPage() {
                           : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
                       }
                     />
-                    {msg.role !== 'user' && (
-                      <button
-                        onClick={() => saveToBrain(
-                          typeof msg.content === 'string'
-                            ? msg.content
-                            : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(''),
-                          i
-                        )}
-                        title="Guardar en Brain"
-                        style={{
-                          position: 'absolute',
-                          bottom: '-8px',
-                          right: '-8px',
-                          backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'),
-                          color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'),
-                          borderRadius: '50%',
-                          padding: '6px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          border: 'none',
-                          cursor: 'pointer',
-                          boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
-                          transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
-                          transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)',
-                          userSelect: 'none',
-                        }}
-                        onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(0.9)')}
-                        onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
-                        onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
-                      >
-                        {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />}
-                      </button>
-                    )}
                   </div>
                 )
+              )}
+
+              {/* Componente MessageActions para mensajes del asistente */}
+              {msg.role !== 'user' && !msg.isEphemeral && (
+                <MessageActions
+                  messageContent={
+                    typeof msg.content === 'string'
+                      ? msg.content
+                      : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
+                  }
+                  messageId={i}
+                  onRegenerate={() => {
+                    const lastUserMessage = allMessagesToRender.filter((m, idx) => m.role === 'user' && idx < i).pop();
+
+                    if (lastUserMessage) {
+                      const textContent = typeof lastUserMessage.content === 'string'
+                        ? lastUserMessage.content
+                        : lastUserMessage.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('');
+
+                      if (textContent) {
+                        setMessages(prev => prev.filter((_, idx) => idx < i));
+                        if (inputRef.current) {
+                           inputRef.current.value = textContent;
+                           handleSubmit({ preventDefault: () => {} } as React.FormEvent);
+                        }
+                      } else {
+                        alert(t('thaliaPage.noPreviousTextMessageToRegenerate') || "No hay mensaje de texto anterior para regenerar.");
+                      }
+                    } else {
+                        alert(t('thaliaPage.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar.");
+                    }
+                  }}
+                  onShare={(contentToShare) => {
+                    if (navigator.share) {
+                      navigator.share({
+                        title: t('thaliaPage.shareTitle') || 'Message from Thalia',
+                        text: contentToShare,
+                      }).catch((error) => console.error('Error al compartir:', error));
+                    } else {
+                      navigator.clipboard.writeText(contentToShare);
+                    }
+                  }}
+                  currentUserFeedback={msg.userFeedback}
+                  onSendFeedback={(id, feedback) => {
+                    setMessages(prev =>
+                      prev.map((message, idx) =>
+                        idx === id ? { ...message, userFeedback: feedback } : message
+                      )
+                    );
+                    console.log(`Feedback for message ${id}: ${feedback}`);
+                  }}
+                  onSaveToBrain={saveToBrain}
+                />
               )}
             </div>
           ))}
 
           {/* Renderizado condicional del texto de streaming EN VIVO (fuera del map) */}
-          {/* Este div muestra el texto que se está streameando actualmente y desaparecerá al finalizar o abortar,
-              momento en el cual el contenido se consolidará en el array `messages` */}
-          {streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
+          {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
               <div
                 key="streaming-message-thalia" // Clave única para el mensaje de streaming
                 style={{
                   alignSelf: 'flex-start',
                   background: assistantBubbleBg,
                   color: assistantBubbleText,
-                  padding: '0.75rem 1rem',
-                  borderRadius: '1.25rem',
-                  borderTopLeftRadius: '0.5rem',
-                  borderTopRightRadius: '1.25rem',
+                  padding: '0', // Sin padding para streaming
+                  borderRadius: '0', // Sin border-radius para streaming
                   maxWidth: '100%',
                   boxShadow: assistantBubbleShadow,
                   position: 'relative',
@@ -1231,7 +1224,6 @@ export default function ThaliaPage() {
                 }}
               >
                 <MarkdownMessage text={streamingAssistantText} />
-                {/* No hay botón de guardar para el mensaje que se está streameando */}
               </div>
           )}
 
@@ -1390,7 +1382,7 @@ export default function ThaliaPage() {
               ref={inputRef}
               name="msg"
               placeholder={t('thaliaPage.typeQuestionPlaceholder')}
-              disabled={loading || !!showActionModal} // Deshabilitar si el modal está abierto
+              disabled={loading || !!showActionModal}
               rows={1}
               style={{
                 flex: 1,
@@ -1433,7 +1425,6 @@ export default function ThaliaPage() {
                   ? handleCancelResponse
                   : handleSubmit
               }
-              // El botón SÓLO se deshabilita si hay un modal de acción abierto
               disabled={!!showActionModal}
               style={{
                 background: thaliaGradient, // Usar el degradado para el botón de envío
@@ -1474,7 +1465,7 @@ export default function ThaliaPage() {
                   borderRadius: '2px',
                 }} />
               ) : (
-                // Icono original de avión de papel
+                // Original paper plane icon
                 <Send size={22} />
               )}
             </button>

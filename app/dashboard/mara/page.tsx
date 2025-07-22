@@ -1,14 +1,18 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
+// Eliminados Plus, Check, ThumbsUp, ThumbsDown, RefreshCcw, Copy de aquí ya que MessageActions los usa
+import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react'; 
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
-import { useLanguage } from '@/context/LanguageContext';
+import { useLanguage } from '@/context/LanguageContext'; // ⭐ VERIFICA ESTA RUTA SI TU CONTEXTO ESTÁ EN OTRA SUBCARPETA (e.g. '@/context/language/LanguageContext') ⭐
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
+
+// Importar el componente MessageActions (que ya tenemos perfectamente configurado)
+import MessageActions from '@/components/dashboard/MessageActions';
 
 // 1. Importar ActionModalState
 import type { ActionModalState } from '@/lib/ai/types';
@@ -39,6 +43,7 @@ interface ChatMessageWithFile extends ChatMessage {
     previewUrl?: string; // URL Base64 para imágenes o icono para documentos
   }[];
   isEphemeral?: boolean; // Propiedad para mensajes temporales/informativos (sin burbuja, pálido)
+  userFeedback?: 'like' | 'dislike' | null; // Añadido para feedback
 }
 
 // Interfaz para los argumentos iniciales que el LLM usó para la herramienta
@@ -122,7 +127,7 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
       onCancel={() => onModalAction('cancelled', undefined, modalState)} // Pasa `undefined` para `modifiedArgs` al cancelar
       actionDetails={detailsToPass}
       initialArgs={modalState.arguments}
-      t={t} // Pasa la función de traducción
+      t={t}
     />
   );
 };
@@ -134,12 +139,13 @@ export default function MaraPage() {
   const { user, isLoaded } = useUser();
   const { t } = useLanguage();
 
-  const assistantName = "Mara"; // <--- Nombre del asistente: Mara
-  const storeKey = 'blue'; // O el storeKey que uses para Mara
+  const assistantName = "Mara";
+  const brainStoreKey = 'mara'; // Original storeKey para Mara
+  const savedMessagesStoreKey = 'blue'; // ⭐ storeKey para mensajes guardados en el Brain general ⭐
 
   const [messages, setMessages] = useState<ChatMessageWithFile[]>([
     {
-      role: 'mara', // <--- Rol del asistente
+      role: 'mara',
       content: t('maraPage.initialGreeting', { assistantName: assistantName }),
     },
   ]);
@@ -149,19 +155,14 @@ export default function MaraPage() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // Nota: messageRefs se recalcula con la longitud del array de mensajes,
-  // incluyendo el mensaje de streaming si está presente.
   const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
 
-  // Referencia para el AbortController para cancelar peticiones fetch.
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
 
-  // Estado para controlar el modal de acción
   const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
 
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
@@ -176,9 +177,9 @@ export default function MaraPage() {
   const userBubbleBg = maraGradient;
   const userBubbleText = '#fff';
 
-  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)';
+  const assistantBubbleBg = 'transparent'; // Fondo transparente para el asistente
   const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
-  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)';
+  const assistantBubbleShadow = 'none'; // Sin sombra para el asistente
 
   const pageBg = darkMode ? '#171717' : '#F9FAFB';
   const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
@@ -210,18 +211,16 @@ export default function MaraPage() {
     }
   }, [messages, loading, streamingAssistantText, showActionModal]);
 
-  // Función para guardar en el Brain
+  // Función para guardar en el Brain (USA EL NUEVO savedMessagesStoreKey)
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
       console.error('Error: Usuario no autenticado o ID no disponible para guardar en Brain.');
       return;
     }
 
-    setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: true }));
-
     const body = {
       userId: user.id,
-      storeKey: storeKey,
+      storeKey: savedMessagesStoreKey, // ⭐ MODIFICACIÓN CLAVE: Ahora siempre usa 'blue' ⭐
       type: 'text',
       title: `Mensaje de ${assistantName} - ${new Date().toLocaleTimeString()}`,
       content: text,
@@ -249,9 +248,7 @@ export default function MaraPage() {
     } catch (err) {
       console.error('❌ Error de red o al procesar la respuesta al guardar en Brain:', err);
     } finally {
-      setTimeout(() => {
-        setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: false }));
-      }, 800);
+      // La animación se maneja completamente en MessageActions.tsx
     }
   };
 
@@ -300,24 +297,21 @@ export default function MaraPage() {
     }
   };
 
-  // ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Puntos 2 y 3): Función para cancelar la respuesta del asistente ⭐
   const handleCancelResponse = () => {
     if (abortControllerRef.current) {
       console.log("ℹ️ Frontend: Abortando la solicitud de respuesta del asistente.");
-      abortControllerRef.current.abort(); // Llama a abort() en la controladora
-      setLoading(false); // Detener el indicador de carga inmediatamente
-      setStreamingAssistantText(null); // Ocultar la burbuja de streaming en tiempo real inmediatamente
-      // La consolidación del contenido final (o el mensaje efímero) se hará en el catch de fetch
+      abortControllerRef.current.abort();
+      setLoading(false);
+      setStreamingAssistantText(null);
     }
   };
 
-  // Manejador para la acción del modal (confirmar/cancelar)
   const handleModalCloseAndAssistantResponse = async (
     status: 'confirmed' | 'cancelled',
     modifiedArgs?: ModifiedToolArgs,
     originalModalState?: ActionModalState
   ) => {
-    setShowActionModal(null); 
+    setShowActionModal(null);
 
     if (!user || !user.id || !originalModalState) {
         console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante para generar respuesta tras confirmación/cancelación.');
@@ -325,17 +319,16 @@ export default function MaraPage() {
         return;
     }
 
-    setLoading(true); 
-    setStreamingAssistantText(null); 
+    setLoading(true);
+    setStreamingAssistantText(null);
 
     let accumulatedContent = '';
     const currentUserId = user.id;
 
-    // Crea un nuevo AbortController para cada nueva solicitud.
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    const filesToSendProcessed: { base64: string; name: string; type: string; }[] = []; 
+    const filesToSendProcessed: { base64: string; name: string; type: string; }[] = [];
     if (attachedFiles.length > 0) {
         const fileReadingPromises = attachedFiles.map(file => {
             return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
@@ -415,7 +408,7 @@ export default function MaraPage() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(requestBody),
-            signal: controller.signal, // Vincula la señal de aborto a la petición
+            signal: controller.signal,
         });
 
         if (!res.ok) {
@@ -432,12 +425,11 @@ export default function MaraPage() {
             setLoading(false);
             return;
         } else {
-            // Manejar la respuesta como un stream de texto
             const reader = res.body!.getReader();
             const decoder = new TextDecoder();
 
             const readStream = async () => {
-              try { 
+              try {
                 while (true) {
                   const { done, value } = await reader.read();
                   if (done) { break; }
@@ -448,32 +440,27 @@ export default function MaraPage() {
               } catch (readError: any) {
                 if (readError.name === 'AbortError') {
                   console.log("ℹ️ Lectura del stream abortada durante handleModalCloseAndAssistantResponse.");
-                  // El contenido acumulado se mantiene y se procesará en el bloque catch(AbortError) externo.
                 } else {
-                  throw readError; 
+                  throw readError;
                 }
               }
             };
-            await readStream(); // Esperar la lectura (completa o abortada)
+            await readStream();
 
-            // Si el stream terminó sin AbortError, el contenido se añade aquí normalmente.
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-            setStreamingAssistantText(null); 
+            setStreamingAssistantText(null);
             setLoading(false);
         }
     } catch (error: any) {
-        // ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Punto 3): Manejar AbortError específicamente y consolidar contenido ⭐
         if (error.name === 'AbortError') {
             console.log("ℹ️ Solicitud de asistente abortada por el usuario.");
-            // Si hay contenido acumulado (streamingAssistantText antes de abortar), consolidarlo en messages.
             if (accumulatedContent.trim().length > 0) {
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
             } else {
-                // Si no había contenido (solo loading dots), añadir el mensaje efímero.
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.responseStopped'), isEphemeral: true }]);
             }
         } else {
-            console.error('❌ Error generating assistant response after modal:', error);
+            console.error('❌ Error fetching stream or processing response:', error);
             setMessages(prev => {
                 const newMessages = [...prev];
                 const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
@@ -486,20 +473,20 @@ export default function MaraPage() {
                 return newMessages;
             });
         }
-        setStreamingAssistantText(null); // Siempre limpiar streamingAssistantText en caso de error/aborto
+        setStreamingAssistantText(null);
         setLoading(false);
     } finally {
         setAttachedFiles([]);
         setAttachedFilePreviews([]);
-        abortControllerRef.current = null; // Limpiar la referencia al AbortController
+        abortControllerRef.current = null;
     }
-};
+  };
 
 
   // Manejador para el envío del formulario de chat
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setShowActionModal(null); // Limpiar cualquier modal activo
+    setShowActionModal(null);
     const value = inputRef.current?.value.trim();
     const trimmedValue = value || '';
 
@@ -582,7 +569,6 @@ export default function MaraPage() {
 
     let accumulatedContent = '';
 
-    // Crea un nuevo AbortController para esta solicitud.
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
@@ -605,13 +591,13 @@ export default function MaraPage() {
         body.files = filesToSend;
       }
 
-      const res = await fetch('/api/mara', { // ⭐ CAMBIO/AJUSTE IMPLEMENTADO: Ruta a /api/mara ⭐
+      const res = await fetch('/api/mara', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body),
-        signal: controller.signal, // Vincula la señal de aborto a la petición
+        signal: controller.signal,
       });
 
       if (!res.ok) {
@@ -632,7 +618,7 @@ export default function MaraPage() {
         const decoder = new TextDecoder();
 
         const readStream = async () => {
-          try { 
+          try {
             while (true) {
               const { done, value } = await reader.read();
               if (done) {
@@ -646,16 +632,15 @@ export default function MaraPage() {
             if (readError.name === 'AbortError') {
               console.log("ℹ️ Lectura del stream abortada durante handleSubmit.");
             } else {
-              throw readError; 
+              throw readError;
             }
           }
         };
 
-        await readStream(); // Esperar la lectura (completa o abortada)
+        await readStream();
 
-        // Si el stream terminó sin AbortError, el contenido se añade aquí normalmente.
         setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-        setStreamingAssistantText(null); 
+        setStreamingAssistantText(null);
         setLoading(false);
 
         if (trimmedValue && trimmedValue.length > 8) {
@@ -665,36 +650,33 @@ export default function MaraPage() {
       }
 
     } catch (error: any) {
-        // ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Punto 3): Manejar AbortError específicamente y consolidar contenido ⭐
-        if (error.name === 'AbortError') {
-            console.log("ℹ️ Solicitud de asistente abortada por el usuario.");
-            // Si hay contenido acumulado (streamingAssistantText antes de abortar), consolidarlo en messages.
-            if (accumulatedContent.trim().length > 0) {
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-            } else {
-                // Si no había contenido (solo loading dots), añadir el mensaje efímero.
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.responseStopped'), isEphemeral: true }]);
-            }
+      if (error.name === 'AbortError') {
+        console.log("ℹ️ Solicitud de asistente abortada por el usuario.");
+        if (accumulatedContent.trim().length > 0) {
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
         } else {
-            console.error('❌ Error fetching stream or processing response:', error);
-            setMessages(prev => {
-                const newMessages = [...prev];
-                const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
-                const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
-                if (!accumulatedContent.trim()) {
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
-                } else {
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
-                }
-                return newMessages;
-            });
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.responseStopped'), isEphemeral: true }]);
         }
-        setStreamingAssistantText(null); // Siempre limpiar streamingAssistantText en caso de error/aborto
-        setLoading(false);
+      } else {
+        console.error('❌ Error fetching stream or processing response:', error);
+        setMessages(prev => {
+          const newMessages = [...prev];
+          const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
+          const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
+          if (!accumulatedContent.trim()) {
+            newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
+          } else {
+            newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
+          }
+          return newMessages;
+        });
+      }
+      setStreamingAssistantText(null);
+      setLoading(false);
     } finally {
-        setAttachedFiles([]);
-        setAttachedFilePreviews([]);
-        abortControllerRef.current = null; // Limpiar la referencia al AbortController
+      setAttachedFiles([]);
+      setAttachedFilePreviews([]);
+      abortControllerRef.current = null;
     }
   };
 
@@ -704,13 +686,11 @@ export default function MaraPage() {
       { role: 'mara', content: t('maraPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
-    setSaveAnimationStatus({});
-    setStreamingAssistantText(null);
+    setStreamingAssistantText(null); // No es necesario setSaveAnimationStatus aquí
     setAttachedFiles([]);
     setAttachedFilePreviews([]);
     setSelectedImage(null);
-    setShowActionModal(null); // Limpiar cualquier modal activo al iniciar nuevo chat
-    // Asegurarse de abortar cualquier solicitud activa al iniciar un nuevo chat
+    setShowActionModal(null);
     if (abortControllerRef.current) {
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
@@ -766,15 +746,11 @@ export default function MaraPage() {
     );
   }
 
-  // Los mensajes a renderizar son solo los que ya han sido finalizados.
-  // El mensaje de streaming en vivo se maneja por separado en el JSX.
-  const allMessagesToRender = [...messages]; 
-
-  // Color pálido para mensajes efímeros
+  const allMessagesToRender = [...messages];
   const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
 
   return (
-    <div
+    <div // ⭐ CORRECCIÓN DE SINTAXIS JSX: Eliminado el ">" extra aquí. ⭐
       style={{
         display: 'flex',
         height: '100vh',
@@ -817,14 +793,14 @@ export default function MaraPage() {
         style={{
           width: isMobile ? '100%' : '300px', minWidth: isMobile ? '100%' : '280px',
           height: isMobile ? '100vh' : '100%',
-          position: isMobile ? 'fixed' : 'relative',
+          position: 'fixed',
           top: 0, left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
           background: sidebarBg, color: textColor, padding: '2rem 1.5rem',
           display: 'flex', flexDirection: 'column',
           borderRight: isMobile ? 'none' : `1px solid ${borderColor}`,
           transition: 'left 0.3s ease, background 0.3s ease, color 0.3s ease, border-color 0.3s ease',
-          zIndex: 100, boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none', flexShrink: 0,
-          overflowY: isMobile ? 'auto' : 'hidden',
+          zIndex: 100, boxShadow: '0 0 20px rgba(0,0,0,0.3)', flexShrink: 0,
+          overflowY: 'auto',
         }}
       >
         {isMobile && (
@@ -847,10 +823,10 @@ export default function MaraPage() {
         <div>
           <div
             style={{
-              width: '100%', height: '160px', backgroundColor: darkMode ? '#2d3748' : '#fff',
+              width: '100%', height: '160px', backgroundColor: darkMode ? '#262626' : '#FFFFFF',
               borderRadius: '1.25rem', marginBottom: '1.5rem', display: 'flex', alignItems: 'center',
               justifyContent: 'center', fontWeight: 600, fontSize: '1.1rem',
-              color: darkMode ? '#a0aec0' : '#6B7280', boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
+              color: darkMode ? '#A0A0A0' : '#6B7280', boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
               transition: 'background-color 0.3s ease, color 0.3s ease',
             }}
           >
@@ -868,7 +844,7 @@ export default function MaraPage() {
               marginTop: '2rem', marginBottom: '1rem', padding: '0.8rem 1.25rem',
               background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff',
               color: darkMode ? '#fff' : primaryColor, borderRadius: '0.75rem',
-              border: `1px solid ${darkMode ? '#4a5568' : accentColor}`, 
+              border: `1px solid ${darkMode ? '#4a5568' : accentColor}`,
               fontWeight: 600, cursor: 'pointer', width: '100%', display: 'flex',
               alignItems: 'center', justifyContent: 'center', gap: '0.5rem',
               transition: 'all 0.2s ease', boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
@@ -934,7 +910,7 @@ export default function MaraPage() {
           flex: 1,
           display: isMobile && showMobileSidebar ? 'none' : 'flex',
           flexDirection: 'column',
-          padding: isMobile ? '1rem' : '2.5rem 3rem',
+          padding: '2.5rem 3rem',
           paddingTop: isMobile ? '1rem' : '2.5rem',
           background: pageBg,
           transition: 'background 0.3s ease',
@@ -976,8 +952,8 @@ export default function MaraPage() {
               style={{
                 display: 'flex', flexDirection: 'column', gap: '0.5rem',
                 alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'), 
-                width: msg.isEphemeral ? 'fit-content' : 'auto', 
+                maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'),
+                width: msg.isEphemeral ? 'fit-content' : 'auto',
               }}
             >
               {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
@@ -1031,10 +1007,10 @@ export default function MaraPage() {
               )}
 
               {msg.isEphemeral ? (
-                <div 
+                <div
                   style={{
-                    alignSelf: 'center', 
-                    color: ephemeralMessageColor, 
+                    alignSelf: 'center',
+                    color: ephemeralMessageColor,
                     fontSize: '0.85rem',
                     padding: '0.2rem 0.5rem',
                     borderRadius: '0.5rem',
@@ -1042,7 +1018,7 @@ export default function MaraPage() {
                     textAlign: 'center',
                     fontStyle: 'italic',
                     width: '100%',
-                    maxWidth: '300px' 
+                    maxWidth: '300px'
                   }}
                 >
                   <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
@@ -1054,12 +1030,16 @@ export default function MaraPage() {
                       alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
                       background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
                       color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
-                      padding: '0.75rem 1rem', borderRadius: '1.25rem',
-                      borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
+                      padding: msg.role === 'user' ? '0.75rem 1rem' : '0',
+                      borderRadius: msg.role === 'user' ? '1.25rem' : '0',
+                      borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0',
                       borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
-                      maxWidth: '100%', boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
-                      position: 'relative', transition: 'all 0.2s ease',
-                      fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
+                      maxWidth: '100%',
+                      boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
+                      position: 'relative',
+                      transition: 'all 0.2s ease',
+                      fontSize: isMobile ? '0.95rem' : 'inherit',
+                      wordBreak: 'break-word',
                     }}
                   >
                     <MarkdownMessage
@@ -1069,51 +1049,75 @@ export default function MaraPage() {
                           : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
                       }
                     />
-                    {msg.role !== 'user' && (
-                      <button
-                        onClick={() => saveToBrain(
-                          typeof msg.content === 'string'
-                            ? msg.content
-                            : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(''),
-                          i
-                        )}
-                        title="Guardar en Brain"
-                        style={{
-                          position: 'absolute', bottom: '-8px', right: '-8px',
-                          backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'),
-                          color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'),
-                          borderRadius: '50%', padding: '6px', display: 'flex', alignItems: 'center',
-                          justifyContent: 'center', border: 'none', cursor: 'pointer',
-                          boxShadow: '0 2px 5px rgba(0,0,0,0.1)', transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
-                          transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)', userSelect: 'none',
-                        }}
-                        onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(0.9)')}
-                        onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
-                        onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
-                      >
-                        {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />}
-                      </button>
-                    )}
                   </div>
                 )
+              )}
+
+              {/* Componente MessageActions para mensajes del asistente */}
+              {msg.role !== 'user' && !msg.isEphemeral && (
+                <MessageActions
+                  messageContent={
+                    typeof msg.content === 'string'
+                      ? msg.content
+                      : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
+                  }
+                  messageId={i}
+                  onRegenerate={() => {
+                    const lastUserMessage = allMessagesToRender.filter((m, idx) => m.role === 'user' && idx < i).pop();
+
+                    if (lastUserMessage) {
+                      const textContent = typeof lastUserMessage.content === 'string'
+                        ? lastUserMessage.content
+                        : lastUserMessage.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('');
+
+                      if (textContent) {
+                        setMessages(prev => prev.filter((_, idx) => idx < i));
+                        if (inputRef.current) {
+                           inputRef.current.value = textContent;
+                           handleSubmit({ preventDefault: () => {} } as React.FormEvent);
+                        }
+                      } else {
+                        alert(t('maraPage.noPreviousTextMessageToRegenerate') || "No hay mensaje de texto anterior para regenerar.");
+                      }
+                    } else {
+                        alert(t('maraPage.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar.");
+                    }
+                  }}
+                  onShare={(contentToShare) => {
+                    if (navigator.share) {
+                      navigator.share({
+                        title: t('maraPage.shareTitle') || 'Mensaje de Mara',
+                        text: contentToShare,
+                      }).catch((error) => console.error('Error al compartir:', error));
+                    } else {
+                      navigator.clipboard.writeText(contentToShare);
+                    }
+                  }}
+                  currentUserFeedback={msg.userFeedback}
+                  onSendFeedback={(id, feedback) => {
+                    setMessages(prev =>
+                      prev.map((message, idx) =>
+                        idx === id ? { ...message, userFeedback: feedback } : message
+                      )
+                    );
+                    console.log(`Feedback para mensaje ${id}: ${feedback}`);
+                  }}
+                  onSaveToBrain={saveToBrain}
+                />
               )}
             </div>
           ))}
 
-          {/* ⭐ CAMBIO IMPLEMENTADO (Punto 3): Renderizado condicional del texto de streaming EN VIVO (fuera del map) ⭐ */}
-          {/* Este div muestra el texto que se está streameando actualmente y desaparecerá al finalizar o abortar,
-              momento en el cual el contenido se consolidará en el array `messages` */}
-          {streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
+          {/* Renderizado condicional del texto de streaming EN VIVO (fuera del map) */}
+          {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
               <div
-                key="streaming-message-mara" // Clave única para el mensaje de streaming
+                key="streaming-message-mara"
                 style={{
                   alignSelf: 'flex-start',
                   background: assistantBubbleBg,
                   color: assistantBubbleText,
-                  padding: '0.75rem 1rem',
-                  borderRadius: '1.25rem',
-                  borderTopLeftRadius: '0.5rem',
-                  borderTopRightRadius: '1.25rem',
+                  padding: '0',
+                  borderRadius: '0',
                   maxWidth: '100%',
                   boxShadow: assistantBubbleShadow,
                   position: 'relative',
@@ -1123,18 +1127,17 @@ export default function MaraPage() {
                 }}
               >
                 <MarkdownMessage text={streamingAssistantText} />
-                {/* No hay botón de guardar para el mensaje que se está streameando */}
               </div>
           )}
 
-          {loading && streamingAssistantText === null && !showActionModal && ( // ⭐ NO MOSTRAR TYPING SI HAY MODAL ⭐
+          {loading && streamingAssistantText === null && !showActionModal && (
             <div
               style={{
                 alignSelf: 'flex-start', background: assistantBubbleBg, color: assistantBubbleText,
                 padding: '0.75rem 1.25rem', borderRadius: '1.25rem', borderTopLeftRadius: '0.5rem',
                 maxWidth: isMobile ? '85%' : '50%', boxShadow: assistantBubbleShadow, display: 'flex',
                 gap: '0.5rem', alignItems: 'center', justifyContent: 'center',
-                textAlign: 'center',
+                whiteSpace: 'nowrap',
               }}
             >
               <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
@@ -1253,7 +1256,6 @@ export default function MaraPage() {
               }}
               onKeyDown={handleKeyDown}
             />
-            {/* ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Punto 1, 2 y 3): Lógica condicional para el botón de enviar/parar y tamaño ⭐ */}
             <button
               type={loading || streamingAssistantText !== null ? "button" : "submit"}
               onClick={
@@ -1261,29 +1263,17 @@ export default function MaraPage() {
                   ? handleCancelResponse
                   : handleSubmit
               }
-              // El botón SÓLO se deshabilita si hay un modal de acción abierto
-              disabled={!!showActionModal} 
+              disabled={!!showActionModal}
               style={{
                 background: maraGradient,
-                color: '#fff',
-                border: 'none',
-                padding: '0.8rem',
-                // Aumentar el tamaño del botón aún más
-                borderRadius: loading || streamingAssistantText !== null ? '0.75rem' : '50%', 
-                width: '48px', 
-                height: '48px', 
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                // Cursor pointer siempre que no haya un modal de acción
-                cursor: !!showActionModal ? 'not-allowed' : 'pointer',
-                boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
-                transition: 'all 0.2s ease',
-                flexShrink: 0,
-                userSelect: 'none',
+                color: '#fff', border: 'none', padding: '0.8rem',
+                borderRadius: loading || streamingAssistantText !== null ? '0.75rem' : '50%',
+                width: '48px', height: '48px', display: 'flex', alignItems: 'center',
+                justifyContent: 'center', cursor: !!showActionModal ? 'not-allowed' : 'pointer',
+                boxShadow: '0 4px 10px rgba(0,0,0,0.2)', transition: 'all 0.2s ease',
+                flexShrink: 0, userSelect: 'none',
               }}
               onMouseEnter={e => {
-                // La animación de hover solo si NO hay un modal de acción
                 if (!showActionModal) e.currentTarget.style.transform = 'scale(1.05)';
               }}
               onMouseLeave={e => {
@@ -1297,17 +1287,11 @@ export default function MaraPage() {
               }}
             >
               {loading || streamingAssistantText !== null ? (
-                // Icono de cuadrado para "parar"
                 <div style={{
-                  // Ajustar el tamaño del cuadrado interno aún más
-                  width: '20px', 
-                  height: '20px', 
-                  backgroundColor: 'white',
-                  borderRadius: '2px',
+                  width: '20px', height: '20px', backgroundColor: 'white', borderRadius: '2px',
                 }} />
               ) : (
-                // Icono original de avión de papel
-                <Send size={22} /> 
+                <Send size={22} />
               )}
             </button>
           </div>
@@ -1402,4 +1386,4 @@ export default function MaraPage() {
       )}
     </div>
   );
-} 
+}

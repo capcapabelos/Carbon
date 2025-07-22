@@ -1,14 +1,18 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
+// Eliminados Plus, Check, ThumbsUp, ThumbsDown, RefreshCcw, Copy de aquí ya que MessageActions los usa
+import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react'; 
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
-import { useLanguage } from '@/context/LanguageContext';
+import { useLanguage } from '@/context/LanguageContext'; // ⭐ VERIFICA ESTA RUTA SI TU CONTEXTO ESTÁ EN OTRA SUBCARPETA (e.g. '@/context/language/LanguageContext') ⭐
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
+
+// Importar el componente MessageActions (que ya tenemos perfectamente configurado)
+import MessageActions from '@/components/dashboard/MessageActions';
 
 // 1. Importar ActionModalState
 import type { ActionModalState } from '@/lib/ai/types';
@@ -30,15 +34,15 @@ import GoogleDriveShareFileModal from '@/components/dashboard/modals/GoogleDrive
 import GoogleDriveCreateFolderModal from '@/components/dashboard/modals/GoogleDriveCreateFolderModal';
 import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdateModal';
 
-
-// Interface extending ChatMessage to include file attachment info for the UI
+// Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
 interface ChatMessageWithFile extends ChatMessage {
-  fileAttachments?: { // CAMBIO: Ahora es un array para múltiples adjuntos
+  fileAttachments?: { 
     name: string;
     type: string;
-    previewUrl?: string; // Base64 URL for images or icon for documents
+    previewUrl?: string; // URL Base64 para imágenes o icono para documentos
   }[];
-  isEphemeral?: boolean; // Propiedad para mensajes temporales/informativos
+  isEphemeral?: boolean; // Propiedad para mensajes temporales/informativos (sin burbuja, pálido)
+  userFeedback?: 'like' | 'dislike' | null; // Añadido para feedback
 }
 
 // Interfaz para los argumentos iniciales que el LLM usó para la herramienta
@@ -85,6 +89,7 @@ interface ActionModalManagerProps {
 const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => {
   if (!modalState) return null;
 
+  // Mapeo de functionName a Componente de Modal
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
     createGoogleCalendarEvent: CalendarEventModal,
     createGmailDraft: GmailDraftModal,
@@ -109,13 +114,15 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     return null;
   }
 
+  // Determinar qué pasar como actionDetails
   const detailsToPass = modalState.result && modalState.result.action_details ? modalState.result.action_details : {};
 
+  // Pasa las props comunes y específicas
   return (
     <SpecificModal
-      isOpen={true}
+      isOpen={true} // Siempre abierto cuando modalState no es null y hay un componente
       onConfirm={(modifiedArgs: ModifiedToolArgs) => onModalAction('confirmed', modifiedArgs, modalState)}
-      onCancel={() => onModalAction('cancelled', undefined, modalState)}
+      onCancel={() => onModalAction('cancelled', undefined, modalState)} // Pasa `undefined` para `modifiedArgs` al cancelar
       actionDetails={detailsToPass}
       initialArgs={modalState.arguments}
       t={t}
@@ -130,7 +137,8 @@ export default function EchoPage() {
   const { t } = useLanguage();
 
   const assistantName = "Echo";
-  const storeKey = 'blue'; 
+  const brainStoreKey = 'echo'; // Original storeKey para Echo
+  const savedMessagesStoreKey = 'blue'; // ⭐ storeKey para mensajes guardados en el Brain general ⭐
 
   const [messages, setMessages] = useState<ChatMessageWithFile[]>([
     {
@@ -146,13 +154,14 @@ export default function EchoPage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
 
-  // Referencia para el AbortController para cancelar peticiones fetch.
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
+  // ⭐ ELIMINADO: saveAnimationStatus ya no se gestiona aquí, sino en MessageActions.tsx
+  // const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
+
   const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
 
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
@@ -167,9 +176,9 @@ export default function EchoPage() {
   const userBubbleBg = echoGradient;
   const userBubbleText = '#fff';
 
-  const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)';
+  const assistantBubbleBg = 'transparent'; // Fondo transparente para el asistente
   const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
-  const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)';
+  const assistantBubbleShadow = 'none'; // Sin sombra para el asistente
 
   const pageBg = darkMode ? '#171717' : '#F9FAFB';
   const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
@@ -177,6 +186,7 @@ export default function EchoPage() {
   const borderColor = darkMode ? '#333333' : '#D1D5DB';
   const modalBg = darkMode ? '#2d3748' : '#fff';
   const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
+
 
   useEffect(() => {
     const mediaQuery = window.matchMedia('(max-width: 767px)');
@@ -200,18 +210,16 @@ export default function EchoPage() {
     }
   }, [messages, loading, streamingAssistantText, showActionModal]);
 
-  // Función para guardar el texto del asistente en "Brain"
+  // Función para guardar en el Brain (USA EL NUEVO savedMessagesStoreKey)
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
       console.error('Error: User not authenticated or ID not available to save to Brain.');
       return;
     }
 
-    setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: true }));
-
     const body = {
       userId: user.id,
-      storeKey: storeKey,
+      storeKey: savedMessagesStoreKey, // ⭐ MODIFICACIÓN CLAVE: Ahora siempre usa 'blue' ⭐
       type: 'text',
       title: `Message from ${assistantName} - ${new Date().toLocaleTimeString()}`,
       content: text,
@@ -239,20 +247,18 @@ export default function EchoPage() {
     } catch (err) {
       console.error('❌ Network error or error processing response when saving to Brain:', err);
     } finally {
-      setTimeout(() => {
-        setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: false }));
-      }, 800);
+      // La animación se maneja completamente en MessageActions.tsx
     }
   };
 
-  // Manejador para el cambio de archivos en el input
+  // Manejador para el cambio de múltiples archivos
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
+    const files = Array.from(e.target.files || []); // Convertir FileList a array
     let newFiles = [...attachedFiles];
     let newPreviews = [...attachedFilePreviews];
 
     for (const file of files) {
-      if (newFiles.length >= 3) {
+      if (newFiles.length >= 3) { // Límite de 3 imágenes
         alert(t('echoPage.maxFilesWarning') || 'You can only attach up to 3 files.');
         break;
       }
@@ -262,22 +268,23 @@ export default function EchoPage() {
         const reader = new FileReader();
         reader.onloadend = () => {
           newPreviews.push(reader.result as string);
-          setAttachedFilePreviews([...newPreviews]);
+          setAttachedFilePreviews([...newPreviews]); // Asegurarse de actualizar el estado con el nuevo array
         };
         reader.readAsDataURL(file);
       } else {
-        newPreviews.push('');
+        // Para tipos de archivo no imagen, se podría usar un placeholder o ícono.
+        // Por simplicidad, por ahora no generamos previewUrl para no imágenes.
+        newPreviews.push(''); // Deja un espacio en el array de previews
       }
     }
     setAttachedFiles(newFiles);
   };
 
-  // Manejador para abrir el selector de archivos
   const handleAttachFile = (fileType: 'image' | 'document') => {
     setShowAttachModal(false);
 
     if (fileInputRef.current) {
-      fileInputRef.current.multiple = true;
+      fileInputRef.current.multiple = true; // CAMBIO: Habilitar selección múltiple
       switch (fileType) {
         case 'image':
           fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
@@ -290,16 +297,14 @@ export default function EchoPage() {
     }
   };
 
-  // ⭐ CAMBIO IMPLEMENTADO (Punto 2 y 3): Función para cancelar la respuesta del asistente ⭐
-  // Esta función ahora solo aborta la petición. La lógica de qué mensaje mostrar
-  // (efímero o consolidar streaming) se maneja en el catch del fetch.
+  // ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Puntos 2 y 3): Función para cancelar la respuesta del asistente ⭐
   const handleCancelResponse = () => {
     if (abortControllerRef.current) {
       console.log("ℹ️ Frontend: Aborting assistant response request.");
       abortControllerRef.current.abort(); // Llama a abort() en la controladora
       setLoading(false); // Detener el indicador de carga inmediatamente
       setStreamingAssistantText(null); // Ocultar la burbuja de streaming en tiempo real inmediatamente
-      // La consolidación del contenido final (o el mensaje efímero) se hará en el catch
+      // La consolidación del contenido final (o el mensaje efímero) se hará en el catch de fetch
     }
   };
 
@@ -309,7 +314,7 @@ export default function EchoPage() {
     modifiedArgs?: ModifiedToolArgs,
     originalModalState?: ActionModalState
   ) => {
-    setShowActionModal(null); 
+    setShowActionModal(null);
 
     if (!user || !user.id || !originalModalState) {
         console.error('Error: User not authenticated or ID not available or original modal state missing.');
@@ -317,8 +322,8 @@ export default function EchoPage() {
         return;
     }
 
-    setLoading(true); 
-    setStreamingAssistantText(null); 
+    setLoading(true);
+    setStreamingAssistantText(null);
 
     let accumulatedContent = '';
     const currentUserId = user.id;
@@ -327,7 +332,7 @@ export default function EchoPage() {
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    const filesToSendProcessed: { base64: string; name: string; type: string; }[] = []; 
+    const filesToSendProcessed: { base64: string; name: string; type: string; }[] = [];
     if (attachedFiles.length > 0) {
         const fileReadingPromises = attachedFiles.map(file => {
             return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
@@ -429,7 +434,7 @@ export default function EchoPage() {
             const decoder = new TextDecoder();
 
             const readStream = async () => {
-              try { 
+              try {
                 while (true) {
                   const { done, value } = await reader.read();
                   if (done) { break; }
@@ -441,7 +446,7 @@ export default function EchoPage() {
                 if (readError.name === 'AbortError') {
                   console.log("ℹ️ Stream read aborted during handleModalCloseAndAssistantResponse.");
                 } else {
-                  throw readError; 
+                  throw readError;
                 }
               }
             };
@@ -451,9 +456,14 @@ export default function EchoPage() {
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
             setStreamingAssistantText(null); 
             setLoading(false);
+
+            if (trimmedValue && trimmedValue.length > 8) {
+                const summary = summarizeMessage(trimmedValue);
+                setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+            }
         }
+
     } catch (error: any) {
-        // ⭐ CAMBIO IMPLEMENTADO (Punto 3): Manejar AbortError específicamente y consolidar contenido ⭐
         if (error.name === 'AbortError') {
             console.log("ℹ️ Assistant request aborted by user.");
             // Si hay contenido acumulado (streamingAssistantText antes de abortar), consolidarlo en messages.
@@ -484,7 +494,7 @@ export default function EchoPage() {
         setAttachedFilePreviews([]);
         abortControllerRef.current = null; // Limpiar la referencia al AbortController
     }
-};
+  };
 
 
   // Manejador para el envío del formulario de chat
@@ -573,7 +583,6 @@ export default function EchoPage() {
 
     let accumulatedContent = '';
 
-    // Crea un nuevo AbortController para esta solicitud.
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
@@ -619,12 +628,11 @@ export default function EchoPage() {
             setLoading(false);
             return;
         } else {
-            // Manejar la respuesta como un stream de texto
             const reader = res.body!.getReader();
             const decoder = new TextDecoder();
 
             const readStream = async () => {
-              try { 
+              try {
                 while (true) {
                   const { done, value } = await reader.read();
                   if (done) {
@@ -638,16 +646,15 @@ export default function EchoPage() {
                 if (readError.name === 'AbortError') {
                   console.log("ℹ️ Stream read aborted during handleSubmit.");
                 } else {
-                  throw readError; 
+                  throw readError;
                 }
               }
             };
 
             await readStream(); // Esperar la lectura (completa o abortada)
 
-            // Si el stream terminó sin AbortError, el contenido se añade aquí normalmente.
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-            setStreamingAssistantText(null); 
+            setStreamingAssistantText(null);
             setLoading(false);
 
             if (trimmedValue && trimmedValue.length > 8) {
@@ -657,14 +664,11 @@ export default function EchoPage() {
         }
 
     } catch (error: any) {
-        // ⭐ CAMBIO IMPLEMENTADO (Punto 3): Manejar AbortError específicamente y consolidar contenido ⭐
         if (error.name === 'AbortError') {
             console.log("ℹ️ Assistant request aborted by user.");
-            // Si hay contenido acumulado (streamingAssistantText antes de abortar), consolidarlo en messages.
             if (accumulatedContent.trim().length > 0) {
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
             } else {
-                // Si no había contenido (solo loading dots), añadir el mensaje efímero.
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.responseStopped'), isEphemeral: true }]);
             }
         } else {
@@ -681,12 +685,12 @@ export default function EchoPage() {
                 return newMessages;
             });
         }
-        setStreamingAssistantText(null); // Siempre limpiar streamingAssistantText en caso de error/aborto
+        setStreamingAssistantText(null);
         setLoading(false);
     } finally {
         setAttachedFiles([]);
         setAttachedFilePreviews([]);
-        abortControllerRef.current = null; // Limpiar la referencia al AbortController
+        abortControllerRef.current = null;
     }
   };
 
@@ -696,13 +700,11 @@ export default function EchoPage() {
       { role: 'echo', content: t('echoPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
-    setSaveAnimationStatus({});
-    setStreamingAssistantText(null);
+    setStreamingAssistantText(null); // No es necesario setSaveAnimationStatus aquí
     setAttachedFiles([]);
     setAttachedFilePreviews([]);
     setSelectedImage(null);
     setShowActionModal(null);
-    // Asegurarse de abortar cualquier solicitud activa al iniciar un nuevo chat
     if (abortControllerRef.current) {
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
@@ -772,11 +774,7 @@ export default function EchoPage() {
     );
   }
 
-  // Los mensajes a renderizar son solo los que ya han sido finalizados.
-  // El mensaje de streaming en vivo se maneja por separado en el JSX.
-  const allMessagesToRender = [...messages]; 
-
-  // Color pálido para mensajes efímeros
+  const allMessagesToRender = [...messages];
   const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
 
   return (
@@ -843,7 +841,7 @@ export default function EchoPage() {
           zIndex: 100,
           boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none',
           flexShrink: 0,
-          overflowY: isMobile ? 'auto' : 'hidden',
+          overflowY: 'auto',
         }}
       >
         {isMobile && (
@@ -935,6 +933,7 @@ export default function EchoPage() {
             paddingRight: '0.5rem',
             scrollbarWidth: 'thin',
             scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+            WebkitOverflowScrolling: 'touch',
           }}
         >
           <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1rem', color: textColor }}>{t('echoPage.historyTitle')}</h4>
@@ -987,11 +986,11 @@ export default function EchoPage() {
           flex: 1,
           display: isMobile && showMobileSidebar ? 'none' : 'flex',
           flexDirection: 'column',
-          padding: isMobile ? '1rem' : '2.5rem 3rem',
+          padding: '2.5rem 3rem',
           paddingTop: isMobile ? '1rem' : '2.5rem',
           background: pageBg,
           transition: 'background 0.3s ease',
-          width: isMobile ? '100%' : 'auto',
+          width: '100%',
           minWidth: 0,
           overflow: 'hidden',
           position: 'relative',
@@ -1036,8 +1035,8 @@ export default function EchoPage() {
                 flexDirection: 'column',
                 gap: '0.5rem',
                 alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'), 
-                width: msg.isEphemeral ? 'fit-content' : 'auto', 
+                maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'),
+                width: msg.isEphemeral ? 'fit-content' : 'auto',
               }}>
               {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
                 <div
@@ -1146,60 +1145,74 @@ export default function EchoPage() {
                           : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
                       }
                     />
-                    {msg.role !== 'user' && (
-                      <button
-                        onClick={() => saveToBrain(
-                          typeof msg.content === 'string'
-                            ? msg.content
-                            : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(''),
-                          i
-                        )}
-                        title="Save to Brain"
-                        style={{
-                          position: 'absolute',
-                          bottom: '-8px',
-                          right: '-8px',
-                          backgroundColor: saveAnimationStatus[i] ? '#4CAF50' : (darkMode ? '#3a475a' : '#e0e5ea'),
-                          color: saveAnimationStatus[i] ? '#fff' : (darkMode ? '#a0aec0' : '#718096'),
-                          borderRadius: '50%',
-                          padding: '6px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          border: 'none',
-                          cursor: 'pointer',
-                          boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
-                          transition: 'transform 0.2s ease, background-color 0.2s ease, color 0.2s ease',
-                          transform: saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)',
-                          userSelect: 'none',
-                        }}
-                        onMouseDown={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(0.9)')}
-                        onMouseUp={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
-                        onMouseLeave={e => (e.currentTarget.style.transform = saveAnimationStatus[i] ? 'scale(1.2)' : 'scale(1)')}
-                      >
-                        {saveAnimationStatus[i] ? <Check size={16} /> : <Plus size={16} />}
-                      </button>
-                    )}
                   </div>
                 )
+              )}
+
+              {/* Componente MessageActions para mensajes del asistente */}
+              {msg.role !== 'user' && !msg.isEphemeral && (
+                <MessageActions
+                  messageContent={
+                    typeof msg.content === 'string'
+                      ? msg.content
+                      : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
+                  }
+                  messageId={i}
+                  onRegenerate={() => {
+                    const lastUserMessage = allMessagesToRender.filter((m, idx) => m.role === 'user' && idx < i).pop();
+
+                    if (lastUserMessage) {
+                      const textContent = typeof lastUserMessage.content === 'string'
+                        ? lastUserMessage.content
+                        : lastUserMessage.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('');
+
+                      if (textContent) {
+                        setMessages(prev => prev.filter((_, idx) => idx < i));
+                        if (inputRef.current) {
+                           inputRef.current.value = textContent;
+                           handleSubmit({ preventDefault: () => {} } as React.FormEvent);
+                        }
+                      } else {
+                        alert(t('echoPage.noPreviousTextMessageToRegenerate') || "No hay mensaje de texto anterior para regenerar.");
+                      }
+                    } else {
+                        alert(t('echoPage.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar.");
+                    }
+                  }}
+                  onShare={(contentToShare) => {
+                    if (navigator.share) {
+                      navigator.share({
+                        title: t('echoPage.shareTitle') || 'Message from Echo',
+                        text: contentToShare,
+                      }).catch((error) => console.error('Error al compartir:', error));
+                    } else {
+                      navigator.clipboard.writeText(contentToShare);
+                    }
+                  }}
+                  currentUserFeedback={msg.userFeedback}
+                  onSendFeedback={(id, feedback) => {
+                    setMessages(prev =>
+                      prev.map((message, idx) =>
+                        idx === id ? { ...message, userFeedback: feedback } : message
+                      )
+                    );
+                    console.log(`Feedback for message ${id}: ${feedback}`);
+                  }}
+                  onSaveToBrain={saveToBrain}
+                />
               )}
             </div>
           ))}
 
-          {/* ⭐ CAMBIO IMPLEMENTADO (Punto 3): Renderizado condicional del texto de streaming EN VIVO (fuera del map) ⭐ */}
-          {/* Este div muestra el texto que se está streameando actualmente y desaparecerá al finalizar o abortar,
-              momento en el cual el contenido se consolidará en el array `messages` */}
-          {streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
+          {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
               <div
                 key="streaming-message-echo" // Unique key for the streaming message
                 style={{
                   alignSelf: 'flex-start',
                   background: assistantBubbleBg,
                   color: assistantBubbleText,
-                  padding: '0.75rem 1rem',
-                  borderRadius: '1.25rem',
-                  borderTopLeftRadius: '0.5rem',
-                  borderTopRightRadius: '1.25rem',
+                  padding: '0', // No padding for streaming
+                  borderRadius: '0', // No border-radius for streaming
                   maxWidth: '100%',
                   boxShadow: assistantBubbleShadow,
                   position: 'relative',
@@ -1209,7 +1222,6 @@ export default function EchoPage() {
                 }}
               >
                 <MarkdownMessage text={streamingAssistantText} />
-                {/* No save button for streaming message */}
               </div>
           )}
 
@@ -1228,7 +1240,7 @@ export default function EchoPage() {
                 gap: '0.5rem',
                 alignItems: 'center',
                 justifyContent: 'center',
-                textAlign: 'center',
+                whiteSpace: 'nowrap',
               }}
             >
               <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
@@ -1397,7 +1409,6 @@ export default function EchoPage() {
               }}
               onKeyDown={handleKeyDown}
             />
-            {/* ⭐ CAMBIO IMPLEMENTADO (Punto 1, 2 y 3): Lógica condicional para el botón de enviar/parar y tamaño ⭐ */}
             <button
               type={loading || streamingAssistantText !== null ? "button" : "submit"}
               onClick={
@@ -1405,21 +1416,18 @@ export default function EchoPage() {
                   ? handleCancelResponse
                   : handleSubmit
               }
-              // El botón SÓLO se deshabilita si hay un modal de acción abierto
-              disabled={!!showActionModal} 
+              disabled={!!showActionModal}
               style={{
                 background: echoGradient,
                 color: '#fff',
                 border: 'none',
                 padding: '0.8rem',
-                // Aumentar el tamaño del botón aún más
-                borderRadius: loading || streamingAssistantText !== null ? '0.75rem' : '50%', 
-                width: '48px', 
-                height: '48px', 
+                borderRadius: loading || streamingAssistantText !== null ? '0.75rem' : '50%',
+                width: '48px',
+                height: '48px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                // Cursor pointer siempre que no haya un modal de acción
                 cursor: !!showActionModal ? 'not-allowed' : 'pointer',
                 boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                 transition: 'all 0.2s ease',
@@ -1427,7 +1435,6 @@ export default function EchoPage() {
                 userSelect: 'none',
               }}
               onMouseEnter={e => {
-                // La animación de hover solo si NO hay un modal de acción
                 if (!showActionModal) e.currentTarget.style.transform = 'scale(1.05)';
               }}
               onMouseLeave={e => {
@@ -1441,17 +1448,14 @@ export default function EchoPage() {
               }}
             >
               {loading || streamingAssistantText !== null ? (
-                // Icono de cuadrado para "parar"
                 <div style={{
-                  // Ajustar el tamaño del cuadrado interno aún más
-                  width: '20px', 
-                  height: '20px', 
+                  width: '20px',
+                  height: '20px',
                   backgroundColor: 'white',
                   borderRadius: '2px',
                 }} />
               ) : (
-                // Icono original de avión de papel
-                <Send size={22} /> 
+                <Send size={22} />
               )}
             </button>
           </div>

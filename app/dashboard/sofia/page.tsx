@@ -1,14 +1,14 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react'; // Eliminados Plus, Check, ThumbsUp, ThumbsDown, RefreshCcw, Copy de aquí ya que MessageActions los usa
+import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
-import { useLanguage } from '@/context/LanguageContext'; // ⭐ IMPORTANTE: Asegúrate de que esta ruta sea la correcta para tu proyecto ⭐
-import { ChatMessage, Role, ContentPart } from '@/lib/ai/types'; // ⭐ ERROR CORREGIDO: Importación de ChatMessage y Role ⭐
+import { useLanguage } from '@/context/LanguageContext'; // Asegúrate de que esta ruta sea la correcta para tu proyecto
+import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 
 // Importar el nuevo componente MessageActions
 import MessageActions from '@/components/dashboard/MessageActions';
@@ -35,13 +35,13 @@ import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdat
 
 // Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
 interface ChatMessageWithFile extends ChatMessage {
-  fileAttachments?: { // CAMBIO: Ahora es un array para múltiples adjuntos
+  fileAttachments?: {
     name: string;
     type: string;
-    previewUrl?: string; // URL Base64 para imágenes o icono para documentos
+    previewUrl?: string;
   }[];
-  isEphemeral?: boolean; // Propiedad para mensajes temporales/informativos (sin burbuja, pálido)
-  userFeedback?: 'like' | 'dislike' | null; // ⭐ NUEVO: Para feedback de usuario (like/dislike) ⭐
+  isEphemeral?: boolean;
+  userFeedback?: 'like' | 'dislike' | null;
 }
 
 // Interfaz para los argumentos iniciales que el LLM usó para la herramienta
@@ -137,11 +137,11 @@ export default function SofiaPage() {
   const { t } = useLanguage();
 
   const assistantName = "Sofia"; // <--- Nombre del asistente: Sofia
-  const storeKey = 'purple'; // ⭐ CAMBIO: Clave de almacenamiento para Sofia ⭐
+  const storeKey = 'blue'; // ⭐ MODIFICACIÓN CLAVE: storeKey para guardar en Brain ahora es 'blue' ⭐
 
   const [messages, setMessages] = useState<ChatMessageWithFile[]>([
     {
-      role: 'sofia', // <--- Rol del asistente
+      role: 'sofia',
       content: t('sofiaPage.initialGreeting', { assistantName: assistantName }),
     },
   ]);
@@ -151,45 +151,36 @@ export default function SofiaPage() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // messageRefs ajustado para el nuevo esquema de claves y posibles bloques de archivo
   const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
 
-  // Referencia para el AbortController para cancelar peticiones fetch.
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  // ⭐ ELIMINADO: saveAnimationStatus ya no es manejado aquí, sino en MessageActions.tsx
-  // const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
 
-  // Estado para controlar el modal de acción
   const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
 
-  // Ahora son arrays para múltiples archivos y previsualizaciones
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
-  const [selectedImage, setSelectedImage] = useState<string | null>(null); // NUEVO ESTADO para el modal de imagen en grande
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
 
-  // ⭐ CAMBIO: Colores de Sofia ⭐
-  const primaryColor = '#8B5CF6'; // Púrpura principal
-  const sofiaGradient = 'linear-gradient(135deg, #8B5CF6, #A78BFA)'; // Un degradado púrpura
-  const accentColor = darkMode ? '#7C3AED' : '#6D28D9'; // Púrpura más oscuro para acentos o bordes
+  const primaryColor = '#8B5CF6';
+  const sofiaGradient = 'linear-gradient(135deg, #8B5CF6, #A78BFA)';
+  const accentColor = darkMode ? '#7C3AED' : '#6D28D9';
 
   const userBubbleBg = sofiaGradient;
   const userBubbleText = '#fff';
 
-  // ⭐ CAMBIO: assistantBubbleBg ahora es 'transparent' ⭐
-  const assistantBubbleBg = 'transparent'; // Fondo transparente para el asistente
-  const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151'; // Texto: gris claro/oscuro
-  // ⭐ CAMBIO: assistantBubbleShadow ahora es 'none' ⭐
-  const assistantBubbleShadow = 'none'; // Sin sombra para el asistente
+  const assistantBubbleBg = 'transparent';
+  const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
+  const assistantBubbleShadow = 'none';
 
-  const pageBg = darkMode ? '#171717' : '#F9FAFB'; // Fondo de página: casi negro/casi blanco
-  const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6'; // Fondo sidebar: gris oscuro/claro
-  const textColor = darkMode ? '#E0E0E0' : '#374151'; // Color de texto general
-  const borderColor = darkMode ? '#333333' : '#D1D5DB'; // Color de bordes
-  const modalBg = darkMode ? '#2d3748' : '#fff'; // Colores del modal
+  const pageBg = darkMode ? '#171717' : '#F9FAFB';
+  const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
+  const textColor = darkMode ? '#E0E0E0' : '#374151';
+  const borderColor = darkMode ? '#333333' : '#D1D5DB';
+  const modalBg = darkMode ? '#2d3748' : '#fff';
   const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
 
 
@@ -215,7 +206,7 @@ export default function SofiaPage() {
     }
   }, [messages, loading, streamingAssistantText, showActionModal]);
 
-  // Función para guardar en el Brain (MANTENIDA, pero el control de animación se mueve)
+  // Función para guardar en el Brain (USA EL NUEVO storeKey)
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
       console.error('Error: Usuario no autenticado o ID no disponible para guardar en Brain.');
@@ -224,7 +215,7 @@ export default function SofiaPage() {
 
     const body = {
       userId: user.id,
-      storeKey: storeKey,
+      storeKey: storeKey, // ⭐ MODIFICACIÓN: Usando 'blue' a través de la variable storeKey ⭐
       type: 'text',
       title: `Mensaje de ${assistantName} - ${new Date().toLocaleTimeString()}`,
       content: text,
@@ -407,11 +398,11 @@ export default function SofiaPage() {
             };
         }
 
-        const res = await fetch('/api/sofia', { // ⭐ CAMBIO/AJUSTE IMPLEMENTADO: Ruta a /api/sofia ⭐
+        const res = await fetch('/api/sofia', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(requestBody),
-            signal: controller.signal, // Vincula la señal de aborto a la petición
+            signal: controller.signal,
         });
 
         if (!res.ok) {
@@ -428,7 +419,6 @@ export default function SofiaPage() {
             setLoading(false);
             return;
         } else {
-            // Manejar la respuesta como un stream de texto
             const reader = res.body!.getReader();
             const decoder = new TextDecoder();
 
@@ -444,15 +434,13 @@ export default function SofiaPage() {
               } catch (readError: any) {
                 if (readError.name === 'AbortError') {
                   console.log("ℹ️ Lectura del stream abortada durante handleModalCloseAndAssistantResponse.");
-                  // El contenido acumulado se mantiene y se procesará en el bloque catch(AbortError) externo.
                 } else {
                   throw readError;
                 }
               }
             };
-            await readStream(); // Esperar la lectura (completa o abortada)
+            await readStream();
 
-            // Si el stream terminó sin AbortError, el contenido se añade aquí normalmente.
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
             setStreamingAssistantText(null);
             setLoading(false);
@@ -1034,17 +1022,17 @@ export default function SofiaPage() {
                 flexDirection: 'column',
                 gap: '0.5rem',
                 alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'), // Ancho para mensajes efímeros vs. normales
-                width: msg.isEphemeral ? 'fit-content' : 'auto', // Ajuste de ancho para efímeros
+                maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'),
+                width: msg.isEphemeral ? 'fit-content' : 'auto',
               }}
             >
               {/* Bloque para MÚLTIPLES adjuntos enviados */}
               {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
                 <div
                   style={{
-                    alignSelf: 'flex-end', // Siempre a la derecha para mensajes de usuario
+                    alignSelf: 'flex-end',
                     display: 'flex',
-                    flexDirection: 'column', // Los adjuntos se apilan
+                    flexDirection: 'column',
                     gap: '0.5rem',
                     maxWidth: isMobile ? '90%' : '75%',
                   }}
@@ -1059,9 +1047,9 @@ export default function SofiaPage() {
                         padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
                         boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
                         border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default', // Cursor de puntero para imágenes
+                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
                       }}
-                      onClick={() => { // Click para abrir la imagen en grande
+                      onClick={() => {
                         if (attachment.type.startsWith('image/') && attachment.previewUrl) {
                           setSelectedImage(attachment.previewUrl);
                         }
@@ -1107,8 +1095,8 @@ export default function SofiaPage() {
               {msg.isEphemeral ? (
                 <div
                   style={{
-                    alignSelf: 'center', // Centrar el mensaje efímero
-                    color: ephemeralMessageColor, // Color pálido
+                    alignSelf: 'center',
+                    color: ephemeralMessageColor,
                     fontSize: '0.85rem',
                     padding: '0.2rem 0.5rem',
                     borderRadius: '0.5rem',
@@ -1116,25 +1104,24 @@ export default function SofiaPage() {
                     textAlign: 'center',
                     fontStyle: 'italic',
                     width: '100%',
-                    maxWidth: '300px' // Limitar el ancho para que no ocupe toda la pantalla
+                    maxWidth: '300px'
                   }}
                 >
                   <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
                 </div>
               ) : (
-                // Lógica de burbuja de chat existente
                 ((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !(msg.fileAttachments && msg.fileAttachments.length > 0)) && (
                   <div
                     style={{
                       alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
                       background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
                       color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
-                      padding: msg.role === 'user' ? '0.75rem 1rem' : '0', // ⭐ CAMBIO: Padding 0 para mensajes del asistente ⭐
-                      borderRadius: msg.role === 'user' ? '1.25rem' : '0', // ⭐ CAMBIO: BorderRadius 0 para mensajes del asistente ⭐
-                      borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0', // ⭐ CAMBIO: BorderRadius 0 para mensajes del asistente ⭐
-                      borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '0', // ⭐ CAMBIO: BorderRadius 0 para mensajes del asistente ⭐
+                      padding: msg.role === 'user' ? '0.75rem 1rem' : '0',
+                      borderRadius: msg.role === 'user' ? '1.25rem' : '0',
+                      borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0',
+                      borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '0',
                       maxWidth: '100%',
-                      boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, // ⭐ CAMBIO: assistantBubbleShadow ahora es 'none' ⭐
+                      boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
                       position: 'relative',
                       transition: 'all 0.2s ease',
                       fontSize: isMobile ? '0.95rem' : 'inherit',
@@ -1152,7 +1139,7 @@ export default function SofiaPage() {
                 )
               )}
 
-              {/* ⭐ ACTUALIZADO: Componente MessageActions para mensajes del asistente ⭐ */}
+              {/* Componente MessageActions para mensajes del asistente */}
               {msg.role !== 'user' && !msg.isEphemeral && (
                 <MessageActions
                   messageContent={
@@ -1160,7 +1147,7 @@ export default function SofiaPage() {
                       ? msg.content
                       : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
                   }
-                  messageId={i} // Pasar el índice del mensaje como ID
+                  messageId={i}
                   onRegenerate={() => {
                     const lastUserMessage = allMessagesToRender.filter((m, idx) => m.role === 'user' && idx < i).pop();
 
@@ -1192,7 +1179,6 @@ export default function SofiaPage() {
                       navigator.clipboard.writeText(contentToShare);
                     }
                   }}
-                  // onCopy ya no se pasa como prop, MessageActions la maneja internamente
                   currentUserFeedback={msg.userFeedback}
                   onSendFeedback={(id, feedback) => {
                     setMessages(prev =>
@@ -1202,8 +1188,7 @@ export default function SofiaPage() {
                     );
                     console.log(`Feedback para mensaje ${id}: ${feedback}`);
                   }}
-                  onSaveToBrain={saveToBrain} // Pasa la función saveToBrain
-                  // isMessageSaved ya no es necesaria aquí, MessageActions la maneja internamente
+                  onSaveToBrain={saveToBrain}
                 />
               )}
             </div>
@@ -1212,7 +1197,7 @@ export default function SofiaPage() {
           {/* Renderizado condicional del texto de streaming EN VIVO (fuera del map) */}
           {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
               <div
-                key="streaming-message-sofia" // Clave única para el mensaje de streaming
+                key="streaming-message-sofia"
                 style={{
                   alignSelf: 'flex-start',
                   background: assistantBubbleBg,
