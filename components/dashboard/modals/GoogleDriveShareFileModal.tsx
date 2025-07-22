@@ -7,7 +7,7 @@ import {
   Users, // Para los destinatarios
   UserCheck, // Para rol de lector
   UserPen, // Para rol de escritor
-  UserVoicemail, // Para rol de comentarista (más como UserMessage, pero la idea es dar un icono)
+  MessageCircleDot, // ⭐⭐⭐ CORRECCIÓN: Usamos MessageCircleDot en lugar de UserVoicemail ⭐⭐⭐
   CheckCircle, // Para éxito
   XCircle as ErrorCircle, // Para error
   Link as LinkIcon, // Para el enlace al archivo
@@ -70,7 +70,7 @@ export default function GoogleDriveShareFileModal({
         translationKey = 'googleDriveShareFileModal.roleWriter';
         break;
       case 'commenter':
-        icon = <UserVoicemail size={16} className={styles.detailIcon} />;
+        icon = <MessageCircleDot size={16} className={styles.detailIcon} />; // ⭐⭐⭐ CAMBIO AQUÍ ⭐⭐⭐
         translationKey = 'googleDriveShareFileModal.roleCommenter';
         break;
       default:
