@@ -15,7 +15,7 @@
 .modalContent {
   background-color: var(--card-bg-light);
   padding: var(--spacing-lg);
-  border-radius: var(--radius-card);
+  border-radius: 1.5rem; /* Bordes del modal más redondos (1.5rem = 24px) */
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
   max-width: 520px;
   width: 100%;
@@ -121,36 +121,13 @@
   gap: 0.5rem;
 }
 
-/* Antiguo inputField. Ahora es un div simulado para el picker */
-.customInputField {
-  width: 100%;
-  padding: 0.8rem var(--spacing-sm);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-color-light);
-  background-color: var(--input-bg-color);
-  color: var(--color-text-main);
-  font-size: var(--font-size-p);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between; /* Para el texto y el icono de edición */
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
-  min-height: 48px; /* Asegura un tamaño consistente con inputs */
-}
+/* ⭐⭐⭐ CAMBIO QUIRÚRGICO: ELIMINADOS customInputField Y customInputIcon ⭐⭐⭐ */
+/* No se necesitan si volvemos a input type="datetime-local" */
+/* .customInputField { ... } */
+/* .customInputIcon { ... } */
 
-.customInputField:hover {
-  border-color: var(--primary);
-}
 
-.customInputField:active {
-  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.15);
-}
-
-.customInputIcon {
-  color: var(--text-color-secondary);
-}
-
-/* El estilo para inputs de texto/textarea sigue igual */
+/* Estilo para inputs de texto normales y textareas (esto incluye datetime-local ahora) */
 .inputField {
   width: 100%;
   padding: 0.8rem var(--spacing-sm);
@@ -177,14 +154,12 @@ textarea.inputField {
   min-height: 100px;
 }
 
-/* Contenedor para los campos de fecha/hora para asegurar apilamiento */
 .dateTimeFieldsWrapper {
   display: flex;
-  flex-direction: column; /* Siempre apila los elementos */
-  gap: var(--spacing-md); /* Espacio entre los dos campos de fecha/hora */
+  flex-direction: column;
+  gap: var(--spacing-md);
 }
 
-/* Detalles originales (colapsables) */
 .originalDetails {
   margin-top: var(--spacing-md);
   font-size: 0.875rem;
@@ -277,7 +252,6 @@ textarea.inputField {
   color: var(--color-primary-hover);
 }
 
-/* Acciones del modal (botones) */
 .modalActions {
   display: flex;
   flex-direction: column;
@@ -329,7 +303,6 @@ textarea.inputField {
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
 }
 
-/* Modo oscuro */
 body[data-theme='dark'] .confirmButton {
   background: linear-gradient(135deg, var(--primary), var(--gradient-end));
 }
@@ -344,32 +317,16 @@ body[data-theme='dark'] .originalDetailsContent {
 
 body[data-theme='dark'] .cancelButton:hover {
   background-color: var(--border-color-dark);
+  border-color: var(--border-color-dark);
 }
 
-/* Estilos para el picker de react-mobile-datepicker (opcional, para overriding) */
-/* La librería tiene sus propios estilos inyectados. Puedes intentar sobrescribirlos aquí */
-/* Ejemplo (esto podría variar y requerir !important o selectores más específicos): */
-.dp-container {
-  z-index: 1001 !important; /* Asegura que esté por encima de tu modal */
-}
-
-/* Puedes inspeccionar los elementos de la librería en el navegador para encontrar las clases exactas a sobrescribir */
-/* Por ejemplo, para cambiar el color de los números de la rueda: */
-/* .dp-item {
-  color: var(--text-color-primary) !important;
-} */
-/* .dp-item-selected {
-  color: var(--primary) !important;
-  font-weight: bold;
-} */
-/* .dp-header {
-  background-color: var(--card-bg-light) !important;
-  color: var(--text-color-primary) !important;
-} */
-/* .dp-body {
-  background-color: var(--card-bg-light) !important;
-} */
-/* .dp-cell-middle {
-  border-top: 1px solid var(--border-color-light) !important;
-  border-bottom: 1px solid var(--border-color-light) !important;
-} */
+/* ⭐⭐⭐ CAMBIO QUIRÚRGICO: ELIMINADOS TODOS LOS ESTILOS DE 'react-mobile-datepicker' ⭐⭐⭐ */
+/* .datepicker-content { ... } */
+/* .dp-container { ... } */
+/* .dp-content { ... } */
+/* .dp-item, .dp-item-selected { ... } */
+/* .dp-cell-middle { ... } */
+/* .dp-header { ... } */
+/* .dp-header .dp-item { ... } */
+/* .dp-header button { ... } */
+/* body[data-theme='dark'] .dp-container .dp-content, etc. { ... } */
