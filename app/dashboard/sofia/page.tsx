@@ -1,13 +1,14 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Check, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react'; // Eliminados ThumbsUp, ThumbsDown, RefreshCcw, Copy de aquí ya que MessageActions los usa
+import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react'; // Eliminados Plus, Check, ThumbsUp, ThumbsDown, RefreshCcw, Copy de aquí ya que MessageActions los usa
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
-import { useLanguage } from '@/context/LanguageContext'; // Asegúrate de que esta ruta sea correcta
+import { useLanguage } from '@/context/LanguageContext'; // ⭐ IMPORTANTE: Asegúrate de que esta ruta sea la correcta para tu proyecto ⭐
+import { ChatMessage, Role, ContentPart } from '@/lib/ai/types'; // ⭐ ERROR CORREGIDO: Importación de ChatMessage y Role ⭐
 
 // Importar el nuevo componente MessageActions
 import MessageActions from '@/components/dashboard/MessageActions';
@@ -221,9 +222,6 @@ export default function SofiaPage() {
       return;
     }
 
-    // ⭐ ELIMINADO: setSaveAnimationStatus ya no se gestiona aquí ⭐
-    // setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: true }));
-
     const body = {
       userId: user.id,
       storeKey: storeKey,
@@ -254,10 +252,7 @@ export default function SofiaPage() {
     } catch (err) {
       console.error('❌ Error de red o al procesar la respuesta al guardar en Brain:', err);
     } finally {
-      // ⭐ ELIMINADO: El setTimeout para resetear animación se mueve a MessageActions ⭐
-      // setTimeout(() => {
-      //   setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: false }));
-      // }, 800);
+      // La animación se maneja completamente en MessageActions.tsx
     }
   };
 
@@ -305,18 +300,15 @@ export default function SofiaPage() {
     }
   };
 
-  // ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Puntos 2 y 3): Función para cancelar la respuesta del asistente ⭐
   const handleCancelResponse = () => {
     if (abortControllerRef.current) {
       console.log("ℹ️ Frontend: Abortando la solicitud de respuesta del asistente.");
-      abortControllerRef.current.abort(); // Llama a abort() en la controladora
-      setLoading(false); // Detener el indicador de carga inmediatamente
-      setStreamingAssistantText(null); // Ocultar la burbuja de streaming en tiempo real inmediatamente
-      // La consolidación del contenido final (o el mensaje efímero) se hará en el catch de fetch
+      abortControllerRef.current.abort();
+      setLoading(false);
+      setStreamingAssistantText(null);
     }
   };
 
-  // Manejador para la acción del modal (confirmar/cancelar)
   const handleModalCloseAndAssistantResponse = async (
     status: 'confirmed' | 'cancelled',
     modifiedArgs?: ModifiedToolArgs,
@@ -336,7 +328,6 @@ export default function SofiaPage() {
     let accumulatedContent = '';
     const currentUserId = user.id;
 
-    // Crea un nuevo AbortController para cada nueva solicitud.
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
@@ -467,14 +458,11 @@ export default function SofiaPage() {
             setLoading(false);
         }
     } catch (error: any) {
-        // ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Punto 3): Manejar AbortError específicamente y consolidar contenido ⭐
         if (error.name === 'AbortError') {
             console.log("ℹ️ Solicitud de asistente abortada por el usuario.");
-            // Si hay contenido acumulado (streamingAssistantText antes de abortar), consolidarlo en messages.
             if (accumulatedContent.trim().length > 0) {
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
             } else {
-                // Si no había contenido (solo loading dots), añadir el mensaje efímero.
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('sofiaPage.responseStopped'), isEphemeral: true }]);
             }
         } else {
@@ -491,12 +479,12 @@ export default function SofiaPage() {
                 return newMessages;
             });
         }
-        setStreamingAssistantText(null); // Siempre limpiar streamingAssistantText en caso de error/aborto
+        setStreamingAssistantText(null);
         setLoading(false);
     } finally {
         setAttachedFiles([]);
         setAttachedFilePreviews([]);
-        abortControllerRef.current = null; // Limpiar la referencia al AbortController
+        abortControllerRef.current = null;
     }
   };
 
@@ -504,7 +492,7 @@ export default function SofiaPage() {
   // Manejador para el envío del formulario de chat
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setShowActionModal(null); // Limpiar cualquier modal activo
+    setShowActionModal(null);
     const value = inputRef.current?.value.trim();
     const trimmedValue = value || '';
 
@@ -520,7 +508,6 @@ export default function SofiaPage() {
     let userMessage: ChatMessageWithFile;
     const contentParts: ContentPart[] = [];
     const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
-    // Corregida la definición de 'filesToSend' aquí
     const filesToSend: { base64: string; name: string; type: string; }[] = [];
 
     if (trimmedValue) {
@@ -588,7 +575,6 @@ export default function SofiaPage() {
 
     let accumulatedContent = '';
 
-    // Crea un nuevo AbortController para esta solicitud.
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
@@ -612,13 +598,13 @@ export default function SofiaPage() {
       }
 
 
-      const res = await fetch('/api/sofia', { // ⭐ CAMBIO/AJUSTE IMPLEMENTADO: Ruta a /api/sofia ⭐
+      const res = await fetch('/api/sofia', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body),
-        signal: controller.signal, // Vincula la señal de aborto a la petición
+        signal: controller.signal,
       });
 
       if (!res.ok) {
@@ -658,9 +644,8 @@ export default function SofiaPage() {
           }
         };
 
-        await readStream(); // Esperar la lectura (completa o abortada)
+        await readStream();
 
-        // Si el stream terminó sin AbortError, el contenido se añade aquí normalmente.
         setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
         setStreamingAssistantText(null);
         setLoading(false);
@@ -672,14 +657,11 @@ export default function SofiaPage() {
       }
 
     } catch (error: any) {
-      // ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Punto 3): Manejar AbortError específicamente y consolidar contenido ⭐
       if (error.name === 'AbortError') {
         console.log("ℹ️ Solicitud de asistente abortada por el usuario.");
-        // Si hay contenido acumulado (streamingAssistantText antes de abortar), consolidarlo en messages.
         if (accumulatedContent.trim().length > 0) {
           setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
         } else {
-          // Si no había contenido (solo loading dots), añadir el mensaje efímero.
           setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('sofiaPage.responseStopped'), isEphemeral: true }]);
         }
       } else {
@@ -696,12 +678,12 @@ export default function SofiaPage() {
           return newMessages;
         });
       }
-      setStreamingAssistantText(null); // Siempre limpiar streamingAssistantText en caso de error/aborto
+      setStreamingAssistantText(null);
       setLoading(false);
     } finally {
       setAttachedFiles([]);
       setAttachedFilePreviews([]);
-      abortControllerRef.current = null; // Limpiar la referencia al AbortController
+      abortControllerRef.current = null;
     }
   };
 
@@ -710,14 +692,11 @@ export default function SofiaPage() {
       { role: 'sofia', content: t('sofiaPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
-    // ⭐ ELIMINADO: setSaveAnimationStatus ya no se gestiona aquí ⭐
-    // setSaveAnimationStatus({});
     setStreamingAssistantText(null);
     setAttachedFiles([]);
     setAttachedFilePreviews([]);
     setSelectedImage(null);
-    setShowActionModal(null); // Limpiar cualquier modal activo al iniciar nuevo chat
-    // Asegurarse de abortar cualquier solicitud activa al iniciar un nuevo chat
+    setShowActionModal(null);
     if (abortControllerRef.current) {
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
@@ -746,7 +725,6 @@ export default function SofiaPage() {
     }
   };
 
-  // Estados de carga y autenticación inicial
   if (!isLoaded) {
     return (
       <div style={{
@@ -785,11 +763,7 @@ export default function SofiaPage() {
     );
   }
 
-  // Los mensajes a renderizar son solo los que ya han sido finalizados.
-  // El mensaje de streaming en vivo se maneja por separado en el JSX.
   const allMessagesToRender = [...messages];
-
-  // Color pálido para mensajes efímeros
   const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
 
   return (
@@ -1174,7 +1148,6 @@ export default function SofiaPage() {
                           : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
                       }
                     />
-                    {/* El botón de guardar en Brain YA NO ESTÁ AQUÍ. Se ha movido a MessageActions */}
                   </div>
                 )
               )}
@@ -1197,10 +1170,7 @@ export default function SofiaPage() {
                         : lastUserMessage.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('');
 
                       if (textContent) {
-                        // Opcional: eliminar el mensaje actual de Sofía y cualquier mensaje posterior
                         setMessages(prev => prev.filter((_, idx) => idx < i));
-                        // Establecer el texto en el input y simular el envío.
-                        // Esto re-ejecutará la solicitud al backend con el prompt anterior.
                         if (inputRef.current) {
                            inputRef.current.value = textContent;
                            handleSubmit({ preventDefault: () => {} } as React.FormEvent);
@@ -1219,13 +1189,10 @@ export default function SofiaPage() {
                         text: contentToShare,
                       }).catch((error) => console.error('Error al compartir:', error));
                     } else {
-                      // Fallback: copiar al portapapeles. Eliminado el alert aquí, MessageActions ya no lo tiene.
-                      navigator.clipboard.writeText(contentToShare).then(() => {
-                        // Opcional: feedback sutil
-                      });
+                      navigator.clipboard.writeText(contentToShare);
                     }
                   }}
-                  // onCopy={() => { /* La prop onCopy ya no es necesaria aquí ya que MessageActions la maneja internamente */ }}
+                  // onCopy ya no se pasa como prop, MessageActions la maneja internamente
                   currentUserFeedback={msg.userFeedback}
                   onSendFeedback={(id, feedback) => {
                     setMessages(prev =>
@@ -1233,30 +1200,27 @@ export default function SofiaPage() {
                         idx === id ? { ...message, userFeedback: feedback } : message
                       )
                     );
-                    // Aquí es donde harías la llamada a tu API para guardar el feedback en la base de datos
                     console.log(`Feedback para mensaje ${id}: ${feedback}`);
                   }}
                   onSaveToBrain={saveToBrain} // Pasa la función saveToBrain
-                  // isMessageSaved={!!saveAnimationStatus[i]} // ⭐ ELIMINADO: Ya no es necesaria esta prop ⭐
+                  // isMessageSaved ya no es necesaria aquí, MessageActions la maneja internamente
                 />
               )}
             </div>
           ))}
 
           {/* Renderizado condicional del texto de streaming EN VIVO (fuera del map) */}
-          {/* Este div muestra el texto que se está streameando actualmente y desaparecerá al finalizar o abortar,
-              momento en el cual el contenido se consolidará en el array `messages` */}
           {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
               <div
                 key="streaming-message-sofia" // Clave única para el mensaje de streaming
                 style={{
                   alignSelf: 'flex-start',
-                  background: assistantBubbleBg, // ⭐ CAMBIO: Usar fondo transparente ⭐
+                  background: assistantBubbleBg,
                   color: assistantBubbleText,
-                  padding: '0', // ⭐ CAMBIO: Sin padding para streaming ⭐
-                  borderRadius: '0', // ⭐ CAMBIO: Sin border-radius para streaming ⭐
+                  padding: '0',
+                  borderRadius: '0',
                   maxWidth: '100%',
-                  boxShadow: assistantBubbleShadow, // ⭐ CAMBIO: Sin sombra para streaming ⭐
+                  boxShadow: assistantBubbleShadow,
                   position: 'relative',
                   transition: 'all 0.2s ease',
                   fontSize: isMobile ? '0.95rem' : 'inherit',
@@ -1264,7 +1228,6 @@ export default function SofiaPage() {
                 }}
               >
                 <MarkdownMessage text={streamingAssistantText} />
-                {/* No hay botón de guardar para el mensaje que se está streameando */}
               </div>
           )}
 
@@ -1272,13 +1235,13 @@ export default function SofiaPage() {
             <div
               style={{
                 alignSelf: 'flex-start',
-                background: assistantBubbleBg, // ⭐ CAMBIO: Usar fondo transparente ⭐
+                background: assistantBubbleBg,
                 color: assistantBubbleText,
-                padding: '0.75rem 1.25rem', // Mantener padding para los puntos de carga
-                borderRadius: '1.25rem', // Mantener border-radius para los puntos de carga
+                padding: '0.75rem 1.25rem',
+                borderRadius: '1.25rem',
                 borderTopLeftRadius: '0.5rem',
                 maxWidth: isMobile ? '85%' : '50%',
-                boxShadow: assistantBubbleShadow, // ⭐ CAMBIO: Sin sombra para los puntos de carga ⭐
+                boxShadow: assistantBubbleShadow,
                 display: 'flex',
                 gap: '0.5rem',
                 alignItems: 'center',
@@ -1460,20 +1423,19 @@ export default function SofiaPage() {
                   ? handleCancelResponse
                   : handleSubmit
               }
-              // El botón SÓLO se deshabilita si hay un modal de acción abierto
               disabled={!!showActionModal}
               style={{
-                background: sofiaGradient, // Usar el degradado para el botón de envío
+                background: sofiaGradient,
                 color: '#fff',
                 border: 'none',
                 padding: '0.8rem',
                 borderRadius: loading || streamingAssistantText !== null ? '0.75rem' : '50%',
-                width: '48px', // Tamaño aumentado
-                height: '48px', // Tamaño aumentado
+                width: '48px',
+                height: '48px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                cursor: !!showActionModal ? 'not-allowed' : 'pointer', // Cursor pointer siempre que no haya un modal
+                cursor: !!showActionModal ? 'not-allowed' : 'pointer',
                 boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                 transition: 'all 0.2s ease',
                 flexShrink: 0,
@@ -1493,7 +1455,6 @@ export default function SofiaPage() {
               }}
             >
               {loading || streamingAssistantText !== null ? (
-                // Icono de cuadrado para "parar"
                 <div style={{
                   width: '20px',
                   height: '20px',
@@ -1501,7 +1462,6 @@ export default function SofiaPage() {
                   borderRadius: '2px',
                 }} />
               ) : (
-                // Icono original de avión de papel
                 <Send size={22} />
               )}
             </button>
