@@ -40,7 +40,7 @@ const navItems = [
   },
 ];
 
-// Colores para el ciclo del logo 'S' - NOTA: Esta variable ya no se usará para el logo 'S', pero la mantengo si tiene otro uso.
+// Colores para el ciclo del logo 'S'
 const colorCycle = ['#1DA1F2', '#F6E27F', '#228B22', '#FF784F', '#9B59B6', '#FF6F61'];
 
 // Wrapper para el DashboardLayout, este es el que usarías en app/dashboard/layout.tsx
@@ -59,7 +59,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { isLoaded: sessionLoaded, session } = useSession();
 
   const [activeColor, setActiveColor] = useState('gray');
-  // Eliminada la variable sColor ya que el logo 'S' no se renderizará
+  const [sColor, setSColor] = useState(0);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false); // Estado para el sidebar en móvil
   const [isMobile, setIsMobile] = useState(false); // Estado para detectar si es dispositivo móvil
   const [isShopRoute, setIsShopRoute] = useState(false); // Estado para saber si estamos en una ruta de la tienda
@@ -92,15 +92,13 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
     }
   }, [darkMode]);
 
-  // Efecto para ciclar los colores del logo 'S' - ELIMINADO ya que el logo 'S' no se renderiza
-  /*
+  // Efecto para ciclar los colores del logo 'S'
   useEffect(() => {
     const interval = setInterval(() => {
       setSColor((prev) => (prev + 1) % colorCycle.length);
     }, 1000);
     return () => clearInterval(interval);
   }, []);
-  */
 
   // Efecto para establecer el color del icono activo basado en la ruta y el modo oscuro
   useEffect(() => {
@@ -169,10 +167,10 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           transition: 'left 0.3s ease, background 0.3s ease',
         }}
       >
-        {/* Sección superior: Iconos de Navegación */}
+        {/* Sección superior: Logo 'S' e Iconos de Navegación */}
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%' }}>
-          {/* Logo 'S' ELIMINADO */}
-          {/* <div
+          {/* Logo 'S' */}
+          <div
             style={{
               fontWeight: 900,
               fontSize: '2.5rem',
@@ -186,18 +184,14 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
             }}
           >
             S
-          </div> */}
-          {/* Para mantener el espacio, podrías añadir un div vacío o un margen superior a la navegación,
-              pero para esta solicitud, simplemente lo eliminamos. Si necesitas ajustar el espaciado
-              después de la eliminación, puedes modificar el `margin-top` de la `nav` o añadir un `div` con `height`. */}
-          
+          </div>
+
           {/* Iconos de Navegación */}
           <nav style={{
             display: 'flex',
             flexDirection: 'column',
             gap: isMobile ? '1rem' : '2rem',
-            alignItems: 'center',
-            marginTop: '2rem', /* Añadido un margen superior para compensar la eliminación del logo 'S' */
+            alignItems: 'center'
           }}>
             {navItems.map((item) => {
               const isActive =
