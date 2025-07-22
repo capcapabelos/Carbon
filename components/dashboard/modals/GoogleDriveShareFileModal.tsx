@@ -2,28 +2,28 @@ import React, { useRef } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import {
-  Share2, // Icono principal para compartir (más genérico que FolderShare)
+  Share2, // Icono principal para compartir
   File, // Para el archivo compartido
   Users, // Para los destinatarios
   UserCheck, // Para rol de lector
   UserPen, // Para rol de escritor
-  MessageCircleDot, // ⭐⭐⭐ CORRECCIÓN: Usamos MessageCircleDot en lugar de UserVoicemail ⭐⭐⭐
+  MessageSquareText, // ⭐⭐⭐ CORRECCIÓN FINAL: Usamos MessageSquareText ⭐⭐⭐
   CheckCircle, // Para éxito
   XCircle as ErrorCircle, // Para error
   Link as LinkIcon, // Para el enlace al archivo
   Info, // Para detalles generales
   XCircle, // Para botón de cerrar
 } from 'lucide-react';
-import styles from '@/styles/modals/GoogleDriveShareFileModal.module.css'; // Importa el CSS Module
+import styles from '@/styles/modals/GoogleDriveShareFileModal.module.css';
 
 interface ActionDetails {
   file_id: string;
   file_name?: string;
-  shared_to: string[]; // Emails a los que se ha compartido
-  role: string; // 'reader', 'writer', 'commenter'
+  shared_to: string[];
+  role: string;
   status?: string;
   message?: string;
-  web_view_link?: string; // Enlace para ver el archivo
+  web_view_link?: string;
 }
 
 interface InitialArgs {
@@ -56,7 +56,6 @@ export default function GoogleDriveShareFileModal({
 
   const fileName = actionDetails.file_name || (initialArgs ? t('googleDriveShareFileModal.fileId') + ': ' + initialArgs.file_id : t('googleDriveModals.unknownFile'));
 
-  // Helper para traducir roles con iconos
   const getRoleTranslation = (role: string) => {
     let icon;
     let translationKey;
@@ -70,12 +69,12 @@ export default function GoogleDriveShareFileModal({
         translationKey = 'googleDriveShareFileModal.roleWriter';
         break;
       case 'commenter':
-        icon = <MessageCircleDot size={16} className={styles.detailIcon} />; // ⭐⭐⭐ CAMBIO AQUÍ ⭐⭐⭐
+        icon = <MessageSquareText size={16} className={styles.detailIcon} />; // ⭐⭐⭐ CAMBIO AQUÍ ⭐⭐⭐
         translationKey = 'googleDriveShareFileModal.roleCommenter';
         break;
       default:
         icon = <Info size={16} className={styles.detailIcon} />;
-        translationKey = role; // Fallback al rol original si no hay traducción
+        translationKey = role;
     }
     return (
       <span className={styles.detailItemContent}>
@@ -106,7 +105,6 @@ export default function GoogleDriveShareFileModal({
           {t('googleDriveShareFileModal.description')}
         </p>
 
-        {/* Sección de detalles de la acción (no editable) */}
         <div className={styles.detailsSection}>
           <p className={styles.detailItem}>
             <File size={16} className={styles.detailIcon} />
@@ -161,7 +159,6 @@ export default function GoogleDriveShareFileModal({
           )}
         </div>
 
-        {/* Botones de acción del modal */}
         <div className={styles.modalActions}>
           <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>
             {t('common.cancelButton')}
