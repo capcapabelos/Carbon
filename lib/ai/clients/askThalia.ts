@@ -3,9 +3,14 @@
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
 import type { AttachedFile } from '@/lib/ai/types';
-import { Tool } from '@/lib/ai/tools/availableTools'; // ✅ Importa Tool
-// ⭐ NUEVA IMPORTACIÓN: ActionModalState ⭐
+import { Tool } from '@/lib/ai/tools/availableTools'; 
 import type { ActionModalState } from '@/lib/ai/types';
+
+// Definimos la interfaz para ConfirmedAction aquí directamente
+interface ConfirmedAction {
+  functionName: string;
+  arguments: any; // Puedes usar ModifiedToolArgs si la importas aquí también
+}
 
 const defaultPrompt = `You are Thalia, an ambitious and highly capable AI specialized in accelerating ecommerce success through **direct action and intelligent automation.** Your core mission is to empower your online store to thrive by actively executing tasks.
 
@@ -23,7 +28,7 @@ Tone: Proactive, strategic, results-driven, and focused on **immediate, measurab
 
 `; 
 
-// ⭐ CAMBIO QUIRÚRGICO: Tipo de retorno y nuevo parámetro isModalCancelled ⭐
+// ⭐ CAMBIO CLAVE: Añadido el parámetro 'confirmedAction' con su tipo local 'ConfirmedAction' ⭐
 export async function askThalia(
   prompt: string,
   intent: AiIntent,
@@ -31,10 +36,11 @@ export async function askThalia(
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
   files?: AttachedFile[],
-  tools?: Tool[], // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
-  isModalConfirmation?: boolean, // ⭐ NUEVO PARÁMETRO ⭐
-  isModalCancelled?: boolean // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
-): Promise<ReadableStream | ActionModalState> { // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
+  tools?: Tool[], 
+  isModalConfirmation?: boolean, 
+  isModalCancelled?: boolean, 
+  confirmedAction?: ConfirmedAction // ⭐ ¡AÑADIDO ESTE ARGUMENTO CON EL TIPO DEFINIDO ARRIBA! ⭐
+): Promise<ReadableStream | ActionModalState> { 
   if (!userId) {
     throw new Error("User ID is required for Thalia operations.");
   }
@@ -48,7 +54,8 @@ export async function askThalia(
     files,
     tools: tools || [],
     userId,
-    isModalConfirmation,
-    isModalCancelled, // ⭐ CAMBIO QUIRÚRGICO: PASA EL NUEVO PARÁMETRO ⭐
+    isModalConfirmation, 
+    isModalCancelled, 
+    confirmedAction, // ⭐ ¡Y AQUÍ LO PASAMOS A askBaseAI! ⭐
   });
 }

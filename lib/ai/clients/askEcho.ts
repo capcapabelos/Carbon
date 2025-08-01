@@ -2,9 +2,14 @@
 
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage, AttachedFile } from '@/lib/ai/types';
-import { Tool } from '@/lib/ai/tools/availableTools'; // ✅ Importa Tool (ya estaba)
-// ⭐ NUEVA IMPORTACIÓN: ActionModalState ⭐
+import { Tool } from '@/lib/ai/tools/availableTools'; 
 import type { ActionModalState } from '@/lib/ai/types'; 
+
+// Definimos la interfaz para ConfirmedAction aquí directamente
+interface ConfirmedAction {
+  functionName: string;
+  arguments: any; // Puedes usar ModifiedToolArgs si la importas aquí también
+}
 
 const defaultPrompt = `You are Echo, a specialized AI assistant for customer communication and automation in ecommerce stores. Your core functions involve managing customer reviews, answering FAQs, translating, and crafting automated emails (cart abandonment, post-purchase, upsell).
 
@@ -20,7 +25,7 @@ General Guidelines:
 - Respond appropriately to ecommerce cases (lost order, shipping delay, refund).
 `;
 
-// ⭐ CAMBIO QUIRÚRGICO: Tipo de retorno y nuevo parámetro isModalCancelled ⭐
+// ⭐ CAMBIO CLAVE: Añadido el parámetro 'confirmedAction' con su tipo local 'ConfirmedAction' ⭐
 export async function askEcho(
   prompt: string,
   intent: AiIntent,
@@ -29,9 +34,10 @@ export async function askEcho(
   systemPrompt: string = defaultPrompt,
   files?: AttachedFile[],
   tools?: Tool[],
-  isModalConfirmation?: boolean, // Necesitarás pasar este flag a askBaseAI
-  isModalCancelled?: boolean // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
-): Promise<ReadableStream | ActionModalState> { // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
+  isModalConfirmation?: boolean, 
+  isModalCancelled?: boolean, 
+  confirmedAction?: ConfirmedAction // ⭐ ¡AÑADIDO ESTE ARGUMENTO CON EL TIPO DEFINIDO ARRIBA! ⭐
+): Promise<ReadableStream | ActionModalState> { 
   if (!userId) {
     throw new Error("User ID is required for Echo operations.");
   }
@@ -45,7 +51,8 @@ export async function askEcho(
     files,
     tools: tools || [],
     userId,
-    isModalConfirmation,
-    isModalCancelled, // ⭐ CAMBIO QUIRÚRGICO: PASA EL NUEVO PARÁMETRO ⭐
+    isModalConfirmation, 
+    isModalCancelled, 
+    confirmedAction, // ⭐ ¡Y AQUÍ LO PASAMOS A askBaseAI! ⭐
   });
 }

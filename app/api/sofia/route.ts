@@ -27,8 +27,13 @@ interface SofiaRequest {
     name: string;
     type: string;
   }[];
-  isModalConfirmation?: boolean; // ⭐ AÑADIDO: Nuevo flag para confirmación de modal ⭐
-  isModalCancelled?: boolean; // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
+  isModalConfirmation?: boolean;
+  isModalCancelled?: boolean;
+  // ⭐ ¡CAMBIO AÑADIDO: confirmedAction para pasar la acción confirmada desde el frontend si aplica! ⭐
+  confirmedAction?: { 
+    functionName: string;
+    arguments: any;
+  };
 }
 
 interface AssistantSettings {
@@ -37,8 +42,8 @@ interface AssistantSettings {
 }
 
 export async function POST(req: NextRequest) {
-  // ⭐ CAMBIO QUIRÚRGICO: Desestructurar isModalConfirmation y isModalCancelled del cuerpo de la petición ⭐
-  const { prompt, userId, history, files, isModalConfirmation, isModalCancelled } = await req.json() as SofiaRequest;
+  // ⭐ CAMBIO AÑADIDO: Desestructurar confirmedAction del cuerpo de la petición ⭐
+  const { prompt, userId, history, files, isModalConfirmation, isModalCancelled, confirmedAction } = await req.json() as SofiaRequest;
 
   if (!userId) {
     return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
@@ -51,7 +56,6 @@ export async function POST(req: NextRequest) {
 
   // ⭐ CAMBIO QUIRÚRGICO: Ajustar la generación del prompt efectivo para cancelación también ⭐
   const effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : (isModalCancelled ? "Respuesta a una cancelación de usuario." : 'Hola.'));
-
 
   const intent = detectSofiaIntent(effectivePrompt, true);
 
@@ -144,8 +148,8 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // ⭐ CAMBIO QUIRÚRGICO: askSofia ahora recibe el flag isModalCancelled ⭐
-    const responseFromSofia = await askSofia(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation, isModalCancelled);
+    // ⭐ CAMBIO AÑADIDO: askSofia ahora recibe el objeto confirmedAction ⭐
+    const responseFromSofia = await askSofia(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation, isModalCancelled, confirmedAction);
 
     // ⭐ NUEVA LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
     if (typeof responseFromSofia === 'object' && responseFromSofia !== null && 'type' in responseFromSofia && responseFromSofia.type === 'modal_action') {

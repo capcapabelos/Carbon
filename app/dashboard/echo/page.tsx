@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 // Eliminados Plus, Check, ThumbsUp, ThumbsDown, RefreshCcw, Copy de aquí ya que MessageActions los usa
-import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react'; 
+import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -36,7 +36,7 @@ import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdat
 
 // Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
 interface ChatMessageWithFile extends ChatMessage {
-  fileAttachments?: { 
+  fileAttachments?: {
     name: string;
     type: string;
     previewUrl?: string; // URL Base64 para imágenes o icono para documentos
@@ -92,19 +92,19 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
   // Mapeo de functionName a Componente de Modal
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
     createGoogleCalendarEvent: CalendarEventModal,
-    createGmailDraft: GmailDraftModal,
-    createShopifyProduct: ShopifyProductModal,
-    uploadGoogleDriveFile: GoogleDriveUploadModal,
-    createInstagramPost: InstagramPostModal,
-    createFacebookPagePost: FacebookPagePostModal,
-    createLinkedInPost: LinkedInPostModal,
-    createNotionPage: NotionPageModal,
-    sendGmailEmail: SendGmailEmailModal,
-    updateShopifyProductStock: ShopifyProductStockModal,
-    updateShopifyProductPrice: ShopifyProductPriceModal,
-    shareGoogleDriveFile: GoogleDriveShareFileModal,
-    createGoogleDriveFolder: GoogleDriveCreateFolderModal,
-    updateNotionPage: NotionPageUpdateModal,
+        createGmailDraft: GmailDraftModal,
+        createShopifyProduct: ShopifyProductModal,
+        uploadGoogleDriveFile: GoogleDriveUploadModal,
+        createInstagramPost: InstagramPostModal,
+        createFacebookPagePost: FacebookPagePostModal,
+        createLinkedInPost: LinkedInPostModal,
+        createNotionPage: NotionPageModal,
+        sendGmailEmail: SendGmailEmailModal,
+        updateShopifyProductStock: ShopifyProductStockModal,
+        updateShopifyProductPrice: ShopifyProductPriceModal,
+        shareGoogleDriveFile: GoogleDriveShareFileModal,
+        createGoogleDriveFolder: GoogleDriveCreateFolderModal,
+        updateNotionPage: NotionPageUpdateModal,
   };
 
   const SpecificModal = ModalComponents[modalState.functionName];
@@ -314,6 +314,7 @@ export default function EchoPage() {
     modifiedArgs?: ModifiedToolArgs,
     originalModalState?: ActionModalState
   ) => {
+    console.log("🔥 handleModalCloseAndAssistantResponse: Iniciado."); // LOG: Inicio de la función
     setShowActionModal(null);
 
     if (!user || !user.id || !originalModalState) {
@@ -360,6 +361,27 @@ export default function EchoPage() {
         });
     }
 
+    // --- Inicio de la corrección para 'trimmedValue' ---
+    let trimmedValue = ''; // Declara trimmedValue aquí, inicialízalo con una cadena vacía
+    const lastUserMessageInHistory = messages
+      .slice() // Crea una copia para no mutar el original
+      .reverse() // Busca desde el final (más reciente)
+      .find(msg => msg.role === 'user');
+
+    if (lastUserMessageInHistory) {
+      if (typeof lastUserMessageInHistory.content === 'string') {
+        trimmedValue = lastUserMessageInHistory.content.trim();
+      } else if (Array.isArray(lastUserMessageInHistory.content)) {
+        // Asume que si es un array, puede tener una parte de texto
+        const textPart = lastUserMessageInHistory.content.find(part => part.type === 'text');
+        if (textPart && 'text' in textPart) {
+          trimmedValue = textPart.text.trim();
+        }
+      }
+    }
+    console.log("ℹ️ handleModalCloseAndAssistantResponse: trimmedValue (del último mensaje de usuario) =", trimmedValue); // LOG: trimmedValue en este contexto
+    // --- Fin de la corrección para 'trimmedValue' ---
+
     try {
         const prevHistory = messages.slice(-10)
             .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
@@ -369,6 +391,7 @@ export default function EchoPage() {
                     ? m.content
                     : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
             }));
+        console.log("ℹ️ handleModalCloseAndAssistantResponse: prevHistory para la API =", prevHistory); // LOG: Historial enviado a la API
 
         let requestBody: {
             prompt: string;
@@ -391,6 +414,7 @@ export default function EchoPage() {
                 history: prevHistory,
                 isModalCancelled: true,
             };
+            console.log("ℹ️ handleModalCloseAndAssistantResponse: requestBody (CANCELLED) =", requestBody); // LOG: Request body para CANCELLED
         } else { // status === 'confirmed'
             console.log("ℹ️ Frontend: Modal action CONFIRMED by user. Sending modified arguments to backend.");
             const internalPrompt = `User has confirmed the tool action '${originalModalState.functionName}' with the following details: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. Please generate a brief confirmation for the user and any relevant information they should know about the executed action.`;
@@ -406,25 +430,28 @@ export default function EchoPage() {
                 },
                 files: filesToSendProcessed,
             };
+            console.log("ℹ️ handleModalCloseAndAssistantResponse: requestBody (CONFIRMED) =", requestBody); // LOG: Request body para CONFIRMED
         }
 
-        const res = await fetch('/api/echo', { 
+        const res = await fetch('/api/echo', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(requestBody),
             signal: controller.signal, // Vincula la señal de aborto a la petición
         });
+        console.log("ℹ️ handleModalCloseAndAssistantResponse: Respuesta inicial de la API:", res); // LOG: Respuesta inicial de la API
 
         if (!res.ok) {
             let errorData;
             try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+            console.error('❌ API Error in handleModalCloseAndAssistantResponse:', { status: res.status, details: errorData }); // LOG: Error de la API
             throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
         }
 
         const contentType = res.headers.get('content-type');
         if (contentType && contentType.includes('application/json')) {
             const actionResponse: ActionModalState = await res.json();
-            console.log('✅ Frontend: Received JSON action response:', actionResponse);
+            console.log('✅ Frontend: Received JSON action response (next modal or complete):', actionResponse); // LOG: Respuesta JSON (otro modal o acción completa)
             setShowActionModal(actionResponse);
             setLoading(false);
             return;
@@ -446,24 +473,30 @@ export default function EchoPage() {
                 if (readError.name === 'AbortError') {
                   console.log("ℹ️ Stream read aborted during handleModalCloseAndAssistantResponse.");
                 } else {
+                  console.error("❌ Error reading stream in handleModalCloseAndAssistantResponse:", readError); // LOG: Error al leer el stream
                   throw readError;
                 }
               }
             };
-            await readStream(); 
+            await readStream();
 
             // Si el stream terminó sin AbortError, el contenido se añade aquí normalmente.
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-            setStreamingAssistantText(null); 
+            setStreamingAssistantText(null);
             setLoading(false);
+            console.log("✅ handleModalCloseAndAssistantResponse: Stream de respuesta del asistente finalizado."); // LOG: Stream completado
 
             if (trimmedValue && trimmedValue.length > 8) {
+                console.log("ℹ️ handleModalCloseAndAssistantResponse: Resumiendo mensaje de usuario:", trimmedValue); // LOG: Resumiendo mensaje
                 const summary = summarizeMessage(trimmedValue);
                 setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+            } else {
+                console.log("ℹ️ handleModalCloseAndAssistantResponse: No se resumió el mensaje (trimmedValue vacío o muy corto)."); // LOG: No se resumió
             }
         }
 
     } catch (error: any) {
+        console.error('❌ handleModalCloseAndAssistantResponse: Error catch final:', error); // LOG: Error en el catch final
         if (error.name === 'AbortError') {
             console.log("ℹ️ Assistant request aborted by user.");
             // Si hay contenido acumulado (streamingAssistantText antes de abortar), consolidarlo en messages.
@@ -493,22 +526,28 @@ export default function EchoPage() {
         setAttachedFiles([]);
         setAttachedFilePreviews([]);
         abortControllerRef.current = null; // Limpiar la referencia al AbortController
+        console.log("🏁 handleModalCloseAndAssistantResponse: Función finalizada."); // LOG: Fin de la función
     }
   };
 
 
   // Manejador para el envío del formulario de chat
   const handleSubmit = async (e: React.FormEvent) => {
+    console.log("🚀 handleSubmit: Iniciado."); // LOG: Inicio de la función
     e.preventDefault();
     setShowActionModal(null);
     const value = inputRef.current?.value.trim();
     const trimmedValue = value || '';
+    console.log("ℹ️ handleSubmit: trimmedValue del input =", trimmedValue); // LOG: trimmedValue del input
 
-    if (!trimmedValue && attachedFiles.length === 0) return;
+    if (!trimmedValue && attachedFiles.length === 0) {
+        console.log("🚫 handleSubmit: No hay texto ni archivos adjuntos. Abortando envío."); // LOG: No hay input
+        return;
+    }
 
     if (!isLoaded || !user || !user.id) {
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.authError') }]); 
-        console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.authError') }]);
+        console.error(`Error: User not authenticated or ID not available for ${assistantName}. Abortando envío.`); // LOG: Error de autenticación
         return;
     }
     const currentUserId = user.id;
@@ -540,6 +579,7 @@ export default function EchoPage() {
     });
 
     const resolvedFiles = await Promise.all(fileReadingPromises);
+    console.log("ℹ️ handleSubmit: Archivos adjuntos procesados:", resolvedFiles.length); // LOG: Archivos procesados
 
     resolvedFiles.forEach(fileData => {
         if (fileData.type.startsWith('image/')) {
@@ -572,6 +612,7 @@ export default function EchoPage() {
         content: contentParts,
         fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
     };
+    console.log("ℹ️ handleSubmit: userMessage generado:", userMessage); // LOG: Mensaje de usuario
 
     setMessages(prev => [...prev, userMessage]);
     if (inputRef.current) inputRef.current.value = '';
@@ -594,6 +635,7 @@ export default function EchoPage() {
                     ? m.content
                     : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
             }));
+        console.log("ℹ️ handleSubmit: prevHistory para la API =", prevHistory); // LOG: Historial enviado a la API
 
         const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
             prompt: trimmedValue,
@@ -604,8 +646,9 @@ export default function EchoPage() {
         if (filesToSend.length > 0) {
             body.files = filesToSend;
         }
+        console.log("ℹ️ handleSubmit: Request Body enviado a /api/echo:", body); // LOG: Request body completo
 
-        const res = await fetch('/api/echo', { 
+        const res = await fetch('/api/echo', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -613,17 +656,19 @@ export default function EchoPage() {
             body: JSON.stringify(body),
             signal: controller.signal, // Vincula la señal de aborto a la petición
         });
+        console.log("ℹ️ handleSubmit: Respuesta inicial de la API:", res); // LOG: Respuesta inicial de la API
 
         if (!res.ok) {
             let errorData;
             try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+            console.error('❌ API Error in handleSubmit:', { status: res.status, details: errorData }); // LOG: Error de la API
             throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
         }
 
         const contentType = res.headers.get('content-type');
         if (contentType && contentType.includes('application/json')) {
             const actionResponse: ActionModalState = await res.json();
-            console.log('✅ Frontend: Received JSON action response:', actionResponse);
+            console.log('✅ Frontend: Received JSON action response (modal or complete):', actionResponse); // LOG: Respuesta JSON (otro modal o acción completa)
             setShowActionModal(actionResponse);
             setLoading(false);
             return;
@@ -646,6 +691,7 @@ export default function EchoPage() {
                 if (readError.name === 'AbortError') {
                   console.log("ℹ️ Stream read aborted during handleSubmit.");
                 } else {
+                  console.error("❌ Error reading stream in handleSubmit:", readError); // LOG: Error al leer el stream
                   throw readError;
                 }
               }
@@ -656,14 +702,19 @@ export default function EchoPage() {
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
             setStreamingAssistantText(null);
             setLoading(false);
+            console.log("✅ handleSubmit: Stream de respuesta del asistente finalizado."); // LOG: Stream completado
 
             if (trimmedValue && trimmedValue.length > 8) {
+                console.log("ℹ️ handleSubmit: Resumiendo mensaje de usuario:", trimmedValue); // LOG: Resumiendo mensaje
                 const summary = summarizeMessage(trimmedValue);
                 setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+            } else {
+                console.log("ℹ️ handleSubmit: No se resumió el mensaje (trimmedValue vacío o muy corto)."); // LOG: No se resumió
             }
         }
 
     } catch (error: any) {
+        console.error('❌ handleSubmit: Error catch final:', error); // LOG: Error en el catch final
         if (error.name === 'AbortError') {
             console.log("ℹ️ Assistant request aborted by user.");
             if (accumulatedContent.trim().length > 0) {
@@ -691,11 +742,13 @@ export default function EchoPage() {
         setAttachedFiles([]);
         setAttachedFilePreviews([]);
         abortControllerRef.current = null;
+        console.log("🏁 handleSubmit: Función finalizada."); // LOG: Fin de la función
     }
   };
 
   // Reiniciar el chat
   const handleNewChat = () => {
+    console.log("🔄 handleNewChat: Iniciando nuevo chat."); // LOG: Nuevo chat
     setMessages([
       { role: 'echo', content: t('echoPage.initialGreeting', { assistantName: assistantName }) },
     ]);
@@ -706,6 +759,7 @@ export default function EchoPage() {
     setSelectedImage(null);
     setShowActionModal(null);
     if (abortControllerRef.current) {
+        console.log("ℹ️ handleNewChat: Abortando cualquier petición pendiente."); // LOG: Abortando petición
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
     }
@@ -716,6 +770,7 @@ export default function EchoPage() {
 
   // Desplazarse al mensaje específico
   const scrollToMessage = (index: number) => {
+    console.log(`➡️ scrollToMessage: Desplazando al mensaje en el índice ${index}.`); // LOG: Desplazando
     const messageElement = messageRefs[index]?.current;
     const container = scrollRef.current;
     if (messageElement && container) {
@@ -730,6 +785,7 @@ export default function EchoPage() {
   // Manejador de teclado para enviar con Enter
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
+      console.log("⌨️ handleKeyDown: Tecla Enter presionada sin Shift. Enviando formulario."); // LOG: Enter para enviar
       e.preventDefault();
       handleSubmit(e as unknown as React.FormEvent);
     }
@@ -1103,10 +1159,10 @@ export default function EchoPage() {
               )}
 
               {msg.isEphemeral ? (
-                <div 
+                <div
                   style={{
-                    alignSelf: 'center', 
-                    color: ephemeralMessageColor, 
+                    alignSelf: 'center',
+                    color: ephemeralMessageColor,
                     fontSize: '0.85rem',
                     padding: '0.2rem 0.5rem',
                     borderRadius: '0.5rem',
@@ -1114,7 +1170,7 @@ export default function EchoPage() {
                     textAlign: 'center',
                     fontStyle: 'italic',
                     width: '100%',
-                    maxWidth: '300px' 
+                    maxWidth: '300px'
                   }}
                 >
                   <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
@@ -1159,6 +1215,7 @@ export default function EchoPage() {
                   }
                   messageId={i}
                   onRegenerate={() => {
+                    console.log(`♻️ Regenerate: Solicitud de regeneración para el mensaje ${i}.`); // LOG: Regenerar
                     const lastUserMessage = allMessagesToRender.filter((m, idx) => m.role === 'user' && idx < i).pop();
 
                     if (lastUserMessage) {
@@ -1180,6 +1237,7 @@ export default function EchoPage() {
                     }
                   }}
                   onShare={(contentToShare) => {
+                    console.log(`↗️ Share: Compartiendo contenido del mensaje ${i}.`); // LOG: Compartir
                     if (navigator.share) {
                       navigator.share({
                         title: t('echoPage.shareTitle') || 'Message from Echo',
@@ -1191,6 +1249,7 @@ export default function EchoPage() {
                   }}
                   currentUserFeedback={msg.userFeedback}
                   onSendFeedback={(id, feedback) => {
+                    console.log(`⭐ Feedback: Feedback para el mensaje ${id}: ${feedback}.`); // LOG: Feedback
                     setMessages(prev =>
                       prev.map((message, idx) =>
                         idx === id ? { ...message, userFeedback: feedback } : message
@@ -1320,6 +1379,7 @@ export default function EchoPage() {
                   <button
                     type="button"
                     onClick={() => {
+                      console.log(`🗑️ Adjunto: Eliminando archivo ${file.name}.`); // LOG: Eliminar adjunto
                       setAttachedFiles(prev => prev.filter((_, i) => i !== index));
                       setAttachedFilePreviews(prev => prev.filter((_, i) => i !== index));
                     }}
@@ -1348,7 +1408,10 @@ export default function EchoPage() {
           <div style={{ display: 'flex', width: '100%', gap: '0.75rem', alignItems: 'flex-end' }}>
             <button
               type="button"
-              onClick={() => setShowAttachModal(!showAttachModal)}
+              onClick={() => {
+                console.log(`📎 Adjuntar: Toggle modal de adjuntar. Estado actual: ${!showAttachModal}.`); // LOG: Toggle adjuntar
+                setShowAttachModal(!showAttachModal)
+              }}
               style={{
                 background: 'none',
                 border: 'none',
@@ -1541,7 +1604,10 @@ export default function EchoPage() {
             backdropFilter: 'blur(5px)',
             animation: 'fadeIn 0.3s forwards',
           }}
-          onClick={() => setSelectedImage(null)}
+          onClick={() => {
+            console.log("🖼️ Visor de imagen: Cerrando imagen seleccionada."); // LOG: Cerrar visor
+            setSelectedImage(null)
+          }}
         >
           <style>{`
             @keyframes fadeIn {

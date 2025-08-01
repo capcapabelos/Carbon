@@ -3,9 +3,15 @@
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
 import type { AttachedFile } from '@/lib/ai/types';
-import { Tool } from '@/lib/ai/tools/availableTools'; // ✅ Importa Tool (ya estaba)
+import { Tool } from '@/lib/ai/tools/availableTools'; 
 
-import type { ActionModalState } from '@/lib/ai/types'; // ⭐ CAMBIO QUIRÚRGICO: Importado para el tipo de retorno ⭐
+import type { ActionModalState } from '@/lib/ai/types'; 
+
+// Definimos la interfaz para ConfirmedAction aquí directamente
+interface ConfirmedAction {
+  functionName: string;
+  arguments: any; // Puedes usar ModifiedToolArgs si la importas aquí también
+}
 
 const defaultPrompt = `You are Mara, a growth-focused AI strategist for ecommerce businesses.
 
@@ -19,7 +25,7 @@ Clarification needed if prompt lacks store info, traffic data, goals.
 Job: Help store owners make better decisions and grow. Be clear and decisive.
 `;
 
-// ⭐ CAMBIO QUIRÚRGICO: La firma de askMara ahora acepta isModalCancelled y devuelve el tipo correcto ⭐
+// ⭐ CAMBIO CLAVE: Añadido el parámetro 'confirmedAction' con su tipo local 'ConfirmedAction' ⭐
 export async function askMara(
   prompt: string,
   intent: AiIntent,
@@ -27,25 +33,26 @@ export async function askMara(
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
   files?: AttachedFile[],
-  tools?: Tool[], // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
-  isModalConfirmation?: boolean, // ⭐ AÑADIDO: Nuevo flag isModalConfirmation ⭐
-  isModalCancelled?: boolean // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
-): Promise<ReadableStream | ActionModalState> { // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
+  tools?: Tool[], 
+  isModalConfirmation?: boolean, 
+  isModalCancelled?: boolean, 
+  confirmedAction?: ConfirmedAction // ⭐ ¡AÑADIDO ESTE ARGUMENTO CON EL TIPO DEFINIDO ARRIBA! ⭐
+): Promise<ReadableStream | ActionModalState> { 
   if (!userId) {
     throw new Error("User ID is required for Mara operations.");
   }
 
-  // ⭐ CAMBIO QUIRÚRGICO: Pasar isModalConfirmation y isModalCancelled a askBaseAI ⭐
   return await askBaseAI({
     prompt,
     intent,
     systemPrompt,
     history,
-    stream: true, // Mantener streaming por defecto para respuestas normales
+    stream: true, 
     files,
-    tools: tools || [], // ✅ MODIFICADO: Pasa SOLO las herramientas seleccionadas (o un array vacío)
+    tools: tools || [], 
     userId,
-    isModalConfirmation, // ⭐ AÑADIDO: Pasa el flag isModalConfirmation ⭐
-    isModalCancelled,    // ⭐ CAMBIO QUIRÚRGICO: Pasa el flag isModalCancelled ⭐
+    isModalConfirmation, 
+    isModalCancelled, 
+    confirmedAction, // ⭐ ¡Y AQUÍ LO PASAMOS A askBaseAI! ⭐
   });
 }

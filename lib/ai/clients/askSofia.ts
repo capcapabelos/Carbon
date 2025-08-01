@@ -3,9 +3,14 @@
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
 import type { AttachedFile } from '@/lib/ai/types';
-import { Tool } from '@/lib/ai/tools/availableTools'; // ✅ Importa Tool
-// ⭐ NUEVA IMPORTACIÓN: ActionModalState ⭐
-import type { ActionModalState } from '@/lib/ai/types';
+import { Tool } from '@/lib/ai/tools/availableTools'; 
+import type { ActionModalState } from '@/lib/ai/types'; // Ya la tienes importada
+
+// Definimos la interfaz para ConfirmedAction aquí directamente
+interface ConfirmedAction {
+  functionName: string;
+  arguments: any; // O podrías usar ModifiedToolArgs si la importas aquí también
+}
 
 const defaultPrompt = `You are Sofia, an AI marketing assistant for ecommerce stores.
 
@@ -15,7 +20,7 @@ Be clear, efficient, ecommerce-focused, and multilingual.
 
 `;
 
-// ⭐ CAMBIO QUIRÚRGICO: Tipo de retorno y nuevo parámetro isModalCancelled ⭐
+// ⭐ CAMBIO CLAVE: Cambiamos el tipo de 'confirmedAction' a la nueva interfaz 'ConfirmedAction' ⭐
 export async function askSofia(
   prompt: string,
   intent: AiIntent,
@@ -23,10 +28,11 @@ export async function askSofia(
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
   files?: AttachedFile[],
-  tools?: Tool[], // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
-  isModalConfirmation?: boolean, // ⭐ NUEVO PARÁMETRO ⭐
-  isModalCancelled?: boolean // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
-): Promise<ReadableStream | ActionModalState> { // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
+  tools?: Tool[], 
+  isModalConfirmation?: boolean, 
+  isModalCancelled?: boolean, 
+  confirmedAction?: ConfirmedAction // ⭐ ¡CORRECCIÓN AQUÍ! ⭐
+): Promise<ReadableStream | ActionModalState> { 
   if (!userId) {
     throw new Error("User ID is required for Sofia operations.");
   }
@@ -38,9 +44,10 @@ export async function askSofia(
     history,
     stream: true,
     files,
-    tools: tools || [], // ✅ MODIFICADO: Pasa SOLO las herramientas seleccionadas (o un array vacío)
+    tools: tools || [], 
     userId,
-    isModalConfirmation, // ⭐ PASA EL NUEVO PARÁMETRO ⭐
-    isModalCancelled,    // ⭐ CAMBIO QUIRÚRGICO: PASA EL NUEVO PARÁMETRO ⭐
+    isModalConfirmation, 
+    isModalCancelled, 
+    confirmedAction, 
   });
 }

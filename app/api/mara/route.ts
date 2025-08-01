@@ -1,7 +1,7 @@
 // app/api/mara/route.ts
 
 import { NextRequest, NextResponse } from 'next/server';
-import { askMara } from '@/lib/ai/clients/askMara'; // Importa el cliente askMara
+import { askMara } from '@/lib/ai/clients/askMara'; 
 import { detectMaraIntent } from '@/lib/ai/intent/mara';
 import supabaseAdmin from '@/lib/db/client';
 
@@ -10,8 +10,8 @@ import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
 import { selectRelevantTools } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
-import type { AttachedFile } from '@/lib/ai/types'; // Asegúrate de que este tipo esté definido
-import type { ActionModalState } from '@/lib/ai/types'; // ⭐ CAMBIO QUIRÚRGICO: Importado para el tipo de retorno ⭐
+import type { AttachedFile } from '@/lib/ai/types'; 
+import type { ActionModalState } from '@/lib/ai/types'; 
 
 // Interfaz para mensajes que se resumen (texto plano)
 interface SummarizeMessage {
@@ -25,8 +25,13 @@ interface MaraRequest {
   userId: string;
   history: ChatMessage[];
   files?: AttachedFile[];
-  isModalConfirmation?: boolean; // ⭐ AÑADIDO: Nuevo flag para confirmación de modal ⭐
-  isModalCancelled?: boolean; // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
+  isModalConfirmation?: boolean; 
+  isModalCancelled?: boolean; 
+  // ⭐ CAMBIO AÑADIDO: confirmedAction para pasar la acción confirmada desde el frontend si aplica! ⭐
+  confirmedAction?: { 
+    functionName: string;
+    arguments: any;
+  };
 }
 
 // Interfaz para la configuración del asistente
@@ -36,8 +41,8 @@ interface AssistantSettings {
 }
 
 export async function POST(req: NextRequest) {
-  // ⭐ CAMBIO QUIRÚRGICO: Desestructurar isModalConfirmation y isModalCancelled del cuerpo de la petición ⭐
-  const { prompt, userId, history, files, isModalConfirmation, isModalCancelled } = await req.json() as MaraRequest;
+  // ⭐ CAMBIO AÑADIDO: Desestructurar confirmedAction del cuerpo de la petición ⭐
+  const { prompt, userId, history, files, isModalConfirmation, isModalCancelled, confirmedAction } = await req.json() as MaraRequest;
 
   if (!userId) {
     return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
@@ -64,7 +69,7 @@ export async function POST(req: NextRequest) {
       .eq('assistant_id', 'mara')
       .single();
 
-    if (error && error.code !== 'PGRST116') { // PGRST116 es "no rows found"
+    if (error && error.code !== 'PGRST116') { 
       console.warn(`⚠️ Error fetching assistant_settings for Mara from Supabase:`, error);
     } else if (data) {
       assistantSettings = data;
@@ -147,16 +152,13 @@ export async function POST(req: NextRequest) {
     console.log(`ℹ️ Es una ${isModalConfirmation ? 'confirmación' : 'cancelación'} de modal, no se seleccionarán nuevas herramientas para el LLM.`);
   }
 
-
   try {
-    // ⭐ CAMBIO QUIRÚRGICO: askMara ahora recibe el flag isModalCancelled ⭐
-    const responseFromMara = await askMara(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation, isModalCancelled);
+    // ⭐ CAMBIO AÑADIDO: askMara ahora recibe el objeto confirmedAction ⭐
+    const responseFromMara = await askMara(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation, isModalCancelled, confirmedAction);
 
     // ⭐ LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
     if (typeof responseFromMara === 'object' && responseFromMara !== null && 'type' in responseFromMara && responseFromMara.type === 'modal_action') {
         console.log('✅ API: Recibida una acción de modal desde askMara. Enviando JSON al frontend.');
-        // Si askMara devuelve un objeto de acción, lo enviamos directamente como JSON.
-        // El frontend interpretará este JSON para mostrar el modal.
         return NextResponse.json(responseFromMara, { status: 200 });
     } else {
         console.log('✅ API: Recibida una respuesta en stream desde askMara. Enviando stream al frontend.');
@@ -170,7 +172,6 @@ export async function POST(req: NextRequest) {
     }
   } catch (err) {
     console.error('❌ Mara API error:', err);
-    // En caso de error, siempre devuelve un stream de error para que el frontend pueda mostrarlo.
     const errorStream = new ReadableStream({
       start(controller) {
         controller.enqueue(new TextEncoder().encode(`Lo siento, ocurrió un error al procesar tu solicitud: ${err instanceof Error ? err.message : String(err)}`));

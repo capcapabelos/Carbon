@@ -1,4 +1,4 @@
-// app/api/integrations/google-calendar/checkConnection/route.ts
+// app/api/integrations/calendar/checkConnection/route.ts
 import { NextResponse } from 'next/server';
 import { google } from 'googleapis'; // Importa googleapis
 import { db, supabase } from '@/lib/token-db'; // Tu cliente de Supabase

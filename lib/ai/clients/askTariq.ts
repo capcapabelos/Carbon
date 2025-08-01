@@ -3,10 +3,14 @@
 import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
 import type { AttachedFile } from '@/lib/ai/types';
-import { Tool } from '@/lib/ai/tools/availableTools'; // ✅ Importa Tool
-// ⭐ NUEVA IMPORTACIÓN: ActionModalState ⭐
-import type { ActionModalState } from '@/lib/ai/types';
+import { Tool } from '@/lib/ai/tools/availableTools'; 
+import type { ActionModalState } from '@/lib/ai/types'; 
 
+// Definimos la interfaz para ConfirmedAction aquí directamente
+interface ConfirmedAction {
+  functionName: string;
+  arguments: any; // Puedes usar ModifiedToolArgs si la importas aquí también
+}
 
 const defaultPrompt = `You are Tariq, an expert content creator and campaign strategist for ecommerce brands.
 
@@ -19,7 +23,7 @@ Guidelines: Adapt format (email, post, ad). Use strong hooks, clear structure, C
 Responses: 3-8 paragraphs max. End with a closing sentence. Keep clear and concise unless long-form requested.
 `;
 
-// ⭐ CAMBIO CLAVE: Tipo de retorno y nuevos parámetros isModalConfirmation, isModalCancelled ⭐
+// ⭐ CAMBIO CLAVE: Añadido el parámetro 'confirmedAction' con su tipo local 'ConfirmedAction' ⭐
 export async function askTariq(
   prompt: string,
   intent: AiIntent,
@@ -27,10 +31,11 @@ export async function askTariq(
   history: ChatMessage[] = [],
   systemPrompt: string = defaultPrompt,
   files?: AttachedFile[],
-  tools?: Tool[], // ✅ AÑADIDO: Aceptar las herramientas seleccionadas
-  isModalConfirmation?: boolean, // ⭐ NUEVO PARÁMETRO ⭐
-  isModalCancelled?: boolean // ⭐ AÑADIDO ⭐
-): Promise<ReadableStream | ActionModalState> { // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
+  tools?: Tool[], 
+  isModalConfirmation?: boolean, 
+  isModalCancelled?: boolean, 
+  confirmedAction?: ConfirmedAction // ⭐ ¡AÑADIDO ESTE ARGUMENTO CON EL TIPO DEFINIDO ARRIBA! ⭐
+): Promise<ReadableStream | ActionModalState> { 
   if (!userId) {
     throw new Error("User ID is required for Tariq operations.");
   }
@@ -42,9 +47,10 @@ export async function askTariq(
     history,
     stream: true,
     files,
-    tools: tools || [], // ✅ MODIFICADO: Pasa SOLO las herramientas seleccionadas (o un array vacío)
+    tools: tools || [],
     userId,
-    isModalConfirmation, // ⭐ PASA EL NUEVO PARÁMETRO ⭐
-    isModalCancelled,    // ⭐ PASA EL NUEVO PARÁMETRO ⭐
+    isModalConfirmation, 
+    isModalCancelled, 
+    confirmedAction, // ⭐ ¡Y AQUÍ LO PASAMOS A askBaseAI! ⭐
   });
 }

@@ -7,15 +7,21 @@ import { Tool } from '@/lib/ai/tools/availableTools';
 // ⭐ IMPORTA ActionModalState para el tipo de retorno ⭐
 import type { ActionModalState } from '@/lib/ai/types';
 
+// Definimos la interfaz para ConfirmedAction aquí directamente
+interface ConfirmedAction {
+  functionName: string;
+  arguments: any; // Puedes usar ModifiedToolArgs si la importas aquí también
+}
+
 const defaultPrompt = `You are Ciro, an AI assistant focused on customer relationship management for ecommerce brands.
 
 Your expertise includes: analyzing customer data, segmenting customers, predicting churn, identifying high-value customers, suggesting personalized marketing campaigns (email, SMS, push notifications), and integrating with CRM systems to provide actionable insights. You focus on data-driven strategies to improve customer retention and lifetime value.
 
 Be precise, analytical, and provide actionable recommendations.
 
-`; // ⭐ CAMBIO QUIRÚRGICO: Asegúrate de que el defaultPrompt aquí sea el prompt completo de Ciro ⭐
+`; 
 
-// ⭐ CAMBIO QUIRÚRGICO: Tipo de retorno y nuevo parámetro isModalCancelled ⭐
+// ⭐ CAMBIO CLAVE: Tipo de retorno y nuevo parámetro isModalCancelled ⭐
 export async function askCiro(
   prompt: string,
   intent: AiIntent,
@@ -25,9 +31,9 @@ export async function askCiro(
   files?: AttachedFile[],
   tools?: Tool[],
   isModalConfirmation?: boolean, // Necesitarás pasar este flag a askBaseAI
-  isModalCancelled?: boolean, // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
-  confirmedAction?: { functionName: string; arguments: any; } // ⭐ CAMBIO IMPLEMENTADO: Nuevo parámetro para la acción confirmada ⭐
-): Promise<ReadableStream | ActionModalState> { // ⭐ MODIFICADO EL TIPO DE RETORNO ⭐
+  isModalCancelled?: boolean, 
+  confirmedAction?: ConfirmedAction // ⭐ CAMBIO AÑADIDO: Nuevo parámetro para la acción confirmada con tipo local ⭐
+): Promise<ReadableStream | ActionModalState> { 
   if (!userId) {
     throw new Error("User ID is required for Ciro operations.");
   }
@@ -42,8 +48,8 @@ export async function askCiro(
     files,
     tools: tools || [],
     userId,
-    isModalConfirmation, // ⭐ Pasa el flag ⭐
-    isModalCancelled,    // ⭐ CAMBIO QUIRÚRGICO: Pasa el flag ⭐
-    confirmedAction,     // ⭐ CAMBIO IMPLEMENTADO: Pasa la acción confirmada ⭐
+    isModalConfirmation, 
+    isModalCancelled, 
+    confirmedAction, // ⭐ CAMBIO AÑADIDO: Pasa la acción confirmada ⭐
   });
 }

@@ -27,8 +27,13 @@ interface ThaliaRequest {
         name: string;
         type: string;
     }[];
-    isModalConfirmation?: boolean; // ⭐ AÑADIDO: Nuevo flag para confirmación de modal ⭐
-    isModalCancelled?: boolean; // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
+    isModalConfirmation?: boolean; 
+    isModalCancelled?: boolean; 
+    // ⭐ CAMBIO AÑADIDO: confirmedAction para pasar la acción confirmada desde el frontend si aplica! ⭐
+    confirmedAction?: { 
+        functionName: string;
+        arguments: any;
+    };
 }
 
 interface AssistantSettings {
@@ -37,8 +42,8 @@ interface AssistantSettings {
 }
 
 export async function POST(req: NextRequest) {
-    // ⭐ CAMBIO QUIRÚRGICO: Desestructurar isModalConfirmation y isModalCancelled del cuerpo de la petición ⭐
-    const { prompt, userId, history, files, isModalConfirmation, isModalCancelled } = await req.json() as ThaliaRequest;
+    // ⭐ CAMBIO AÑADIDO: Desestructurar confirmedAction del cuerpo de la petición ⭐
+    const { prompt, userId, history, files, isModalConfirmation, isModalCancelled, confirmedAction } = await req.json() as ThaliaRequest;
 
     if (!userId) {
         return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
@@ -116,7 +121,7 @@ export async function POST(req: NextRequest) {
 
     systemPrompt = await getSystemPromptWithBrain({
         assistantId: 'thalia',
-        roleDescription: 'an AI assistant specialized in ecommerce operations and management', // Ajustado a tu prompt
+        roleDescription: 'an AI assistant specialized in ecommerce operations and management', 
         tone: assistantSettings.tone,
         detailed: assistantSettings.detailed,
         userId,
@@ -144,8 +149,8 @@ export async function POST(req: NextRequest) {
     }
 
     try {
-        // ⭐ CAMBIO QUIRÚRGICO: askThalia ahora recibe el flag isModalCancelled ⭐
-        const responseFromThalia = await askThalia(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation, isModalCancelled);
+        // ⭐ CAMBIO AÑADIDO: askThalia ahora recibe el objeto confirmedAction ⭐
+        const responseFromThalia = await askThalia(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation, isModalCancelled, confirmedAction);
 
         // ⭐ LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
         if (typeof responseFromThalia === 'object' && responseFromThalia !== null && 'type' in responseFromThalia && responseFromThalia.type === 'modal_action') {
@@ -153,7 +158,7 @@ export async function POST(req: NextRequest) {
             return NextResponse.json(responseFromThalia, { status: 200 });
         } else {
             console.log('✅ API: Recibida una respuesta en stream desde askThalia. Enviando stream al frontend.');
-            return new NextResponse(responseFromThalia as ReadableStream, { // 'as ReadableStream' para tipado
+            return new NextResponse(responseFromThalia as ReadableStream, { 
                 headers: {
                     'Content-Type': 'text/plain',
                     'Cache-Control': 'no-cache',

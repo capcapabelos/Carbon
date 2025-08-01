@@ -27,8 +27,13 @@ interface EchoRequest {
     name: string;
     type: string;
   }[];
-  isModalConfirmation?: boolean; // ⭐ AÑADIDO: Nuevo flag para confirmación de modal ⭐
-  isModalCancelled?: boolean; // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
+  isModalConfirmation?: boolean; 
+  isModalCancelled?: boolean; 
+  // ⭐ CAMBIO AÑADIDO: confirmedAction para pasar la acción confirmada desde el frontend si aplica! ⭐
+  confirmedAction?: { 
+    functionName: string;
+    arguments: any;
+  };
 }
 
 interface AssistantSettings {
@@ -37,8 +42,8 @@ interface AssistantSettings {
 }
 
 export async function POST(req: NextRequest) {
-  // ⭐ CAMBIO QUIRÚRGICO: Desestructurar isModalConfirmation y isModalCancelled del cuerpo de la petición ⭐
-  const { prompt, userId, history, files, isModalConfirmation, isModalCancelled } = await req.json() as EchoRequest;
+  // ⭐ CAMBIO AÑADIDO: Desestructurar confirmedAction del cuerpo de la petición ⭐
+  const { prompt, userId, history, files, isModalConfirmation, isModalCancelled, confirmedAction } = await req.json() as EchoRequest;
 
   if (!userId) {
     return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
@@ -143,8 +148,8 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // ⭐ CAMBIO QUIRÚRGICO: askEcho ahora recibe el flag isModalCancelled ⭐
-    const responseFromEcho = await askEcho(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation, isModalCancelled);
+    // ⭐ CAMBIO AÑADIDO: askEcho ahora recibe el objeto confirmedAction ⭐
+    const responseFromEcho = await askEcho(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation, isModalCancelled, confirmedAction);
 
     // ⭐ LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
     if (typeof responseFromEcho === 'object' && responseFromEcho !== null && 'type' in responseFromEcho && responseFromEcho.type === 'modal_action') {
