@@ -5,6 +5,10 @@ import type { Role, ContentPart, ChatMessage } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
 import { allAvailableTools } from '@/lib/ai/tools/availableTools';
 
+// ⭐ CORRECCIÓN CLAVE: Importar ToolCall desde el lugar correcto ⭐
+import type { ChatCompletionMessageToolCall } from 'openai/resources/chat/completions';
+
+
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
 });
@@ -170,17 +174,13 @@ export async function askCoreAI({
     // Lógica para manejar la cancelación de un modal
     if (isModalCancelled) {
       console.log("ℹ️ Modal cancelado por el usuario. Generando respuesta de reacción.");
-      // El prompt para cancelación ya viene enriquecido desde route.ts con el contexto
-      // Solo necesitamos pasar los mensajes actuales al LLM para que genere la respuesta
       
       const cancelledCompletionStream: Stream<OpenAI.Chat.Completions.ChatCompletionChunk> = await openai.chat.completions.create({
         model: model,
-        messages: openaiMessages as any, // Usamos openaiMessages que ya incluye el prompt contextualizado
+        messages: openaiMessages as any,
         temperature: 0.7,
         max_tokens: COMPLETION_MAX_TOKENS,
         stream: true,
-        // ⭐ MEJORA DE CONTINUIDAD: Forzamos "none" para tool_choice en caso de cancelación
-        // El LLM debe responder al usuario, no intentar usar una herramienta.
         tool_choice: "none" 
       });
 
@@ -208,17 +208,15 @@ export async function askCoreAI({
     const hasTools = tools && tools.length > 0;
     if (hasTools) {
       (commonParams as any).tools = tools;
-      // Si es una confirmación de modal, no queremos que el LLM intente *elegir* otra herramienta.
-      // Ya estamos forzando la ejecución de `confirmedAction` o esperando `pending_info`.
       (commonParams as any).tool_choice = isModalConfirmation ? "none" : "auto";
     }
 
-    let toolCalls: Array<OpenAI.Chat.Completions.ChatCompletionMessage.ToolCall> | undefined;
+    // ⭐ CAMBIO AQUÍ: Ahora usamos ChatCompletionMessageToolCall ⭐
+    let toolCalls: Array<ChatCompletionMessageToolCall> | undefined;
     let initialNonStreamingCompletion: OpenAI.Chat.Completions.ChatCompletion;
 
     if (isModalConfirmation) {
         console.log("ℹ️ Es una confirmación de modal.");
-        // Usar `confirmedAction` para construir toolCalls
         if (confirmedAction && confirmedAction.functionName && confirmedAction.arguments) {
             console.log(`✅ [isModalConfirmation] Usando acción confirmada: functionName: ${confirmedAction.functionName}, args:`, confirmedAction.arguments);
             toolCalls = [{
@@ -234,14 +232,13 @@ export async function askCoreAI({
             toolCalls = undefined;
         }
 
-        // Crear una mock completion para simular la respuesta de OpenAI
         initialNonStreamingCompletion = {
             id: 'mock_completion_modal_confirm',
             choices: [{
-                finish_reason: toolCalls && toolCalls.length > 0 ? 'tool_calls' : 'stop', // finish_reason depende de si hay toolCalls
+                finish_reason: toolCalls && toolCalls.length > 0 ? 'tool_calls' : 'stop',
                 index: 0,
-                //@ts-ignore
-                message: { role: 'assistant', tool_calls: toolCalls || [] }
+                // ⭐ CAMBIO AQUÍ: Aseguramos que tool_calls sea el tipo correcto ⭐
+                message: { role: 'assistant', tool_calls: toolCalls || [] as ChatCompletionMessageToolCall[] }
             }],
             created: Date.now(),
             model: model,
@@ -678,8 +675,7 @@ export async function askCoreAI({
 
       const secondResponseMessages = [
         ...openaiMessages,
-        // Incluye el mensaje original del asistente que sugirió la herramienta, si no es una confirmación simulada
-        ...(isModalConfirmation && initialNonStreamingCompletion.choices[0].finish_reason === 'stop' // Si la "mock completion" no fue tool_calls, no añades su message
+        ...(isModalConfirmation && initialNonStreamingCompletion.choices[0].finish_reason === 'stop'
             ? []
             : [initialNonStreamingCompletion.choices[0].message]),
       ];
@@ -703,15 +699,10 @@ export async function askCoreAI({
       };
 
       if (hasTools) {
-          // ⭐ MEJORA DE CONTINUIDAD: Ajustar tool_choice para la segunda llamada ⭐
-          // Si la herramienta se ejecutó con éxito y no se requieren más datos,
-          // forzamos al LLM a solo generar texto, evitando que proponga otra herramienta inmediatamente.
           if (toolResult && toolResult.status === "success" && !toolResult.missing_parameters) {
               console.log("ℹ️ Herramienta ejecutada con éxito. Forzando tool_choice: 'none' para la segunda respuesta.");
               (finalCompletionParams as any).tool_choice = "none";
           } else {
-              // Si la herramienta no tuvo éxito, o faltan parámetros, o no es una acción de herramienta,
-              // permitimos al LLM elegir una herramienta si es relevante para resolver el problema.
               console.log("ℹ️ Manteniendo tool_choice: 'auto' para la segunda respuesta.");
               (finalCompletionParams as any).tool_choice = "auto";
           }
@@ -746,7 +737,7 @@ export async function askCoreAI({
         return finalContent;
       }
 
-    } else { // Si NO hay tool_calls (LLM responde directamente)
+    } else { // Si NO hay tool_calls
       const finalCompletionParams: OpenAI.Chat.Completions.ChatCompletionCreateParams = {
         model: model,
         messages: openaiMessages as any,
