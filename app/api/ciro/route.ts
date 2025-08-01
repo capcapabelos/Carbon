@@ -1,8 +1,6 @@
-// app/api/ciro/route.ts
-
 import { NextRequest, NextResponse } from 'next/server';
-import { askCiro } from '@/lib/ai/clients/askCiro'; // Importa el ask de Ciro
-import { detectCiroIntent } from '@/lib/ai/intent/ciro'; // Asumo que tienes este import
+import { askCiro } from '@/lib/ai/clients/askCiro';
+import { detectCiroIntent } from '@/lib/ai/intent/ciro';
 import supabaseAdmin from '@/lib/db/client';
 
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
@@ -10,9 +8,7 @@ import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
 import { selectRelevantTools } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
-// ⭐ IMPORTAMOS ActionModalState para poder manejar su retorno ⭐
-import type { ActionModalState } from '@/lib/ai/types'; 
-
+import type { ActionModalState } from '@/lib/ai/types';
 
 interface SummarizeMessage {
   role: 'user' | 'assistant';
@@ -28,9 +24,9 @@ interface CiroRequest {
     name: string;
     type: string;
   }[];
-  isModalConfirmation?: boolean; // ⭐ AÑADIDO: Nuevo flag para confirmación de modal ⭐
-  isModalCancelled?: boolean; // ⭐ CAMBIO QUIRÚRGICO: Añadido isModalCancelled ⭐
-  confirmedAction?: { // ⭐ AÑADIDO: Para pasar la acción confirmada desde el frontend si aplica ⭐
+  isModalConfirmation?: boolean;
+  isModalCancelled?: boolean;
+  confirmedAction?: {
     functionName: string;
     arguments: any;
   };
@@ -42,20 +38,38 @@ interface AssistantSettings {
 }
 
 export async function POST(req: NextRequest) {
-  // ⭐ CAMBIO QUIRÚRGICO: Desestructurar isModalConfirmation, isModalCancelled y confirmedAction del cuerpo de la petición ⭐
   const { prompt, userId, history, files, isModalConfirmation, isModalCancelled, confirmedAction } = await req.json() as CiroRequest;
 
   if (!userId) {
     return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
   }
 
-  // ⭐ CAMBIO QUIRÚRGICO: Se permite que el prompt esté vacío si es una confirmación O una CANCELACIÓN de modal ⭐
   if (!prompt && (!files || files.length === 0) && !isModalConfirmation && !isModalCancelled) {
     return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
   }
 
-  // ⭐ CAMBIO QUIRÚRGICO: Ajustar la generación del prompt efectivo para cancelación también ⭐
-  const effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : (isModalCancelled ? "Respuesta a una cancelación de usuario." : 'Hola.'));
+  let effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
+
+  // ⭐ MEJORA DE CONTINUIDAD: Añadir contexto explícito para confirmación/cancelación de modal ⭐
+  if (isModalConfirmation) {
+    if (history.length >= 2) {
+      const lastAssistantMessage = history[history.length - 2]?.content; // Asumiendo que el penúltimo fue el del asistente
+      effectivePrompt = `El usuario ha **confirmado** la acción de herramienta que propusiste anteriormente: "${lastAssistantMessage || 'una acción previa'}". La confirmación se realizó con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Tu respuesta debe ser una confirmación breve del éxito de la operación.`;
+      console.log(`💬 API: Prompt efectivo modificado para confirmación de modal: "${effectivePrompt.substring(0, 150)}..."`);
+    } else {
+      effectivePrompt = `El usuario ha confirmado una acción de herramienta con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Genera una confirmación de éxito.`;
+      console.log(`💬 API: Prompt efectivo simple para confirmación de modal: "${effectivePrompt.substring(0, 150)}..."`);
+    }
+  } else if (isModalCancelled) {
+    if (history.length >= 2) {
+      const lastAssistantMessage = history[history.length - 2]?.content; // Asumiendo que el penúltimo fue el del asistente
+      effectivePrompt = `El usuario ha **cancelado** la acción de herramienta que propusiste: "${lastAssistantMessage || 'una acción previa'}". Genera una respuesta empática y concisa reconociendo la cancelación.`;
+      console.log(`💬 API: Prompt efectivo modificado para cancelación de modal: "${effectivePrompt.substring(0, 150)}..."`);
+    } else {
+      effectivePrompt = "El usuario ha cancelado la acción de herramienta propuesta. Por favor, genera una breve y empática respuesta reconociendo la cancelación.";
+      console.log(`💬 API: Prompt efectivo simple para cancelación de modal: "${effectivePrompt.substring(0, 150)}..."`);
+    }
+  }
 
   const intent = detectCiroIntent(effectivePrompt, true);
 
@@ -95,26 +109,41 @@ export async function POST(req: NextRequest) {
         })
     : [];
 
-  const userMessagesInHistory = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
-  const chatHistoryLength = userMessagesInHistory;
-
   let finalHistoryForLLM: ChatMessage[] = [];
+  const WINDOW_SIZE = 4; // ⭐ MEJORA DE CONTINUIDAD: Número de mensajes recientes a mantener sin resumir (2 turnos completos) ⭐
 
   if (processedClientHistory.length > 0) {
-      if (processedClientHistory.length > 2) {
-          console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido. Resumiendo a "papilla" para Ciro...`);
-          finalHistoryForLLM = await summarizeChatHistory(processedClientHistory);
-          console.log('✅ API: Historial FINAL "papilla" para Ciro:', finalHistoryForLLM);
-      } else {
-          finalHistoryForLLM = processedClientHistory.map(msg => {
-              return {
-                  role: msg.role as Role,
-                  content: msg.content
-              }
-          }) as ChatMessage[];
-          console.log('✅ API: Historial para Ciro enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
+    if (processedClientHistory.length > WINDOW_SIZE) {
+      console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido.`);
+      
+      // Mantenemos la ventana de los últimos mensajes sin resumir
+      const recentHistory = processedClientHistory.slice(-WINDOW_SIZE).map(msg => ({
+        role: msg.role as Role,
+        content: msg.content
+      })) as ChatMessage[];
+
+      // Resumimos el historial más antiguo
+      const olderHistoryToSummarize = processedClientHistory.slice(0, -WINDOW_SIZE);
+      let summarizedOlderHistory: ChatMessage[] = [];
+      if (olderHistoryToSummarize.length > 0) {
+        console.log(`💬 API: Resumiendo ${olderHistoryToSummarize.length} mensajes antiguos para Ciro...`);
+        summarizedOlderHistory = await summarizeChatHistory(olderHistoryToSummarize);
+        console.log('✅ API: Historial ANTIGUO resumido para Ciro:', summarizedOlderHistory);
       }
+      
+      finalHistoryForLLM = [...summarizedOlderHistory, ...recentHistory];
+      console.log(`✅ API: Historial FINAL para Ciro (resumido + ${WINDOW_SIZE} recientes):`, finalHistoryForLLM);
+    } else {
+      // Si la historia es menor o igual a la ventana, no se resume nada
+      finalHistoryForLLM = processedClientHistory.map(msg => ({
+        role: msg.role as Role,
+        content: msg.content
+      })) as ChatMessage[];
+      console.log('✅ API: Historial para Ciro enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
+    }
   }
+
+  const chatHistoryLength = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length; // La longitud para el prompt del sistema sigue basándose en mensajes de usuario
 
   let systemPrompt = '';
 
@@ -133,23 +162,19 @@ export async function POST(req: NextRequest) {
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 
   let toolsToSend: Tool[] = [];
-  // ⭐ CAMBIO QUIRÚRGICO: Solo selecciona tools si NO es confirmación de modal Y NO es cancelación de modal ⭐
   if (!isModalConfirmation && !isModalCancelled) { 
     toolsToSend = await selectRelevantTools(effectivePrompt);
     console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
     
-    // Añadir una instrucción al prompt si no se encontraron herramientas relevantes
     if (toolsToSend.length === 0) {
       console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
       systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica que no posees o no pudiste obtener, explícaselo al usuario de forma clara y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
     }
   } else {
-    // ⭐ CAMBIO QUIRÚRGICO: Log para confirmación/cancelación sin selección de herramientas ⭐
     console.log(`ℹ️ Es una ${isModalConfirmation ? 'confirmación' : 'cancelación'} de modal, no se seleccionarán nuevas herramientas para el LLM.`);
   }
 
   try {
-    // ⭐ CAMBIO IMPLEMENTADO: askCiro ahora recibe el flag isModalCancelled y confirmedAction ⭐
     const responseFromCiro = await askCiro(
       effectivePrompt,
       intent,
@@ -160,16 +185,15 @@ export async function POST(req: NextRequest) {
       toolsToSend,
       isModalConfirmation,
       isModalCancelled,
-      confirmedAction // Pasar la acción confirmada
+      confirmedAction
     );
 
-    // ⭐ LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
     if (typeof responseFromCiro === 'object' && responseFromCiro !== null && 'type' in responseFromCiro && responseFromCiro.type === 'modal_action') {
         console.log('✅ API: Recibida una acción de modal desde askCiro. Enviando JSON al frontend.');
         return NextResponse.json(responseFromCiro, { status: 200 });
     } else {
         console.log('✅ API: Recibida una respuesta en stream desde askCiro. Enviando stream al frontend.');
-        return new NextResponse(responseFromCiro as ReadableStream, { // 'as ReadableStream' para tipado
+        return new NextResponse(responseFromCiro as ReadableStream, {
             headers: {
                 'Content-Type': 'text/plain',
                 'Cache-Control': 'no-cache',

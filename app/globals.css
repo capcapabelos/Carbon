@@ -80,7 +80,7 @@ select:focus {
   background: var(--scrollbar-thumb-hover-color, #999); /* Variable para modo oscuro */
 }
 
-/* --- */
+---
 
 /* === Root variables y Modo Oscuro === */
 /* Variables por defecto (Light Mode) */
@@ -169,6 +169,10 @@ select:focus {
   /* Gradientes (para títulos o elementos hero) */
   --gradient-start: #3f51b5; /* Azul medio */
   --gradient-end: #2196f3; /* Azul más claro */
+
+  /* --- Variables para el efecto de máscara de streaming (modo claro) --- */
+  --mask-color-reveal: white; /* Color que revela el texto en la máscara */
+  --mask-color-fade: rgba(255, 255, 255, 0.0); /* Color para la parte "transparente" (oculta) */
 }
 
 /* Estilos de Modo Oscuro */
@@ -223,14 +227,15 @@ body[data-theme='dark'] {
 
   --color-success: #4ade80; /* Verde más brillante en oscuro */
   --color-success-rgb: 74, 222, 128;
+
+  /* --- Variables para el efecto de máscara de streaming (modo oscuro) --- */
+  --mask-color-reveal: white; /* La máscara siempre usa blanco para revelar */
+  --mask-color-fade: rgba(255, 255, 255, 0.0); /* Transparente para ocultar */
 }
 
 /* Acceso para JavaScript para aplicar el tema */
-/* This rule targets the <body> when its parent <html> has data-theme='dark' */
-/* It ensures that if the 'data-theme' attribute is set on <html>, body styles also apply. */
-/* No need for CSS rules here, it's just a selector for consistency if you set data-theme on <html> */
 html[data-theme='dark'] body {
-  /* You can add specific overrides here if needed, but variables should handle most cases */
+  /* No se requieren overrides específicos aquí si las variables manejan todo */
 }
 
 /* Accessibility: High contrast mode */
@@ -253,6 +258,10 @@ html[data-theme='dark'] body {
     --scrollbar-thumb-color: black;
     --scrollbar-thumb-hover-color: #333;
     --primary: #0000ff; /* Ensure primary is distinct */
+
+    /* --- Máscara en alto contraste (Light) --- */
+    --mask-color-reveal: black; /* En alto contraste, la máscara puede ser negra para contrastar más el texto blanco */
+    --mask-color-fade: rgba(0, 0, 0, 0.0); /* Transparente para ocultar */
   }
 
   body[data-theme='dark'] {
@@ -273,6 +282,10 @@ html[data-theme='dark'] body {
     --scrollbar-thumb-color: white;
     --scrollbar-thumb-hover-color: #ccc;
     --primary: #00ffff; /* Ensure primary is distinct */
+
+    /* --- Máscara en alto contraste (Dark) --- */
+    --mask-color-reveal: white; /* Aquí, la máscara blanca revela el texto blanco del cuerpo */
+    --mask-color-fade: rgba(255, 255, 255, 0.0); /* Transparente para ocultar */
   }
 
   /* Ensure borders are explicit in high contrast */
@@ -287,4 +300,66 @@ html[data-theme='dark'] body {
   .callToActionSection p strong {
     text-shadow: none; /* Remove text shadow for better legibility */
   }
+}
+
+/* --- Animación de Máscara (Regla @keyframes y clases) --- */
+/* Se aplica al elemento que contendrá el texto a ser revelado. */
+/* Este será el span o div que envuelve a MarkdownMessage en EchoPage.tsx */
+
+/* Define la animación del "flujo de agua" */
+@keyframes streamingTextReveal {
+  0% {
+    mask-position: 0% 0; /* La máscara empieza a la izquierda del texto */
+    -webkit-mask-position: 0% 0;
+  }
+  100% {
+    mask-position: 100% 0; /* La máscara se desplaza hacia la derecha para revelar todo */
+    -webkit-mask-position: 100% 0;
+  }
+}
+
+/* Clase para aplicar al contenedor del mensaje del asistente mientras se está streameando */
+.assistant-streaming-mask {
+  /* Importante para que la máscara funcione correctamente y para posicionar el degradado */
+  position: relative;
+  overflow: hidden;
+  display: inline-block; /* O 'block' dependiendo del layout de la burbuja */
+  width: 100%; /* Asegura que la máscara cubra todo el ancho del texto */
+  
+  /* La máscara se aplica directamente aquí */
+  mask-image: linear-gradient(to right,
+    var(--mask-color-fade) 0%, /* Inicia completamente oculto */
+    var(--mask-color-reveal) var(--mask-wave-start), /* Punto de inicio de la onda de revelado */
+    var(--mask-color-reveal) var(--mask-wave-end), /* Punto final de la onda de revelado */
+    var(--mask-color-fade) 100% /* Termina completamente oculto */
+  );
+  -webkit-mask-image: linear-gradient(to right,
+    var(--mask-color-fade) 0%,
+    var(--mask-color-reveal) var(--mask-wave-start),
+    var(--mask-color-reveal) var(--mask-wave-end),
+    var(--mask-color-fade) 100%
+  );
+  
+  /* El tamaño de la máscara es el doble del contenedor para permitir el desplazamiento */
+  mask-size: 200% 100%;
+  -webkit-mask-size: 200% 100%;
+  
+  /* Las variables --mask-wave-start y --mask-wave-end serán animadas en JS
+     para crear la "onda" dentro del degradado.
+     La animación @keyframes 'streamingTextReveal' moverá la posición global de esta máscara. */
+  animation: streamingTextReveal 2s linear infinite; /* Animación de desplazamiento continuo */
+  animation-play-state: running; /* Por defecto se ejecuta */
+  
+  /* Valores por defecto para las variables CSS que JS controlará */
+  --mask-wave-start: 0%;
+  --mask-wave-end: 5%; /* Pequeña ventana de revelado */
+}
+
+/* Para detener la animación y revelar el texto completo al finalizar el streaming */
+.assistant-streaming-mask.animation-finished {
+  animation-play-state: paused; /* Pausa la animación */
+  mask-position: 100% 0; /* Mueve la máscara al final para revelar todo */
+  -webkit-mask-position: 100% 0;
+  mask-image: none; /* Opcional: remover la máscara al final si quieres que sea solo para el streaming */
+  -webkit-mask-image: none;
 }

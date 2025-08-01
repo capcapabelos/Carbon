@@ -1,24 +1,19 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-// Eliminados Plus, Check, ThumbsUp, ThumbsDown, RefreshCcw, Copy de aquí ya que MessageActions los usa
 import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
-import { useLanguage } from '@/context/LanguageContext'; // ⭐ VERIFICA ESTA RUTA SI TU CONTEXTO ESTÁ EN OTRA SUBCARPETA (e.g. '@/context/language/LanguageContext') ⭐
+import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 
-// Importar el componente MessageActions (que ya tenemos perfectamente configurado)
 import MessageActions from '@/components/dashboard/MessageActions';
 
-// 1. Importar ActionModalState
 import type { ActionModalState } from '@/lib/ai/types';
 
-// 2. Importar Componentes de Modales:
-// ⭐ IMPORTAR TODOS LOS MODALES ESPECÍFICOS ⭐
 import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
 import GmailDraftModal from '@/components/dashboard/modals/GmailDraftModal';
 import ShopifyProductModal from '@/components/dashboard/modals/ShopifyProductModal';
@@ -34,19 +29,16 @@ import GoogleDriveShareFileModal from '@/components/dashboard/modals/GoogleDrive
 import GoogleDriveCreateFolderModal from '@/components/dashboard/modals/GoogleDriveCreateFolderModal';
 import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdateModal';
 
-// Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
 interface ChatMessageWithFile extends ChatMessage {
   fileAttachments?: {
     name: string;
     type: string;
-    previewUrl?: string; // URL Base64 para imágenes o icono para documentos
+    previewUrl?: string;
   }[];
-  isEphemeral?: boolean; // Propiedad para mensajes temporales/informativos (sin burbuja, pálido)
-  userFeedback?: 'like' | 'dislike' | null; // Añadido para feedback
+  isEphemeral?: boolean;
+  userFeedback?: 'like' | 'dislike' | null;
 }
 
-// Interfaz para los argumentos iniciales que el LLM usó para la herramienta
-// y que pueden ser modificados por el usuario en el modal.
 interface ModifiedToolArgs {
   summary?: string;
   start_time?: string;
@@ -75,7 +67,6 @@ interface ModifiedToolArgs {
   properties_to_update?: any;
 }
 
-// Componente para manejar la renderización de modales de acción.
 interface ActionModalManagerProps {
   modalState: ActionModalState | null;
   onModalAction: (
@@ -89,22 +80,21 @@ interface ActionModalManagerProps {
 const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => {
   if (!modalState) return null;
 
-  // Mapeo de functionName a Componente de Modal
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
     createGoogleCalendarEvent: CalendarEventModal,
-        createGmailDraft: GmailDraftModal,
-        createShopifyProduct: ShopifyProductModal,
-        uploadGoogleDriveFile: GoogleDriveUploadModal,
-        createInstagramPost: InstagramPostModal,
-        createFacebookPagePost: FacebookPagePostModal,
-        createLinkedInPost: LinkedInPostModal,
-        createNotionPage: NotionPageModal,
-        sendGmailEmail: SendGmailEmailModal,
-        updateShopifyProductStock: ShopifyProductStockModal,
-        updateShopifyProductPrice: ShopifyProductPriceModal,
-        shareGoogleDriveFile: GoogleDriveShareFileModal,
-        createGoogleDriveFolder: GoogleDriveCreateFolderModal,
-        updateNotionPage: NotionPageUpdateModal,
+    createGmailDraft: GmailDraftModal,
+    createShopifyProduct: ShopifyProductModal,
+    uploadGoogleDriveFile: GoogleDriveUploadModal,
+    createInstagramPost: InstagramPostModal,
+    createFacebookPagePost: FacebookPagePostModal,
+    createLinkedInPost: LinkedInPostModal,
+    createNotionPage: NotionPageModal,
+    sendGmailEmail: SendGmailEmailModal,
+    updateShopifyProductStock: ShopifyProductStockModal,
+    updateShopifyProductPrice: ShopifyProductPriceModal,
+    shareGoogleDriveFile: GoogleDriveShareFileModal,
+    createGoogleDriveFolder: GoogleDriveCreateFolderModal,
+    updateNotionPage: NotionPageUpdateModal,
   };
 
   const SpecificModal = ModalComponents[modalState.functionName];
@@ -114,15 +104,13 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     return null;
   }
 
-  // Determinar qué pasar como actionDetails
   const detailsToPass = modalState.result && modalState.result.action_details ? modalState.result.action_details : {};
 
-  // Pasa las props comunes y específicas
   return (
     <SpecificModal
-      isOpen={true} // Siempre abierto cuando modalState no es null y hay un componente
+      isOpen={true}
       onConfirm={(modifiedArgs: ModifiedToolArgs) => onModalAction('confirmed', modifiedArgs, modalState)}
-      onCancel={() => onModalAction('cancelled', undefined, modalState)} // Pasa `undefined` para `modifiedArgs` al cancelar
+      onCancel={() => onModalAction('cancelled', undefined, modalState)}
       actionDetails={detailsToPass}
       initialArgs={modalState.arguments}
       t={t}
@@ -130,15 +118,14 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
   );
 };
 
-// --- Componente principal de la página de Echo ---
 export default function EchoPage() {
   const { darkMode } = useDarkMode();
   const { user, isLoaded } = useUser();
   const { t } = useLanguage();
 
   const assistantName = "Echo";
-  const brainStoreKey = 'echo'; // Original storeKey para Echo
-  const savedMessagesStoreKey = 'blue'; // ⭐ storeKey para mensajes guardados en el Brain general ⭐
+  const brainStoreKey = 'echo';
+  const savedMessagesStoreKey = 'blue';
 
   const [messages, setMessages] = useState<ChatMessageWithFile[]>([
     {
@@ -156,8 +143,6 @@ export default function EchoPage() {
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  // ⭐ ELIMINADO: saveAnimationStatus ya no se gestiona aquí, sino en MessageActions.tsx
-  // const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
@@ -168,17 +153,21 @@ export default function EchoPage() {
   const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
 
+  // isMaskAnimating is no longer strictly needed for a simple stream without mask.
+  // We'll keep it for now but it's effectively not used for the visual effect anymore.
+  const [isMaskAnimating, setIsMaskAnimating] = useState(false); 
+
   // Colores específicos para Echo
-  const primaryColor = '#10B981'; // Main green
-  const echoGradient = 'linear-gradient(135deg, #10B981, #34D399)'; // A green gradient
-  const accentColor = darkMode ? '#059669' : '#047857'; // Darker green for accents or borders
+  const primaryColor = '#10B981';
+  const echoGradient = 'linear-gradient(135deg, #10B981, #34D399)';
+  const accentColor = darkMode ? '#059669' : '#047857';
 
   const userBubbleBg = echoGradient;
   const userBubbleText = '#fff';
 
-  const assistantBubbleBg = 'transparent'; // Fondo transparente para el asistente
+  const assistantBubbleBg = 'transparent';
   const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
-  const assistantBubbleShadow = 'none'; // Sin sombra para el asistente
+  const assistantBubbleShadow = 'none';
 
   const pageBg = darkMode ? '#171717' : '#F9FAFB';
   const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
@@ -210,7 +199,20 @@ export default function EchoPage() {
     }
   }, [messages, loading, streamingAssistantText, showActionModal]);
 
-  // Función para guardar en el Brain (USA EL NUEVO savedMessagesStoreKey)
+  // This useEffect related to mask animating is less relevant now as the mask effect is removed,
+  // but it keeps the state management logic clean if you decide to re-introduce effects.
+  useEffect(() => {
+    if (loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0) {
+      if (!isMaskAnimating) {
+        setIsMaskAnimating(true);
+      }
+    } else if (!loading && !streamingAssistantText) {
+      if (isMaskAnimating) {
+        setIsMaskAnimating(false);
+      }
+    }
+  }, [loading, streamingAssistantText, isMaskAnimating]);
+
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
       console.error('Error: User not authenticated or ID not available to save to Brain.');
@@ -219,7 +221,7 @@ export default function EchoPage() {
 
     const body = {
       userId: user.id,
-      storeKey: savedMessagesStoreKey, // ⭐ MODIFICACIÓN CLAVE: Ahora siempre usa 'blue' ⭐
+      storeKey: savedMessagesStoreKey,
       type: 'text',
       title: `Message from ${assistantName} - ${new Date().toLocaleTimeString()}`,
       content: text,
@@ -246,19 +248,16 @@ export default function EchoPage() {
       }
     } catch (err) {
       console.error('❌ Network error or error processing response when saving to Brain:', err);
-    } finally {
-      // La animación se maneja completamente en MessageActions.tsx
     }
   };
 
-  // Manejador para el cambio de múltiples archivos
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []); // Convertir FileList a array
+    const files = Array.from(e.target.files || []);
     let newFiles = [...attachedFiles];
     let newPreviews = [...attachedFilePreviews];
 
     for (const file of files) {
-      if (newFiles.length >= 3) { // Límite de 3 imágenes
+      if (newFiles.length >= 3) {
         alert(t('echoPage.maxFilesWarning') || 'You can only attach up to 3 files.');
         break;
       }
@@ -268,13 +267,11 @@ export default function EchoPage() {
         const reader = new FileReader();
         reader.onloadend = () => {
           newPreviews.push(reader.result as string);
-          setAttachedFilePreviews([...newPreviews]); // Asegurarse de actualizar el estado con el nuevo array
+          setAttachedFilePreviews([...newPreviews]);
         };
         reader.readAsDataURL(file);
       } else {
-        // Para tipos de archivo no imagen, se podría usar un placeholder o ícono.
-        // Por simplicidad, por ahora no generamos previewUrl para no imágenes.
-        newPreviews.push(''); // Deja un espacio en el array de previews
+        newPreviews.push('');
       }
     }
     setAttachedFiles(newFiles);
@@ -284,7 +281,7 @@ export default function EchoPage() {
     setShowAttachModal(false);
 
     if (fileInputRef.current) {
-      fileInputRef.current.multiple = true; // CAMBIO: Habilitar selección múltiple
+      fileInputRef.current.multiple = true;
       switch (fileType) {
         case 'image':
           fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
@@ -297,30 +294,27 @@ export default function EchoPage() {
     }
   };
 
-  // ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Puntos 2 y 3): Función para cancelar la respuesta del asistente ⭐
   const handleCancelResponse = () => {
     if (abortControllerRef.current) {
       console.log("ℹ️ Frontend: Aborting assistant response request.");
-      abortControllerRef.current.abort(); // Llama a abort() en la controladora
-      setLoading(false); // Detener el indicador de carga inmediatamente
-      setStreamingAssistantText(null); // Ocultar la burbuja de streaming en tiempo real inmediatamente
-      // La consolidación del contenido final (o el mensaje efímero) se hará en el catch de fetch
+      abortControllerRef.current.abort();
+      setLoading(false);
+      setStreamingAssistantText(null);
     }
   };
 
-  // Manejador para la acción del modal (confirmar/cancelar)
   const handleModalCloseAndAssistantResponse = async (
     status: 'confirmed' | 'cancelled',
     modifiedArgs?: ModifiedToolArgs,
     originalModalState?: ActionModalState
   ) => {
-    console.log("🔥 handleModalCloseAndAssistantResponse: Iniciado."); // LOG: Inicio de la función
+    console.log("🔥 handleModalCloseAndAssistantResponse: Iniciado.");
     setShowActionModal(null);
 
     if (!user || !user.id || !originalModalState) {
-        console.error('Error: User not authenticated or ID not available or original modal state missing.');
-        setLoading(false);
-        return;
+      console.error('Error: User not authenticated or ID not available or original modal state missing.');
+      setLoading(false);
+      return;
     }
 
     setLoading(true);
@@ -329,226 +323,218 @@ export default function EchoPage() {
     let accumulatedContent = '';
     const currentUserId = user.id;
 
-    // Crea un nuevo AbortController para cada nueva solicitud.
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
     const filesToSendProcessed: { base64: string; name: string; type: string; }[] = [];
     if (attachedFiles.length > 0) {
-        const fileReadingPromises = attachedFiles.map(file => {
-            return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                    const base64Content = reader.result as string;
-                    resolve({
-                        base64: base64Content,
-                        name: file.name,
-                        type: file.type,
-                        previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
-                    });
-                };
-                reader.onerror = reject;
-                reader.readAsDataURL(file);
+      const fileReadingPromises = attachedFiles.map(file => {
+        return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const base64Content = reader.result as string;
+            resolve({
+              base64: base64Content,
+              name: file.name,
+              type: file.type,
+              previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
             });
+          };
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
         });
-        const resolvedFiles = await Promise.all(fileReadingPromises);
-        resolvedFiles.forEach(fileData => {
-            filesToSendProcessed.push({
-                base64: fileData.base64,
-                name: fileData.name,
-                type: fileData.type,
-            });
+      });
+      const resolvedFiles = await Promise.all(fileReadingPromises);
+      resolvedFiles.forEach(fileData => {
+        filesToSendProcessed.push({
+          base64: fileData.base64,
+          name: fileData.name,
+          type: fileData.type,
         });
+      });
     }
 
-    // --- Inicio de la corrección para 'trimmedValue' ---
-    let trimmedValue = ''; // Declara trimmedValue aquí, inicialízalo con una cadena vacía
+    let trimmedValue = '';
     const lastUserMessageInHistory = messages
-      .slice() // Crea una copia para no mutar el original
-      .reverse() // Busca desde el final (más reciente)
+      .slice()
+      .reverse()
       .find(msg => msg.role === 'user');
 
     if (lastUserMessageInHistory) {
       if (typeof lastUserMessageInHistory.content === 'string') {
         trimmedValue = lastUserMessageInHistory.content.trim();
       } else if (Array.isArray(lastUserMessageInHistory.content)) {
-        // Asume que si es un array, puede tener una parte de texto
         const textPart = lastUserMessageInHistory.content.find(part => part.type === 'text');
         if (textPart && 'text' in textPart) {
           trimmedValue = textPart.text.trim();
         }
       }
     }
-    console.log("ℹ️ handleModalCloseAndAssistantResponse: trimmedValue (del último mensaje de usuario) =", trimmedValue); // LOG: trimmedValue en este contexto
-    // --- Fin de la corrección para 'trimmedValue' ---
+    console.log("ℹ️ handleModalCloseAndAssistantResponse: trimmedValue (del último mensaje de usuario) =", trimmedValue);
 
     try {
-        const prevHistory = messages.slice(-10)
-            .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-            .map(m => ({
-                role: m.role,
-                content: typeof m.content === 'string'
-                    ? m.content
-                    : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-            }));
-        console.log("ℹ️ handleModalCloseAndAssistantResponse: prevHistory para la API =", prevHistory); // LOG: Historial enviado a la API
+      const prevHistory = messages.slice(-10)
+        .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+        .map(m => ({
+          role: m.role,
+          content: typeof m.content === 'string'
+            ? m.content
+            : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+        }));
+      console.log("ℹ️ handleModalCloseAndAssistantResponse: prevHistory para la API =", prevHistory);
 
-        let requestBody: {
-            prompt: string;
-            userId: string;
-            history: any[];
-            files?: { base64: string; name: string; type: string; }[];
-            isModalConfirmation?: boolean;
-            isModalCancelled?: boolean;
-            confirmedAction?: {
-                functionName: string;
-                arguments: ModifiedToolArgs;
-            };
+      let requestBody: {
+        prompt: string;
+        userId: string;
+        history: any[];
+        files?: { base64: string; name: string; type: string; }[];
+        isModalConfirmation?: boolean;
+        isModalCancelled?: boolean;
+        confirmedAction?: {
+          functionName: string;
+          arguments: ModifiedToolArgs;
         };
+      };
 
-        if (status === 'cancelled') {
-            console.log("ℹ️ Frontend: Modal action CANCELLED by user. Notifying backend.");
-            requestBody = {
-                prompt: `User has cancelled the tool action '${originalModalState.functionName}' with preliminary details: ${JSON.stringify(originalModalState.arguments)}.`,
-                userId: currentUserId,
-                history: prevHistory,
-                isModalCancelled: true,
-            };
-            console.log("ℹ️ handleModalCloseAndAssistantResponse: requestBody (CANCELLED) =", requestBody); // LOG: Request body para CANCELLED
-        } else { // status === 'confirmed'
-            console.log("ℹ️ Frontend: Modal action CONFIRMED by user. Sending modified arguments to backend.");
-            const internalPrompt = `User has confirmed the tool action '${originalModalState.functionName}' with the following details: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. Please generate a brief confirmation for the user and any relevant information they should know about the executed action.`;
+      if (status === 'cancelled') {
+        console.log("ℹ️ Frontend: Modal action CANCELLED by user. Notifying backend.");
+        requestBody = {
+          prompt: `User has cancelled the tool action '${originalModalState.functionName}' with preliminary details: ${JSON.stringify(originalModalState.arguments)}.`,
+          userId: currentUserId,
+          history: prevHistory,
+          isModalCancelled: true,
+        };
+        console.log("ℹ️ handleModalCloseAndAssistantResponse: requestBody (CANCELLED) =", requestBody);
+      } else { // status === 'confirmed'
+        console.log("ℹ️ Frontend: Modal action CONFIRMED by user. Sending modified arguments to backend.");
+        const internalPrompt = `User has confirmed the tool action '${originalModalState.functionName}' with the following details: ${JSON.
+stringify(modifiedArgs || originalModalState.arguments)}. Please generate a brief confirmation for the user and any relevant information they should know about the executed action.`;
 
-            requestBody = {
-                prompt: internalPrompt,
-                userId: currentUserId,
-                history: prevHistory,
-                isModalConfirmation: true,
-                confirmedAction: {
-                    functionName: originalModalState.functionName,
-                    arguments: modifiedArgs || originalModalState.arguments,
-                },
-                files: filesToSendProcessed,
-            };
-            console.log("ℹ️ handleModalCloseAndAssistantResponse: requestBody (CONFIRMED) =", requestBody); // LOG: Request body para CONFIRMED
-        }
+        requestBody = {
+          prompt: internalPrompt,
+          userId: currentUserId,
+          history: prevHistory,
+          isModalConfirmation: true,
+          confirmedAction: {
+            functionName: originalModalState.functionName,
+            arguments: modifiedArgs || originalModalState.arguments,
+          },
+          files: filesToSendProcessed,
+        };
+        console.log("ℹ️ handleModalCloseAndAssistantResponse: requestBody (CONFIRMED) =", requestBody);
+      }
 
-        const res = await fetch('/api/echo', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(requestBody),
-            signal: controller.signal, // Vincula la señal de aborto a la petición
-        });
-        console.log("ℹ️ handleModalCloseAndAssistantResponse: Respuesta inicial de la API:", res); // LOG: Respuesta inicial de la API
+      const res = await fetch('/api/echo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestBody),
+        signal: controller.signal,
+      });
+      console.log("ℹ️ handleModalCloseAndAssistantResponse: Respuesta inicial de la API:", res);
 
-        if (!res.ok) {
-            let errorData;
-            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
-            console.error('❌ API Error in handleModalCloseAndAssistantResponse:', { status: res.status, details: errorData }); // LOG: Error de la API
-            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
-        }
+      if (!res.ok) {
+        let errorData;
+        try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+        console.error('❌ API Error in handleModalCloseAndAssistantResponse:', { status: res.status, details: errorData });
+        throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+      }
 
-        const contentType = res.headers.get('content-type');
-        if (contentType && contentType.includes('application/json')) {
-            const actionResponse: ActionModalState = await res.json();
-            console.log('✅ Frontend: Received JSON action response (next modal or complete):', actionResponse); // LOG: Respuesta JSON (otro modal o acción completa)
-            setShowActionModal(actionResponse);
-            setLoading(false);
-            return;
-        } else {
-            // Manejar la respuesta como un stream de texto
-            const reader = res.body!.getReader();
-            const decoder = new TextDecoder();
+      const contentType = res.headers.get('content-type');
+      if (contentType && contentType.includes('application/json')) {
+        const actionResponse: ActionModalState = await res.json();
+        console.log('✅ Frontend: Received JSON action response (next modal or complete):', actionResponse);
+        setShowActionModal(actionResponse);
+        setLoading(false);
+        return;
+      } else {
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
 
-            const readStream = async () => {
-              try {
-                while (true) {
-                  const { done, value } = await reader.read();
-                  if (done) { break; }
-                  const chunk = decoder.decode(value, { stream: true });
-                  accumulatedContent += chunk;
-                  setStreamingAssistantText(accumulatedContent);
-                }
-              } catch (readError: any) {
-                if (readError.name === 'AbortError') {
-                  console.log("ℹ️ Stream read aborted during handleModalCloseAndAssistantResponse.");
-                } else {
-                  console.error("❌ Error reading stream in handleModalCloseAndAssistantResponse:", readError); // LOG: Error al leer el stream
-                  throw readError;
-                }
-              }
-            };
-            await readStream();
-
-            // Si el stream terminó sin AbortError, el contenido se añade aquí normalmente.
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-            setStreamingAssistantText(null);
-            setLoading(false);
-            console.log("✅ handleModalCloseAndAssistantResponse: Stream de respuesta del asistente finalizado."); // LOG: Stream completado
-
-            if (trimmedValue && trimmedValue.length > 8) {
-                console.log("ℹ️ handleModalCloseAndAssistantResponse: Resumiendo mensaje de usuario:", trimmedValue); // LOG: Resumiendo mensaje
-                const summary = summarizeMessage(trimmedValue);
-                setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
-            } else {
-                console.log("ℹ️ handleModalCloseAndAssistantResponse: No se resumió el mensaje (trimmedValue vacío o muy corto)."); // LOG: No se resumió
+        const readStream = async () => {
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) { break; }
+              const chunk = decoder.decode(value, { stream: true });
+              accumulatedContent += chunk;
+              setStreamingAssistantText(accumulatedContent);
             }
+          } catch (readError: any) {
+            if (readError.name === 'AbortError') {
+              console.log("ℹ️ Stream read aborted during handleModalCloseAndAssistantResponse.");
+            } else {
+              console.error("❌ Error reading stream in handleModalCloseAndAssistantResponse:", readError);
+              throw readError;
+            }
+          }
+        };
+        await readStream();
+
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        setStreamingAssistantText(null); // Clear streaming text after full message is added
+        setLoading(false);
+        console.log("✅ handleModalCloseAndAssistantResponse: Stream de respuesta del asistente finalizado.");
+
+        if (trimmedValue && trimmedValue.length > 8) {
+          console.log("ℹ️ handleModalCloseAndAssistantResponse: Resumiendo mensaje de usuario:", trimmedValue);
+          const summary = summarizeMessage(trimmedValue);
+          setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+        } else {
+          console.log("ℹ️ handleModalCloseAndAssistantResponse: No se resumió el mensaje (trimmedValue vacío o muy corto).");
         }
+      }
 
     } catch (error: any) {
-        console.error('❌ handleModalCloseAndAssistantResponse: Error catch final:', error); // LOG: Error en el catch final
-        if (error.name === 'AbortError') {
-            console.log("ℹ️ Assistant request aborted by user.");
-            // Si hay contenido acumulado (streamingAssistantText antes de abortar), consolidarlo en messages.
-            if (accumulatedContent.trim().length > 0) {
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-            } else {
-                // Si no había contenido (solo loading dots), añadir el mensaje efímero.
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.responseStopped'), isEphemeral: true }]);
-            }
+      console.error('❌ handleModalCloseAndAssistantResponse: Error catch final:', error);
+      if (error.name === 'AbortError') {
+        console.log("ℹ️ Assistant request aborted by user.");
+        if (accumulatedContent.trim().length > 0) {
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
         } else {
-            console.error('❌ Error generating assistant response after modal:', error);
-            setMessages(prev => {
-                const newMessages = [...prev];
-                const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
-                const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
-                if (!accumulatedContent.trim()) {
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
-                } else {
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
-                }
-                return newMessages;
-            });
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.responseStopped'), isEphemeral: true }]);
         }
-        setStreamingAssistantText(null); // Siempre limpiar streamingAssistantText en caso de error/aborto
-        setLoading(false);
+      } else {
+        console.error('❌ Error generating assistant response after modal:', error);
+        setMessages(prev => {
+          const newMessages = [...prev];
+          const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
+          const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
+          if (!accumulatedContent.trim()) {
+            newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
+          } else {
+            newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
+          }
+          return newMessages;
+        });
+      }
+      setStreamingAssistantText(null);
+      setLoading(false);
     } finally {
-        setAttachedFiles([]);
-        setAttachedFilePreviews([]);
-        abortControllerRef.current = null; // Limpiar la referencia al AbortController
-        console.log("🏁 handleModalCloseAndAssistantResponse: Función finalizada."); // LOG: Fin de la función
+      setAttachedFiles([]);
+      setAttachedFilePreviews([]);
+      abortControllerRef.current = null;
+      console.log("🏁 handleModalCloseAndAssistantResponse: Función finalizada.");
     }
   };
 
 
-  // Manejador para el envío del formulario de chat
   const handleSubmit = async (e: React.FormEvent) => {
-    console.log("🚀 handleSubmit: Iniciado."); // LOG: Inicio de la función
+    console.log("🚀 handleSubmit: Iniciado.");
     e.preventDefault();
     setShowActionModal(null);
     const value = inputRef.current?.value.trim();
     const trimmedValue = value || '';
-    console.log("ℹ️ handleSubmit: trimmedValue del input =", trimmedValue); // LOG: trimmedValue del input
+    console.log("ℹ️ handleSubmit: trimmedValue del input =", trimmedValue);
 
     if (!trimmedValue && attachedFiles.length === 0) {
-        console.log("🚫 handleSubmit: No hay texto ni archivos adjuntos. Abortando envío."); // LOG: No hay input
-        return;
+      console.log("🚫 handleSubmit: No hay texto ni archivos adjuntos. Abortando envío.");
+      return;
     }
 
     if (!isLoaded || !user || !user.id) {
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.authError') }]);
-        console.error(`Error: User not authenticated or ID not available for ${assistantName}. Abortando envío.`); // LOG: Error de autenticación
-        return;
+      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.authError') }]);
+      console.error(`Error: User not authenticated or ID not available for ${assistantName}. Abortando envío.`);
+      return;
     }
     const currentUserId = user.id;
 
@@ -558,61 +544,61 @@ export default function EchoPage() {
     const filesToSend: { base64: string; name: string; type: string; }[] = [];
 
     if (trimmedValue) {
-        contentParts.push({ type: 'text', text: trimmedValue });
+      contentParts.push({ type: 'text', text: trimmedValue });
     }
 
     const fileReadingPromises = attachedFiles.map(file => {
-        return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-                const base64Content = reader.result as string;
-                resolve({
-                    base64: base64Content,
-                    name: file.name,
-                    type: file.type,
-                    previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
-                });
-            };
-            reader.onerror = reject;
-            reader.readAsDataURL(file);
-        });
+      return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const base64Content = reader.result as string;
+          resolve({
+            base64: base64Content,
+            name: file.name,
+            type: file.type,
+            previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
+          });
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
     });
 
     const resolvedFiles = await Promise.all(fileReadingPromises);
-    console.log("ℹ️ handleSubmit: Archivos adjuntos procesados:", resolvedFiles.length); // LOG: Archivos procesados
+    console.log("ℹ️ handleSubmit: Archivos adjuntos procesados:", resolvedFiles.length);
 
     resolvedFiles.forEach(fileData => {
-        if (fileData.type.startsWith('image/')) {
-            contentParts.push({
-                type: 'image_url',
-                image_url: { url: fileData.previewUrl! }
-            });
-        } else {
-            contentParts.push({
-                type: 'text',
-                text: `[Attached file: ${fileData.name}, type: ${fileData.type}]`
-            });
-        }
-
-        messageFileAttachments.push({
-            name: fileData.name,
-            type: fileData.type,
-            previewUrl: fileData.previewUrl,
+      if (fileData.type.startsWith('image/')) {
+        contentParts.push({
+          type: 'image_url',
+          image_url: { url: fileData.previewUrl! }
         });
-
-        filesToSend.push({
-            base64: fileData.base64,
-            name: fileData.name,
-            type: fileData.type,
+      } else {
+        contentParts.push({
+          type: 'text',
+          text: `[Attached file: ${fileData.name}, type: ${fileData.type}]`
         });
+      }
+
+      messageFileAttachments.push({
+        name: fileData.name,
+        type: fileData.type,
+        previewUrl: fileData.previewUrl,
+      });
+
+      filesToSend.push({
+        base64: fileData.base64,
+        name: fileData.name,
+        type: fileData.type,
+      });
     });
 
     userMessage = {
-        role: 'user',
-        content: contentParts,
-        fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
+      role: 'user',
+      content: contentParts,
+      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
     };
-    console.log("ℹ️ handleSubmit: userMessage generado:", userMessage); // LOG: Mensaje de usuario
+    console.log("ℹ️ handleSubmit: userMessage generado:", userMessage);
 
     setMessages(prev => [...prev, userMessage]);
     if (inputRef.current) inputRef.current.value = '';
@@ -628,149 +614,147 @@ export default function EchoPage() {
     abortControllerRef.current = controller;
 
     try {
-        const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-            .map(m => ({
-                role: m.role,
-                content: typeof m.content === 'string'
-                    ? m.content
-                    : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-            }));
-        console.log("ℹ️ handleSubmit: prevHistory para la API =", prevHistory); // LOG: Historial enviado a la API
+      const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+        .map(m => ({
+          role: m.role,
+          content: typeof m.content === 'string'
+            ? m.content
+            : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+        }));
+      console.log("ℹ️ handleSubmit: prevHistory para la API =", prevHistory);
 
-        const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
-            prompt: trimmedValue,
-            userId: currentUserId,
-            history: prevHistory,
+      const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
+        prompt: trimmedValue,
+        userId: currentUserId,
+        history: prevHistory,
+      };
+
+      if (filesToSend.length > 0) {
+        body.files = filesToSend;
+      }
+      console.log("ℹ️ handleSubmit: Request Body enviado a /api/echo:", body);
+
+      const res = await fetch('/api/echo', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      console.log("ℹ️ handleSubmit: Respuesta inicial de la API:", res);
+
+      if (!res.ok) {
+        let errorData;
+        try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+        console.error('❌ API Error in handleSubmit:', { status: res.status, details: errorData });
+        throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+      }
+
+      const contentType = res.headers.get('content-type');
+      if (contentType && contentType.includes('application/json')) {
+        const actionResponse: ActionModalState = await res.json();
+        console.log('✅ Frontend: Received JSON action response (modal or complete):', actionResponse);
+        setShowActionModal(actionResponse);
+        setLoading(false);
+        return;
+      } else {
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+
+        const readStream = async () => {
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) {
+                break;
+              }
+              const chunk = decoder.decode(value, { stream: true });
+              accumulatedContent += chunk;
+              setStreamingAssistantText(accumulatedContent);
+            }
+          } catch (readError: any) {
+            if (readError.name === 'AbortError') {
+              console.log("ℹ️ Stream read aborted during handleSubmit.");
+            } else {
+              console.error("❌ Error reading stream in handleSubmit:", readError);
+              throw readError;
+            }
+          }
         };
 
-        if (filesToSend.length > 0) {
-            body.files = filesToSend;
-        }
-        console.log("ℹ️ handleSubmit: Request Body enviado a /api/echo:", body); // LOG: Request body completo
+        await readStream();
 
-        const res = await fetch('/api/echo', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(body),
-            signal: controller.signal, // Vincula la señal de aborto a la petición
-        });
-        console.log("ℹ️ handleSubmit: Respuesta inicial de la API:", res); // LOG: Respuesta inicial de la API
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        setStreamingAssistantText(null); // Clear streaming text after full message is added
+        setLoading(false);
+        console.log("✅ handleSubmit: Stream de respuesta del asistente finalizado.");
 
-        if (!res.ok) {
-            let errorData;
-            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
-            console.error('❌ API Error in handleSubmit:', { status: res.status, details: errorData }); // LOG: Error de la API
-            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
-        }
-
-        const contentType = res.headers.get('content-type');
-        if (contentType && contentType.includes('application/json')) {
-            const actionResponse: ActionModalState = await res.json();
-            console.log('✅ Frontend: Received JSON action response (modal or complete):', actionResponse); // LOG: Respuesta JSON (otro modal o acción completa)
-            setShowActionModal(actionResponse);
-            setLoading(false);
-            return;
+        if (trimmedValue && trimmedValue.length > 8) {
+          console.log("ℹ️ handleSubmit: Resumiendo mensaje de usuario:", trimmedValue);
+          const summary = summarizeMessage(trimmedValue);
+          setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
         } else {
-            const reader = res.body!.getReader();
-            const decoder = new TextDecoder();
-
-            const readStream = async () => {
-              try {
-                while (true) {
-                  const { done, value } = await reader.read();
-                  if (done) {
-                    break;
-                  }
-                  const chunk = decoder.decode(value, { stream: true });
-                  accumulatedContent += chunk;
-                  setStreamingAssistantText(accumulatedContent);
-                }
-              } catch (readError: any) {
-                if (readError.name === 'AbortError') {
-                  console.log("ℹ️ Stream read aborted during handleSubmit.");
-                } else {
-                  console.error("❌ Error reading stream in handleSubmit:", readError); // LOG: Error al leer el stream
-                  throw readError;
-                }
-              }
-            };
-
-            await readStream(); // Esperar la lectura (completa o abortada)
-
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-            setStreamingAssistantText(null);
-            setLoading(false);
-            console.log("✅ handleSubmit: Stream de respuesta del asistente finalizado."); // LOG: Stream completado
-
-            if (trimmedValue && trimmedValue.length > 8) {
-                console.log("ℹ️ handleSubmit: Resumiendo mensaje de usuario:", trimmedValue); // LOG: Resumiendo mensaje
-                const summary = summarizeMessage(trimmedValue);
-                setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
-            } else {
-                console.log("ℹ️ handleSubmit: No se resumió el mensaje (trimmedValue vacío o muy corto)."); // LOG: No se resumió
-            }
+          console.log("ℹ️ handleSubmit: No se resumió el mensaje (trimmedValue vacío o muy corto).");
         }
+      }
 
     } catch (error: any) {
-        console.error('❌ handleSubmit: Error catch final:', error); // LOG: Error en el catch final
-        if (error.name === 'AbortError') {
-            console.log("ℹ️ Assistant request aborted by user.");
-            if (accumulatedContent.trim().length > 0) {
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-            } else {
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.responseStopped'), isEphemeral: true }]);
-            }
+      console.error('❌ handleSubmit: Error catch final:', error);
+      if (error.name === 'AbortError') {
+        console.log("ℹ️ Assistant request aborted by user.");
+        if (accumulatedContent.trim().length > 0) {
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
         } else {
-            console.error('❌ Error fetching stream:', error);
-            setMessages(prev => {
-                const newMessages = [...prev];
-                const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
-                const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
-                if (!accumulatedContent.trim()) {
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
-                } else {
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
-                }
-                return newMessages;
-            });
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.responseStopped'), isEphemeral: true }]);
         }
-        setStreamingAssistantText(null);
-        setLoading(false);
+      } else {
+        console.error('❌ Error fetching stream:', error);
+        setMessages(prev => {
+          const newMessages = [...prev];
+          const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
+          const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
+          if (!accumulatedContent.trim()) {
+            newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
+          } else {
+            newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
+          }
+          return newMessages;
+        });
+      }
+      setStreamingAssistantText(null);
+      setLoading(false);
     } finally {
-        setAttachedFiles([]);
-        setAttachedFilePreviews([]);
-        abortControllerRef.current = null;
-        console.log("🏁 handleSubmit: Función finalizada."); // LOG: Fin de la función
+      setAttachedFiles([]);
+      setAttachedFilePreviews([]);
+      abortControllerRef.current = null;
+      console.log("🏁 handleSubmit: Función finalizada.");
     }
   };
 
-  // Reiniciar el chat
   const handleNewChat = () => {
-    console.log("🔄 handleNewChat: Iniciando nuevo chat."); // LOG: Nuevo chat
+    console.log("🔄 handleNewChat: Iniciando nuevo chat.");
     setMessages([
       { role: 'echo', content: t('echoPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
-    setStreamingAssistantText(null); // No es necesario setSaveAnimationStatus aquí
+    setStreamingAssistantText(null);
     setAttachedFiles([]);
     setAttachedFilePreviews([]);
     setSelectedImage(null);
     setShowActionModal(null);
     if (abortControllerRef.current) {
-        console.log("ℹ️ handleNewChat: Abortando cualquier petición pendiente."); // LOG: Abortando petición
-        abortControllerRef.current.abort();
-        abortControllerRef.current = null;
+      console.log("ℹ️ handleNewChat: Abortando cualquier petición pendiente.");
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
     }
     if (isMobile) {
       setShowMobileSidebar(false);
     }
   };
 
-  // Desplazarse al mensaje específico
   const scrollToMessage = (index: number) => {
-    console.log(`➡️ scrollToMessage: Desplazando al mensaje en el índice ${index}.`); // LOG: Desplazando
+    console.log(`➡️ scrollToMessage: Desplazando al mensaje en el índice ${index}.`);
     const messageElement = messageRefs[index]?.current;
     const container = scrollRef.current;
     if (messageElement && container) {
@@ -782,16 +766,14 @@ export default function EchoPage() {
     }
   };
 
-  // Manejador de teclado para enviar con Enter
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
-      console.log("⌨️ handleKeyDown: Tecla Enter presionada sin Shift. Enviando formulario."); // LOG: Enter para enviar
+      console.log("⌨️ handleKeyDown: Tecla Enter presionada sin Shift. Enviando formulario.");
       e.preventDefault();
       handleSubmit(e as unknown as React.FormEvent);
     }
   };
 
-  // Estados de carga y autenticación
   if (!isLoaded) {
     return (
       <div style={{
@@ -987,6 +969,7 @@ export default function EchoPage() {
             marginTop: '2rem',
             overflowY: 'auto',
             paddingRight: '0.5rem',
+            paddingBottom: '0.5rem',
             scrollbarWidth: 'thin',
             scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
             WebkitOverflowScrolling: 'touch',
@@ -1083,6 +1066,7 @@ export default function EchoPage() {
             WebkitOverflowScrolling: 'touch',
           }}
         >
+          {/* Render existing messages */}
           {allMessagesToRender.map((msg, i) => (
             <div key={`message-block-${i}`}
               ref={messageRefs[i]}
@@ -1205,7 +1189,7 @@ export default function EchoPage() {
                 )
               )}
 
-              {/* Componente MessageActions para mensajes del asistente */}
+              {/* MessageActions component for assistant messages */}
               {msg.role !== 'user' && !msg.isEphemeral && (
                 <MessageActions
                   messageContent={
@@ -1215,7 +1199,7 @@ export default function EchoPage() {
                   }
                   messageId={i}
                   onRegenerate={() => {
-                    console.log(`♻️ Regenerate: Solicitud de regeneración para el mensaje ${i}.`); // LOG: Regenerar
+                    console.log(`♻️ Regenerate: Solicitud de regeneración para el mensaje ${i}.`);
                     const lastUserMessage = allMessagesToRender.filter((m, idx) => m.role === 'user' && idx < i).pop();
 
                     if (lastUserMessage) {
@@ -1226,18 +1210,18 @@ export default function EchoPage() {
                       if (textContent) {
                         setMessages(prev => prev.filter((_, idx) => idx < i));
                         if (inputRef.current) {
-                           inputRef.current.value = textContent;
-                           handleSubmit({ preventDefault: () => {} } as React.FormEvent);
+                          inputRef.current.value = textContent;
+                          handleSubmit({ preventDefault: () => { } } as React.FormEvent);
                         }
                       } else {
                         alert(t('echoPage.noPreviousTextMessageToRegenerate') || "No hay mensaje de texto anterior para regenerar.");
                       }
                     } else {
-                        alert(t('echoPage.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar.");
+                      alert(t('echoPage.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar.");
                     }
                   }}
                   onShare={(contentToShare) => {
-                    console.log(`↗️ Share: Compartiendo contenido del mensaje ${i}.`); // LOG: Compartir
+                    console.log(`↗️ Share: Compartiendo contenido del mensaje ${i}.`);
                     if (navigator.share) {
                       navigator.share({
                         title: t('echoPage.shareTitle') || 'Message from Echo',
@@ -1249,7 +1233,7 @@ export default function EchoPage() {
                   }}
                   currentUserFeedback={msg.userFeedback}
                   onSendFeedback={(id, feedback) => {
-                    console.log(`⭐ Feedback: Feedback para el mensaje ${id}: ${feedback}.`); // LOG: Feedback
+                    console.log(`⭐ Feedback: Feedback para el mensaje ${id}: ${feedback}.`);
                     setMessages(prev =>
                       prev.map((message, idx) =>
                         idx === id ? { ...message, userFeedback: feedback } : message
@@ -1263,27 +1247,34 @@ export default function EchoPage() {
             </div>
           ))}
 
+          {/* ⭐ BURBUJA DEDICADA AL STREAMING DEL ASISTENTE (SIN MÁSCARA NI DIFUMINADO) ⭐
+               Se mostrará solo si loading es true Y hay texto en streaming.
+               Ahora es un simple contenedor de texto que crece. */}
           {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
-              <div
-                key="streaming-message-echo" // Unique key for the streaming message
-                style={{
-                  alignSelf: 'flex-start',
-                  background: assistantBubbleBg,
-                  color: assistantBubbleText,
-                  padding: '0', // No padding for streaming
-                  borderRadius: '0', // No border-radius for streaming
-                  maxWidth: '100%',
-                  boxShadow: assistantBubbleShadow,
-                  position: 'relative',
-                  transition: 'all 0.2s ease',
-                  fontSize: isMobile ? '0.95rem' : 'inherit',
-                  wordBreak: 'break-word',
-                }}
-              >
-                <MarkdownMessage text={streamingAssistantText} />
-              </div>
+            <div
+              key="streaming-assistant-bubble"
+              style={{
+                alignSelf: 'flex-start',
+                background: assistantBubbleBg,
+                color: assistantBubbleText,
+                padding: '0.75rem 1rem', // Padding normal de la burbuja
+                borderRadius: '1.25rem',
+                borderTopLeftRadius: '0.5rem',
+                borderTopRightRadius: '1.25rem',
+                maxWidth: isMobile ? '90%' : '75%', // Usar el mismo max-width que las burbujas normales
+                boxShadow: assistantBubbleShadow,
+                position: 'relative', 
+                fontSize: isMobile ? '0.95rem' : 'inherit',
+                wordBreak: 'break-word',
+                // No hay transiciones de opacidad o animaciones de máscara/difuminado aquí.
+                // El texto crecerá a medida que `streamingAssistantText` se actualice.
+              }}
+            >
+              <MarkdownMessage text={streamingAssistantText} />
+            </div>
           )}
 
+          {/* Loader de puntos SOLO si loading es true Y NO hay streamingAssistantText (el modelo está pensando) */}
           {loading && streamingAssistantText === null && !showActionModal && (
             <div
               style={{
@@ -1305,6 +1296,7 @@ export default function EchoPage() {
               <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
               <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.2s' }} />
               <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.4s' }} />
+              {/* @keyframes bounce se define aquí para que esté disponible */}
               <style>{`@keyframes bounce { 0% { transform: translateY(0); opacity: 0.7; } 100% { transform: translateY(-6px); opacity: 1; } }`}</style>
             </div>
           )}
@@ -1379,7 +1371,7 @@ export default function EchoPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      console.log(`🗑️ Adjunto: Eliminando archivo ${file.name}.`); // LOG: Eliminar adjunto
+                      console.log(`🗑️ Adjunto: Eliminando archivo ${file.name}.`);
                       setAttachedFiles(prev => prev.filter((_, i) => i !== index));
                       setAttachedFilePreviews(prev => prev.filter((_, i) => i !== index));
                     }}
@@ -1409,7 +1401,7 @@ export default function EchoPage() {
             <button
               type="button"
               onClick={() => {
-                console.log(`📎 Adjuntar: Toggle modal de adjuntar. Estado actual: ${!showAttachModal}.`); // LOG: Toggle adjuntar
+                console.log(`📎 Adjuntar: Toggle modal de adjuntar. Estado actual: ${!showAttachModal}.`);
                 setShowAttachModal(!showAttachModal)
               }}
               style={{
@@ -1541,21 +1533,10 @@ export default function EchoPage() {
                 minWidth: '160px',
                 transition: 'all 0.2s ease',
                 opacity: 0,
-                animation: 'fadeInUp 0.3s forwards',
+                // Assuming 'fadeInUp' is now in globals.css or another CSS file
+                animation: 'fadeInUp 0.3s forwards', 
               }}
             >
-              <style>{`
-                @keyframes fadeInUp {
-                  from {
-                    opacity: 0;
-                    transform: translateY(10px);
-                  }
-                  to {
-                    opacity: 1;
-                    transform: translateY(0);
-                  }
-                }
-              `}</style>
               <button
                 onClick={() => handleAttachFile('image')}
                 style={{
@@ -1605,7 +1586,7 @@ export default function EchoPage() {
             animation: 'fadeIn 0.3s forwards',
           }}
           onClick={() => {
-            console.log("🖼️ Visor de imagen: Cerrando imagen seleccionada."); // LOG: Cerrar visor
+            console.log("🖼️ Visor de imagen: Cerrando imagen seleccionada.");
             setSelectedImage(null)
           }}
         >
