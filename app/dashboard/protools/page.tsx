@@ -8,6 +8,18 @@ import {
 
 import styles from '@/styles/ProToolsPage.module.css';
 
+// Importamos el componente Image de Next.js
+import Image from 'next/image';
+
+// Importamos las imágenes de los avatares desde public/avatars
+// Asegúrate de que los nombres de archivo coincidan con los de tu proyecto
+import EchoImage from '@/public/avatars/echo-image.png';
+import ThaliaImage from '@/public/avatars/thalia-image.png';
+import TariqImage from '@/public/avatars/tariq-image.png';
+import CiroImage from '@/public/avatars/ciro-image.png';
+import SofiaImage from '@/public/avatars/sofia-image.png';
+import MaraImage from '@/public/avatars/mara-image.png';
+
 // Importamos todos los componentes de modales y los tipos necesarios
 import type { ActionModalState } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
@@ -324,20 +336,20 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     if (!modalState) return null;
 
     const ModalComponents: { [key: string]: React.ComponentType<any> } = {
-            createGoogleCalendarEvent: CalendarEventModal,
-            createGmailDraft: GmailDraftModal,
-            createShopifyProduct: ShopifyProductModal,
-            uploadGoogleDriveFile: GoogleDriveUploadModal,
-            createInstagramPost: InstagramPostModal,
-            createFacebookPagePost: FacebookPagePostModal,
-            createLinkedInPost: LinkedInPostModal,
-            createNotionPage: NotionPageModal,
-            sendGmailEmail: SendGmailEmailModal,
-            updateShopifyProductStock: ShopifyProductStockModal,
-            updateShopifyProductPrice: ShopifyProductPriceModal,
-            shareGoogleDriveFile: GoogleDriveShareFileModal,
-            createGoogleDriveFolder: GoogleDriveCreateFolderModal,
-            updateNotionPage: NotionPageUpdateModal,
+        createGoogleCalendarEvent: CalendarEventModal,
+        createGmailDraft: GmailDraftModal,
+        createShopifyProduct: ShopifyProductModal,
+        uploadGoogleDriveFile: GoogleDriveUploadModal,
+        createInstagramPost: InstagramPostModal,
+        createFacebookPagePost: FacebookPagePostModal,
+        createLinkedInPost: LinkedInPostModal,
+        createNotionPage: NotionPageModal,
+        sendGmailEmail: SendGmailEmailModal,
+        updateShopifyProductStock: ShopifyProductStockModal,
+        updateShopifyProductPrice: ShopifyProductPriceModal,
+        shareGoogleDriveFile: GoogleDriveShareFileModal,
+        createGoogleDriveFolder: GoogleDriveCreateFolderModal,
+        updateNotionPage: NotionPageUpdateModal,
         // Aquí agregarías los componentes de modales para las nuevas herramientas si existieran
         // Por ahora, si no hay un modal específico, se asume que se manejará con el modal genérico.
     };
@@ -423,7 +435,8 @@ export default function ProToolsPage() {
         {
             name: "Echo — Asistente de Comunicación y Soporte",
             description: "Especialista en mensajes, atención al cliente, automatización y chat IA.",
-            icon: <Bot size={20} />, // Usar el icono de Bot para Echo
+            // Aumentamos width y height para que Next.js genere versiones de imagen de mayor resolución
+            icon: <Image src={EchoImage} alt="Echo Avatar" width={200} height={300} className={styles.categoryAvatar} />,
             tools: [
                 findTool('CustomerChatResponder'),
                 findTool('CustomerEmailResponder'),
@@ -444,7 +457,7 @@ export default function ProToolsPage() {
         {
             name: "Thalia — Arquitecta de Tienda y Experiencia Web",
             description: "Especialista en diseño de fichas, landings y presencia web.",
-            icon: <Building2 size={20} />, // Icono representativo para Thalia
+            icon: <Image src={ThaliaImage} alt="Thalia Avatar" width={200} height={300} className={styles.categoryAvatar} />,
             tools: [
                 findTool('LandingPageWriter'),
                 findTool('ProductPageOptimizer'),
@@ -461,7 +474,7 @@ export default function ProToolsPage() {
         {
             name: "Tariq — Asistente de Marketing y Publicidad",
             description: "Especialista en contenidos para redes, anuncios y campañas.",
-            icon: <Megaphone size={20} />, // Icono representativo para Tariq
+            icon: <Image src={TariqImage} alt="Tariq Avatar" width={200} height={300} className={styles.categoryAvatar} />,
             tools: [
                 findTool('MarketingStrategyGenerator'),
                 findTool('NewsletterStrategy'),
@@ -500,7 +513,7 @@ export default function ProToolsPage() {
         {
             name: "Ciro — Analista de Datos y Rentabilidad",
             description: "Especialista en márgenes, precios, inventarios y predicciones.",
-            icon: <AreaChart size={20} />, // Icono representativo para Ciro
+            icon: <Image src={CiroImage} alt="Ciro Avatar" width={200} height={300} className={styles.categoryAvatar} />,
             tools: [
                 findTool('MarginCalculator'),
                 findTool('ProfitLossCalculator'),
@@ -515,7 +528,7 @@ export default function ProToolsPage() {
         {
             name: "Sofía — Asistente de Producto y Catálogo",
             description: "Especialista en creación, carga, optimización y traducción de fichas de producto.",
-            icon: <Store size={20} />, // Icono representativo para Sofía
+            icon: <Image src={SofiaImage} alt="Sofia Avatar" width={200} height={300} className={styles.categoryAvatar} />,
             tools: [
                 findTool('ProductDescriptionWriter'),
                 findTool('ProductManualGenerator'),
@@ -531,7 +544,7 @@ export default function ProToolsPage() {
         {
             name: "Mara — Consultora Estratégica y Conversiones",
             description: "Especialista en conversión, growth y decisiones de negocio.",
-            icon: <Handshake size={20} />, // Icono representativo para Mara
+            icon: <Image src={MaraImage} alt="Mara Avatar" width={200} height={300} className={styles.categoryAvatar} />,
             tools: [
                 findTool('BusinessIdeaGenerator'),
                 findTool('TargetAudienceAnalyzer'),
@@ -554,7 +567,7 @@ export default function ProToolsPage() {
         {
             name: "Utilidades y Gestión Interna",
             description: "Herramientas para la organización personal, RRHH y conexiones con servicios.",
-            icon: <Briefcase size={20} />, // Un icono general de oficina/utilidad
+            icon: <Briefcase size={40} />, // Un icono general de oficina/utilidad si no hay avatar específico
             tools: [
                 findTool('ScheduleCreator'),
                 findTool('StudyHelper'),
@@ -595,7 +608,7 @@ export default function ProToolsPage() {
     return (
         <main className={styles.main}>
             <header className={styles.header}>
-                <h1 className={styles.title}>Power-Ups <span className={styles.infoIcon}>ⓘ</span></h1>
+                <h1 className={styles.title}>Pro Tools <span className={styles.infoIcon}>ⓘ</span></h1>
             </header>
 
             {categories.map((category) => (

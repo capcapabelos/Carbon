@@ -1,12 +1,12 @@
 /* src/styles/ProToolsPage.module.css */
 
 /*
-   No se define :root aquí, ya que las variables globales se importan de globals.css.
-   Si necesitas sobrescribir una variable global SÓLO para este componente,
-   puedes redefinirla dentro de un selector específico de este componente.
-   Para mantener la apariencia de la captura (con tonos azules/celestes),
-   redefinimos las variables de color pertinentes aquí, ya que el --primary
-   global es púrpura.
+    No se define :root aquí, ya que las variables globales se importan de globals.css.
+    Si necesitas sobrescribir una variable global SÓLO para este componente,
+    puedes redefinirla dentro de un selector específico de este componente.
+    Para mantener la apariencia de la captura (con tonos azules/celestes),
+    redefinimos las variables de color pertinentes aquí, ya que el --primary
+    global es púrpura.
 */
 
 .main {
@@ -22,7 +22,7 @@
     align-items: center; /* Centrar el contenido horizontalmente */
 
     /* Colores específicos para este componente para replicar la captura,
-       ya que el --primary global es púrpura y la captura usa azul/celeste */
+        ya que el --primary global es púrpura y la captura usa azul/celeste */
     --local-primary-blue: #4a90e2; /* Azul vibrante, tu acento principal para este componente */
     --local-color-primary-blue-hover: #3a7bd5; /* Un poco más oscuro para hover */
     --local-card-bg-light: #2c3e60; /* Un azul un poco más claro para el fondo de las tarjetas */
@@ -78,29 +78,56 @@
 
 .categoryHeader {
     display: flex;
-    align-items: center;
-    gap: var(--spacing-md);
+    align-items: flex-end; /* Alinea los elementos del header por la parte inferior para que el avatar esté 'sentado' */
+    gap: var(--spacing-md); /* Espacio entre el avatar y el texto */
     margin-bottom: var(--spacing-lg); /* Espacio entre el header de categoría y las tarjetas */
     margin-left: 0px; /* Alinear con el borde izquierdo de las tarjetas */
     padding-left: var(--spacing-md); /* Un poco de padding para que no quede pegado */
 }
 
 .categoryIconContainer {
-    background-color: var(--local-primary-blue); /* Fondo circular para el icono de categoría */
-    border-radius: 50%;
-    padding: var(--spacing-sm);
+    background-color: transparent; /* Eliminar el color de fondo */
+    border-radius: 0; /* Eliminar el borde circular */
+    padding: 0; /* Eliminar el padding */
     display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--local-text-color-primary);
-    flex-shrink: 0; /* Evitar que el icono se encoja */
+    justify-content: center; /* Centrar horizontalmente la imagen */
+    flex-shrink: 0;
+    overflow: hidden; /* Clave para cortar la imagen por los bordes del contenedor */
+    position: relative; /* Necesario para posicionar la imagen absoluta dentro */
+
+    /* ***** CAMBIOS SUGERIDOS AQUÍ: HACER EL CONTENEDOR MÁS PEQUEÑO PERO PROPORCIONADO ***** */
+    /* Reducimos los valores y buscamos una proporción que funcione para tus avatares de cintura para arriba. */
+    width: 110px;  /* **AJUSTAR**: Reducido. Prueba 90px, 100px, 120px según veas los cortes laterales. */
+    height: 130px; /* **AJUSTAR**: Reducido. Esta es la altura de tu "ventana".
+                   Debería mostrar de la cintura a la cabeza sin cortar la cabeza. Prueba 110px, 140px. */
+    /* ************************************************************************************************************ */
 }
 
-.categoryIconContainer svg {
-    width: 28px; /* Tamaño del icono de categoría */
-    height: 28px;
-    color: var(--local-text-color-primary); /* Asegurar color blanco para el SVG */
+/* Estilos específicos para las imágenes de avatar dentro de .categoryIconContainer */
+/* La clase 'categoryAvatar' se aplica al componente Image de Next.js */
+.categoryIconContainer .categoryAvatar {
+    border-radius: 0; /* Asegurar que no haya radio de borde en la imagen */
+    object-fit: cover; /* Recorta la imagen para que llene el contenedor manteniendo su relación de aspecto */
+    width: 100%; /* La imagen llenará el ancho del contenedor */
+    
+    /* ***** CAMBIOS SUGERIDOS AQUÍ: AJUSTAR POSICIONAMIENTO DENTRO DEL CONTENEDOR ***** */
+    /* La altura de la imagen debe ser MUCHO MÁS GRANDE que la del contenedor para poder
+       posicionar la cintura en el borde inferior. */
+    height: 250%; /* **AJUSTAR**: Puede que necesites un valor entre 200% y 350%. */
+    
+    /* object-position: center Y%; Mueve la imagen verticalmente. */
+    /* El porcentaje Y% es la parte de la imagen (desde ARRIBA) que se alineará con el *fondo* del contenedor. */
+    /* **AJUSTAR ESTE VALOR**: Empieza probando 65%-75%.
+       Si la cintura aún está muy alta (se ven piernas), AUMENTA el porcentaje (ej. 70%, 75%, 80%).
+       Si la cabeza se corta, DISMINUYE el porcentaje (ej. 60%, 65%). */
+    object-position: center 70%; /* Valor de partida sugerido. Prueba y error es clave. */
+    /* ********************************************************************************** */
+
+    position: absolute; /* Permite posicionar la imagen */
+    left: 50%;
+    transform: translateX(-50%); /* Para centrar perfectamente horizontalmente */
 }
+
 
 .categoryTextContent {
     display: flex;
@@ -271,6 +298,14 @@
         margin-left: 0; /* Eliminar el ajuste manual en pantallas más pequeñas */
         align-items: center; /* Centrar el header en móvil */
     }
+
+    .categoryIconContainer {
+        width: 90px; /* Ajuste para tablets */
+        height: 110px; /* Ajuste para tablets */
+    }
+    .categoryIconContainer .categoryAvatar {
+        object-position: center 70%; /* Ajuste para tablets */
+    }
 }
 
 @media (max-width: 768px) {
@@ -294,6 +329,15 @@
         text-align: center;
         margin-left: 0;
         padding-left: 0;
+        align-items: center; /* Centrar la imagen en la parte superior del título */
+    }
+
+    .categoryIconContainer {
+        width: 70px; /* Ajuste para móviles */
+        height: 90px; /* Ajuste para móviles */
+    }
+    .categoryIconContainer .categoryAvatar {
+        object-position: center 75%; /* Ajuste para móviles */
     }
 
     .categoryTextContent {
