@@ -1,143 +1,151 @@
-/* globals.css */
+/* globals.css - Versión Optimizada y Centralizada */
 
-/* === Reset básico === */
+/* === 1. Reset Básico y Box Model === */
+/* Asegura una base consistente para todos los navegadores y componentes */
 * {
   margin: 0;
   padding: 0;
-  box-sizing: border-box;
+  box-sizing: border-box; /* El modelo de caja moderno */
 }
 
-/* === Tipografía base y scroll === */
+/* === 2. Tipografía Base y Estilos de Cuerpo === */
+/* Define la fuente, tamaño base, color de texto y fondo del cuerpo */
 html,
 body {
   height: 100%;
-  overflow-x: hidden;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
-    Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
-  font-size: 16px;
-  line-height: 1.6;
-  scroll-behavior: smooth;
-  /* Aplica las variables de color globales aquí */
+  overflow-x: hidden; /* Evita el scroll horizontal no deseado */
+  font-family: var(--font-family-base); /* Usa la variable para la fuente */
+  font-size: var(--font-size-base); /* Tamaño de fuente base */
+  line-height: var(--line-height-base); /* Altura de línea para legibilidad */
+  scroll-behavior: smooth; /* Desplazamiento suave para anclas */
+
+  /* Colores de fondo y texto basados en el tema (Light/Dark Mode) */
   color: var(--color-text-main);
   background-color: var(--color-background-main);
-  transition:
-    background-color 0.3s ease,
-    color 0.3s ease; /* Transición suave para el modo oscuro */
+
+  /* Transición suave para cambios de tema (Dark Mode Toggle) */
+  transition: background-color var(--transition-ease),
+              color var(--transition-ease);
 }
 
-/* === Enlaces === */
+/* === 3. Estilos Base para Elementos HTML Comunes === */
+
+/* Enlaces: Inherit color, no subrayado */
 a {
   color: inherit;
   text-decoration: none;
 }
 
-/* === Botones === */
+/* Botones: Reset básico para estilizarlos fácilmente */
 button {
   cursor: pointer;
-  font: inherit;
+  font: inherit; /* Hereda fuente del padre */
   border: none;
-  outline: none;
+  outline: none; /* Elimina el borde de foco por defecto */
   background: none;
 }
 
-/* === Imágenes === */
+/* Imágenes: Asegura que no desborden su contenedor */
 img {
   max-width: 100%;
-  display: block;
+  display: block; /* Elimina espacio extra debajo de las imágenes */
 }
 
-/* === Inputs === */
+/* Inputs, Textareas, Selects: Estilos básicos adaptados al tema */
 input,
 textarea,
 select {
   font: inherit;
   outline: none;
-  /* Estilos base para inputs para que se adapten al tema */
   background-color: var(--input-bg-color);
   color: var(--color-text-main);
   border: 1px solid var(--border-color-light);
   border-radius: var(--radius-sm);
   padding: var(--spacing-xs) var(--spacing-sm);
-  transition: border-color 0.2s ease, background-color 0.2s ease;
+  transition: border-color var(--transition-ease),
+              background-color var(--transition-ease); /* Usa la variable de transición */
 }
 
 input:focus,
 textarea:focus,
 select:focus {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.2);
+  border-color: var(--primary); /* Resalta el borde al enfocar */
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.2); /* Sombra de foco sutil */
 }
 
-/* === Scrollbar personalizada (opcional) === */
+/* === 4. Scrollbar Personalizada (Opcional) === */
+/* Estilo para barras de scroll en navegadores Webkit (Chrome, Safari, Edge) */
 ::-webkit-scrollbar {
   width: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--scrollbar-thumb-color, #ccc); /* Variable para modo oscuro */
+  background: var(--scrollbar-thumb-color);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--scrollbar-thumb-hover-color, #999); /* Variable para modo oscuro */
+  background: var(--scrollbar-thumb-hover-color);
 }
 
----
 
-/* === Root variables y Modo Oscuro === */
+/* --- 5. Variables Globales (Root Variables) y Tema --- */
+/*
+   Define todas tus variables CSS (colores, espaciados, fuentes, etc.) aquí.
+   Esto permite una gestión centralizada y fácil cambio de tema.
+*/
+
 /* Variables por defecto (Light Mode) */
 :root {
-  /* Colores principales */
+  /* Colores Principales */
   --primary: #6f3ff5; /* Púrpura vibrante, tu acento principal */
-  --primary-rgb: 111, 63, 245; /* RGB para el color primario */
-  --color-primary-hover: #5d33d9; /* Ligeramente más oscuro para hover */
+  --primary-rgb: 111, 63, 245;
+  --color-primary-hover: #5d33d9;
 
-  --color-danger: #dc3545; /* Rojo de peligro */
+  --color-danger: #dc3545; /* Rojo para acciones de peligro */
   --color-danger-hover: #c82333;
-  --color-danger-rgb: 220, 53, 69; /* RGB para el color peligro */
+  --color-danger-rgb: 220, 53, 69;
 
   --color-success: #28a745; /* Verde para acciones de éxito */
   --color-success-rgb: 40, 167, 69;
 
-  /* Colores de texto */
-  --color-text-main: #111111; /* Texto principal oscuro (para body) */
-  --text-color-primary: #1a202c; /* Títulos y texto importante de componentes */
-  --text-color-secondary: #4a5568; /* Texto secundario y descripciones */
+  /* Colores de Texto */
+  --color-text-main: #111111; /* Texto principal del body */
+  --text-color-primary: #1a202c; /* Títulos, texto importante */
+  --text-color-secondary: #4a5568; /* Texto secundario, descripciones */
 
-  /* Colores de fondo */
-  --color-background-main: #f8f9fa; /* Fondo principal del cuerpo (un blanco muy suave) */
-  --card-bg-light: #ffffff; /* Fondo de tarjetas/secciones */
-  --input-bg-color: #ffffff; /* Fondo para inputs */
+  /* Colores de Fondo */
+  --color-background-main: #f8f9fa; /* Fondo principal de la página */
+  --card-bg-light: #ffffff; /* Fondo para tarjetas y secciones */
+  --input-bg-color: #ffffff; /* Fondo para campos de entrada */
+  --color-streak-card-bg: #fdfaf3; /* Fondo fijo para la tarjeta de racha */
 
-  /* NUEVA VARIABLE PARA EL FONDO DEL CARD DE LA RACHA (COLOR CREMA/BEIGE FIJO) */
-  --color-streak-card-bg: #fdfaf3; /* Este es un beige claro similar al de la imagen #F8F5EC */
+  /* Colores de Calendario de Racha (Duolingo-like) */
+  --primary-duo-color: #f57c00; /* Naranja fuego */
+  --calendar-inactive-bg: #e0e0e0; /* Gris claro para días inactivos */
+  --calendar-inactive-text: #666666; /* Gris oscuro para texto inactivo */
 
-  /* NUEVAS VARIABLES PARA EL CALENDARIO DE RACHA - LIGHT MODE */
-  --primary-duo-color: #f57c00; /* Naranja fuego vibrante, como el de Duolingo */
-  --calendar-inactive-bg: #e0e0e0; /* Un gris claro para días inactivos/futuros */
-  --calendar-inactive-text: #666666; /* Un gris oscuro para el texto de días inactivos */
-
-
-  /* Bordes y separadores */
-  --border-color-light: #e9ecef; /* Gris muy claro para bordes (light) */
-  --border-color-dark: #ced4da; /* Un gris ligeramente más oscuro para contrastes sutiles en light */
+  /* Bordes y Separadores */
+  --border-color-light: #e9ecef; /* Borde muy claro */
+  --border-color-dark: #ced4da; /* Borde ligeramente más oscuro */
 
   /* Sombras */
-  --shadow-default: 0 6px 15px rgba(0, 0, 0, 0.08); /* Sombra suave para secciones/cards */
-  --shadow-hover: 0 10px 25px rgba(0, 0, 0, 0.12); /* Sombra al hover */
+  --shadow-default: 0 6px 15px rgba(0, 0, 0, 0.08); /* Sombra estándar */
+  --shadow-hover: 0 10px 25px rgba(0, 0, 0, 0.12); /* Sombra al pasar el ratón */
 
-  /* CTA Specific Colors (Light Mode) */
-  --cta-bg-color: var(--card-bg-light); /* Utiliza el color de tarjeta claro */
-  --cta-text-color: var(--text-color-primary); /* Utiliza el color de texto primario */
-  --cta-highlight-color: var(--primary); /* El púrpura primario para el resalte */
+  /* Colores CTA (Call To Action) - Light Mode */
+  --cta-bg-color: var(--card-bg-light);
+  --cta-text-color: var(--text-color-primary);
+  --cta-highlight-color: var(--primary);
 
   /* Tipografía */
   --font-family-base: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --font-size-base: 1rem;
   --line-height-base: 1.6;
-  --font-size-hero: 3.5rem; /* Título principal */
+  --font-size-hero: 3.5rem; /* Títulos grandes */
   --font-size-h3: 1.8rem; /* Subtítulos */
-  --font-size-p: 0.95rem; /* Párrafos y texto general */
+  --font-size-p: 0.95rem; /* Párrafos */
   --font-weight-bold: 700;
   --font-weight-extrabold: 800;
+  --font-weight-medium: 500; /* Añadido para brainItemContent */
 
   /* Espaciado */
   --spacing-xs: 0.5rem;
@@ -146,10 +154,10 @@ select:focus {
   --spacing-lg: 2.5rem;
   --spacing-xl: 4rem;
 
-  /* Radios de borde */
-  --radius: 12px; /* Radio de borde general para elementos pequeños/medios */
-  --radius-sm: 8px; /* Radio de borde pequeño, por ejemplo para inputs */
-  --border-radius-card: 1.5rem; /* Radio de borde para tarjetas grandes */
+  /* Radios de Borde */
+  --radius: 12px;
+  --radius-sm: 8px;
+  --border-radius-card: 1.5rem;
 
   /* Transiciones */
   --transition-ease: 0.3s ease;
@@ -158,7 +166,7 @@ select:focus {
   --scrollbar-thumb-color: #ccc;
   --scrollbar-thumb-hover-color: #999;
 
-  /* Otros colores dinámicos (mantener si son usados en otros componentes) */
+  /* Otros Colores Dinámicos (si son usados directamente) */
   --blue: #2196f3;
   --lavender: #b388ff;
   --green: #4caf50;
@@ -166,82 +174,86 @@ select:focus {
   --gray: #9ca3af;
   --orange: #f57c00;
 
-  /* Gradientes (para títulos o elementos hero) */
-  --gradient-start: #3f51b5; /* Azul medio */
-  --gradient-end: #2196f3; /* Azul más claro */
+  /* Gradientes */
+  --gradient-start: #3f51b5;
+  --gradient-end: #2196f3;
 
-  /* --- Variables para el efecto de máscara de streaming (modo claro) --- */
-  --mask-color-reveal: white; /* Color que revela el texto en la máscara */
-  --mask-color-fade: rgba(255, 255, 255, 0.0); /* Color para la parte "transparente" (oculta) */
+  /* Variable para elementos activos (usada en AiSettings.module.css) */
+  --active-color: var(--primary); /* Por defecto, usa tu color primario */
+
+  /* Variables para el efecto de máscara de streaming (Light Mode) */
+  --mask-color-reveal: white;
+  --mask-color-fade: rgba(255, 255, 255, 0.0);
+  --mask-wave-start: 0%; /* Valores por defecto para animación de máscara */
+  --mask-wave-end: 5%;
 }
 
 /* Estilos de Modo Oscuro */
 body[data-theme='dark'] {
-  /* Colores de texto en dark mode */
+  /* Colores de Texto en Dark Mode */
   --color-text-main: #e0e0e0;
   --text-color-primary: #e2e8f0;
   --text-color-secondary: #a0aec0;
 
-  /* Colores de fondo en dark mode */
-  --color-background-main: #1a1a2e; /* Fondo principal oscuro (azul marino) */
-  --card-bg-light: #2d3748; /* Fondo de tarjetas/secciones en dark mode */
-  --input-bg-color: #3d4554; /* Fondo para inputs en dark mode */
+  /* Colores de Fondo en Dark Mode */
+  --color-background-main: #1a1a2e; /* Azul marino oscuro */
+  --card-bg-light: #2d3748; /* Fondo de tarjetas/secciones */
+  --input-bg-color: #3d4554; /* Fondo para inputs */
 
-  /* MANTENEMOS EL MISMO COLOR PARA EL CARD DE LA RACHA EN DARK MODE */
-  --color-streak-card-bg: #fdfaf3; /* El mismo beige claro */
+  /* Mantenemos el mismo color de racha */
+  --color-streak-card-bg: #fdfaf3;
 
-  /* NUEVAS VARIABLES PARA EL CALENDARIO DE RACHA EN DARK MODE */
-  --primary-duo-color: #f57c00; /* Mantenemos el mismo naranja vibrante para el fuego en dark mode */
-  --calendar-inactive-bg: rgba(255, 255, 255, 0.15); /* Un gris translúcido para días inactivos en dark mode */
-  --calendar-inactive-text: #a0aec0; /* Texto más claro para días inactivos en dark mode */
+  /* Colores de Calendario de Racha en Dark Mode */
+  --primary-duo-color: #f57c00;
+  --calendar-inactive-bg: rgba(255, 255, 255, 0.15);
+  --calendar-inactive-text: #a0aec0;
 
-  /* Bordes y separadores en dark mode */
-  --border-color-light: #3a3a4a; /* Border en dark mode */
-  --border-color-dark: #555; /* Un gris más oscuro para contraste en dark mode */
+  /* Bordes y Separadores en Dark Mode */
+  --border-color-light: #3a3a4a;
+  --border-color-dark: #555;
 
-  /* Sombras en dark mode */
+  /* Sombras en Dark Mode */
   --shadow-default: 0 6px 15px rgba(0, 0, 0, 0.3);
   --shadow-hover: 0 10px 25px rgba(0, 0, 0, 0.45);
 
-  /* CTA Specific Colors (Dark Mode) - NUEVAS VARIABLES CON TOQUE VANGUARDISTA */
-  --cta-bg-color: #1f2937; /* Un gris azulado oscuro, ligeramente distinto al fondo de la tarjeta */
-  --cta-text-color: #cbd5e1; /* Texto claro */
-  --cta-highlight-color: #8b5cf6; /* Tu --gradient-end en dark mode para un acento vibrante */
+  /* Colores CTA (Call To Action) - Dark Mode */
+  --cta-bg-color: #1f2937;
+  --cta-text-color: #cbd5e1;
+  --cta-highlight-color: #8b5cf6;
 
-  /* Gradientes en dark mode */
-  --gradient-start: #6366f1; /* Morado-azul */
-  --gradient-end: #8b5cf6; /* Morado-violeta */
+  /* Gradientes en Dark Mode */
+  --gradient-start: #6366f1;
+  --gradient-end: #8b5cf6;
 
-  /* Scrollbar en dark mode */
+  /* Scrollbar en Dark Mode */
   --scrollbar-thumb-color: #555;
   --scrollbar-thumb-hover-color: #777;
 
-  /* Ajustes de colores primarios y de peligro en dark mode para mejor contraste */
-  --primary: #9d7dfd; /* Un púrpura más claro para dark mode */
+  /* Ajustes de Colores Primarios y de Peligro en Dark Mode */
+  --primary: #9d7dfd;
   --primary-rgb: 157, 125, 253;
   --color-primary-hover: #8e6ee8;
 
-  --color-danger: #ef4444; /* Un rojo que contraste mejor en oscuro */
+  --color-danger: #ef4444;
   --color-danger-hover: #dc2626;
   --color-danger-rgb: 239, 68, 68;
 
-  --color-success: #4ade80; /* Verde más brillante en oscuro */
+  --color-success: #4ade80;
   --color-success-rgb: 74, 222, 128;
 
-  /* --- Variables para el efecto de máscara de streaming (modo oscuro) --- */
-  --mask-color-reveal: white; /* La máscara siempre usa blanco para revelar */
-  --mask-color-fade: rgba(255, 255, 255, 0.0); /* Transparente para ocultar */
+  /* Variable para elementos activos en dark mode */
+  --active-color: var(--primary); /* O un tono de púrpura ajustado para oscuro */
+
+  /* Variables para el efecto de máscara de streaming (Dark Mode) */
+  --mask-color-reveal: white;
+  --mask-color-fade: rgba(255, 255, 255, 0.0);
 }
 
-/* Acceso para JavaScript para aplicar el tema */
-html[data-theme='dark'] body {
-  /* No se requieren overrides específicos aquí si las variables manejan todo */
-}
-
-/* Accessibility: High contrast mode */
+/* === 6. Accesibilidad: Modo de Alto Contraste (Opcional, pero recomendado) === */
+/* Estilos para navegadores que solicitan alto contraste */
 @media (prefers-contrast: high) {
   :root {
-    /* High contrast for light mode */
+    /* Alto contraste para Light Mode */
     --color-background-main: white;
     --color-text-main: black;
     --text-color-primary: black;
@@ -250,22 +262,23 @@ html[data-theme='dark'] body {
     --input-bg-color: white;
     --border-color-light: black;
     --border-color-dark: black;
-    --shadow-default: none;
+    --shadow-default: none; /* Eliminar sombras para mayor contraste */
     --shadow-hover: none;
     --cta-bg-color: white;
     --cta-text-color: black;
-    --cta-highlight-color: #0000ff; /* Bright blue for emphasis */
+    --cta-highlight-color: #0000ff;
     --scrollbar-thumb-color: black;
     --scrollbar-thumb-hover-color: #333;
-    --primary: #0000ff; /* Ensure primary is distinct */
+    --primary: #0000ff;
+    --active-color: #0000ff; /* Asegurar contraste para elementos activos */
 
-    /* --- Máscara en alto contraste (Light) --- */
-    --mask-color-reveal: black; /* En alto contraste, la máscara puede ser negra para contrastar más el texto blanco */
-    --mask-color-fade: rgba(0, 0, 0, 0.0); /* Transparente para ocultar */
+    /* Máscara en alto contraste (Light) */
+    --mask-color-reveal: black;
+    --mask-color-fade: rgba(0, 0, 0, 0.0);
   }
 
   body[data-theme='dark'] {
-    /* High contrast for dark mode */
+    /* Alto contraste para Dark Mode */
     --color-background-main: black;
     --color-text-main: white;
     --text-color-primary: white;
@@ -278,60 +291,61 @@ html[data-theme='dark'] body {
     --shadow-hover: none;
     --cta-bg-color: black;
     --cta-text-color: white;
-    --cta-highlight-color: #00ffff; /* Bright cyan for emphasis */
+    --cta-highlight-color: #00ffff;
     --scrollbar-thumb-color: white;
     --scrollbar-thumb-hover-color: #ccc;
-    --primary: #00ffff; /* Ensure primary is distinct */
+    --primary: #00ffff;
+    --active-color: #00ffff; /* Asegurar contraste para elementos activos */
 
-    /* --- Máscara en alto contraste (Dark) --- */
-    --mask-color-reveal: white; /* Aquí, la máscara blanca revela el texto blanco del cuerpo */
-    --mask-color-fade: rgba(255, 255, 255, 0.0); /* Transparente para ocultar */
+    /* Máscara en alto contraste (Dark) */
+    --mask-color-reveal: white;
+    --mask-color-fade: rgba(255, 255, 255, 0.0);
   }
 
-  /* Ensure borders are explicit in high contrast */
+  /* Asegurar bordes explícitos en modo de alto contraste para secciones CTA */
   .callToActionSection {
     border: 2px solid var(--color-text-main);
   }
   .callToActionSection:hover {
     border-color: var(--primary);
-    transform: none; /* Disable transform for stability in high contrast */
+    transform: none; /* Deshabilitar transformaciones para estabilidad */
     box-shadow: none;
   }
   .callToActionSection p strong {
-    text-shadow: none; /* Remove text shadow for better legibility */
+    text-shadow: none; /* Eliminar sombra de texto para mejor legibilidad */
   }
 }
 
-/* --- Animación de Máscara (Regla @keyframes y clases) --- */
-/* Se aplica al elemento que contendrá el texto a ser revelado. */
-/* Este será el span o div que envuelve a MarkdownMessage en EchoPage.tsx */
-
-/* Define la animación del "flujo de agua" */
+/* === 7. Animaciones Globales (si son reutilizables y muy genéricas) === */
+/*
+   La animación de máscara de streaming es bastante específica y podría vivir
+   en un archivo de componente o de utilidades de animación si solo se usa en
+   uno o dos lugares. Sin embargo, si consideras que es "globalmente" útil,
+   puede permanecer aquí.
+   Para un "global básico", podríamos eliminarla si es la única animación compleja.
+   La mantengo aquí tal cual la tenías, ya que es funcional.
+*/
 @keyframes streamingTextReveal {
   0% {
-    mask-position: 0% 0; /* La máscara empieza a la izquierda del texto */
+    mask-position: 0% 0;
     -webkit-mask-position: 0% 0;
   }
   100% {
-    mask-position: 100% 0; /* La máscara se desplaza hacia la derecha para revelar todo */
+    mask-position: 100% 0;
     -webkit-mask-position: 100% 0;
   }
 }
 
-/* Clase para aplicar al contenedor del mensaje del asistente mientras se está streameando */
 .assistant-streaming-mask {
-  /* Importante para que la máscara funcione correctamente y para posicionar el degradado */
   position: relative;
   overflow: hidden;
-  display: inline-block; /* O 'block' dependiendo del layout de la burbuja */
-  width: 100%; /* Asegura que la máscara cubra todo el ancho del texto */
-  
-  /* La máscara se aplica directamente aquí */
+  display: inline-block;
+  width: 100%;
   mask-image: linear-gradient(to right,
-    var(--mask-color-fade) 0%, /* Inicia completamente oculto */
-    var(--mask-color-reveal) var(--mask-wave-start), /* Punto de inicio de la onda de revelado */
-    var(--mask-color-reveal) var(--mask-wave-end), /* Punto final de la onda de revelado */
-    var(--mask-color-fade) 100% /* Termina completamente oculto */
+    var(--mask-color-fade) 0%,
+    var(--mask-color-reveal) var(--mask-wave-start),
+    var(--mask-color-reveal) var(--mask-wave-end),
+    var(--mask-color-fade) 100%
   );
   -webkit-mask-image: linear-gradient(to right,
     var(--mask-color-fade) 0%,
@@ -339,27 +353,19 @@ html[data-theme='dark'] body {
     var(--mask-color-reveal) var(--mask-wave-end),
     var(--mask-color-fade) 100%
   );
-  
-  /* El tamaño de la máscara es el doble del contenedor para permitir el desplazamiento */
   mask-size: 200% 100%;
   -webkit-mask-size: 200% 100%;
-  
-  /* Las variables --mask-wave-start y --mask-wave-end serán animadas en JS
-     para crear la "onda" dentro del degradado.
-     La animación @keyframes 'streamingTextReveal' moverá la posición global de esta máscara. */
-  animation: streamingTextReveal 2s linear infinite; /* Animación de desplazamiento continuo */
-  animation-play-state: running; /* Por defecto se ejecuta */
-  
-  /* Valores por defecto para las variables CSS que JS controlará */
+  animation: streamingTextReveal 2s linear infinite;
+  animation-play-state: running;
+  /* Valores por defecto para variables que JS controlará */
   --mask-wave-start: 0%;
-  --mask-wave-end: 5%; /* Pequeña ventana de revelado */
+  --mask-wave-end: 5%;
 }
 
-/* Para detener la animación y revelar el texto completo al finalizar el streaming */
 .assistant-streaming-mask.animation-finished {
-  animation-play-state: paused; /* Pausa la animación */
-  mask-position: 100% 0; /* Mueve la máscara al final para revelar todo */
+  animation-play-state: paused;
+  mask-position: 100% 0;
   -webkit-mask-position: 100% 0;
-  mask-image: none; /* Opcional: remover la máscara al final si quieres que sea solo para el streaming */
+  mask-image: none;
   -webkit-mask-image: none;
 }
