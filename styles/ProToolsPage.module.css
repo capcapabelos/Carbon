@@ -1,0 +1,345 @@
+/* src/styles/ProToolsPage.module.css */
+
+/*
+   No se define :root aquí, ya que las variables globales se importan de globals.css.
+   Si necesitas sobrescribir una variable global SÓLO para este componente,
+   puedes redefinirla dentro de un selector específico de este componente.
+   Para mantener la apariencia de la captura (con tonos azules/celestes),
+   redefinimos las variables de color pertinentes aquí, ya que el --primary
+   global es púrpura.
+*/
+
+.main {
+    padding: var(--spacing-xl) var(--spacing-lg); /* Más padding en general */
+    font-family: var(--font-family-base);
+    /* Degradado para el fondo, usando valores directos para el azul de la captura */
+    background: linear-gradient(180deg, #1a2a4b 0%, #101c36 100%);
+    min-height: 100vh;
+    color: var(--color-text-main);
+    transition: background-color var(--transition-ease);
+    display: flex;
+    flex-direction: column;
+    align-items: center; /* Centrar el contenido horizontalmente */
+
+    /* Colores específicos para este componente para replicar la captura,
+       ya que el --primary global es púrpura y la captura usa azul/celeste */
+    --local-primary-blue: #4a90e2; /* Azul vibrante, tu acento principal para este componente */
+    --local-color-primary-blue-hover: #3a7bd5; /* Un poco más oscuro para hover */
+    --local-card-bg-light: #2c3e60; /* Un azul un poco más claro para el fondo de las tarjetas */
+    --local-border-color-light: rgba(255, 255, 255, 0.1); /* Borde sutil */
+    --local-shadow-default: 0 4px 15px rgba(0, 0, 0, 0.3); /* Sombra más pronunciada para profundidad */
+    --local-shadow-hover: 0 8px 25px rgba(0, 0, 0, 0.45); /* Sombra más grande y oscura en hover */
+    --local-text-color-primary: #ffffff; /* Blanco puro para títulos principales aquí */
+    --local-text-color-secondary: #a0aec0; /* Gris azulado para descripciones y subtítulos aquí */
+
+    /* Nuevos tamaños de fuente para las categorías (si no están en globals.css) */
+    --font-size-category-title: 1.5rem; /* Para "Echo — Asistente de Comunicación y Soporte" */
+    --font-size-category-description: 0.9rem; /* Para la descripción de la categoría */
+}
+
+.header {
+    margin-bottom: var(--spacing-xl);
+    text-align: center;
+    width: 100%; /* Ocupa todo el ancho disponible */
+    max-width: 1200px; /* Limitar el ancho del header para que coincida con la grid */
+    padding: 0 var(--spacing-md); /* Añadir padding para que no toque los bordes */
+    display: flex; /* Usar flexbox para el título */
+    flex-direction: column;
+    align-items: flex-start; /* Alinear el contenido del header a la izquierda */
+    margin-left: -150px; /* Ajuste manual para mover a la izquierda y alinearlo con las tarjetas */
+    margin-top: 30px; /* Ajustar margen superior */
+}
+
+.title {
+    font-size: var(--font-size-hero);
+    font-weight: var(--font-weight-extrabold);
+    margin: 0;
+    color: var(--local-text-color-primary); /* Usar la variable local */
+    line-height: 1.1;
+    transition: color var(--transition-ease);
+    display: flex; /* Para alinear el texto y el icono de info */
+    align-items: center;
+    gap: var(--spacing-sm); /* Espacio entre el texto y el icono */
+    margin-left: 0; /* Asegurarse de que no hay margen extra */
+}
+
+.infoIcon {
+    font-size: 0.7em; /* Hacer el icono de info más pequeño relativo al título */
+    color: var(--local-text-color-secondary); /* Usar la variable local */
+    opacity: 0.7;
+}
+
+/* Sección para la descripción de cada "Buddy" (Echo, Thalia, etc.) */
+.categorySection {
+    width: 100%;
+    max-width: 1200px; /* Asegura que la sección de categoría y su cuadrícula se alineen */
+    margin-bottom: var(--spacing-xl); /* Espacio entre categorías */
+}
+
+.categoryHeader {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    margin-bottom: var(--spacing-lg); /* Espacio entre el header de categoría y las tarjetas */
+    margin-left: 0px; /* Alinear con el borde izquierdo de las tarjetas */
+    padding-left: var(--spacing-md); /* Un poco de padding para que no quede pegado */
+}
+
+.categoryIconContainer {
+    background-color: var(--local-primary-blue); /* Fondo circular para el icono de categoría */
+    border-radius: 50%;
+    padding: var(--spacing-sm);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--local-text-color-primary);
+    flex-shrink: 0; /* Evitar que el icono se encoja */
+}
+
+.categoryIconContainer svg {
+    width: 28px; /* Tamaño del icono de categoría */
+    height: 28px;
+    color: var(--local-text-color-primary); /* Asegurar color blanco para el SVG */
+}
+
+.categoryTextContent {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+}
+
+.categoryTitle {
+    font-size: var(--font-size-category-title); /* Usar la nueva variable */
+    font-weight: var(--font-weight-bold);
+    color: var(--local-text-color-primary);
+    margin: 0;
+    line-height: 1.2;
+}
+
+.categoryDescription {
+    font-size: var(--font-size-category-description); /* Usar la nueva variable */
+    color: var(--local-text-color-secondary);
+    margin-top: var(--spacing-xs);
+    line-height: 1.4;
+}
+
+.grid {
+    display: grid;
+    gap: var(--spacing-md);
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    max-width: 1200px;
+    width: 100%;
+    margin: 0 auto;
+}
+
+.card {
+    background-color: var(--local-card-bg-light); /* Usar la variable local */
+    padding: var(--spacing-md);
+    border-radius: var(--border-radius-card); /* Usar variable global */
+    box-shadow: var(--local-shadow-default); /* Usar la variable local */
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    transition: transform var(--transition-ease), box-shadow var(--transition-ease), background-color var(--transition-ease), border-color var(--transition-ease);
+    border: 1px solid var(--local-border-color-light); /* Usar la variable local */
+    min-height: 160px;
+    cursor: pointer;
+}
+
+.card:hover {
+    transform: translateY(-5px);
+    box-shadow: var(--local-shadow-hover); /* Usar la variable local */
+}
+
+.cardHeader {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    margin-bottom: var(--spacing-sm);
+}
+
+.cardHeader > svg {
+    color: var(--local-primary-blue); /* Usar la variable local */
+    flex-shrink: 0;
+    width: 28px;
+    height: 28px;
+}
+
+.cardTitle {
+    font-size: var(--font-size-h3); /* Usar variable global */
+    font-weight: var(--font-weight-bold); /* Usar variable global */
+    margin: 0;
+    color: var(--local-text-color-primary); /* Usar la variable local */
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cardDescription {
+    font-size: var(--font-size-p); /* Usar variable global */
+    color: var(--local-text-color-secondary); /* Usar la variable local */
+    flex: 1;
+    margin-bottom: var(--spacing-md);
+    line-height: 1.5;
+}
+
+/* Estilos para el modal genérico (si se usa) */
+.modalBackdrop {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-color: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+}
+
+.genericModal {
+    background-color: var(--local-card-bg-light); /* Usar la variable local */
+    padding: var(--spacing-lg);
+    border-radius: var(--border-radius-card); /* Usar variable global */
+    box-shadow: var(--local-shadow-hover); /* Usar la variable local */
+    max-width: 500px;
+    width: 90%;
+    color: var(--color-text-main); /* Usar global, ya que el modal es parte de la superposición */
+    text-align: center;
+}
+
+.genericModal h2 {
+    color: var(--local-text-color-primary); /* Usar la variable local */
+    margin-bottom: var(--spacing-md);
+}
+
+.genericModal p {
+    margin-bottom: var(--spacing-md);
+    line-height: 1.6;
+}
+
+/* Botones del modal (si se usan) */
+.cardButton { /* Si se decide usar el botón, podría usar --primary de globals */
+    padding: var(--spacing-sm) var(--spacing-md);
+    background-color: var(--local-primary-blue); /* Usar la variable local */
+    color: var(--local-text-color-primary); /* Texto blanco */
+    border-radius: var(--radius-sm); /* Usar variable global */
+    font-weight: var(--font-weight-bold); /* Usar variable global */
+    cursor: pointer;
+    text-align: center;
+    transition: background-color var(--transition-ease), transform var(--transition-ease), box-shadow var(--transition-ease);
+    width: fit-content;
+    align-self: flex-start;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    border: none; /* Asegurar que no tenga borde por defecto */
+}
+
+.cardButton:hover {
+    background-color: var(--local-color-primary-blue-hover); /* Usar la variable local */
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+.cardButton:active {
+    transform: translateY(0);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+}
+
+.cancelButton {
+    padding: var(--spacing-sm) var(--spacing-md);
+    background-color: var(--color-danger); /* Usar global --color-danger */
+    color: var(--color-text-main); /* Usar global para texto */
+    border-radius: var(--radius-sm); /* Usar global */
+    font-weight: var(--font-weight-bold); /* Usar global */
+    cursor: pointer;
+    margin-left: var(--spacing-md);
+    transition: background-color var(--transition-ease);
+    border: none; /* Asegurar que no tenga borde por defecto */
+}
+
+.cancelButton:hover {
+    background-color: var(--color-danger-hover); /* Usar global --color-danger-hover */
+}
+
+
+/* Media Queries para responsividad, utilizando las variables de espaciado */
+@media (max-width: 1024px) {
+    .grid {
+        grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); /* Reducir min-width en pantallas medianas */
+    }
+    .header {
+        margin-left: 0; /* Eliminar el ajuste manual en pantallas más pequeñas */
+        align-items: center; /* Centrar el header en móvil */
+    }
+}
+
+@media (max-width: 768px) {
+    .main {
+        padding: var(--spacing-md);
+    }
+
+    .header {
+        align-items: center; /* Centrar el header en móvil */
+        margin-left: 0; /* Eliminar el ajuste manual */
+        text-align: center;
+    }
+
+    .title {
+        font-size: calc(var(--font-size-hero) * 0.7); /* Ajusta el tamaño del título en móvil */
+        justify-content: center; /* Centrar título y icono de info */
+    }
+
+    .categoryHeader {
+        flex-direction: column; /* Apilar elementos del header de categoría */
+        text-align: center;
+        margin-left: 0;
+        padding-left: 0;
+    }
+
+    .categoryTextContent {
+        align-items: center;
+    }
+
+    .grid {
+        grid-template-columns: 1fr; /* Una columna en pantallas pequeñas */
+        gap: var(--spacing-sm);
+    }
+
+    .card {
+        padding: var(--spacing-sm);
+        border-radius: var(--radius); /* Puede ser ligeramente más pequeño en móvil */
+        min-height: unset; /* Permitir que la altura se ajuste al contenido */
+    }
+
+    .cardHeader {
+        gap: var(--spacing-xs);
+        margin-bottom: var(--spacing-xs);
+        justify-content: center; /* Centrar icono y título de tarjeta */
+    }
+
+    .cardHeader > svg {
+        width: 24px; /* Iconos un poco más pequeños */
+        height: 24px;
+    }
+
+    .cardTitle {
+        font-size: calc(var(--font-size-h3) * 0.9); /* Títulos de tarjeta un poco más pequeños */
+        white-space: normal; /* Permitir que el texto se envuelva en móvil */
+        text-overflow: unset;
+    }
+
+    .cardDescription {
+        font-size: calc(var(--font-size-p) * 0.9); /* Descripciones más pequeñas */
+        margin-bottom: var(--spacing-sm);
+        text-align: center; /* Centrar el texto de la descripción */
+    }
+}
+
+@media (max-width: 480px) {
+    .title {
+        font-size: calc(var(--font-size-hero) * 0.6);
+    }
+    .grid {
+        gap: var(--spacing-xs);
+    }
+}
