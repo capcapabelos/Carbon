@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
         celebrant: person_name,
         plan: birthdayPlan,
       }
-    }, { status = 200 });
+    }, { status: 200 }); // Corrected: changed '=' to ':'
 
   } catch (error: any) {
     console.error('Error in birthdayOrganizer:', error.message || error);
