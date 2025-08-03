@@ -10,7 +10,7 @@ export async function POST(req: NextRequest) {
   const { product_brand, video_goal, key_message, trend_context } = await req.json();
 
   if (!product_brand || !video_goal) {
-    return NextResponse.json({ status: "error", message: 'Missing required parameters: product_brand, video_goal.' }, { status = 400 });
+    return NextResponse.json({ status: "error", message: 'Missing required parameters: product_brand, video_goal.' }, { status: 400 }); // Corrected: changed '=' to ':'
   }
 
   try {
