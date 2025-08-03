@@ -1,8 +1,7 @@
-// src/components/dashboard/modals/HRProcessCreatorModal.tsx
 import React, { useState, useEffect, useRef } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { Users, FileText, Gift, XCircle, Info, ChevronDown } from 'lucide-react';
+import { Users, FileText, Gift, XCircle, Info, ChevronDown, Briefcase } from 'lucide-react'; // Added Briefcase import
 import styles from '@/styles/modals/GenericModal.module.css';
 
 interface ActionDetails {
@@ -64,31 +63,34 @@ export default function HRProcessCreatorModal({ isOpen, onConfirm, onCancel, act
         </button>
         <div className={styles.modalHeader}>
           <Users size={32} className={styles.headerIcon} />
-          <h2 className={styles.modalTitle}>{t('hrProcessCreatorModal.title' || 'Crear Proceso de RRHH')}</h2>
+          {/* Correction: The '||' operator should be outside the t() function. */}
+          <h2 className={styles.modalTitle}>{t('hrProcessCreatorModal.title') || 'Crear Proceso de RRHH'}</h2>
         </div>
         <p className={styles.modalDescription}>
-          {t('hrProcessCreatorModal.description' || 'Define los parámetros para el proceso de Recursos Humanos que deseas generar.')}
+          {/* Correction: The '||' operator should be outside the t() function. */}
+          {t('hrProcessCreatorModal.description') || 'Define los parámetros para el proceso de Recursos Humanos que deseas generar.'}
         </p>
         <div className={styles.formSection}>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><FileText size={16} /> {t('hrProcessCreatorModal.processTypeLabel' || 'Tipo de Proceso')}</span>
+            <span className={styles.labelTitle}><FileText size={16} /> {t('hrProcessCreatorModal.processTypeLabel') || 'Tipo de Proceso'}</span>
             <input type="text" value={editedProcessType} onChange={(e) => setEditedProcessType(e.target.value)} className={styles.inputField} placeholder="Onboarding, Descripción de Puesto, Plan de Incentivos" />
           </label>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Users size={16} /> {t('hrProcessCreatorModal.roleLabel' || 'Puesto/Rol (Opcional)')}</span>
+            <span className={styles.labelTitle}><Users size={16} /> {t('hrProcessCreatorModal.roleLabel') || 'Puesto/Rol (Opcional)'}</span>
             <input type="text" value={editedRole} onChange={(e) => setEditedRole(e.target.value)} className={styles.inputField} placeholder="Gerente de Marketing, Desarrollador Junior" />
           </label>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Briefcase size={16} /> {t('hrProcessCreatorModal.departmentLabel' || 'Departamento (Opcional)')}</span>
+            {/* Added Briefcase icon as it was missing from the import for this line */}
+            <span className={styles.labelTitle}><Briefcase size={16} /> {t('hrProcessCreatorModal.departmentLabel') || 'Departamento (Opcional)'}</span>
             <input type="text" value={editedDepartment} onChange={(e) => setEditedDepartment(e.target.value)} className={styles.inputField} placeholder="Ventas, Desarrollo" />
           </label>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Info size={16} /> {t('hrProcessCreatorModal.detailsLabel' || 'Detalles Específicos (Opcional)')}</span>
+            <span className={styles.labelTitle}><Info size={16} /> {t('hrProcessCreatorModal.detailsLabel') || 'Detalles Específicos (Opcional)')}</span>
             <textarea value={editedDetails} onChange={(e) => setEditedDetails(e.target.value)} rows={3} className={styles.inputField} placeholder="Tareas de bienvenida, Métricas de rendimiento" />
           </label>
           <details className={styles.originalDetails}>
             <summary className={styles.originalDetailsSummary}>
-              <Info size={18} /> {t('hrProcessCreatorModal.originalDetails' || 'Ver detalles originales')}
+              <Info size={18} /> {t('hrProcessCreatorModal.originalDetails') || 'Ver detalles originales'}
               <ChevronDown size={18} className={styles.summaryChevron} />
             </summary>
             <div className={styles.originalDetailsContent}>
