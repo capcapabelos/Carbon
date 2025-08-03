@@ -1,4 +1,3 @@
-// app/api/integrations/ecommerce/productPageOptimizer/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(req: NextRequest) {
@@ -18,7 +17,11 @@ export async function POST(req: NextRequest) {
     // Esto implicaría analizar el contenido de la URL, SEO, imágenes, llamadas a la acción, etc.
     console.log(`ProductPageOptimizer: Optimizando página de producto: "${product_page_url}" con foco en "${optimization_focus || 'conversion'}" para el usuario ${userId}.`);
 
-    const optimizationSuggestions = {
+    const optimizationSuggestions: {
+      url_analyzed: string;
+      focus: string;
+      suggestions: string[]; // Explicitly define suggestions as an array of strings
+    } = {
       url_analyzed: product_page_url,
       focus: optimization_focus || 'conversion',
       suggestions: [],
@@ -42,8 +45,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       status: "success",
-      message: `Sugerencias de optimización para la página de producto "${product_page_url}" generadas con éxito.`,
-      action_details: {
+      message: `Sugerencias de optimización para la página de producto "${product_page_url}" generadas con éxito.`,"action_details": {
         page_url: product_page_url,
         suggestions: optimizationSuggestions,
       }
