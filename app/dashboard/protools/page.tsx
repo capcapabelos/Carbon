@@ -13,12 +13,12 @@ import Image from 'next/image';
 
 // Importamos las imágenes de los avatares desde public/avatars
 // Asegúrate de que los nombres de archivo coincidan con los de tu proyecto
-import EchoImage from '@/public/avatars/echo-image.png';
-import ThaliaImage from '@/public/avatars/thalia-image.png';
-import TariqImage from '@/public/avatars/tariq-image.png';
-import CiroImage from '@/public/avatars/ciro-image.png';
-import SofiaImage from '@/public/avatars/sofia-image.png';
-import MaraImage from '@/public/avatars/mara-image.png';
+import EchoImage from '@/public/avatars/verdecortado.png';
+import ThaliaImage from '@/public/avatars/moradocortado.png';
+import TariqImage from '@/public/avatars/amarillocortado.png';
+import CiroImage from '@/public/avatars/azulcortado.png';
+import SofiaImage from '@/public/avatars/naranjacortado.png';
+import MaraImage from '@/public/avatars/turquesacortado.png';
 
 // Importamos todos los componentes de modales y los tipos necesarios
 import type { ActionModalState } from '@/lib/ai/types';
@@ -433,7 +433,7 @@ export default function ProToolsPage() {
     // Agrupación de herramientas por categorías personalizadas
     const categories = [
         {
-            name: "Echo — Asistente de Comunicación y Soporte",
+            name: "Echo",
             description: "Especialista en mensajes, atención al cliente, automatización y chat IA.",
             // Aumentamos width y height para que Next.js genere versiones de imagen de mayor resolución
             icon: <Image src={EchoImage} alt="Echo Avatar" width={200} height={300} className={styles.categoryAvatar} />,
@@ -455,7 +455,7 @@ export default function ProToolsPage() {
             ].filter((tool): tool is Tool => !!tool)
         },
         {
-            name: "Thalia — Arquitecta de Tienda y Experiencia Web",
+            name: "Thalia",
             description: "Especialista en diseño de fichas, landings y presencia web.",
             icon: <Image src={ThaliaImage} alt="Thalia Avatar" width={200} height={300} className={styles.categoryAvatar} />,
             tools: [
@@ -472,7 +472,7 @@ export default function ProToolsPage() {
             ].filter((tool): tool is Tool => !!tool)
         },
         {
-            name: "Tariq — Asistente de Marketing y Publicidad",
+            name: "Tariq",
             description: "Especialista en contenidos para redes, anuncios y campañas.",
             icon: <Image src={TariqImage} alt="Tariq Avatar" width={200} height={300} className={styles.categoryAvatar} />,
             tools: [
@@ -511,7 +511,7 @@ export default function ProToolsPage() {
             ].filter((tool): tool is Tool => !!tool)
         },
         {
-            name: "Ciro — Analista de Datos y Rentabilidad",
+            name: "Ciro",
             description: "Especialista en márgenes, precios, inventarios y predicciones.",
             icon: <Image src={CiroImage} alt="Ciro Avatar" width={200} height={300} className={styles.categoryAvatar} />,
             tools: [
@@ -526,7 +526,7 @@ export default function ProToolsPage() {
             ].filter((tool): tool is Tool => !!tool)
         },
         {
-            name: "Sofía — Asistente de Producto y Catálogo",
+            name: "Sofía ",
             description: "Especialista en creación, carga, optimización y traducción de fichas de producto.",
             icon: <Image src={SofiaImage} alt="Sofia Avatar" width={200} height={300} className={styles.categoryAvatar} />,
             tools: [
@@ -542,7 +542,7 @@ export default function ProToolsPage() {
             ].filter((tool): tool is Tool => !!tool)
         },
         {
-            name: "Mara — Consultora Estratégica y Conversiones",
+            name: "Mara",
             description: "Especialista en conversión, growth y decisiones de negocio.",
             icon: <Image src={MaraImage} alt="Mara Avatar" width={200} height={300} className={styles.categoryAvatar} />,
             tools: [
