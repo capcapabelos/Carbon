@@ -1,4 +1,3 @@
-// src/components/dashboard/modals/FinancialReportGeneratorModal.tsx
 import React, { useState, useEffect, useRef } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
@@ -59,27 +58,29 @@ export default function FinancialReportGeneratorModal({ isOpen, onConfirm, onCan
         </button>
         <div className={styles.modalHeader}>
           <DollarSign size={32} className={styles.headerIcon} />
-          <h2 className={styles.modalTitle}>{t('financialReportGeneratorModal.title' || 'Generar Informe Financiero')}</h2>
+          {/* Correction applied here: '||' outside t() function */}
+          <h2 className={styles.modalTitle}>{t('financialReportGeneratorModal.title') || 'Generar Informe Financiero'}</h2>
         </div>
         <p className={styles.modalDescription}>
-          {t('financialReportGeneratorModal.description' || 'Define los parámetros para el informe financiero que deseas generar.')}
+          {/* Correction applied here: '||' outside t() function */}
+          {t('financialReportGeneratorModal.description') || 'Define los parámetros para el informe financiero que deseas generar.'}
         </p>
         <div className={styles.formSection}>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><BarChart size={16} /> {t('financialReportGeneratorModal.reportTypeLabel' || 'Tipo de Informe')}</span>
+            <span className={styles.labelTitle}><BarChart size={16} /> {t('financialReportGeneratorModal.reportTypeLabel') || 'Tipo de Informe'}</span>
             <input type="text" value={editedReportType} onChange={(e) => setEditedReportType(e.target.value)} className={styles.inputField} placeholder="Informe de Resultados, Balance General" />
           </label>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><CalendarIcon size={16} /> {t('financialReportGeneratorModal.periodLabel' || 'Período')}</span>
+            <span className={styles.labelTitle}><CalendarIcon size={16} /> {t('financialReportGeneratorModal.periodLabel') || 'Período'}</span>
             <input type="text" value={editedPeriod} onChange={(e) => setEditedPeriod(e.target.value)} className={styles.inputField} placeholder="Último trimestre, Año 2024" />
           </label>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Info size={16} /> {t('financialReportGeneratorModal.includeDetailsLabel' || 'Detalles a Incluir (Opcional)')}</span>
+            <span className={styles.labelTitle}><Info size={16} /> {t('financialReportGeneratorModal.includeDetailsLabel') || 'Detalles a Incluir (Opcional)'}</span>
             <textarea value={editedIncludeDetails} onChange={(e) => setEditedIncludeDetails(e.target.value)} rows={3} className={styles.inputField} placeholder="Desglose por categoría, Proyecciones futuras" />
           </label>
           <details className={styles.originalDetails}>
             <summary className={styles.originalDetailsSummary}>
-              <Info size={18} /> {t('financialReportGeneratorModal.originalDetails' || 'Ver detalles originales')}
+              <Info size={18} /> {t('financialReportGeneratorModal.originalDetails') || 'Ver detalles originales'}
               <ChevronDown size={18} className={styles.summaryChevron} />
             </summary>
             <div className={styles.originalDetailsContent}>
