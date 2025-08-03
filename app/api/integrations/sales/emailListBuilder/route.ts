@@ -10,7 +10,7 @@ export async function POST(req: NextRequest) {
   const { target_niche_or_demographic, data_sources_to_consider, output_format } = await req.json();
 
   if (!target_niche_or_demographic) {
-    return NextResponse.json({ status: "error", message: 'Missing required parameter: target_niche_or_demographic.' }, { status = 400 });
+    return NextResponse.json({ status: "error", message: 'Missing required parameter: target_niche_or_demographic.' }, { status: 400 }); // Corrected line
   }
 
   try {
