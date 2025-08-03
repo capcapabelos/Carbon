@@ -19,7 +19,11 @@ export async function POST(req: NextRequest) {
     // de ventas, productos, rendimiento de la tienda, etc., y luego analizarlos.
     console.log(`ShopifyStoreAnalyzer: Analizando tienda Shopify: "${store_url}" con foco en "${analysis_focus || 'ventas'}" para el usuario ${userId}.`);
 
-    const analysisResult = {
+    const analysisResult: {
+      store_url: string;
+      focus: string;
+      recommendations: string[]; // Explicitly define recommendations as an array of strings
+    } = {
       store_url: store_url,
       focus: analysis_focus || 'ventas',
       recommendations: [],
