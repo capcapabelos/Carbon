@@ -369,8 +369,8 @@ export async function askCoreAI({
         console.log("DEBUG: Detectado tool call para uploadGoogleDriveFile. Inyectando Base64 real de archivos adjuntos.");
         const firstAttachedFile = files[0];
         functionArgs.content_base64 = firstAttachedFile.base64;
-        functionArgs.filename = functionArgs.filename || firstAttachedFile.name;
-        functionArgs.mime_type = functionArgs.mime_type || firstAttachedFile.type;
+        functionArgs.filename = firstAttachedFile.name;
+        functionArgs.mime_type = firstAttachedFile.type;
       }
       if (functionName === 'createInstagramPost' && files && files.length > 0) {
         console.log("DEBUG: Detectado tool call para createInstagramPost. Inyectando Base64 real de imágenes adjuntas.");
@@ -425,8 +425,8 @@ export async function askCoreAI({
             return {
                 type: 'modal_action',
                 functionName: functionName,
-                arguments: functionArgs, // Enviar los argumentos que ya se tenían
-                result: toolResult // Enviar el resultado con la info de parámetros faltantes
+                arguments: functionArgs,
+                result: toolResult
             };
           }
       }
@@ -695,12 +695,12 @@ export async function askCoreAI({
             break;
 
           case "createFacebookPagePost":
-            const { page_id, message, link_url, image_url: fbImageUrl, video_url, image_base64: fbImageBase64 } = functionArgs; // Renamed image_url to fbImageUrl
+            const { page_id, message, link_url, image_url: fbImageUrl, video_url, image_base64: fbImageBase64 } = functionArgs;
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/facebook/createPagePost',
               userId,
               'POST',
-              { page_id, message, link_url, image_url: fbImageUrl, video_url, image_base64: fbImageBase64 } // Use fbImageUrl here
+              { page_id, message, link_url, image_url: fbImageUrl, video_url, image_base64: fbImageBase64 }
             );
             break;
           case "getFacebookPageInsights":
@@ -848,12 +848,12 @@ export async function askCoreAI({
             );
             break;
           case "productManualGenerator":
-            const { product_name, features, usage_instructions, target_audience } = functionArgs;
+            const { product_name, features, usage_instructions, target_audience: manualTargetAudience } = functionArgs; // Renamed
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/product/manualGenerator',
               userId,
               'POST',
-              { product_name, features, usage_instructions, target_audience }
+              { product_name, features, usage_instructions, target_audience: manualTargetAudience }
             );
             break;
           case "scheduleCreator":
@@ -913,12 +913,12 @@ export async function askCoreAI({
 
           // Herramientas de Imagen y Contenido Visual
           case "removeBackground":
-            const { image_url: rbImageUrl, output_format: imgOutputFormat } = functionArgs; // Renamed image_url to rbImageUrl
+            const { image_url: rbImageUrl, output_format: imgOutputFormat } = functionArgs;
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/image/removeBackground',
               userId,
               'POST',
-              { image_url: rbImageUrl, output_format: imgOutputFormat } // Use rbImageUrl here
+              { image_url: rbImageUrl, output_format: imgOutputFormat }
             );
             break;
           case "imageGeneration":
@@ -942,12 +942,12 @@ export async function askCoreAI({
             );
             break;
           case "landingPageWriter":
-            const { product_service_name, target_audience, key_benefits, call_to_action: landingCTA, unique_selling_proposition } = functionArgs;
+            const { product_service_name, target_audience: lpTargetAudience, key_benefits, call_to_action: landingCTA, unique_selling_proposition } = functionArgs; // Renamed
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/marketing/landingPageWriter',
               userId,
               'POST',
-              { product_service_name, target_audience, key_benefits, call_to_action: landingCTA, unique_selling_proposition }
+              { product_service_name, target_audience: lpTargetAudience, key_benefits, call_to_action: landingCTA, unique_selling_proposition }
             );
             break;
           case "productPageOptimizer":
