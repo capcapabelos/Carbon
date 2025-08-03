@@ -10,7 +10,7 @@ export async function POST(req: NextRequest) {
   const { product_purchased, flow_goal, num_emails_in_flow } = await req.json();
 
   if (!product_purchased) {
-    return NextResponse.json({ status: "error", message: 'Missing required parameter: product_purchased.' }, { status = 400 });
+    return NextResponse.json({ status: "error", message: 'Missing required parameter: product_purchased.' }, { status: 400 });
   }
 
   try {
