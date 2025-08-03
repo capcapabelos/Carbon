@@ -1,4 +1,3 @@
-// src/components/dashboard/modals/ContentGeneratorModal.tsx
 import React, { useState, useEffect, useRef } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
@@ -68,35 +67,37 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
         </button>
         <div className={styles.modalHeader}>
           <FileText size={32} className={styles.headerIcon} />
-          <h2 className={styles.modalTitle}>{t('contentGeneratorModal.title' || 'Generar Contenido')}</h2>
+          {/* Correction: The '||' operator should be outside the t() function. */}
+          <h2 className={styles.modalTitle}>{t('contentGeneratorModal.title') || 'Generar Contenido'}</h2>
         </div>
         <p className={styles.modalDescription}>
-          {t('contentGeneratorModal.description' || 'Define los parámetros para generar tu contenido.')}
+          {/* Correction: The '||' operator should be outside the t() function. */}
+          {t('contentGeneratorModal.description') || 'Define los parámetros para generar tu contenido.'}
         </p>
         <div className={styles.formSection}>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Type size={16} /> {t('contentGeneratorModal.contentTypeLabel' || 'Tipo de Contenido')}</span>
+            <span className={styles.labelTitle}><Type size={16} /> {t('contentGeneratorModal.contentTypeLabel') || 'Tipo de Contenido'}</span>
             <input type="text" value={editedContentType} onChange={(e) => setEditedContentType(e.target.value)} className={styles.inputField} placeholder="Artículo de Blog, Email, FAQ" />
           </label>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Type size={16} /> {t('contentGeneratorModal.topicLabel' || 'Tema Principal')}</span>
+            <span className={styles.labelTitle}><Type size={16} /> {t('contentGeneratorModal.topicLabel') || 'Tema Principal'}</span>
             <input type="text" value={editedTopic} onChange={(e) => setEditedTopic(e.target.value)} className={styles.inputField} />
           </label>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Type size={16} /> {t('contentGeneratorModal.lengthLabel' || 'Extensión (Opcional)')}</span>
+            <span className={styles.labelTitle}><Type size={16} /> {t('contentGeneratorModal.lengthLabel') || 'Extensión (Opcional)'}</span>
             <input type="text" value={editedLength} onChange={(e) => setEditedLength(e.target.value)} className={styles.inputField} placeholder="corto, medio, largo" />
           </label>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Type size={16} /> {t('contentGeneratorModal.keywordsLabel' || 'Palabras Clave (Opcional)')}</span>
+            <span className={styles.labelTitle}><Type size={16} /> {t('contentGeneratorModal.keywordsLabel') || 'Palabras Clave (Opcional)'}</span>
             <input type="text" value={editedKeywords} onChange={(e) => setEditedKeywords(e.target.value)} className={styles.inputField} placeholder="SEO, marketing digital" />
           </label>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Type size={16} /> {t('contentGeneratorModal.toneLabel' || 'Tono (Opcional)')}</span>
+            <span className={styles.labelTitle}><Type size={16} /> {t('contentGeneratorModal.toneLabel') || 'Tono (Opcional)'}</span>
             <input type="text" value={editedTone} onChange={(e) => setEditedTone(e.target.value)} className={styles.inputField} placeholder="formal, amigable, persuasivo" />
           </label>
           <details className={styles.originalDetails}>
             <summary className={styles.originalDetailsSummary}>
-              <Info size={18} /> {t('contentGeneratorModal.originalDetails' || 'Ver detalles originales')}
+              <Info size={18} /> {t('contentGeneratorModal.originalDetails') || 'Ver detalles originales'}
               <ChevronDown size={18} className={styles.summaryChevron} />
             </summary>
             <div className={styles.originalDetailsContent}>
