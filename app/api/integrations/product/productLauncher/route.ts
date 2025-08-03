@@ -1,4 +1,3 @@
-// app/api/integrations/product/productLauncher/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(req: NextRequest) {
@@ -7,7 +6,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: "error", message: 'User ID missing. Authentication required.' }, { status: 401 });
   }
 
-  const { product_name, launch_date, target_market, marketing_channels } = await req.json();
+  const { product_name, launch_date, target_market, marketing_channels }: {
+    product_name: string;
+    launch_date: string;
+    target_market: string;
+    marketing_channels: string[]; // Explicitly type marketing_channels as a string array
+  } = await req.json();
 
   if (!product_name || !launch_date || !target_market || !marketing_channels || marketing_channels.length === 0) {
     return NextResponse.json({ status: "error", message: 'Missing required parameters: product_name, launch_date, target_market, marketing_channels.' }, { status: 400 });
@@ -26,7 +30,7 @@ export async function POST(req: NextRequest) {
       key_channels: marketing_channels,
       phases: {
         pre_launch: [
-          `Build buzz on ${marketing_channels.filter(c => c.includes('social')).join(', ')}.`,
+          `Build buzz on ${marketing_channels.filter((c: string) => c.includes('social')).join(', ')}.`, // Explicitly type 'c'
           `Set up email list for ${target_market} interested in ${product_name}.`,
           `Finalize product testing and reviews.`
         ],
