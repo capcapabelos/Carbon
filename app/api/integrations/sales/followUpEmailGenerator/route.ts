@@ -10,7 +10,7 @@ export async function POST(req: NextRequest) {
   const { previous_interaction_context, purpose_of_follow_up, call_to_action } = await req.json();
 
   if (!previous_interaction_context || !purpose_of_follow_up || !call_to_action) {
-    return NextResponse.json({ status: "error", message: 'Missing required parameters: previous_interaction_context, purpose_of_follow_up, call_to_action.' }, { status = 400 });
+    return NextResponse.json({ status: "error", message: 'Missing required parameters: previous_interaction_context, purpose_of_follow_up, call_to_action.' }, { status: 400 }); // Corrected: changed '=' to ':'
   }
 
   try {
