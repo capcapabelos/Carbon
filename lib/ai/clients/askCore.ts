@@ -1023,21 +1023,21 @@ export async function askCoreAI({
             );
             break;
           case "emailCalendarGenerator":
-            const { month, year, industry_focus, target_audience: calTargetAudience } = functionArgs;
+            const { month, year, industry_focus: ecgIndustryFocus, target_audience: calTargetAudience } = functionArgs; // Renamed industry_focus
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/emailMarketing/emailCalendarGenerator',
               userId,
               'POST',
-              { month, year, industry_focus, target_audience: calTargetAudience }
+              { month, year, industry_focus: ecgIndustryFocus, target_audience: calTargetAudience } // Use ecgIndustryFocus here
             );
             break;
           case "campaignEmailGenerator":
-            const { campaign_goal, offer_details: ceOfferDetails, target_segment, num_emails } = functionArgs; // Renamed offer_details
+            const { campaign_goal, offer_details: ceOfferDetails, target_segment, num_emails } = functionArgs;
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/emailMarketing/campaignEmailGenerator',
               userId,
               'POST',
-              { campaign_goal, offer_details: ceOfferDetails, target_segment, num_emails } // Use ceOfferDetails here
+              { campaign_goal, offer_details: ceOfferDetails, target_segment, num_emails }
             );
             break;
           case "contentEmailGenerator":
@@ -1104,12 +1104,12 @@ export async function askCoreAI({
             );
             break;
           case "linkedInNuke":
-            const { post_topic: liNukeTopic, target_goal, industry_focus, call_to_action: liNukeCTA } = functionArgs;
+            const { post_topic: liNukeTopic, target_goal, industry_focus: liNukeIndustryFocus, call_to_action: liNukeCTA } = functionArgs; // Renamed industry_focus
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/social/linkedInNuke',
               userId,
               'POST',
-              { post_topic: liNukeTopic, target_goal, industry_focus, call_to_action: liNukeCTA }
+              { post_topic: liNukeTopic, target_goal, industry_focus: liNukeIndustryFocus, call_to_action: liNukeCTA } // Use liNukeIndustryFocus here
             );
             break;
           case "xPostGenerator":
