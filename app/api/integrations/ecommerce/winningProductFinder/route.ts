@@ -19,7 +19,12 @@ export async function POST(req: NextRequest) {
     // análisis de la competencia, y viabilidad de nichos.
     console.log(`WinningProductFinder: Buscando productos ganadores para el nicho "${niche_interest}" con tendencias "${market_trends || 'no especificado'}" para el usuario ${userId}.`);
 
-    const productIdeas = {
+    const productIdeas: {
+      niche: string;
+      market_trends_considered: string;
+      desired_profit_margin: string;
+      suggested_products: { name: string; description: string; estimated_margin: string; }[]; // Explicitly define the type
+    } = {
       niche: niche_interest,
       market_trends_considered: market_trends || 'tendencias generales',
       desired_profit_margin: target_profit_margin || 'medio',
