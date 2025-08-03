@@ -19,7 +19,12 @@ export async function POST(req: NextRequest) {
     // presencia en marketing, y destacar fortalezas/debilidades en el ámbito de análisis.
     console.log(`CompetitorAnalyzer: Analizando competidores para "${your_company_name}" con foco en "${analysis_scope || 'general'}" para el usuario ${userId}.`);
 
-    const analysisResult = {
+    const analysisResult: {
+      your_company: string;
+      competitors_analyzed: string[];
+      analysis_focus: string;
+      insights: string[]; // Explicitly define insights as an array of strings
+    } = {
       your_company: your_company_name,
       competitors_analyzed: competitor_names,
       analysis_focus: analysis_scope || 'general',
