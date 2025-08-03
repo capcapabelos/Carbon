@@ -695,12 +695,12 @@ export async function askCoreAI({
             break;
 
           case "createFacebookPagePost":
-            const { page_id, message, link_url, image_url, video_url, image_base64: fbImageBase64 } = functionArgs;
+            const { page_id, message, link_url, image_url: fbImageUrl, video_url, image_base64: fbImageBase64 } = functionArgs; // Renamed image_url to fbImageUrl
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/facebook/createPagePost',
               userId,
               'POST',
-              { page_id, message, link_url, image_url, video_url, image_base64: fbImageBase64 }
+              { page_id, message, link_url, image_url: fbImageUrl, video_url, image_base64: fbImageBase64 } // Use fbImageUrl here
             );
             break;
           case "getFacebookPageInsights":
@@ -913,12 +913,12 @@ export async function askCoreAI({
 
           // Herramientas de Imagen y Contenido Visual
           case "removeBackground":
-            const { image_url, output_format: imgOutputFormat } = functionArgs;
+            const { image_url: rbImageUrl, output_format: imgOutputFormat } = functionArgs; // Renamed image_url to rbImageUrl
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/image/removeBackground',
               userId,
               'POST',
-              { image_url, output_format: imgOutputFormat }
+              { image_url: rbImageUrl, output_format: imgOutputFormat } // Use rbImageUrl here
             );
             break;
           case "imageGeneration":
