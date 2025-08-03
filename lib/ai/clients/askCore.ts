@@ -839,12 +839,12 @@ export async function askCoreAI({
             );
             break;
           case "websiteTranslator":
-            const { website_url: wtWebsiteUrl, target_language } = functionArgs; // Renamed website_url
+            const { website_url: wtWebsiteUrl, target_language } = functionArgs;
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/website/translator',
               userId,
               'POST',
-              { website_url: wtWebsiteUrl, target_language } // Use wtWebsiteUrl here
+              { website_url: wtWebsiteUrl, target_language }
             );
             break;
           case "productManualGenerator":
@@ -969,12 +969,12 @@ export async function askCoreAI({
             );
             break;
           case "seoAuditor":
-            const { website_url: seoWebsiteUrl, keywords_to_target } = functionArgs; // Renamed website_url
+            const { website_url: seoWebsiteUrl, keywords_to_target } = functionArgs;
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/seo/auditor',
               userId,
               'POST',
-              { website_url: seoWebsiteUrl, keywords_to_target } // Use seoWebsiteUrl here
+              { website_url: seoWebsiteUrl, keywords_to_target }
             );
             break;
           case "shopifyStoreAnalyzer":
@@ -1032,12 +1032,12 @@ export async function askCoreAI({
             );
             break;
           case "campaignEmailGenerator":
-            const { campaign_goal, offer_details, target_segment, num_emails } = functionArgs;
+            const { campaign_goal, offer_details: ceOfferDetails, target_segment, num_emails } = functionArgs; // Renamed offer_details
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/emailMarketing/campaignEmailGenerator',
               userId,
               'POST',
-              { campaign_goal, offer_details, target_segment, num_emails }
+              { campaign_goal, offer_details: ceOfferDetails, target_segment, num_emails } // Use ceOfferDetails here
             );
             break;
           case "contentEmailGenerator":
