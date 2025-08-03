@@ -19,7 +19,12 @@ export async function POST(req: NextRequest) {
     // para sugerir estrategias y tácticas de negociación.
     console.log(`NegotiationAdvisor: Ofreciendo consejos para el escenario de negociación: "${negotiation_scenario}" para el usuario ${userId}.`);
 
-    const negotiationAdvice = {
+    const negotiationAdvice: {
+      scenario: string;
+      your_objectives: string[];
+      their_objectives: string[];
+      strategies: string[]; // Explicitly define strategies as an array of strings
+    } = {
       scenario: negotiation_scenario,
       your_objectives: your_goals,
       their_objectives: other_party_goals,
