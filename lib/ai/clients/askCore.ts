@@ -1023,12 +1023,12 @@ export async function askCoreAI({
             );
             break;
           case "emailCalendarGenerator":
-            const { month, year, industry_focus: ecgIndustryFocus, target_audience: calTargetAudience } = functionArgs; // Renamed industry_focus
+            const { month, year, industry_focus: ecgIndustryFocus, target_audience: calTargetAudience } = functionArgs;
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/emailMarketing/emailCalendarGenerator',
               userId,
               'POST',
-              { month, year, industry_focus: ecgIndustryFocus, target_audience: calTargetAudience } // Use ecgIndustryFocus here
+              { month, year, industry_focus: ecgIndustryFocus, target_audience: calTargetAudience }
             );
             break;
           case "campaignEmailGenerator":
@@ -1104,12 +1104,12 @@ export async function askCoreAI({
             );
             break;
           case "linkedInNuke":
-            const { post_topic: liNukeTopic, target_goal, industry_focus: liNukeIndustryFocus, call_to_action: liNukeCTA } = functionArgs; // Renamed industry_focus
+            const { post_topic: liNukeTopic, target_goal, industry_focus: liNukeIndustryFocus, call_to_action: liNukeCTA } = functionArgs;
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/social/linkedInNuke',
               userId,
               'POST',
-              { post_topic: liNukeTopic, target_goal, industry_focus: liNukeIndustryFocus, call_to_action: liNukeCTA } // Use liNukeIndustryFocus here
+              { post_topic: liNukeTopic, target_goal, industry_focus: liNukeIndustryFocus, call_to_action: liNukeCTA }
             );
             break;
           case "xPostGenerator":
@@ -1122,12 +1122,12 @@ export async function askCoreAI({
             );
             break;
           case "tikTokWriter":
-            const { product_brand, video_goal, key_message, trend_context } = functionArgs;
+            const { product_brand, video_goal: ttVideoGoal, key_message, trend_context } = functionArgs; // Renamed video_goal
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/social/tikTokWriter',
               userId,
               'POST',
-              { product_brand, video_goal, key_message, trend_context }
+              { product_brand, video_goal: ttVideoGoal, key_message, trend_context } // Use ttVideoGoal here
             );
             break;
           case "reelsScriptWriter":
@@ -1185,12 +1185,12 @@ export async function askCoreAI({
             );
             break;
           case "youtubeScriptWriter":
-            const { video_topic, target_audience: ytTargetAudience, video_goal, call_to_action: ytCTA } = functionArgs;
+            const { video_topic, target_audience: ytTargetAudience, video_goal: ytVideoGoal, call_to_action: ytCTA } = functionArgs; // Renamed video_goal
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/content/youtubeScriptWriter',
               userId,
               'POST',
-              { video_topic, target_audience: ytTargetAudience, video_goal, call_to_action: ytCTA }
+              { video_topic, target_audience: ytTargetAudience, video_goal: ytVideoGoal, call_to_action: ytCTA } // Use ytVideoGoal here
             );
             break;
           case "productDescriptionWriter":
