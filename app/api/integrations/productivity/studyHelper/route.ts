@@ -1,5 +1,5 @@
 // app/api/integrations/productivity/studyHelper/route.ts
-import { NextRequest, NextResponse } = 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(req: NextRequest) {
   const userId = req.headers.get('X-User-Id');
@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
         generatedStudyMaterial = `**Preguntas Clave sobre ${topic}:**\n1. ¿Cuál es la definición de [término clave]?\n2. ¿Cómo se aplica [concepto] en el contexto de "${textSnippet}"?`;
         break;
       case 'mapa_mental_ideas':
-        generatedStudyMaterial = `**Ideas para Mapa Mental sobre ${topic}:**\n- Centro: ${topic}\n  - Ramas: [Idea A], [Idea B], [Idea C]`;
+        generatedStudyMaterial = `**Ideas para Mapa Mental sobre ${topic}:**\n- Centro: ${topic}\n   - Ramas: [Idea A], [Idea B], [Idea C]`;
         break;
       case 'resumen':
       default:
