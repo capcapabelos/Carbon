@@ -611,12 +611,12 @@ export async function askCoreAI({
             );
             break;
           case "shareGoogleDriveFile":
-            const { file_id, recipient_email, role } = functionArgs;
+            const { file_id, recipient_email, role: sgdfRole } = functionArgs; // Renamed role
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/drive/shareFile',
               userId,
               'POST',
-              { file_id, recipient_email, role }
+              { file_id, recipient_email, role: sgdfRole } // Use sgdfRole here
             );
             break;
           case "createGoogleDriveFolder":
@@ -1122,12 +1122,12 @@ export async function askCoreAI({
             );
             break;
           case "tikTokWriter":
-            const { product_brand, video_goal: ttVideoGoal, key_message, trend_context } = functionArgs; // Renamed video_goal
+            const { product_brand, video_goal: ttVideoGoal, key_message, trend_context } = functionArgs;
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/social/tikTokWriter',
               userId,
               'POST',
-              { product_brand, video_goal: ttVideoGoal, key_message, trend_context } // Use ttVideoGoal here
+              { product_brand, video_goal: ttVideoGoal, key_message, trend_context }
             );
             break;
           case "reelsScriptWriter":
@@ -1185,12 +1185,12 @@ export async function askCoreAI({
             );
             break;
           case "youtubeScriptWriter":
-            const { video_topic, target_audience: ytTargetAudience, video_goal: ytVideoGoal, call_to_action: ytCTA } = functionArgs; // Renamed video_goal
+            const { video_topic, target_audience: ytTargetAudience, video_goal: ytVideoGoal, call_to_action: ytCTA } = functionArgs;
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/content/youtubeScriptWriter',
               userId,
               'POST',
-              { video_topic, target_audience: ytTargetAudience, video_goal: ytVideoGoal, call_to_action: ytCTA } // Use ytVideoGoal here
+              { video_topic, target_audience: ytTargetAudience, video_goal: ytVideoGoal, call_to_action: ytCTA }
             );
             break;
           case "productDescriptionWriter":
@@ -1374,12 +1374,12 @@ export async function askCoreAI({
             );
             break;
           case "employeeOnboard":
-            const { employee_name, role, first_day_tasks, first_week_goals, mentor_name } = functionArgs;
+            const { employee_name, role: eoRole, first_day_tasks, first_week_goals, mentor_name } = functionArgs; // Renamed role
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/hr/employeeOnboard',
               userId,
               'POST',
-              { employee_name, role, first_day_tasks, first_week_goals, mentor_name }
+              { employee_name, role: eoRole, first_day_tasks, first_week_goals, mentor_name } // Use eoRole here
             );
             break;
           case "interviewPlanner":
