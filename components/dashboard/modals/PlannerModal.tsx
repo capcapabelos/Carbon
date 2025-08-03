@@ -82,18 +82,18 @@ export default function PlannerModal({
 
         <div className={styles.modalHeader}>
           <Calendar size={32} className={styles.headerIcon} />
-          <h2 className={styles.modalTitle}>{t('plannerModal.title' || 'Confirmar Planificación')}</h2>
+          <h2 className={styles.modalTitle}>{t('plannerModal.title') || 'Confirmar Planificación'}</h2>
         </div>
 
         <p className={styles.modalDescription}>
-          {t('plannerModal.description' || 'Revisa los detalles para generar tu plan.')}
+          {t('plannerModal.description') || 'Revisa los detalles para generar tu plan.'}
         </p>
 
         <div className={styles.formSection}>
           {/* CAMPO EDITABLE: Tipo de Plan */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
-              <ClipboardList size={16} /> {t('plannerModal.planTypeLabel' || 'Tipo de Plan')} {/* <--- Icono usado */}
+              <ClipboardList size={16} /> {t('plannerModal.planTypeLabel') || 'Tipo de Plan'}{' '}
             </span>
             <input
               type="text"
@@ -107,7 +107,7 @@ export default function PlannerModal({
           {/* CAMPO EDITABLE: Tema/Objetivo del Plan */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
-              <ClipboardList size={16} /> {t('plannerModal.topicLabel' || 'Tema/Objetivo del Plan')} {/* <--- Icono usado */}
+              <ClipboardList size={16} /> {t('plannerModal.topicLabel') || 'Tema/Objetivo del Plan'}{' '}
             </span>
             <input
               type="text"
@@ -121,7 +121,7 @@ export default function PlannerModal({
           {/* CAMPO EDITABLE: Duración */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
-              <Calendar size={16} /> {t('plannerModal.durationLabel' || 'Duración (Opcional)')}
+              <Calendar size={16} /> {t('plannerModal.durationLabel') || 'Duración (Opcional)'}
             </span>
             <input
               type="text"
@@ -135,7 +135,7 @@ export default function PlannerModal({
           {/* CAMPO EDITABLE: Detalles Específicos */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
-              <Info size={16} /> {t('plannerModal.specificsLabel' || 'Detalles Específicos (Opcional)')}
+              <Info size={16} /> {t('plannerModal.specificsLabel') || 'Detalles Específicos (Opcional)'}
             </span>
             <textarea
               value={editedSpecifics}
@@ -149,25 +149,25 @@ export default function PlannerModal({
           {/* Detalles originales (colapsables) */}
           <details className={styles.originalDetails}>
             <summary className={styles.originalDetailsSummary}>
-              <Info size={18} /> {t('plannerModal.originalDetails' || 'Ver detalles originales')}
+              <Info size={18} /> {t('plannerModal.originalDetails') || 'Ver detalles originales'}
               <ChevronDown size={18} className={styles.summaryChevron} />
             </summary>
             <div className={styles.originalDetailsContent}>
               <p className={styles.detailItem}>
-                <strong>{t('plannerModal.originalPlanType')}:</strong>{' '}
+                <strong>{t('plannerModal.originalPlanType') || 'Tipo de Plan Original'}:</strong>{' '}
                 {actionDetails.planType || t('common.notAvailable')}
               </p>
               <p className={styles.detailItem}>
-                <strong>{t('plannerModal.originalTopic')}:</strong>{' '}
+                <strong>{t('plannerModal.originalTopic') || 'Tema/Objetivo Original'}:</strong>{' '}
                 {actionDetails.topic || t('common.notAvailable')}
               </p>
               <p className={styles.detailItem}>
-                <strong>{t('plannerModal.originalDuration')}:</strong>{' '}
+                <strong>{t('plannerModal.originalDuration') || 'Duración Original'}:</strong>{' '}
                 {actionDetails.duration || t('common.notAvailable')}
               </p>
               {actionDetails.message && (
                 <p className={styles.detailItem}>
-                  <strong>{t('common.message')}:</strong> {actionDetails.message}
+                  <strong>{t('common.message') || 'Mensaje'}:</strong> {actionDetails.message}
                 </p>
               )}
             </div>
