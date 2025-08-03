@@ -10,7 +10,7 @@ export async function POST(req: NextRequest) {
   const { target_niche_or_demographic, data_sources_to_consider, output_format } = await req.json();
 
   if (!target_niche_or_demographic) {
-    return NextResponse.json({ status: "error", message: 'Missing required parameter: target_niche_or_demographic.' }, { status: 400 }); // Corrected line
+    return NextResponse.json({ status: "error", message: 'Missing required parameter: target_niche_or_demographic.' }, { status: 400 });
   }
 
   try {
@@ -19,7 +19,11 @@ export async function POST(req: NextRequest) {
     // y posiblemente integraciones con herramientas de búsqueda de leads.
     console.log(`EmailListBuilder: Construyendo lista de correos para "${target_niche_or_demographic}".`);
 
-    const listBuilderResult = {
+    const listBuilderResult: {
+      target_audience: string;
+      format: string;
+      suggestions: string[]; // Explicitly define suggestions as a string array
+    } = {
       target_audience: target_niche_or_demographic,
       format: output_format || 'ideas_de_segmentacion',
       suggestions: [],
