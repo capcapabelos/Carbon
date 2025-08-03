@@ -98,7 +98,28 @@
     /* AJUSTES CLAVE AQUÍ PARA HACER EL AVATAR MÁS GRANDE */
     width: 180px;  /* AUMENTADO: Ancho del contenedor para el avatar */
     height: 220px; /* AUMENTADO: Alto del contenedor para el avatar */
-    /* Estos valores se ajustan para dar más espacio al avatar completo */
+
+    /* Elimina cualquier box-shadow que haya en este contenedor para evitar conflictos */
+    box-shadow: none;
+
+    /* ***** CAMBIO CLAVE: FRANJA BLANCA CON EFECTO "CORTE DE BISTURÍ" ***** */
+    &::after { /* O .categoryIconContainer::after si no usas SASS/SCSS */
+        content: '';
+        position: absolute;
+        bottom: 0; /* Posiciona la franja en la parte inferior del contenedor */
+        left: 0;
+        width: 100%; /* La franja ocupa todo el ancho */
+        height: 1px; /* ¡Extremadamente delgada para el efecto de corte! */
+        background: linear-gradient(to right,
+                    rgba(255, 255, 255, 0) 0%,      /* Transparente al inicio */
+                    rgba(255, 255, 255, 0.6) 25%,   /* Más brillante antes del centro */
+                    rgba(255, 255, 255, 0.9) 50%,   /* Muy brillante en el centro */
+                    rgba(255, 255, 255, 0.6) 75%,   /* Más brillante después del centro */
+                    rgba(255, 255, 255, 0) 100%     /* Transparente al final */
+                );
+        filter: blur(0.5px); /* Un desenfoque MUY sutil para ese brillo difuso, pero manteniendo la nitidez */
+        pointer-events: none; /* Asegura que el pseudo-elemento no interfiera con interacciones */
+    }
 }
 
 .categoryIconContainer .categoryAvatar {
@@ -110,6 +131,10 @@
     position: absolute;
     left: 50%;
     transform: translateX(-50%); /* Centra horizontalmente */
+    /* Opcional: si la franja corta el personaje, puedes ajustar este valor.
+       Asegúrate de que el personaje esté *justo* por encima de la línea.
+       bottom: 0px; // Si la línea está en la base del contenedor y el personaje también.
+    */
 }
 
 .categoryTextContent {
@@ -322,7 +347,7 @@
         height: 140px; /* Ajuste para móviles: un poco más grande */
     }
     .categoryIconContainer .categoryAvatar {
-        object-position: center bottom; /* Mantener abajo */
+        object-position: center bottom;
     }
 
     .categoryTextContent {
