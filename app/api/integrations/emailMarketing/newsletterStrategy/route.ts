@@ -17,7 +17,13 @@ export async function POST(req: NextRequest) {
     // Lógica real de la acción: Crea un calendario mensual de boletines con temas e ideas de publicación.
     console.log(`NewsletterStrategy: Generando estrategia de newsletter para el usuario ${userId} para la industria "${industry_or_niche}".`);
 
-    const strategyDetails = {
+    const strategyDetails: {
+      industry: string;
+      audience: string;
+      frequency: string;
+      calendar_period_months: number;
+      content_ideas: { month: string; themes: string[]; call_to_actions: string[]; }[]; // Explicitly define the type
+    } = {
       industry: industry_or_niche,
       audience: target_audience,
       frequency: frequency || 'mensual',
