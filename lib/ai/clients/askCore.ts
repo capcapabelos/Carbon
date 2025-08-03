@@ -417,7 +417,7 @@ export async function askCoreAI({
                 status: "pending_info",
                 message: `Para poder ejecutar la acción de ${toolDefinition.function.description.split('.')[0].toLowerCase()}, necesito la siguiente información: ${missingParams.map(p => `"${p}"`).join(', ')}.`,
                 missing_parameters: missingParams,
-                action_details: functionArgs, // Pasar los argumentos actuales
+                action_details: functionArgs,
             };
             console.log(`⚠️ Faltan parámetros para ${functionName}:`, missingParams.map(p => `"${p}"`).join(', '), `Generando JSON de modal al usuario: "${toolResult.message}"`);
             
@@ -839,16 +839,16 @@ export async function askCoreAI({
             );
             break;
           case "websiteTranslator":
-            const { website_url, target_language } = functionArgs;
+            const { website_url: wtWebsiteUrl, target_language } = functionArgs; // Renamed website_url
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/website/translator',
               userId,
               'POST',
-              { website_url, target_language }
+              { website_url: wtWebsiteUrl, target_language } // Use wtWebsiteUrl here
             );
             break;
           case "productManualGenerator":
-            const { product_name, features, usage_instructions, target_audience: manualTargetAudience } = functionArgs; // Renamed
+            const { product_name, features, usage_instructions, target_audience: manualTargetAudience } = functionArgs;
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/product/manualGenerator',
               userId,
@@ -942,7 +942,7 @@ export async function askCoreAI({
             );
             break;
           case "landingPageWriter":
-            const { product_service_name, target_audience: lpTargetAudience, key_benefits, call_to_action: landingCTA, unique_selling_proposition } = functionArgs; // Renamed
+            const { product_service_name, target_audience: lpTargetAudience, key_benefits, call_to_action: landingCTA, unique_selling_proposition } = functionArgs;
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/marketing/landingPageWriter',
               userId,
@@ -969,12 +969,12 @@ export async function askCoreAI({
             );
             break;
           case "seoAuditor":
-            const { website_url, keywords_to_target } = functionArgs;
+            const { website_url: seoWebsiteUrl, keywords_to_target } = functionArgs; // Renamed website_url
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/seo/auditor',
               userId,
               'POST',
-              { website_url, keywords_to_target }
+              { website_url: seoWebsiteUrl, keywords_to_target } // Use seoWebsiteUrl here
             );
             break;
           case "shopifyStoreAnalyzer":
