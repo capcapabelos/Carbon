@@ -33,7 +33,7 @@ import GoogleDriveShareFileModal from '@/components/dashboard/modals/GoogleDrive
 import GoogleDriveCreateFolderModal from '@/components/dashboard/modals/GoogleDriveCreateFolderModal';
 import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdateModal';
 
-// --- NUEVOS MODALES IMPORTADOS ---
+// --- NEW MODAL IMPORTS ---
 import ViralTrendFinderModal from '@/components/dashboard/modals/ViralTrendFinderModal';
 import ImageGenerationModal from '@/components/dashboard/modals/ImageGenerationModal';
 import SendEmailCampaignModal from '@/components/dashboard/modals/SendEmailCampaignModal';
@@ -45,9 +45,8 @@ import SalesScriptGeneratorModal from '@/components/dashboard/modals/SalesScript
 import BusinessDocumentGeneratorModal from '@/components/dashboard/modals/BusinessDocumentGeneratorModal';
 import HRProcessCreatorModal from '@/components/dashboard/modals/HRProcessCreatorModal';
 import FinancialReportGeneratorModal from '@/components/dashboard/modals/FinancialReportGeneratorModal';
-// ----------------------------------
+// -------------------------
 
-// Interfaz que extiende ChatMessage para incluir el adjunto de archivo para el UI
 interface ChatMessageWithFile extends ChatMessage {
   fileAttachments?: {
     name: string;
@@ -55,10 +54,9 @@ interface ChatMessageWithFile extends ChatMessage {
     previewUrl?: string;
   }[];
   isEphemeral?: boolean;
-  userFeedback?: 'like' | 'dislike' | null; // Añadido para feedback
+  userFeedback?: 'like' | 'dislike' | null;
 }
 
-// Interfaz para los argumentos iniciales que el LLM usó para la herramienta
 interface ModifiedToolArgs {
   summary?: string;
   start_time?: string;
@@ -85,41 +83,40 @@ interface ModifiedToolArgs {
   page_id?: string;
   new_content?: string;
   properties_to_update?: any;
-  // --- Nuevos argumentos añadidos para los modales de generación/planificación ---
-  platform?: string; // Para redes sociales, tendencias
-  category?: string; // Para tendencias
-  limit?: number; // Para tendencias, generación de items
-  prompt?: string; // Para generación de imágenes
-  style?: string; // Para generación de imágenes
-  count?: number; // Para generación de imágenes
-  campaignType?: string; // Para campañas de email
-  mediaUrl?: string; // Para posts en redes sociales
-  postType?: string; // Para posts en redes sociales (ej. 'ad', 'reel')
-  contentType?: string; // Para generador de contenido
-  topic?: string; // Para generador de contenido, planificador
-  length?: string; // Para generador de contenido
-  keywords?: string; // Para generador de contenido
-  tone?: string; // Para generador de contenido
-  planType?: string; // Para planificador
-  duration?: string; // Para planificador
-  specifics?: string; // Para planificador
-  scriptType?: string; // Para scripts de ventas
-  productService?: string; // Para scripts de ventas
-  customerProfile?: string; // Para scripts de ventas
-  objective?: string; // Para scripts de ventas, marketing
-  documentType?: string; // Para documentos de negocio
-  clientName?: string; // Para documentos de negocio
-  projectName?: string; // Para documentos de negocio
-  amount?: number; // Para documentos de negocio
-  specificTerms?: string; // Para documentos de negocio
-  processType?: string; // Para RRHH
-  department?: string; // Para RRHH
-  period?: string; // Para informes financieros
-  includeDetails?: string; // Para informes financieros
-  // --------------------------------------------------------------------------------
+  // --- Expanded arguments for new modals ---
+  platform?: string;
+  category?: string;
+  limit?: number;
+  prompt?: string;
+  style?: string;
+  count?: number;
+  campaignType?: string;
+  mediaUrl?: string;
+  postType?: string;
+  contentType?: string;
+  topic?: string;
+  length?: string;
+  keywords?: string;
+  tone?: string;
+  planType?: string;
+  duration?: string;
+  specifics?: string;
+  scriptType?: string;
+  productService?: string;
+  customerProfile?: string;
+  objective?: string;
+  documentType?: string;
+  clientName?: string;
+  projectName?: string;
+  amount?: number;
+  specificTerms?: string;
+  processType?: string;
+  department?: string;
+  period?: string;
+  includeDetails?: string;
+  // ------------------------------------------
 }
 
-// Componente para manejar la renderización de modales de acción.
 interface ActionModalManagerProps {
   modalState: ActionModalState | null;
   onModalAction: (
@@ -134,71 +131,76 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
   if (!modalState) return null;
 
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
-  createGoogleCalendarEvent: CalendarEventModal,
-  createGmailDraft: GmailDraftModal,
-  createShopifyProduct: ShopifyProductModal,
-  uploadGoogleDriveFile: GoogleDriveUploadModal,
-  createInstagramPost: InstagramPostModal,
-  createFacebookPagePost: FacebookPagePostModal,
-  createLinkedInPost: LinkedInPostModal,
-  NotionPageModal: NotionPageModal, // <-- Make sure this line is correct, it should be createNotionPage
-  createNotionPage: NotionPageModal, // Corrected or added based on your prior list
-  sendGmailEmail: SendGmailEmailModal,
-  updateShopifyProductStock: ShopifyProductStockModal,
-  updateShopifyProductPrice: ShopifyProductPriceModal,
-  shareGoogleDriveFile: GoogleDriveShareFileModal,
-  createGoogleDriveFolder: GoogleDriveCreateFolderModal,
-  updateNotionPage: NotionPageUpdateModal,
-  // --- NUEVOS MAPEOS DE MODALES ---
-  viralTrendFinder: ViralTrendFinderModal,
-  imageGeneration: ImageGenerationModal,
-  // Modales fusionados para tipos de email/campañas
-  campaignEmailGenerator: SendEmailCampaignModal,
-  emailNewsletterWriter: SendEmailCampaignModal,
-  emailOutreachSender: SendEmailCampaignModal,
-  // Modales fusionados para posts en redes sociales
-  facebookAdsWriter: SocialMediaPostModal,
-  facebookPostWriter: SocialMediaPostModal,
-  xPostGenerator: SocialMediaPostModal,
-  tikTokWriter: SocialMediaPostModal,
-  reelsScriptWriter: SocialMediaPostModal,
-  // Modales fusionados para generación de contenido general
-  emailGenerator: ContentGeneratorModal,
-  faqGenerator: ContentGeneratorModal,
-  productManualGenerator: ContentGeneratorModal,
-  blogPostWriter: ContentGeneratorModal,
-  seoBlogWriter: ContentGeneratorModal,
-  youtubeScriptWriter: ContentGeneratorModal,
-  productDescriptionWriter: ContentGeneratorModal,
-  landingPageWriter: ContentGeneratorModal,
-  popUpTextGenerator: ContentGeneratorModal,
-  advertorialWriter: ContentGeneratorModal,
-  // Modales fusionados para planificadores
-  scheduleCreator: PlannerModal,
-  mealPlanner: PlannerModal,
-  workoutPlanner: PlannerModal,
-  tripPlanner: PlannerModal,
-  birthdayOrganizer: PlannerModal,
-  interviewPlanner: PlannerModal,
-  // Modales fusionados para estrategias de marketing
-  marketingStrategyGenerator: MarketingStrategyModal,
-  newsletterStrategy: MarketingStrategyModal,
-  socialMediaStrategy: MarketingStrategyModal,
-  // Modales fusionados para scripts de ventas
-  coldCalling: SalesScriptGeneratorModal,
-  closingCallScriptWriter: SalesScriptGeneratorModal,
-  discoveryCallScriptWriter: SalesScriptGeneratorModal,
-  // Modales fusionados para documentos de negocio
-  proposalBuilder: BusinessDocumentGeneratorModal,
-  salesContractGenerator: BusinessDocumentGeneratorModal,
-  // Modales fusionados para RRHH
-  employeeOnboard: HRProcessCreatorModal,
-  jobDescriptionWriter: HRProcessCreatorModal,
-  incentivePlanGenerator: HRProcessCreatorModal, // <-- Corrected this line
-  // Modales fusionados para informes financieros
-  financialReporter: FinancialReportGeneratorModal,
-  balanceSheetGenerator: FinancialReportGeneratorModal,
-};
+    // Existing Modals
+    createGoogleCalendarEvent: CalendarEventModal,
+    createGmailDraft: GmailDraftModal,
+    createShopifyProduct: ShopifyProductModal,
+    uploadGoogleDriveFile: GoogleDriveUploadModal,
+    createInstagramPost: InstagramPostModal,
+    createFacebookPagePost: FacebookPagePostModal,
+    createLinkedInPost: LinkedInPostModal,
+    createNotionPage: NotionPageModal,
+    sendGmailEmail: SendGmailEmailModal,
+    updateShopifyProductStock: ShopifyProductStockModal,
+    updateShopifyProductPrice: ShopifyProductPriceModal,
+    shareGoogleDriveFile: GoogleDriveShareFileModal,
+    createGoogleDriveFolder: GoogleDriveCreateFolderModal,
+    updateNotionPage: NotionPageUpdateModal,
+    // --- New Modal Mappings ---
+    viralTrendFinder: ViralTrendFinderModal,
+    imageGeneration: ImageGenerationModal,
+    // Modales fusionados para tipos de email/campañas
+    campaignEmailGenerator: SendEmailCampaignModal,
+    emailNewsletterWriter: SendEmailCampaignModal,
+    emailOutreachSender: SendEmailCampaignModal,
+    abandonedCartEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
+    winBackFlowEmailGenerator: SendEmailCampaignModal,     // <-- AÑADIDO
+    postPurchaseFlowEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
+    // Merged modals for social media posts
+    facebookAdsWriter: SocialMediaPostModal,
+    facebookPostWriter: SocialMediaPostModal,
+    xPostGenerator: SocialMediaPostModal,
+    tikTokWriter: SocialMediaPostModal,
+    reelsScriptWriter: SocialMediaPostModal,
+    // Merged modals for general content generation
+    emailGenerator: ContentGeneratorModal,
+    faqGenerator: ContentGeneratorModal,
+    productManualGenerator: ContentGeneratorModal,
+    blogPostWriter: ContentGeneratorModal,
+    seoBlogWriter: ContentGeneratorModal,
+    youtubeScriptWriter: ContentGeneratorModal,
+    productDescriptionWriter: ContentGeneratorModal,
+    landingPageWriter: ContentGeneratorModal,
+    popUpTextGenerator: ContentGeneratorModal,
+    advertorialWriter: ContentGeneratorModal,
+    // Merged modals for planners
+    scheduleCreator: PlannerModal,
+    studyHelper: PlannerModal, 
+    mealPlanner: PlannerModal,
+    workoutPlanner: PlannerModal,
+    tripPlanner: PlannerModal,
+    birthdayOrganizer: PlannerModal,
+    interviewPlanner: PlannerModal,
+    // Merged modals for marketing strategies
+    marketingStrategyGenerator: MarketingStrategyModal,
+    newsletterStrategy: MarketingStrategyModal,
+    socialMediaStrategy: MarketingStrategyModal,
+    // Merged modals for sales scripts
+    coldCalling: SalesScriptGeneratorModal,
+    closingCallScriptWriter: SalesScriptGeneratorModal,
+    discoveryCallScriptWriter: SalesScriptGeneratorModal,
+    // Merged modals for business documents
+    proposalBuilder: BusinessDocumentGeneratorModal,
+    salesContractGenerator: BusinessDocumentGeneratorModal,
+    // Merged modals for HR processes
+    employeeOnboard: HRProcessCreatorModal,
+    jobDescriptionWriter: HRProcessCreatorModal,
+    incentivePlanGenerator: HRProcessCreatorModal,
+    // Merged modals for financial reports
+    financialReporter: FinancialReportGeneratorModal,
+    balanceSheetGenerator: FinancialReportGeneratorModal,
+    // ----------------------------
+  };
 
   const SpecificModal = ModalComponents[modalState.functionName];
 
@@ -220,6 +222,7 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     />
   );
 };
+
 // --- Componente principal de la página de Sofia ---
 export default function SofiaPage() {
   const { darkMode } = useDarkMode();

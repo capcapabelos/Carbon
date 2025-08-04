@@ -137,7 +137,7 @@ export default function LinkedInPostModal({
             />
           </label>
 
-          {/* CAMPO EDITABLE: Visibilidad */}
+          {/* CAMPO EDITABLE: Visibilidad - CORREGIDO AQUÍ */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
               <Eye size={16} /> {t('linkedInPostModal.visibilityLabel')}
@@ -147,11 +147,12 @@ export default function LinkedInPostModal({
               onChange={(e) => setEditedVisibility(e.target.value as 'PUBLIC' | 'CONNECTIONS')}
               className={styles.selectField}
             >
+              {/* Se eliminan los componentes <Globe> y <Users> directamente de los <option> */}
               <option value="PUBLIC">
-                <Globe size={14} className={styles.optionIcon} /> {t('linkedInPostModal.visibilityPublic')}
+                {t('linkedInPostModal.visibilityPublic')}
               </option>
               <option value="CONNECTIONS">
-                <Users size={14} className={styles.optionIcon} /> {t('linkedInPostModal.visibilityConnections')}
+                {t('linkedInPostModal.visibilityConnections')}
               </option>
             </select>
           </label>
@@ -171,6 +172,7 @@ export default function LinkedInPostModal({
                 <strong>{t('linkedInPostModal.originalVisibility')}:</strong>{' '}
                 {initialArgs?.visibility ? (
                   <>
+                    {/* Aquí los iconos SÍ son válidos porque no están dentro de un <option> */}
                     {initialArgs.visibility === 'PUBLIC' ? (
                       <Globe size={16} className={styles.detailIcon} />
                     ) : (

@@ -62,7 +62,7 @@ export default function ViralTrendFinderModal({ isOpen, onConfirm, onCancel, act
       platform: editedPlatform.trim(),
       category: editedCategory.trim(),
       limit: parseInt(editedLimit, 10),
-      industry: editedIndustry.trim(), // Incluir la nueva industria
+      industry: editedIndustry.trim() || undefined, // Ensure industry is included and can be undefined if empty
     });
   };
 
@@ -74,15 +74,15 @@ export default function ViralTrendFinderModal({ isOpen, onConfirm, onCancel, act
         </button>
         <div className={styles.modalHeader}>
           <TrendingUp size={32} className={styles.headerIcon} />
-          <h2 className={styles.modalTitle}>{t('viralTrendFinderModal.title' || 'Confirmar Búsqueda de Tendencias')}</h2>
+          <h2 className={styles.modalTitle}>{t('viralTrendFinderModal.title') || 'Confirmar Búsqueda de Tendencias'}</h2>
         </div>
         <p className={styles.modalDescription}>
-          {t('viralTrendFinderModal.description' || 'Por favor, revisa y confirma los detalles para buscar tendencias virales.')}
+          {t('viralTrendFinderModal.description') || 'Por favor, revisa y confirma los detalles para buscar tendencias virales.'}
         </p>
         <div className={styles.formSection}>
           {/* CAMPO EDITABLE: Plataforma */}
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Globe size={16} /> {t('viralTrendFinderModal.platformLabel' || 'Plataforma (ej. TikTok)')}</span>
+            <span className={styles.labelTitle}><Globe size={16} /> {t('viralTrendFinderModal.platformLabel') || 'Plataforma (ej. TikTok)'}</span>
             <input
               type="text"
               value={editedPlatform}
@@ -94,7 +94,7 @@ export default function ViralTrendFinderModal({ isOpen, onConfirm, onCancel, act
 
           {/* CAMPO EDITABLE: Categoría */}
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Tag size={16} /> {t('viralTrendFinderModal.categoryLabel' || 'Categoría (ej. moda)')}</span>
+            <span className={styles.labelTitle}><Tag size={16} /> {t('viralTrendFinderModal.categoryLabel') || 'Categoría (ej. moda)'}</span>
             <input
               type="text"
               value={editedCategory}
@@ -106,7 +106,7 @@ export default function ViralTrendFinderModal({ isOpen, onConfirm, onCancel, act
 
           {/* NUEVO CAMPO EDITABLE: Industria */}
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Briefcase size={16} /> {t('viralTrendFinderModal.industryLabel' || 'Industria (Obligatorio)')}</span>
+            <span className={styles.labelTitle}><Briefcase size={16} /> {t('viralTrendFinderModal.industryLabel') || 'Industria (Obligatorio)'}</span>
             <input
               type="text"
               value={editedIndustry}
@@ -118,7 +118,7 @@ export default function ViralTrendFinderModal({ isOpen, onConfirm, onCancel, act
 
           {/* CAMPO EDITABLE: Límite */}
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><List size={16} /> {t('viralTrendFinderModal.limitLabel' || 'Número de tendencias a buscar')}</span>
+            <span className={styles.labelTitle}><List size={16} /> {t('viralTrendFinderModal.limitLabel') || 'Número de tendencias a buscar'}</span>
             <input
               type="number"
               value={editedLimit}
@@ -132,15 +132,15 @@ export default function ViralTrendFinderModal({ isOpen, onConfirm, onCancel, act
           {/* Detalles originales (colapsables) */}
           <details className={styles.originalDetails}>
             <summary className={styles.originalDetailsSummary}>
-              <Info size={18} /> {t('viralTrendFinderModal.originalDetails' || 'Ver detalles originales')}
+              <Info size={18} /> {t('viralTrendFinderModal.originalDetails') || 'Ver detalles originales'}
               <ChevronDown size={18} className={styles.summaryChevron} />
             </summary>
             <div className={styles.originalDetailsContent}>
-              <p className={styles.detailItem}><strong>{t('viralTrendFinderModal.originalPlatform')}:</strong> {actionDetails.platform || t('common.notAvailable')}</p>
-              <p className={styles.detailItem}><strong>{t('viralTrendFinderModal.originalCategory')}:</strong> {actionDetails.category || t('common.notAvailable')}</p>
-              <p className={styles.detailItem}><strong>{t('viralTrendFinderModal.originalIndustry')}:</strong> {actionDetails.industry || t('common.notAvailable')}</p>
-              <p className={styles.detailItem}><strong>{t('viralTrendFinderModal.originalLimit')}:</strong> {actionDetails.limit || t('common.notAvailable')}</p>
-              {actionDetails.message && <p className={styles.detailItem}><strong>{t('common.message')}:</strong> {actionDetails.message}</p>}
+              <p className={styles.detailItem}><strong>{t('viralTrendFinderModal.originalPlatform') || 'Plataforma Original'}:</strong> {actionDetails.platform || t('common.notAvailable')}</p>
+              <p className={styles.detailItem}><strong>{t('viralTrendFinderModal.originalCategory') || 'Categoría Original'}:</strong> {actionDetails.category || t('common.notAvailable')}</p>
+              <p className={styles.detailItem}><strong>{t('viralTrendFinderModal.originalIndustry') || 'Industria Original'}:</strong> {actionDetails.industry || t('common.notAvailable')}</p>
+              <p className={styles.detailItem}><strong>{t('viralTrendFinderModal.originalLimit') || 'Límite Original'}:</strong> {actionDetails.limit || t('common.notAvailable')}</p>
+              {actionDetails.message && <p className={styles.detailItem}><strong>{t('common.message') || 'Mensaje'}:</strong> {actionDetails.message}</p>}
             </div>
           </details>
         </div>
