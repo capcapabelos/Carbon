@@ -2,14 +2,15 @@
 
 import { useState, useRef, useEffect } from 'react';
 // Eliminados Plus, Check, ThumbsUp, ThumbsDown, RefreshCcw, Copy de aquí ya que MessageActions los usa
-import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react'; 
+import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
-import { useLanguage } from '@/context/LanguageContext'; // ⭐ VERIFICA ESTA RUTA SI TU CONTEXTO ESTÁ EN OTRA SUBCARPETA (e.g. '@/context/language/LanguageContext') ⭐
+import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
+import Link from 'next/link';
 
 // Importar el componente MessageActions (que ya tenemos perfectamente configurado)
 import MessageActions from '@/components/dashboard/MessageActions';
@@ -133,73 +134,73 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
 
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
     // Existing Modals
-    createGoogleCalendarEvent: CalendarEventModal, //✅ 
-    createGmailDraft: GmailDraftModal, //✅
-    createShopifyProduct: ShopifyProductModal, //✅
-    uploadGoogleDriveFile: GoogleDriveUploadModal, //❌ la accion se cumple y el modal se cumple pero salta un error, verificar 
-    createInstagramPost: InstagramPostModal,  //❌ ademas se confunde con el modal de creacion de imagnes, arreglar. Error de la API de Instagram/Facebook: Unsupported get request. Object with ID '123456789' does not exist, cannot be loaded due to missing permissions, or does not support this operation. Please read the Graph API documentation at https://developers.facebook.com/docs/graph-api. La URL del medio podría no ser válida o no accesible públicamente, o el formato es incorrecto."
-    createFacebookPagePost: FacebookPagePostModal, //❌ hay modal , pero "Error de la API de Facebook: Unsupported get request. Object with ID 'Mi Tienda Online SaaS' does not exist, cannot be loaded due to missing permissions, or does not support this operation. Please read the Graph API documentation at https://developers.facebook.com/docs/graph-api. Datos inválidos (ej. URL de imagen/video no válida o no accesible)."
-    createLinkedInPost: LinkedInPostModal, //❌ si que hay modal pero Error inesperado: Request failed with status code 403. No se pudo crear el post en LinkedIn
-    createNotionPage: NotionPageModal, //❌ el modal funciona pero Error al crear la página en Notion: body failed validation. Fix one:\n' + 'body.parent.page_id should be a valid uuid, instead was `"c9f8d7b6-5e4c-3a2b-1d0e-9f8c7b6a5d4e"`.\n' + 'body.parent.database_id should be defined, instead was `undefined`.\n' + 'body.parent.workspace should be defined, instead was `undefined`.. Asegúrate de que el ID del padre (página o base de datos) es correcto y tienes permisos.'
-    sendGmailEmail: SendGmailEmailModal, //✅
-    updateShopifyProductStock: ShopifyProductStockModal,  //❌ el modal funciona pero necesita casilla para iterar sobre la cantidad, ademas necesitamos que usurio consiga id del producto para cambiar el stock, vease video y repliquese tutorial
-    updateShopifyProductPrice: ShopifyProductPriceModal,   //❌ mismo error el modal funciona pero nocesita casilla y se necesita id del producto, hagase un video tutorial 
-    shareGoogleDriveFile: GoogleDriveShareFileModal,  //❌ no hay modal y hay errores 'Error al listar archivos/carpetas de Google Drive: Invalid Value'  y más 
-    createGoogleDriveFolder: GoogleDriveCreateFolderModal, //✅ 
-    updateNotionPage: NotionPageUpdateModal,   //❌ 'Error al crear la página en Notion: body failed validation. Fix one:\n' +  'body.parent.page_id should be a valid uuid, instead was `"c9f8d7b6-5e4c-3a2b-1d0e-9f8c7b6a5d4e"`.\n' + 'body.parent.database_id should be defined, instead was `undefined`.\n' + 'body.parent.workspace should be defined, instead was `undefined`.. Asegúrate de que el ID del padre (página o base de datos) es correcto y tienes permisos.'
+    createGoogleCalendarEvent: CalendarEventModal,
+    createGmailDraft: GmailDraftModal,
+    createShopifyProduct: ShopifyProductModal,
+    uploadGoogleDriveFile: GoogleDriveUploadModal,
+    createInstagramPost: InstagramPostModal,
+    createFacebookPagePost: FacebookPagePostModal,
+    createLinkedInPost: LinkedInPostModal,
+    createNotionPage: NotionPageModal,
+    sendGmailEmail: SendGmailEmailModal,
+    updateShopifyProductStock: ShopifyProductStockModal,
+    updateShopifyProductPrice: ShopifyProductPriceModal,
+    shareGoogleDriveFile: GoogleDriveShareFileModal,
+    createGoogleDriveFolder: GoogleDriveCreateFolderModal,
+    updateNotionPage: NotionPageUpdateModal,
     // --- New Modal Mappings ---
-    viralTrendFinder: ViralTrendFinderModal, //❌ hay modal y relaiza la accion mock , pero el promt del usurio no itera sobre los campos del modal, corregir
-    imageGeneration: ImageGenerationModal,  //✅ la accion MOCK funciona  ❗ ❗ ❗ ❗
+    viralTrendFinder: ViralTrendFinderModal,
+    imageGeneration: ImageGenerationModal,
     // Modales fusionados para tipos de email/campañas
-    campaignEmailGenerator: SendEmailCampaignModal, // ❗ ❗ ❗ ❗ ✅
-    emailNewsletterWriter: SendEmailCampaignModal,  //❌ 
-    emailOutreachSender: SendEmailCampaignModal, //❌  
-    abandonedCartEmailGenerator: SendEmailCampaignModal, // ❗ ❗ ❗ ❗ ✅// <-- AÑADIDO
-    winBackFlowEmailGenerator: SendEmailCampaignModal, //❌     // <-- AÑADIDO
-    postPurchaseFlowEmailGenerator: SendEmailCampaignModal, //❌ // <-- AÑADIDO
+    campaignEmailGenerator: SendEmailCampaignModal,
+    emailNewsletterWriter: SendEmailCampaignModal,
+    emailOutreachSender: SendEmailCampaignModal,
+    abandonedCartEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
+    winBackFlowEmailGenerator: SendEmailCampaignModal,   // <-- AÑADIDO
+    postPurchaseFlowEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
     // Merged modals for social media posts
-    facebookAdsWriter: SocialMediaPostModal,  //❌ el pormt no itera sobre el contenido del modal 
-    facebookPostWriter: SocialMediaPostModal,  //❌ el pormt no itera sobre el contenido del modal 
-    xPostGenerator: SocialMediaPostModal, //❌ el pormt no itera sobre el contenido del modal 
-    tikTokWriter: SocialMediaPostModal, //❌ el pormt no itera sobre el contenido del modal 
-    reelsScriptWriter: SocialMediaPostModal,  //❌ el pormt no itera sobre el contenido del modal 
+    facebookAdsWriter: SocialMediaPostModal,
+    facebookPostWriter: SocialMediaPostModal,
+    xPostGenerator: SocialMediaPostModal,
+    tikTokWriter: SocialMediaPostModal,
+    reelsScriptWriter: SocialMediaPostModal,
     // Merged modals for general content generation
-    emailGenerator: ContentGeneratorModal, //❌ el pormt no itera sobre el contenido del modal
-    faqGenerator: ContentGeneratorModal, //❌ el pormt no itera sobre el contenido del modal
-    productManualGenerator: ContentGeneratorModal, //❌ el pormt no itera sobre el contenido del modal
-    blogPostWriter: ContentGeneratorModal, //❌ el pormt no itera sobre el contenido del modal
-    seoBlogWriter: ContentGeneratorModal, //❌ el pormt no itera sobre el contenido del modal
-    youtubeScriptWriter: ContentGeneratorModal, //❌ el pormt no itera sobre el contenido del modal
-    productDescriptionWriter: ContentGeneratorModal, //❌ el pormt no itera sobre el contenido del modal
-    landingPageWriter: ContentGeneratorModal, //❌ el pormt no itera sobre el contenido del modal
-    popUpTextGenerator: ContentGeneratorModal, //❌ el pormt no itera sobre el contenido del modal
-    advertorialWriter: ContentGeneratorModal, //❌ el pormt no itera sobre el contenido del modal
+    emailGenerator: ContentGeneratorModal,
+    faqGenerator: ContentGeneratorModal,
+    productManualGenerator: ContentGeneratorModal,
+    blogPostWriter: ContentGeneratorModal,
+    seoBlogWriter: ContentGeneratorModal,
+    youtubeScriptWriter: ContentGeneratorModal,
+    productDescriptionWriter: ContentGeneratorModal,
+    landingPageWriter: ContentGeneratorModal,
+    popUpTextGenerator: ContentGeneratorModal,
+    advertorialWriter: ContentGeneratorModal,
     // Merged modals for planners
-    scheduleCreator: PlannerModal, //❌ el pormt no itera sobre el contenido del modal 
-    studyHelper: PlannerModal,  //❌ el pormt no itera sobre el contenido del modal 
-    mealPlanner: PlannerModal, //❌ el pormt no itera sobre el contenido del modal 
-    workoutPlanner: PlannerModal, //❌ el pormt no itera sobre el contenido del modal 
-    tripPlanner: PlannerModal, //❌ el pormt no itera sobre el contenido del modal 
-    birthdayOrganizer: PlannerModal, //❌ el pormt no itera sobre el contenido del modal 
-    interviewPlanner: PlannerModal, //❌ el pormt no itera sobre el contenido del modal 
+    scheduleCreator: PlannerModal,
+    studyHelper: PlannerModal,
+    mealPlanner: PlannerModal,
+    workoutPlanner: PlannerModal,
+    tripPlanner: PlannerModal,
+    birthdayOrganizer: PlannerModal,
+    interviewPlanner: PlannerModal,
     // Merged modals for marketing strategies
-    marketingStrategyGenerator: MarketingStrategyModal, //❌ el pormt no itera sobre el contenido del modal 
-    newsletterStrategy: MarketingStrategyModal, //❌ el pormt no itera sobre el contenido del modal 
-    socialMediaStrategy: MarketingStrategyModal, //❌ el pormt no itera sobre el contenido del modal 
+    marketingStrategyGenerator: MarketingStrategyModal,
+    newsletterStrategy: MarketingStrategyModal,
+    socialMediaStrategy: MarketingStrategyModal,
     // Merged modals for sales scripts
-    coldCalling: SalesScriptGeneratorModal, //❌ el pormt no itera sobre el contenido del modal
-    closingCallScriptWriter: SalesScriptGeneratorModal,  //❌ el pormt no itera sobre el contenido del modal
-    discoveryCallScriptWriter: SalesScriptGeneratorModal,  //❌ el pormt no itera sobre el contenido del modal
+    coldCalling: SalesScriptGeneratorModal,
+    closingCallScriptWriter: SalesScriptGeneratorModal,
+    discoveryCallScriptWriter: SalesScriptGeneratorModal,
     // Merged modals for business documents
-    proposalBuilder: BusinessDocumentGeneratorModal, //❌ el pormt no itera sobre el contenido del modal
-    salesContractGenerator: BusinessDocumentGeneratorModal, //❌ el pormt no itera sobre el contenido del modal
+    proposalBuilder: BusinessDocumentGeneratorModal,
+    salesContractGenerator: BusinessDocumentGeneratorModal,
     // Merged modals for HR processes
-    employeeOnboard: HRProcessCreatorModal, //❌
-    jobDescriptionWriter: HRProcessCreatorModal, //❌
-    incentivePlanGenerator: HRProcessCreatorModal, //❌ van a faltar parametros en las tres 
+    employeeOnboard: HRProcessCreatorModal,
+    jobDescriptionWriter: HRProcessCreatorModal,
+    incentivePlanGenerator: HRProcessCreatorModal,
     // Merged modals for financial reports
-    financialReporter: FinancialReportGeneratorModal,  //❌ el pormt no itera sobre el contenido del modal
-    balanceSheetGenerator: FinancialReportGeneratorModal,  //❌
+    financialReporter: FinancialReportGeneratorModal,
+    balanceSheetGenerator: FinancialReportGeneratorModal,
     // ----------------------------
   };
 
@@ -249,9 +250,10 @@ export default function ThaliaPage() {
   const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  
+  // Nuevo estado para el hover del botón "Ver Todo"
+  const [isHoveringProTools, setIsHoveringProTools] = useState(false);
 
-  // ⭐ ELIMINADO: saveAnimationStatus ya no se gestiona aquí, sino en MessageActions.tsx
-  // const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
@@ -406,9 +408,9 @@ export default function ThaliaPage() {
     setShowActionModal(null);
 
     if (!user || !user.id || !originalModalState) {
-        console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante para generar respuesta tras confirmación/cancelación.');
-        setLoading(false);
-        return;
+      console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante para generar respuesta tras confirmación/cancelación.');
+      setLoading(false);
+      return;
     }
 
     setLoading(true);
@@ -422,211 +424,210 @@ export default function ThaliaPage() {
 
     const filesToSendProcessed: { base64: string; name: string; type: string; }[] = [];
     if (attachedFiles.length > 0) {
-        const fileReadingPromises = attachedFiles.map(file => {
-            return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                    const base64Content = reader.result as string;
-                    resolve({
-                        base64: base64Content,
-                        name: file.name,
-                        type: file.type,
-                        previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
-                    });
-                };
-                reader.onerror = reject;
-                reader.readAsDataURL(file);
+      const fileReadingPromises = attachedFiles.map(file => {
+        return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const base64Content = reader.result as string;
+            resolve({
+              base64: base64Content,
+              name: file.name,
+              type: file.type,
+              previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
             });
+          };
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
         });
-        const resolvedFiles = await Promise.all(fileReadingPromises);
-        resolvedFiles.forEach(fileData => {
-            filesToSendProcessed.push({
-                base64: fileData.base64,
-                name: fileData.name,
-                type: fileData.type,
-            });
+      });
+      const resolvedFiles = await Promise.all(fileReadingPromises);
+      resolvedFiles.forEach(fileData => {
+        filesToSendProcessed.push({
+          base64: fileData.base64,
+          name: fileData.name,
+          type: fileData.type,
         });
+      });
     }
 
     try {
-        const prevHistory = messages.slice(-10)
-            .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-            .map(m => ({
-                role: m.role,
-                content: typeof m.content === 'string'
-                    ? m.content
-                    : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-            }));
+      const prevHistory = messages.slice(-10)
+        .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+        .map(m => ({
+          role: m.role,
+          content: typeof m.content === 'string'
+            ? m.content
+            : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+        }));
 
-        let requestBody: {
-            prompt: string;
-            userId: string;
-            history: any[];
-            files?: { base64: string; name: string; type: string; }[];
-            isModalConfirmation?: boolean;
-            isModalCancelled?: boolean;
-            confirmedAction?: {
-                functionName: string;
-                arguments: ModifiedToolArgs;
-            };
+      let requestBody: {
+        prompt: string;
+        userId: string;
+        history: any[];
+        files?: { base64: string; name: string; type: string; }[];
+        isModalConfirmation?: boolean;
+        isModalCancelled?: boolean;
+        confirmedAction?: {
+          functionName: string;
+          arguments: ModifiedToolArgs;
         };
+      };
 
-        if (status === 'cancelled') {
-            console.log("ℹ️ Frontend: Acción de modal CANCELADA por el usuario. Notificando al backend.");
-            requestBody = {
-                prompt: `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}' con los detalles preliminares: ${JSON.stringify(originalModalState.arguments)}.`,
-                userId: currentUserId,
-                history: prevHistory,
-                isModalCancelled: true,
-            };
-        } else { // status === 'confirmed'
-            console.log("ℹ️ Frontend: Acción de modal CONFIRMADA por el usuario. Enviando argumentos modificados al backend.");
-            const internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
+      if (status === 'cancelled') {
+        console.log("ℹ️ Frontend: Acción de modal CANCELADA por el usuario. Notificando al backend.");
+        requestBody = {
+          prompt: `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}' con los detalles preliminares: ${JSON.stringify(originalModalState.arguments)}.`,
+          userId: currentUserId,
+          history: prevHistory,
+          isModalCancelled: true,
+        };
+      } else { // status === 'confirmed'
+        console.log("ℹ️ Frontend: Acción de modal CONFIRMADA por el usuario. Enviando argumentos modificados al backend.");
+        const internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
 
-            requestBody = {
-                prompt: internalPrompt,
-                userId: currentUserId,
-                history: prevHistory,
-                isModalConfirmation: true,
-                confirmedAction: {
-                    functionName: originalModalState.functionName,
-                    arguments: modifiedArgs || originalModalState.arguments,
-                },
-                files: filesToSendProcessed,
-            };
-        }
+        requestBody = {
+          prompt: internalPrompt,
+          userId: currentUserId,
+          history: prevHistory,
+          isModalConfirmation: true,
+          confirmedAction: {
+            functionName: originalModalState.functionName,
+            arguments: modifiedArgs || originalModalState.arguments,
+          },
+          files: filesToSendProcessed,
+        };
+      }
 
-        const res = await fetch('/api/thalia', { // ⭐ CAMBIO/AJUSTE IMPLEMENTADO: Ruta a /api/thalia ⭐
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(requestBody),
-            signal: controller.signal, // Vincula la señal de aborto a la petición
-        });
+      const res = await fetch('/api/thalia', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestBody),
+        signal: controller.signal,
+      });
 
-        if (!res.ok) {
-            let errorData;
-            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
-            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
-        }
+      if (!res.ok) {
+        let errorData;
+        try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+        throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+      }
 
-        const contentType = res.headers.get('content-type');
-        if (contentType && contentType.includes('application/json')) {
-            const actionResponse: ActionModalState = await res.json();
-            console.log('✅ Frontend: Recibida respuesta JSON de acción (FULL OBJECT):', actionResponse);
-            setShowActionModal(actionResponse);
-            setLoading(false);
-            return;
-        } else {
-            // Manejar la respuesta como un stream de texto
-            const reader = res.body!.getReader();
-            const decoder = new TextDecoder();
+      const contentType = res.headers.get('content-type');
+      if (contentType && contentType.includes('application/json')) {
+        const actionResponse: ActionModalState = await res.json();
+        console.log('✅ Frontend: Recibida respuesta JSON de acción (FULL OBJECT):', actionResponse);
+        setShowActionModal(actionResponse);
+        setLoading(false);
+        return;
+      } else {
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
 
-            const readStream = async () => {
-              try {
-                while (true) {
-                  const { done, value } = await reader.read();
-                  if (done) { break; }
-                  const chunk = decoder.decode(value, { stream: true });
-                  accumulatedContent += chunk;
-                  setStreamingAssistantText(accumulatedContent);
-                }
-              } catch (readError: any) {
-                if (readError.name === 'AbortError') {
-                  console.log("ℹ️ Lectura del stream abortada durante handleModalCloseAndAssistantResponse.");
-                } else {
-                  throw readError;
-                }
-              }
-            };
-            await readStream();
-
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-            setStreamingAssistantText(null);
-            setLoading(false);
-        }
-    } catch (error: any) {
-        if (error.name === 'AbortError') {
-            console.log("ℹ️ Solicitud de asistente abortada por el usuario.");
-            if (accumulatedContent.trim().length > 0) {
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-            } else {
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('thaliaPage.responseStopped'), isEphemeral: true }]);
+        const readStream = async () => {
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) { break; }
+              const chunk = decoder.decode(value, { stream: true });
+              accumulatedContent += chunk;
+              setStreamingAssistantText(accumulatedContent);
             }
-        } else {
-            console.error('❌ Error generating assistant response after modal:', error);
-            setMessages(prev => {
-                const newMessages = [...prev];
-                const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
-                const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
-                if (!accumulatedContent.trim()) {
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
-                } else {
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
-                }
-                return newMessages;
-            });
-        }
+          } catch (readError: any) {
+            if (readError.name === 'AbortError') {
+              console.log("ℹ️ Lectura del stream abortada durante handleModalCloseAndAssistantResponse.");
+            } else {
+              throw readError;
+            }
+          }
+        };
+        await readStream();
+
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
         setStreamingAssistantText(null);
         setLoading(false);
+      }
+    } catch (error: any) {
+      if (error.name === 'AbortError') {
+        console.log("ℹ️ Solicitud de asistente abortada por el usuario.");
+        if (accumulatedContent.trim().length > 0) {
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        } else {
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('thaliaPage.responseStopped'), isEphemeral: true }]);
+        }
+      } else {
+        console.error('❌ Error generating assistant response after modal:', error);
+        setMessages(prev => {
+          const newMessages = [...prev];
+          const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
+          const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
+          if (!accumulatedContent.trim()) {
+            newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
+          } else {
+            newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
+          }
+          return newMessages;
+        });
+      }
+      setStreamingAssistantText(null);
+      setLoading(false);
     } finally {
-        setAttachedFiles([]);
-        setAttachedFilePreviews([]);
-        abortControllerRef.current = null;
+      setAttachedFiles([]);
+      setAttachedFilePreviews([]);
+      abortControllerRef.current = null;
     }
   };
 
 
   // Manejador para el envío del formulario de chat
- const handleSubmit = async (e: React.FormEvent) => {
-  e.preventDefault();
-  setShowActionModal(null); // Limpiar cualquier modal activo
-  const value = inputRef.current?.value.trim();
-  const trimmedValue = value || '';
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setShowActionModal(null); // Limpiar cualquier modal activo
+    const value = inputRef.current?.value.trim();
+    const trimmedValue = value || '';
 
-  if (!trimmedValue && attachedFiles.length === 0) return;
+    if (!trimmedValue && attachedFiles.length === 0) return;
 
-  if (!isLoaded || !user || !user.id) {
+    if (!isLoaded || !user || !user.id) {
       setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
       console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
       return;
-  }
-  const currentUserId = user.id;
+    }
+    const currentUserId = user.id;
 
-  let userMessage: ChatMessageWithFile;
-  const contentParts: ContentPart[] = [];
-  const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
-  const filesToSend: { base64: string; name: string; type: string; }[] = [];
+    let userMessage: ChatMessageWithFile;
+    const contentParts: ContentPart[] = [];
+    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
+    const filesToSend: { base64: string; name: string; type: string; }[] = [];
 
-  if (trimmedValue) {
+    if (trimmedValue) {
       contentParts.push({ type: 'text', text: trimmedValue });
-  }
+    }
 
-  // Lógica de procesamiento de archivos...
+    // Lógica de procesamiento de archivos...
 
-  userMessage = {
+    userMessage = {
       role: 'user',
       content: contentParts,
       fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
-  };
+    };
 
-  setMessages(prev => [...prev, userMessage]);
+    setMessages(prev => [...prev, userMessage]);
 
-  // --- SOLUCIÓN PARA QUE LA BARRA DE BÚSQUEDA VUELVA A LA ALTURA PREDETERMINADA ---
-  if (inputRef.current) {
-    // 1. Limpia el valor del textarea
-    inputRef.current.value = '';
-    // 2. Resetea la altura forzándola a 'auto'
-    inputRef.current.style.height = 'auto';
-    // 3. Opcional, pero recomendado: establece explícitamente el número de filas a 1
-    inputRef.current.rows = 1;
-  }
-  // --------------------------------------------------------------------------------
+    // --- SOLUCIÓN PARA QUE LA BARRA DE BÚSQUEDA VUELVA A LA ALTURA PREDETERMINADA ---
+    if (inputRef.current) {
+      // 1. Limpia el valor del textarea
+      inputRef.current.value = '';
+      // 2. Resetea la altura forzándola a 'auto'
+      inputRef.current.style.height = 'auto';
+      // 3. Opcional, pero recomendado: establece explícitamente el número de filas a 1
+      inputRef.current.rows = 1;
+    }
+    // --------------------------------------------------------------------------------
 
-  setAttachedFiles([]);
-  setAttachedFilePreviews([]);
+    setAttachedFiles([]);
+    setAttachedFilePreviews([]);
 
-  setLoading(true);
-  setStreamingAssistantText(null);
+    setLoading(true);
+    setStreamingAssistantText(null);
 
     let accumulatedContent = '';
 
@@ -742,28 +743,25 @@ export default function ThaliaPage() {
     }
   };
 
-  // Reiniciar el chat
   const handleNewChat = () => {
     setMessages([
       { role: 'thalia', content: t('thaliaPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
-    // No es necesario setSaveAnimationStatus aquí
     setStreamingAssistantText(null);
     setAttachedFiles([]);
     setAttachedFilePreviews([]);
     setSelectedImage(null);
     setShowActionModal(null);
     if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-        abortControllerRef.current = null;
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
     }
     if (isMobile) {
       setShowMobileSidebar(false);
     }
   };
 
-  // Desplazarse al mensaje específico
   const scrollToMessage = (index: number) => {
     const messageElement = messageRefs[index]?.current;
     const container = scrollRef.current;
@@ -776,7 +774,6 @@ export default function ThaliaPage() {
     }
   };
 
-  // Manejador de teclado para enviar con Enter
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -784,7 +781,6 @@ export default function ThaliaPage() {
     }
   };
 
-  // Estados de carga y autenticación inicial
   if (!isLoaded) {
     return (
       <div style={{
@@ -979,60 +975,80 @@ export default function ThaliaPage() {
           </button>
         </div>
 
-        {/* History Section within Sidebar */}
-        <div
-          style={{
-            flex: 1,
-            marginTop: '2rem',
-            overflowY: 'auto',
-            paddingRight: '0.5rem',
-            scrollbarWidth: 'thin',
-            scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
-            WebkitOverflowScrolling: 'touch',
-          }}
-        >
-          <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1rem', color: textColor }}>{t('thaliaPage.historyTitle')}</h4>
-          <ul style={{ listStyle: 'none', padding: 0 }}>
-            {historyItems.map((item, idx) => (
-              <li key={idx} style={{ marginBottom: '0.75rem' }}>
-                <button
-                  onClick={() => scrollToMessage(item.index)}
-                  style={{
-                    display: 'block',
-                    width: '100%',
-                    textAlign: 'left',
-                    padding: '0.6rem 0.75rem',
-                    background: 'none',
-                    border: 'none',
-                    borderRadius: '0.5rem',
-                    color: textColor,
-                    fontSize: '0.875rem',
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    transition: 'background-color 0.2s ease, color 0.2s ease',
-                    userSelect: 'none',
-                  }}
-                  onMouseEnter={e => {
-                    e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
-                    e.currentTarget.style.color = darkMode ? '#FFFFFF' : '#1F2937';
-                  }}
-                  onMouseLeave={e => {
-                    e.currentTarget.style.backgroundColor = 'transparent';
-                    e.currentTarget.style.color = textColor;
-                  }}
-                >
-                  {item.summary}
-                </button>
-              </li>
-            ))}
-            {historyItems.length === 0 && (
-              <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
-                {t('thaliaPage.noHistory')}
-              </p>
-            )}
-          </ul>
+        {/* Pro Tools Section */}
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', marginTop: '2rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+            <h4 style={{ fontSize: '1rem', fontWeight: 700, color: textColor }}>Thalia Pro Tools</h4>
+            <Link
+              href="/dashboard/thalia/protools"
+              style={{
+                fontSize: '0.875rem',
+                color: textColor,
+                textDecoration: isHoveringProTools ? 'underline' : 'none',
+                cursor: 'pointer',
+                opacity: isHoveringProTools ? 1 : 0.8,
+                transition: 'opacity 0.2s ease',
+                userSelect: 'none'
+              }}
+              onMouseEnter={() => setIsHoveringProTools(true)}
+              onMouseLeave={() => setIsHoveringProTools(false)}
+            >
+              Ver Todo
+            </Link>
+          </div>
+
+          <div
+            style={{
+              flex: 1,
+              overflowY: 'auto',
+              paddingRight: '0.5rem',
+              paddingBottom: '0.5rem',
+              scrollbarWidth: 'thin',
+              scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+            }}
+          >
+            <ul style={{ listStyle: 'none', padding: 0 }}>
+              {historyItems.map((item, idx) => (
+                <li key={idx} style={{ marginBottom: '0.75rem' }}>
+                  <button
+                    onClick={() => scrollToMessage(item.index)}
+                    style={{
+                      display: 'block',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '0.6rem 0.75rem',
+                      background: 'none',
+                      border: 'none',
+                      borderRadius: '0.5rem',
+                      color: textColor,
+                      fontSize: '0.875rem',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      transition: 'background-color 0.2s ease, color 0.2s ease',
+                      userSelect: 'none',
+                    }}
+                    onMouseEnter={e => {
+                      e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
+                      e.currentTarget.style.color = darkMode ? '#FFFFFF' : '#1F2937';
+                    }}
+                    onMouseLeave={e => {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                      e.currentTarget.style.color = textColor;
+                    }}
+                  >
+                    {item.summary}
+                  </button>
+                </li>
+              ))}
+              {historyItems.length === 0 && (
+                <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
+                  No hay historial de chat.
+                </p>
+              )}
+            </ul>
+          </div>
         </div>
       </aside>
 
@@ -1095,17 +1111,17 @@ export default function ThaliaPage() {
                 flexDirection: 'column',
                 gap: '0.5rem',
                 alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'), // Ancho para mensajes efímeros vs. normales
-                width: msg.isEphemeral ? 'fit-content' : 'auto', // Ajuste de ancho para efímeros
+                maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'),
+                width: msg.isEphemeral ? 'fit-content' : 'auto',
               }}
             >
               {/* Bloque para MÚLTIPLES adjuntos enviados */}
               {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
                 <div
                   style={{
-                    alignSelf: 'flex-end', // Siempre a la derecha para mensajes de usuario
+                    alignSelf: 'flex-end',
                     display: 'flex',
-                    flexDirection: 'column', // Los adjuntos se apilan
+                    flexDirection: 'column',
                     gap: '0.5rem',
                     maxWidth: isMobile ? '90%' : '75%',
                   }}
@@ -1120,9 +1136,9 @@ export default function ThaliaPage() {
                         padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
                         boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
                         border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default', // Cursor de puntero para imágenes
+                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
                       }}
-                      onClick={() => { // Click para abrir la imagen en grande
+                      onClick={() => {
                         if (attachment.type.startsWith('image/') && attachment.previewUrl) {
                           setSelectedImage(attachment.previewUrl);
                         }
@@ -1153,7 +1169,6 @@ export default function ThaliaPage() {
                           color: textColor,
                           fontSize: '0.9rem',
                         }}>
-                          {/* Usar Paperclip genérico en lugar de iconos específicos */}
                           <Paperclip size={24} color={primaryColor} />
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {attachment.name}
@@ -1168,8 +1183,8 @@ export default function ThaliaPage() {
               {msg.isEphemeral ? (
                 <div
                   style={{
-                    alignSelf: 'center', // Centrar el mensaje efímero
-                    color: ephemeralMessageColor, // Color pálido
+                    alignSelf: 'center',
+                    color: ephemeralMessageColor,
                     fontSize: '0.85rem',
                     padding: '0.2rem 0.5rem',
                     borderRadius: '0.5rem',
@@ -1177,7 +1192,7 @@ export default function ThaliaPage() {
                     textAlign: 'center',
                     fontStyle: 'italic',
                     width: '100%',
-                    maxWidth: '300px' // Limitar el ancho para que no ocupe toda la pantalla
+                    maxWidth: '300px'
                   }}
                 >
                   <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
@@ -1187,14 +1202,14 @@ export default function ThaliaPage() {
                   <div
                     style={{
                       alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                      background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg, // Aplicado el nuevo fondo sutil
+                      background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
                       color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
                       padding: '0.75rem 1rem',
                       borderRadius: '1.25rem',
                       borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
                       borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
                       maxWidth: '100%',
-                      boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, // Aplicada la nueva sombra sutil
+                      boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
                       position: 'relative',
                       transition: 'all 0.2s ease',
                       fontSize: isMobile ? '0.95rem' : 'inherit',
@@ -1232,14 +1247,14 @@ export default function ThaliaPage() {
                       if (textContent) {
                         setMessages(prev => prev.filter((_, idx) => idx < i));
                         if (inputRef.current) {
-                           inputRef.current.value = textContent;
-                           handleSubmit({ preventDefault: () => {} } as React.FormEvent);
+                          inputRef.current.value = textContent;
+                          handleSubmit({ preventDefault: () => { } } as React.FormEvent);
                         }
                       } else {
                         alert(t('thaliaPage.noPreviousTextMessageToRegenerate') || "No hay mensaje de texto anterior para regenerar.");
                       }
                     } else {
-                        alert(t('thaliaPage.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar.");
+                      alert(t('thaliaPage.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar.");
                     }
                   }}
                   onShare={(contentToShare) => {
@@ -1269,24 +1284,26 @@ export default function ThaliaPage() {
 
           {/* Renderizado condicional del texto de streaming EN VIVO (fuera del map) */}
           {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
-              <div
-                key="streaming-message-thalia" // Clave única para el mensaje de streaming
-                style={{
-                  alignSelf: 'flex-start',
-                  background: assistantBubbleBg,
-                  color: assistantBubbleText,
-                  padding: '0', // Sin padding para streaming
-                  borderRadius: '0', // Sin border-radius para streaming
-                  maxWidth: '100%',
-                  boxShadow: assistantBubbleShadow,
-                  position: 'relative',
-                  transition: 'all 0.2s ease',
-                  fontSize: isMobile ? '0.95rem' : 'inherit',
-                  wordBreak: 'break-word',
-                }}
-              >
-                <MarkdownMessage text={streamingAssistantText} />
-              </div>
+            <div
+              key="streaming-message-thalia"
+              style={{
+                alignSelf: 'flex-start',
+                background: assistantBubbleBg,
+                color: assistantBubbleText,
+                padding: '0.75rem 1rem',
+                borderRadius: '1.25rem',
+                borderTopLeftRadius: '0.5rem',
+                borderTopRightRadius: '1.25rem',
+                maxWidth: '100%',
+                boxShadow: assistantBubbleShadow,
+                position: 'relative',
+                transition: 'all 0.2s ease',
+                fontSize: isMobile ? '0.95rem' : 'inherit',
+                wordBreak: 'break-word',
+              }}
+            >
+              <MarkdownMessage text={streamingAssistantText} />
+            </div>
           )}
 
           {loading && streamingAssistantText === null && !showActionModal && (
@@ -1494,12 +1511,12 @@ export default function ThaliaPage() {
                 border: 'none',
                 padding: '0.8rem',
                 borderRadius: loading || streamingAssistantText !== null ? '0.75rem' : '50%',
-                width: '48px', // Tamaño aumentado
-                height: '48px', // Tamaño aumentado
+                width: '48px',
+                height: '48px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                cursor: !!showActionModal ? 'not-allowed' : 'pointer', // Cursor pointer siempre que no haya un modal
+                cursor: !!showActionModal ? 'not-allowed' : 'pointer',
                 boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                 transition: 'all 0.2s ease',
                 flexShrink: 0,
@@ -1519,7 +1536,6 @@ export default function ThaliaPage() {
               }}
             >
               {loading || streamingAssistantText !== null ? (
-                // Icono de cuadrado para "parar"
                 <div style={{
                   width: '20px',
                   height: '20px',
@@ -1527,7 +1543,6 @@ export default function ThaliaPage() {
                   borderRadius: '2px',
                 }} />
               ) : (
-                // Original paper plane icon
                 <Send size={22} />
               )}
             </button>

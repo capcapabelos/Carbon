@@ -9,6 +9,7 @@ import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
+import Link from 'next/link';
 
 import MessageActions from '@/components/dashboard/MessageActions';
 
@@ -150,7 +151,7 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     emailNewsletterWriter: SendEmailCampaignModal,
     emailOutreachSender: SendEmailCampaignModal,
     abandonedCartEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
-    winBackFlowEmailGenerator: SendEmailCampaignModal,     // <-- AÑADIDO
+    winBackFlowEmailGenerator: SendEmailCampaignModal,   // <-- AÑADIDO
     postPurchaseFlowEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
     // Merged modals for social media posts
     facebookAdsWriter: SocialMediaPostModal,
@@ -171,7 +172,7 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     advertorialWriter: ContentGeneratorModal,
     // Merged modals for planners
     scheduleCreator: PlannerModal,
-    studyHelper: PlannerModal, 
+    studyHelper: PlannerModal,
     mealPlanner: PlannerModal,
     workoutPlanner: PlannerModal,
     tripPlanner: PlannerModal,
@@ -241,6 +242,9 @@ export default function EchoPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
+  
+  // Nuevo estado para el hover del botón "Ver Todo"
+  const [isHoveringProTools, setIsHoveringProTools] = useState(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -256,7 +260,7 @@ export default function EchoPage() {
 
   // isMaskAnimating is no longer strictly needed for a simple stream without mask.
   // We'll keep it for now but it's effectively not used for the visual effect anymore.
-  const [isMaskAnimating, setIsMaskAnimating] = useState(false); 
+  const [isMaskAnimating, setIsMaskAnimating] = useState(false);
 
   // Colores específicos para Echo
   const primaryColor = '#10B981';
@@ -619,179 +623,179 @@ stringify(modifiedArgs || originalModalState.arguments)}. Please generate a brie
   };
 
 
- const handleSubmit = async (e: React.FormEvent) => {
-  e.preventDefault();
-  setShowActionModal(null); // Limpiar cualquier modal activo
-  const value = inputRef.current?.value.trim();
-  const trimmedValue = value || '';
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setShowActionModal(null); // Limpiar cualquier modal activo
+    const value = inputRef.current?.value.trim();
+    const trimmedValue = value || '';
 
-  if (!trimmedValue && attachedFiles.length === 0) return;
+    if (!trimmedValue && attachedFiles.length === 0) return;
 
-  if (!isLoaded || !user || !user.id) {
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
-      console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
-      return;
-  }
-  const currentUserId = user.id;
-
-  let userMessage: ChatMessageWithFile;
-  const contentParts: ContentPart[] = [];
-  const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
-  const filesToSend: { base64: string; name: string; type: string; }[] = [];
-
-  if (trimmedValue) {
-      contentParts.push({ type: 'text', text: trimmedValue });
-  }
-
-  // Lógica de procesamiento de archivos...
-
-  userMessage = {
-      role: 'user',
-      content: contentParts,
-      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
-  };
-
-  setMessages(prev => [...prev, userMessage]);
-
-  // --- SOLUCIÓN PARA QUE LA BARRA DE BÚSQUEDA VUELVA A LA ALTURA PREDETERMINADA ---
-  if (inputRef.current) {
-    // 1. Limpia el valor del textarea
-    inputRef.current.value = '';
-    // 2. Resetea la altura forzándola a 'auto'
-    inputRef.current.style.height = 'auto';
-    // 3. Opcional, pero recomendado: establece explícitamente el número de filas a 1
-    inputRef.current.rows = 1;
-  }
-  // --------------------------------------------------------------------------------
-
-  setAttachedFiles([]);
-  setAttachedFilePreviews([]);
-
-  setLoading(true);
-  setStreamingAssistantText(null);
-
-    let accumulatedContent = '';
-
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    try {
-      const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-        .map(m => ({
-          role: m.role,
-          content: typeof m.content === 'string'
-            ? m.content
-            : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-        }));
-      console.log("ℹ️ handleSubmit: prevHistory para la API =", prevHistory);
-
-      const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
-        prompt: trimmedValue,
-        userId: currentUserId,
-        history: prevHistory,
-      };
-
-      if (filesToSend.length > 0) {
-        body.files = filesToSend;
-      }
-      console.log("ℹ️ handleSubmit: Request Body enviado a /api/echo:", body);
-
-      const res = await fetch('/api/echo', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-      console.log("ℹ️ handleSubmit: Respuesta inicial de la API:", res);
-
-      if (!res.ok) {
-        let errorData;
-        try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
-        console.error('❌ API Error in handleSubmit:', { status: res.status, details: errorData });
-        throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
-      }
-
-      const contentType = res.headers.get('content-type');
-      if (contentType && contentType.includes('application/json')) {
-        const actionResponse: ActionModalState = await res.json();
-        console.log('✅ Frontend: Received JSON action response (modal or complete):', actionResponse);
-        setShowActionModal(actionResponse);
-        setLoading(false);
+    if (!isLoaded || !user || !user.id) {
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
+        console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
         return;
-      } else {
-        const reader = res.body!.getReader();
-        const decoder = new TextDecoder();
+    }
+    const currentUserId = user.id;
 
-        const readStream = async () => {
-          try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) {
-                break;
-              }
-              const chunk = decoder.decode(value, { stream: true });
-              accumulatedContent += chunk;
-              setStreamingAssistantText(accumulatedContent);
-            }
-          } catch (readError: any) {
-            if (readError.name === 'AbortError') {
-              console.log("ℹ️ Stream read aborted during handleSubmit.");
-            } else {
-              console.error("❌ Error reading stream in handleSubmit:", readError);
-              throw readError;
-            }
-          }
+    let userMessage: ChatMessageWithFile;
+    const contentParts: ContentPart[] = [];
+    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
+    const filesToSend: { base64: string; name: string; type: string; }[] = [];
+
+    if (trimmedValue) {
+        contentParts.push({ type: 'text', text: trimmedValue });
+    }
+
+    // Lógica de procesamiento de archivos...
+
+    userMessage = {
+        role: 'user',
+        content: contentParts,
+        fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
+    };
+
+    setMessages(prev => [...prev, userMessage]);
+
+    // --- SOLUCIÓN PARA QUE LA BARRA DE BÚSQUEDA VUELVA A LA ALTURA PREDETERMINADA ---
+    if (inputRef.current) {
+        // 1. Limpia el valor del textarea
+        inputRef.current.value = '';
+        // 2. Resetea la altura forzándola a 'auto'
+        inputRef.current.style.height = 'auto';
+        // 3. Opcional, pero recomendado: establece explícitamente el número de filas a 1
+        inputRef.current.rows = 1;
+    }
+    // --------------------------------------------------------------------------------
+
+    setAttachedFiles([]);
+    setAttachedFilePreviews([]);
+
+    setLoading(true);
+    setStreamingAssistantText(null);
+
+      let accumulatedContent = '';
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      try {
+        const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+          .map(m => ({
+            role: m.role,
+            content: typeof m.content === 'string'
+              ? m.content
+              : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+          }));
+        console.log("ℹ️ handleSubmit: prevHistory para la API =", prevHistory);
+
+        const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
+          prompt: trimmedValue,
+          userId: currentUserId,
+          history: prevHistory,
         };
 
-        await readStream();
-
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-        setStreamingAssistantText(null); // Clear streaming text after full message is added
-        setLoading(false);
-        console.log("✅ handleSubmit: Stream de respuesta del asistente finalizado.");
-
-        if (trimmedValue && trimmedValue.length > 8) {
-          console.log("ℹ️ handleSubmit: Resumiendo mensaje de usuario:", trimmedValue);
-          const summary = summarizeMessage(trimmedValue);
-          setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
-        } else {
-          console.log("ℹ️ handleSubmit: No se resumió el mensaje (trimmedValue vacío o muy corto).");
+        if (filesToSend.length > 0) {
+          body.files = filesToSend;
         }
-      }
+        console.log("ℹ️ handleSubmit: Request Body enviado a /api/echo:", body);
 
-    } catch (error: any) {
-      console.error('❌ handleSubmit: Error catch final:', error);
-      if (error.name === 'AbortError') {
-        console.log("ℹ️ Assistant request aborted by user.");
-        if (accumulatedContent.trim().length > 0) {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-        } else {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.responseStopped'), isEphemeral: true }]);
-        }
-      } else {
-        console.error('❌ Error fetching stream:', error);
-        setMessages(prev => {
-          const newMessages = [...prev];
-          const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
-          const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
-          if (!accumulatedContent.trim()) {
-            newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
-          } else {
-            newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
-          }
-          return newMessages;
+        const res = await fetch('/api/echo', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(body),
+          signal: controller.signal,
         });
+        console.log("ℹ️ handleSubmit: Respuesta inicial de la API:", res);
+
+        if (!res.ok) {
+          let errorData;
+          try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+          console.error('❌ API Error in handleSubmit:', { status: res.status, details: errorData });
+          throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+        }
+
+        const contentType = res.headers.get('content-type');
+        if (contentType && contentType.includes('application/json')) {
+          const actionResponse: ActionModalState = await res.json();
+          console.log('✅ Frontend: Received JSON action response (modal or complete):', actionResponse);
+          setShowActionModal(actionResponse);
+          setLoading(false);
+          return;
+        } else {
+          const reader = res.body!.getReader();
+          const decoder = new TextDecoder();
+
+          const readStream = async () => {
+            try {
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) {
+                  break;
+                }
+                const chunk = decoder.decode(value, { stream: true });
+                accumulatedContent += chunk;
+                setStreamingAssistantText(accumulatedContent);
+              }
+            } catch (readError: any) {
+              if (readError.name === 'AbortError') {
+                console.log("ℹ️ Stream read aborted during handleSubmit.");
+              } else {
+                console.error("❌ Error reading stream in handleSubmit:", readError);
+                throw readError;
+              }
+            }
+          };
+
+          await readStream();
+
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+          setStreamingAssistantText(null); // Clear streaming text after full message is added
+          setLoading(false);
+          console.log("✅ handleSubmit: Stream de respuesta del asistente finalizado.");
+
+          if (trimmedValue && trimmedValue.length > 8) {
+            console.log("ℹ️ handleSubmit: Resumiendo mensaje de usuario:", trimmedValue);
+            const summary = summarizeMessage(trimmedValue);
+            setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+          } else {
+            console.log("ℹ️ handleSubmit: No se resumió el mensaje (trimmedValue vacío o muy corto).");
+          }
+        }
+
+      } catch (error: any) {
+        console.error('❌ handleSubmit: Error catch final:', error);
+        if (error.name === 'AbortError') {
+          console.log("ℹ️ Assistant request aborted by user.");
+          if (accumulatedContent.trim().length > 0) {
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+          } else {
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.responseStopped'), isEphemeral: true }]);
+          }
+        } else {
+          console.error('❌ Error fetching stream:', error);
+          setMessages(prev => {
+            const newMessages = [...prev];
+            const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
+            const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
+            if (!accumulatedContent.trim()) {
+              newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
+            } else {
+              newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
+            }
+            return newMessages;
+          });
+        }
+        setStreamingAssistantText(null);
+        setLoading(false);
+      } finally {
+        setAttachedFiles([]);
+        setAttachedFilePreviews([]);
+        abortControllerRef.current = null;
+        console.log("🏁 handleSubmit: Función finalizada.");
       }
-      setStreamingAssistantText(null);
-      setLoading(false);
-    } finally {
-      setAttachedFiles([]);
-      setAttachedFilePreviews([]);
-      abortControllerRef.current = null;
-      console.log("🏁 handleSubmit: Función finalizada.");
-    }
   };
 
   const handleNewChat = () => {
@@ -1024,62 +1028,83 @@ stringify(modifiedArgs || originalModalState.arguments)}. Please generate a brie
             <Sparkles size={18} /> {t('echoPage.newChatButton')}
           </button>
         </div>
-
-        <div
-          style={{
-            flex: 1,
-            marginTop: '2rem',
-            overflowY: 'auto',
-            paddingRight: '0.5rem',
-            paddingBottom: '0.5rem',
-            scrollbarWidth: 'thin',
-            scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
-            WebkitOverflowScrolling: 'touch',
-          }}
-        >
-          <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1rem', color: textColor }}>{t('echoPage.historyTitle')}</h4>
-          <ul style={{ listStyle: 'none', padding: 0 }}>
-            {historyItems.map((item, idx) => (
-              <li key={idx} style={{ marginBottom: '0.75rem' }}>
-                <button
-                  onClick={() => scrollToMessage(item.index)}
-                  style={{
-                    display: 'block',
-                    width: '100%',
-                    textAlign: 'left',
-                    padding: '0.6rem 0.75rem',
-                    background: 'none',
-                    border: 'none',
-                    borderRadius: '0.5rem',
-                    color: textColor,
-                    fontSize: '0.875rem',
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    transition: 'background-color 0.2s ease, color 0.2s ease',
-                    userSelect: 'none',
-                  }}
-                  onMouseEnter={e => {
-                    e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
-                    e.currentTarget.style.color = darkMode ? '#FFFFFF' : '#1F2937';
-                  }}
-                  onMouseLeave={e => {
-                    e.currentTarget.style.backgroundColor = 'transparent';
-                    e.currentTarget.style.color = textColor;
-                  }}
-                >
-                  {item.summary}
-                </button>
-              </li>
-            ))}
-            {historyItems.length === 0 && (
-              <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
-                {t('echoPage.noHistory')}
-              </p>
-            )}
-          </ul>
+        
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', marginTop: '2rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+            <h4 style={{ fontSize: '1rem', fontWeight: 700, color: textColor }}>Echo Pro Tools</h4>
+            <Link
+              href="/dashboard/echo/protools"
+              style={{
+                fontSize: '0.875rem',
+                color: textColor,
+                textDecoration: isHoveringProTools ? 'underline' : 'none',
+                cursor: 'pointer',
+                opacity: isHoveringProTools ? 1 : 0.8,
+                transition: 'opacity 0.2s ease',
+                userSelect: 'none'
+              }}
+              onMouseEnter={() => setIsHoveringProTools(true)}
+              onMouseLeave={() => setIsHoveringProTools(false)}
+            >
+              Ver Todo
+            </Link>
+          </div>
+          
+          <div
+            style={{
+              flex: 1,
+              overflowY: 'auto',
+              paddingRight: '0.5rem',
+              paddingBottom: '0.5rem',
+              scrollbarWidth: 'thin',
+              scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+              WebkitOverflowScrolling: 'touch',
+            }}
+          >
+            <ul style={{ listStyle: 'none', padding: 0 }}>
+              {historyItems.map((item, idx) => (
+                <li key={idx} style={{ marginBottom: '0.75rem' }}>
+                  <button
+                    onClick={() => scrollToMessage(item.index)}
+                    style={{
+                      display: 'block',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '0.6rem 0.75rem',
+                      background: 'none',
+                      border: 'none',
+                      borderRadius: '0.5rem',
+                      color: textColor,
+                      fontSize: '0.875rem',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      transition: 'background-color 0.2s ease, color 0.2s ease',
+                      userSelect: 'none',
+                    }}
+                    onMouseEnter={e => {
+                      e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
+                      e.currentTarget.style.color = darkMode ? '#FFFFFF' : '#1F2937';
+                    }}
+                    onMouseLeave={e => {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                      e.currentTarget.style.color = textColor;
+                    }}
+                  >
+                    {item.summary}
+                  </button>
+                </li>
+              ))}
+              {historyItems.length === 0 && (
+                <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
+                  No hay historial de chat.
+                </p>
+              )}
+            </ul>
+          </div>
         </div>
+
       </aside>
 
       <section
@@ -1310,8 +1335,8 @@ stringify(modifiedArgs || originalModalState.arguments)}. Please generate a brie
           ))}
 
           {/* ⭐ BURBUJA DEDICADA AL STREAMING DEL ASISTENTE (SIN MÁSCARA NI DIFUMINADO) ⭐
-               Se mostrará solo si loading es true Y hay texto en streaming.
-               Ahora es un simple contenedor de texto que crece. */}
+                Se mostrará solo si loading es true Y hay texto en streaming.
+                Ahora es un simple contenedor de texto que crece. */}
           {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
             <div
               key="streaming-assistant-bubble"
@@ -1325,7 +1350,7 @@ stringify(modifiedArgs || originalModalState.arguments)}. Please generate a brie
                 borderTopRightRadius: '1.25rem',
                 maxWidth: isMobile ? '90%' : '75%', // Usar el mismo max-width que las burbujas normales
                 boxShadow: assistantBubbleShadow,
-                position: 'relative', 
+                position: 'relative',
                 fontSize: isMobile ? '0.95rem' : 'inherit',
                 wordBreak: 'break-word',
                 // No hay transiciones de opacidad o animaciones de máscara/difuminado aquí.
@@ -1596,7 +1621,7 @@ stringify(modifiedArgs || originalModalState.arguments)}. Please generate a brie
                 transition: 'all 0.2s ease',
                 opacity: 0,
                 // Assuming 'fadeInUp' is now in globals.css or another CSS file
-                animation: 'fadeInUp 0.3s forwards', 
+                animation: 'fadeInUp 0.3s forwards',
               }}
             >
               <button

@@ -2,14 +2,15 @@
 
 import { useState, useRef, useEffect } from 'react';
 // Eliminados Plus, Check, ThumbsUp, ThumbsDown, RefreshCcw, Copy de aquí ya que MessageActions los usa
-import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react'; 
+import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
-import { useLanguage } from '@/context/LanguageContext'; // ⭐ VERIFICA ESTA RUTA SI TU CONTEXTO ESTÁ EN OTRA SUBCARPETA (e.g. '@/context/language/LanguageContext') ⭐
+import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
+import Link from 'next/link';
 
 // Importar el componente MessageActions (que ya tenemos perfectamente configurado)
 import MessageActions from '@/components/dashboard/MessageActions';
@@ -49,186 +50,186 @@ import FinancialReportGeneratorModal from '@/components/dashboard/modals/Financi
 // -------------------------
 
 interface ChatMessageWithFile extends ChatMessage {
-  fileAttachments?: {
-    name: string;
-    type: string;
-    previewUrl?: string;
-  }[];
-  isEphemeral?: boolean;
-  userFeedback?: 'like' | 'dislike' | null;
+  fileAttachments?: {
+    name: string;
+    type: string;
+    previewUrl?: string;
+  }[];
+  isEphemeral?: boolean;
+  userFeedback?: 'like' | 'dislike' | null;
 }
 
 interface ModifiedToolArgs {
-  summary?: string;
-  start_time?: string;
-  end_time?: string;
-  description?: string;
-  location?: string;
-  attendees?: string[];
-  to?: string | string[];
-  subject?: string;
-  body?: string;
-  cc?: string | string[];
-  bcc?: string | string[];
-  attachments?: Array<{ filename: string; content: string }>;
-  name?: string;
-  price?: number;
-  productId?: string;
-  newStock?: number;
-  newPrice?: number;
-  file_id?: string;
-  recipient_email?: string;
-  role?: string;
-  folder_name?: string;
-  parent_folder_id?: string;
-  page_id?: string;
-  new_content?: string;
-  properties_to_update?: any;
-  // --- Expanded arguments for new modals ---
-  platform?: string;
-  category?: string;
-  limit?: number;
-  prompt?: string;
-  style?: string;
-  count?: number;
-  campaignType?: string;
-  mediaUrl?: string;
-  postType?: string;
-  contentType?: string;
-  topic?: string;
-  length?: string;
-  keywords?: string;
-  tone?: string;
-  planType?: string;
-  duration?: string;
-  specifics?: string;
-  scriptType?: string;
-  productService?: string;
-  customerProfile?: string;
-  objective?: string;
-  documentType?: string;
-  clientName?: string;
-  projectName?: string;
-  amount?: number;
-  specificTerms?: string;
-  processType?: string;
-  department?: string;
-  period?: string;
-  includeDetails?: string;
-  // ------------------------------------------
+  summary?: string;
+  start_time?: string;
+  end_time?: string;
+  description?: string;
+  location?: string;
+  attendees?: string[];
+  to?: string | string[];
+  subject?: string;
+  body?: string;
+  cc?: string | string[];
+  bcc?: string | string[];
+  attachments?: Array<{ filename: string; content: string }>;
+  name?: string;
+  price?: number;
+  productId?: string;
+  newStock?: number;
+  newPrice?: number;
+  file_id?: string;
+  recipient_email?: string;
+  role?: string;
+  folder_name?: string;
+  parent_folder_id?: string;
+  page_id?: string;
+  new_content?: string;
+  properties_to_update?: any;
+  // --- Expanded arguments for new modals ---
+  platform?: string;
+  category?: string;
+  limit?: number;
+  prompt?: string;
+  style?: string;
+  count?: number;
+  campaignType?: string;
+  mediaUrl?: string;
+  postType?: string;
+  contentType?: string;
+  topic?: string;
+  length?: string;
+  keywords?: string;
+  tone?: string;
+  planType?: string;
+  duration?: string;
+  specifics?: string;
+  scriptType?: string;
+  productService?: string;
+  customerProfile?: string;
+  objective?: string;
+  documentType?: string;
+  clientName?: string;
+  projectName?: string;
+  amount?: number;
+  specificTerms?: string;
+  processType?: string;
+  department?: string;
+  period?: string;
+  includeDetails?: string;
+  // ------------------------------------------
 }
 
 interface ActionModalManagerProps {
-  modalState: ActionModalState | null;
-  onModalAction: (
-    status: 'confirmed' | 'cancelled',
-    modifiedArgs?: ModifiedToolArgs,
-    originalModalState?: ActionModalState
-  ) => void;
-  t: (key: string, options?: Record<string, any>) => string;
+  modalState: ActionModalState | null;
+  onModalAction: (
+    status: 'confirmed' | 'cancelled',
+    modifiedArgs?: ModifiedToolArgs,
+    originalModalState?: ActionModalState
+  ) => void;
+  t: (key: string, options?: Record<string, any>) => string;
 }
 
 const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => {
-  if (!modalState) return null;
+  if (!modalState) return null;
 
-  // --- INICIO DE LA CORRECCIÓN QUIRÚRGICA ---
-  // Ahora extraemos los datos directamente del objeto `result` si existe.
-  const modalPropsFromTool = modalState.result || {};
-  const initialArgsToPass = modalPropsFromTool.initialArgs || modalState.arguments || {};
-  const actionDetailsToPass = modalPropsFromTool.actionDetails || {};
-  // --- FIN DE LA CORRECCIÓN QUIRÚRGICA ---
+  // --- INICIO DE LA CORRECCIÓN QUIRÚRGICA ---
+  // Ahora extraemos los datos directamente del objeto `result` si existe.
+  const modalPropsFromTool = modalState.result || {};
+  const initialArgsToPass = modalPropsFromTool.initialArgs || modalState.arguments || {};
+  const actionDetailsToPass = modalPropsFromTool.actionDetails || {};
+  // --- FIN DE LA CORRECCIÓN QUIRÚRGICA ---
 
-  const ModalComponents: { [key: string]: React.ComponentType<any> } = {
-    // Existing Modals
-    createGoogleCalendarEvent: CalendarEventModal,
-    createGmailDraft: GmailDraftModal,
-    createShopifyProduct: ShopifyProductModal,
-    uploadGoogleDriveFile: GoogleDriveUploadModal,
-    createInstagramPost: InstagramPostModal,
-    createFacebookPagePost: FacebookPagePostModal,
-    createLinkedInPost: LinkedInPostModal,
-    createNotionPage: NotionPageModal,
-    sendGmailEmail: SendGmailEmailModal,
-    updateShopifyProductStock: ShopifyProductStockModal,
-    updateShopifyProductPrice: ShopifyProductPriceModal,
-    shareGoogleDriveFile: GoogleDriveShareFileModal,
-    createGoogleDriveFolder: GoogleDriveCreateFolderModal,
-    updateNotionPage: NotionPageUpdateModal,
-    // --- New Modal Mappings ---
-    viralTrendFinder: ViralTrendFinderModal,
-    imageGeneration: ImageGenerationModal,
-    // Modales fusionados para tipos de email/campañas
-    campaignEmailGenerator: SendEmailCampaignModal,
-    emailNewsletterWriter: SendEmailCampaignModal,
-    emailOutreachSender: SendEmailCampaignModal,
-    abandonedCartEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
-    winBackFlowEmailGenerator: SendEmailCampaignModal,     // <-- AÑADIDO
-    postPurchaseFlowEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
-    // Merged modals for social media posts
-    facebookAdsWriter: SocialMediaPostModal,
-    facebookPostWriter: SocialMediaPostModal,
-    xPostGenerator: SocialMediaPostModal,
-    tikTokWriter: SocialMediaPostModal,
-    reelsScriptWriter: SocialMediaPostModal,
-    // Merged modals for general content generation
-    emailGenerator: ContentGeneratorModal,
-    faqGenerator: ContentGeneratorModal,
-    productManualGenerator: ContentGeneratorModal,
-    blogPostWriter: ContentGeneratorModal,
-    seoBlogWriter: ContentGeneratorModal,
-    youtubeScriptWriter: ContentGeneratorModal,
-    productDescriptionWriter: ContentGeneratorModal,
-    landingPageWriter: ContentGeneratorModal,
-    popUpTextGenerator: ContentGeneratorModal,
-    advertorialWriter: ContentGeneratorModal,
-    // Merged modals for planners
-    scheduleCreator: PlannerModal,
-    studyHelper: PlannerModal, 
-    mealPlanner: PlannerModal,
-    workoutPlanner: PlannerModal,
-    tripPlanner: PlannerModal,
-    birthdayOrganizer: PlannerModal,
-    interviewPlanner: PlannerModal,
-    // Merged modals for marketing strategies
-    marketingStrategyGenerator: MarketingStrategyModal,
-    newsletterStrategy: MarketingStrategyModal,
-    socialMediaStrategy: MarketingStrategyModal,
-    // Merged modals for sales scripts
-    coldCalling: SalesScriptGeneratorModal,
-    closingCallScriptWriter: SalesScriptGeneratorModal,
-    discoveryCallScriptWriter: SalesScriptGeneratorModal,
-    // Merged modals for business documents
-    proposalBuilder: BusinessDocumentGeneratorModal,
-    salesContractGenerator: BusinessDocumentGeneratorModal,
-    // Merged modals for HR processes
-    employeeOnboard: HRProcessCreatorModal,
-    jobDescriptionWriter: HRProcessCreatorModal,
-    incentivePlanGenerator: HRProcessCreatorModal,
-    // Merged modals for financial reports
-    financialReporter: FinancialReportGeneratorModal,
-    balanceSheetGenerator: FinancialReportGeneratorModal,
-    // ----------------------------
-  };
+  const ModalComponents: { [key: string]: React.ComponentType<any> } = {
+    // Existing Modals
+    createGoogleCalendarEvent: CalendarEventModal,
+    createGmailDraft: GmailDraftModal,
+    createShopifyProduct: ShopifyProductModal,
+    uploadGoogleDriveFile: GoogleDriveUploadModal,
+    createInstagramPost: InstagramPostModal,
+    createFacebookPagePost: FacebookPagePostModal,
+    createLinkedInPost: LinkedInPostModal,
+    createNotionPage: NotionPageModal,
+    sendGmailEmail: SendGmailEmailModal,
+    updateShopifyProductStock: ShopifyProductStockModal,
+    updateShopifyProductPrice: ShopifyProductPriceModal,
+    shareGoogleDriveFile: GoogleDriveShareFileModal,
+    createGoogleDriveFolder: GoogleDriveCreateFolderModal,
+    updateNotionPage: NotionPageUpdateModal,
+    // --- New Modal Mappings ---
+    viralTrendFinder: ViralTrendFinderModal,
+    imageGeneration: ImageGenerationModal,
+    // Modales fusionados para tipos de email/campañas
+    campaignEmailGenerator: SendEmailCampaignModal,
+    emailNewsletterWriter: SendEmailCampaignModal,
+    emailOutreachSender: SendEmailCampaignModal,
+    abandonedCartEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
+    winBackFlowEmailGenerator: SendEmailCampaignModal,   // <-- AÑADIDO
+    postPurchaseFlowEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
+    // Merged modals for social media posts
+    facebookAdsWriter: SocialMediaPostModal,
+    facebookPostWriter: SocialMediaPostModal,
+    xPostGenerator: SocialMediaPostModal,
+    tikTokWriter: SocialMediaPostModal,
+    reelsScriptWriter: SocialMediaPostModal,
+    // Merged modals for general content generation
+    emailGenerator: ContentGeneratorModal,
+    faqGenerator: ContentGeneratorModal,
+    productManualGenerator: ContentGeneratorModal,
+    blogPostWriter: ContentGeneratorModal,
+    seoBlogWriter: ContentGeneratorModal,
+    youtubeScriptWriter: ContentGeneratorModal,
+    productDescriptionWriter: ContentGeneratorModal,
+    landingPageWriter: ContentGeneratorModal,
+    popUpTextGenerator: ContentGeneratorModal,
+    advertorialWriter: ContentGeneratorModal,
+    // Merged modals for planners
+    scheduleCreator: PlannerModal,
+    studyHelper: PlannerModal,
+    mealPlanner: PlannerModal,
+    workoutPlanner: PlannerModal,
+    tripPlanner: PlannerModal,
+    birthdayOrganizer: PlannerModal,
+    interviewPlanner: PlannerModal,
+    // Merged modals for marketing strategies
+    marketingStrategyGenerator: MarketingStrategyModal,
+    newsletterStrategy: MarketingStrategyModal,
+    socialMediaStrategy: MarketingStrategyModal,
+    // Merged modals for sales scripts
+    coldCalling: SalesScriptGeneratorModal,
+    closingCallScriptWriter: SalesScriptGeneratorModal,
+    discoveryCallScriptWriter: SalesScriptGeneratorModal,
+    // Merged modals for business documents
+    proposalBuilder: BusinessDocumentGeneratorModal,
+    salesContractGenerator: BusinessDocumentGeneratorModal,
+    // Merged modals for HR processes
+    employeeOnboard: HRProcessCreatorModal,
+    jobDescriptionWriter: HRProcessCreatorModal,
+    incentivePlanGenerator: HRProcessCreatorModal,
+    // Merged modals for financial reports
+    financialReporter: FinancialReportGeneratorModal,
+    balanceSheetGenerator: FinancialReportGeneratorModal,
+    // ----------------------------
+  };
 
-  const SpecificModal = ModalComponents[modalState.functionName];
+  const SpecificModal = ModalComponents[modalState.functionName];
 
-  if (!SpecificModal) {
-    console.warn(`No modal component defined for function: ${modalState.functionName}. Closing modal.`);
-    return null;
-  }
+  if (!SpecificModal) {
+    console.warn(`No modal component defined for function: ${modalState.functionName}. Closing modal.`);
+    return null;
+  }
 
-  const detailsToPass = modalState.result && modalState.result.action_details ? modalState.result.action_details : {};
+  const detailsToPass = modalState.result && modalState.result.action_details ? modalState.result.action_details : {};
 
-  return (
-    <SpecificModal
-      isOpen={true}
-      onConfirm={(modifiedArgs: ModifiedToolArgs) => onModalAction('confirmed', modifiedArgs, modalState)}
-      onCancel={() => onModalAction('cancelled', undefined, modalState)}
-      actionDetails={actionDetailsToPass}
-      initialArgs={initialArgsToPass} // Se usará `initialArgsToPass` que extrae los datos del `result`
-      t={t}
-    />
-  );
+  return (
+    <SpecificModal
+      isOpen={true}
+      onConfirm={(modifiedArgs: ModifiedToolArgs) => onModalAction('confirmed', modifiedArgs, modalState)}
+      onCancel={() => onModalAction('cancelled', undefined, modalState)}
+      actionDetails={detailsToPass}
+      initialArgs={initialArgsToPass}
+      t={t}
+    />
+  );
 };
 
 // --- Componente principal de la página de Tariq ---
@@ -256,9 +257,10 @@ export default function TariqPage() {
   const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
 
   const abortControllerRef = useRef<AbortController | null>(null);
-
-  // ⭐ ELIMINADO: saveAnimationStatus ya no se gestiona aquí, sino en MessageActions.tsx
-  // const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
+  
+  // Nuevo estado para el hover del botón "Ver Todo"
+  const [isHoveringProTools, setIsHoveringProTools] = useState(false);
+  
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
@@ -510,7 +512,7 @@ export default function TariqPage() {
             };
         }
 
-        const res = await fetch('/api/tariq', { // ⭐ CAMBIO/AJUSTE IMPLEMENTADO: Ruta a /api/tariq ⭐
+        const res = await fetch('/api/tariq', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(requestBody),
@@ -592,56 +594,56 @@ export default function TariqPage() {
 
   // Manejador para el envío del formulario de chat
   const handleSubmit = async (e: React.FormEvent) => {
-  e.preventDefault();
-  setShowActionModal(null); // Limpiar cualquier modal activo
-  const value = inputRef.current?.value.trim();
-  const trimmedValue = value || '';
+    e.preventDefault();
+    setShowActionModal(null); // Limpiar cualquier modal activo
+    const value = inputRef.current?.value.trim();
+    const trimmedValue = value || '';
 
-  if (!trimmedValue && attachedFiles.length === 0) return;
+    if (!trimmedValue && attachedFiles.length === 0) return;
 
-  if (!isLoaded || !user || !user.id) {
-      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
-      console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
-      return;
-  }
-  const currentUserId = user.id;
+    if (!isLoaded || !user || !user.id) {
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
+        console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
+        return;
+    }
+    const currentUserId = user.id;
 
-  let userMessage: ChatMessageWithFile;
-  const contentParts: ContentPart[] = [];
-  const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
-  const filesToSend: { base64: string; name: string; type: string; }[] = [];
+    let userMessage: ChatMessageWithFile;
+    const contentParts: ContentPart[] = [];
+    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
+    const filesToSend: { base64: string; name: string; type: string; }[] = [];
 
-  if (trimmedValue) {
-      contentParts.push({ type: 'text', text: trimmedValue });
-  }
+    if (trimmedValue) {
+        contentParts.push({ type: 'text', text: trimmedValue });
+    }
 
-  // Lógica de procesamiento de archivos...
+    // Lógica de procesamiento de archivos...
 
-  userMessage = {
-      role: 'user',
-      content: contentParts,
-      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
-  };
+    userMessage = {
+        role: 'user',
+        content: contentParts,
+        fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
+    };
 
-  setMessages(prev => [...prev, userMessage]);
+    setMessages(prev => [...prev, userMessage]);
 
-  // --- SOLUCIÓN PARA QUE LA BARRA DE BÚSQUEDA VUELVA A LA ALTURA PREDETERMINADA ---
-  if (inputRef.current) {
-    // 1. Limpia el valor del textarea
-    inputRef.current.value = '';
-    // 2. Resetea la altura forzándola a 'auto'
-    inputRef.current.style.height = 'auto';
-    // 3. Opcional, pero recomendado: establece explícitamente el número de filas a 1
-    inputRef.current.rows = 1;
-  }
-  // --------------------------------------------------------------------------------
+    // --- SOLUCIÓN PARA QUE LA BARRA DE BÚSQUEDA VUELVA A LA ALTURA PREDETERMINADA ---
+    if (inputRef.current) {
+        // 1. Limpia el valor del textarea
+        inputRef.current.value = '';
+        // 2. Resetea la altura forzándola a 'auto'
+        inputRef.current.style.height = 'auto';
+        // 3. Opcional, pero recomendado: establece explícitamente el número de filas a 1
+        inputRef.current.rows = 1;
+    }
+    // --------------------------------------------------------------------------------
 
-  setAttachedFiles([]);
-  setAttachedFilePreviews([]);
+    setAttachedFiles([]);
+    setAttachedFilePreviews([]);
 
-  setLoading(true);
-  setStreamingAssistantText(null);
-  
+    setLoading(true);
+    setStreamingAssistantText(null);
+    
     let accumulatedContent = '';
 
     const controller = new AbortController();
@@ -665,7 +667,6 @@ export default function TariqPage() {
       if (filesToSend.length > 0) {
         body.files = filesToSend;
       }
-
 
       const res = await fetch('/api/tariq', {
         method: 'POST',
@@ -762,7 +763,6 @@ export default function TariqPage() {
       { role: 'tariq', content: t('tariqPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
-    // No es necesario setSaveAnimationStatus aquí
     setStreamingAssistantText(null);
     setAttachedFiles([]);
     setAttachedFilePreviews([]);
@@ -993,60 +993,80 @@ export default function TariqPage() {
           </button>
         </div>
 
-        {/* History Section within Sidebar */}
-        <div
-          style={{
-            flex: 1,
-            marginTop: '2rem',
-            overflowY: 'auto',
-            paddingRight: '0.5rem',
-            scrollbarWidth: 'thin',
-            scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
-            WebkitOverflowScrolling: 'touch',
-          }}
-        >
-          <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1rem', color: textColor }}>{t('tariqPage.historyTitle')}</h4>
-          <ul style={{ listStyle: 'none', padding: 0 }}>
-            {historyItems.map((item, idx) => (
-              <li key={idx} style={{ marginBottom: '0.75rem' }}>
-                <button
-                  onClick={() => scrollToMessage(item.index)}
-                  style={{
-                    display: 'block',
-                    width: '100%',
-                    textAlign: 'left',
-                    padding: '0.6rem 0.75rem',
-                    background: 'none',
-                    border: 'none',
-                    borderRadius: '0.5rem',
-                    color: textColor,
-                    fontSize: '0.875rem',
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    transition: 'background-color 0.2s ease, color 0.2s ease',
-                    userSelect: 'none',
-                  }}
-                  onMouseEnter={e => {
-                    e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
-                    e.currentTarget.style.color = darkMode ? '#FFFFFF' : '#1F2937';
-                  }}
-                  onMouseLeave={e => {
-                    e.currentTarget.style.backgroundColor = 'transparent';
-                    e.currentTarget.style.color = textColor;
-                  }}
-                >
-                  {item.summary}
-                </button>
-              </li>
-            ))}
-            {historyItems.length === 0 && (
-              <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
-                {t('tariqPage.noHistory')}
-              </p>
-            )}
-          </ul>
+        {/* Pro Tools Section */}
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', marginTop: '2rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+            <h4 style={{ fontSize: '1rem', fontWeight: 700, color: textColor }}>Tariq Pro Tools</h4>
+            <Link
+              href="/dashboard/tariq/protools"
+              style={{
+                fontSize: '0.875rem',
+                color: textColor,
+                textDecoration: isHoveringProTools ? 'underline' : 'none',
+                cursor: 'pointer',
+                opacity: isHoveringProTools ? 1 : 0.8,
+                transition: 'opacity 0.2s ease',
+                userSelect: 'none'
+              }}
+              onMouseEnter={() => setIsHoveringProTools(true)}
+              onMouseLeave={() => setIsHoveringProTools(false)}
+            >
+              Ver Todo
+            </Link>
+          </div>
+
+          <div
+            style={{
+              flex: 1,
+              overflowY: 'auto',
+              paddingRight: '0.5rem',
+              paddingBottom: '0.5rem',
+              scrollbarWidth: 'thin',
+              scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+            }}
+          >
+            <ul style={{ listStyle: 'none', padding: 0 }}>
+              {historyItems.map((item, idx) => (
+                <li key={idx} style={{ marginBottom: '0.75rem' }}>
+                  <button
+                    onClick={() => scrollToMessage(item.index)}
+                    style={{
+                      display: 'block',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '0.6rem 0.75rem',
+                      background: 'none',
+                      border: 'none',
+                      borderRadius: '0.5rem',
+                      color: textColor,
+                      fontSize: '0.875rem',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      transition: 'background-color 0.2s ease, color 0.2s ease',
+                      userSelect: 'none',
+                    }}
+                    onMouseEnter={e => {
+                      e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
+                      e.currentTarget.style.color = darkMode ? '#FFFFFF' : '#1F2937';
+                    }}
+                    onMouseLeave={e => {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                      e.currentTarget.style.color = textColor;
+                    }}
+                  >
+                    {item.summary}
+                  </button>
+                </li>
+              ))}
+              {historyItems.length === 0 && (
+                <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
+                  No hay historial de chat.
+                </p>
+              )}
+            </ul>
+          </div>
         </div>
       </aside>
 
@@ -1109,8 +1129,8 @@ export default function TariqPage() {
                 flexDirection: 'column',
                 gap: '0.5rem',
                 alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'), // Ancho para mensajes efímeros vs. normales
-                width: msg.isEphemeral ? 'fit-content' : 'auto', // Ajuste de ancho para efímeros
+                maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'),
+                width: msg.isEphemeral ? 'fit-content' : 'auto',
               }}
             >
               {/* Bloque para MÚLTIPLES adjuntos enviados */}
@@ -1203,9 +1223,9 @@ export default function TariqPage() {
                       alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
                       background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg, // Aplicado el nuevo fondo sutil
                       color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
-                      padding: msg.role === 'user' ? '0.75rem 1rem' : '0', // Padding 0 para mensajes del asistente
-                      borderRadius: msg.role === 'user' ? '1.25rem' : '0', // BorderRadius 0 para mensajes del asistente
-                      borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0',
+                      padding: '0.75rem 1rem',
+                      borderRadius: '1.25rem',
+                      borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
                       borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
                       maxWidth: '100%',
                       boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, // Aplicada la nueva sombra sutil
@@ -1246,14 +1266,14 @@ export default function TariqPage() {
                       if (textContent) {
                         setMessages(prev => prev.filter((_, idx) => idx < i));
                         if (inputRef.current) {
-                           inputRef.current.value = textContent;
-                           handleSubmit({ preventDefault: () => {} } as React.FormEvent);
+                          inputRef.current.value = textContent;
+                          handleSubmit({ preventDefault: () => { } } as React.FormEvent);
                         }
                       } else {
                         alert(t('tariqPage.noPreviousTextMessageToRegenerate') || "No hay mensaje de texto anterior para regenerar.");
                       }
                     } else {
-                        alert(t('tariqPage.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar.");
+                      alert(t('tariqPage.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar.");
                     }
                   }}
                   onShare={(contentToShare) => {
@@ -1283,24 +1303,26 @@ export default function TariqPage() {
 
           {/* Renderizado condicional del texto de streaming EN VIVO (fuera del map) */}
           {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
-              <div
-                key="streaming-message-tariq" // Clave única para el mensaje de streaming
-                style={{
-                  alignSelf: 'flex-start',
-                  background: assistantBubbleBg,
-                  color: assistantBubbleText,
-                  padding: '0', // Sin padding para streaming
-                  borderRadius: '0', // Sin border-radius para streaming
-                  maxWidth: '100%',
-                  boxShadow: assistantBubbleShadow,
-                  position: 'relative',
-                  transition: 'all 0.2s ease',
-                  fontSize: isMobile ? '0.95rem' : 'inherit',
-                  wordBreak: 'break-word',
-                }}
-              >
-                <MarkdownMessage text={streamingAssistantText} />
-              </div>
+            <div
+              key="streaming-message-tariq"
+              style={{
+                alignSelf: 'flex-start',
+                background: assistantBubbleBg,
+                color: assistantBubbleText,
+                padding: '0.75rem 1rem',
+                borderRadius: '1.25rem',
+                borderTopLeftRadius: '0.5rem',
+                borderTopRightRadius: '1.25rem',
+                maxWidth: '100%',
+                boxShadow: assistantBubbleShadow,
+                position: 'relative',
+                transition: 'all 0.2s ease',
+                fontSize: isMobile ? '0.95rem' : 'inherit',
+                wordBreak: 'break-word',
+              }}
+            >
+              <MarkdownMessage text={streamingAssistantText} />
+            </div>
           )}
 
           {loading && streamingAssistantText === null && !showActionModal && (
@@ -1318,7 +1340,7 @@ export default function TariqPage() {
                 gap: '0.5rem',
                 alignItems: 'center',
                 justifyContent: 'center',
-                whiteSpace: 'nowrap', // Added to keep dots on one line
+                whiteSpace: 'nowrap',
               }}
             >
               <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
@@ -1353,7 +1375,7 @@ export default function TariqPage() {
             ref={fileInputRef}
             onChange={onFileChange}
             style={{ display: 'none' }}
-            multiple // Permite la selección de múltiples archivos
+            multiple
           />
 
           {/* Previsualización de archivos adjuntos (si hay alguno) */}
@@ -1458,7 +1480,7 @@ export default function TariqPage() {
               ref={inputRef}
               name="msg"
               placeholder={t('tariqPage.typeQuestionPlaceholder')}
-              disabled={loading || !!showActionModal} // Disable if modal is open
+              disabled={loading || !!showActionModal}
               rows={1}
               style={{
                 flex: 1,
@@ -1501,19 +1523,19 @@ export default function TariqPage() {
                   ? handleCancelResponse
                   : handleSubmit
               }
-              disabled={!!showActionModal} // Button is ONLY disabled if action modal is open
+              disabled={!!showActionModal}
               style={{
-                background: tariqGradient, // Use Tariq's gradient for send button
+                background: tariqGradient,
                 color: '#fff',
                 border: 'none',
                 padding: '0.8rem',
                 borderRadius: loading || streamingAssistantText !== null ? '0.75rem' : '50%',
-                width: '48px', // Increased size
-                height: '48px', // Increased size
+                width: '48px',
+                height: '48px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                cursor: !!showActionModal ? 'not-allowed' : 'pointer', // Pointer cursor always unless modal is open
+                cursor: !!showActionModal ? 'not-allowed' : 'pointer',
                 boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                 transition: 'all 0.2s ease',
                 flexShrink: 0,

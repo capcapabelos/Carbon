@@ -7,8 +7,9 @@ import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
-import { useLanguage } from '@/context/LanguageContext'; // Asegúrate de que esta ruta sea la correcta
+import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
+import Link from 'next/link';
 
 // Importar el nuevo componente MessageActions
 import MessageActions from '@/components/dashboard/MessageActions';
@@ -154,7 +155,7 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     emailNewsletterWriter: SendEmailCampaignModal,
     emailOutreachSender: SendEmailCampaignModal,
     abandonedCartEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
-    winBackFlowEmailGenerator: SendEmailCampaignModal,     // <-- AÑADIDO
+    winBackFlowEmailGenerator: SendEmailCampaignModal,   // <-- AÑADIDO
     postPurchaseFlowEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
     // Merged modals for social media posts
     facebookAdsWriter: SocialMediaPostModal,
@@ -175,7 +176,7 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     advertorialWriter: ContentGeneratorModal,
     // Merged modals for planners
     scheduleCreator: PlannerModal,
-    studyHelper: PlannerModal, 
+    studyHelper: PlannerModal,
     mealPlanner: PlannerModal,
     workoutPlanner: PlannerModal,
     tripPlanner: PlannerModal,
@@ -249,8 +250,9 @@ export default function CiroPage() {
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  // ⭐ ELIMINADO: saveAnimationStatus ya no se gestiona aquí, sino en MessageActions.tsx
-  // const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
+  // Nuevo estado para el hover del botón "Ver Todo"
+  const [isHoveringProTools, setIsHoveringProTools] = useState(false);
+
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
@@ -407,9 +409,9 @@ export default function CiroPage() {
     setShowActionModal(null);
 
     if (!user || !user.id || !originalModalState) {
-        console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante para generar respuesta tras confirmación/cancelación.');
-        setLoading(false);
-        return;
+      console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante para generar respuesta tras confirmación/cancelación.');
+      setLoading(false);
+      return;
     }
 
     setLoading(true);
@@ -423,210 +425,210 @@ export default function CiroPage() {
 
     const filesToSendProcessed: { base64: string; name: string; type: string; }[] = [];
     if (attachedFiles.length > 0) {
-        const fileReadingPromises = attachedFiles.map(file => {
-            return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                    const base64Content = reader.result as string;
-                    resolve({
-                        base64: base64Content,
-                        name: file.name,
-                        type: file.type,
-                        previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
-                    });
-                };
-                reader.onerror = reject;
-                reader.readAsDataURL(file);
+      const fileReadingPromises = attachedFiles.map(file => {
+        return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const base64Content = reader.result as string;
+            resolve({
+              base64: base64Content,
+              name: file.name,
+              type: file.type,
+              previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
             });
+          };
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
         });
-        const resolvedFiles = await Promise.all(fileReadingPromises);
-        resolvedFiles.forEach(fileData => {
-            filesToSendProcessed.push({
-                base64: fileData.base64,
-                name: fileData.name,
-                type: fileData.type,
-            });
+      });
+      const resolvedFiles = await Promise.all(fileReadingPromises);
+      resolvedFiles.forEach(fileData => {
+        filesToSendProcessed.push({
+          base64: fileData.base64,
+          name: fileData.name,
+          type: fileData.type,
         });
+      });
     }
 
     try {
-        const prevHistory = messages.slice(-10)
-            .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-            .map(m => ({
-                role: m.role,
-                content: typeof m.content === 'string'
-                    ? m.content
-                    : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-            }));
+      const prevHistory = messages.slice(-10)
+        .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+        .map(m => ({
+          role: m.role,
+          content: typeof m.content === 'string'
+            ? m.content
+            : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+        }));
 
-        let requestBody: {
-            prompt: string;
-            userId: string;
-            history: any[];
-            files?: { base64: string; name: string; type: string; }[];
-            isModalConfirmation?: boolean;
-            isModalCancelled?: boolean;
-            confirmedAction?: {
-                functionName: string;
-                arguments: ModifiedToolArgs;
-            };
+      let requestBody: {
+        prompt: string;
+        userId: string;
+        history: any[];
+        files?: { base64: string; name: string; type: string; }[];
+        isModalConfirmation?: boolean;
+        isModalCancelled?: boolean;
+        confirmedAction?: {
+          functionName: string;
+          arguments: ModifiedToolArgs;
         };
+      };
 
-        if (status === 'cancelled') {
-            console.log("ℹ️ Frontend: Acción de modal CANCELADA por el usuario. Notificando al backend.");
-            requestBody = {
-                prompt: `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}' con los detalles preliminares: ${JSON.stringify(originalModalState.arguments)}.`,
-                userId: currentUserId,
-                history: prevHistory,
-                isModalCancelled: true,
-            };
-        } else { // status === 'confirmed'
-            console.log("ℹ️ Frontend: Acción de modal CONFIRMADA por el usuario. Enviando argumentos modificados al backend.");
-            const internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
+      if (status === 'cancelled') {
+        console.log("ℹ️ Frontend: Acción de modal CANCELADA por el usuario. Notificando al backend.");
+        requestBody = {
+          prompt: `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}' con los detalles preliminares: ${JSON.stringify(originalModalState.arguments)}.`,
+          userId: currentUserId,
+          history: prevHistory,
+          isModalCancelled: true,
+        };
+      } else { // status === 'confirmed'
+        console.log("ℹ️ Frontend: Acción de modal CONFIRMADA por el usuario. Enviando argumentos modificados al backend.");
+        const internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
 
-            requestBody = {
-                prompt: internalPrompt,
-                userId: currentUserId,
-                history: prevHistory,
-                isModalConfirmation: true,
-                confirmedAction: {
-                    functionName: originalModalState.functionName,
-                    arguments: modifiedArgs || originalModalState.arguments,
-                },
-                files: filesToSendProcessed,
-            };
-        }
+        requestBody = {
+          prompt: internalPrompt,
+          userId: currentUserId,
+          history: prevHistory,
+          isModalConfirmation: true,
+          confirmedAction: {
+            functionName: originalModalState.functionName,
+            arguments: modifiedArgs || originalModalState.arguments,
+          },
+          files: filesToSendProcessed,
+        };
+      }
 
-        const res = await fetch('/api/ciro', { // ⭐ MODIFICADO: Ruta a /api/ciro ⭐
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(requestBody),
-            signal: controller.signal,
-        });
+      const res = await fetch('/api/ciro', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestBody),
+        signal: controller.signal,
+      });
 
-        if (!res.ok) {
-            let errorData;
-            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
-            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
-        }
+      if (!res.ok) {
+        let errorData;
+        try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+        throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+      }
 
-        const contentType = res.headers.get('content-type');
-        if (contentType && contentType.includes('application/json')) {
-            const actionResponse: ActionModalState = await res.json();
-            console.log('✅ Frontend: Recibida respuesta JSON de acción (FULL OBJECT):', actionResponse);
-            setShowActionModal(actionResponse);
-            setLoading(false);
-            return;
-        } else {
-            const reader = res.body!.getReader();
-            const decoder = new TextDecoder();
+      const contentType = res.headers.get('content-type');
+      if (contentType && contentType.includes('application/json')) {
+        const actionResponse: ActionModalState = await res.json();
+        console.log('✅ Frontend: Recibida respuesta JSON de acción (FULL OBJECT):', actionResponse);
+        setShowActionModal(actionResponse);
+        setLoading(false);
+        return;
+      } else {
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
 
-            const readStream = async () => {
-              try {
-                while (true) {
-                  const { done, value } = await reader.read();
-                  if (done) { break; }
-                  const chunk = decoder.decode(value, { stream: true });
-                  accumulatedContent += chunk;
-                  setStreamingAssistantText(accumulatedContent);
-                }
-              } catch (readError: any) {
-                if (readError.name === 'AbortError') {
-                  console.log("ℹ️ Lectura del stream abortada durante handleModalCloseAndAssistantResponse.");
-                } else {
-                  throw readError;
-                }
-              }
-            };
-            await readStream();
-
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-            setStreamingAssistantText(null);
-            setLoading(false);
-        }
-    } catch (error: any) {
-        if (error.name === 'AbortError') {
-            console.log("ℹ️ Solicitud de asistente abortada por el usuario.");
-            if (accumulatedContent.trim().length > 0) {
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-            } else {
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('ciroPage.responseStopped'), isEphemeral: true }]);
+        const readStream = async () => {
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) { break; }
+              const chunk = decoder.decode(value, { stream: true });
+              accumulatedContent += chunk;
+              setStreamingAssistantText(accumulatedContent);
             }
-        } else {
-            console.error('❌ Error generating assistant response after modal:', error);
-            setMessages(prev => {
-                const newMessages = [...prev];
-                const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
-                const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
-                if (!accumulatedContent.trim()) {
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
-                } else {
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
-                }
-                return newMessages;
-            });
-        }
+          } catch (readError: any) {
+            if (readError.name === 'AbortError') {
+              console.log("ℹ️ Lectura del stream abortada durante handleModalCloseAndAssistantResponse.");
+            } else {
+              throw readError;
+            }
+          }
+        };
+        await readStream();
+
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
         setStreamingAssistantText(null);
         setLoading(false);
+      }
+    } catch (error: any) {
+      if (error.name === 'AbortError') {
+        console.log("ℹ️ Solicitud de asistente abortada por el usuario.");
+        if (accumulatedContent.trim().length > 0) {
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        } else {
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('ciroPage.responseStopped'), isEphemeral: true }]);
+        }
+      } else {
+        console.error('❌ Error generating assistant response after modal:', error);
+        setMessages(prev => {
+          const newMessages = [...prev];
+          const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
+          const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
+          if (!accumulatedContent.trim()) {
+            newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
+          } else {
+            newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
+          }
+          return newMessages;
+        });
+      }
+      setStreamingAssistantText(null);
+      setLoading(false);
     } finally {
-        setAttachedFiles([]);
-        setAttachedFilePreviews([]);
-        abortControllerRef.current = null;
+      setAttachedFiles([]);
+      setAttachedFilePreviews([]);
+      abortControllerRef.current = null;
     }
   };
 
 
   // Manejador para el envío del formulario de chat
- const handleSubmit = async (e: React.FormEvent) => {
-  e.preventDefault();
-  setShowActionModal(null); // Limpiar cualquier modal activo
-  const value = inputRef.current?.value.trim();
-  const trimmedValue = value || '';
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setShowActionModal(null); // Limpiar cualquier modal activo
+    const value = inputRef.current?.value.trim();
+    const trimmedValue = value || '';
 
-  if (!trimmedValue && attachedFiles.length === 0) return;
+    if (!trimmedValue && attachedFiles.length === 0) return;
 
-  if (!isLoaded || !user || !user.id) {
+    if (!isLoaded || !user || !user.id) {
       setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
       console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
       return;
-  }
-  const currentUserId = user.id;
+    }
+    const currentUserId = user.id;
 
-  let userMessage: ChatMessageWithFile;
-  const contentParts: ContentPart[] = [];
-  const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
-  const filesToSend: { base64: string; name: string; type: string; }[] = [];
+    let userMessage: ChatMessageWithFile;
+    const contentParts: ContentPart[] = [];
+    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
+    const filesToSend: { base64: string; name: string; type: string; }[] = [];
 
-  if (trimmedValue) {
+    if (trimmedValue) {
       contentParts.push({ type: 'text', text: trimmedValue });
-  }
+    }
 
-  // Lógica de procesamiento de archivos...
+    // Lógica de procesamiento de archivos...
 
-  userMessage = {
+    userMessage = {
       role: 'user',
       content: contentParts,
       fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
-  };
+    };
 
-  setMessages(prev => [...prev, userMessage]);
+    setMessages(prev => [...prev, userMessage]);
 
-  // --- SOLUCIÓN PARA QUE LA BARRA DE BÚSQUEDA VUELVA A LA ALTURA PREDETERMINADA ---
-  if (inputRef.current) {
-    // 1. Limpia el valor del textarea
-    inputRef.current.value = '';
-    // 2. Resetea la altura forzándola a 'auto'
-    inputRef.current.style.height = 'auto';
-    // 3. Opcional, pero recomendado: establece explícitamente el número de filas a 1
-    inputRef.current.rows = 1;
-  }
-  // --------------------------------------------------------------------------------
+    // --- SOLUCIÓN PARA QUE LA BARRA DE BÚSQUEDA VUELVA A LA ALTURA PREDETERMINADA ---
+    if (inputRef.current) {
+      // 1. Limpia el valor del textarea
+      inputRef.current.value = '';
+      // 2. Resetea la altura forzándola a 'auto'
+      inputRef.current.style.height = 'auto';
+      // 3. Opcional, pero recomendado: establece explícitamente el número de filas a 1
+      inputRef.current.rows = 1;
+    }
+    // --------------------------------------------------------------------------------
 
-  setAttachedFiles([]);
-  setAttachedFilePreviews([]);
+    setAttachedFiles([]);
+    setAttachedFilePreviews([]);
 
-  setLoading(true);
-  setStreamingAssistantText(null);
+    setLoading(true);
+    setStreamingAssistantText(null);
 
     let accumulatedContent = '';
 
@@ -653,7 +655,7 @@ export default function CiroPage() {
       }
 
 
-      const res = await fetch('/api/ciro', { // ⭐ MODIFICADO: Ruta a /api/ciro ⭐
+      const res = await fetch('/api/ciro', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -747,16 +749,14 @@ export default function CiroPage() {
       { role: 'ciro', content: t('ciroPage.initialGreeting', { assistantName: assistantName }) },
     ]);
     setHistoryItems([]);
-    // ⭐ ELIMINADO: setSaveAnimationStatus ya no se gestiona aquí ⭐
-    // setSaveAnimationStatus({});
     setStreamingAssistantText(null);
     setAttachedFiles([]);
     setAttachedFilePreviews([]);
     setSelectedImage(null);
     setShowActionModal(null);
     if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-        abortControllerRef.current = null;
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
     }
     if (isMobile) {
       setShowMobileSidebar(false);
@@ -976,60 +976,80 @@ export default function CiroPage() {
           </button>
         </div>
 
-        {/* History Section within Sidebar */}
-        <div
-          style={{
-            flex: 1,
-            marginTop: '2rem',
-            overflowY: 'auto',
-            paddingRight: '0.5rem',
-            scrollbarWidth: 'thin',
-            scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
-            WebkitOverflowScrolling: 'touch',
-          }}
-        >
-          <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1rem', color: textColor }}>{t('ciroPage.historyTitle')}</h4>
-          <ul style={{ listStyle: 'none', padding: 0 }}>
-            {historyItems.map((item, idx) => (
-              <li key={idx} style={{ marginBottom: '0.75rem' }}>
-                <button
-                  onClick={() => scrollToMessage(item.index)}
-                  style={{
-                    display: 'block',
-                    width: '100%',
-                    textAlign: 'left',
-                    padding: '0.6rem 0.75rem',
-                    background: 'none',
-                    border: 'none',
-                    borderRadius: '0.5rem',
-                    color: textColor,
-                    fontSize: '0.875rem',
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    transition: 'background-color 0.2s ease, color 0.2s ease',
-                    userSelect: 'none',
-                  }}
-                  onMouseEnter={e => {
-                    e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
-                    e.currentTarget.style.color = darkMode ? '#FFFFFF' : '#1F2937';
-                  }}
-                  onMouseLeave={e => {
-                    e.currentTarget.style.backgroundColor = 'transparent';
-                    e.currentTarget.style.color = textColor;
-                  }}
-                >
-                  {item.summary}
-                </button>
-              </li>
-            ))}
-            {historyItems.length === 0 && (
-              <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
-                {t('ciroPage.noHistory')}
-              </p>
-            )}
-          </ul>
+        {/* Pro Tools Section */}
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', marginTop: '2rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+            <h4 style={{ fontSize: '1rem', fontWeight: 700, color: textColor }}>Ciro Pro Tools</h4>
+            <Link
+              href="/dashboard/ciro/protools"
+              style={{
+                fontSize: '0.875rem',
+                color: textColor,
+                textDecoration: isHoveringProTools ? 'underline' : 'none',
+                cursor: 'pointer',
+                opacity: isHoveringProTools ? 1 : 0.8,
+                transition: 'opacity 0.2s ease',
+                userSelect: 'none'
+              }}
+              onMouseEnter={() => setIsHoveringProTools(true)}
+              onMouseLeave={() => setIsHoveringProTools(false)}
+            >
+              Ver Todo
+            </Link>
+          </div>
+
+          <div
+            style={{
+              flex: 1,
+              overflowY: 'auto',
+              paddingRight: '0.5rem',
+              paddingBottom: '0.5rem',
+              scrollbarWidth: 'thin',
+              scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+            }}
+          >
+            <ul style={{ listStyle: 'none', padding: 0 }}>
+              {historyItems.map((item, idx) => (
+                <li key={idx} style={{ marginBottom: '0.75rem' }}>
+                  <button
+                    onClick={() => scrollToMessage(item.index)}
+                    style={{
+                      display: 'block',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '0.6rem 0.75rem',
+                      background: 'none',
+                      border: 'none',
+                      borderRadius: '0.5rem',
+                      color: textColor,
+                      fontSize: '0.875rem',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      transition: 'background-color 0.2s ease, color 0.2s ease',
+                      userSelect: 'none',
+                    }}
+                    onMouseEnter={e => {
+                      e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
+                      e.currentTarget.style.color = darkMode ? '#FFFFFF' : '#1F2937';
+                    }}
+                    onMouseLeave={e => {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                      e.currentTarget.style.color = textColor;
+                    }}
+                  >
+                    {item.summary}
+                  </button>
+                </li>
+              ))}
+              {historyItems.length === 0 && (
+                <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
+                  No hay historial de chat.
+                </p>
+              )}
+            </ul>
+          </div>
         </div>
       </aside>
 
@@ -1150,7 +1170,6 @@ export default function CiroPage() {
                           color: textColor,
                           fontSize: '0.9rem',
                         }}>
-                          {/* Usar Paperclip genérico en lugar de iconos específicos */}
                           <Paperclip size={24} color={primaryColor} />
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {attachment.name}
@@ -1229,14 +1248,14 @@ export default function CiroPage() {
                       if (textContent) {
                         setMessages(prev => prev.filter((_, idx) => idx < i));
                         if (inputRef.current) {
-                           inputRef.current.value = textContent;
-                           handleSubmit({ preventDefault: () => {} } as React.FormEvent);
+                          inputRef.current.value = textContent;
+                          handleSubmit({ preventDefault: () => { } } as React.FormEvent);
                         }
                       } else {
                         alert(t('ciroPage.noPreviousTextMessageToRegenerate') || "No hay mensaje de texto anterior para regenerar.");
                       }
                     } else {
-                        alert(t('ciroPage.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar.");
+                      alert(t('ciroPage.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar.");
                     }
                   }}
                   onShare={(contentToShare) => {
@@ -1266,24 +1285,26 @@ export default function CiroPage() {
 
           {/* Renderizado condicional del texto de streaming EN VIVO (fuera del map) */}
           {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
-              <div
-                key="streaming-message-ciro"
-                style={{
-                  alignSelf: 'flex-start',
-                  background: assistantBubbleBg,
-                  color: assistantBubbleText,
-                  padding: '0',
-                  borderRadius: '0',
-                  maxWidth: '100%',
-                  boxShadow: assistantBubbleShadow,
-                  position: 'relative',
-                  transition: 'all 0.2s ease',
-                  fontSize: isMobile ? '0.95rem' : 'inherit',
-                  wordBreak: 'break-word',
-                }}
-              >
-                <MarkdownMessage text={streamingAssistantText} />
-              </div>
+            <div
+              key="streaming-message-ciro"
+              style={{
+                alignSelf: 'flex-start',
+                background: assistantBubbleBg,
+                color: assistantBubbleText,
+                padding: '0.75rem 1rem',
+                borderRadius: '1.25rem',
+                borderTopLeftRadius: '0.5rem',
+                borderTopRightRadius: '1.25rem',
+                maxWidth: '100%',
+                boxShadow: assistantBubbleShadow,
+                position: 'relative',
+                transition: 'all 0.2s ease',
+                fontSize: isMobile ? '0.95rem' : 'inherit',
+                wordBreak: 'break-word',
+              }}
+            >
+              <MarkdownMessage text={streamingAssistantText} />
+            </div>
           )}
 
           {loading && streamingAssistantText === null && !showActionModal && (
@@ -1486,7 +1507,7 @@ export default function CiroPage() {
               }
               disabled={!!showActionModal}
               style={{
-                background: ciroGradient, // Usar el degradado para el botón de envío
+                background: ciroGradient,
                 color: '#fff',
                 border: 'none',
                 padding: '0.8rem',
