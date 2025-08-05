@@ -1285,33 +1285,40 @@ export const studyHelperTool: Tool = {
   type: "function",
   function: {
     name: "studyHelper",
-    description: "Brinda asistencia en estudios mediante notas y resúmenes ajustados a tus objetivos de aprendizaje.",
+    // Descripción general de la herramienta: qué hace, para qué sirve.
+    description: "Planifica y organiza una sesión de estudio o un horario de aprendizaje. Requiere un tema, el tipo de plan (ej. 'sesión intensa'), la duración, un objetivo claro y las actividades específicas a realizar.",
     parameters: {
       type: "object",
       properties: {
         topic: {
           type: "string",
-          description: "El tema o materia de estudio."
+          description: "EL TEMA O MATERIA PRINCIPAL a estudiar (ej. 'Historia del Arte del Siglo XX', 'Cálculo Diferencial')."
         },
-        study_goal: {
+        plan_type: {
           type: "string",
-          description: "El objetivo de aprendizaje (ej: 'entender conceptos básicos', 'preparar examen', 'profundizar en un subtema')."
+          // Hacemos la descripción del plan_type muy específica.
+          description: "EL TIPO DE PLAN O ENFOQUE de la sesión de estudio. Debe ser uno de los siguientes: 'sesion_intensa', 'sesion_ligera', 'repaso', 'profundizacion', 'horario_semanal'.",
+          enum: ["sesion_intensa", "sesion_ligera", "repaso", "profundizacion", "horario_semanal"]
         },
-        input_text: {
+        duration: {
           type: "string",
-          description: "Texto o material de estudio para resumir/analizar. Opcional, si no se proporciona, generará contenido general sobre el tema."
+          description: "LA DURACIÓN TOTAL O ESTIMADA de la sesión o plan de estudio (ej. '3 horas', '90 minutos', 'una semana')."
         },
-        output_format: {
+        specifics: {
           type: "string",
-          enum: ["notas", "resumen", "preguntas_clave", "mapa_mental_ideas"],
-          description: "Formato deseado de la asistencia (ej: 'notas', 'resumen', 'preguntas_clave', 'mapa_mental_ideas').",
-          default: "resumen"
+          description: "LOS DETALLES ESPECÍFICOS DEL CONTENIDO a cubrir, las áreas de enfoque o las actividades concretas a realizar (ej. 'cubismo y surrealismo, revisar apuntes, leer Capítulo 5 de Arte Moderno, crear mapa mental')."
+        },
+        objective: {
+          type: "string",
+          // Hacemos la descripción del objective MUY directa y con ejemplos claros.
+          description: "EL PROPÓSITO FINAL Y CLARO de esta sesión de estudio. Debe ser una meta concisa y orientada al resultado (ej. 'preparar examen final', 'entender conceptos clave', 'dominar un tema', 'completar proyecto')."
         }
       },
-      required: ["topic", "study_goal"]
+      required: ["topic", "plan_type", "duration", "objective", "specifics"] // Aseguramos que todos los campos clave sean requeridos
     }
   }
 };
+
 
 export const mealPlannerTool: Tool = {
   type: "function",
@@ -1688,34 +1695,37 @@ export const brandGeneratorTool: Tool = {
   }
 };
 
-export const marketingStrategyGeneratorTool: Tool = {
+
+  export const marketingStrategyGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "marketingStrategyGenerator",
-    description: "Genera una estrategia de marketing completa para tu producto o servicio, incluyendo objetivos, canales y tácticas.",
+    description: "Genera una estrategia de marketing general o específica para un negocio o producto, definiendo el tipo de estrategia, el negocio/producto, su objetivo y la audiencia a la que se dirige.",
     parameters: {
       type: "object",
       properties: {
-        product_service_name: {
+        strategyType: { // Coincide con modal.InitialArgs.strategyType
           type: "string",
-          description: "El nombre del producto o servicio para el que se generará la estrategia."
+          description: "EL TIPO DE ESTRATEGIA DE MARKETING (ej. 'Marketing General', 'Estrategia de Newsletter', 'Estrategia de Redes Sociales')."
         },
-        target_audience: {
+        business: { // Coincide con modal.InitialArgs.business
           type: "string",
-          description: "El público objetivo de la estrategia de marketing."
+          description: "EL NEGOCIO O PRODUCTO principal para el que se diseña la estrategia (ej. 'Nueva línea de zapatillas ecológicas', 'Servicio de Consultoría SEO')."
         },
-        main_goal: {
+        objective: { // Coincide con modal.InitialArgs.objective
           type: "string",
-          description: "El objetivo principal de la estrategia (ej: 'aumentar ventas en un 20%', 'incrementar el reconocimiento de marca')."
+          description: "EL OBJETIVO CLARO de esta estrategia (ej. 'Aumentar ventas', 'Mejorar reconocimiento de marca', 'Generar leads')."
         },
-        budget_level: {
+        targetAudience: { // Coincide con modal.InitialArgs.targetAudience
           type: "string",
-          enum: ["bajo", "medio", "alto"],
-          description: "Nivel de presupuesto disponible para la estrategia. Opcional.",
-          default: "medio"
+          description: "LA AUDIENCIA OBJETIVO a la que se dirige la estrategia (ej. 'Jóvenes urbanos de 18 a 35 años', 'Pequeñas empresas de hostelería')."
         }
+        // No hay campos en tu modal para 'mainChannels' o 'keyMessage' directamente,
+        // así que no los incluiremos como parámetros obligatorios de la herramienta,
+        // a menos que los añadas al modal o los quieras como detalles internos.
       },
-      required: ["product_service_name", "target_audience", "main_goal"]
+      // Marca como 'required' solo los campos que son obligatorios para que la herramienta funcione.
+      required: ["strategyType", "business", "objective", "targetAudience"]
     }
   }
 };
@@ -2089,27 +2099,54 @@ export const xPostGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "xPostGenerator",
-    description: "Crea una publicación concisa y atractiva para Twitter (X) según tu personalización, con hashtags y emojis.",
+    description: "Crea una publicación concisa y atractiva para redes sociales (Twitter/X) con título, descripción, hashtags y emojis, lista para publicar.",
     parameters: {
       type: "object",
       properties: {
-        content_idea: {
+        title: { // Corresponde a socialMediaPostModal.titleLabel
           type: "string",
-          description: "La idea principal o el mensaje que quieres comunicar en el tweet."
+          description: "El título corto y llamativo para la publicación de redes sociales, adecuado para el encabezado o un mensaje inicial. Opcional."
         },
+        description: { // Corresponde a socialMediaPostModal.descriptionLabel
+          type: "string",
+          description: "Una descripción más detallada o un resumen del contenido principal de la publicación, incluyendo el producto, oferta, llamada a la acción, y cualquier detalle clave que no vaya directamente en el texto del post. Opcional."
+        },
+        platform: { // Corresponde a socialMediaPostModal.platformLabel
+          type: "string",
+          description: "La plataforma de red social objetivo, por defecto 'X' (Twitter).",
+          default: "X" // O puedes hacer que el LLM lo infiera, pero X es el nombre de la herramienta.
+        },
+        post_text: { // Corresponde a socialMediaPostModal.textLabel
+          type: "string",
+          description: "El texto principal de la publicación, incluyendo emojis y hashtags relevantes. Este es el contenido que se verá directamente en el post. Obligatorio."
+        },
+        media_url: { // Corresponde a socialMediaPostModal.mediaUrlLabel
+          type: "string",
+          description: "URL de la imagen o video a adjuntar a la publicación, si se especifica en el prompt del usuario. Opcional."
+        },
+        post_type: { // Corresponde a socialMediaPostModal.postTypeLabel
+          type: "string",
+          description: "El tipo de contenido de la publicación (ej. 'flash_sale', 'product_launch', 'announcement', 'reel_script', 'story'). Opcional."
+        },
+        // Puedes mantener 'keywords' y 'tone' si son argumentos internos de tu función de backend
+        // y quieres que el LLM los extraiga por separado, aunque el 'post_text' ya incluye la mayoría.
+        // Si no los usas directamente en el modal, puedes dejarlos solo en la herramienta
+        // si son útiles para la lógica interna de generación del post.
         keywords: {
           type: "array",
           items: { type: "string" },
-          description: "Palabras clave relevantes para incluir como hashtags. Opcional."
+          description: "Palabras clave relevantes para la publicación, que el LLM puede usar para generar hashtags si no se especifican directamente en el post_text. Opcional."
         },
         tone: {
           type: "string",
-          enum: ["informativo", "humoristico", "opinión", "pregunta", "noticia"],
-          description: "El tono deseado para el tweet. Por defecto es 'informativo'.",
+          enum: ["informativo", "humoristico", "opinión", "pregunta", "noticia", "urgente", "entusiasta", "exclusivo"], // Ampliado con tus ejemplos
+          description: "El tono deseado para la publicación. Por defecto es 'informativo'.",
           default: "informativo"
         }
       },
-      required: ["content_idea"]
+      // Asegúrate de que los 'required' reflejen lo que realmente necesitas para invocar la herramienta.
+      // Aquí, asumo que post_text es lo mínimo para generar algo.
+      required: ["platform", "post_text"]
     }
   }
 };
