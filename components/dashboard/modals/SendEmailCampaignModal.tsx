@@ -1,4 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+'use client';
+
+import { useState, useRef, useEffect } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import {
@@ -36,6 +38,8 @@ interface InitialArgs {
   target_segment?: string;
   topic?: string;
   key_points?: string | string[]; // Permitir que sea string o array de strings
+  // Añadimos aquí 'product_purchased' para reflejar el parámetro de la herramienta
+  product_purchased?: string; 
 }
 
 interface SendEmailCampaignModalProps {
@@ -65,8 +69,10 @@ export default function SendEmailCampaignModal({ isOpen, onConfirm, onCancel, ac
     if (args?.topic) { // Para newsletter
       return `Novedades sobre: ${args.topic}`;
     }
-    if (args?.discount_offer) { // Para carrito abandonado
-      return `¡No te olvides de tu carrito! 🛒 Descuento del ${args.discount_offer} te espera`;
+    // ⭐ CORRECCIÓN: Usar 'product_name' o 'product_purchased' para generar el asunto ⭐
+    const productNameOrPurchased = args?.product_name || args?.product_purchased;
+    if (args?.discount_offer || productNameOrPurchased) { // Para carrito abandonado
+      return `¡No te olvides de tu carrito! 🛒 Descuento del ${args.discount_offer || ''} te espera`;
     }
     return "¡Revisa esta información importante!";
   };
@@ -84,10 +90,6 @@ export default function SendEmailCampaignModal({ isOpen, onConfirm, onCancel, ac
       generatedBody += `Estimado suscriptor,\n\n`;
       generatedBody += `En este boletín, te ponemos al día sobre **${args.topic || 'nuestras últimas novedades'}**.\n\n`;
       
-      // Lógica robusta para key_points:
-      // 1. Si es un array, lo une con saltos de línea.
-      // 2. Si es un string, lo usa directamente.
-      // 3. Si es undefined/null, usa un string vacío.
       const keyPointsContent = Array.isArray(args.key_points) 
         ? args.key_points.join('\n').trim() 
         : (typeof args.key_points === 'string' ? args.key_points.trim() : '');
@@ -96,10 +98,13 @@ export default function SendEmailCampaignModal({ isOpen, onConfirm, onCancel, ac
         generatedBody += `Aquí te dejamos los puntos clave:\n${keyPointsContent.split('\n').map(p => `- ${p}`).join('\n')}\n\n`;
       }
       generatedBody += `Para más detalles, visita nuestra web: [Enlace a tu Blog/Web]\n\n`;
-    } else if (args?.discount_offer || args?.product_name) { // Para carrito abandonado o similares
+    } else { // Para carrito abandonado o post-compra
+      // ⭐ CORRECCIÓN: Usar 'product_name' o 'product_purchased' para generar el cuerpo ⭐
+      const productNameOrPurchased = args?.product_name || args?.product_purchased;
+      
       generatedBody += `Hola!\n\nParece que dejaste algunos artículos interesantes en tu carrito. `;
-      if (args?.product_name && args.product_name !== '[Producto en Carrito]') {
-        generatedBody += `Vimos que te interesaba nuestro ${args.product_name}.`;
+      if (productNameOrPurchased && productNameOrPurchased !== '[Producto en Carrito]') {
+        generatedBody += `Vimos que te interesaba nuestro ${productNameOrPurchased}.`;
       } else {
         generatedBody += `Nos encantaría que completaras tu compra.`;
       }
@@ -107,8 +112,6 @@ export default function SendEmailCampaignModal({ isOpen, onConfirm, onCancel, ac
         generatedBody += ` Para ayudarte a decidirte, queremos ofrecerte un **${args.discount_offer}** de descuento en tu pedido.`;
       }
       generatedBody += `\n\nHaz clic aquí para finalizar tu compra: [Enlace al carrito de compras]\n\n`;
-    } else {
-      generatedBody += `Hola,\n\nEste es un email estándar. ¡Esperamos que te sea útil!\n\n`;
     }
 
     if (args?.urgency_factor) {
@@ -132,15 +135,15 @@ export default function SendEmailCampaignModal({ isOpen, onConfirm, onCancel, ac
 
   // Parámetros específicos de newsletter (emailNewsletterWriter)
   const [editedTopic, setEditedTopic] = useState(initialArgs?.topic || '');
-  // Inicialización robusta para editedKeyPoints:
   const [editedKeyPoints, setEditedKeyPoints] = useState(
     Array.isArray(initialArgs?.key_points) 
       ? initialArgs.key_points.join('\n') 
       : (initialArgs?.key_points || '')
   );
 
-  // Parámetros específicos de flujos de carrito/producto (abandonedCartEmailGenerator, winBackFlowEmailGenerator, postPurchaseFlowEmailGenerator)
-  const [editedProductName, setEditedProductName] = useState(initialArgs?.product_name || '');
+  // Parámetros específicos de flujos de carrito/producto
+  // ⭐ CORRECCIÓN: Unificamos la inicialización para 'product_name' y 'product_purchased'
+  const [editedProductName, setEditedProductName] = useState(initialArgs?.product_name || initialArgs?.product_purchased || '');
   const [editedDiscountOffer, setEditedDiscountOffer] = useState(initialArgs?.discount_offer || '');
   const [editedUrgencyFactor, setEditedUrgencyFactor] = useState(initialArgs?.urgency_factor || false);
 
@@ -156,12 +159,12 @@ export default function SendEmailCampaignModal({ isOpen, onConfirm, onCancel, ac
       setEditedTargetSegment(initialArgs.target_segment || '');
       
       setEditedTopic(initialArgs.topic || '');
-      // Aseguramos que editedKeyPoints se inicialice como string si viene como array
       setEditedKeyPoints(
         Array.isArray(initialArgs.key_points) ? initialArgs.key_points.join('\n') : (initialArgs.key_points || '')
       );
-
-      setEditedProductName(initialArgs.product_name || '');
+      
+      // ⭐ CORRECCIÓN: Unificamos la inicialización en useEffect también ⭐
+      setEditedProductName(initialArgs.product_name || initialArgs.product_purchased || '');
       setEditedDiscountOffer(initialArgs.discount_offer || '');
       setEditedUrgencyFactor(initialArgs.urgency_factor || false);
     }
@@ -169,27 +172,37 @@ export default function SendEmailCampaignModal({ isOpen, onConfirm, onCancel, ac
 
   // --- Confirmación: enviar solo parámetros no vacíos o por defecto ---
   const handleConfirm = () => {
-    const modifiedArgs: InitialArgs = {
-      // Campos base que siempre deberían ir
-      to: editedTo.trim() || undefined,
-      subject: editedSubject.trim() || undefined,
-      body: editedBody.trim() || undefined,
-      campaignType: editedCampaignType.trim() || undefined,
-    };
+    const modifiedArgs: InitialArgs = {};
 
-    // Añadir campos de campaña general si tienen valor
+    // Campos base
+    if (editedTo.trim()) modifiedArgs.to = editedTo.trim();
+    if (editedSubject.trim()) modifiedArgs.subject = editedSubject.trim();
+    if (editedBody.trim()) modifiedArgs.body = editedBody.trim();
+    if (editedCampaignType.trim()) modifiedArgs.campaignType = editedCampaignType.trim();
+
+    // Añadir campos de campaña general
     if (editedCampaignGoal.trim()) modifiedArgs.campaign_goal = editedCampaignGoal.trim();
     if (editedOfferDetails.trim()) modifiedArgs.offer_details = editedOfferDetails.trim();
     if (editedTargetSegment.trim()) modifiedArgs.target_segment = editedTargetSegment.trim();
 
-    // Añadir campos de newsletter si tienen valor
+    // Añadir campos de newsletter
     if (editedTopic.trim()) modifiedArgs.topic = editedTopic.trim();
     if (editedKeyPoints.trim()) modifiedArgs.key_points = editedKeyPoints.trim(); // Se envía como string
 
-    // Añadir campos de flujos de carrito/producto si tienen valor
-    if (editedProductName.trim()) modifiedArgs.product_name = editedProductName.trim();
+    // ⭐⭐ CORRECCIÓN CRÍTICA ⭐⭐
+    // Aseguramos que el valor de 'editedProductName' se mapee al campo 'product_purchased'
+    // que es el que la herramienta necesita.
+    if (editedProductName.trim()) {
+      modifiedArgs.product_purchased = editedProductName.trim();
+    }
+    
+    // Y también conservamos el 'product_name' si se usó originalmente
+    if (initialArgs?.product_name?.trim()) {
+        modifiedArgs.product_name = initialArgs.product_name.trim();
+    }
+
     if (editedDiscountOffer.trim()) modifiedArgs.discount_offer = editedDiscountOffer.trim();
-    if (editedUrgencyFactor) modifiedArgs.urgency_factor = editedUrgencyFactor; // Booleano se envía si es true
+    if (editedUrgencyFactor) modifiedArgs.urgency_factor = editedUrgencyFactor;
 
     onConfirm(modifiedArgs);
   };
@@ -198,7 +211,8 @@ export default function SendEmailCampaignModal({ isOpen, onConfirm, onCancel, ac
   // Se abre si ALGUNO de sus campos tiene un valor inicial
   const isGeneralCampaignDetailsOpen = Boolean(initialArgs?.campaign_goal || initialArgs?.offer_details || initialArgs?.target_segment);
   const isNewsletterDetailsOpen = Boolean(initialArgs?.topic || initialArgs?.key_points);
-  const isProductFlowDetailsOpen = Boolean(initialArgs?.product_name || initialArgs?.discount_offer || initialArgs?.urgency_factor);
+  // ⭐ CORRECCIÓN: Usar 'product_name' o 'product_purchased' para determinar si la sección está abierta ⭐
+  const isProductFlowDetailsOpen = Boolean(initialArgs?.product_name || initialArgs?.product_purchased || initialArgs?.discount_offer || initialArgs?.urgency_factor);
 
 
   return (
@@ -319,6 +333,7 @@ export default function SendEmailCampaignModal({ isOpen, onConfirm, onCancel, ac
               {initialArgs?.product_name && <p className={styles.detailItem}><strong>Producto (IA):</strong> {initialArgs.product_name}</p>}
               {initialArgs?.discount_offer && <p className={styles.detailItem}><strong>Descuento (IA):</strong> {initialArgs.discount_offer}</p>}
               {initialArgs?.urgency_factor && <p className={styles.detailItem}><strong>Factor de Urgencia (IA):</strong> Sí</p>}
+              {initialArgs?.product_purchased && <p className={styles.detailItem}><strong>Producto Comprado (IA):</strong> {initialArgs.product_purchased}</p>} {/* Se añade para mostrar el valor si existe */}
               {actionDetails.message && <p className={styles.detailItem}><strong>{t('common.message') || 'Mensaje'}:</strong> {actionDetails.message}</p>}
             </div>
           </details>

@@ -84,6 +84,42 @@ export const instagramConnectTool: Tool = {
   }
 };
 
+export const facebookAdsWriterTool: Tool = {
+  type: "function",
+  function: {
+    name: "facebookAdsWriter",
+    description: "Genera el texto persuasivo y optimizado para un anuncio de Facebook. Redacta titulares, cuerpo del texto y llamadas a la acción (CTA) diseñadas específicamente para campañas publicitarias pagadas, con objetivos como aumentar las ventas o generar leads.",
+    parameters: {
+      type: "object",
+      properties: {
+        product_service_name: {
+          type: "string",
+          description: "El nombre del producto o servicio para el anuncio."
+        },
+        target_audience: {
+          type: "string",
+          description: "El público objetivo del anuncio de Facebook."
+        },
+        key_benefit: {
+          type: "string",
+          description: "El principal beneficio que se desea destacar en el anuncio."
+        },
+        call_to_action: {
+          type: "string",
+          description: "El texto de la llamada a la acción del botón (ej: 'Comprar ahora', 'Más información', 'Registrarse')."
+        },
+        ad_objective: {
+          type: "string",
+          enum: ["ventas", "leads", "trafico", "interaccion", "reconocimiento"],
+          description: "El objetivo principal del anuncio de Facebook. Por defecto es 'ventas'.",
+          default: "ventas"
+        }
+      },
+      required: ["product_service_name", "target_audience", "key_benefit", "call_to_action"]
+    }
+  }
+};
+
 export const facebookConnectTool: Tool = {
   type: "function",
   function: {
@@ -1697,37 +1733,33 @@ export const brandGeneratorTool: Tool = {
 
 
   export const marketingStrategyGeneratorTool: Tool = {
-  type: "function",
-  function: {
-    name: "marketingStrategyGenerator",
-    description: "Genera una estrategia de marketing general o específica para un negocio o producto, definiendo el tipo de estrategia, el negocio/producto, su objetivo y la audiencia a la que se dirige.",
-    parameters: {
-      type: "object",
-      properties: {
-        strategyType: { // Coincide con modal.InitialArgs.strategyType
-          type: "string",
-          description: "EL TIPO DE ESTRATEGIA DE MARKETING (ej. 'Marketing General', 'Estrategia de Newsletter', 'Estrategia de Redes Sociales')."
-        },
-        business: { // Coincide con modal.InitialArgs.business
-          type: "string",
-          description: "EL NEGOCIO O PRODUCTO principal para el que se diseña la estrategia (ej. 'Nueva línea de zapatillas ecológicas', 'Servicio de Consultoría SEO')."
-        },
-        objective: { // Coincide con modal.InitialArgs.objective
-          type: "string",
-          description: "EL OBJETIVO CLARO de esta estrategia (ej. 'Aumentar ventas', 'Mejorar reconocimiento de marca', 'Generar leads')."
-        },
-        targetAudience: { // Coincide con modal.InitialArgs.targetAudience
-          type: "string",
-          description: "LA AUDIENCIA OBJETIVO a la que se dirige la estrategia (ej. 'Jóvenes urbanos de 18 a 35 años', 'Pequeñas empresas de hostelería')."
+    type: "function",
+    function: {
+        name: "marketingStrategyGenerator",
+        description: "Genera una estrategia de marketing para un negocio. Debe usarse cuando el usuario pide un plan de marketing y especifica el tipo de estrategia, el negocio, un objetivo y una audiencia. Esto puede incluir un plan de marketing general, una estrategia de redes sociales o una de newsletter.",
+        parameters: {
+            type: "object",
+            properties: {
+                strategyType: {
+                    type: "string",
+                    description: "El tipo de estrategia de marketing a generar, como 'Marketing General', 'Estrategia de Newsletter' o 'Estrategia de Redes Sociales'."
+                },
+                business: {
+                    type: "string",
+                    description: "El nombre del negocio o producto para el que se crea la estrategia."
+                },
+                objective: {
+                    type: "string",
+                    description: "El objetivo principal de la estrategia (por ejemplo, 'aumentar ventas', 'generar leads', 'mejorar la marca')."
+                },
+                targetAudience: {
+                    type: "string",
+                    description: "La audiencia objetivo a la que se dirige la estrategia."
+                },
+            },
+            required: ["strategyType", "business", "objective", "targetAudience"]
         }
-        // No hay campos en tu modal para 'mainChannels' o 'keyMessage' directamente,
-        // así que no los incluiremos como parámetros obligatorios de la herramienta,
-        // a menos que los añadas al modal o los quieras como detalles internos.
-      },
-      // Marca como 'required' solo los campos que son obligatorios para que la herramienta funcione.
-      required: ["strategyType", "business", "objective", "targetAudience"]
     }
-  }
 };
 
 export const newsletterStrategyTool: Tool = {
@@ -2000,38 +2032,34 @@ export const winBackFlowEmailGeneratorTool: Tool = {
   }
 };
 
-export const facebookAdsWriterTool: Tool = {
+export const socialMediaPostWriterTool: Tool = {
   type: "function",
   function: {
-    name: "facebookAdsWriter",
-    description: "Redacta un anuncio de Facebook persuasivo para tu producto o servicio, incluyendo titulares, texto principal y llamadas a la acción.",
+    name: "socialMediaPostModal", // Usamos el nombre del modal directamente
+    description: "Genera el contenido para una publicación en redes sociales, incluyendo el texto, la plataforma, un enlace, y el tipo de contenido. Usa esta herramienta para crear posts genéricos para Facebook, Instagram, LinkedIn, X, etc., que luego el usuario puede revisar en una ventana de confirmación.",
     parameters: {
       type: "object",
       properties: {
-        product_service_name: {
+        text: { // Este parámetro se mapea a socialMediaPostModal.text
           type: "string",
-          description: "El nombre del producto o servicio para el anuncio."
+          description: "El texto principal de la publicación o el cuerpo del anuncio."
         },
-        target_audience: {
+        platform: { // Este parámetro se mapea a socialMediaPostModal.platformLabel
           type: "string",
-          description: "El público objetivo del anuncio de Facebook."
+          enum: ["Facebook", "Instagram", "LinkedIn", "X", "TikTok", "YouTube"],
+          description: "La plataforma de red social objetivo. Elige la más relevante según el prompt del usuario."
         },
-        key_benefit: {
+        media_url: { // Este parámetro se mapea a socialMediaPostModal.mediaUrlLabel
           type: "string",
-          description: "El principal beneficio que se desea destacar en el anuncio."
+          description: "Una URL de imagen o video si se menciona. Opcional."
         },
-        call_to_action: {
+        post_type: { // Este parámetro se mapea a socialMediaPostModal.postTypeLabel
           type: "string",
-          description: "El texto de la llamada a la acción del botón (ej: 'Comprar ahora', 'Más información', 'Registrarse')."
-        },
-        ad_objective: {
-          type: "string",
-          enum: ["ventas", "leads", "trafico", "interaccion", "reconocimiento"],
-          description: "El objetivo principal del anuncio de Facebook. Por defecto es 'ventas'.",
-          default: "ventas"
+          enum: ["anuncio", "post", "historia", "reel", "guion"],
+          description: "El tipo de contenido a publicar, si se puede determinar."
         }
       },
-      required: ["product_service_name", "target_audience", "key_benefit", "call_to_action"]
+      required: ["text", "platform"]
     }
   }
 };
@@ -3447,8 +3475,8 @@ export const allAvailableTools: Tool[] = [
   postPurchaseFlowEmailGeneratorTool,
   abandonedCartEmailGeneratorTool,
   winBackFlowEmailGeneratorTool,
-  facebookAdsWriterTool,
   facebookPostWriterTool,
+  facebookAdsWriterTool,
   linkedInNukeTool,
   xPostGeneratorTool,
   tikTokWriterTool,

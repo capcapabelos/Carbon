@@ -49,179 +49,186 @@ import FinancialReportGeneratorModal from '@/components/dashboard/modals/Financi
 // -------------------------
 
 interface ChatMessageWithFile extends ChatMessage {
-  fileAttachments?: {
-    name: string;
-    type: string;
-    previewUrl?: string;
-  }[];
-  isEphemeral?: boolean;
-  userFeedback?: 'like' | 'dislike' | null;
+  fileAttachments?: {
+    name: string;
+    type: string;
+    previewUrl?: string;
+  }[];
+  isEphemeral?: boolean;
+  userFeedback?: 'like' | 'dislike' | null;
 }
 
 interface ModifiedToolArgs {
-  summary?: string;
-  start_time?: string;
-  end_time?: string;
-  description?: string;
-  location?: string;
-  attendees?: string[];
-  to?: string | string[];
-  subject?: string;
-  body?: string;
-  cc?: string | string[];
-  bcc?: string | string[];
-  attachments?: Array<{ filename: string; content: string }>;
-  name?: string;
-  price?: number;
-  productId?: string;
-  newStock?: number;
-  newPrice?: number;
-  file_id?: string;
-  recipient_email?: string;
-  role?: string;
-  folder_name?: string;
-  parent_folder_id?: string;
-  page_id?: string;
-  new_content?: string;
-  properties_to_update?: any;
-  // --- Expanded arguments for new modals ---
-  platform?: string;
-  category?: string;
-  limit?: number;
-  prompt?: string;
-  style?: string;
-  count?: number;
-  campaignType?: string;
-  mediaUrl?: string;
-  postType?: string;
-  contentType?: string;
-  topic?: string;
-  length?: string;
-  keywords?: string;
-  tone?: string;
-  planType?: string;
-  duration?: string;
-  specifics?: string;
-  scriptType?: string;
-  productService?: string;
-  customerProfile?: string;
-  objective?: string;
-  documentType?: string;
-  clientName?: string;
-  projectName?: string;
-  amount?: number;
-  specificTerms?: string;
-  processType?: string;
-  department?: string;
-  period?: string;
-  includeDetails?: string;
-  // ------------------------------------------
+  summary?: string;
+  start_time?: string;
+  end_time?: string;
+  description?: string;
+  location?: string;
+  attendees?: string[];
+  to?: string | string[];
+  subject?: string;
+  body?: string;
+  cc?: string | string[];
+  bcc?: string | string[];
+  attachments?: Array<{ filename: string; content: string }>;
+  name?: string;
+  price?: number;
+  productId?: string;
+  newStock?: number;
+  newPrice?: number;
+  file_id?: string;
+  recipient_email?: string;
+  role?: string;
+  folder_name?: string;
+  parent_folder_id?: string;
+  page_id?: string;
+  new_content?: string;
+  properties_to_update?: any;
+  // --- Expanded arguments for new modals ---
+  platform?: string;
+  category?: string;
+  limit?: number;
+  prompt?: string;
+  style?: string;
+  count?: number;
+  campaignType?: string;
+  mediaUrl?: string;
+  postType?: string;
+  contentType?: string;
+  topic?: string;
+  length?: string;
+  keywords?: string;
+  tone?: string;
+  planType?: string;
+  duration?: string;
+  specifics?: string;
+  scriptType?: string;
+  productService?: string;
+  customerProfile?: string;
+  objective?: string;
+  documentType?: string;
+  clientName?: string;
+  projectName?: string;
+  amount?: number;
+  specificTerms?: string;
+  processType?: string;
+  department?: string;
+  period?: string;
+  includeDetails?: string;
+  // ------------------------------------------
 }
 
 interface ActionModalManagerProps {
-  modalState: ActionModalState | null;
-  onModalAction: (
-    status: 'confirmed' | 'cancelled',
-    modifiedArgs?: ModifiedToolArgs,
-    originalModalState?: ActionModalState
-  ) => void;
-  t: (key: string, options?: Record<string, any>) => string;
+  modalState: ActionModalState | null;
+  onModalAction: (
+    status: 'confirmed' | 'cancelled',
+    modifiedArgs?: ModifiedToolArgs,
+    originalModalState?: ActionModalState
+  ) => void;
+  t: (key: string, options?: Record<string, any>) => string;
 }
 
 const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => {
-  if (!modalState) return null;
+  if (!modalState) return null;
 
-  const ModalComponents: { [key: string]: React.ComponentType<any> } = {
-    // Existing Modals
-    createGoogleCalendarEvent: CalendarEventModal,
-    createGmailDraft: GmailDraftModal,
-    createShopifyProduct: ShopifyProductModal,
-    uploadGoogleDriveFile: GoogleDriveUploadModal,
-    createInstagramPost: InstagramPostModal,
-    createFacebookPagePost: FacebookPagePostModal,
-    createLinkedInPost: LinkedInPostModal,
-    createNotionPage: NotionPageModal,
-    sendGmailEmail: SendGmailEmailModal,
-    updateShopifyProductStock: ShopifyProductStockModal,
-    updateShopifyProductPrice: ShopifyProductPriceModal,
-    shareGoogleDriveFile: GoogleDriveShareFileModal,
-    createGoogleDriveFolder: GoogleDriveCreateFolderModal,
-    updateNotionPage: NotionPageUpdateModal,
-    // --- New Modal Mappings ---
-    viralTrendFinder: ViralTrendFinderModal,
-    imageGeneration: ImageGenerationModal,
-    // Modales fusionados para tipos de email/campañas
-    campaignEmailGenerator: SendEmailCampaignModal,
-    emailNewsletterWriter: SendEmailCampaignModal,
-    emailOutreachSender: SendEmailCampaignModal,
-    abandonedCartEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
-    winBackFlowEmailGenerator: SendEmailCampaignModal,     // <-- AÑADIDO
-    postPurchaseFlowEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
-    // Merged modals for social media posts
-    facebookAdsWriter: SocialMediaPostModal,
-    facebookPostWriter: SocialMediaPostModal,
-    xPostGenerator: SocialMediaPostModal,
-    tikTokWriter: SocialMediaPostModal,
-    reelsScriptWriter: SocialMediaPostModal,
-    // Merged modals for general content generation
-    emailGenerator: ContentGeneratorModal,
-    faqGenerator: ContentGeneratorModal,
-    productManualGenerator: ContentGeneratorModal,
-    blogPostWriter: ContentGeneratorModal,
-    seoBlogWriter: ContentGeneratorModal,
-    youtubeScriptWriter: ContentGeneratorModal,
-    productDescriptionWriter: ContentGeneratorModal,
-    landingPageWriter: ContentGeneratorModal,
-    popUpTextGenerator: ContentGeneratorModal,
-    advertorialWriter: ContentGeneratorModal,
-    // Merged modals for planners
-    scheduleCreator: PlannerModal,
-    studyHelper: PlannerModal, 
-    mealPlanner: PlannerModal,
-    workoutPlanner: PlannerModal,
-    tripPlanner: PlannerModal,
-    birthdayOrganizer: PlannerModal,
-    interviewPlanner: PlannerModal,
-    // Merged modals for marketing strategies
-    marketingStrategyGenerator: MarketingStrategyModal,
-    newsletterStrategy: MarketingStrategyModal,
-    socialMediaStrategy: MarketingStrategyModal,
-    // Merged modals for sales scripts
-    coldCalling: SalesScriptGeneratorModal,
-    closingCallScriptWriter: SalesScriptGeneratorModal,
-    discoveryCallScriptWriter: SalesScriptGeneratorModal,
-    // Merged modals for business documents
-    proposalBuilder: BusinessDocumentGeneratorModal,
-    salesContractGenerator: BusinessDocumentGeneratorModal,
-    // Merged modals for HR processes
-    employeeOnboard: HRProcessCreatorModal,
-    jobDescriptionWriter: HRProcessCreatorModal,
-    incentivePlanGenerator: HRProcessCreatorModal,
-    // Merged modals for financial reports
-    financialReporter: FinancialReportGeneratorModal,
-    balanceSheetGenerator: FinancialReportGeneratorModal,
-    // ----------------------------
-  };
+  // --- INICIO DE LA CORRECCIÓN QUIRÚRGICA ---
+  // Ahora extraemos los datos directamente del objeto `result` si existe.
+  const modalPropsFromTool = modalState.result || {};
+  const initialArgsToPass = modalPropsFromTool.initialArgs || modalState.arguments || {};
+  const actionDetailsToPass = modalPropsFromTool.actionDetails || {};
+  // --- FIN DE LA CORRECCIÓN QUIRÚRGICA ---
 
-  const SpecificModal = ModalComponents[modalState.functionName];
+  const ModalComponents: { [key: string]: React.ComponentType<any> } = {
+    // Existing Modals
+    createGoogleCalendarEvent: CalendarEventModal,
+    createGmailDraft: GmailDraftModal,
+    createShopifyProduct: ShopifyProductModal,
+    uploadGoogleDriveFile: GoogleDriveUploadModal,
+    createInstagramPost: InstagramPostModal,
+    createFacebookPagePost: FacebookPagePostModal,
+    createLinkedInPost: LinkedInPostModal,
+    createNotionPage: NotionPageModal,
+    sendGmailEmail: SendGmailEmailModal,
+    updateShopifyProductStock: ShopifyProductStockModal,
+    updateShopifyProductPrice: ShopifyProductPriceModal,
+    shareGoogleDriveFile: GoogleDriveShareFileModal,
+    createGoogleDriveFolder: GoogleDriveCreateFolderModal,
+    updateNotionPage: NotionPageUpdateModal,
+    // --- New Modal Mappings ---
+    viralTrendFinder: ViralTrendFinderModal,
+    imageGeneration: ImageGenerationModal,
+    // Modales fusionados para tipos de email/campañas
+    campaignEmailGenerator: SendEmailCampaignModal,
+    emailNewsletterWriter: SendEmailCampaignModal,
+    emailOutreachSender: SendEmailCampaignModal,
+    abandonedCartEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
+    winBackFlowEmailGenerator: SendEmailCampaignModal,     // <-- AÑADIDO
+    postPurchaseFlowEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
+    // Merged modals for social media posts
+    facebookAdsWriter: SocialMediaPostModal,
+    facebookPostWriter: SocialMediaPostModal,
+    xPostGenerator: SocialMediaPostModal,
+    tikTokWriter: SocialMediaPostModal,
+    reelsScriptWriter: SocialMediaPostModal,
+    // Merged modals for general content generation
+    emailGenerator: ContentGeneratorModal,
+    faqGenerator: ContentGeneratorModal,
+    productManualGenerator: ContentGeneratorModal,
+    blogPostWriter: ContentGeneratorModal,
+    seoBlogWriter: ContentGeneratorModal,
+    youtubeScriptWriter: ContentGeneratorModal,
+    productDescriptionWriter: ContentGeneratorModal,
+    landingPageWriter: ContentGeneratorModal,
+    popUpTextGenerator: ContentGeneratorModal,
+    advertorialWriter: ContentGeneratorModal,
+    // Merged modals for planners
+    scheduleCreator: PlannerModal,
+    studyHelper: PlannerModal, 
+    mealPlanner: PlannerModal,
+    workoutPlanner: PlannerModal,
+    tripPlanner: PlannerModal,
+    birthdayOrganizer: PlannerModal,
+    interviewPlanner: PlannerModal,
+    // Merged modals for marketing strategies
+    marketingStrategyGenerator: MarketingStrategyModal,
+    newsletterStrategy: MarketingStrategyModal,
+    socialMediaStrategy: MarketingStrategyModal,
+    // Merged modals for sales scripts
+    coldCalling: SalesScriptGeneratorModal,
+    closingCallScriptWriter: SalesScriptGeneratorModal,
+    discoveryCallScriptWriter: SalesScriptGeneratorModal,
+    // Merged modals for business documents
+    proposalBuilder: BusinessDocumentGeneratorModal,
+    salesContractGenerator: BusinessDocumentGeneratorModal,
+    // Merged modals for HR processes
+    employeeOnboard: HRProcessCreatorModal,
+    jobDescriptionWriter: HRProcessCreatorModal,
+    incentivePlanGenerator: HRProcessCreatorModal,
+    // Merged modals for financial reports
+    financialReporter: FinancialReportGeneratorModal,
+    balanceSheetGenerator: FinancialReportGeneratorModal,
+    // ----------------------------
+  };
 
-  if (!SpecificModal) {
-    console.warn(`No modal component defined for function: ${modalState.functionName}. Closing modal.`);
-    return null;
-  }
+  const SpecificModal = ModalComponents[modalState.functionName];
 
-  const detailsToPass = modalState.result && modalState.result.action_details ? modalState.result.action_details : {};
+  if (!SpecificModal) {
+    console.warn(`No modal component defined for function: ${modalState.functionName}. Closing modal.`);
+    return null;
+  }
 
-  return (
-    <SpecificModal
-      isOpen={true}
-      onConfirm={(modifiedArgs: ModifiedToolArgs) => onModalAction('confirmed', modifiedArgs, modalState)}
-      onCancel={() => onModalAction('cancelled', undefined, modalState)}
-      actionDetails={detailsToPass}
-      initialArgs={modalState.arguments}
-      t={t}
-    />
-  );
+  const detailsToPass = modalState.result && modalState.result.action_details ? modalState.result.action_details : {};
+
+  return (
+    <SpecificModal
+      isOpen={true}
+      onConfirm={(modifiedArgs: ModifiedToolArgs) => onModalAction('confirmed', modifiedArgs, modalState)}
+      onCancel={() => onModalAction('cancelled', undefined, modalState)}
+      actionDetails={actionDetailsToPass}
+      initialArgs={initialArgsToPass} // Se usará `initialArgsToPass` que extrae los datos del `result`
+      t={t}
+    />
+  );
 };
 
 // --- Componente principal de la página de Tariq ---

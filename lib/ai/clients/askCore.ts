@@ -1138,29 +1138,75 @@ case "winBackFlowEmailGenerator":
   );
   break;
 case "facebookAdsWriter":
-  // Extrae y renombra los parámetros para evitar colisiones y asegurar la claridad.
-  const {
-    product_service_name: adProductName,
-    target_audience: adTargetAudience,
-    key_benefit: adKeyBenefit,
-    call_to_action: fbAdCTA,
-    ad_objective,
-  } = functionArgs;
+  // Extrae y renombra los parámetros para evitar colisiones y asegurar la claridad.
+  // Notar que `call_to_action` se renombra a `fbAdCTA` y ya no se define dos veces.
+  const {
+    product_service_name: adProductName,
+    target_audience: adTargetAudience,
+    key_benefit: adKeyBenefit,
+    call_to_action: fbAdCTA, // Aquí se renombra
+    ad_objective,
+  } = functionArgs;
 
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/social/facebookAdsWriter',
-    userId,
-    'POST',
-    {
-      // Pasa los argumentos con los nombres que la API espera.
-      product_service_name: adProductName,
-      target_audience: adTargetAudience,
-      key_benefit: adKeyBenefit,
-      call_to_action: fbAdCTA,
-      ad_objective: ad_objective,
-    }
-  );
-  break;
+  // Llama a la API de integración y le pasa los argumentos extraídos.
+  const apiResponse = await callInternalIntegrationApi(
+    '/api/integrations/social/facebookAdsWriter',
+    userId,
+    'POST',
+    {
+      product_service_name: adProductName,
+      target_audience: adTargetAudience,
+      key_benefit: adKeyBenefit,
+      call_to_action: fbAdCTA, // Se usa el alias para pasar el valor
+      ad_objective: ad_objective,
+    }
+  );
+
+  if (apiResponse.status === "success" && apiResponse.action_details?.ad_content) {
+    const adContent = apiResponse.action_details.ad_content;
+    const adText =
+      `${adContent.headline}\n\n` +
+      `${adContent.body}\n\n` +
+      `Llamada a la acción: ${adContent.call_to_action_button}`;
+
+    const initialArgs = {
+      platform: 'Facebook',
+      text: adText,
+      mediaUrl: '',
+      postType: 'Anuncio de Venta',
+    };
+
+    const actionDetails = {
+      platform: 'Facebook',
+      text: adText,
+      mediaUrl: '',
+      postType: 'Anuncio de Venta',
+    };
+
+    toolResult = {
+      type: 'modal_action',
+      functionName: 'facebookAdsWriter',
+      arguments: functionArgs,
+      result: {
+        status: "success",
+        message: "Contenido de red social generado. Por favor, revisa y confirma.",
+        initialArgs: initialArgs,
+        actionDetails: actionDetails,
+      }
+    };
+  } else {
+    toolResult = {
+      type: 'modal_action',
+      functionName: 'facebookAdsWriter',
+      arguments: functionArgs,
+      result: {
+        status: "error",
+        message: apiResponse.message || "Error al generar el anuncio de Facebook.",
+      }
+    };
+  }
+  
+  break;
 case "facebookPostWriter":
   const { topic: fbPostTopic, call_to_action: fbPostCTA, tone: fbPostTone } = functionArgs;
   toolResult = await callInternalIntegrationApi(
