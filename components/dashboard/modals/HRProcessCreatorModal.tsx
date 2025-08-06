@@ -1,25 +1,34 @@
+'use client';
+
 import React, { useState, useEffect, useRef } from 'react';
-
 import { useDarkMode } from '@/context/DarkModeContext';
-
 import { useLanguage } from '@/context/LanguageContext';
-
-import { Users, FileText, Gift, XCircle, Info, ChevronDown, Briefcase } from 'lucide-react'; // Added Briefcase import
-
+import {
+  Users,
+  Briefcase,
+  Target,
+  FileText,
+  XCircle,
+  Info,
+  ChevronDown,
+} from 'lucide-react';
 import styles from '@/styles/modals/GenericModal.module.css';
 
 interface ActionDetails {
-  processType?: string; // 'onboarding', 'job description', 'incentive plan'
-  role?: string;
+  processType?: string;
+  team_role?: string; 
   department?: string;
+  main_goal?: string; 
+  incentive_types?: string; 
   message?: string;
 }
 
 interface InitialArgs {
   processType: string;
-  role?: string;
+  team_role: string;
   department?: string;
-  details?: string; // Especificaciones adicionales
+  main_goal: string;
+  incentive_types: string;
 }
 
 interface HRProcessCreatorModalProps {
@@ -31,31 +40,47 @@ interface HRProcessCreatorModalProps {
   t: (key: string, options?: Record<string, any>) => string;
 }
 
-export default function HRProcessCreatorModal({ isOpen, onConfirm, onCancel, actionDetails, initialArgs, t }: HRProcessCreatorModalProps) {
+export default function HRProcessCreatorModal({
+  isOpen,
+  onConfirm,
+  onCancel,
+  actionDetails,
+  initialArgs,
+  t,
+}: HRProcessCreatorModalProps) {
   const modalRef = useRef<HTMLDivElement>(null);
+
   if (!isOpen) return null;
 
   const { darkMode } = useDarkMode();
+
   const [editedProcessType, setEditedProcessType] = useState(initialArgs?.processType || '');
-  const [editedRole, setEditedRole] = useState(initialArgs?.role || '');
+  const [editedTeamRole, setEditedTeamRole] = useState(initialArgs?.team_role || '');
   const [editedDepartment, setEditedDepartment] = useState(initialArgs?.department || '');
-  const [editedDetails, setEditedDetails] = useState(initialArgs?.details || '');
+  const [editedMainGoal, setEditedMainGoal] = useState(initialArgs?.main_goal || '');
+  const [editedIncentiveTypes, setEditedIncentiveTypes] = useState(initialArgs?.incentive_types || '');
 
   useEffect(() => {
     if (initialArgs) {
       setEditedProcessType(initialArgs.processType || '');
-      setEditedRole(initialArgs.role || '');
+      setEditedTeamRole(initialArgs.team_role || '');
       setEditedDepartment(initialArgs.department || '');
-      setEditedDetails(initialArgs.details || '');
+      setEditedMainGoal(initialArgs.main_goal || '');
+      setEditedIncentiveTypes(initialArgs.incentive_types || '');
     }
   }, [initialArgs]);
 
   const handleConfirm = () => {
+    // Convierte el string de los incentivos del campo de texto en un array
+    const incentiveTypesArray = editedIncentiveTypes.split(',').map(item => item.trim()).filter(item => item !== '');
+
     onConfirm({
-      processType: editedProcessType.trim(),
-      role: editedRole.trim() || undefined,
+      processType: editedProcessType.trim() || '',
+      team_role: editedTeamRole.trim() || '',
       department: editedDepartment.trim() || undefined,
-      details: editedDetails.trim() || undefined,
+      main_goal: editedMainGoal.trim() || '',
+      // Envía un array o undefined si está vacío
+      incentive_types: incentiveTypesArray.length > 0 ? incentiveTypesArray : undefined, 
     });
   };
 
@@ -65,45 +90,90 @@ export default function HRProcessCreatorModal({ isOpen, onConfirm, onCancel, act
         <button className={styles.closeButton} onClick={onCancel} aria-label={t('common.closeModal')}>
           <XCircle size={20} />
         </button>
+
         <div className={styles.modalHeader}>
           <Users size={32} className={styles.headerIcon} />
-          <h2 className={styles.modalTitle}>{t('hrProcessCreatorModal.title') || 'Crear Proceso de RRHH'}</h2>
+          <h2 className={styles.modalTitle}>{t('hrProcessCreatorModal.title') || 'Confirmar Proceso de RRHH'}</h2>
         </div>
+
         <p className={styles.modalDescription}>
-          {t('hrProcessCreatorModal.description') || 'Define los parámetros para el proceso de Recursos Humanos que deseas generar.'}
+          {t('hrProcessCreatorModal.description') || 'Revisa y confirma los detalles para crear el proceso de RRHH.'}
         </p>
+
         <div className={styles.formSection}>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><FileText size={16} /> {t('hrProcessCreatorModal.processTypeLabel') || 'Tipo de Proceso'}</span>
-            <input type="text" value={editedProcessType} onChange={(e) => setEditedProcessType(e.target.value)} className={styles.inputField} placeholder="Onboarding, Descripción de Puesto, Plan de Incentivos" />
+            <span className={styles.labelTitle}>
+              <FileText size={16} /> {t('hrProcessCreatorModal.processTypeLabel') || 'Tipo de Proceso'}
+            </span>
+            <input
+              type="text"
+              value={editedProcessType}
+              onChange={(e) => setEditedProcessType(e.target.value)}
+              className={styles.inputField}
+              placeholder="Plan de Incentivos, Onboarding, Descripción de Puesto"
+            />
           </label>
+
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Users size={16} /> {t('hrProcessCreatorModal.roleLabel') || 'Puesto/Rol (Opcional)'}</span>
-            <input type="text" value={editedRole} onChange={(e) => setEditedRole(e.target.value)} className={styles.inputField} placeholder="Gerente de Marketing, Desarrollador Junior" />
+            <span className={styles.labelTitle}>
+              <Briefcase size={16} /> {t('hrProcessCreatorModal.roleLabel') || 'Rol del Equipo'}
+            </span>
+            <input
+              type="text"
+              value={editedTeamRole}
+              onChange={(e) => setEditedTeamRole(e.target.value)}
+              className={styles.inputField}
+              placeholder="Ej: Equipo de Ventas, Desarrolladores"
+            />
           </label>
+
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Briefcase size={16} /> {t('hrProcessCreatorModal.departmentLabel') || 'Departamento (Opcional)'}</span>
-            <input type="text" value={editedDepartment} onChange={(e) => setEditedDepartment(e.target.value)} className={styles.inputField} placeholder="Ventas, Desarrollo" />
+            <span className={styles.labelTitle}>
+              <Users size={16} /> {t('hrProcessCreatorModal.departmentLabel') || 'Departamento'}
+            </span>
+            <input
+              type="text"
+              value={editedDepartment}
+              onChange={(e) => setEditedDepartment(e.target.value)}
+              className={styles.inputField}
+              placeholder="Ej: Comercial, Ingeniería"
+            />
           </label>
+
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Info size={16} /> {t('hrProcessCreatorModal.detailsLabel') || 'Detalles Específicos (Opcional)'}</span>
-            <textarea value={editedDetails} onChange={(e) => setEditedDetails(e.target.value)} rows={3} className={styles.inputField} placeholder="Tareas de bienvenida, Métricas de rendimiento" />
+            <span className={styles.labelTitle}>
+              <Target size={16} /> {t('hrProcessCreatorModal.mainGoalLabel') || 'Objetivo Principal'}
+            </span>
+            <input
+              type="text"
+              value={editedMainGoal}
+              onChange={(e) => setEditedMainGoal(e.target.value)}
+              className={styles.inputField}
+              placeholder="Ej: Aumentar ventas, Mejorar retención"
+            />
           </label>
-          <details className={styles.originalDetails}>
-            <summary className={styles.originalDetailsSummary}>
-              <Info size={18} /> {t('hrProcessCreatorModal.originalDetails') || 'Ver detalles originales'}
-              <ChevronDown size={18} className={styles.summaryChevron} />
-            </summary>
-            <div className={styles.originalDetailsContent}>
-              <p className={styles.detailItem}><strong>{t('hrProcessCreatorModal.originalProcessType') || 'Tipo de Proceso Original'}:</strong> {actionDetails.processType || t('common.notAvailable')}</p>
-              <p className={styles.detailItem}><strong>{t('hrProcessCreatorModal.originalRole') || 'Puesto/Rol Original'}:</strong> {actionDetails.role || t('common.notAvailable')}</p>
-              <p className={styles.detailItem}><strong>{t('common.message') || 'Mensaje'}:</strong> {actionDetails.message || t('common.notAvailable')}</p>
-            </div>
-          </details>
+
+          <label className={styles.formLabel}>
+            <span className={styles.labelTitle}>
+              <Info size={16} /> {t('hrProcessCreatorModal.incentiveTypesLabel') || 'Tipos de Incentivos'}
+            </span>
+            <input
+              type="text"
+              value={editedIncentiveTypes}
+              onChange={(e) => setEditedIncentiveTypes(e.target.value)}
+              className={styles.inputField}
+              placeholder="Ej: Bonos trimestrales, reconocimiento público"
+            />
+          </label>
         </div>
+
         <div className={styles.modalActions}>
-          <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>{t('common.cancelButton')}</button>
-          <button onClick={handleConfirm} className={`${styles.button} ${styles.confirmButton}`}>{t('common.confirmButton')}</button>
+          <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>
+            {t('common.cancelButton')}
+          </button>
+          <button onClick={handleConfirm} className={`${styles.button} ${styles.confirmButton}`}>
+            {t('common.confirmButton')}
+          </button>
         </div>
       </div>
     </div>

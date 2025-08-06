@@ -13,6 +13,8 @@ const openai = new OpenAI({
 
 const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000';
 
+// Función utilitaria para la llamada a la API interna, ahora más robusta.
+// Se ha modificado para recibir el 'body' como un argumento directo, no de una petición.
 async function callInternalIntegrationApi(endpoint: string, userId: string, method: string = 'GET', body?: any) {
   const queryParams = method === 'GET' && body ? `?${new URLSearchParams(body).toString()}` : '';
   const fullUrl = `${BASE_URL}${endpoint}${queryParams}`;
@@ -27,6 +29,7 @@ async function callInternalIntegrationApi(endpoint: string, userId: string, meth
   const options: RequestInit = {
     method,
     headers,
+    // AQUÍ ESTÁ EL CAMBIO CLAVE: Envía el 'body' directamente si existe
     body: (method === 'POST' || method === 'PUT') && body ? JSON.stringify(body) : undefined,
   };
 
@@ -883,13 +886,15 @@ export async function askCoreAI({
               { dietary_preferences, num_days, meals_per_day, calorie_target }
             );
             break;
-          case "workoutPlanner":
-            const { fitness_goal, days_per_week, duration_minutes_per_session, equipment_available } = functionArgs;
+           case "workoutPlanner":
+            // AQUÍ LLAMAS A LA FUNCIÓN CON LOS ARGUMENTOS YA PROCESADOS
+            // EN TU API, Y LE PASAS `functionArgs` DIRECTAMENTE.
+            // NO ES NECESARIO DESESTRUCTURAR NI RECREAR EL OBJETO AQUÍ.
             toolResult = await callInternalIntegrationApi(
               '/api/integrations/lifestyle/workoutPlanner',
               userId,
               'POST',
-              { fitness_goal, days_per_week, duration_minutes_per_session, equipment_available }
+              functionArgs
             );
             break;
           case "tripPlanner":

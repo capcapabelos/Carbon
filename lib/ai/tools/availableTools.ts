@@ -1136,37 +1136,38 @@ export const emailGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "emailGenerator",
-    description: "Escribe un correo electrónico simple según tus indicaciones.",
+    description: "Escribe un correo electrónico simple y completo según tus indicaciones.",
     parameters: {
       type: "object",
       properties: {
-        recipient: {
+        contentType: {
           type: "string",
-          description: "El destinatario del correo (ej: 'equipo', 'cliente Juan Pérez', 'marketing@ejemplo.com')."
+          enum: ["Correo Electrónico"],
+          description: "El tipo de contenido a generar. Debe ser 'Correo Electrónico'."
         },
-        purpose: {
+        topic: {
           type: "string",
-          description: "El propósito principal del correo (ej: 'solicitar información', 'anunciar lanzamiento', 'agradecer')."
-        },
-        details: {
-          type: "string",
-          description: "Detalles específicos o puntos a incluir en el cuerpo del correo."
+          description: "El propósito o tema principal del correo (ej: 'solicitar información', 'anunciar lanzamiento')."
         },
         tone: {
           type: "string",
           enum: ["formal", "informal", "urgente", "amigable"],
-          description: "Tono deseado para el correo. Por defecto es 'formal'.",
-          default: "formal"
+          description: "Tono deseado para el correo. Por defecto es 'formal'."
         },
-        call_to_action: {
+        product_or_brand_name: {
           type: "string",
-          description: "Una acción específica que se espera que el destinatario realice (ej: 'responder antes del viernes', 'visitar el enlace'). Opcional."
+          description: "El nombre del producto o marca relacionado con el correo. Opcional."
+        },
+        details: {
+          type: "string",
+          description: "Detalles adicionales como el destinatario, puntos clave, o la llamada a la acción."
         }
       },
-      required: ["recipient", "purpose", "details"]
+      required: ["contentType", "topic", "details"]
     }
   }
 };
+
 
 export const faqGeneratorTool: Tool = {
   type: "function",
@@ -1176,26 +1177,30 @@ export const faqGeneratorTool: Tool = {
     parameters: {
       type: "object",
       properties: {
+        contentType: {
+          type: "string",
+          enum: ["FAQ"],
+          description: "El tipo de contenido a generar. Debe ser 'FAQ'."
+        },
         product_or_brand_name: {
           type: "string",
           description: "El nombre del producto o marca para la que se generarán las FAQ."
         },
-        common_questions: {
-          type: "array",
-          items: { type: "string" },
-          description: "Lista de preguntas comunes que los usuarios podrían tener (opcional, si se prefiere generar desde cero)."
-        },
-        source_material: {
+        topic: {
           type: "string",
-          description: "Contenido del producto o sitio web para extraer información y generar respuestas. Opcional."
+          description: "Un tema o área de enfoque para las preguntas. Por ejemplo, 'Preguntas sobre envíos y devoluciones'."
         },
-        num_questions: {
-          type: "number",
-          description: "Número deseado de preguntas frecuentes a generar. Por defecto es 5.",
-          default: 5
+        length: {
+          type: "string",
+          enum: ["corto", "medio", "largo"],
+          description: "Longitud deseada de la sección de FAQ (ej: 'corto' para 3-5 preguntas, 'medio' para 6-10, 'largo' para 10+). Por defecto es 'medio'."
+        },
+        details: {
+          type: "string",
+          description: "Puntos o preguntas específicas que los usuarios podrían tener."
         }
       },
-      required: ["product_or_brand_name"]
+      required: ["contentType", "product_or_brand_name"]
     }
   }
 };
@@ -1256,25 +1261,30 @@ export const productManualGeneratorTool: Tool = {
     parameters: {
       type: "object",
       properties: {
-        product_name: {
+        contentType: {
+          type: "string",
+          enum: ["Manual de Producto"],
+          description: "El tipo de contenido a generar. Debe ser 'Manual de Producto'."
+        },
+        product_or_brand_name: {
           type: "string",
           description: "El nombre del producto para el que se generará el manual."
         },
-        features: {
-          type: "array",
-          items: { type: "string" },
-          description: "Lista de características clave del producto."
-        },
-        usage_instructions: {
+        topic: {
           type: "string",
-          description: "Instrucciones detalladas sobre cómo usar el producto. Opcional, se puede generar automáticamente si se tiene suficiente contexto."
+          description: "El propósito del manual. Por ejemplo, 'Instrucciones de uso' o 'Guía de inicio rápido'."
         },
-        target_audience: {
+        length: {
           type: "string",
-          description: "Descripción del público objetivo del manual (ej: 'principiantes', 'expertos'). Opcional."
+          enum: ["corto", "medio", "largo"],
+          description: "Longitud deseada del manual (ej: 'corto' para una guía simple, 'largo' para una completa). Por defecto es 'medio'."
+        },
+        details: {
+          type: "string",
+          description: "Características clave, instrucciones de uso, público objetivo o cualquier información para el manual."
         }
       },
-      required: ["product_name", "features"]
+      required: ["contentType", "product_or_brand_name"]
     }
   }
 };
@@ -1393,29 +1403,28 @@ export const workoutPlannerTool: Tool = {
   type: "function",
   function: {
     name: "workoutPlanner",
-    description: "Crea un plan de entrenamiento personalizado según metas y tiempo disponible.",
+    description: "Crea un plan de entrenamiento completo y personalizado. Usa esta herramienta para generar un plan de ejercicios basado en el tipo de plan, tema (objetivo), duración y detalles específicos.",
     parameters: {
       type: "object",
       properties: {
-        fitness_goal: {
+        planType: {
           type: "string",
-          description: "El objetivo de fitness (ej: 'ganar masa muscular', 'perder peso', 'mejorar resistencia', 'flexibilidad')."
+          description: "El tipo de plan a generar, por ejemplo, 'entrenamiento', 'rutina', 'dieta'."
         },
-        days_per_week: {
-          type: "number",
-          description: "Número de días a la semana para entrenar."
+        topic: {
+          type: "string",
+          description: "El tema o el objetivo principal del plan de entrenamiento (ej. 'Ganar masa muscular', 'Perder peso')."
         },
-        duration_minutes_per_session: {
-          type: "number",
-          description: "Duración estimada de cada sesión de entrenamiento en minutos."
+        duration: {
+          type: "string",
+          description: "La duración total o por sesión del plan (ej. '4 semanas', '60 minutos por sesión')."
         },
-        equipment_available: {
-          type: "array",
-          items: { type: "string" },
-          description: "Equipo de entrenamiento disponible (ej: 'mancuernas', 'bandas de resistencia', 'ninguno', 'gimnasio completo')."
+        specifics: {
+          type: "string",
+          description: "Detalles específicos del plan, incluyendo ejercicios, series, repeticiones, descanso y equipamiento. Por ejemplo: '3-4 series de 8-12 repeticiones, peso desafiante, 60-90 segundos de descanso'."
         }
       },
-      required: ["fitness_goal", "days_per_week", "duration_minutes_per_session"]
+      required: ["planType", "topic", "duration", "specifics"]
     }
   }
 };
@@ -1495,7 +1504,7 @@ export const removeBackgroundTool: Tool = {
   type: "function",
   function: {
     name: "removeBackground",
-    description: "Elimina el fondo de tus imágenes automáticamente. Ideal para fotos de productos o avatares.",
+    description: "Elimina el fondo de una imagen existente automáticamente. Ideal para fotos de productos o avatares. Esta herramienta requiere una URL de una imagen ya creada.",
     parameters: {
       type: "object",
       properties: {
@@ -1515,12 +1524,11 @@ export const removeBackgroundTool: Tool = {
   }
 };
 
-
 export const imageGenerationTool: Tool = {
   type: "function",
   function: {
     name: "imageGeneration",
-    description: "Genera imágenes para tus publicaciones en redes sociales o marketing a partir de una descripción de texto.",
+    description: "Genera una imagen completamente nueva a partir de una descripción de texto. Usa esta herramienta para crear contenido visual desde cero, ideal para publicaciones en redes sociales o marketing. No uses esta herramienta para editar imágenes existentes.",
     parameters: {
       type: "object",
       properties: {
@@ -1576,36 +1584,38 @@ export const landingPageWriterTool: Tool = {
   type: "function",
   function: {
     name: "landingPageWriter",
-    description: "Crea una página de aterrizaje efectiva para tu producto o servicio, incluyendo titulares, beneficios y llamadas a la acción.",
+    description: "Crea una página de aterrizaje (landing page) efectiva para tu producto o servicio.",
     parameters: {
       type: "object",
       properties: {
-        product_service_name: {
+        contentType: {
+          type: "string",
+          enum: ["Landing Page"],
+          description: "El tipo de contenido a generar. Debe ser 'Landing Page'."
+        },
+        product_or_brand_name: {
           type: "string",
           description: "El nombre del producto o servicio para la landing page."
         },
-        target_audience: {
+        topic: {
           type: "string",
-          description: "El público objetivo de la landing page."
+          description: "El título o propuesta de valor de la landing page."
         },
-        key_benefits: {
-          type: "array",
-          items: { type: "string" },
-          description: "Lista de beneficios clave del producto/servicio."
-        },
-        call_to_action: {
+        tone: {
           type: "string",
-          description: "La llamada a la acción principal para la página."
+          enum: ["persuasivo", "directo", "inspirador", "informativo"],
+          description: "El tono deseado para el texto. Por defecto es 'persuasivo'."
         },
-        unique_selling_proposition: {
+        details: {
           type: "string",
-          description: "La propuesta de valor única del producto/servicio. Opcional."
+          description: "Detalles adicionales, como el público objetivo, los beneficios clave y la llamada a la acción principal."
         }
       },
-      required: ["product_service_name", "target_audience", "key_benefits", "call_to_action"]
+      required: ["contentType", "product_or_brand_name", "topic", "details"]
     }
   }
 };
+
 
 export const productPageOptimizerTool: Tool = {
   type: "function",
@@ -1635,25 +1645,34 @@ export const popUpTextGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "popUpTextGenerator",
-    description: "Crea un texto de ventana emergente (pop-up) para tu tienda online con una oferta atractiva o llamada a la acción.",
+    description: "Crea un texto de ventana emergente (pop-up) para tu tienda online con una oferta o llamada a la acción.",
     parameters: {
       type: "object",
       properties: {
-        offer_details: {
+        contentType: {
           type: "string",
-          description: "Detalles de la oferta o promoción para el pop-up (ej: '10% de descuento en primera compra', 'envío gratis', 'suscríbete al newsletter')."
+          enum: ["Texto de Pop-up"],
+          description: "El tipo de contenido a generar. Debe ser 'Texto de Pop-up'."
         },
-        call_to_action_text: {
+        product_or_brand_name: {
           type: "string",
-          description: "El texto del botón de llamada a la acción (ej: 'Comprar ahora', 'Suscribirme', 'Reclamar oferta')."
+          description: "El nombre del producto o marca para el pop-up. Opcional."
         },
-        urgency_factor: {
-          type: "boolean",
-          description: "Indica si se debe añadir un factor de urgencia (ej: 'solo por 24h'). Por defecto es falso.",
-          default: false
+        topic: {
+          type: "string",
+          description: "El tema principal o la oferta del pop-up (ej: '10% de descuento en la primera compra')."
+        },
+        tone: {
+          type: "string",
+          enum: ["urgente", "entusiasta", "directo", "amigable"],
+          description: "El tono deseado para el pop-up. Por defecto es 'urgente'."
+        },
+        details: {
+          type: "string",
+          description: "Detalles adicionales, como la llamada a la acción (CTA) y si se debe incluir un factor de urgencia."
         }
       },
-      required: ["offer_details", "call_to_action_text"]
+      required: ["contentType", "topic", "details"]
     }
   }
 };
@@ -1799,7 +1818,7 @@ export const emailNewsletterWriterTool: Tool = {
   type: "function",
   function: {
     name: "emailNewsletterWriter",
-    description: "Escribe un boletín informativo (newsletter) completo para tu lista de correos, basado en un tema específico.",
+    description: "Escribe un boletín informativo (newsletter) completo para tu lista de correos, basado en un tema específico. Incluye un asunto, puntos clave y una llamada a la acción.",
     parameters: {
       type: "object",
       properties: {
@@ -1809,8 +1828,11 @@ export const emailNewsletterWriterTool: Tool = {
         },
         key_points: {
           type: "array",
-          items: { type: "string" },
-          description: "Puntos clave o secciones a incluir en el boletín."
+          items: {
+            type: "string",
+            description: "Un punto clave o sección a incluir en el boletín. El LLM debe generar una lista (array) de estos puntos basándose en la solicitud del usuario."
+          },
+          description: "Una lista (array) de puntos clave o secciones a incluir en el boletín informativo."
         },
         call_to_action: {
           type: "string",
@@ -2068,26 +2090,31 @@ export const facebookPostWriterTool: Tool = {
   type: "function",
   function: {
     name: "facebookPostWriter",
-    description: "Genera una publicación para Facebook, incluyendo texto, hashtags y sugerencias de imagen/video.",
+    description: "Genera el contenido de una publicación para Facebook. Usa esta herramienta para crear el texto, definir la plataforma, el tipo de publicación y, opcionalmente, sugerir un medio o un tipo de contenido.",
     parameters: {
       type: "object",
       properties: {
-        topic: {
+        // Los parámetros han sido mapeados para coincidir con el modal
+        platform: {
           type: "string",
-          description: "El tema o contenido principal de la publicación de Facebook."
+          enum: ["Facebook"],
+          description: "La plataforma de red social objetivo. Debe ser 'Facebook'."
         },
-        call_to_action: {
+        text: {
           type: "string",
-          description: "Una llamada a la acción opcional para el post (ej: 'Visita nuestro sitio', 'Deja un comentario')."
+          description: "El texto principal de la publicación. Incluye el tema, la llamada a la acción y el tono."
         },
-        tone: {
+        mediaUrl: {
           type: "string",
-          enum: ["informativo", "casual", "promocional", "preguntas"],
-          description: "El tono deseado para la publicación. Por defecto es 'casual'.",
-          default: "casual"
-        }
+          description: "URL de una imagen o video para acompañar el post. Opcional."
+        },
+        postType: {
+          type: "string",
+          description: "El tipo de contenido de la publicación (ej: 'Post', 'Anuncio', 'Reel'). Opcional."
+        },
       },
-      required: ["topic"]
+      // Hacemos 'platform' y 'text' requeridos
+      required: ["platform", "text"]
     }
   }
 };
@@ -2280,46 +2307,60 @@ export const advertorialWriterTool: Tool = {
     parameters: {
       type: "object",
       properties: {
-        product_service_name: {
+        contentType: {
+          type: "string",
+          enum: ["Advertorial"],
+          description: "El tipo de contenido a generar. Debe ser 'Advertorial'."
+        },
+        product_or_brand_name: {
           type: "string",
           description: "El nombre del producto o servicio para el advertorial."
         },
-        key_benefits: {
-          type: "array",
-          items: { type: "string" },
-          description: "Beneficios clave del producto a destacar."
-        },
-        target_publication_style: {
+        topic: {
           type: "string",
-          description: "El estilo o tono de la publicación donde aparecerá el advertorial (ej: 'revista de tecnología', 'blog de estilo de vida', 'periódico financiero')."
+          description: "El tema o la narrativa del advertorial (ej: 'Cómo este producto resuelve un problema común')."
         },
-        call_to_action: {
+        tone: {
           type: "string",
-          description: "La llamada a la acción deseada (ej: 'Visita nuestra web', 'Descubre más aquí')."
+          enum: ["editorial", "informativo", "persuasivo"],
+          description: "El tono del advertorial, para que se adapte a una publicación editorial. Por defecto es 'editorial'."
+        },
+        details: {
+          type: "string",
+          description: "Detalles adicionales como los beneficios clave del producto y el estilo de la publicación donde aparecerá."
         }
       },
-      required: ["product_service_name", "key_benefits", "target_publication_style"]
+      required: ["contentType", "product_or_brand_name", "topic", "details"]
     }
   }
 };
+
 
 export const viralTrendFinderTool: Tool = {
   type: "function",
   function: {
     name: "viralTrendFinder",
-    description: "Encuentra tendencias virales emergentes en una industria específica, útil para crear contenido relevante y oportuno.",
+    description: "Encuentra tendencias virales emergentes en una industria o categoría específica, útil para crear contenido relevante y oportuno.",
     parameters: {
       type: "object",
       properties: {
+        platform: {
+          type: "string",
+          description: "La plataforma de red social para el enfoque de la búsqueda (ej: 'TikTok', 'Instagram', 'X', 'YouTube'). Opcional.",
+          enum: ["general", "TikTok", "Instagram", "X", "YouTube"], // Aseguramos que sea uno de estos valores
+        },
         industry: {
           type: "string",
-          description: "La industria o nicho en la que se buscarán tendencias virales (ej: 'belleza', 'tecnología', 'finanzas')."
+          description: "La industria o nicho en la que se buscarán tendencias virales (ej: 'belleza', 'tecnología', 'finanzas'). Este es un campo principal y obligatorio.",
         },
-        platform_focus: {
+        category: {
           type: "string",
-          enum: ["general", "TikTok", "Instagram", "X", "YouTube"],
-          description: "Plataforma específica para el enfoque de la búsqueda. Por defecto es 'general'.",
-          default: "general"
+          description: "Una categoría más específica dentro de la industria (ej: 'maquillaje' dentro de 'belleza', 'coches eléctricos' dentro de 'automotriz'). Opcional.",
+        },
+        limit: {
+          type: "number",
+          description: "El número máximo de tendencias a devolver. Por defecto es 5.",
+          default: 5,
         }
       },
       required: ["industry"]
@@ -2331,30 +2372,39 @@ export const blogPostWriterTool: Tool = {
   type: "function",
   function: {
     name: "blogPostWriter",
-    description: "Genera un artículo de blog convincente basado en tu oferta o tema específico, incluyendo estructura y contenido.",
+    description: "Genera un artículo de blog convincente basado en un tema específico.",
     parameters: {
       type: "object",
       properties: {
+        contentType: {
+          type: "string",
+          enum: ["Artículo de Blog"],
+          description: "El tipo de contenido a generar. Debe ser 'Artículo de Blog'."
+        },
         topic: {
           type: "string",
           description: "El tema principal del artículo del blog."
         },
-        target_audience: {
-          type: "string",
-          description: "El público objetivo del blog."
-        },
         length: {
           type: "string",
           enum: ["corto", "medio", "largo"],
-          description: "Longitud deseada del artículo (ej: 'corto' para 500 palabras, 'medio' para 1000, 'largo' para 1500+). Por defecto es 'medio'.",
-          default: "medio"
+          description: "Longitud deseada del artículo (ej: 'corto' para 500 palabras, 'medio' para 1000). Por defecto es 'medio'."
         },
-        call_to_action: {
+        keywords: {
           type: "string",
-          description: "Una llamada a la acción opcional para el final del blog (ej: 'Deja un comentario', 'Suscríbete')."
+          description: "Palabras clave principales para el contenido del blog."
+        },
+        tone: {
+          type: "string",
+          enum: ["informativo", "casual", "profesional", "amigable", "académico"],
+          description: "El tono deseado para el artículo. Por defecto es 'informativo'."
+        },
+        details: {
+          type: "string",
+          description: "Información adicional como la audiencia objetivo o una llamada a la acción."
         }
       },
-      required: ["topic", "target_audience"]
+      required: ["contentType", "topic"]
     }
   }
 };
@@ -2363,31 +2413,38 @@ export const seoBlogWriterTool: Tool = {
   type: "function",
   function: {
     name: "seoBlogWriter",
-    description: "Escribe un artículo de blog optimizado para SEO, centrado en palabras clave específicas para mejorar el ranking en buscadores.",
+    description: "Escribe un artículo de blog optimizado para SEO, centrado en palabras clave específicas.",
     parameters: {
       type: "object",
       properties: {
-        main_keyword: {
+        contentType: {
           type: "string",
-          description: "La palabra clave principal para la que se optimizará el blog."
+          enum: ["Artículo de Blog (SEO)"],
+          description: "El tipo de contenido a generar. Debe ser 'Artículo de Blog (SEO)'."
         },
-        secondary_keywords: {
-          type: "array",
-          items: { type: "string" },
-          description: "Palabras clave secundarias a incluir en el artículo. Opcional."
-        },
-        topic_context: {
+        topic: {
           type: "string",
-          description: "Información o contexto sobre el tema del blog para asegurar la relevancia SEO."
+          description: "El tema principal del artículo SEO. Este tema se usará como el título del blog."
+        },
+        main_keyword: { // ✅ Parámetro corregido para coincidir con la API
+          type: "string",
+          description: "La palabra clave principal para el contenido del blog. Obligatoria para SEO."
+        },
+        topic_context: { // ✅ Parámetro corregido para coincidir con la API
+          type: "string",
+          description: "Información adicional para el contexto del tema del blog y la audiencia objetivo."
         },
         length: {
           type: "string",
           enum: ["medio", "largo"],
-          description: "Longitud deseada del artículo (ej: 'medio' para ~1000 palabras, 'largo' para ~1500+). Por defecto es 'medio'.",
-          default: "medio"
+          description: "Longitud deseada del artículo (ej: 'medio' para ~1000 palabras, 'largo' para ~1500+). Por defecto es 'medio'."
+        },
+        keywords: { // Se mantiene por si lo usa otra API, pero ahora la principal es main_keyword
+          type: "string",
+          description: "Palabras clave secundarias o adicionales a incluir en el artículo, separadas por comas."
         }
       },
-      required: ["main_keyword", "topic_context"]
+      required: ["topic", "main_keyword", "topic_context"] // ✅ Requisitos ajustados
     }
   }
 };
@@ -2396,29 +2453,38 @@ export const youtubeScriptWriterTool: Tool = {
   type: "function",
   function: {
     name: "youtubeScriptWriter",
-    description: "Genera un guion detallado para un video de YouTube, incluyendo introducción, puntos clave, ejemplos y llamada a la acción.",
+    description: "Genera un guion detallado para un video de YouTube, incluyendo introducción, puntos clave y llamada a la acción. Utiliza esta herramienta para crear el guion de un video basado en un tema principal, público objetivo, objetivo, duración, palabras clave y tono.",
     parameters: {
       type: "object",
       properties: {
-        video_topic: {
+        contentType: {
+          type: "string",
+          enum: ["Guion de YouTube"],
+          description: "El tipo de contenido a generar. Debe ser 'Guion de YouTube'."
+        },
+        topic: {
           type: "string",
           description: "El tema principal del video de YouTube."
         },
-        target_audience: {
+        length: {
           type: "string",
-          description: "El público objetivo del video."
+          description: "Duración estimada del video (ej: '5 minutos', '10-15 minutos'). Opcional."
         },
-        video_goal: {
+        keywords: {
           type: "string",
-          enum: ["educar", "entretener", "promocionar", "reseña"],
-          description: "El objetivo del video (ej: 'educar', 'entretener', 'promocionar producto')."
+          description: "Palabras clave relevantes para el video (ej: 'marketing digital', 'emprendedores', 'plan de negocios'). Opcional."
         },
-        call_to_action: {
+        tone: {
           type: "string",
-          description: "Una llamada a la acción para el final del video (ej: 'Suscríbete', 'Deja un like', 'Visita nuestro link en la descripción'). Opcional."
+          enum: ["educativo", "entretenido", "inspirador", "informativo"],
+          description: "El tono del guion. Por defecto es 'educativo'."
+        },
+        details: {
+          type: "string",
+          description: "Detalles adicionales, como el público objetivo, el objetivo del video (ej: educar, promocionar) y la llamada a la acción."
         }
       },
-      required: ["video_topic", "target_audience", "video_goal"]
+      required: ["contentType", "topic", "details"]
     }
   }
 };
@@ -2431,28 +2497,30 @@ export const productDescriptionWriterTool: Tool = {
     parameters: {
       type: "object",
       properties: {
-        product_name: {
+        contentType: {
           type: "string",
-          description: "El nombre del producto."
+          enum: ["Descripción de Producto"],
+          description: "El tipo de contenido a generar. Debe ser 'Descripción de Producto'."
         },
-        key_features: {
-          type: "array",
-          items: { type: "string" },
-          description: "Lista de características clave del producto."
+        product_or_brand_name: {
+          type: "string",
+          description: "El nombre del producto para la descripción."
         },
-        target_customer_benefits: {
-          type: "array",
-          items: { type: "string" },
-          description: "Lista de beneficios para el cliente (cómo el producto resuelve sus problemas o mejora su vida)."
+        topic: {
+          type: "string",
+          description: "Una breve frase o idea que resuma el propósito o la característica principal del producto."
         },
         tone: {
           type: "string",
           enum: ["entusiasta", "informativo", "lujoso", "amigable"],
-          description: "Tono deseado para la descripción. Por defecto es 'informativo'.",
-          default: "informativo"
+          description: "El tono deseado para la descripción. Por defecto es 'informativo'."
+        },
+        details: {
+          type: "string",
+          description: "Lista de características clave y beneficios para el cliente. Deben estar separadas por comas o saltos de línea."
         }
       },
-      required: ["product_name", "key_features", "target_customer_benefits"]
+      required: ["contentType", "product_or_brand_name", "details"]
     }
   }
 };
@@ -3178,34 +3246,37 @@ export const incentivePlanGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "incentivePlanGenerator",
-    description: "Crea un plan de incentivos eficaz para tu equipo de ventas o empleados, diseñado para motivar y recompensar el rendimiento.",
+    description: "Crea un plan de incentivos eficaz para tu equipo o empleados, diseñado para motivar y recompensar el rendimiento. Usa esta herramienta para generar un plan de incentivos.",
     parameters: {
       type: "object",
       properties: {
-        team_role: {
+        processType: {
           type: "string",
-          description: "El rol del equipo para el que se crea el plan (ej: 'equipo de ventas', 'desarrolladores', 'atención al cliente')."
+          enum: ["plan de incentivos"],
+          description: "El tipo de proceso de RRHH a generar. Debe ser 'plan de incentivos'."
         },
-        main_goal: {
+        team_role: { // ✅ CORREGIDO: ahora coincide con la API
           type: "string",
-          description: "El objetivo principal que el plan de incentivos busca lograr (ej: 'aumentar ventas un 15%', 'mejorar la satisfacción del cliente', 'reducir errores')."
+          description: "El puesto o rol para el que se crea el plan de incentivos (ej: 'equipo de ventas', 'desarrolladores')."
         },
-        incentive_types: {
-          type: "array",
-          items: { type: "string", enum: ["financieros", "reconocimiento", "desarrollo_profesional"] },
-          description: "Tipos de incentivos a considerar (ej: 'financieros', 'reconocimiento', 'desarrollo_profesional')."
+        department: {
+          type: "string",
+          description: "El departamento al que pertenece el equipo (ej: 'Ventas', 'Ingeniería')."
         },
-        duration_months: {
-          type: "number",
-          description: "Duración del plan de incentivos en meses. Por defecto es 6.",
-          default: 6
+        main_goal: { // ✅ CORREGIDO: ahora coincide con la API
+          type: "string",
+          description: "El objetivo principal del plan de incentivos (ej: 'aumentar ventas', 'mejorar retención de clientes')."
+        },
+        incentive_types: { // ✅ CORREGIDO: ahora coincide con la API
+          type: "string",
+          description: "Los tipos de incentivos a incluir en el plan, separados por comas (ej: 'bonos trimestrales', 'comisiones', 'reconocimiento')."
         }
       },
-      required: ["team_role", "main_goal", "incentive_types"]
+      // ✅ Parámetros requeridos actualizados
+      required: ["processType", "team_role", "main_goal", "incentive_types"]
     }
   }
 };
-
 
 // Herramientas Financieras y de Cálculo
 export const marginCalculatorTool: Tool = {

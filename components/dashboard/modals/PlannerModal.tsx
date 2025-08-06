@@ -1,21 +1,22 @@
-// src/components/dashboard/modals/PlannerModal.tsx
+'use client';
+
 import React, { useState, useEffect, useRef } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import {
   Calendar,
-  ClipboardList, // <--- Icono corregido para 'Plan'
+  ClipboardList,
   XCircle,
   Info,
   ChevronDown,
 } from 'lucide-react';
-import styles from '@/styles/modals/GenericModal.module.css'; // Asegúrate de tener este CSS
+import styles from '@/styles/modals/GenericModal.module.css';
 
 interface ActionDetails {
-  planType?: string; // ej. 'horario', 'comidas', 'viaje'
-  topic?: string; // ej. "Viaje a Roma", "Rutina de fuerza"
+  planType?: string;
+  topic?: string;
   duration?: string;
-  details?: string;
+  specifics?: string; // ✅ Añadido para coincidir con la herramienta
   message?: string;
 }
 
@@ -23,16 +24,16 @@ interface InitialArgs {
   planType: string;
   topic: string;
   duration?: string;
-  specifics?: string; // Detalles adicionales para la IA
+  specifics?: string;
 }
 
 interface PlannerModalProps {
   isOpen: boolean;
   onConfirm: (modifiedArgs: InitialArgs) => void;
   onCancel: () => void;
-  actionDetails: ActionDetails; // Detalles proporcionados por el backend (ej. si ya hubo un intento)
-  initialArgs?: InitialArgs; // Argumentos que el LLM propuso inicialmente
-  t: (key: string, options?: Record<string, any>) => string; // Función de traducción
+  actionDetails: ActionDetails;
+  initialArgs?: InitialArgs;
+  t: (key: string, options?: Record<string, any>) => string;
 }
 
 export default function PlannerModal({
@@ -55,7 +56,6 @@ export default function PlannerModal({
   const [editedSpecifics, setEditedSpecifics] = useState(initialArgs?.specifics || '');
 
   useEffect(() => {
-    // Inicializar los estados editables cuando los initialArgs cambian
     if (initialArgs) {
       setEditedPlanType(initialArgs.planType || '');
       setEditedTopic(initialArgs.topic || '');
@@ -128,7 +128,7 @@ export default function PlannerModal({
               value={editedDuration}
               onChange={(e) => setEditedDuration(e.target.value)}
               className={styles.inputField}
-              placeholder="5 días, 2 semanas"
+              placeholder="Ej: 4 días a la semana, 60 minutos por sesión"
             />
           </label>
 
@@ -142,7 +142,7 @@ export default function PlannerModal({
               onChange={(e) => setEditedSpecifics(e.target.value)}
               rows={3}
               className={styles.inputField}
-              placeholder="Incluir visitas a museos, 1800 calorías diarias"
+              placeholder="Ej: Incluir visitas a museos, 1800 calorías diarias"
             />
           </label>
 
@@ -155,15 +155,19 @@ export default function PlannerModal({
             <div className={styles.originalDetailsContent}>
               <p className={styles.detailItem}>
                 <strong>{t('plannerModal.originalPlanType') || 'Tipo de Plan Original'}:</strong>{' '}
-                {actionDetails.planType || t('common.notAvailable')}
+                {actionDetails.planType || initialArgs?.planType || t('common.notAvailable')}
               </p>
               <p className={styles.detailItem}>
                 <strong>{t('plannerModal.originalTopic') || 'Tema/Objetivo Original'}:</strong>{' '}
-                {actionDetails.topic || t('common.notAvailable')}
+                {actionDetails.topic || initialArgs?.topic || t('common.notAvailable')}
               </p>
               <p className={styles.detailItem}>
                 <strong>{t('plannerModal.originalDuration') || 'Duración Original'}:</strong>{' '}
-                {actionDetails.duration || t('common.notAvailable')}
+                {actionDetails.duration || initialArgs?.duration || t('common.notAvailable')}
+              </p>
+              <p className={styles.detailItem}>
+                <strong>{t('plannerModal.originalSpecifics') || 'Detalles Originales'}:</strong>{' '}
+                {actionDetails.specifics || initialArgs?.specifics || t('common.notAvailable')}
               </p>
               {actionDetails.message && (
                 <p className={styles.detailItem}>

@@ -149,15 +149,15 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     createGoogleDriveFolder: GoogleDriveCreateFolderModal,
     updateNotionPage: NotionPageUpdateModal,
     // --- New Modal Mappings ---
-    viralTrendFinder: ViralTrendFinderModal,
-    imageGeneration: ImageGenerationModal,
+    viralTrendFinder: ViralTrendFinderModal, //✅
+    imageGeneration: ImageGenerationModal,//✅
     // Modales fusionados para tipos de email/campañas
     campaignEmailGenerator: SendEmailCampaignModal,
-    emailNewsletterWriter: SendEmailCampaignModal,
+    emailNewsletterWriter: SendEmailCampaignModal, //✅
     emailOutreachSender: SendEmailCampaignModal,
     abandonedCartEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
     winBackFlowEmailGenerator: SendEmailCampaignModal,   // <-- AÑADIDO
-    postPurchaseFlowEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
+    postPurchaseFlowEmailGenerator: SendEmailCampaignModal, //✅ // <-- AÑADIDO
     // Merged modals for social media posts
     facebookAdsWriter: SocialMediaPostModal,
     facebookPostWriter: SocialMediaPostModal,

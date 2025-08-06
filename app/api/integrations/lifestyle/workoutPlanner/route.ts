@@ -1,4 +1,4 @@
-// app/api/integrations/lifestyle/workoutPlanner/route.ts
+// app/api/integrations/lifestyle/workoutPlanner/route.ts (versión final)
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(req: NextRequest) {
@@ -7,29 +7,51 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: "error", message: 'User ID missing. Authentication required.' }, { status: 401 });
   }
 
-  const { fitness_goal, days_per_week, duration_minutes_per_session, equipment_available } = await req.json();
+  let requestBody;
+  try {
+    requestBody = await req.json();
+  } catch (error) {
+    return NextResponse.json({ status: "error", message: 'Invalid JSON in request body.' }, { status: 400 });
+  }
+  
+  const { planType, topic, duration, specifics } = requestBody;
 
-  if (!fitness_goal || !days_per_week || !duration_minutes_per_session) {
-    return NextResponse.json({ status: "error", message: 'Missing required parameters: fitness_goal, days_per_week, duration_minutes_per_session.' }, { status: 400 });
+  const fitness_goal = topic;
+
+  let days_per_week: number | undefined;
+  let duration_minutes_per_session: number | undefined;
+
+  // 👉 CAMBIO CLAVE: Valida que `duration` exista y no sea una cadena vacía antes de hacer el match
+  if (duration && typeof duration === 'string' && duration.trim().length > 0) {
+    const daysMatch = duration.match(/(\d+)\s*días/i);
+    if (daysMatch && daysMatch[1]) {
+      days_per_week = parseInt(daysMatch[1], 10);
+    }
+  
+    const minutesMatch = duration.match(/(\d+)\s*minutos/i);
+    if (minutesMatch && minutesMatch[1]) {
+      duration_minutes_per_session = parseInt(minutesMatch[1], 10);
+    }
+  }
+
+  // Valida que los parámetros esenciales para la lógica de la API estén presentes
+  if (!fitness_goal || days_per_week === undefined || duration_minutes_per_session === undefined) {
+    return NextResponse.json({
+      status: "error",
+      message: 'Missing required parameters or invalid format. Ensure "duration" includes both days (e.g., "4 días") and minutes (e.g., "60 minutos").'
+    }, { status: 400 });
   }
 
   try {
-    // Lógica real de la acción: Crea un plan de entrenamiento.
     console.log(`WorkoutPlanner: Creando plan de entrenamiento para el usuario ${userId} con objetivo: ${fitness_goal}.`);
 
     const workoutPlan = {
       goal: fitness_goal,
       frequency: `${days_per_week} días a la semana`,
       session_duration: `${duration_minutes_per_session} minutos por sesión`,
-      equipment: equipment_available && equipment_available.length > 0 ? equipment_available.join(', ') : 'No especificado (entrenamiento con peso corporal o básico)',
-      sample_routine: [
-        { day: 'Día 1', focus: 'Fuerza tren superior', exercises: ['Flexiones', 'Remo con mancuernas'] },
-        { day: 'Día 2', focus: 'Fuerza tren inferior', exercises: ['Sentadillas', 'Zancadas'] },
-        { day: 'Día 3', focus: 'Cardio y Core', exercises: ['Burpees', 'Plancha'] },
-        // ... más días según days_per_week
-      ],
+      routine_details: specifics,
       notes: 'Calienta siempre antes y estira después. Adapta el plan a tu nivel y escucha a tu cuerpo.',
-    }; // Placeholder de generación
+    };
 
     return NextResponse.json({
       status: "success",
