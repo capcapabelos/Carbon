@@ -5,7 +5,7 @@ import supabaseAdmin from '@/lib/db/client';
 
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
-import { selectRelevantTools } from '@/lib/ai/tools/selectRelevantTools';
+import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
 import type { ActionModalState } from '@/lib/ai/types';
@@ -163,7 +163,7 @@ export async function POST(req: NextRequest) {
 
   let toolsToSend: Tool[] = [];
   if (!isModalConfirmation && !isModalCancelled) { 
-    toolsToSend = await selectRelevantTools(effectivePrompt);
+   toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
     console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
     
     if (toolsToSend.length === 0) {

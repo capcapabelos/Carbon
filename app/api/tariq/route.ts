@@ -7,7 +7,7 @@ import supabaseAdmin from '@/lib/db/client';
 
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
-import { selectRelevantTools } from '@/lib/ai/tools/selectRelevantTools';
+import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
 // ⭐ IMPORTAMOS ActionModalState para poder manejar su retorno ⭐
@@ -137,7 +137,7 @@ export async function POST(req: NextRequest) {
   let toolsToSend: Tool[] = [];
   // ⭐ MODIFICADO: Solo selecciona tools si NO es confirmación de modal Y NO es cancelación de modal ⭐
   if (!isModalConfirmation && !isModalCancelled) {
-    toolsToSend = await selectRelevantTools(effectivePrompt);
+    toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
     console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
 
     if (toolsToSend.length === 0) {

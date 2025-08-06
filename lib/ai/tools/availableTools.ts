@@ -5,29 +5,30 @@ export interface Tool {
   type: "function";
   function: {
     name: string; // Nombre único de la función (ej: "checkShopifyConnection")
-    description: string;// Descripción en lenguaje natural para el LLM
+    description: string; // Descripción en lenguaje natural para el LLM
+    category: string; // <-- ✅ NUEVO CAMPO PARA EL ENRUTADOR DE INTENCIÓN
     parameters: { // Schema JSON para los argumentos de la función
       type: "object";
       properties: {
         [key: string]: {
           type: "string" | "number" | "boolean" | "array" | "object";
           description: string;
-          enum?: string[]; // Si el parámetro tiene valores predefinidos
-          default?: string | number | boolean; // Permite un valor por defecto para el parámetro
-          items?: { // Añade la propiedad 'items' para arrays
+          enum?: string[];
+          default?: string | number | boolean;
+          items?: {
             type: "string" | "number" | "boolean" | "array" | "object";
             description?: string;
             enum?: string[];
-            properties?: { [key: string]: any }; // Añade 'properties' para objetos dentro de arrays
+            properties?: { [key: string]: any };
             required?: string[];
           };
-          properties?: { // Añade la propiedad 'properties' para objetos directos
+          properties?: {
             [key: string]: {
               type: "string" | "number" | "boolean" | "array" | "object";
               description: string;
               enum?: string[];
-              default?: string | number | boolean; // También para propiedades anidadas si aplica
-              items?: { // Permite items anidados también
+              default?: string | number | boolean;
+              items?: {
                 type: "string" | "number" | "boolean" | "array" | "object";
                 description?: string;
                 enum?: string[];
@@ -38,7 +39,7 @@ export interface Tool {
           };
         };
       };
-      required?: string[]; // Parámetros obligatorios
+      required?: string[];
     };
   };
 }
@@ -49,6 +50,7 @@ export const notionConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkNotionConnection",
+    category: "connection:check",
     description: "Verifica si la integración con Notion está activa y si el asistente puede interactuar con tus bases de datos o páginas. Usa esta herramienta para diagnosticar problemas de conexión o confirmar acceso a Notion.",
     parameters: {
       type: "object",
@@ -62,6 +64,7 @@ export const shopifyConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkShopifyConnection",
+    category: "connection:check",
     description: "Verifica si la integración con Shopify está activa y si el asistente puede acceder a tu tienda, productos, pedidos o clientes. Útil para confirmar la conexión de Shopify.",
     parameters: {
       type: "object",
@@ -75,6 +78,7 @@ export const instagramConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkInstagramConnection",
+    category: "connection:check",
     description: "Verifica si la integración con Instagram está activa. Permite al asistente acceder a datos de tu cuenta de Instagram Business o publicaciones. Útil para diagnosticar problemas de conexión a Instagram.",
     parameters: {
       type: "object",
@@ -85,45 +89,47 @@ export const instagramConnectTool: Tool = {
 };
 
 export const facebookAdsWriterTool: Tool = {
-  type: "function",
-  function: {
-    name: "facebookAdsWriter",
-    description: "Genera el texto persuasivo y optimizado para un anuncio de Facebook. Redacta titulares, cuerpo del texto y llamadas a la acción (CTA) diseñadas específicamente para campañas publicitarias pagadas, con objetivos como aumentar las ventas o generar leads.",
-    parameters: {
-      type: "object",
-      properties: {
-        product_service_name: {
-          type: "string",
-          description: "El nombre del producto o servicio para el anuncio."
-        },
-        target_audience: {
-          type: "string",
-          description: "El público objetivo del anuncio de Facebook."
-        },
-        key_benefit: {
-          type: "string",
-          description: "El principal beneficio que se desea destacar en el anuncio."
-        },
-        call_to_action: {
-          type: "string",
-          description: "El texto de la llamada a la acción del botón (ej: 'Comprar ahora', 'Más información', 'Registrarse')."
-        },
-        ad_objective: {
-          type: "string",
-          enum: ["ventas", "leads", "trafico", "interaccion", "reconocimiento"],
-          description: "El objetivo principal del anuncio de Facebook. Por defecto es 'ventas'.",
-          default: "ventas"
-        }
-      },
-      required: ["product_service_name", "target_audience", "key_benefit", "call_to_action"]
-    }
-  }
+  type: "function",
+  function: {
+    name: "facebookAdsWriter",
+    category: "generation:social_media_ads",
+    description: "Genera el texto persuasivo y optimizado para un anuncio de Facebook. Redacta titulares, cuerpo del texto y llamadas a la acción (CTA) diseñadas específicamente para campañas publicitarias pagadas, con objetivos como aumentar las ventas o generar leads.",
+    parameters: {
+      type: "object",
+      properties: {
+        product_service_name: {
+          type: "string",
+          description: "El nombre del producto o servicio para el anuncio."
+        },
+        target_audience: {
+          type: "string",
+          description: "El público objetivo del anuncio de Facebook."
+        },
+        key_benefit: {
+          type: "string",
+          description: "El principal beneficio que se desea destacar en el anuncio."
+        },
+        call_to_action: {
+          type: "string",
+          description: "El texto de la llamada a la acción del botón (ej: 'Comprar ahora', 'Más información', 'Registrarse')."
+        },
+        ad_objective: {
+          type: "string",
+          enum: ["ventas", "leads", "trafico", "interaccion", "reconocimiento"],
+          description: "El objetivo principal del anuncio de Facebook. Por defecto es 'ventas'.",
+          default: "ventas"
+        }
+      },
+      required: ["product_service_name", "target_audience", "key_benefit", "call_to_action"]
+    }
+  }
 };
 
 export const facebookConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkFacebookConnection",
+    category: "connection:check",
     description: "Verifica si la integración con Facebook (páginas, anuncios, etc.) está activa. Usa esta herramienta para confirmar que el asistente puede interactuar con tus activos de Facebook.",
     parameters: {
       type: "object",
@@ -137,6 +143,7 @@ export const googleDriveConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkGoogleDriveConnection",
+    category: "connection:check",
     description: "Verifica si la integración con Google Drive está activa. El asistente puede gestionar, subir o listar archivos y carpetas en Google Drive. Útil para comprobar la conexión a Drive.",
     parameters: {
       type: "object",
@@ -150,6 +157,7 @@ export const googleCalendarConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkGoogleCalendarConnection",
+    category: "connection:check",
     description: "Verifica si la integración con Google Calendar está activa. Permite al asistente gestionar eventos, crear citas o añadir recordatorios. Útil para confirmar la conexión al Calendario de Google.",
     parameters: {
       type: "object",
@@ -163,6 +171,7 @@ export const gmailConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkGmailConnection",
+    category: "connection:check",
     description: "Verifica si la integración con Gmail está activa. El asistente puede enviar, listar o leer correos electrónicos. Útil para comprobar la conexión a Gmail.",
     parameters: {
       type: "object",
@@ -176,6 +185,7 @@ export const linkedinConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkLinkedInConnection",
+    category: "connection:check",
     description: "Verifica si la integración con LinkedIn está activa. El asistente puede acceder a datos de perfil personal o publicaciones. Útil para confirmar la conexión a LinkedIn.",
     parameters: {
       type: "object",
@@ -193,6 +203,7 @@ export const createShopifyProductTool: Tool = {
   type: "function",
   function: {
     name: "createShopifyProduct",
+    category: "action:shopify",
     description: "Crea un **nuevo producto** en tu tienda Shopify. Usa esta herramienta para **añadir productos** al catálogo, especificando su nombre, precio, descripción y una imagen (opcionalmente en Base64).",
     parameters: {
       type: "object",
@@ -224,6 +235,7 @@ export const getShopifySalesSummaryTool: Tool = {
   type: "function",
   function: {
     name: "getShopifySalesSummary",
+    category: "query:shopify",
     description: "Obtiene un **resumen de ventas** de tu tienda Shopify, incluyendo ingresos totales, número de pedidos y valor medio de pedido. Útil para informes rápidos de rendimiento o análisis financiero. Puedes especificar el período: 'hoy', 'ayer', 'últimos 7 días', 'este mes', 'el mes pasado', 'este año', 'el año pasado'.",
     parameters: {
       type: "object",
@@ -244,6 +256,7 @@ export const getShopifyOrdersTool: Tool = {
   type: "function",
   function: {
     name: "getShopifyOrders",
+    category: "query:shopify",
     description: "Obtiene una **lista de pedidos** de tu tienda Shopify. Puedes filtrar por estado ('open', 'closed', 'cancelled', 'unfulfilled', 'fulfilled') y limitar la cantidad. Útil para la gestión y seguimiento de pedidos.",
     parameters: {
       type: "object",
@@ -268,6 +281,7 @@ export const updateShopifyProductStockTool: Tool = {
   type: "function",
   function: {
     name: "updateShopifyProductStock",
+    category: "action:shopify",
     description: "Actualiza el **nivel de inventario (stock)** de un producto específico en Shopify. Requiere el ID numérico del producto y la nueva cantidad de stock. Usa esta herramienta para **cambiar la cantidad disponible** de un producto.",
     parameters: {
       type: "object",
@@ -291,6 +305,7 @@ export const updateShopifyProductPriceTool: Tool = {
   type: "function",
   function: {
     name: "updateShopifyProductPrice",
+    category: "action:shopify",
     description: "Actualiza el **precio de venta** de un producto específico en Shopify. Requiere el ID numérico del producto y el nuevo precio. Usa esta herramienta para **cambiar el precio** de un artículo en tu tienda.",
     parameters: {
       type: "object",
@@ -315,6 +330,7 @@ export const getShopifyProductDetailsTool: Tool = {
   type: "function",
   function: {
     name: "getShopifyProductDetails",
+    category: "query:shopify",
     description: "Obtiene todos los **detalles disponibles de un producto específico** en Shopify. Requiere el ID numérico único del producto. Útil para obtener información detallada sobre un artículo del catálogo de tu tienda.",
     parameters: {
       type: "object",
@@ -334,6 +350,7 @@ export const searchShopifyProductTool: Tool = {
   type: "function",
   function: {
     name: "searchShopifyProduct",
+    category: "query:shopify",
     description: "Busca productos en tu tienda Shopify por su título o una parte de él. Devuelve una lista de productos que coinciden, incluyendo sus IDs y nombres. Útil cuando necesitas **encontrar un producto por nombre** para luego realizar otra acción (ej: 'actualizar stock de X producto').",
     parameters: {
       type: "object",
@@ -355,32 +372,33 @@ export const sendGmailEmailTool: Tool = {
   type: "function",
   function: {
     name: "sendGmailEmail",
+    category: "action:gmail",
     description: "Usa esta herramienta para **enviar un correo electrónico general y directo** a cualquier destinatario. Es la herramienta principal para **comunicación por email**, como enviar un mensaje simple, una notificación, o redactar y mandar un correo desde cero. No la uses para respuestas automáticas de marketing o para responder a un hilo existente.",
     parameters: {
       type: "object",
       properties: {
-        to: { 
-          type: "array", 
-          items: { type: "string" }, 
-          description: "La dirección de correo electrónico del destinatario principal. Por ejemplo: ['ejemplo@gmail.com']" 
+        to: {
+          type: "array",
+          items: { type: "string" },
+          description: "La dirección de correo electrónico del destinatario principal. Por ejemplo: ['ejemplo@gmail.com']"
         },
-        subject: { 
-          type: "string", 
-          description: "El título o asunto del correo electrónico. Debe ser una línea corta y descriptiva." 
+        subject: {
+          type: "string",
+          description: "El título o asunto del correo electrónico. Debe ser una línea corta y descriptiva."
         },
-        body: { 
-          type: "string", 
-          description: "El contenido completo del mensaje que se va a enviar." 
+        body: {
+          type: "string",
+          description: "El contenido completo del mensaje que se va a enviar."
         },
-        cc: { 
-          type: "array", 
-          items: { type: "string" }, 
-          description: "Opcional. Lista de correos para enviar una copia." 
+        cc: {
+          type: "array",
+          items: { type: "string" },
+          description: "Opcional. Lista de correos para enviar una copia."
         },
-        bcc: { 
-          type: "array", 
-          items: { type: "string" }, 
-          description: "Opcional. Lista de correos para enviar una copia oculta." 
+        bcc: {
+          type: "array",
+          items: { type: "string" },
+          description: "Opcional. Lista de correos para enviar una copia oculta."
         },
         attachments: {
           type: "array",
@@ -405,6 +423,7 @@ export const listGmailEmailsTool: Tool = {
   type: "function",
   function: {
     name: "listGmailEmails",
+    category: "query:gmail",
     description: "Lista **correos electrónicos** de tu bandeja de entrada o de una búsqueda específica. Permite filtrar por cadena de búsqueda o etiquetas. Útil para **ver emails recibidos**.",
     parameters: {
       type: "object",
@@ -423,6 +442,7 @@ export const readGmailEmailTool: Tool = {
   type: "function",
   function: {
     name: "readGmailEmail",
+    category: "query:gmail",
     description: "Lee el **contenido completo de un correo electrónico** específico. Requiere el ID único del correo. Usa esta herramienta para **abrir o leer un email**.",
     parameters: {
       type: "object",
@@ -439,7 +459,7 @@ export const createGmailDraftTool: Tool = {
   type: "function",
   function: {
     name: "createGmailDraft",
-    // Sugerencia de descripción mejorada:
+    category: "action:gmail",
     description: "Genera y guarda un **nuevo borrador de correo electrónico** en Gmail. Puedes especificar destinatarios, asunto, cuerpo y adjuntos. Esta herramienta es para **preparar un email para su revisión o envío posterior**, no lo envía directamente ni lo usa para responder a un hilo existente.",
     parameters: {
       type: "object",
@@ -462,7 +482,7 @@ export const createGmailDraftTool: Tool = {
           description: "Lista opcional de archivos adjuntos para el borrador."
         },
       },
-      required: ["to", "subject", "body"], // Agregado 'to', 'subject', 'body' como requeridos si siempre quieres que tengan estos campos
+      required: ["to", "subject", "body"],
     },
   },
 };
@@ -472,6 +492,7 @@ export const replyToGmailEmailTool: Tool = {
   type: "function",
   function: {
     name: "replyToGmailEmail",
+    category: "action:gmail",
     description: "Responde a un **correo electrónico existente**. Permite responder a todos los destinatarios originales. Usa esta herramienta para **contestar un email**.",
     parameters: {
       type: "object",
@@ -493,6 +514,7 @@ export const createGoogleCalendarEventTool: Tool = {
   type: "function",
   function: {
     name: "createGoogleCalendarEvent",
+    category: "action:calendar",
     description: "Crea un **nuevo evento o recordatorio** en tu calendario principal de Google. Usa esta herramienta para **agendar reuniones**, **citas** o **añadir avisos y recordatorios** con título, fecha, hora, descripción y asistentes.",
     parameters: {
       type: "object",
@@ -539,7 +561,8 @@ export const uploadGoogleDriveFileTool: Tool = {
   type: "function",
   function: {
     name: "uploadGoogleDriveFile",
-    description: "Sube un **archivo (documento o imagen)** a tu Google Drive. Usa esta herramienta para **guardar documentos** o **subir imágenes** a tu Drive. Requiere el nombre del archivo y su tipo MIME. El contenido del archivo se obtiene directamente de los adjuntos del usuario.", // Descripción ajustada
+    category: "action:drive",
+    description: "Sube un **archivo (documento o imagen)** a tu Google Drive. Usa esta herramienta para **guardar documentos** o **subir imágenes** a tu Drive. Requiere el nombre del archivo y su tipo MIME. El contenido del archivo se obtiene directamente de los adjuntos del usuario.",
     parameters: {
       type: "object",
       properties: {
@@ -556,7 +579,7 @@ export const uploadGoogleDriveFileTool: Tool = {
           description: "El ID de la carpeta en Google Drive donde se subirá el archivo. Si no se proporciona, se subirá a la raíz de My Drive."
         },
       },
-      required: ["filename", "mime_type"] // <-- ¡SOLO ESTOS SON REQUERIDOS POR EL LLM!
+      required: ["filename", "mime_type"]
     }
   }
 };
@@ -566,6 +589,7 @@ export const listGoogleDriveFilesTool: Tool = {
   type: "function",
   function: {
     name: "listGoogleDriveFiles",
+    category: "query:drive",
     description: "Lista **archivos y carpetas** en tu Google Drive. Puedes buscar por consulta, tipo (documento, imagen, carpeta) o en una carpeta específica. Útil para **encontrar documentos**, **ver contenido de carpetas** o **buscar archivos**.",
     parameters: {
       type: "object",
@@ -598,6 +622,7 @@ export const shareGoogleDriveFileTool: Tool = {
   type: "function",
   function: {
     name: "shareGoogleDriveFile",
+    category: "action:drive",
     description: "Comparte un **archivo o carpeta** en Google Drive con una persona, otorgándole permisos (lector, editor, comentador). Usa esta herramienta para **dar acceso a un documento** o **compartir una carpeta**.",
     parameters: {
       type: "object",
@@ -626,6 +651,7 @@ export const createGoogleDriveFolderTool: Tool = {
   type: "function",
   function: {
     name: "createGoogleDriveFolder",
+    category: "action:drive",
     description: "Crea una **nueva carpeta** en Google Drive. Puedes especificar una carpeta padre. Útil para **organizar archivos** o **crear directorios**.",
     parameters: {
       type: "object",
@@ -649,6 +675,7 @@ export const getGoogleDriveFileDetailsTool: Tool = {
   type: "function",
   function: {
     name: "getGoogleDriveFileDetails",
+    category: "query:drive",
     description: "Obtiene **detalles completos de un archivo o carpeta específica** en Google Drive, incluyendo su URL de visualización web. Usa esta herramienta para **conseguir el enlace de un documento** o **información sobre un archivo/carpeta**.",
     parameters: {
       type: "object",
@@ -671,6 +698,7 @@ export const createNotionPageTool: Tool = {
   type: "function",
   function: {
     name: "createNotionPage",
+    category: "action:notion",
     description: "Crea una nueva página de Notion , pregunta por El **ID REAL y existente** de la base de datos o página padre en Notion donde se creará la nueva página, si el usurio no te lo dá (ej: 'c9f8d7b6-5e4c-3a2b-1d0e-9f8c7b6a5d4e'). **Este ID NO debe ser inventado; si no lo tienes, debes preguntar al usuario o buscarlo con otra herramienta.",
     parameters: {
       type: "object",
@@ -707,6 +735,7 @@ export const updateNotionPageTool: Tool = {
   type: "function",
   function: {
     name: "updateNotionPage",
+    category: "action:notion",
     description: "Actualiza el **contenido o las propiedades de una página existente** en Notion. Requiere el ID de la página y los datos a modificar. Usa esta herramienta para **editar una página** o **cambiar información** en Notion.",
     parameters: {
       type: "object",
@@ -734,6 +763,7 @@ export const searchNotionTool: Tool = {
   type: "function",
   function: {
     name: "searchNotion",
+    category: "query:notion",
     description: "Busca **contenido existente** (páginas o bases de datos) en Notion por título o palabra clave. Útil para **encontrar información** o **verificar si un documento ya existe** en Notion.",
     parameters: {
       type: "object",
@@ -758,6 +788,7 @@ export const getNotionPageContentTool: Tool = {
   type: "function",
   function: {
     name: "getNotionPageContent",
+    category: "query:notion",
     description: "Obtiene el **contenido de una página específica** de Notion como texto plano o Markdown. Útil para **leer notas**, **documentos** o **descripciones** de Notion.",
     parameters: {
       type: "object",
@@ -780,6 +811,7 @@ export const createInstagramPostTool: Tool = {
   type: "function",
   function: {
     name: "createInstagramPost",
+    category: "action:instagram",
     description: "Crea y **publica un nuevo post de imagen o video** en tu perfil de Instagram Business. Requiere el **ID REAL de la página de Facebook asociada (UUID numérico)**. Si el usuario no proporciona un ID válido (ej. solo el nombre o una URL), el asistente debe intentar obtenerlo con 'listFacebookManagedPages' o, si no es posible, **preguntar al usuario por el ID numérico exacto**. Para el contenido del post, se prefiere usar **'image_base64' (inyectado automáticamente si hay un adjunto)** sobre 'media_url'.",
     parameters: {
       type: "object",
@@ -815,6 +847,7 @@ export const getInstagramPostInsightsTool: Tool = {
   type: "function",
   function: {
     name: "getInstagramPostInsights",
+    category: "query:instagram",
     description: "Obtiene **métricas y estadísticas de rendimiento** para un post específico de Instagram (ej: likes, comentarios, alcance, impresiones). Requiere el ID del post y el ID de la página de Facebook asociada. Útil para **analizar el rendimiento de publicaciones de Instagram**.",
     parameters: {
       type: "object",
@@ -847,6 +880,7 @@ export const createFacebookPagePostTool: Tool = {
   type: "function",
   function: {
     name: "createFacebookPagePost",
+    category: "action:facebook",
     description: "Crea y **publica un nuevo post (texto, con enlace, imagen o video) en una página de Facebook que gestionas**. Requiere el **ID REAL de la página de Facebook (UUID numérico)**. Si el usuario no proporciona un ID válido (ej. solo el nombre o una URL), el asistente debe intentar obtenerlo con 'listFacebookManagedPages' o, si no es posible, **preguntar al usuario por el ID numérico exacto**. Si el post incluye una imagen/video, se prefiere usar **'image_base64' (inyectado automáticamente si hay un adjunto)** sobre 'image_url' o 'video_url'.",
     parameters: {
       type: "object",
@@ -864,7 +898,7 @@ export const createFacebookPagePostTool: Tool = {
           description: "El contenido de la imagen/video en formato Base64 (para publicaciones directas). **El asistente inyectará esto automáticamente si un archivo es adjuntado. NO PIDAS AL USUARIO ESTO directamete.**"
         }
       },
-      required: ["page_id"] // Mensaje o medio serán validados en el endpoint
+      required: ["page_id"]
     }
   }
 };
@@ -874,6 +908,7 @@ export const getFacebookPageInsightsTool: Tool = {
   type: "function",
   function: {
     name: "getFacebookPageInsights",
+    category: "query:facebook",
     description: "Obtiene **métricas de rendimiento** para una página específica de Facebook (ej: fans, alcance, impresiones). Requiere el ID de la página. Útil para **analizar el rendimiento de tu página de Facebook**.",
     parameters: {
       type: "object",
@@ -903,6 +938,7 @@ export const getFacebookPageDetailsTool: Tool = {
   type: "function",
   function: {
     name: "getFacebookPageDetails",
+    category: "query:facebook",
     description: "Obtiene **detalles básicos de una página de Facebook** que gestionas (ej: nombre, categoría, URL). Requiere el ID de la página. Útil para **ver información de tu página de Facebook**.",
     parameters: {
       type: "object",
@@ -922,6 +958,7 @@ export const listFacebookManagedPagesTool: Tool = {
   type: "function",
   function: {
     name: "listFacebookManagedPages",
+    category: "query:facebook",
     description: "Lista todas las **páginas de Facebook que puedes gestionar** con tu cuenta conectada. Útil para **obtener los IDs de página** antes de realizar otras acciones (ej: publicar un post).",
     parameters: {
       type: "object",
@@ -938,6 +975,7 @@ export const createLinkedInPostTool: Tool = {
   type: "function",
   function: {
     name: "createLinkedInPost",
+    category: "action:linkedin",
     description: "Crea y **publica un nuevo post de texto, con enlace o con imagen/video** en tu perfil personal o en una página de LinkedIn que gestionas. Requiere 'text_content' y 'visibility' para posts de texto simple. Si es un post en una organización, se necesita 'target_urn' (ID de la organización). Si el post incluye una imagen/video, se prefiere usar **'image_base64' (inyectado automáticamente si hay un adjunto)** sobre 'image_url'.",
     parameters: {
       type: "object",
@@ -955,7 +993,6 @@ export const createLinkedInPostTool: Tool = {
           description: "El contenido de la imagen en formato Base64 (para publicaciones directas). **El asistente inyectará esto automáticamente si un archivo de imagen es adjuntado. NO PIDAS AL USUARIO ESTO directamete.**"
         }
       },
-      // Requerir al menos 'text_content' o 'image_base64'/'image_url' en tu endpoint
       required: ["text_content", "visibility"]
     }
   }
@@ -966,6 +1003,7 @@ export const getLinkedInPersonalProfileTool: Tool = {
   type: "function",
   function: {
     name: "getLinkedInPersonalProfile",
+    category: "query:linkedin",
     description: "Obtiene **información básica de tu perfil personal de LinkedIn** (ej: ID, nombre, apellido, foto de perfil). Útil para **ver tu perfil de LinkedIn** o conseguir tu URN para publicaciones.",
     parameters: {
       type: "object",
@@ -980,6 +1018,7 @@ export const getLinkedInOrganizationDetailsTool: Tool = {
   type: "function",
   function: {
     name: "getLinkedInOrganizationDetails",
+    category: "query:linkedin",
     description: "Obtiene **detalles de una página de empresa específica de LinkedIn** (ej: nombre, URL, número de seguidores, ID de la organización). Requiere el ID de la organización (URN). Útil para **ver información de páginas de LinkedIn**.",
     parameters: {
       type: "object",
@@ -999,6 +1038,7 @@ export const listLinkedInManagedOrganizationsTool: Tool = {
   type: "function",
   function: {
     name: "listLinkedInManagedOrganizations",
+    category: "query:linkedin",
     description: "Lista las **páginas de empresa de LinkedIn que puedes gestionar** con tu cuenta. Útil para **obtener los URNs de las organizaciones** para publicaciones o detalles.",
     parameters: {
       type: "object",
@@ -1016,6 +1056,7 @@ export const customerChatResponderTool: Tool = {
   type: "function",
   function: {
     name: "customerChatResponder",
+    category: "generation:support",
     description: "Responde automáticamente a mensajes de chat de clientes con mensajes personalizados.",
     parameters: {
       type: "object",
@@ -1042,6 +1083,7 @@ export const customerEmailResponderTool: Tool = {
   type: "function",
   function: {
     name: "customerEmailResponder",
+    category: "generation:support",
     description: "Responde eficientemente correos de clientes con mensajes personalizados.",
     parameters: {
       type: "object",
@@ -1069,6 +1111,7 @@ export const commentResponderTool: Tool = {
   type: "function",
   function: {
     name: "commentResponder",
+    category: "generation:support",
     description: "Responde comentarios en redes sociales al instante con mensajes personalizados.",
     parameters: {
       type: "object",
@@ -1097,6 +1140,7 @@ export const supportReportCreatorTool: Tool = {
   type: "function",
   function: {
     name: "supportReportCreator",
+    category: "generation:support",
     description: "Genera un informe detallado de soporte basado en feedback de clientes.",
     parameters: {
       type: "object",
@@ -1125,6 +1169,7 @@ export const meetingNotesGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "meetingNotesGenerator",
+    category: "generation:productivity",
     description: "Genera notas de reunión concisas a partir de una transcripción.",
     parameters: {
       type: "object",
@@ -1154,6 +1199,7 @@ export const emailGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "emailGenerator",
+    category: "generation:text",
     description: "Escribe un correo electrónico simple y completo según tus indicaciones.",
     parameters: {
       type: "object",
@@ -1191,6 +1237,7 @@ export const faqGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "faqGenerator",
+    category: "generation:text",
     description: "Crea una sección de preguntas frecuentes (FAQ) para tu marca o producto.",
     parameters: {
       type: "object",
@@ -1227,6 +1274,7 @@ export const toneChangerTool: Tool = {
   type: "function",
   function: {
     name: "toneChanger",
+    category: "generation:productivity",
     description: "Cambia el tono y formato de un texto dado.",
     parameters: {
       type: "object",
@@ -1253,6 +1301,7 @@ export const websiteTranslatorTool: Tool = {
   type: "function",
   function: {
     name: "websiteTranslator",
+    category: "generation:productivity",
     description: "Traduce tu sitio web a un nuevo idioma. Requiere la URL del sitio y el idioma de destino. Ideal para expansión internacional.",
     parameters: {
       type: "object",
@@ -1275,6 +1324,7 @@ export const productManualGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "productManualGenerator",
+    category: "generation:text",
     description: "Genera una guía de usuario completa para tu producto.",
     parameters: {
       type: "object",
@@ -1311,6 +1361,7 @@ export const scheduleCreatorTool: Tool = {
   type: "function",
   function: {
     name: "scheduleCreator",
+    category: "generation:planning",
     description: "Organiza tu agenda y planifica tu semana de forma efectiva.",
     parameters: {
       type: "object",
@@ -1332,7 +1383,7 @@ export const scheduleCreatorTool: Tool = {
         start_date: {
           type: "string",
           description: "Fecha de inicio para la planificación (formato YYYY-MM-DD). Por defecto es hoy.",
-          default: new Date().toISOString().split('T')[0] // Default to current date
+          default: new Date().toISOString().split('T')[0]
         },
         daily_work_hours: {
           type: "number",
@@ -1349,7 +1400,7 @@ export const studyHelperTool: Tool = {
   type: "function",
   function: {
     name: "studyHelper",
-    // Descripción general de la herramienta: qué hace, para qué sirve.
+    category: "generation:planning",
     description: "Planifica y organiza una sesión de estudio o un horario de aprendizaje. Requiere un tema, el tipo de plan (ej. 'sesión intensa'), la duración, un objetivo claro y las actividades específicas a realizar.",
     parameters: {
       type: "object",
@@ -1360,7 +1411,6 @@ export const studyHelperTool: Tool = {
         },
         plan_type: {
           type: "string",
-          // Hacemos la descripción del plan_type muy específica.
           description: "EL TIPO DE PLAN O ENFOQUE de la sesión de estudio. Debe ser uno de los siguientes: 'sesion_intensa', 'sesion_ligera', 'repaso', 'profundizacion', 'horario_semanal'.",
           enum: ["sesion_intensa", "sesion_ligera", "repaso", "profundizacion", "horario_semanal"]
         },
@@ -1374,11 +1424,10 @@ export const studyHelperTool: Tool = {
         },
         objective: {
           type: "string",
-          // Hacemos la descripción del objective MUY directa y con ejemplos claros.
           description: "EL PROPÓSITO FINAL Y CLARO de esta sesión de estudio. Debe ser una meta concisa y orientada al resultado (ej. 'preparar examen final', 'entender conceptos clave', 'dominar un tema', 'completar proyecto')."
         }
       },
-      required: ["topic", "plan_type", "duration", "objective", "specifics"] // Aseguramos que todos los campos clave sean requeridos
+      required: ["topic", "plan_type", "duration", "objective", "specifics"]
     }
   }
 };
@@ -1388,6 +1437,7 @@ export const mealPlannerTool: Tool = {
   type: "function",
   function: {
     name: "mealPlanner",
+    category: "generation:planning",
     description: "Genera un plan de comidas personalizado según dietas y preferencias.",
     parameters: {
       type: "object",
@@ -1421,6 +1471,7 @@ export const workoutPlannerTool: Tool = {
   type: "function",
   function: {
     name: "workoutPlanner",
+    category: "generation:planning",
     description: "Crea un plan de entrenamiento completo y personalizado. Usa esta herramienta para generar un plan de ejercicios basado en el tipo de plan, tema (objetivo), duración y detalles específicos.",
     parameters: {
       type: "object",
@@ -1451,6 +1502,7 @@ export const tripPlannerTool: Tool = {
   type: "function",
   function: {
     name: "tripPlanner",
+    category: "generation:planning",
     description: "Planifica un itinerario de viaje detallado según destino y duración.",
     parameters: {
       type: "object",
@@ -1484,6 +1536,7 @@ export const birthdayOrganizerTool: Tool = {
   type: "function",
   function: {
     name: "birthdayOrganizer",
+    category: "generation:planning",
     description: "Organiza una celebración de cumpleaños memorable basada en preferencias de la persona.",
     parameters: {
       type: "object",
@@ -1522,6 +1575,7 @@ export const removeBackgroundTool: Tool = {
   type: "function",
   function: {
     name: "removeBackground",
+    category: "action:image",
     description: "Elimina el fondo de una imagen existente automáticamente. Ideal para fotos de productos o avatares. Esta herramienta requiere una URL de una imagen ya creada.",
     parameters: {
       type: "object",
@@ -1546,6 +1600,7 @@ export const imageGenerationTool: Tool = {
   type: "function",
   function: {
     name: "imageGeneration",
+    category: "generation:image",
     description: "Genera una imagen completamente nueva a partir de una descripción de texto. Usa esta herramienta para crear contenido visual desde cero, ideal para publicaciones en redes sociales o marketing. No uses esta herramienta para editar imágenes existentes.",
     parameters: {
       type: "object",
@@ -1580,6 +1635,7 @@ export const marketingBuddyTool: Tool = {
   type: "function",
   function: {
     name: "marketingBuddy",
+    category: "query:marketing",
     description: "Responde cualquier pregunta relacionada con marketing con respuestas detalladas y estratégicas.",
     parameters: {
       type: "object",
@@ -1602,6 +1658,7 @@ export const landingPageWriterTool: Tool = {
   type: "function",
   function: {
     name: "landingPageWriter",
+    category: "generation:marketing_text",
     description: "Crea una página de aterrizaje (landing page) efectiva para tu producto o servicio.",
     parameters: {
       type: "object",
@@ -1639,6 +1696,7 @@ export const productPageOptimizerTool: Tool = {
   type: "function",
   function: {
     name: "productPageOptimizer",
+    category: "generation:marketing_strategy",
     description: "Ofrece sugerencias para optimizar tu página de producto en eCommerce, mejorando su conversión y atractivo.",
     parameters: {
       type: "object",
@@ -1663,6 +1721,7 @@ export const popUpTextGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "popUpTextGenerator",
+    category: "generation:marketing_text",
     description: "Crea un texto de ventana emergente (pop-up) para tu tienda online con una oferta o llamada a la acción.",
     parameters: {
       type: "object",
@@ -1699,6 +1758,7 @@ export const seoAuditorTool: Tool = {
   type: "function",
   function: {
     name: "seoAuditor",
+    category: "generation:marketing_strategy",
     description: "Realiza una auditoría SEO básica de tu sitio web o página específica, identificando oportunidades de mejora.",
     parameters: {
       type: "object",
@@ -1722,6 +1782,7 @@ export const shopifyStoreAnalyzerTool: Tool = {
   type: "function",
   function: {
     name: "shopifyStoreAnalyzer",
+    category: "generation:marketing_strategy",
     description: "Analiza tu tienda Shopify y ofrece recomendaciones prácticas para mejorar ventas, productos o experiencia de usuario.",
     parameters: {
       type: "object",
@@ -1746,6 +1807,7 @@ export const brandGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "brandGenerator",
+    category: "generation:marketing_strategy",
     description: "Crea un nombre de marca y define la visión tras ella, incluyendo eslóganes y mensajes clave.",
     parameters: {
       type: "object",
@@ -1769,40 +1831,42 @@ export const brandGeneratorTool: Tool = {
 };
 
 
-  export const marketingStrategyGeneratorTool: Tool = {
-    type: "function",
-    function: {
-        name: "marketingStrategyGenerator",
-        description: "Genera una estrategia de marketing para un negocio. Debe usarse cuando el usuario pide un plan de marketing y especifica el tipo de estrategia, el negocio, un objetivo y una audiencia. Esto puede incluir un plan de marketing general, una estrategia de redes sociales o una de newsletter.",
-        parameters: {
-            type: "object",
-            properties: {
-                strategyType: {
-                    type: "string",
-                    description: "El tipo de estrategia de marketing a generar, como 'Marketing General', 'Estrategia de Newsletter' o 'Estrategia de Redes Sociales'."
-                },
-                business: {
-                    type: "string",
-                    description: "El nombre del negocio o producto para el que se crea la estrategia."
-                },
-                objective: {
-                    type: "string",
-                    description: "El objetivo principal de la estrategia (por ejemplo, 'aumentar ventas', 'generar leads', 'mejorar la marca')."
-                },
-                targetAudience: {
-                    type: "string",
-                    description: "La audiencia objetivo a la que se dirige la estrategia."
-                },
-            },
-            required: ["strategyType", "business", "objective", "targetAudience"]
-        }
+export const marketingStrategyGeneratorTool: Tool = {
+  type: "function",
+  function: {
+    name: "marketingStrategyGenerator",
+    category: "generation:marketing_strategy",
+    description: "Genera una estrategia de marketing para un negocio. Debe usarse cuando el usuario pide un plan de marketing y especifica el tipo de estrategia, el negocio, un objetivo y una audiencia. Esto puede incluir un plan de marketing general, una estrategia de redes sociales o una de newsletter.",
+    parameters: {
+      type: "object",
+      properties: {
+        strategyType: {
+          type: "string",
+          description: "El tipo de estrategia de marketing a generar, como 'Marketing General', 'Estrategia de Newsletter' o 'Estrategia de Redes Sociales'."
+        },
+        business: {
+          type: "string",
+          description: "El nombre del negocio o producto para el que se crea la estrategia."
+        },
+        objective: {
+          type: "string",
+          description: "El objetivo principal de la estrategia (por ejemplo, 'aumentar ventas', 'generar leads', 'mejorar la marca')."
+        },
+        targetAudience: {
+          type: "string",
+          description: "La audiencia objetivo a la que se dirige la estrategia."
+        },
+      },
+      required: ["strategyType", "business", "objective", "targetAudience"]
     }
+  }
 };
 
 export const newsletterStrategyTool: Tool = {
   type: "function",
   function: {
     name: "newsletterStrategy",
+    category: "generation:marketing_strategy",
     description: "Crea un calendario mensual de boletines (newsletters) con temas e ideas de publicación.",
     parameters: {
       type: "object",
@@ -1836,6 +1900,7 @@ export const emailNewsletterWriterTool: Tool = {
   type: "function",
   function: {
     name: "emailNewsletterWriter",
+    category: "generation:marketing_email",
     description: "Escribe un boletín informativo (newsletter) completo para tu lista de correos, basado en un tema específico. Incluye un asunto, puntos clave y una llamada a la acción.",
     parameters: {
       type: "object",
@@ -1872,6 +1937,7 @@ export const emailCalendarGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "emailCalendarGenerator",
+    category: "generation:marketing_strategy",
     description: "Crea un calendario mensual de campañas de email con festivos, eventos relevantes e ideas de contenido.",
     parameters: {
       type: "object",
@@ -1902,6 +1968,7 @@ export const campaignEmailGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "campaignEmailGenerator",
+    category: "generation:marketing_email",
     description: "Crea correos electrónicos persuasivos para campañas de marketing específicas, basados en tu oferta y objetivos.",
     parameters: {
       type: "object",
@@ -1933,6 +2000,7 @@ export const contentEmailGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "contentEmailGenerator",
+    category: "generation:marketing_email",
     description: "Genera correos educativos o informativos para tus suscriptores, proporcionando valor y manteniendo el engagement.",
     parameters: {
       type: "object",
@@ -1960,6 +2028,7 @@ export const welcomeFlowEmailGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "welcomeFlowEmailGenerator",
+    category: "generation:marketing_email",
     description: "Crea una serie de correos de bienvenida atractivos y efectivos para nuevos suscriptores o clientes.",
     parameters: {
       type: "object",
@@ -1993,6 +2062,7 @@ export const postPurchaseFlowEmailGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "postPurchaseFlowEmailGenerator",
+    category: "generation:marketing_email",
     description: "Crea correos electrónicos post-venta diseñados para fidelizar clientes, solicitar reseñas o promocionar productos complementarios.",
     parameters: {
       type: "object",
@@ -2022,6 +2092,7 @@ export const abandonedCartEmailGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "abandonedCartEmailGenerator",
+    category: "generation:marketing_email",
     description: "Crea correos de reenganche efectivos para carritos de compra abandonados, incentivando al cliente a completar la compra.",
     parameters: {
       type: "object",
@@ -2049,6 +2120,7 @@ export const winBackFlowEmailGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "winBackFlowEmailGenerator",
+    category: "generation:marketing_email",
     description: "Crea correos para reconectar con clientes pasados mediante temas y ofertas atractivas, buscando reactivar su engagement.",
     parameters: {
       type: "object",
@@ -2075,25 +2147,26 @@ export const winBackFlowEmailGeneratorTool: Tool = {
 export const socialMediaPostWriterTool: Tool = {
   type: "function",
   function: {
-    name: "socialMediaPostModal", // Usamos el nombre del modal directamente
+    name: "socialMediaPostModal",
+    category: "generation:social_media",
     description: "Genera el contenido para una publicación en redes sociales, incluyendo el texto, la plataforma, un enlace, y el tipo de contenido. Usa esta herramienta para crear posts genéricos para Facebook, Instagram, LinkedIn, X, etc., que luego el usuario puede revisar en una ventana de confirmación.",
     parameters: {
       type: "object",
       properties: {
-        text: { // Este parámetro se mapea a socialMediaPostModal.text
+        text: {
           type: "string",
           description: "El texto principal de la publicación o el cuerpo del anuncio."
         },
-        platform: { // Este parámetro se mapea a socialMediaPostModal.platformLabel
+        platform: {
           type: "string",
           enum: ["Facebook", "Instagram", "LinkedIn", "X", "TikTok", "YouTube"],
           description: "La plataforma de red social objetivo. Elige la más relevante según el prompt del usuario."
         },
-        media_url: { // Este parámetro se mapea a socialMediaPostModal.mediaUrlLabel
+        media_url: {
           type: "string",
           description: "Una URL de imagen o video si se menciona. Opcional."
         },
-        post_type: { // Este parámetro se mapea a socialMediaPostModal.postTypeLabel
+        post_type: {
           type: "string",
           enum: ["anuncio", "post", "historia", "reel", "guion"],
           description: "El tipo de contenido a publicar, si se puede determinar."
@@ -2108,11 +2181,11 @@ export const facebookPostWriterTool: Tool = {
   type: "function",
   function: {
     name: "facebookPostWriter",
+    category: "generation:social_media",
     description: "Genera el contenido de una publicación para Facebook. Usa esta herramienta para crear el texto, definir la plataforma, el tipo de publicación y, opcionalmente, sugerir un medio o un tipo de contenido.",
     parameters: {
       type: "object",
       properties: {
-        // Los parámetros han sido mapeados para coincidir con el modal
         platform: {
           type: "string",
           enum: ["Facebook"],
@@ -2131,7 +2204,6 @@ export const facebookPostWriterTool: Tool = {
           description: "El tipo de contenido de la publicación (ej: 'Post', 'Anuncio', 'Reel'). Opcional."
         },
       },
-      // Hacemos 'platform' y 'text' requeridos
       required: ["platform", "text"]
     }
   }
@@ -2141,6 +2213,7 @@ export const linkedInNukeTool: Tool = {
   type: "function",
   function: {
     name: "linkedInNuke",
+    category: "generation:social_media",
     description: "Crea una publicación profesional en LinkedIn según tus indicaciones, ideal para maximizar el engagement.",
     parameters: {
       type: "object",
@@ -2172,39 +2245,36 @@ export const xPostGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "xPostGenerator",
+    category: "generation:social_media",
     description: "Crea una publicación concisa y atractiva para redes sociales (Twitter/X) con título, descripción, hashtags y emojis, lista para publicar.",
     parameters: {
       type: "object",
       properties: {
-        title: { // Corresponde a socialMediaPostModal.titleLabel
+        title: {
           type: "string",
           description: "El título corto y llamativo para la publicación de redes sociales, adecuado para el encabezado o un mensaje inicial. Opcional."
         },
-        description: { // Corresponde a socialMediaPostModal.descriptionLabel
+        description: {
           type: "string",
           description: "Una descripción más detallada o un resumen del contenido principal de la publicación, incluyendo el producto, oferta, llamada a la acción, y cualquier detalle clave que no vaya directamente en el texto del post. Opcional."
         },
-        platform: { // Corresponde a socialMediaPostModal.platformLabel
+        platform: {
           type: "string",
           description: "La plataforma de red social objetivo, por defecto 'X' (Twitter).",
-          default: "X" // O puedes hacer que el LLM lo infiera, pero X es el nombre de la herramienta.
+          default: "X"
         },
-        post_text: { // Corresponde a socialMediaPostModal.textLabel
+        post_text: {
           type: "string",
           description: "El texto principal de la publicación, incluyendo emojis y hashtags relevantes. Este es el contenido que se verá directamente en el post. Obligatorio."
         },
-        media_url: { // Corresponde a socialMediaPostModal.mediaUrlLabel
+        media_url: {
           type: "string",
           description: "URL de la imagen o video a adjuntar a la publicación, si se especifica en el prompt del usuario. Opcional."
         },
-        post_type: { // Corresponde a socialMediaPostModal.postTypeLabel
+        post_type: {
           type: "string",
           description: "El tipo de contenido de la publicación (ej. 'flash_sale', 'product_launch', 'announcement', 'reel_script', 'story'). Opcional."
         },
-        // Puedes mantener 'keywords' y 'tone' si son argumentos internos de tu función de backend
-        // y quieres que el LLM los extraiga por separado, aunque el 'post_text' ya incluye la mayoría.
-        // Si no los usas directamente en el modal, puedes dejarlos solo en la herramienta
-        // si son útiles para la lógica interna de generación del post.
         keywords: {
           type: "array",
           items: { type: "string" },
@@ -2212,13 +2282,11 @@ export const xPostGeneratorTool: Tool = {
         },
         tone: {
           type: "string",
-          enum: ["informativo", "humoristico", "opinión", "pregunta", "noticia", "urgente", "entusiasta", "exclusivo"], // Ampliado con tus ejemplos
+          enum: ["informativo", "humoristico", "opinión", "pregunta", "noticia", "urgente", "entusiasta", "exclusivo"],
           description: "El tono deseado para la publicación. Por defecto es 'informativo'.",
           default: "informativo"
         }
       },
-      // Asegúrate de que los 'required' reflejen lo que realmente necesitas para invocar la herramienta.
-      // Aquí, asumo que post_text es lo mínimo para generar algo.
       required: ["platform", "post_text"]
     }
   }
@@ -2228,6 +2296,7 @@ export const tikTokWriterTool: Tool = {
   type: "function",
   function: {
     name: "tikTokWriter",
+    category: "generation:script",
     description: "Genera ideas o guiones para un video de TikTok, adaptados a tendencias y tu producto/marca.",
     parameters: {
       type: "object",
@@ -2259,6 +2328,7 @@ export const reelsScriptWriterTool: Tool = {
   type: "function",
   function: {
     name: "reelsScriptWriter",
+    category: "generation:script",
     description: "Crea un guion viral para videos de Reels (Instagram) de tu marca, con ideas creativas y ganchos para captar la atención.",
     parameters: {
       type: "object",
@@ -2289,6 +2359,7 @@ export const socialMediaStrategyTool: Tool = {
   type: "function",
   function: {
     name: "socialMediaStrategy",
+    category: "generation:marketing_strategy",
     description: "Crea un calendario de contenido para mantener presencia en línea de forma consistente y estratégica en redes sociales.",
     parameters: {
       type: "object",
@@ -2321,6 +2392,7 @@ export const advertorialWriterTool: Tool = {
   type: "function",
   function: {
     name: "advertorialWriter",
+    category: "generation:marketing_text",
     description: "Crea un advertorial (contenido patrocinado) atractivo para tu producto, que se integre con el contenido editorial.",
     parameters: {
       type: "object",
@@ -2358,6 +2430,7 @@ export const viralTrendFinderTool: Tool = {
   type: "function",
   function: {
     name: "viralTrendFinder",
+    category: "query:marketing",
     description: "Encuentra tendencias virales emergentes en una industria o categoría específica, útil para crear contenido relevante y oportuno.",
     parameters: {
       type: "object",
@@ -2365,7 +2438,7 @@ export const viralTrendFinderTool: Tool = {
         platform: {
           type: "string",
           description: "La plataforma de red social para el enfoque de la búsqueda (ej: 'TikTok', 'Instagram', 'X', 'YouTube'). Opcional.",
-          enum: ["general", "TikTok", "Instagram", "X", "YouTube"], // Aseguramos que sea uno de estos valores
+          enum: ["general", "TikTok", "Instagram", "X", "YouTube"],
         },
         industry: {
           type: "string",
@@ -2390,6 +2463,7 @@ export const blogPostWriterTool: Tool = {
   type: "function",
   function: {
     name: "blogPostWriter",
+    category: "generation:text",
     description: "Genera un artículo de blog convincente basado en un tema específico.",
     parameters: {
       type: "object",
@@ -2431,6 +2505,7 @@ export const seoBlogWriterTool: Tool = {
   type: "function",
   function: {
     name: "seoBlogWriter",
+    category: "generation:text",
     description: "Escribe un artículo de blog optimizado para SEO, centrado en palabras clave específicas.",
     parameters: {
       type: "object",
@@ -2444,11 +2519,11 @@ export const seoBlogWriterTool: Tool = {
           type: "string",
           description: "El tema principal del artículo SEO. Este tema se usará como el título del blog."
         },
-        main_keyword: { // ✅ Parámetro corregido para coincidir con la API
+        main_keyword: {
           type: "string",
           description: "La palabra clave principal para el contenido del blog. Obligatoria para SEO."
         },
-        topic_context: { // ✅ Parámetro corregido para coincidir con la API
+        topic_context: {
           type: "string",
           description: "Información adicional para el contexto del tema del blog y la audiencia objetivo."
         },
@@ -2457,12 +2532,12 @@ export const seoBlogWriterTool: Tool = {
           enum: ["medio", "largo"],
           description: "Longitud deseada del artículo (ej: 'medio' para ~1000 palabras, 'largo' para ~1500+). Por defecto es 'medio'."
         },
-        keywords: { // Se mantiene por si lo usa otra API, pero ahora la principal es main_keyword
+        keywords: {
           type: "string",
           description: "Palabras clave secundarias o adicionales a incluir en el artículo, separadas por comas."
         }
       },
-      required: ["topic", "main_keyword", "topic_context"] // ✅ Requisitos ajustados
+      required: ["topic", "main_keyword", "topic_context"]
     }
   }
 };
@@ -2471,6 +2546,7 @@ export const youtubeScriptWriterTool: Tool = {
   type: "function",
   function: {
     name: "youtubeScriptWriter",
+    category: "generation:script",
     description: "Genera un guion detallado para un video de YouTube, incluyendo introducción, puntos clave y llamada a la acción. Utiliza esta herramienta para crear el guion de un video basado en un tema principal, público objetivo, objetivo, duración, palabras clave y tono.",
     parameters: {
       type: "object",
@@ -2511,6 +2587,7 @@ export const productDescriptionWriterTool: Tool = {
   type: "function",
   function: {
     name: "productDescriptionWriter",
+    category: "generation:marketing_text",
     description: "Escribe una descripción persuasiva y detallada para tu producto de comercio electrónico.",
     parameters: {
       type: "object",
@@ -2547,6 +2624,7 @@ export const productLauncherTool: Tool = {
   type: "function",
   function: {
     name: "productLauncher",
+    category: "generation:marketing_strategy",
     description: "Crea un plan estratégico de lanzamiento de producto con cronogramas y actividades clave.",
     parameters: {
       type: "object",
@@ -2578,6 +2656,7 @@ export const winningProductFinderTool: Tool = {
   type: "function",
   function: {
     name: "winningProductFinder",
+    category: "query:ecommerce",
     description: "Encuentra ideas de productos ganadores para tu tienda online, basándose en tendencias de mercado, nichos y rentabilidad.",
     parameters: {
       type: "object",
@@ -2606,6 +2685,7 @@ export const businessIdeaGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "businessIdeaGenerator",
+    category: "generation:strategy",
     description: "Genera ideas innovadoras de negocio adaptadas a un objetivo específico o una industria, identificando oportunidades y posibles nichos.",
     parameters: {
       type: "object",
@@ -2632,6 +2712,7 @@ export const targetAudienceAnalyzerTool: Tool = {
   type: "function",
   function: {
     name: "targetAudienceAnalyzer",
+    category: "generation:strategy",
     description: "Analiza el público objetivo de tu producto o servicio, proporcionando insights sobre demografía, intereses y comportamientos.",
     parameters: {
       type: "object",
@@ -2658,6 +2739,7 @@ export const competitorAnalyzerTool: Tool = {
   type: "function",
   function: {
     name: "competitorAnalyzer",
+    category: "generation:strategy",
     description: "Analiza a tus competidores y destaca fortalezas y debilidades, ayudándote a identificar oportunidades estratégicas.",
     parameters: {
       type: "object",
@@ -2687,6 +2769,7 @@ export const proposalBuilderTool: Tool = {
   type: "function",
   function: {
     name: "proposalBuilder",
+    category: "generation:sales",
     description: "Genera una propuesta de negocio completa y persuasiva basada en tu oferta, cliente y objetivos.",
     parameters: {
       type: "object",
@@ -2722,6 +2805,7 @@ export const salesContractGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "salesContractGenerator",
+    category: "generation:sales",
     description: "Genera un contrato de venta claro y vinculante para un cliente, especificando términos, condiciones y detalles de pago.",
     parameters: {
       type: "object",
@@ -2760,6 +2844,7 @@ export const coldCallingTool: Tool = {
   type: "function",
   function: {
     name: "coldCalling",
+    category: "generation:sales",
     description: "Escribe un guion para tus llamadas en frío, diseñado para captar la atención y generar interés en tu producto/servicio.",
     parameters: {
       type: "object",
@@ -2790,6 +2875,7 @@ export const closingCallScriptWriterTool: Tool = {
   type: "function",
   function: {
     name: "closingCallScriptWriter",
+    category: "generation:sales",
     description: "Crea un guion persuasivo para llamadas de cierre de ventas, abordando objeciones comunes y guiando hacia la conversión.",
     parameters: {
       type: "object",
@@ -2822,6 +2908,7 @@ export const discoveryCallScriptWriterTool: Tool = {
   type: "function",
   function: {
     name: "discoveryCallScriptWriter",
+    category: "generation:sales",
     description: "Genera un guion para llamadas exploratorias (discovery calls) orientadas a lograr compromisos, entender necesidades del cliente y calificar leads.",
     parameters: {
       type: "object",
@@ -2849,6 +2936,7 @@ export const coldEmailGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "coldEmailGenerator",
+    category: "generation:sales",
     description: "Escribe un correo frío (cold email) para promover tu producto o servicio, diseñado para captar la atención de prospectos desconocidos.",
     parameters: {
       type: "object",
@@ -2879,6 +2967,7 @@ export const followUpEmailGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "followUpEmailGenerator",
+    category: "generation:sales",
     description: "Genera un correo de seguimiento persuasivo para un prospecto o cliente después de una interacción previa.",
     parameters: {
       type: "object",
@@ -2905,6 +2994,7 @@ export const emailListBuilderTool: Tool = {
   type: "function",
   function: {
     name: "emailListBuilder",
+    category: "generation:sales",
     description: "Construye una lista de correos objetivo de posibles clientes basándose en un nicho de mercado o perfil demográfico.",
     parameters: {
       type: "object",
@@ -2934,6 +3024,7 @@ export const negotiationAdvisorTool: Tool = {
   type: "function",
   function: {
     name: "negotiationAdvisor",
+    category: "generation:sales",
     description: "Ofrece orientación estratégica y consejos para negociar un determinado acuerdo o situación, ayudándote a preparar tus argumentos.",
     parameters: {
       type: "object",
@@ -2967,6 +3058,7 @@ export const customerTestimonialTool: Tool = {
   type: "function",
   function: {
     name: "customerTestimonial",
+    category: "generation:marketing_text",
     description: "Redacta un testimonio de cliente convincente para tu producto o servicio, basado en feedback o puntos clave proporcionados.",
     parameters: {
       type: "object",
@@ -3001,6 +3093,7 @@ export const investorUpdatesEmailWriterTool: Tool = {
   type: "function",
   function: {
     name: "investorUpdatesEmailWriter",
+    category: "generation:business",
     description: "Redacta un correo profesional para actualizar inversores sobre logros recientes, hitos y planes futuros de la empresa.",
     parameters: {
       type: "object",
@@ -3032,6 +3125,7 @@ export const emailOutreachSenderTool: Tool = {
   type: "function",
   function: {
     name: "emailOutreachSender",
+    category: "generation:business",
     description: "Crea un correo de contacto atractivo para candidatos potenciales, colaboradores o socios, buscando iniciar una conversación.",
     parameters: {
       type: "object",
@@ -3063,6 +3157,7 @@ export const vslWriterTool: Tool = {
   type: "function",
   function: {
     name: "vslWriter",
+    category: "generation:sales",
     description: "Redacta una carta de ventas en video (VSL) persuasiva para tu producto, diseñada para mantener la atención y motivar a la compra.",
     parameters: {
       type: "object",
@@ -3099,6 +3194,7 @@ export const resumeScreenerTool: Tool = {
   type: "function",
   function: {
     name: "resumeScreener",
+    category: "generation:hr",
     description: "Crea una herramienta para filtrar eficientemente currículums, definiendo criterios clave y preguntas de descarte.",
     parameters: {
       type: "object",
@@ -3127,6 +3223,7 @@ export const employeeOnboardTool: Tool = {
   type: "function",
   function: {
     name: "employeeOnboard",
+    category: "generation:hr",
     description: "Crea un plan de integración (onboarding) personalizado para un nuevo empleado, cubriendo sus primeras semanas y objetivos.",
     parameters: {
       type: "object",
@@ -3163,6 +3260,7 @@ export const interviewPlannerTool: Tool = {
   type: "function",
   function: {
     name: "interviewPlanner",
+    category: "generation:hr",
     description: "Planifica una entrevista eficiente para un candidato potencial, incluyendo estructura, preguntas y criterios de evaluación.",
     parameters: {
       type: "object",
@@ -3197,6 +3295,7 @@ export const jobDescriptionWriterTool: Tool = {
   type: "function",
   function: {
     name: "jobDescriptionWriter",
+    category: "generation:hr",
     description: "Crea una descripción de puesto precisa y atractiva para un candidato, detallando responsabilidades, requisitos y beneficios.",
     parameters: {
       type: "object",
@@ -3234,6 +3333,7 @@ export const linkedInOutreacherTool: Tool = {
   type: "function",
   function: {
     name: "linkedInOutreacher",
+    category: "generation:business",
     description: "Genera un correo de contacto personalizado para conexiones de LinkedIn, ideal para networking, colaboraciones o prospección.",
     parameters: {
       type: "object",
@@ -3264,6 +3364,7 @@ export const incentivePlanGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "incentivePlanGenerator",
+    category: "generation:hr",
     description: "Crea un plan de incentivos eficaz para tu equipo o empleados, diseñado para motivar y recompensar el rendimiento. Usa esta herramienta para generar un plan de incentivos.",
     parameters: {
       type: "object",
@@ -3273,7 +3374,7 @@ export const incentivePlanGeneratorTool: Tool = {
           enum: ["plan de incentivos"],
           description: "El tipo de proceso de RRHH a generar. Debe ser 'plan de incentivos'."
         },
-        team_role: { // ✅ CORREGIDO: ahora coincide con la API
+        team_role: {
           type: "string",
           description: "El puesto o rol para el que se crea el plan de incentivos (ej: 'equipo de ventas', 'desarrolladores')."
         },
@@ -3281,16 +3382,15 @@ export const incentivePlanGeneratorTool: Tool = {
           type: "string",
           description: "El departamento al que pertenece el equipo (ej: 'Ventas', 'Ingeniería')."
         },
-        main_goal: { // ✅ CORREGIDO: ahora coincide con la API
+        main_goal: {
           type: "string",
           description: "El objetivo principal del plan de incentivos (ej: 'aumentar ventas', 'mejorar retención de clientes')."
         },
-        incentive_types: { // ✅ CORREGIDO: ahora coincide con la API
+        incentive_types: {
           type: "string",
           description: "Los tipos de incentivos a incluir en el plan, separados por comas (ej: 'bonos trimestrales', 'comisiones', 'reconocimiento')."
         }
       },
-      // ✅ Parámetros requeridos actualizados
       required: ["processType", "team_role", "main_goal", "incentive_types"]
     }
   }
@@ -3301,6 +3401,7 @@ export const marginCalculatorTool: Tool = {
   type: "function",
   function: {
     name: "marginCalculator",
+    category: "calculation:finance",
     description: "Calcula márgenes y rentabilidad de productos de comercio electrónico, basándose en el costo y el precio de venta.",
     parameters: {
       type: "object",
@@ -3323,6 +3424,7 @@ export const profitLossCalculatorTool: Tool = {
   type: "function",
   function: {
     name: "profitLossCalculator",
+    category: "calculation:finance",
     description: "Calcula ganancias y pérdidas con perspectivas detalladas, basándose en ingresos y gastos.",
     parameters: {
       type: "object",
@@ -3349,6 +3451,7 @@ export const roiCalculatorTool: Tool = {
   type: "function",
   function: {
     name: "roiCalculator",
+    category: "calculation:finance",
     description: "Calcula el retorno de inversión (ROI) de tus proyectos o campañas a partir de datos financieros.",
     parameters: {
       type: "object",
@@ -3375,6 +3478,7 @@ export const salesForecasterTool: Tool = {
   type: "function",
   function: {
     name: "salesForecaster",
+    category: "calculation:finance",
     description: "Pronostica ventas futuras basándose en tendencias actuales y datos históricos de ventas.",
     parameters: {
       type: "object",
@@ -3409,6 +3513,7 @@ export const financialReporterTool: Tool = {
   type: "function",
   function: {
     name: "financialReporter",
+    category: "generation:finance",
     description: "Genera un informe financiero completo a partir de documentos PDF financieros o datos estructurados, destacando métricas clave.",
     parameters: {
       type: "object",
@@ -3446,6 +3551,7 @@ export const balanceSheetGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "balanceSheetGenerator",
+    category: "generation:finance",
     description: "Genera un balance financiero a partir de tu estado bancario o datos de activos y pasivos, proporcionando una instantánea de la salud financiera.",
     parameters: {
       type: "object",
@@ -3477,7 +3583,7 @@ export const balanceSheetGeneratorTool: Tool = {
         report_date: {
           type: "string",
           description: "La fecha para la cual se genera el balance (formato YYYY-MM-DD). Por defecto es la fecha actual.",
-          default: new Date().toISOString().split('T')[0] // Default to current date
+          default: new Date().toISOString().split('T')[0]
         }
       },
       required: ["assets_data", "liabilities_data"]
