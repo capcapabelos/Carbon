@@ -14,26 +14,35 @@ import {
 } from 'lucide-react';
 import styles from '@/styles/modals/GenericModal.module.css';
 
-interface ActionDetails {
-  processType?: string;
-  team_role?: string; 
-  department?: string;
-  main_goal?: string; 
-  incentive_types?: string; 
-  message?: string;
-}
-
+// ------------------------------------------------
+// ⚠️ Interfaz corregida
+// incentive_types ahora acepta un array de strings.
+// Se recomienda también hacer opcional el departamento
+// para coincidir con la lógica del handleConfirm
+// ------------------------------------------------
 interface InitialArgs {
   processType: string;
   team_role: string;
-  department?: string;
+  department?: string; // Hacemos el departamento opcional
   main_goal: string;
-  incentive_types: string;
+  incentive_types: string[]; // 💡 Este es el cambio clave: ahora es un array de strings
+}
+
+interface ActionDetails {
+  processType?: string;
+  team_role?: string;
+  department?: string;
+  main_goal?: string;
+  // Este tipo también debe reflejar que incentive_types podría ser un array.
+  // Pero lo mantendremos como string para este caso, ya que es lo que viene del formulario.
+  incentive_types?: string;
+  message?: string;
 }
 
 interface HRProcessCreatorModalProps {
   isOpen: boolean;
-  onConfirm: (modifiedArgs: InitialArgs) => void;
+  // ⚠️ La función onConfirm ahora espera InitialArgs que contiene un array
+  onConfirm: (modifiedArgs: InitialArgs) => void; 
   onCancel: () => void;
   actionDetails: ActionDetails;
   initialArgs?: InitialArgs;
@@ -54,11 +63,18 @@ export default function HRProcessCreatorModal({
 
   const { darkMode } = useDarkMode();
 
+  // ------------------------------------------------
+  // ⚠️ Estado corregido
+  // editedIncentiveTypes ahora es un string[]
+  // Se inicializa uniendo el array a un string para el input
+  // ------------------------------------------------
   const [editedProcessType, setEditedProcessType] = useState(initialArgs?.processType || '');
   const [editedTeamRole, setEditedTeamRole] = useState(initialArgs?.team_role || '');
   const [editedDepartment, setEditedDepartment] = useState(initialArgs?.department || '');
   const [editedMainGoal, setEditedMainGoal] = useState(initialArgs?.main_goal || '');
-  const [editedIncentiveTypes, setEditedIncentiveTypes] = useState(initialArgs?.incentive_types || '');
+  const [editedIncentiveTypes, setEditedIncentiveTypes] = useState(
+    initialArgs?.incentive_types ? initialArgs.incentive_types.join(', ') : ''
+  );
 
   useEffect(() => {
     if (initialArgs) {
@@ -66,21 +82,25 @@ export default function HRProcessCreatorModal({
       setEditedTeamRole(initialArgs.team_role || '');
       setEditedDepartment(initialArgs.department || '');
       setEditedMainGoal(initialArgs.main_goal || '');
-      setEditedIncentiveTypes(initialArgs.incentive_types || '');
+      // ⚠️ Ajuste en el useEffect para manejar el tipo de datos correcto
+      setEditedIncentiveTypes(initialArgs.incentive_types ? initialArgs.incentive_types.join(', ') : '');
     }
   }, [initialArgs]);
 
   const handleConfirm = () => {
-    // Convierte el string de los incentivos del campo de texto en un array
-    const incentiveTypesArray = editedIncentiveTypes.split(',').map(item => item.trim()).filter(item => item !== '');
+    const incentiveTypesArray = editedIncentiveTypes
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => item !== '');
 
     onConfirm({
       processType: editedProcessType.trim() || '',
       team_role: editedTeamRole.trim() || '',
       department: editedDepartment.trim() || undefined,
       main_goal: editedMainGoal.trim() || '',
-      // Envía un array o undefined si está vacío
-      incentive_types: incentiveTypesArray.length > 0 ? incentiveTypesArray : undefined, 
+      // ⚠️ Ya no es necesario el condicional, ya que el array vacío es un tipo válido.
+      // Si la interfaz onConfirm requiere un array (string[]), se le pasa un array.
+      incentive_types: incentiveTypesArray,
     });
   };
 

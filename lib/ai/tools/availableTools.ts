@@ -5,7 +5,7 @@ export interface Tool {
   type: "function";
   function: {
     name: string; // Nombre único de la función (ej: "checkShopifyConnection")
-    description: string; // Descripción en lenguaje natural para el LLM
+    description: string;// Descripción en lenguaje natural para el LLM
     parameters: { // Schema JSON para los argumentos de la función
       type: "object";
       properties: {
@@ -355,26 +355,44 @@ export const sendGmailEmailTool: Tool = {
   type: "function",
   function: {
     name: "sendGmailEmail",
-    description: "Envía un **correo electrónico** a uno o varios destinatarios. Permite especificar asunto, cuerpo, CC, BCC y adjuntos. Usa esta herramienta para **mandar emails**.",
+    description: "Usa esta herramienta para **enviar un correo electrónico general y directo** a cualquier destinatario. Es la herramienta principal para **comunicación por email**, como enviar un mensaje simple, una notificación, o redactar y mandar un correo desde cero. No la uses para respuestas automáticas de marketing o para responder a un hilo existente.",
     parameters: {
       type: "object",
       properties: {
-        to: { type: "array", items: { type: "string" }, description: "Lista de direcciones de correo electrónico de los destinatarios principales." },
-        subject: { type: "string", description: "El asunto del correo electrónico." },
-        body: { type: "string", description: "El contenido del cuerpo del correo electrónico (puede ser HTML o texto plano)." },
-        cc: { type: "array", items: { type: "string" }, description: "Lista opcional de direcciones de correo electrónico para copia (CC)." },
-        bcc: { type: "array", items: { type: "string" }, description: "Lista opcional de direcciones de correo electrónico para copia oculta (BCC)." },
+        to: { 
+          type: "array", 
+          items: { type: "string" }, 
+          description: "La dirección de correo electrónico del destinatario principal. Por ejemplo: ['ejemplo@gmail.com']" 
+        },
+        subject: { 
+          type: "string", 
+          description: "El título o asunto del correo electrónico. Debe ser una línea corta y descriptiva." 
+        },
+        body: { 
+          type: "string", 
+          description: "El contenido completo del mensaje que se va a enviar." 
+        },
+        cc: { 
+          type: "array", 
+          items: { type: "string" }, 
+          description: "Opcional. Lista de correos para enviar una copia." 
+        },
+        bcc: { 
+          type: "array", 
+          items: { type: "string" }, 
+          description: "Opcional. Lista de correos para enviar una copia oculta." 
+        },
         attachments: {
           type: "array",
           items: {
             type: "object",
             properties: {
               filename: { type: "string", description: "El nombre del archivo adjunto." },
-              content: { type: "string", description: "El contenido del archivo adjunto codificado en base64." },
+              content: { type: "string", description: "El contenido del archivo adjunto codificado en base64. El sistema lo gestiona si el usuario adjunta un archivo." },
             },
             required: ["filename", "content"],
           },
-          description: "Lista opcional de archivos adjuntos. Cada objeto debe tener `filename` y `content` (base64)."
+          description: "Opcional. Una lista de archivos para adjuntar al correo."
         },
       },
       required: ["to", "subject", "body"],
