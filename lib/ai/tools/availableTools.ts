@@ -2806,33 +2806,33 @@ export const salesContractGeneratorTool: Tool = {
   function: {
     name: "salesContractGenerator",
     category: "generation:sales",
-    description: "Genera un contrato de venta claro y vinculante para un cliente, especificando términos, condiciones y detalles de pago.",
+    description: "Formaliza un acuerdo de venta en un documento contractual. Esta herramienta es para crear contratos legales, no para escribir contenido creativo. Requiere nombres de comprador y vendedor, descripción del artículo, precio de venta y términos de pago.",
     parameters: {
       type: "object",
       properties: {
         buyer_name: {
           type: "string",
-          description: "Nombre completo del comprador."
+          description: "El nombre completo o razón social de la parte compradora."
         },
         seller_name: {
           type: "string",
-          description: "Nombre completo del vendedor."
+          description: "El nombre completo o razón social de la parte vendedora."
         },
         item_description: {
           type: "string",
-          description: "Descripción detallada del artículo o servicio que se vende."
+          description: "Una descripción detallada y específica del producto, servicio o alcance del trabajo que se vende."
         },
         sale_price: {
           type: "number",
-          description: "El precio de venta del artículo/servicio."
+          description: "El monto total de la venta en formato numérico (ej: 4500.50)."
         },
         payment_terms: {
           type: "string",
-          description: "Los términos de pago (ej: '50% por adelantado, 50% a la entrega', 'pago completo en 30 días')."
+          description: "Las condiciones explícitas de pago (ej: '50% por adelantado, 50% a la entrega', 'Pago neto a 30 días')."
         },
         delivery_details: {
           type: "string",
-          description: "Detalles sobre la entrega o prestación del servicio. Opcional."
+          description: "Detalles opcionales sobre la entrega del producto o la prestación del servicio."
         }
       },
       required: ["buyer_name", "seller_name", "item_description", "sale_price", "payment_terms"]

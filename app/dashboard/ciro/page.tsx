@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-// Eliminados Plus, Check, ThumbsUp, ThumbsDown, RefreshCcw, Copy de aquí ya que MessageActions los usa
 import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
@@ -11,15 +10,10 @@ import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 import Link from 'next/link';
-
-// Importar el componente MessageActions (que ya tenemos perfectamente configurado)
 import MessageActions from '@/components/dashboard/MessageActions';
-
-// 1. Importar ActionModalState
 import type { ActionModalState } from '@/lib/ai/types';
 
-// 2. Importar Componentes de Modales:
-// ⭐ IMPORTAR TODOS LOS MODALES ESPECÍFICOS ⭐
+// --- IMPORTACIONES DE MODALES ---
 import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
 import GmailDraftModal from '@/components/dashboard/modals/GmailDraftModal';
 import ShopifyProductModal from '@/components/dashboard/modals/ShopifyProductModal';
@@ -34,8 +28,6 @@ import ShopifyProductPriceModal from '@/components/dashboard/modals/ShopifyProdu
 import GoogleDriveShareFileModal from '@/components/dashboard/modals/GoogleDriveShareFileModal';
 import GoogleDriveCreateFolderModal from '@/components/dashboard/modals/GoogleDriveCreateFolderModal';
 import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdateModal';
-
-// --- NEW MODAL IMPORTS ---
 import ViralTrendFinderModal from '@/components/dashboard/modals/ViralTrendFinderModal';
 import ImageGenerationModal from '@/components/dashboard/modals/ImageGenerationModal';
 import SendEmailCampaignModal from '@/components/dashboard/modals/SendEmailCampaignModal';
@@ -47,12 +39,12 @@ import SalesScriptGeneratorModal from '@/components/dashboard/modals/SalesScript
 import BusinessDocumentGeneratorModal from '@/components/dashboard/modals/BusinessDocumentGeneratorModal';
 import HRProcessCreatorModal from '@/components/dashboard/modals/HRProcessCreatorModal';
 import FinancialReportGeneratorModal from '@/components/dashboard/modals/FinancialReportGeneratorModal';
-// ✅ Nuevos modales que hemos creado y discutido
 import TripPlannerModal from '@/components/dashboard/modals/TripPlannerModal';
 import BalanceSheetGeneratorModal from '@/components/dashboard/modals/BalanceSheetGeneratorModal';
-// ✅ Importación del nuevo modal FinancialReporterModal
 import FinancialReporterModal from '@/components/dashboard/modals/FinancialReporterModal';
-// -------------------------
+// ✅ 1. IMPORTACIÓN DEL NUEVO MODAL
+import JobDescriptionWriterModal from '@/components/dashboard/modals/JobDescriptionWriterModal';
+// -----------------------------
 
 interface ChatMessageWithFile extends ChatMessage {
   fileAttachments?: {
@@ -90,7 +82,6 @@ interface ModifiedToolArgs {
   page_id?: string;
   new_content?: string;
   properties_to_update?: any;
-  // --- Expanded arguments for new modals ---
   platform?: string;
   category?: string;
   limit?: number;
@@ -121,8 +112,6 @@ interface ModifiedToolArgs {
   department?: string;
   period?: string;
   includeDetails?: string;
-  // ------------------------------------------
-  // ✅ También incluimos los nuevos parámetros de los modales
   destination?: string;
   duration_days?: number;
   interests?: string[];
@@ -130,6 +119,11 @@ interface ModifiedToolArgs {
   assets_data?: { name: string; value: number }[];
   liabilities_data?: { name: string; value: number }[];
   report_date?: string;
+  // ✅ 2. AÑADIDOS LOS NUEVOS PARÁMETROS PARA COHERENCIA DE TIPOS
+  job_title?: string;
+  responsibilities?: string[];
+  requirements?: string[];
+  benefits?: string[];
 }
 
 interface ActionModalManagerProps {
@@ -145,12 +139,9 @@ interface ActionModalManagerProps {
 const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => {
   if (!modalState) return null;
 
-  // --- INICIO DE LA CORRECCIÓN QUIRÚRGICA ---
-  // Ahora extraemos los datos directamente del objeto `result` si existe.
   const modalPropsFromTool = modalState.result || {};
   const initialArgsToPass = modalPropsFromTool.initialArgs || modalState.arguments || {};
   const actionDetailsToPass = modalPropsFromTool.actionDetails || {};
-  // --- FIN DE LA CORRECCIÓN QUIRÚRGICA ---
 
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
     // Existing Modals
@@ -168,23 +159,20 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     shareGoogleDriveFile: GoogleDriveShareFileModal,
     createGoogleDriveFolder: GoogleDriveCreateFolderModal,
     updateNotionPage: NotionPageUpdateModal,
-    // --- New Modal Mappings ---
+    // New Modal Mappings
     viralTrendFinder: ViralTrendFinderModal,
     imageGeneration: ImageGenerationModal,
-    // Modales fusionados para tipos de email/campañas
     campaignEmailGenerator: SendEmailCampaignModal,
     emailNewsletterWriter: SendEmailCampaignModal,
     emailOutreachSender: SendEmailCampaignModal,
     abandonedCartEmailGenerator: SendEmailCampaignModal,
     winBackFlowEmailGenerator: SendEmailCampaignModal,
     postPurchaseFlowEmailGenerator: SendEmailCampaignModal,
-    // Merged modals for social media posts
     facebookAdsWriter: SocialMediaPostModal,
     facebookPostWriter: SocialMediaPostModal,
     xPostGenerator: SocialMediaPostModal,
     tikTokWriter: SocialMediaPostModal,
     reelsScriptWriter: SocialMediaPostModal,
-    // Merged modals for general content generation
     emailGenerator: ContentGeneratorModal,
     faqGenerator: ContentGeneratorModal,
     productManualGenerator: ContentGeneratorModal,
@@ -195,36 +183,29 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     landingPageWriter: ContentGeneratorModal,
     popUpTextGenerator: ContentGeneratorModal,
     advertorialWriter: ContentGeneratorModal,
-    // Merged modals for planners
     scheduleCreator: PlannerModal,
     studyHelper: PlannerModal,
     mealPlanner: PlannerModal,
     workoutPlanner: PlannerModal,
-    // ✅ CORRECCIÓN: Ahora tripPlanner usa su propio modal
     tripPlanner: TripPlannerModal,
     birthdayOrganizer: PlannerModal,
     interviewPlanner: PlannerModal,
-    // Merged modals for marketing strategies
     marketingStrategyGenerator: MarketingStrategyModal,
     newsletterStrategy: MarketingStrategyModal,
     socialMediaStrategy: MarketingStrategyModal,
-    // Merged modals for sales scripts
     coldCalling: SalesScriptGeneratorModal,
     closingCallScriptWriter: SalesScriptGeneratorModal,
     discoveryCallScriptWriter: SalesScriptGeneratorModal,
-    // Merged modals for business documents
     proposalBuilder: BusinessDocumentGeneratorModal,
     salesContractGenerator: BusinessDocumentGeneratorModal,
-    // Merged modals for HR processes
-    employeeOnboard: HRProcessCreatorModal,
-    jobDescriptionWriter: HRProcessCreatorModal,
+    // Merged modals for HR processes 
+    employeeOnboard: HRProcessCreatorModal,// ✅
     incentivePlanGenerator: HRProcessCreatorModal,
+    // ✅ 3. CORRECCIÓN DEL ENRUTADO: AHORA 'jobDescriptionWriter' USA SU PROPIO MODAL
+    jobDescriptionWriter: JobDescriptionWriterModal,
     // Merged modals for financial reports
-    // ✅ CORRECCIÓN: Ahora financialReporter usa su propio modal
-    financialReporter: FinancialReporterModal,  // ✅
-    // ✅ CORRECCIÓN: Ahora balanceSheetGenerator usa su propio modal
-    balanceSheetGenerator: BalanceSheetGeneratorModal, // ✅
-    // ----------------------------
+    financialReporter: FinancialReporterModal,
+    balanceSheetGenerator: BalanceSheetGeneratorModal,
   };
 
   const SpecificModal = ModalComponents[modalState.functionName];

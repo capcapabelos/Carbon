@@ -32,15 +32,15 @@ import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdat
 
 
 const allTools: Tool[] = [
-    { type: "function", function: { name: "ProductDescriptionWriter", description: "Escribe una descripción para tu producto. Beneficio: Mejora la calidad de las fichas de producto online, atrayendo a clientes con descripciones claras y persuasivas.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "ProductManualGenerator", description: "Genera una guía de usuario completa para tu producto. Beneficio: Acelera la documentación de productos al producir manuales claros y bien estructurados.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "ProductLauncher", description: "Crea un plan estratégico de lanzamiento de producto con cronogramas. Beneficio: Facilita la planificación de lanzamientos para maximizar el impacto en el mercado.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "createShopifyProduct", description: "Crea un nuevo producto en tu tienda Shopify. Beneficio: Agiliza el proceso de subir nuevos productos con los detalles principales pre-cargados.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "updateShopifyProductStock", description: "Actualiza el inventario (stock) de un producto existente en Shopify. Beneficio: Permite gestionar el stock de forma rápida sin necesidad de navegar por el panel de control de Shopify.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "updateShopifyProductPrice", description: "Actualiza el precio de un producto existente en Shopify. Beneficio: Facilita la gestión de precios y ofertas especiales de forma eficiente.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "WinningProductFinder", description: "Encuentra ideas de productos ganadores para tu tienda online. Beneficio: Ayuda a descubrir oportunidades de mercado y nichos rentables con menos investigación de mercado manual.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "getShopifyProductDetails", description: "Obtiene detalles completos de un producto específico en Shopify. Beneficio: Accede a la información detallada de productos al instante para responder consultas o realizar análisis.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "searchShopifyProduct", description: "Busca productos en tu tienda Shopify que coincidan con un término de búsqueda. Beneficio: Encuentra rápidamente productos específicos, ideal para tiendas con un gran catálogo.", parameters: { type: "object", properties: {}, required: [] } } },
+    { type: "function", function: { name: "ProductDescriptionWriter", description: "Escribe una descripción para tu producto. Beneficio: Mejora la calidad de las fichas de producto online, atrayendo a clientes con descripciones claras y persuasivas.", category: "Sofía", parameters: { type: "object", properties: {}, required: [] } } },
+    { type: "function", function: { name: "ProductManualGenerator", description: "Genera una guía de usuario completa para tu producto. Beneficio: Acelera la documentación de productos al producir manuales claros y bien estructurados.", category: "Sofía", parameters: { type: "object", properties: {}, required: [] } } },
+    { type: "function", function: { name: "ProductLauncher", description: "Crea un plan estratégico de lanzamiento de producto con cronogramas. Beneficio: Facilita la planificación de lanzamientos para maximizar el impacto en el mercado.", category: "Sofía", parameters: { type: "object", properties: {}, required: [] } } },
+    { type: "function", function: { name: "createShopifyProduct", description: "Crea un nuevo producto en tu tienda Shopify. Beneficio: Agiliza el proceso de subir nuevos productos con los detalles principales pre-cargados.", category: "Sofía", parameters: { type: "object", properties: {}, required: [] } } },
+    { type: "function", function: { name: "updateShopifyProductStock", description: "Actualiza el inventario (stock) de un producto existente en Shopify. Beneficio: Permite gestionar el stock de forma rápida sin necesidad de navegar por el panel de control de Shopify.", category: "Sofía", parameters: { type: "object", properties: {}, required: [] } } },
+    { type: "function", function: { name: "updateShopifyProductPrice", description: "Actualiza el precio de un producto existente en Shopify. Beneficio: Facilita la gestión de precios y ofertas especiales de forma eficiente.", category: "Sofía", parameters: { type: "object", properties: {}, required: [] } } },
+    { type: "function", function: { name: "WinningProductFinder", description: "Encuentra ideas de productos ganadores para tu tienda online. Beneficio: Ayuda a descubrir oportunidades de mercado y nichos rentables con menos investigación de mercado manual.", category: "Sofía", parameters: { type: "object", properties: {}, required: [] } } },
+    { type: "function", function: { name: "getShopifyProductDetails", description: "Obtiene detalles completos de un producto específico en Shopify. Beneficio: Accede a la información detallada de productos al instante para responder consultas o realizar análisis.", category: "Sofía", parameters: { type: "object", properties: {}, required: [] } } },
+    { type: "function", function: { name: "searchShopifyProduct", description: "Busca productos en tu tienda Shopify que coincidan con un término de búsqueda. Beneficio: Encuentra rápidamente productos específicos, ideal para tiendas con un gran catálogo.", category: "Sofía", parameters: { type: "object", properties: {}, required: [] } } },
 ];
 
 
@@ -186,7 +186,7 @@ export default function SofiaToolsPage() {
     };
 
     const sofiaCategory = {
-        name: "Sofía ",
+        name: "Sofía",
         description: "Especialista en creación, carga, optimización y traducción de fichas de producto.",
         icon: <Image src={SofiaImage} alt="Sofia Avatar" width={200} height={300} className={styles.categoryAvatar} />,
         tools: [
