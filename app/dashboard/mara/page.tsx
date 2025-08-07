@@ -44,6 +44,11 @@ import SalesScriptGeneratorModal from '@/components/dashboard/modals/SalesScript
 import BusinessDocumentGeneratorModal from '@/components/dashboard/modals/BusinessDocumentGeneratorModal';
 import HRProcessCreatorModal from '@/components/dashboard/modals/HRProcessCreatorModal';
 import FinancialReportGeneratorModal from '@/components/dashboard/modals/FinancialReportGeneratorModal';
+// ✅ Nuevos modales que hemos creado y discutido
+import TripPlannerModal from '@/components/dashboard/modals/TripPlannerModal';
+import BalanceSheetGeneratorModal from '@/components/dashboard/modals/BalanceSheetGeneratorModal';
+// ✅ Importación del nuevo modal FinancialReporterModal
+import FinancialReporterModal from '@/components/dashboard/modals/FinancialReporterModal';
 // -------------------------
 
 interface ChatMessageWithFile extends ChatMessage {
@@ -114,6 +119,14 @@ interface ModifiedToolArgs {
   period?: string;
   includeDetails?: string;
   // ------------------------------------------
+  // ✅ También incluimos los nuevos parámetros de los modales
+  destination?: string;
+  duration_days?: number;
+  interests?: string[];
+  budget_level?: string;
+  assets_data?: { name: string; value: number }[];
+  liabilities_data?: { name: string; value: number }[];
+  report_date?: string;
 }
 
 interface ActionModalManagerProps {
@@ -128,6 +141,13 @@ interface ActionModalManagerProps {
 
 const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => {
   if (!modalState) return null;
+
+  // --- INICIO DE LA CORRECCIÓN QUIRÚRGICA ---
+  // Ahora extraemos los datos directamente del objeto `result` si existe.
+  const modalPropsFromTool = modalState.result || {};
+  const initialArgsToPass = modalPropsFromTool.initialArgs || modalState.arguments || {};
+  const actionDetailsToPass = modalPropsFromTool.actionDetails || {};
+  // --- FIN DE LA CORRECCIÓN QUIRÚRGICA ---
 
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
     // Existing Modals
@@ -152,9 +172,9 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     campaignEmailGenerator: SendEmailCampaignModal,
     emailNewsletterWriter: SendEmailCampaignModal,
     emailOutreachSender: SendEmailCampaignModal,
-    abandonedCartEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
-    winBackFlowEmailGenerator: SendEmailCampaignModal,   // <-- AÑADIDO
-    postPurchaseFlowEmailGenerator: SendEmailCampaignModal, // <-- AÑADIDO
+    abandonedCartEmailGenerator: SendEmailCampaignModal,
+    winBackFlowEmailGenerator: SendEmailCampaignModal,
+    postPurchaseFlowEmailGenerator: SendEmailCampaignModal,
     // Merged modals for social media posts
     facebookAdsWriter: SocialMediaPostModal,
     facebookPostWriter: SocialMediaPostModal,
@@ -177,7 +197,8 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     studyHelper: PlannerModal,
     mealPlanner: PlannerModal,
     workoutPlanner: PlannerModal,
-    tripPlanner: PlannerModal,
+    // ✅ CORRECCIÓN: Ahora tripPlanner usa su propio modal
+    tripPlanner: TripPlannerModal,
     birthdayOrganizer: PlannerModal,
     interviewPlanner: PlannerModal,
     // Merged modals for marketing strategies
@@ -196,8 +217,10 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     jobDescriptionWriter: HRProcessCreatorModal,
     incentivePlanGenerator: HRProcessCreatorModal,
     // Merged modals for financial reports
-    financialReporter: FinancialReportGeneratorModal,
-    balanceSheetGenerator: FinancialReportGeneratorModal,
+    // ✅ CORRECCIÓN: Ahora financialReporter usa su propio modal
+    financialReporter: FinancialReporterModal,
+    // ✅ CORRECCIÓN: Ahora balanceSheetGenerator usa su propio modal
+    balanceSheetGenerator: BalanceSheetGeneratorModal,
     // ----------------------------
   };
 
@@ -216,11 +239,13 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
       onConfirm={(modifiedArgs: ModifiedToolArgs) => onModalAction('confirmed', modifiedArgs, modalState)}
       onCancel={() => onModalAction('cancelled', undefined, modalState)}
       actionDetails={detailsToPass}
-      initialArgs={modalState.arguments}
+      initialArgs={initialArgsToPass}
       t={t}
     />
   );
 };
+
+
 
 // --- Componente principal de la página de Mara ---
 export default function MaraPage() {

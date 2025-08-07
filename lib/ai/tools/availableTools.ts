@@ -3386,9 +3386,13 @@ export const incentivePlanGeneratorTool: Tool = {
           type: "string",
           description: "El objetivo principal del plan de incentivos (ej: 'aumentar ventas', 'mejorar retención de clientes')."
         },
+        // --- CORRECCIÓN CLAVE ---
         incentive_types: {
-          type: "string",
-          description: "Los tipos de incentivos a incluir en el plan, separados por comas (ej: 'bonos trimestrales', 'comisiones', 'reconocimiento')."
+          type: "array",
+          items: {
+            type: "string"
+          },
+          description: "Una lista de los tipos de incentivos a incluir en el plan (ej: ['bonos trimestrales', 'comisiones', 'reconocimiento público'])."
         }
       },
       required: ["processType", "team_role", "main_goal", "incentive_types"]
