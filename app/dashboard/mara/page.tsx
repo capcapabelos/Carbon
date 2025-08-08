@@ -326,11 +326,24 @@ export default function MaraPage() {
     };
   }, []);
 
-  useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
-    }
-  }, [messages, loading, streamingAssistantText, showActionModal]);
+useEffect(() => {
+  const scrollContainer = scrollRef.current;
+  if (!scrollContainer) return;
+
+  // Obtenemos el último mensaje del array
+  const lastMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+
+  // La condición clave: solo hacemos scroll si el último mensaje es del usuario.
+  if (lastMessage && lastMessage.role === 'user') {
+    // Usamos un timeout para asegurar que el scroll ocurre después del renderizado del mensaje
+    setTimeout(() => {
+       scrollContainer.scrollTo({
+        top: scrollContainer.scrollHeight,
+        behavior: 'smooth',
+      });
+    }, 50);
+  }
+}, [messages]);
 
   // Función para guardar en el Brain
   const saveToBrain = async (text: string, messageIndex: number) => {

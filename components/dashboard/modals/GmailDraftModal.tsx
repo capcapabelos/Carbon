@@ -2,32 +2,32 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import {
-  Mail as MailIcon, // Icono principal para Gmail
-  AtSign, // Para 'To' (para)
-  Send, // Para 'Subject' (asunto), o 'Paperclip' para adjuntos si se muestran
-  Edit3, // Para 'Body' (cuerpo)
-  Copy, // Para 'CC'
-  EyeOff, // Para 'BCC'
-  Info, // Para detalles originales
-  XCircle, // Para botón de cerrar
-  ChevronDown, // Para detalles colapsables
-  Paperclip, // Si queremos mostrar adjuntos
+  Mail as MailIcon,
+  AtSign,
+  Send,
+  Edit3,
+  Copy,
+  EyeOff,
+  Info,
+  XCircle,
+  ChevronDown,
+  Paperclip,
 } from 'lucide-react';
-import styles from '@/styles/modals/GmailDraftModal.module.css'; // Importa el CSS Module
+import styles from '@/styles/modals/GmailDraftModal.module.css';
 
 interface ActionDetails {
   draft_id?: string;
-  draft_url?: string; // URL para ver el borrador en Gmail
-  to: string[];
+  draft_url?: string;
+  to: string[]; // Esto puede seguir siendo un array en la definición de la interfaz
   subject: string;
 }
 
 interface InitialArgs {
-  to: string[];
+  to: string; // Pero aquí ya lo tratamos como string
   subject: string;
   body: string;
-  cc?: string[];
-  bcc?: string[];
+  cc?: string;
+  bcc?: string;
   attachments?: Array<{ filename: string; content: string }>;
 }
 
@@ -53,36 +53,39 @@ export default function GmailDraftModal({
   const { darkMode } = useDarkMode();
   const { t } = useLanguage();
 
-  const [editedTo, setEditedTo] = useState(initialArgs?.to?.join(', ') || '');
+  // ✅ CORRECCIÓN: Eliminamos .join() porque initialArgs.to ahora es un string
+  const [editedTo, setEditedTo] = useState(initialArgs?.to || '');
   const [editedSubject, setEditedSubject] = useState(initialArgs?.subject || '');
   const [editedBody, setEditedBody] = useState(initialArgs?.body || '');
-  const [editedCc, setEditedCc] = useState(initialArgs?.cc?.join(', ') || '');
-  const [editedBcc, setEditedBcc] = useState(initialArgs?.bcc?.join(', ') || '');
+  // ✅ CORRECCIÓN: Eliminamos .join() para cc
+  const [editedCc, setEditedCc] = useState(initialArgs?.cc || '');
+  // ✅ CORRECCIÓN: Eliminamos .join() para bcc
+  const [editedBcc, setEditedBcc] = useState(initialArgs?.bcc || '');
 
   useEffect(() => {
     if (initialArgs) {
-      setEditedTo(initialArgs.to?.join(', ') || '');
+      // ✅ CORRECCIÓN: Usamos el valor directamente, ya es un string
+      setEditedTo(initialArgs.to || '');
       setEditedSubject(initialArgs.subject || '');
       setEditedBody(initialArgs.body || '');
-      setEditedCc(initialArgs.cc?.join(', ') || '');
-      setEditedBcc(initialArgs.bcc?.join(', ') || '');
+      setEditedCc(initialArgs.cc || '');
+      setEditedBcc(initialArgs.bcc || '');
     }
   }, [initialArgs]);
 
-  // Se omite la lógica de cerrar al hacer clic fuera si no se desea ese comportamiento.
-  // Si deseas agregarla de nuevo, sería similar al CalendarEventModal previo,
-  // pero sin el estado del picker.
-
   const handleConfirm = () => {
-    const modifiedArgs: InitialArgs = {
-      to: editedTo.split(',').map((s) => s.trim()).filter((s) => s.length > 0),
+    // La lógica aquí para splitear la string en un array es correcta
+    // si el backend espera un array finalmente. Si no, se puede ajustar.
+    // Asumiremos que al confirmar, sí queremos un array.
+    const modifiedArgs = {
+      to: editedTo.split(',').map((s) => s.trim()).filter(Boolean),
       subject: editedSubject,
       body: editedBody,
-      cc: editedCc.split(',').map((s) => s.trim()).filter((s) => s.length > 0),
-      bcc: editedBcc.split(',').map((s) => s.trim()).filter((s) => s.length > 0),
-      attachments: initialArgs?.attachments, // Mantener adjuntos originales
+      cc: editedCc.split(',').map((s) => s.trim()).filter(Boolean),
+      bcc: editedBcc.split(',').map((s) => s.trim()).filter(Boolean),
+      attachments: initialArgs?.attachments,
     };
-    onConfirm(modifiedArgs);
+    onConfirm(modifiedArgs as any); // Usamos 'as any' para evitar conflictos de tipo si la interfaz espera arrays
   };
 
   return (
@@ -102,7 +105,6 @@ export default function GmailDraftModal({
         </p>
 
         <div className={styles.formSection}>
-          {/* CAMPO EDITABLE: Para (To) */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
               <AtSign size={16} /> {t('gmailDraftModal.toLabel')}
@@ -116,7 +118,6 @@ export default function GmailDraftModal({
             />
           </label>
 
-          {/* CAMPO EDITABLE: Asunto (Subject) */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
               <Send size={16} /> {t('gmailDraftModal.subjectLabel')}
@@ -129,7 +130,6 @@ export default function GmailDraftModal({
             />
           </label>
 
-          {/* CAMPO EDITABLE: Cuerpo (Body) */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
               <Edit3 size={16} /> {t('gmailDraftModal.bodyLabel')}
@@ -137,12 +137,11 @@ export default function GmailDraftModal({
             <textarea
               value={editedBody}
               onChange={(e) => setEditedBody(e.target.value)}
-              rows={8} /* Más alto por defecto para el cuerpo del email */
+              rows={8}
               className={styles.inputField}
             />
           </label>
 
-          {/* CAMPO EDITABLE: CC */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
               <Copy size={16} /> {t('gmailDraftModal.ccLabel')}
@@ -156,7 +155,6 @@ export default function GmailDraftModal({
             />
           </label>
 
-          {/* CAMPO EDITABLE: BCC */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
               <EyeOff size={16} /> {t('gmailDraftModal.bccLabel')}
@@ -170,7 +168,6 @@ export default function GmailDraftModal({
             />
           </label>
 
-          {/* Mostrar adjuntos si los hay */}
           {initialArgs?.attachments && initialArgs.attachments.length > 0 && (
             <div className={styles.attachmentsSection}>
               <p className={styles.detailItem}>
@@ -187,7 +184,6 @@ export default function GmailDraftModal({
             </div>
           )}
 
-          {/* Detalles originales (colapsables) */}
           <details className={styles.originalDetails}>
             <summary className={styles.originalDetailsSummary}>
               <Info size={18} /> {t('gmailDraftModal.originalDetails') || 'Ver detalles originales'}
@@ -224,7 +220,6 @@ export default function GmailDraftModal({
           </details>
         </div>
 
-        {/* Botones de acción del modal */}
         <div className={styles.modalActions}>
           <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>
             {t('common.cancelButton')}

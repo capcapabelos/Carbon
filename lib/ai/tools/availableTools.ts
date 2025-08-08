@@ -373,7 +373,7 @@ export const sendGmailEmailTool: Tool = {
   function: {
     name: "sendGmailEmail",
     category: "action:gmail",
-    description: "Usa esta herramienta para **enviar un correo electrónico general y directo** a cualquier destinatario. Es la herramienta principal para **comunicación por email**, como enviar un mensaje simple, una notificación, o redactar y mandar un correo desde cero. No la uses para respuestas automáticas de marketing o para responder a un hilo existente.",
+    description: "Envía un correo electrónico directamente usando Gmail. Utiliza esta herramienta únicamente cuando el usuario ya ha proporcionado todos los componentes del correo (destinatario, asunto y cuerpo) y la intención clara es mandarlo inmediatamente. Es la acción final para la comunicación por email.",
     parameters: {
       type: "object",
       properties: {
@@ -459,27 +459,35 @@ export const createGmailDraftTool: Tool = {
   type: "function",
   function: {
     name: "createGmailDraft",
-    category: "action:gmail",
-    description: "Genera y guarda un **nuevo borrador de correo electrónico** en Gmail. Puedes especificar destinatarios, asunto, cuerpo y adjuntos. Esta herramienta es para **preparar un email para su revisión o envío posterior**, no lo envía directamente ni lo usa para responder a un hilo existente.",
+    // ✅ EL CAMBIO CLAVE: Se mueve a "generation:text" para forzar su visibilidad
+    // ante el router de intención que se equivoca.
+    category: "generation:text",
+    
+    // ✅ LA DESCRIPCIÓN OPTIMIZADA que prioriza la acción de guardar.
+    description: "Guarda un borrador de correo en Gmail para revisión posterior. Esta es la herramienta principal para preparar un email sin enviarlo. Actívala con frases como 'crea un borrador', 'guarda un borrador' o 'prepara un correo para más tarde'.",
+    
     parameters: {
       type: "object",
       properties: {
-        to: { type: "array", items: { type: "string" }, description: "Lista de direcciones de correo electrónico de los destinatarios principales del borrador." },
-        subject: { type: "string", description: "El asunto del borrador del correo." },
-        body: { type: "string", description: "El contenido del cuerpo del borrador (puede ser HTML o texto plano)." },
-        cc: { type: "array", items: { type: "string" }, description: "Lista opcional de direcciones de correo electrónico para copia (CC) del borrador." },
-        bcc: { type: "array", items: { type: "string" }, description: "Lista opcional de direcciones de correo electrónico para copia oculta (BCC) del borrador." },
-        attachments: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              filename: { type: "string", description: "El nombre del archivo adjunto." },
-              content: { type: "string", description: "El contenido del archivo adjunto codificado en base64." },
-            },
-            required: ["filename", "content"],
-          },
-          description: "Lista opcional de archivos adjuntos para el borrador."
+        to: { 
+          type: "string", 
+          description: "Destinatario(s) del borrador, separados por comas." 
+        },
+        subject: { 
+          type: "string", 
+          description: "El asunto del borrador." 
+        },
+        body: { 
+          type: "string", 
+          description: "El contenido del borrador." 
+        },
+        cc: { 
+          type: "string", 
+          description: "Opcional. Copia(s) del borrador, separadas por comas." 
+        },
+        bcc: { 
+          type: "string", 
+          description: "Opcional. Copia(s) oculta(s) del borrador, separadas por comas." 
         },
       },
       required: ["to", "subject", "body"],
@@ -1195,12 +1203,14 @@ export const meetingNotesGeneratorTool: Tool = {
   }
 };
 
+// En availableTools.ts
 export const emailGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "emailGenerator",
     category: "generation:text",
-    description: "Escribe un correo electrónico simple y completo según tus indicaciones.",
+    // ✅ DESCRIPCIÓN ENFOCADA EN CONTENIDO, NO EN ACCIÓN
+    description: "Redacta contenido textual para un correo electrónico. Úsala cuando el usuario pida ayuda para escribir el cuerpo o el asunto de un correo, pero NO cuando la orden principal sea 'enviar' o 'guardar un borrador' en una aplicación específica.",
     parameters: {
       type: "object",
       properties: {
