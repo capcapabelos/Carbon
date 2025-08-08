@@ -11,11 +11,9 @@ import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 import Link from 'next/link';
 
-// 1. Importar ActionModalState
 import type { ActionModalState } from '@/lib/ai/types';
 
-// 2. Importar Componentes de Modales:
-// ⭐ IMPORTAR TODOS LOS MODALES ESPECÍFICOS ⭐
+// Componentes de Modales
 import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
 import GmailDraftModal from '@/components/dashboard/modals/GmailDraftModal';
 import ShopifyProductModal from '@/components/dashboard/modals/ShopifyProductModal';
@@ -30,9 +28,6 @@ import ShopifyProductPriceModal from '@/components/dashboard/modals/ShopifyProdu
 import GoogleDriveShareFileModal from '@/components/dashboard/modals/GoogleDriveShareFileModal';
 import GoogleDriveCreateFolderModal from '@/components/dashboard/modals/GoogleDriveCreateFolderModal';
 import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdateModal';
-
-
-// --- NEW MODAL IMPORTS ---
 import ViralTrendFinderModal from '@/components/dashboard/modals/ViralTrendFinderModal';
 import ImageGenerationModal from '@/components/dashboard/modals/ImageGenerationModal';
 import SendEmailCampaignModal from '@/components/dashboard/modals/SendEmailCampaignModal';
@@ -44,12 +39,9 @@ import SalesScriptGeneratorModal from '@/components/dashboard/modals/SalesScript
 import BusinessDocumentGeneratorModal from '@/components/dashboard/modals/BusinessDocumentGeneratorModal';
 import HRProcessCreatorModal from '@/components/dashboard/modals/HRProcessCreatorModal';
 import FinancialReportGeneratorModal from '@/components/dashboard/modals/FinancialReportGeneratorModal';
-// ✅ Nuevos modales que hemos creado y discutido
 import TripPlannerModal from '@/components/dashboard/modals/TripPlannerModal';
 import BalanceSheetGeneratorModal from '@/components/dashboard/modals/BalanceSheetGeneratorModal';
-// ✅ Importación del nuevo modal FinancialReporterModal
 import FinancialReporterModal from '@/components/dashboard/modals/FinancialReporterModal';
-// -------------------------
 
 interface ChatMessageWithFile extends ChatMessage {
   fileAttachments?: {
@@ -87,7 +79,6 @@ interface ModifiedToolArgs {
   page_id?: string;
   new_content?: string;
   properties_to_update?: any;
-  // --- Expanded arguments for new modals ---
   platform?: string;
   category?: string;
   limit?: number;
@@ -118,8 +109,6 @@ interface ModifiedToolArgs {
   department?: string;
   period?: string;
   includeDetails?: string;
-  // ------------------------------------------
-  // ✅ También incluimos los nuevos parámetros de los modales
   destination?: string;
   duration_days?: number;
   interests?: string[];
@@ -142,15 +131,11 @@ interface ActionModalManagerProps {
 const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => {
   if (!modalState) return null;
 
-  // --- INICIO DE LA CORRECCIÓN QUIRÚRGICA ---
-  // Ahora extraemos los datos directamente del objeto `result` si existe.
   const modalPropsFromTool = modalState.result || {};
   const initialArgsToPass = modalPropsFromTool.initialArgs || modalState.arguments || {};
   const actionDetailsToPass = modalPropsFromTool.actionDetails || {};
-  // --- FIN DE LA CORRECCIÓN QUIRÚRGICA ---
 
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
-    // Existing Modals
     createGoogleCalendarEvent: CalendarEventModal,
     createGmailDraft: GmailDraftModal,
     createShopifyProduct: ShopifyProductModal,
@@ -165,23 +150,19 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     shareGoogleDriveFile: GoogleDriveShareFileModal,
     createGoogleDriveFolder: GoogleDriveCreateFolderModal,
     updateNotionPage: NotionPageUpdateModal,
-    // --- New Modal Mappings ---
     viralTrendFinder: ViralTrendFinderModal,
     imageGeneration: ImageGenerationModal,
-    // Modales fusionados para tipos de email/campañas
     campaignEmailGenerator: SendEmailCampaignModal,
     emailNewsletterWriter: SendEmailCampaignModal,
     emailOutreachSender: SendEmailCampaignModal,
     abandonedCartEmailGenerator: SendEmailCampaignModal,
     winBackFlowEmailGenerator: SendEmailCampaignModal,
     postPurchaseFlowEmailGenerator: SendEmailCampaignModal,
-    // Merged modals for social media posts
     facebookAdsWriter: SocialMediaPostModal,
     facebookPostWriter: SocialMediaPostModal,
     xPostGenerator: SocialMediaPostModal,
     tikTokWriter: SocialMediaPostModal,
     reelsScriptWriter: SocialMediaPostModal,
-    // Merged modals for general content generation
     emailGenerator: ContentGeneratorModal,
     faqGenerator: ContentGeneratorModal,
     productManualGenerator: ContentGeneratorModal,
@@ -192,36 +173,26 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     landingPageWriter: ContentGeneratorModal,
     popUpTextGenerator: ContentGeneratorModal,
     advertorialWriter: ContentGeneratorModal,
-    // Merged modals for planners
     scheduleCreator: PlannerModal,
     studyHelper: PlannerModal,
     mealPlanner: PlannerModal,
     workoutPlanner: PlannerModal,
-    // ✅ CORRECCIÓN: Ahora tripPlanner usa su propio modal
     tripPlanner: TripPlannerModal,
     birthdayOrganizer: PlannerModal,
     interviewPlanner: PlannerModal,
-    // Merged modals for marketing strategies
     marketingStrategyGenerator: MarketingStrategyModal,
     newsletterStrategy: MarketingStrategyModal,
     socialMediaStrategy: MarketingStrategyModal,
-    // Merged modals for sales scripts
     coldCalling: SalesScriptGeneratorModal,
     closingCallScriptWriter: SalesScriptGeneratorModal,
     discoveryCallScriptWriter: SalesScriptGeneratorModal,
-    // Merged modals for business documents
     proposalBuilder: BusinessDocumentGeneratorModal,
     salesContractGenerator: BusinessDocumentGeneratorModal,
-    // Merged modals for HR processes
     employeeOnboard: HRProcessCreatorModal,
     jobDescriptionWriter: HRProcessCreatorModal,
     incentivePlanGenerator: HRProcessCreatorModal,
-    // Merged modals for financial reports
-    // ✅ CORRECCIÓN: Ahora financialReporter usa su propio modal
     financialReporter: FinancialReporterModal,
-    // ✅ CORRECCIÓN: Ahora balanceSheetGenerator usa su propio modal
     balanceSheetGenerator: BalanceSheetGeneratorModal,
-    // ----------------------------
   };
 
   const SpecificModal = ModalComponents[modalState.functionName];
@@ -245,20 +216,17 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
   );
 };
 
-
-
-// --- Componente principal de la página de Mara ---
 export default function MaraPage() {
   const { darkMode } = useDarkMode();
   const { user, isLoaded } = useUser();
   const { t } = useLanguage();
 
-  const assistantName = "Mara"; // <--- Nombre del asistente: Mara
-  const storeKey = 'blue'; // O el storeKey que uses para Mara
+  const assistantName = "Mara";
+  const storeKey = 'blue';
 
   const [messages, setMessages] = useState<ChatMessageWithFile[]>([
     {
-      role: 'mara', // <--- Rol del asistente
+      role: 'mara',
       content: t('maraPage.initialGreeting', { assistantName: assistantName }),
     },
   ]);
@@ -268,47 +236,33 @@ export default function MaraPage() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // Nota: messageRefs se recalcula con la longitud del array de mensajes,
-  // incluyendo el mensaje de streaming si está presente.
   const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
-
-  // Referencia para el AbortController para cancelar peticiones fetch.
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
   const [isMobile, setIsMobile] = useState(false);
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
-
-  // Estado para controlar el modal de acción
   const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
-
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
-
-  // Nuevo estado para el hover del botón "Ver Todo"
   const [isHoveringProTools, setIsHoveringProTools] = useState(false);
 
-  // Colores específicos para Mara
-  const primaryColor = '#00CED1'; // Turquesa
-  const maraGradient = 'linear-gradient(135deg, #00BFFF, #00CED1)'; // Un degradado turquesa
-  const accentColor = darkMode ? '#00A3D9' : '#00AFB2'; // Un color de acento definido para ambos modos.
-
+  const primaryColor = '#00CED1';
+  const maraGradient = 'linear-gradient(135deg, #00BFFF, #00CED1)';
+  const accentColor = darkMode ? '#00A3D9' : '#00AFB2';
   const userBubbleBg = maraGradient;
   const userBubbleText = '#fff';
-
   const assistantBubbleBg = darkMode ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)';
   const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
   const assistantBubbleShadow = '0 1px 3px rgba(0,0,0,0.05)';
-
   const pageBg = darkMode ? '#171717' : '#F9FAFB';
   const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
   const textColor = darkMode ? '#E0E0E0' : '#374151';
   const borderColor = darkMode ? '#333333' : '#D1D5DB';
   const modalBg = darkMode ? '#2d3748' : '#fff';
   const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
-
 
   useEffect(() => {
     const mediaQuery = window.matchMedia('(max-width: 767px)');
@@ -318,7 +272,6 @@ export default function MaraPage() {
         setShowMobileSidebar(false);
       }
     };
-
     setIsMobile(mediaQuery.matches);
     mediaQuery.addEventListener('change', handleMediaQueryChange);
     return () => {
@@ -326,34 +279,25 @@ export default function MaraPage() {
     };
   }, []);
 
-useEffect(() => {
-  const scrollContainer = scrollRef.current;
-  if (!scrollContainer) return;
+  // --- LÓGICA DE SCROLL CORREGIDA Y UNIFICADA ---
+  useEffect(() => {
+    const scrollContainer = scrollRef.current;
+    if (scrollContainer) {
+      setTimeout(() => {
+        scrollContainer.scrollTo({
+          top: scrollContainer.scrollHeight,
+          behavior: 'smooth',
+        });
+      }, 100);
+    }
+  }, [messages, streamingAssistantText]);
 
-  // Obtenemos el último mensaje del array
-  const lastMessage = messages.length > 0 ? messages[messages.length - 1] : null;
-
-  // La condición clave: solo hacemos scroll si el último mensaje es del usuario.
-  if (lastMessage && lastMessage.role === 'user') {
-    // Usamos un timeout para asegurar que el scroll ocurre después del renderizado del mensaje
-    setTimeout(() => {
-       scrollContainer.scrollTo({
-        top: scrollContainer.scrollHeight,
-        behavior: 'smooth',
-      });
-    }, 50);
-  }
-}, [messages]);
-
-  // Función para guardar en el Brain
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
       console.error('Error: Usuario no autenticado o ID no disponible para guardar en Brain.');
       return;
     }
-
     setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: true }));
-
     const body = {
       userId: user.id,
       storeKey: storeKey,
@@ -366,16 +310,13 @@ useEffect(() => {
       position: 0,
       createdAt: new Date().toISOString(),
     };
-
     try {
       const res = await fetch('/api/brain', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-
       const data = await res.json();
-
       if (data.success) {
         console.log('✅ Guardado en Brain:', text);
       } else {
@@ -390,19 +331,16 @@ useEffect(() => {
     }
   };
 
-  // Manejador para el cambio de múltiples archivos
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     let newFiles = [...attachedFiles];
     let newPreviews = [...attachedFilePreviews];
-
     for (const file of files) {
       if (newFiles.length >= 3) {
         alert(t('maraPage.maxFilesWarning') || 'You can only attach up to 3 files.');
         break;
       }
       newFiles.push(file);
-
       if (file.type.startsWith('image/')) {
         const reader = new FileReader();
         reader.onloadend = () => {
@@ -411,16 +349,14 @@ useEffect(() => {
         };
         reader.readAsDataURL(file);
       } else {
-        newPreviews.push(''); // Deja un espacio en el array de previews para documentos
+        newPreviews.push('');
       }
     }
     setAttachedFiles(newFiles);
   };
 
-  // Manejador para el modal de adjuntar archivo
   const handleAttachFile = (fileType: 'image' | 'document') => {
     setShowAttachModal(false);
-
     if (fileInputRef.current) {
       fileInputRef.current.multiple = true;
       switch (fileType) {
@@ -435,374 +371,299 @@ useEffect(() => {
     }
   };
 
-  // ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Puntos 2 y 3): Función para cancelar la respuesta del asistente ⭐
   const handleCancelResponse = () => {
     if (abortControllerRef.current) {
-      console.log("ℹ️ Frontend: Abortando la solicitud de respuesta del asistente.");
-      abortControllerRef.current.abort(); // Llama a abort() en la controladora
-      setLoading(false); // Detener el indicador de carga inmediatamente
-      setStreamingAssistantText(null); // Ocultar la burbuja de streaming en tiempo real inmediatamente
-      // La consolidación del contenido final (o el mensaje efímero) se hará en el catch de fetch
+      abortControllerRef.current.abort();
+      setLoading(false);
+      setStreamingAssistantText(null);
     }
   };
 
-  // Manejador para la acción del modal (confirmar/cancelar)
   const handleModalCloseAndAssistantResponse = async (
     status: 'confirmed' | 'cancelled',
     modifiedArgs?: ModifiedToolArgs,
     originalModalState?: ActionModalState
   ) => {
     setShowActionModal(null);
-
     if (!user || !user.id || !originalModalState) {
-        console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante para generar respuesta tras confirmación/cancelación.');
-        setLoading(false);
-        return;
+      console.error('Error: Usuario no autenticado, ID no disponible o estado original del modal faltante.');
+      setLoading(false);
+      return;
     }
-
     setLoading(true);
     setStreamingAssistantText(null);
-
     let accumulatedContent = '';
     const currentUserId = user.id;
-
-    // Crea un nuevo AbortController para cada nueva solicitud.
     const controller = new AbortController();
     abortControllerRef.current = controller;
-
     const filesToSendProcessed: { base64: string; name: string; type: string; }[] = [];
     if (attachedFiles.length > 0) {
-        const fileReadingPromises = attachedFiles.map(file => {
-            return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                    const base64Content = reader.result as string;
-                    resolve({
-                        base64: base64Content,
-                        name: file.name,
-                        type: file.type,
-                        previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
-                    });
-                };
-                reader.onerror = reject;
-                reader.readAsDataURL(file);
+      const fileReadingPromises = attachedFiles.map(file => {
+        return new Promise<{ base64: string; name: string; type: string; }>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            resolve({
+              base64: reader.result as string,
+              name: file.name,
+              type: file.type,
             });
+          };
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
         });
-        const resolvedFiles = await Promise.all(fileReadingPromises);
-        resolvedFiles.forEach(fileData => {
-            filesToSendProcessed.push({
-                base64: fileData.base64,
-                name: fileData.name,
-                type: fileData.type,
-            });
-        });
-    }
-
-    try {
-        const prevHistory = messages.slice(-10)
-            .filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-            .map(m => ({
-                role: m.role,
-                content: typeof m.content === 'string'
-                    ? m.content
-                    : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-            }));
-
-        let requestBody: {
-            prompt: string;
-            userId: string;
-            history: any[];
-            files?: { base64: string; name: string; type: string; }[];
-            isModalConfirmation?: boolean;
-            isModalCancelled?: boolean;
-            confirmedAction?: {
-                functionName: string;
-                arguments: ModifiedToolArgs;
-            };
-        };
-
-        if (status === 'cancelled') {
-            console.log("ℹ️ Frontend: Acción de modal CANCELADA por el usuario. Notificando al backend.");
-            requestBody = {
-                prompt: `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}' con los detalles preliminares: ${JSON.stringify(originalModalState.arguments)}.`,
-                userId: currentUserId,
-                history: prevHistory,
-                isModalCancelled: true,
-            };
-        } else { // status === 'confirmed'
-            console.log("ℹ️ Frontend: Acción de modal CONFIRMADA por el usuario. Enviando argumentos modificados al backend.");
-            const internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}' con los siguientes detalles: ${JSON.stringify(modifiedArgs || originalModalState.arguments)}. Por favor, genera una breve confirmación para el usuario y cualquier información relevante que deba saber sobre la acción ejecutada.`;
-
-            requestBody = {
-                prompt: internalPrompt,
-                userId: currentUserId,
-                history: prevHistory,
-                isModalConfirmation: true,
-                confirmedAction: {
-                    functionName: originalModalState.functionName,
-                    arguments: modifiedArgs || originalModalState.arguments,
-                },
-                files: filesToSendProcessed,
-            };
-        }
-
-        const res = await fetch('/api/mara', { // ⭐ CAMBIO/AJUSTE IMPLEMENTADO: Ruta a /api/mara ⭐
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(requestBody),
-            signal: controller.signal, // Vincula la señal de aborto a la petición
-        });
-
-        if (!res.ok) {
-            let errorData;
-            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
-            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
-        }
-
-        const contentType = res.headers.get('content-type');
-        if (contentType && contentType.includes('application/json')) {
-            const actionResponse: ActionModalState = await res.json();
-            console.log('✅ Frontend: Recibida respuesta JSON de acción (FULL OBJECT):', actionResponse);
-            setShowActionModal(actionResponse);
-            setLoading(false);
-            return;
-        } else {
-            // Manejar la respuesta como un stream de texto
-            const reader = res.body!.getReader();
-            const decoder = new TextDecoder();
-
-            const readStream = async () => {
-              try {
-                while (true) {
-                  const { done, value } = await reader.read();
-                  if (done) { break; }
-                  const chunk = decoder.decode(value, { stream: true });
-                  accumulatedContent += chunk;
-                  setStreamingAssistantText(accumulatedContent);
-                }
-              } catch (readError: any) {
-                if (readError.name === 'AbortError') {
-                  console.log("ℹ️ Lectura del stream abortada durante handleModalCloseAndAssistantResponse.");
-                  // El contenido acumulado se mantiene y se procesará en el catch de fetch
-                } else {
-                  throw readError;
-                }
-              }
-            };
-            await readStream(); // Esperar la lectura (completa o abortada)
-
-            // Si el stream terminó sin AbortError, el contenido se añade aquí normalmente.
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-            setStreamingAssistantText(null);
-            setLoading(false);
-        }
-    } catch (error: any) {
-        // ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Punto 3): Manejar AbortError específicamente y consolidar contenido ⭐
-        if (error.name === 'AbortError') {
-            console.log("ℹ️ Solicitud de asistente abortada por el usuario.");
-            // Si hay contenido acumulado (streamingAssistantText antes de abortar), consolidarlo en messages.
-            if (accumulatedContent.trim().length > 0) {
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-            } else {
-                // Si no había contenido (solo loading dots), añadir el mensaje efímero.
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.responseStopped'), isEphemeral: true }]);
-            }
-        } else {
-            console.error('❌ Error generating assistant response after modal:', error);
-            setMessages(prev => {
-                const newMessages = [...prev];
-                const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
-                const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
-                if (!accumulatedContent.trim()) {
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
-                } else {
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
-                }
-                return newMessages;
-            });
-        }
-        setStreamingAssistantText(null); // Siempre limpiar streamingAssistantText en caso de error/aborto
-        setLoading(false);
-    } finally {
-        setAttachedFiles([]);
-        setAttachedFilePreviews([]);
-        abortControllerRef.current = null; // Limpiar la referencia al AbortController
-    }
-  };
-
-
-  // Manejador para el envío del formulario de chat
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setShowActionModal(null); // Limpiar cualquier modal activo
-    const value = inputRef.current?.value.trim();
-    const trimmedValue = value || '';
-
-    if (!trimmedValue && attachedFiles.length === 0) return;
-
-    if (!isLoaded || !user || !user.id) {
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
-        console.error(`Error: User not authenticated or ID not available for ${assistantName}.`);
-        return;
-    }
-    const currentUserId = user.id;
-
-    let userMessage: ChatMessageWithFile;
-    const contentParts: ContentPart[] = [];
-    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
-    const filesToSend: { base64: string; name: string; type: string; }[] = [];
-
-    if (trimmedValue) {
-        contentParts.push({ type: 'text', text: trimmedValue });
-    }
-
-    // Lógica de procesamiento de archivos...
-
-    userMessage = {
-        role: 'user',
-        content: contentParts,
-        fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
-    };
-
-    setMessages(prev => [...prev, userMessage]);
-
-    // --- SOLUCIÓN PARA QUE LA BARRA DE BÚSQUEDA VUELVA A LA ALTURA PREDETERMINADA ---
-    if (inputRef.current) {
-        // 1. Limpia el valor del textarea
-        inputRef.current.value = '';
-        // 2. Resetea la altura forzándola a 'auto'
-        inputRef.current.style.height = 'auto';
-        // 3. Opcional, pero recomendado: establece explícitamente el número de filas a 1
-        inputRef.current.rows = 1;
-    }
-    // --------------------------------------------------------------------------------
-
-    setAttachedFiles([]);
-    setAttachedFilePreviews([]);
-
-    setLoading(true);
-    setStreamingAssistantText(null);
-
-
-    let accumulatedContent = '';
-
-    // Crea un nuevo AbortController para esta solicitud.
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    try {
-      const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-        .map(m => ({
-          role: m.role,
-          content: typeof m.content === 'string'
-            ? m.content
-            : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-        }));
-
-      const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
-        prompt: trimmedValue,
-        userId: currentUserId,
-        history: prevHistory,
-      };
-
-      if (filesToSend.length > 0) {
-        body.files = filesToSend;
-      }
-
-      const res = await fetch('/api/mara', { // ⭐ CAMBIO/AJUSTE IMPLEMENTADO: Ruta a /api/mara ⭐
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal, // Vincula la señal de aborto a la petición
       });
-
+      const resolvedFiles = await Promise.all(fileReadingPromises);
+      filesToSendProcessed.push(...resolvedFiles);
+    }
+    try {
+      const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase()).map(m => ({
+        role: m.role,
+        content: typeof m.content === 'string' ? m.content : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+      }));
+      let requestBody: any;
+      if (status === 'cancelled') {
+        requestBody = {
+          prompt: `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}'.`,
+          userId: currentUserId,
+          history: prevHistory,
+          isModalCancelled: true,
+        };
+      } else {
+        const internalPrompt = `El usuario ha confirmado la acción de herramienta '${originalModalState.functionName}'.`;
+        requestBody = {
+          prompt: internalPrompt,
+          userId: currentUserId,
+          history: prevHistory,
+          isModalConfirmation: true,
+          confirmedAction: {
+            functionName: originalModalState.functionName,
+            arguments: modifiedArgs || originalModalState.arguments,
+          },
+          files: filesToSendProcessed,
+        };
+      }
+      const res = await fetch('/api/mara', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestBody),
+        signal: controller.signal,
+      });
       if (!res.ok) {
         let errorData;
         try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
         throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
       }
-
       const contentType = res.headers.get('content-type');
       if (contentType && contentType.includes('application/json')) {
         const actionResponse: ActionModalState = await res.json();
-        console.log('✅ Frontend: Recibida respuesta JSON de acción (FULL OBJECT):', actionResponse);
         setShowActionModal(actionResponse);
         setLoading(false);
         return;
       } else {
         const reader = res.body!.getReader();
         const decoder = new TextDecoder();
-
         const readStream = async () => {
           try {
             while (true) {
               const { done, value } = await reader.read();
-              if (done) {
-                break;
-              }
+              if (done) { break; }
               const chunk = decoder.decode(value, { stream: true });
               accumulatedContent += chunk;
               setStreamingAssistantText(accumulatedContent);
             }
           } catch (readError: any) {
-            if (readError.name === 'AbortError') {
-              console.log("ℹ️ Lectura del stream abortada durante handleSubmit.");
-            } else {
-              throw readError;
-            }
+            if (readError.name !== 'AbortError') throw readError;
           }
         };
-
-        await readStream(); // Esperar la lectura (completa o abortada)
-
-        // Si el stream terminó sin AbortError, el contenido se añade aquí normalmente.
+        await readStream();
         setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
         setStreamingAssistantText(null);
         setLoading(false);
+      }
+    } catch (error: any) {
+      if (error.name === 'AbortError') {
+        if (accumulatedContent.trim().length > 0) {
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        } else {
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.responseStopped'), isEphemeral: true }]);
+        }
+      } else {
+        console.error('❌ Error generating assistant response after modal:', error);
+        setMessages(prev => {
+          const newMessages = [...prev];
+          const errorKey = accumulatedContent.trim() ? 'maraPage.processErrorPartial' : 'maraPage.contactError';
+          const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
+          newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText });
+          return newMessages;
+        });
+      }
+      setStreamingAssistantText(null);
+      setLoading(false);
+    } finally {
+      setAttachedFiles([]);
+      setAttachedFilePreviews([]);
+      abortControllerRef.current = null;
+    }
+  };
 
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setShowActionModal(null);
+    const value = inputRef.current?.value.trim();
+    const trimmedValue = value || '';
+    if (!trimmedValue && attachedFiles.length === 0) return;
+    if (!isLoaded || !user || !user.id) {
+      setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
+      return;
+    }
+    const currentUserId = user.id;
+    let userMessage: ChatMessageWithFile;
+    const contentParts: ContentPart[] = [];
+    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
+    const filesToSend: { base64: string; name: string; type: string; }[] = [];
+    if (trimmedValue) {
+      contentParts.push({ type: 'text', text: trimmedValue });
+    }
+
+    // --- INICIO DE LA IMPLEMENTACIÓN QUIRÚRGICA ---
+    if (attachedFiles.length > 0) {
+      const fileReadingPromises = attachedFiles.map(file => {
+        return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const base64Content = reader.result as string;
+            resolve({
+              base64: base64Content,
+              name: file.name,
+              type: file.type,
+              previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
+            });
+          };
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+      });
+      try {
+        const resolvedFiles = await Promise.all(fileReadingPromises);
+        resolvedFiles.forEach(fileData => {
+          filesToSend.push({
+            base64: fileData.base64,
+            name: fileData.name,
+            type: fileData.type,
+          });
+          messageFileAttachments.push({
+            name: fileData.name,
+            type: fileData.type,
+            previewUrl: fileData.previewUrl,
+          });
+        });
+      } catch (err) {
+        console.error("❌ Error leyendo los archivos adjuntos:", err);
+        setLoading(false);
+        return;
+      }
+    }
+    // --- FIN DE LA IMPLEMENTACIÓN QUIRÚRGICA ---
+
+    userMessage = {
+      role: 'user',
+      content: contentParts,
+      fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
+    };
+    setMessages(prev => [...prev, userMessage]);
+    if (inputRef.current) {
+      inputRef.current.value = '';
+      inputRef.current.style.height = 'auto';
+      inputRef.current.rows = 1;
+    }
+    setAttachedFiles([]);
+    setAttachedFilePreviews([]);
+    setLoading(true);
+    setStreamingAssistantText(null);
+    let accumulatedContent = '';
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    try {
+      const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase()).map(m => ({
+        role: m.role,
+        content: typeof m.content === 'string' ? m.content : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+      }));
+      const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
+        prompt: trimmedValue,
+        userId: currentUserId,
+        history: prevHistory,
+      };
+      if (filesToSend.length > 0) {
+        body.files = filesToSend;
+      }
+      const res = await fetch('/api/mara', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        let errorData;
+        try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+        throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+      }
+      const contentType = res.headers.get('content-type');
+      if (contentType && contentType.includes('application/json')) {
+        const actionResponse: ActionModalState = await res.json();
+        setShowActionModal(actionResponse);
+        setLoading(false);
+        return;
+      } else {
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+        const readStream = async () => {
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              const chunk = decoder.decode(value, { stream: true });
+              accumulatedContent += chunk;
+              setStreamingAssistantText(accumulatedContent);
+            }
+          } catch (readError: any) {
+            if (readError.name !== 'AbortError') throw readError;
+          }
+        };
+        await readStream();
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        setStreamingAssistantText(null);
+        setLoading(false);
         if (trimmedValue && trimmedValue.length > 8) {
           const summary = summarizeMessage(trimmedValue);
           setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
         }
       }
-
     } catch (error: any) {
-        // ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Punto 3): Manejar AbortError específicamente y consolidar contenido ⭐
-        if (error.name === 'AbortError') {
-            console.log("ℹ️ Solicitud de asistente abortada por el usuario.");
-            // Si hay contenido acumulado (streamingAssistantText antes de abortar), consolidarlo en messages.
-            if (accumulatedContent.trim().length > 0) {
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
-            } else {
-                // Si no había contenido (solo loading dots), añadir el mensaje efímero.
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.responseStopped'), isEphemeral: true }]);
-            }
+      if (error.name === 'AbortError') {
+        if (accumulatedContent.trim().length > 0) {
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
         } else {
-            console.error('❌ Error fetching stream or processing response:', error);
-            setMessages(prev => {
-                const newMessages = [...prev];
-                const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
-                const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
-                if (!accumulatedContent.trim()) {
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey) });
-                } else {
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey) });
-                }
-                return newMessages;
-            });
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.responseStopped'), isEphemeral: true }]);
         }
-        setStreamingAssistantText(null); // Siempre limpiar streamingAssistantText en caso de error/aborto
-        setLoading(false);
+      } else {
+        console.error('❌ Error fetching stream or processing response:', error);
+        setMessages(prev => {
+          const newMessages = [...prev];
+          const errorKey = accumulatedContent.trim() ? 'maraPage.processErrorPartial' : 'maraPage.contactError';
+          const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
+          newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText });
+          return newMessages;
+        });
+      }
+      setStreamingAssistantText(null);
+      setLoading(false);
     } finally {
-        setAttachedFiles([]);
-        setAttachedFilePreviews([]);
-        abortControllerRef.current = null; // Limpiar la referencia al AbortController
+      setAttachedFiles([]);
+      setAttachedFilePreviews([]);
+      abortControllerRef.current = null;
     }
   };
 
-  // Reiniciar el chat
   const handleNewChat = () => {
     setMessages([
       { role: 'mara', content: t('maraPage.initialGreeting', { assistantName: assistantName }) },
@@ -813,18 +674,16 @@ useEffect(() => {
     setAttachedFiles([]);
     setAttachedFilePreviews([]);
     setSelectedImage(null);
-    setShowActionModal(null); // Limpiar cualquier modal activo al iniciar nuevo chat
-    // Asegurarse de abortar cualquier solicitud activa al iniciar un nuevo chat
+    setShowActionModal(null);
     if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-        abortControllerRef.current = null;
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
     }
     if (isMobile) {
       setShowMobileSidebar(false);
     }
   };
 
-  // Desplazarse al mensaje específico
   const scrollToMessage = (index: number) => {
     const messageElement = messageRefs[index]?.current;
     const container = scrollRef.current;
@@ -837,7 +696,6 @@ useEffect(() => {
     }
   };
 
-  // Manejador de teclado para enviar con Enter
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -845,7 +703,6 @@ useEffect(() => {
     }
   };
 
-  // Estados de carga y autenticación inicial
   if (!isLoaded) {
     return (
       <div style={{
@@ -870,11 +727,7 @@ useEffect(() => {
     );
   }
 
-  // Los mensajes a renderizar son solo los que ya han sido finalizados.
-  // El mensaje de streaming en vivo se maneja por separado en el JSX.
   const allMessagesToRender = [...messages];
-
-  // Color pálido para mensajes efímeros
   const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
 
   return (
@@ -892,7 +745,6 @@ useEffect(() => {
         flexDirection: isMobile ? 'column' : 'row',
       }}
     >
-      {/* Mobile Header (Conditional) */}
       {isMobile && !showMobileSidebar && (
         <div
           style={{
@@ -916,7 +768,6 @@ useEffect(() => {
         </div>
       )}
 
-      {/* Sidebar (Conditional Rendering and Positioning for Mobile) */}
       <aside
         style={{
           width: isMobile ? '100%' : '300px', minWidth: isMobile ? '100%' : '280px',
@@ -947,7 +798,6 @@ useEffect(() => {
           </div>
         )}
 
-        {/* Sidebar Content */}
         <div>
           <div
             style={{
@@ -960,12 +810,10 @@ useEffect(() => {
           >
             [ Mara Image Placeholder ]
           </div>
-
           <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem', color: textColor }}>{assistantName}</h2>
           <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5, color: textColor }}>
             {t('maraPage.assistantRole')}
           </p>
-
           <button
             onClick={handleNewChat}
             style={{
@@ -1011,7 +859,6 @@ useEffect(() => {
               Ver Todo
             </Link>
           </div>
-
           <div
             style={{
               flex: 1,
@@ -1020,7 +867,6 @@ useEffect(() => {
               paddingBottom: '0.5rem',
               scrollbarWidth: 'thin',
               scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
-              WebkitOverflowScrolling: 'touch',
             }}
           >
             <ul style={{ listStyle: 'none', padding: 0 }}>
@@ -1095,7 +941,6 @@ useEffect(() => {
             gap: '1rem',
             scrollbarWidth: 'thin',
             scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
-            WebkitOverflowScrolling: 'touch',
           }}
         >
           {allMessagesToRender.map((msg, i) => (
@@ -1158,7 +1003,6 @@ useEffect(() => {
                   ))}
                 </div>
               )}
-
               {msg.isEphemeral ? (
                 <div
                   style={{
@@ -1177,7 +1021,8 @@ useEffect(() => {
                   <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
                 </div>
               ) : (
-                ((typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 || !(msg.fileAttachments && msg.fileAttachments.length > 0)) && (
+                // ✅ CONDICIÓN CORREGIDA PARA LA BURBUJA DE TEXTO
+                (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
                   <div
                     style={{
                       alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
@@ -1228,13 +1073,9 @@ useEffect(() => {
               )}
             </div>
           ))}
-
-          {/* ⭐ CAMBIO IMPLEMENTADO (Punto 3): Renderizado condicional del texto de streaming EN VIVO (fuera del map) ⭐ */}
-          {/* Este div muestra el texto que se está streameando actualmente y desaparecerá al finalizar o abortar,
-                momento en el cual el contenido se consolidará en el array `messages` */}
           {streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
             <div
-              key="streaming-message-mara" // Clave única para el mensaje de streaming
+              key="streaming-message-mara"
               style={{
                 alignSelf: 'flex-start',
                 background: assistantBubbleBg,
@@ -1252,11 +1093,9 @@ useEffect(() => {
               }}
             >
               <MarkdownMessage text={streamingAssistantText} />
-              {/* No hay botón de guardar para el mensaje que se está streameando */}
             </div>
           )}
-
-          {loading && streamingAssistantText === null && !showActionModal && ( // ⭐ NO MOSTRAR TYPING SI HAY MODAL ⭐
+          {loading && streamingAssistantText === null && !showActionModal && (
             <div
               style={{
                 alignSelf: 'flex-start', background: assistantBubbleBg, color: assistantBubbleText,
@@ -1290,7 +1129,6 @@ useEffect(() => {
             style={{ display: 'none' }}
             multiple
           />
-
           {attachedFiles.length > 0 && (
             <div style={{
               display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem',
@@ -1334,7 +1172,6 @@ useEffect(() => {
               ))}
             </div>
           )}
-
           <div style={{ display: 'flex', width: '100%', gap: '0.75rem', alignItems: 'flex-end' }}>
             <button
               type="button"
@@ -1351,7 +1188,6 @@ useEffect(() => {
             >
               <Paperclip size={24} />
             </button>
-
             <textarea
               ref={inputRef}
               name="msg"
@@ -1382,7 +1218,6 @@ useEffect(() => {
               }}
               onKeyDown={handleKeyDown}
             />
-            {/* ⭐ CAMBIO/AJUSTE IMPLEMENTADO (Punto 1, 2 y 3): Lógica condicional para el botón de enviar/parar y tamaño ⭐ */}
             <button
               type={loading || streamingAssistantText !== null ? "button" : "submit"}
               onClick={
@@ -1390,57 +1225,41 @@ useEffect(() => {
                   ? handleCancelResponse
                   : handleSubmit
               }
-              // El botón SÓLO se deshabilita si hay un modal de acción abierto
               disabled={!!showActionModal}
               style={{
                 background: maraGradient,
                 color: '#fff',
                 border: 'none',
                 padding: '0.8rem',
-                // Aumentar el tamaño del botón aún más
                 borderRadius: loading || streamingAssistantText !== null ? '0.75rem' : '50%',
                 width: '48px',
                 height: '48px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                // Cursor pointer siempre que no haya un modal de acción
                 cursor: !!showActionModal ? 'not-allowed' : 'pointer',
                 boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                 transition: 'all 0.2s ease',
                 flexShrink: 0,
                 userSelect: 'none',
               }}
-              onMouseEnter={e => {
-                // La animación de hover solo si NO hay un modal de acción
-                if (!showActionModal) e.currentTarget.style.transform = 'scale(1.05)';
-              }}
-              onMouseLeave={e => {
-                if (!showActionModal) e.currentTarget.style.transform = 'scale(1)';
-              }}
-              onMouseDown={e => {
-                if (!showActionModal) e.currentTarget.style.transform = 'scale(0.95)';
-              }}
-              onMouseUp={e => {
-                if (!showActionModal) e.currentTarget.style.transform = 'scale(1.05)';
-              }}
+              onMouseEnter={e => { if (!showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseLeave={e => { if (!showActionModal) e.currentTarget.style.transform = 'scale(1)'; }}
+              onMouseDown={e => { if (!showActionModal) e.currentTarget.style.transform = 'scale(0.95)'; }}
+              onMouseUp={e => { if (!showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
             >
               {loading || streamingAssistantText !== null ? (
-                // Icono de cuadrado para "parar"
                 <div style={{
-                  // Ajustar el tamaño del cuadrado interno aún más
                   width: '20px',
                   height: '20px',
                   backgroundColor: 'white',
                   borderRadius: '2px',
                 }} />
               ) : (
-                // Icono original de avión de papel
                 <Send size={22} />
               )}
             </button>
           </div>
-
           {showAttachModal && (
             <div
               style={{
@@ -1493,10 +1312,8 @@ useEffect(() => {
           onClick={() => setSelectedImage(null)}
         >
           <style>{`
-            @keyframes fadeIn {
-              from { opacity: 0; }
-              to { opacity: 1; }
-            }
+            @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+            @keyframes zoomIn { from { transform: scale(0.9); opacity: 0.8; } to { transform: scale(1); opacity: 1; } }
           `}</style>
           <img
             src={selectedImage}
@@ -1507,12 +1324,6 @@ useEffect(() => {
             }}
             onClick={(e) => e.stopPropagation()}
           />
-          <style>{`
-            @keyframes zoomIn {
-              from { transform: scale(0.9); opacity: 0.8; }
-              to { transform: scale(1); opacity: 1; }
-            }
-          `}</style>
           <button
             onClick={() => setSelectedImage(null)}
             style={{
