@@ -13,6 +13,7 @@ import Link from 'next/link';
 
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
+import LoadingAnimator from '@/components/LoadingAnimator';
 
 // Componentes de Modales
 import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
@@ -826,16 +827,16 @@ export default function EchoPage() {
               <MarkdownMessage text={streamingAssistantText} />
             </div>
           )}
-          {loading && streamingAssistantText === null && !showActionModal && (
-            <div style={{ alignSelf: 'flex-start', background: assistantBubbleBg, color: assistantBubbleText, padding: '0.75rem 1.25rem', borderRadius: '1.25rem', borderTopLeftRadius: '0.5rem', maxWidth: isMobile ? '85%' : '50%', boxShadow: assistantBubbleShadow, display: 'flex', gap: '0.5rem', alignItems: 'center', justifyContent: 'center', whiteSpace: 'nowrap' }}>
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.2s' }} />
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.4s' }} />
-              <style>{`@keyframes bounce { 0% { transform: translateY(0); opacity: 0.7; } 100% { transform: translateY(-6px); opacity: 1; } }`}</style>
-            </div>
-          )}
-        </div>
-
+       {loading && streamingAssistantText === null && !showActionModal && (
+         <div style={{ alignSelf: 'flex-start', padding: '0.75rem 1.25rem' }}>
+           <LoadingAnimator
+             isDarkMode={darkMode}
+             lightColor="#047857"
+  darkColor="#10B981"
+           />
+         </div>
+       )}
+               </div>
         <form onSubmit={handleSubmit} style={{ flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', gap: '0.5rem', alignItems: 'flex-start', borderTop: `1px solid ${borderColor}`, width: '100%', position: 'relative', marginTop: 'auto' }}>
           <input type="file" ref={fileInputRef} onChange={onFileChange} style={{ display: 'none' }} multiple />
           {attachedFiles.length > 0 && (

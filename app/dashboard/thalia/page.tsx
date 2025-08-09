@@ -17,6 +17,7 @@ import MessageActions from '@/components/dashboard/MessageActions';
 
 // 1. Importar ActionModalState
 import type { ActionModalState } from '@/lib/ai/types';
+import LoadingAnimator from '@/components/LoadingAnimator';
 
 // 2. Importar Componentes de Modales:
 // ⭐ IMPORTAR TODOS LOS MODALES ESPECÍFICOS ⭐
@@ -155,19 +156,19 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
     // Existing Modals
     createGoogleCalendarEvent: CalendarEventModal, //✅
-    createGmailDraft: GmailDraftModal,
-    createShopifyProduct: ShopifyProductModal,
-    uploadGoogleDriveFile: GoogleDriveUploadModal,
-    createInstagramPost: InstagramPostModal,
-    createFacebookPagePost: FacebookPagePostModal,
-    createLinkedInPost: LinkedInPostModal,
-    createNotionPage: NotionPageModal,
-    sendGmailEmail: SendGmailEmailModal,
-    updateShopifyProductStock: ShopifyProductStockModal,
-    updateShopifyProductPrice: ShopifyProductPriceModal,
-    shareGoogleDriveFile: GoogleDriveShareFileModal,
-    createGoogleDriveFolder: GoogleDriveCreateFolderModal,
-    updateNotionPage: NotionPageUpdateModal,
+    createGmailDraft: GmailDraftModal,//✅ 
+    createShopifyProduct: ShopifyProductModal, //✅ 
+    uploadGoogleDriveFile: GoogleDriveUploadModal,// ✅
+    createInstagramPost: InstagramPostModal, //✅
+    createFacebookPagePost: FacebookPagePostModal, //✅
+    createLinkedInPost: LinkedInPostModal, 
+    createNotionPage: NotionPageModal, //✅
+    sendGmailEmail: SendGmailEmailModal,  //✅
+    updateShopifyProductStock: ShopifyProductStockModal, //✅ necesita id
+    updateShopifyProductPrice: ShopifyProductPriceModal,  //✅ necesita id
+    shareGoogleDriveFile: GoogleDriveShareFileModal, //✅ necesita id
+    createGoogleDriveFolder: GoogleDriveCreateFolderModal,  //✅
+    updateNotionPage: NotionPageUpdateModal,  //✅ necesita id
     // --- New Modal Mappings ---
     viralTrendFinder: ViralTrendFinderModal,
     imageGeneration: ImageGenerationModal,
@@ -1342,30 +1343,15 @@ useEffect(() => {
             </div>
           )}
 
-          {loading && streamingAssistantText === null && !showActionModal && (
-            <div
-              style={{
-                alignSelf: 'flex-start',
-                background: assistantBubbleBg,
-                color: assistantBubbleText,
-                padding: '0.75rem 1.25rem',
-                borderRadius: '1.25rem',
-                borderTopLeftRadius: '0.5rem',
-                maxWidth: isMobile ? '85%' : '50%',
-                boxShadow: assistantBubbleShadow,
-                display: 'flex',
-                gap: '0.5rem',
-                alignItems: 'center',
-                justifyContent: 'center',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.2s' }} />
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.4s' }} />
-              <style>{`@keyframes bounce { 0% { transform: translateY(0); opacity: 0.7; } 100% { transform: translateY(-6px); opacity: 1; } }`}</style>
-            </div>
-          )}
+   {loading && streamingAssistantText === null && !showActionModal && (
+  <div style={{ alignSelf: 'flex-start', padding: '0.75rem 1.25rem' }}>
+    <LoadingAnimator
+      isDarkMode={darkMode}
+      lightColor="#BE185D"
+      darkColor="#EC4899"
+    />
+  </div>
+)}
         </div>
 
         {/* Input Form (Always visible at the bottom) */}

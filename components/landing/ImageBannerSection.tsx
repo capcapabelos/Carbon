@@ -5,9 +5,9 @@ import Image from 'next/image'
 export default function ImageBannerSection() {
   return (
     <section className="image-banner-section">
-      <div className="image-floating-wrapper">
+      <div className="image-wrapper">
         <Image
-          src="/images/banner-grande.png" // Asegúrate de que exista esta imagen
+          src="/images/banner-grande.png" // Asegúrate de que la ruta a tu imagen sea correcta
           alt="Banner principal"
           fill
           priority
@@ -18,23 +18,32 @@ export default function ImageBannerSection() {
       <style jsx>{`
         .image-banner-section {
           width: 100%;
-          background-color: #000;
-          padding: 6rem 2rem;
-          display: flex;
-          justify-content: center;
-          align-items: center;
+          /* El fondo negro de la sección se mezclará con el difuminado */
+          background-color: #000; 
         }
 
-        .image-floating-wrapper {
+        .image-wrapper {
           position: relative;
           width: 100%;
-          max-width: 1400px;
-          aspect-ratio: 16 / 9;
-          border-radius: 1.5rem;
-          overflow: hidden;
-          box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5),
-                      0 0 0 1px rgba(255, 255, 255, 0.05);
-          transform: translateY(-2rem);
+          /* Ajusta el aspect-ratio según el de tu imagen para evitar espacios vacíos */
+          aspect-ratio: 16 / 9; 
+        }
+        
+        /* Capa superpuesta para el efecto de difuminado */
+        .image-wrapper::after {
+          content: '';
+          position: absolute;
+          bottom: 0;
+          left: 0;
+          width: 100%;
+          /* La altura del difuminado. Puedes ajustarla (ej. 50%) */
+          height: 40%; 
+          background: linear-gradient(
+            to top,
+            #000 10%, /* Comienza con negro sólido en la parte inferior */
+            rgba(0, 0, 0, 0) 100% /* Se vuelve transparente hacia arriba */
+          );
+          pointer-events: none; /* Evita que la capa bloquee interacciones */
         }
 
         .banner-image {

@@ -12,6 +12,7 @@ import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 import Link from 'next/link';
 
 import type { ActionModalState } from '@/lib/ai/types';
+import LoadingAnimator from '@/components/LoadingAnimator';
 
 // Componentes de Modales
 import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
@@ -1096,21 +1097,14 @@ export default function MaraPage() {
             </div>
           )}
           {loading && streamingAssistantText === null && !showActionModal && (
-            <div
-              style={{
-                alignSelf: 'flex-start', background: assistantBubbleBg, color: assistantBubbleText,
-                padding: '0.75rem 1.25rem', borderRadius: '1.25rem', borderTopLeftRadius: '0.5rem',
-                maxWidth: isMobile ? '85%' : '50%', boxShadow: assistantBubbleShadow, display: 'flex',
-                gap: '0.5rem', alignItems: 'center', justifyContent: 'center',
-                textAlign: 'center',
-              }}
-            >
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate' }} />
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.2s' }} />
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'currentColor', animation: 'bounce 1s infinite alternate 0.4s' }} />
-              <style>{`@keyframes bounce { 0% { transform: translateY(0); opacity: 0.7; } 100% { transform: translateY(-6px); opacity: 1; } }`}</style>
-            </div>
-          )}
+  <div style={{ alignSelf: 'flex-start', padding: '0.75rem 1.25rem' }}>
+    <LoadingAnimator
+      isDarkMode={darkMode}
+      lightColor="#00AFB2"
+      darkColor="#00CED1"
+    />
+  </div>
+)}
         </div>
 
         <form

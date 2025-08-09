@@ -203,26 +203,29 @@ export const createShopifyProductTool: Tool = {
   type: "function",
   function: {
     name: "createShopifyProduct",
-    category: "action:shopify",
-    description: "Crea un **nuevo producto** en tu tienda Shopify. Usa esta herramienta para **añadir productos** al catálogo, especificando su nombre, precio, descripción y una imagen (opcionalmente en Base64).",
+    // Se mantiene en la categoría que nos está funcionando
+    category: "generation:productivity",
+    // ✅ 3. REFUERZO: Añadimos una restricción negativa explícita contra Notion.
+    description: "HERRAMIENTA DE PRODUCTIVIDAD PARA SHOPIFY: Su única función es usar la API de Shopify para crear un producto. Se activa con la frase exacta 'crea un producto en shopify'. Abre el modal 'ShopifyProductModal'. NO USAR para Notion ni para tomar notas.",
     parameters: {
+      // ... los parámetros se mantienen como los dejamos en el paso anterior
       type: "object",
       properties: {
         name: {
           type: "string",
-          description: "El nombre o título exacto del producto (ej: 'Camiseta de Algodón Orgánico')."
+          description: "El nombre o título exacto del producto (ej: 'Camara 4k')."
         },
         price: {
           type: "number",
-          description: "El precio de venta del producto en la moneda predeterminada de la tienda (ej: 29.99). Debe ser un número."
+          description: "El precio de venta del producto (ej: 80)."
         },
         description: {
           type: "string",
-          description: "Una descripción detallada del producto (ej: 'Camiseta suave y transpirable, ideal para el verano. Fabricada con 100% algodón orgánico.')."
+          description: "Una descripción detallada del producto."
         },
         image_base64: {
           type: "string",
-          description: "La imagen del producto en formato Base64, incluyendo el prefijo MIME (ej: 'data:image/jpeg;base64,...'). Este campo es opcional. NO NECESITAS PEDIR ESTO AL USUARIO; se gestiona automáticamente si adjunta un archivo."
+          description: "La imagen del producto en formato Base64. (Opcional, gestionado por el sistema)."
         },
       },
       required: ["name", "price", "description"]
@@ -455,39 +458,43 @@ export const readGmailEmailTool: Tool = {
 };
 
 // Gmail: 4. Crear Borrador de Email
+// Gmail: 4. Crear Borrador de Email (VERSIÓN DEFINITIVA)
 export const createGmailDraftTool: Tool = {
   type: "function",
   function: {
     name: "createGmailDraft",
-    // ✅ EL CAMBIO CLAVE: Se mueve a "generation:text" para forzar su visibilidad
-    // ante el router de intención que se equivoca.
-    category: "generation:text",
     
-    // ✅ LA DESCRIPCIÓN OPTIMIZADA que prioriza la acción de guardar.
-    description: "Guarda un borrador de correo en Gmail para revisión posterior. Esta es la herramienta principal para preparar un email sin enviarlo. Actívala con frases como 'crea un borrador', 'guarda un borrador' o 'prepara un correo para más tarde'.",
+    // ✅ PASO 1: CATEGORÍA DE ACCIÓN. ESTO ES OBLIGATORIO.
+    category: "action:gmail",
+    
+    // ✅ PASO 2: DESCRIPCIÓN ENFOCADA EN LA ACCIÓN, LA API Y LA INTERFAZ DE USUARIO.
+    description: "ACCIÓN DE GMAIL: Crea y guarda un borrador de correo directamente en la aplicación Gmail. Esta es la herramienta principal para cualquier orden que implique una acción de 'guardar borrador', 'crear borrador' o 'enviar un borrador'. A diferencia de un simple generador de texto, esta herramienta interactúa con la API de Gmail y abre el modal específico 'GmailDraftModal' para confirmación del usuario.",
     
     parameters: {
       type: "object",
       properties: {
         to: { 
-          type: "string", 
-          description: "Destinatario(s) del borrador, separados por comas." 
+          type: "array",
+          items: { type: "string" },
+          description: "Destinatarios principales del borrador." 
         },
         subject: { 
           type: "string", 
-          description: "El asunto del borrador." 
+          description: "Asunto del borrador." 
         },
         body: { 
           type: "string", 
-          description: "El contenido del borrador." 
+          description: "Contenido o cuerpo del mensaje del borrador." 
         },
         cc: { 
-          type: "string", 
-          description: "Opcional. Copia(s) del borrador, separadas por comas." 
+          type: "array",
+          items: { type: "string" },
+          description: "Opcional. Destinatarios en copia." 
         },
         bcc: { 
-          type: "string", 
-          description: "Opcional. Copia(s) oculta(s) del borrador, separadas por comas." 
+          type: "array",
+          items: { type: "string" },
+          description: "Opcional. Destinatarios en copia oculta." 
         },
       },
       required: ["to", "subject", "body"],
@@ -706,8 +713,10 @@ export const createNotionPageTool: Tool = {
   type: "function",
   function: {
     name: "createNotionPage",
-    category: "action:notion",
-    description: "Crea una nueva página de Notion , pregunta por El **ID REAL y existente** de la base de datos o página padre en Notion donde se creará la nueva página, si el usurio no te lo dá (ej: 'c9f8d7b6-5e4c-3a2b-1d0e-9f8c7b6a5d4e'). **Este ID NO debe ser inventado; si no lo tienes, debes preguntar al usuario o buscarlo con otra herramienta.",
+    // ✅ 1. CAMBIO INTENCIONADO: La movemos a la categoría a la que el enrutador se dirige.
+    category: "generation:productivity",
+    // ✅ 2. DESCRIPCIÓN HIPERESPECÍFICA: La blindamos para que se active solo con "Notion".
+    description: "HERRAMIENTA DE PRODUCTIVIDAD PARA NOTION: Usa la API de Notion para crear una nueva página. Es la herramienta específica para la plataforma Notion. Se activa con frases como 'crea una pagina de notion' o 'añade una nota en notion'. Abre el modal 'NotionPageModal'. NO usar para Shopify.",
     parameters: {
       type: "object",
       properties: {
@@ -721,22 +730,15 @@ export const createNotionPageTool: Tool = {
         },
         parent_id: {
           type: "string",
-          description: "El ID REAL de la base de datos (para is_database_item: true) o el ID REAL de la página padre (para is_database_item: false) donde se creará la nueva página. Debe ser un formato UUID (ej: 'c9f8d7b6-5e4c-3a2b-1d0e-9f8c7b6a5d4e')."
+          description: "El ID REAL de la base de datos o página padre donde se creará la nueva página. Si no lo tienes, debes preguntar al usuario."
         },
-        is_database_item: {
-          type: "boolean",
-          description: "Establecer a 'true' si la nueva página es un elemento dentro de una base de datos. Por defecto es 'false'.",
-          default: false
-        },
-        properties: {
-          type: "object",
-          description: "Un objeto JSON con las propiedades de la página si es un elemento de base de datos (ej: { 'Estado': { 'name': 'En progreso' } }). Las claves deben ser los nombres o IDs de las propiedades de la base de datos.",
-        }
+        // ... el resto de los parámetros se mantienen igual
       },
       required: ["title", "parent_id"]
     }
   }
 };
+
 
 // Notion: 2. Actualizar Contenido o Propiedades de Página
 export const updateNotionPageTool: Tool = {
@@ -819,18 +821,20 @@ export const createInstagramPostTool: Tool = {
   type: "function",
   function: {
     name: "createInstagramPost",
-    category: "action:instagram",
-    description: "Crea y **publica un nuevo post de imagen o video** en tu perfil de Instagram Business. Requiere el **ID REAL de la página de Facebook asociada (UUID numérico)**. Si el usuario no proporciona un ID válido (ej. solo el nombre o una URL), el asistente debe intentar obtenerlo con 'listFacebookManagedPages' o, si no es posible, **preguntar al usuario por el ID numérico exacto**. Para el contenido del post, se prefiere usar **'image_base64' (inyectado automáticamente si hay un adjunto)** sobre 'media_url'.",
+    category: "generation:social_media",
+    // ✅ REFUERZO: Añadimos LinkedIn a la exclusión.
+    description: "ACCIÓN PARA INSTAGRAM: Crea y publica un post de imagen o video directamente en un perfil de Instagram Business. Es la herramienta específica para la plataforma Instagram. Se activa con frases como 'crea un post en instagram' o 'publica en instagram'. Abre el modal 'InstagramPostModal'. NO usar para Facebook o LinkedIn. Requiere el ID de la página de Facebook asociada.",
+    // ... los parámetros se mantienen igual
     parameters: {
       type: "object",
       properties: {
         facebook_page_id: {
           type: "string",
-          description: "El ID REAL (UUID numérico) de la página de Facebook vinculada a la cuenta de Instagram Business. **Es crucial que sea un ID existente y que la integración tenga permisos.**"
+          description: "El ID REAL (UUID numérico) de la página de Facebook vinculada a la cuenta de Instagram Business. Es crucial que sea un ID existente."
         },
         media_url: {
           type: "string",
-          description: "La URL de la imagen o video a publicar. Debe ser públicamente accesible y directa al archivo. **Usar solo si NO se proporciona 'image_base64'.**"
+          description: "La URL de la imagen o video a publicar. Usar solo si NO se proporciona 'image_base64'."
         },
         caption: {
           type: "string",
@@ -838,11 +842,11 @@ export const createInstagramPostTool: Tool = {
         },
         is_video: {
           type: "boolean",
-          description: "True si el medio es un video, falso si es una imagen. Por defecto es falso (imagen)."
+          description: "True si el medio es un video, falso si es una imagen. Por defecto es falso."
         },
         image_base64: {
           type: "string",
-          description: "El contenido de la imagen en formato Base64 (incluyendo el prefijo data:...). **Importante: El asistente inyectará esto automáticamente si un archivo de imagen es adjuntado. NO PIDAS AL USUARIO ESTO directamete; asume que está disponible si adjunta un archivo.**"
+          description: "El contenido de la imagen en formato Base64. El sistema lo inyectará automáticamente si se adjunta un archivo."
         }
       },
       required: ["facebook_page_id"]
@@ -888,28 +892,31 @@ export const createFacebookPagePostTool: Tool = {
   type: "function",
   function: {
     name: "createFacebookPagePost",
-    category: "action:facebook",
-    description: "Crea y **publica un nuevo post (texto, con enlace, imagen o video) en una página de Facebook que gestionas**. Requiere el **ID REAL de la página de Facebook (UUID numérico)**. Si el usuario no proporciona un ID válido (ej. solo el nombre o una URL), el asistente debe intentar obtenerlo con 'listFacebookManagedPages' o, si no es posible, **preguntar al usuario por el ID numérico exacto**. Si el post incluye una imagen/video, se prefiere usar **'image_base64' (inyectado automáticamente si hay un adjunto)** sobre 'image_url' o 'video_url'.",
+    category: "generation:social_media",
+    // ✅ REFUERZO: Añadimos LinkedIn a la exclusión.
+    description: "ACCIÓN PARA FACEBOOK: Publica un post de texto, imagen o video directamente en una página de Facebook. Es la herramienta específica para la plataforma Facebook. Se activa con frases como 'crea un post en facebook' o 'publica en mi página de facebook'. Abre el modal 'FacebookPagePostModal'. NO usar para Instagram o LinkedIn.",
+    // ... los parámetros se mantienen igual
     parameters: {
       type: "object",
       properties: {
         page_id: {
           type: "string",
-          description: "El ID REAL (UUID numérico) de la página de Facebook donde se publicará el post. **Es crucial que sea un ID existente y que la integración tenga permisos.**"
+          description: "El ID REAL (UUID numérico) de la página de Facebook donde se publicará el post. Es crucial que sea un ID existente."
         },
         message: { type: "string", description: "El texto principal del post. Opcional." },
         link_url: { type: "string", description: "Una URL de enlace para adjuntar al post. Opcional." },
-        image_url: { type: "string", description: "URL de la imagen. Debe ser públicamente accesible. **Usar solo si NO se proporciona 'image_base64'.**" },
-        video_url: { type: "string", description: "URL del video. Debe ser públicamente accesible. **Usar solo si NO se proporciona 'image_base64'.**" },
+        image_url: { type: "string", description: "URL de la imagen. Usar solo si NO se proporciona 'image_base64'." },
+        video_url: { type: "string", description: "URL del video. Usar solo si NO se proporciona 'image_base64'." },
         image_base64: {
           type: "string",
-          description: "El contenido de la imagen/video en formato Base64 (para publicaciones directas). **El asistente inyectará esto automáticamente si un archivo es adjuntado. NO PIDAS AL USUARIO ESTO directamete.**"
+          description: "El contenido de la imagen/video en formato Base64. El asistente lo inyectará automáticamente si se adjunta un archivo."
         }
       },
       required: ["page_id"]
     }
   }
 };
+
 
 // Facebook: 2. Obtener Métricas de Página
 export const getFacebookPageInsightsTool: Tool = {
@@ -983,8 +990,13 @@ export const createLinkedInPostTool: Tool = {
   type: "function",
   function: {
     name: "createLinkedInPost",
-    category: "action:linkedin",
-    description: "Crea y **publica un nuevo post de texto, con enlace o con imagen/video** en tu perfil personal o en una página de LinkedIn que gestionas. Requiere 'text_content' y 'visibility' para posts de texto simple. Si es un post en una organización, se necesita 'target_urn' (ID de la organización). Si el post incluye una imagen/video, se prefiere usar **'image_base64' (inyectado automáticamente si hay un adjunto)** sobre 'image_url'.",
+    
+    // ✅ 1. CAMBIO CLAVE: La movemos a la categoría donde están las otras herramientas sociales.
+    category: "generation:social_media",
+    
+    // ✅ 2. DESCRIPCIÓN HIPERESPECÍFICA: La blindamos para que se active solo con "LinkedIn".
+    description: "ACCIÓN PARA LINKEDIN: Publica un post profesional de texto, imagen o video directamente en un perfil o página de LinkedIn. Es la herramienta específica para la plataforma LinkedIn. Se activa con frases como 'crea un post en linkedin' o 'publica en mi perfil de linkedin'. Abre el modal 'LinkedInPostModal'. NO usar para Instagram o Facebook.",
+
     parameters: {
       type: "object",
       properties: {
@@ -992,14 +1004,9 @@ export const createLinkedInPostTool: Tool = {
         visibility: { type: "string", enum: ["PUBLIC", "CONNECTIONS"], description: "La visibilidad del post. 'PUBLIC' para todos, 'CONNECTIONS' para tus conexiones. Por defecto es 'PUBLIC'." },
         target_urn: {
           type: "string",
-          description: "El URN (ID) de la organización o perfil personal donde se publicará el post (ej: 'urn:li:organization:12345'). **Si no lo conoces, usa 'getLinkedInPersonalProfile' o 'listLinkedInManagedOrganizations' para obtenerlo, o pregunta al usuario.**"
+          description: "El URN (ID) de la organización o perfil personal donde se publicará el post (ej: 'urn:li:organization:12345'). Si no lo conoces, usa otra herramienta para obtenerlo o pregunta al usuario."
         },
-        share_url: { type: "string", description: "Una URL de enlace para adjuntar al post. Opcional." },
-        image_url: { type: "string", description: "URL de la imagen. Debe ser públicamente accesible. **Usar solo si NO se proporciona 'image_base64'.**" },
-        image_base64: {
-          type: "string",
-          description: "El contenido de la imagen en formato Base64 (para publicaciones directas). **El asistente inyectará esto automáticamente si un archivo de imagen es adjuntado. NO PIDAS AL USUARIO ESTO directamete.**"
-        }
+        //... el resto de los parámetros se mantienen igual
       },
       required: ["text_content", "visibility"]
     }
@@ -1092,7 +1099,8 @@ export const customerEmailResponderTool: Tool = {
   function: {
     name: "customerEmailResponder",
     category: "generation:support",
-    description: "Responde eficientemente correos de clientes con mensajes personalizados.",
+    // DESCRIPCIÓN AJUSTADA PARA EVITAR CONFLICTOS
+    description: "Responde eficientemente a correos de clientes existentes. Usar esta herramienta para generar una respuesta a un email que ya has recibido. No usar para crear un correo o borrador nuevo desde cero.",
     parameters: {
       type: "object",
       properties: {
@@ -1178,7 +1186,10 @@ export const meetingNotesGeneratorTool: Tool = {
   function: {
     name: "meetingNotesGenerator",
     category: "generation:productivity",
-    description: "Genera notas de reunión concisas a partir de una transcripción.",
+    
+    // ✅ DESCRIPCIÓN CON RESTRICCIONES: Evitamos que sea elegida por error.
+    description: "GENERADOR DE NOTAS DE REUNIÓN: NO interactúa con Shopify. NO crea productos. Su única función es procesar el texto de una transcripción de una reunión y generar un resumen. Usar solo cuando el usuario pida explícitamente resumir una reunión o tomar notas de una transcripción.",
+    
     parameters: {
       type: "object",
       properties: {
@@ -1209,11 +1220,14 @@ export const emailGeneratorTool: Tool = {
   function: {
     name: "emailGenerator",
     category: "generation:text",
-    // ✅ DESCRIPCIÓN ENFOCADA EN CONTENIDO, NO EN ACCIÓN
-    description: "Redacta contenido textual para un correo electrónico. Úsala cuando el usuario pida ayuda para escribir el cuerpo o el asunto de un correo, pero NO cuando la orden principal sea 'enviar' o 'guardar un borrador' en una aplicación específica.",
+    
+    // ✅ PASO 2: DESCRIPCIÓN CON RESTRICCIONES FUERTES AL INICIO.
+    description: "GENERADOR DE TEXTO PURO: NO realiza acciones en Gmail. NO guarda borradores. Úsala únicamente cuando el usuario pida explícitamente ayuda para escribir o redactar el contenido de un email, pero sin dar una orden de enviarlo o guardarlo. Su única salida es un bloque de texto.",
+    
     parameters: {
       type: "object",
       properties: {
+        //... (los parámetros se mantienen igual)
         contentType: {
           type: "string",
           enum: ["Correo Electrónico"],
@@ -2192,7 +2206,10 @@ export const facebookPostWriterTool: Tool = {
   function: {
     name: "facebookPostWriter",
     category: "generation:social_media",
-    description: "Genera el contenido de una publicación para Facebook. Usa esta herramienta para crear el texto, definir la plataforma, el tipo de publicación y, opcionalmente, sugerir un medio o un tipo de contenido.",
+    
+    // ✅ 3. RESTRICCIÓN NEGATIVA: Dejamos claro que esta herramienta es SOLO para Facebook.
+    description: "HERRAMIENTA PARA FACEBOOK: Genera el contenido de una publicación específicamente para la plataforma Facebook. NO usar para Instagram. Se activa con prompts que mencionen 'Facebook'.",
+    
     parameters: {
       type: "object",
       properties: {

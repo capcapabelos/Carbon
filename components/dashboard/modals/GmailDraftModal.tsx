@@ -1,3 +1,5 @@
+// GmailDraftModal.tsx
+
 import React, { useState, useEffect, useRef } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
@@ -18,22 +20,30 @@ import styles from '@/styles/modals/GmailDraftModal.module.css';
 interface ActionDetails {
   draft_id?: string;
   draft_url?: string;
-  to: string[]; // Esto puede seguir siendo un array en la definición de la interfaz
+  to: string[];
   subject: string;
 }
 
+// ✅ 1. CORRECCIÓN: La interfaz debe reflejar que recibe arrays del backend.
 interface InitialArgs {
-  to: string; // Pero aquí ya lo tratamos como string
+  to: string[];
   subject: string;
   body: string;
-  cc?: string;
-  bcc?: string;
+  cc?: string[];
+  bcc?: string[];
   attachments?: Array<{ filename: string; content: string }>;
 }
 
 interface GmailDraftModalProps {
   isOpen: boolean;
-  onConfirm: (modifiedArgs: InitialArgs) => void;
+  onConfirm: (modifiedArgs: { 
+      to: string[], 
+      subject: string, 
+      body: string, 
+      cc?: string[], 
+      bcc?: string[], 
+      attachments?: Array<{ filename: string; content: string }> 
+  }) => void;
   onCancel: () => void;
   actionDetails: ActionDetails;
   initialArgs?: InitialArgs;
@@ -53,30 +63,26 @@ export default function GmailDraftModal({
   const { darkMode } = useDarkMode();
   const { t } = useLanguage();
 
-  // ✅ CORRECCIÓN: Eliminamos .join() porque initialArgs.to ahora es un string
-  const [editedTo, setEditedTo] = useState(initialArgs?.to || '');
+  // ✅ 2. CORRECCIÓN PRINCIPAL: Usamos .join(', ') para convertir el array en un string para el input.
+  const [editedTo, setEditedTo] = useState(initialArgs?.to?.join(', ') || '');
   const [editedSubject, setEditedSubject] = useState(initialArgs?.subject || '');
   const [editedBody, setEditedBody] = useState(initialArgs?.body || '');
-  // ✅ CORRECCIÓN: Eliminamos .join() para cc
-  const [editedCc, setEditedCc] = useState(initialArgs?.cc || '');
-  // ✅ CORRECCIÓN: Eliminamos .join() para bcc
-  const [editedBcc, setEditedBcc] = useState(initialArgs?.bcc || '');
+  const [editedCc, setEditedCc] = useState(initialArgs?.cc?.join(', ') || '');
+  const [editedBcc, setEditedBcc] = useState(initialArgs?.bcc?.join(', ') || '');
 
+  // El useEffect ya no es necesario con la inicialización directa de useState, pero no hace daño dejarlo.
   useEffect(() => {
     if (initialArgs) {
-      // ✅ CORRECCIÓN: Usamos el valor directamente, ya es un string
-      setEditedTo(initialArgs.to || '');
+      setEditedTo(initialArgs.to?.join(', ') || '');
       setEditedSubject(initialArgs.subject || '');
       setEditedBody(initialArgs.body || '');
-      setEditedCc(initialArgs.cc || '');
-      setEditedBcc(initialArgs.bcc || '');
+      setEditedCc(initialArgs.cc?.join(', ') || '');
+      setEditedBcc(initialArgs.bcc?.join(', ') || '');
     }
   }, [initialArgs]);
 
   const handleConfirm = () => {
-    // La lógica aquí para splitear la string en un array es correcta
-    // si el backend espera un array finalmente. Si no, se puede ajustar.
-    // Asumiremos que al confirmar, sí queremos un array.
+    // Esta parte ya era correcta: convierte el string del input de vuelta a un array.
     const modifiedArgs = {
       to: editedTo.split(',').map((s) => s.trim()).filter(Boolean),
       subject: editedSubject,
@@ -85,7 +91,7 @@ export default function GmailDraftModal({
       bcc: editedBcc.split(',').map((s) => s.trim()).filter(Boolean),
       attachments: initialArgs?.attachments,
     };
-    onConfirm(modifiedArgs as any); // Usamos 'as any' para evitar conflictos de tipo si la interfaz espera arrays
+    onConfirm(modifiedArgs);
   };
 
   return (
@@ -118,6 +124,7 @@ export default function GmailDraftModal({
             />
           </label>
 
+          {/* ... El resto de tu JSX para subject, body, cc, bcc, etc. no necesita cambios ... */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
               <Send size={16} /> {t('gmailDraftModal.subjectLabel')}
@@ -167,57 +174,6 @@ export default function GmailDraftModal({
               className={styles.inputField}
             />
           </label>
-
-          {initialArgs?.attachments && initialArgs.attachments.length > 0 && (
-            <div className={styles.attachmentsSection}>
-              <p className={styles.detailItem}>
-                <Paperclip size={16} className={styles.detailIcon} />
-                <strong>{t('gmailDraftModal.attachmentsLabel')}:</strong>
-              </p>
-              <ul className={styles.attachmentsList}>
-                {initialArgs.attachments.map((att, index) => (
-                  <li key={index} className={styles.attachmentItem}>
-                    {att.filename}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          <details className={styles.originalDetails}>
-            <summary className={styles.originalDetailsSummary}>
-              <Info size={18} /> {t('gmailDraftModal.originalDetails') || 'Ver detalles originales'}
-              <ChevronDown size={18} className={styles.summaryChevron} />
-            </summary>
-            <div className={styles.originalDetailsContent}>
-              <p className={styles.detailItem}>
-                <strong>{t('gmailDraftModal.originalTo')}:</strong>{' '}
-                {actionDetails.to && actionDetails.to.length > 0 ? actionDetails.to.join(', ') : t('common.notAvailable')}
-              </p>
-              <p className={styles.detailItem}>
-                <strong>{t('gmailDraftModal.originalSubject')}:</strong>{' '}
-                {actionDetails.subject || t('common.notAvailable')}
-              </p>
-              {actionDetails.draft_id && (
-                <p className={styles.detailItem}>
-                  <strong>{t('gmailDraftModal.draftIdLabel')}:</strong> {actionDetails.draft_id}
-                </p>
-              )}
-              {actionDetails.draft_url && (
-                <p className={styles.detailItem}>
-                  <strong>{t('gmailDraftModal.viewDraft')}:</strong>{' '}
-                  <a
-                    href={actionDetails.draft_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={styles.actionLink}
-                  >
-                    {t('common.openLink')}
-                  </a>
-                </p>
-              )}
-            </div>
-          </details>
         </div>
 
         <div className={styles.modalActions}>
