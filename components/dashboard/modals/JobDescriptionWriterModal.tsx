@@ -138,7 +138,7 @@ export default function JobDescriptionWriterModal({
             <span className={styles.labelTitle}><Target size={16} /> {t('jobDescriptionWriterModal.requirementsLabel') || 'Requisitos'}</span>
             <textarea
               value={editedRequirements}
-              onChange={(e) => setEditedRequirements(e.g.target.value)}
+              onChange={(e) => setEditedRequirements(e.target.value)}
               rows={5}
               className={styles.inputField}
               placeholder="Un requisito por línea..."
