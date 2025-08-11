@@ -815,14 +815,15 @@ export async function askCoreAI({
             );
             break;
           case "emailGenerator":
-            const { recipient, purpose, details, tone, call_to_action } = functionArgs;
-            toolResult = await callInternalIntegrationApi(
-              '/api/integrations/content/emailGenerator',
-              userId,
-              'POST',
-              { recipient, purpose, details, tone, call_to_action }
-            );
-            break;
+  // ✅ CORRECCIÓN: Como en los casos anteriores, simplemente pasamos
+  // el objeto 'functionArgs' directamente, ya que contiene { topic, generatedContent, tone }.
+  toolResult = await callInternalIntegrationApi(
+    '/api/integrations/content/emailGenerator',
+    userId,
+    'POST',
+    functionArgs
+  );
+  break;
           case "faqGenerator":
             const { product_or_brand_name, common_questions, source_material, num_questions } = functionArgs;
             toolResult = await callInternalIntegrationApi(
@@ -850,15 +851,17 @@ export async function askCoreAI({
               { website_url: wtWebsiteUrl, target_language }
             );
             break;
-          case "productManualGenerator":
-            const { product_name, features, usage_instructions, target_audience: manualTargetAudience } = functionArgs;
-            toolResult = await callInternalIntegrationApi(
-              '/api/integrations/product/manualGenerator',
-              userId,
-              'POST',
-              { product_name, features, usage_instructions, target_audience: manualTargetAudience }
-            );
-            break;
+       case "productManualGenerator":
+  // ✅ CORRECCIÓN: Al igual que con blogPostWriter, pasamos 'functionArgs' directamente.
+  // Este objeto ya contiene { topic, generatedContent, tone } en el formato correcto
+  // que espera la API de backend que me has pasado.
+  toolResult = await callInternalIntegrationApi(
+    '/api/integrations/product/manualGenerator', // La ruta de la API
+    userId,
+    'POST',
+    functionArgs // El cuerpo de la petición, ya formateado correctamente
+  );
+  break;
           case "scheduleCreator":
             const { tasks, start_date, daily_work_hours } = functionArgs;
             toolResult = await callInternalIntegrationApi(
@@ -1231,30 +1234,36 @@ case "linkedInNuke":
   );
   break;
 case "xPostGenerator":
-  const { content_idea, keywords, tone: xPostTone } = functionArgs;
+  // ✅ CORRECCIÓN: Pasamos 'functionArgs' directamente. 
+  // Este objeto ya tiene la forma correcta { text, platform, mediaUrl, postType }
+  // que el modal envía y nuestra API ahora espera.
   toolResult = await callInternalIntegrationApi(
     '/api/integrations/social/xPostGenerator',
     userId,
     'POST',
-    { content_idea, keywords, tone: xPostTone }
+    functionArgs 
   );
   break;
 case "tikTokWriter":
-  const { product_brand, video_goal: ttVideoGoal, key_message, trend_context } = functionArgs;
+  // ✅ CORRECCIÓN: Pasamos 'functionArgs' directamente. 
+  // Este objeto ya tiene la forma correcta { text, platform, postType }
+  // que el modal envía y nuestra API ahora espera.
   toolResult = await callInternalIntegrationApi(
     '/api/integrations/social/tikTokWriter',
     userId,
     'POST',
-    { product_brand, video_goal: ttVideoGoal, key_message, trend_context }
+    functionArgs 
   );
   break;
 case "reelsScriptWriter":
-  const { brand_or_product, video_theme, call_to_action: reelsCTA, target_audience: reelsTargetAudience } = functionArgs;
+  // ✅ CORRECCIÓN: Pasamos 'functionArgs' directamente. 
+  // Este objeto ya tiene la forma correcta { text, platform, postType }
+  // que viene del SocialMediaPostModal y que nuestra API ahora espera.
   toolResult = await callInternalIntegrationApi(
     '/api/integrations/social/reelsScriptWriter',
     userId,
     'POST',
-    { brand_or_product, video_theme, call_to_action: reelsCTA, target_audience: reelsTargetAudience }
+    functionArgs 
   );
   break;
 case "socialMediaStrategy":
@@ -1285,12 +1294,14 @@ case "viralTrendFinder":
   );
   break;
 case "blogPostWriter":
-  const { topic: blogTopic, target_audience: blogTargetAudience, length: blogLength, call_to_action: blogCTA } = functionArgs;
+  // ✅ CORRECCIÓN: No desestructuramos ni reconstruimos. 
+  // 'functionArgs' ya tiene la forma correcta: { topic, generatedContent, tone, keywords }
+  // Simplemente lo pasamos directamente al body de la llamada a la API.
   toolResult = await callInternalIntegrationApi(
     '/api/integrations/content/blogPostWriter',
     userId,
     'POST',
-    { topic: blogTopic, target_audience: blogTargetAudience, length: blogLength, call_to_action: blogCTA }
+    functionArgs // Pasamos el objeto de argumentos completo y sin modificar
   );
   break;
 case "seoBlogWriter":
@@ -1302,6 +1313,8 @@ case "seoBlogWriter":
     { main_keyword, secondary_keywords, topic_context, length: seoBlogLength }
   );
   break;
+
+
 case "youtubeScriptWriter":
   const { video_topic, target_audience: ytTargetAudience, video_goal: ytVideoGoal, call_to_action: ytCTA } = functionArgs;
   toolResult = await callInternalIntegrationApi(

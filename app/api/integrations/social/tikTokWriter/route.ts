@@ -1,4 +1,5 @@
 // app/api/integrations/social/tikTokWriter/route.ts
+
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(req: NextRequest) {
@@ -7,35 +8,34 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: "error", message: 'User ID missing. Authentication required.' }, { status: 401 });
   }
 
-  const { product_brand, video_goal, key_message, trend_context } = await req.json();
+  // ✅ RECIBIMOS LOS PARÁMETROS GENÉRICOS DEL MODAL
+  const { text, platform, postType } = await req.json();
 
-  if (!product_brand || !video_goal) {
-    return NextResponse.json({ status: "error", message: 'Missing required parameters: product_brand, video_goal.' }, { status: 400 }); // Corrected: changed '=' to ':'
+  // ✅ VALIDAMOS LOS PARÁMETROS ESENCIALES
+  if (!text || !platform) {
+    return NextResponse.json({ status: "error", message: 'Missing required parameters: text (script content), platform.' }, { status: 400 });
   }
 
   try {
-    // Lógica real de la acción: Genera ideas o guiones para un video de TikTok.
-    console.log(`TikTokWriter: Generando guion de TikTok para "${product_brand}" con objetivo "${video_goal}".`);
+    console.log(`TikTokWriter: Procesando guion para ${platform} para el usuario ${userId}.`);
 
-    const tikTokScript = {
-      hook: `(Sonido de tendencia ${trend_context || 'viral'}) ¡No vas a creer cómo ${product_brand} puede hacer esto!`,
-      body: `Muestra ${product_brand} en acción, destacando ${key_message || 'sus características clave'}. Rápido y visual.`,
-      call_to_action: `¡Haz clic en el enlace de la bio para más!`,
-      hashtags: [`#${product_brand.replace(/\s/g, '')}`, `#${video_goal}`, `#TikTokViral`],
-    }; // Placeholder de generación
+    const scriptDetails = {
+      platform: platform,
+      type: postType || 'Guion de Video',
+      script: text,
+    };
 
     return NextResponse.json({
       status: "success",
-      message: `Guion de TikTok generado con éxito para "${product_brand}".`,
+      message: `Guion para ${platform} procesado con éxito.`,
       action_details: {
-        product_brand,
-        tiktok_script: tikTokScript,
+        processed_script: scriptDetails,
       }
     }, { status: 200 });
 
   } catch (error: any) {
     console.error('Error in tikTokWriter:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al generar el guion de TikTok: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error procesando el guion: ${errorMessage}` }, { status: 500 });
   }
 }

@@ -1,27 +1,29 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { FileText, Type, XCircle, Info, ChevronDown, BookOpen, Target, Hash } from 'lucide-react'; // Añadimos iconos para los nuevos campos
+import { FileText, Type, XCircle, Info, ChevronDown, BookOpen, Target, Hash, PenTool } from 'lucide-react';
 import styles from '@/styles/modals/GenericModal.module.css';
 
+// Interfaces actualizadas para incluir el campo principal de contenido
 interface ActionDetails {
   contentType?: string;
   topic?: string;
-  generatedContent?: string;
+  generatedContent?: string; // <-- AÑADIDO
   message?: string;
   length?: string;
   keywords?: string;
   tone?: string;
-  product_or_brand_name?: string; // <-- AÑADIDO
+  product_or_brand_name?: string;
 }
 
 interface InitialArgs {
   contentType?: string;
   topic?: string;
+  generatedContent?: string; // <-- AÑADIDO
   length?: string;
   keywords?: string;
   tone?: string;
-  product_or_brand_name?: string; // <-- AÑADIDO
+  product_or_brand_name?: string;
 }
 
 interface ContentGeneratorModalProps {
@@ -39,39 +41,36 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
 
   const { darkMode } = useDarkMode();
 
-  const defaultContentType = initialArgs?.contentType || actionDetails?.contentType || t('contentGeneratorModal.defaultContentType', { defaultValue: "Artículo de Blog" });
-  const defaultTopic = initialArgs?.topic || actionDetails?.topic || "";
-  const defaultLength = initialArgs?.length || actionDetails?.length || "";
-  const defaultKeywords = initialArgs?.keywords || actionDetails?.keywords || "";
-  const defaultTone = initialArgs?.tone || actionDetails?.tone || "";
-  const defaultProductName = initialArgs?.product_or_brand_name || actionDetails?.product_or_brand_name || ""; // <-- AÑADIDO
-
-  const [editedContentType, setEditedContentType] = useState(defaultContentType);
-  const [editedTopic, setEditedTopic] = useState(defaultTopic);
-  const [editedLength, setEditedLength] = useState(defaultLength);
-  const [editedKeywords, setEditedKeywords] = useState(defaultKeywords);
-  const [editedTone, setEditedTone] = useState(defaultTone);
-  const [editedProductName, setEditedProductName] = useState(defaultProductName); // <-- AÑADIDO
+  // Estados del formulario, incluyendo el nuevo campo de contenido
+  const [editedContentType, setEditedContentType] = useState(initialArgs?.contentType || "");
+  const [editedTopic, setEditedTopic] = useState(initialArgs?.topic || "");
+  const [editedContent, setEditedContent] = useState(initialArgs?.generatedContent || ""); // <-- AÑADIDO
+  const [editedLength, setEditedLength] = useState(initialArgs?.length || "");
+  const [editedKeywords, setEditedKeywords] = useState(initialArgs?.keywords || "");
+  const [editedTone, setEditedTone] = useState(initialArgs?.tone || "");
+  const [editedProductName, setEditedProductName] = useState(initialArgs?.product_or_brand_name || "");
 
   useEffect(() => {
     if (initialArgs) {
-      setEditedContentType(initialArgs.contentType || defaultContentType);
+      setEditedContentType(initialArgs.contentType || "");
       setEditedTopic(initialArgs.topic || "");
+      setEditedContent(initialArgs.generatedContent || ""); // <-- AÑADIDO
       setEditedLength(initialArgs.length || "");
       setEditedKeywords(initialArgs.keywords || "");
       setEditedTone(initialArgs.tone || "");
-      setEditedProductName(initialArgs.product_or_brand_name || ""); // <-- AÑADIDO
+      setEditedProductName(initialArgs.product_or_brand_name || "");
     }
-  }, [initialArgs, defaultContentType]);
+  }, [initialArgs]);
 
   const handleConfirm = () => {
     onConfirm({
       contentType: editedContentType.trim(),
       topic: editedTopic.trim(),
+      generatedContent: editedContent.trim(), // <-- AÑADIDO
       length: editedLength.trim() || undefined,
       keywords: editedKeywords.trim() || undefined,
       tone: editedTone.trim() || undefined,
-      product_or_brand_name: editedProductName.trim() || undefined, // <-- AÑADIDO
+      product_or_brand_name: editedProductName.trim() || undefined,
     });
   };
 
@@ -86,32 +85,12 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
           <h2 className={styles.modalTitle}>{t('contentGeneratorModal.title', { defaultValue: 'Generar Contenido' })}</h2>
         </div>
         <p className={styles.modalDescription}>
-          {t('contentGeneratorModal.description', { defaultValue: 'Define los parámetros para generar tu contenido.' })}
+          {t('contentGeneratorModal.description', { defaultValue: 'Revisa o ajusta los parámetros y el contenido generado antes de confirmar.' })}
         </p>
         <div className={styles.formSection}>
+          {/* Campo para el Tema Principal */}
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Type size={16} /> {t('contentGeneratorModal.contentTypeLabel', { defaultValue: 'Tipo de Contenido' })}</span>
-            <input
-              type="text"
-              value={editedContentType}
-              onChange={(e) => setEditedContentType(e.target.value)}
-              className={styles.inputField}
-              placeholder={t('contentGeneratorModal.contentTypePlaceholder', { defaultValue: 'Artículo de Blog, Email, FAQ' })}
-            />
-          </label>
-          {/* ⭐⭐ CAMPO AÑADIDO ⭐⭐ */}
-          <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><BookOpen size={16} /> {t('contentGeneratorModal.productNameLabel', { defaultValue: 'Nombre del Producto/Marca' })}</span>
-            <input
-              type="text"
-              value={editedProductName}
-              onChange={(e) => setEditedProductName(e.target.value)}
-              className={styles.inputField}
-              placeholder={t('contentGeneratorModal.productNamePlaceholder', { defaultValue: 'Ej: Kit de jardinería, EcoChic' })}
-            />
-          </label>
-          <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><BookOpen size={16} /> {t('contentGeneratorModal.topicLabel', { defaultValue: 'Tema Principal' })}</span>
+            <span className={styles.labelTitle}><BookOpen size={16} /> {t('contentGeneratorModal.topicLabel', { defaultValue: 'Tema Principal / Título' })}</span>
             <input
               type="text"
               value={editedTopic}
@@ -120,63 +99,39 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
               placeholder={t('contentGeneratorModal.topicPlaceholder', { defaultValue: 'Ej: Cómo elegir una cafetera, Consejos de marketing' })}
             />
           </label>
+
+          {/* ⭐⭐ CAMPO PRINCIPAL AÑADIDO PARA TEXTO LARGO ⭐⭐ */}
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Type size={16} /> {t('contentGeneratorModal.lengthLabel', { defaultValue: 'Extensión (Opcional)' })}</span>
+            <span className={styles.labelTitle}><PenTool size={16} /> {t('contentGeneratorModal.contentLabel', { defaultValue: 'Contenido Generado' })}</span>
+            <textarea
+              value={editedContent}
+              onChange={(e) => setEditedContent(e.target.value)}
+              rows={12} // Un buen tamaño para ver el contenido
+              className={styles.inputField}
+              placeholder={t('contentGeneratorModal.contentPlaceholder', { defaultValue: 'El contenido del artículo, email o guion aparecerá aquí...' })}
+            />
+          </label>
+          
+          {/* Resto de campos opcionales */}
+          <label className={styles.formLabel}>
+            <span className={styles.labelTitle}><Type size={16} /> {t('contentGeneratorModal.contentTypeLabel', { defaultValue: 'Tipo de Contenido' })}</span>
             <input
               type="text"
-              value={editedLength}
-              onChange={(e) => setEditedLength(e.target.value)}
+              value={editedContentType}
+              onChange={(e) => setEditedContentType(e.target.value)}
               className={styles.inputField}
-              placeholder={t('contentGeneratorModal.lengthPlaceholder', { defaultValue: 'corto, medio, largo' })}
             />
           </label>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Hash size={16} /> {t('contentGeneratorModal.keywordsLabel', { defaultValue: 'Palabras Clave (Opcional)' })}</span>
-            <input
-              type="text"
-              value={editedKeywords}
-              onChange={(e) => setEditedKeywords(e.target.value)}
-              className={styles.inputField}
-              placeholder={t('contentGeneratorModal.keywordsPlaceholder', { defaultValue: 'SEO, marketing digital' })}
-            />
-          </label>
-          <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Target size={16} /> {t('contentGeneratorModal.toneLabel', { defaultValue: 'Tono (Opcional)' })}</span>
+             <span className={styles.labelTitle}><Target size={16} /> {t('contentGeneratorModal.toneLabel', { defaultValue: 'Tono (Opcional)' })}</span>
             <input
               type="text"
               value={editedTone}
               onChange={(e) => setEditedTone(e.target.value)}
               className={styles.inputField}
-              placeholder={t('contentGeneratorModal.tonePlaceholder', { defaultValue: 'formal, amigable, persuasivo' })}
             />
           </label>
-          <details className={styles.originalDetails}>
-            <summary className={styles.originalDetailsSummary}>
-              <Info size={18} /> {t('contentGeneratorModal.originalDetailsSummary', { defaultValue: 'Ver detalles originales' })}
-              <ChevronDown size={18} className={styles.summaryChevron} />
-            </summary>
-            <div className={styles.originalDetailsContent}>
-              <p className={styles.detailItem}>
-                <strong>{t('contentGeneratorModal.originalContentType', { defaultValue: 'Tipo de Contenido Original' })}:</strong> {actionDetails.contentType || initialArgs?.contentType || 'No disponible'}
-              </p>
-              <p className={styles.detailItem}>
-                <strong>{t('contentGeneratorModal.originalProductName', { defaultValue: 'Nombre de Producto/Marca Original' })}:</strong> {actionDetails.product_or_brand_name || initialArgs?.product_or_brand_name || 'No disponible'}
-              </p>
-              <p className={styles.detailItem}>
-                <strong>{t('contentGeneratorModal.originalTopic', { defaultValue: 'Tema Original' })}:</strong> {actionDetails.topic || initialArgs?.topic || 'No disponible'}
-              </p>
-              <p className={styles.detailItem}>
-                <strong>{t('contentGeneratorModal.originalLength', { defaultValue: 'Extensión Original' })}:</strong> {actionDetails.length || initialArgs?.length || 'No disponible'}
-              </p>
-              <p className={styles.detailItem}>
-                <strong>{t('contentGeneratorModal.originalKeywords', { defaultValue: 'Palabras Clave Originales' })}:</strong> {actionDetails.keywords || initialArgs?.keywords || 'No disponible'}
-              </p>
-              <p className={styles.detailItem}>
-                <strong>{t('contentGeneratorModal.originalTone', { defaultValue: 'Tono Original' })}:</strong> {actionDetails.tone || initialArgs?.tone || 'No disponible'}
-              </p>
-              {actionDetails.message && <p className={styles.detailItem}><strong>{t('common.message', { defaultValue: 'Mensaje' })}:</strong> {actionDetails.message}</p>}
-            </div>
-          </details>
+          {/* ... puedes añadir los otros campos como 'keywords', 'length', etc. si los necesitas visibles */}
         </div>
         <div className={styles.modalActions}>
           <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>{t('common.cancelButton', { defaultValue: 'Cancelar' })}</button>

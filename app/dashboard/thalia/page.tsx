@@ -170,27 +170,27 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     createGoogleDriveFolder: GoogleDriveCreateFolderModal,  //✅
     updateNotionPage: NotionPageUpdateModal,  //✅ necesita id
     // --- New Modal Mappings ---
-    viralTrendFinder: ViralTrendFinderModal,
-    imageGeneration: ImageGenerationModal,
+    viralTrendFinder: ViralTrendFinderModal, //✅  ❌ 
+    imageGeneration: ImageGenerationModal, //✅ 
     // Modales fusionados para tipos de email/campañas
-    campaignEmailGenerator: SendEmailCampaignModal,
-    emailNewsletterWriter: SendEmailCampaignModal,
+    campaignEmailGenerator: SendEmailCampaignModal, //✅  
+    emailNewsletterWriter: SendEmailCampaignModal, //✅
     emailOutreachSender: SendEmailCampaignModal,
     abandonedCartEmailGenerator: SendEmailCampaignModal,
     winBackFlowEmailGenerator: SendEmailCampaignModal,
     postPurchaseFlowEmailGenerator: SendEmailCampaignModal,
     // Merged modals for social media posts
-    facebookAdsWriter: SocialMediaPostModal,
-    facebookPostWriter: SocialMediaPostModal,
-    xPostGenerator: SocialMediaPostModal,
-    tikTokWriter: SocialMediaPostModal,
-    reelsScriptWriter: SocialMediaPostModal,
+    facebookAdsWriter: SocialMediaPostModal, //✅ ❌ 
+    facebookPostWriter: SocialMediaPostModal,  //✅ ❌ 
+    xPostGenerator: SocialMediaPostModal, //✅  
+    tikTokWriter: SocialMediaPostModal, //✅ 
+    reelsScriptWriter: SocialMediaPostModal, //✅ 
     // Merged modals for general content generation
-    emailGenerator: ContentGeneratorModal,
-    faqGenerator: ContentGeneratorModal,
-    productManualGenerator: ContentGeneratorModal,
-    blogPostWriter: ContentGeneratorModal,
-    seoBlogWriter: ContentGeneratorModal,
+    emailGenerator: ContentGeneratorModal, //✅ 
+    faqGenerator: ContentGeneratorModal,//✅
+    productManualGenerator: ContentGeneratorModal, //✅ 
+    blogPostWriter: ContentGeneratorModal,  //✅
+    seoBlogWriter: ContentGeneratorModal, 
     youtubeScriptWriter: ContentGeneratorModal,
     productDescriptionWriter: ContentGeneratorModal,
     landingPageWriter: ContentGeneratorModal,

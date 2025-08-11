@@ -93,34 +93,33 @@ export const facebookAdsWriterTool: Tool = {
   function: {
     name: "facebookAdsWriter",
     category: "generation:social_media_ads",
-    description: "Genera el texto persuasivo y optimizado para un anuncio de Facebook. Redacta titulares, cuerpo del texto y llamadas a la acción (CTA) diseñadas específicamente para campañas publicitarias pagadas, con objetivos como aumentar las ventas o generar leads.",
+    
+    // ✅ BLINDAJE SEMÁNTICO: Enfocado en texto de ANUNCIOS para FACEBOOK.
+    description: "TEXTO PARA ANUNCIOS DE FACEBOOK: Redacta el texto persuasivo (copy) para un ANUNCIO de pago en Facebook. Se enfoca en titulares, cuerpo y llamadas a la acción para convertir. NO USAR para crear guiones de video, Reels, o contenido orgánico.",
+
     parameters: {
       type: "object",
       properties: {
-        product_service_name: {
+        platform: {
           type: "string",
-          description: "El nombre del producto o servicio para el anuncio."
+          description: "La plataforma. Para esta herramienta, el valor por defecto es 'Facebook'.",
+          default: "Facebook"
         },
-        target_audience: {
+        text: {
           type: "string",
-          description: "El público objetivo del anuncio de Facebook."
+          description: "El texto completo del anuncio a generar, incluyendo titular, cuerpo y llamada a la acción."
         },
-        key_benefit: {
-          type: "string",
-          description: "El principal beneficio que se desea destacar en el anuncio."
+        mediaUrl: {
+            type: "string",
+            description: "Opcional. Si el usuario menciona una URL de una imagen o video, colócala aquí."
         },
-        call_to_action: {
-          type: "string",
-          description: "El texto de la llamada a la acción del botón (ej: 'Comprar ahora', 'Más información', 'Registrarse')."
-        },
-        ad_objective: {
-          type: "string",
-          enum: ["ventas", "leads", "trafico", "interaccion", "reconocimiento"],
-          description: "El objetivo principal del anuncio de Facebook. Por defecto es 'ventas'.",
-          default: "ventas"
+        postType: {
+            type: "string",
+            description: "El tipo de contenido. Para esta herramienta, el valor por defecto es 'Anuncio'.",
+            default: "Anuncio"
         }
       },
-      required: ["product_service_name", "target_audience", "key_benefit", "call_to_action"]
+      required: ["text"]
     }
   }
 };
@@ -203,29 +202,29 @@ export const createShopifyProductTool: Tool = {
   type: "function",
   function: {
     name: "createShopifyProduct",
-    // Se mantiene en la categoría que nos está funcionando
-    category: "generation:productivity",
-    // ✅ 3. REFUERZO: Añadimos una restricción negativa explícita contra Notion.
-    description: "HERRAMIENTA DE PRODUCTIVIDAD PARA SHOPIFY: Su única función es usar la API de Shopify para crear un producto. Se activa con la frase exacta 'crea un producto en shopify'. Abre el modal 'ShopifyProductModal'. NO USAR para Notion ni para tomar notas.",
+    category: "generation:productivity", // Se mantiene en su categoría
+
+    // ✅ PASO 2.B: RESTRICCIÓN NEGATIVA EXPLÍCITA
+    description: "HERRAMIENTA DE API PARA SHOPIFY: Su única función es usar la API de Shopify para crear un PRODUCTO en una tienda. Se activa con la frase exacta 'crea un producto en shopify'. Abre el modal 'ShopifyProductModal'. NO USAR para generar guías, manuales de usuario o cualquier otro tipo de documento de texto largo.",
+    
     parameters: {
-      // ... los parámetros se mantienen como los dejamos en el paso anterior
       type: "object",
       properties: {
         name: {
           type: "string",
-          description: "El nombre o título exacto del producto (ej: 'Camara 4k')."
+          description: "El nombre o título exacto del producto (ej: 'Camiseta de Algodón')."
         },
         price: {
           type: "number",
-          description: "El precio de venta del producto (ej: 80)."
+          description: "El precio de venta del producto (ej: 25.99)."
         },
         description: {
           type: "string",
-          description: "Una descripción detallada del producto."
+          description: "Una descripción detallada para la página del producto en Shopify."
         },
         image_base64: {
           type: "string",
-          description: "La imagen del producto en formato Base64. (Opcional, gestionado por el sistema)."
+          description: "La imagen del producto en formato Base64 (Opcional, gestionado por el sistema)."
         },
       },
       required: ["name", "price", "description"]
@@ -376,7 +375,10 @@ export const sendGmailEmailTool: Tool = {
   function: {
     name: "sendGmailEmail",
     category: "action:gmail",
-    description: "Envía un correo electrónico directamente usando Gmail. Utiliza esta herramienta únicamente cuando el usuario ya ha proporcionado todos los componentes del correo (destinatario, asunto y cuerpo) y la intención clara es mandarlo inmediatamente. Es la acción final para la comunicación por email.",
+
+    // ---- ENDURECIMIENTO SEMÁNTICO APLICADO ----
+    description: "ACCIÓN FINAL DE GMAIL: NO redacta borradores ni genera contenido. Su única función es enviar un correo electrónico cuando el usuario ya ha proporcionado TODOS los datos necesarios: la dirección del destinatario (to), el asunto (subject) y el cuerpo del mensaje (body). Usar solo como el último paso, cuando la orden es 'envía este correo'.",
+    
     parameters: {
       type: "object",
       properties: {
@@ -821,16 +823,18 @@ export const createInstagramPostTool: Tool = {
   type: "function",
   function: {
     name: "createInstagramPost",
-    category: "generation:social_media",
-    // ✅ REFUERZO: Añadimos LinkedIn a la exclusión.
-    description: "ACCIÓN PARA INSTAGRAM: Crea y publica un post de imagen o video directamente en un perfil de Instagram Business. Es la herramienta específica para la plataforma Instagram. Se activa con frases como 'crea un post en instagram' o 'publica en instagram'. Abre el modal 'InstagramPostModal'. NO usar para Facebook o LinkedIn. Requiere el ID de la página de Facebook asociada.",
-    // ... los parámetros se mantienen igual
+    // ✅ CATEGORÍA UNIFICADA
+    category: "generation:social_media", 
+    
+    // ✅ DESCRIPCIÓN BLINDADA
+    description: "ACCIÓN DE PUBLICAR EN INSTAGRAM: Su única función es crear y publicar un post de IMAGEN o VIDEO en Instagram. Se activa con órdenes directas como 'publica esta foto'. Abre el modal 'InstagramPostModal'. NO USAR para crear posts de texto para X/Twitter o Facebook.",
+    
     parameters: {
       type: "object",
       properties: {
         facebook_page_id: {
           type: "string",
-          description: "El ID REAL (UUID numérico) de la página de Facebook vinculada a la cuenta de Instagram Business. Es crucial que sea un ID existente."
+          description: "El ID REAL de la página de Facebook vinculada a la cuenta de Instagram Business."
         },
         media_url: {
           type: "string",
@@ -838,7 +842,7 @@ export const createInstagramPostTool: Tool = {
         },
         caption: {
           type: "string",
-          description: "El texto del pie de foto (descripción) para el post de Instagram. Opcional."
+          description: "El texto del pie de foto para el post. Opcional."
         },
         is_video: {
           type: "boolean",
@@ -846,13 +850,14 @@ export const createInstagramPostTool: Tool = {
         },
         image_base64: {
           type: "string",
-          description: "El contenido de la imagen en formato Base64. El sistema lo inyectará automáticamente si se adjunta un archivo."
+          description: "El contenido de la imagen en formato Base64 (gestionado por el sistema si se adjunta un archivo)."
         }
       },
       required: ["facebook_page_id"]
     }
   }
 };
+
 
 // Instagram: 2. Obtener Métricas de Publicación
 export const getInstagramPostInsightsTool: Tool = {
@@ -892,9 +897,11 @@ export const createFacebookPagePostTool: Tool = {
   type: "function",
   function: {
     name: "createFacebookPagePost",
+    // ✅ CATEGORÍA UNIFICADA
     category: "generation:social_media",
-    // ✅ REFUERZO: Añadimos LinkedIn a la exclusión.
-    description: "ACCIÓN PARA FACEBOOK: Publica un post de texto, imagen o video directamente en una página de Facebook. Es la herramienta específica para la plataforma Facebook. Se activa con frases como 'crea un post en facebook' o 'publica en mi página de facebook'. Abre el modal 'FacebookPagePostModal'. NO usar para Instagram o LinkedIn.",
+
+    // ✅ DESCRIPCIÓN BLINDADA
+    description: "ACCIÓN PARA PÁGINA DE FACEBOOK: Publica un post de texto, imagen o video directamente en una página de Facebook. Se activa con frases como 'crea un post en facebook'. Abre el modal 'FacebookPagePostModal'. NO USAR para X/Twitter o Instagram.",
     // ... los parámetros se mantienen igual
     parameters: {
       type: "object",
@@ -1072,7 +1079,9 @@ export const customerChatResponderTool: Tool = {
   function: {
     name: "customerChatResponder",
     category: "generation:support",
-    description: "Responde automáticamente a mensajes de chat de clientes con mensajes personalizados.",
+    
+    description: "RESPUESTA RÁPIDA PARA CHAT DE SOPORTE: NO crea manuales de producto. NO genera guías de usuario ni documentación larga. Su única función es redactar respuestas cortas y personalizadas para conversaciones de chat en tiempo real.",
+    
     parameters: {
       type: "object",
       properties: {
@@ -1219,39 +1228,33 @@ export const emailGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "emailGenerator",
-    category: "generation:text",
-    
-    // ✅ PASO 2: DESCRIPCIÓN CON RESTRICCIONES FUERTES AL INICIO.
-    description: "GENERADOR DE TEXTO PURO: NO realiza acciones en Gmail. NO guarda borradores. Úsala únicamente cuando el usuario pida explícitamente ayuda para escribir o redactar el contenido de un email, pero sin dar una orden de enviarlo o guardarlo. Su única salida es un bloque de texto.",
+    category: "generation:marketing_email", // Categoría final
+
+    // ✅ BLINDAJE SEMÁNTICO: Definición ultra-específica para comunicación UNO-A-UNO.
+    description: "EMAIL DIRECTO Y PERSONAL (UNO-A-UNO): Es la herramienta principal para redactar un correo a una persona o entidad específica. Ideal para disculpas a clientes, seguimientos de reuniones o contacto personal. NO usar para newsletters, boletines informativos o envíos masivos (uno-a-muchos).",
     
     parameters: {
       type: "object",
       properties: {
-        //... (los parámetros se mantienen igual)
         contentType: {
           type: "string",
-          enum: ["Correo Electrónico"],
-          description: "El tipo de contenido a generar. Debe ser 'Correo Electrónico'."
+          description: "El tipo de contenido. Por defecto es 'Correo Electrónico'.",
+          default: "Correo Electrónico"
         },
         topic: {
           type: "string",
-          description: "El propósito o tema principal del correo (ej: 'solicitar información', 'anunciar lanzamiento')."
+          description: "El ASUNTO del correo electrónico."
+        },
+        generatedContent: {
+          type: "string",
+          description: "El CUERPO completo del correo electrónico."
         },
         tone: {
           type: "string",
-          enum: ["formal", "informal", "urgente", "amigable"],
-          description: "Tono deseado para el correo. Por defecto es 'formal'."
+          description: "Tono deseado para el correo. Opcional."
         },
-        product_or_brand_name: {
-          type: "string",
-          description: "El nombre del producto o marca relacionado con el correo. Opcional."
-        },
-        details: {
-          type: "string",
-          description: "Detalles adicionales como el destinatario, puntos clave, o la llamada a la acción."
-        }
       },
-      required: ["contentType", "topic", "details"]
+      required: ["topic", "generatedContent"]
     }
   }
 };
@@ -1262,34 +1265,44 @@ export const faqGeneratorTool: Tool = {
   function: {
     name: "faqGenerator",
     category: "generation:text",
-    description: "Crea una sección de preguntas frecuentes (FAQ) para tu marca o producto.",
+    
+    // ---- DESCRIPCIÓN CORREGIDA ----
+    // Instruye a la IA para que genere un FAQ completo y lo ponga en 'generatedContent'.
+    description: "Crea una sección de Preguntas Frecuentes (FAQ). Basándote en el producto y los temas que pida el usuario, genera una lista completa de preguntas con sus respuestas y ponla, ya formateada, en el parámetro 'generatedContent'. El 'topic' será el título de la sección.",
+    
     parameters: {
       type: "object",
       properties: {
         contentType: {
           type: "string",
-          enum: ["FAQ"],
-          description: "El tipo de contenido a generar. Debe ser 'FAQ'."
+          description: "El tipo de contenido. Para esta herramienta, por defecto es 'FAQ'.",
+          default: "FAQ"
         },
         product_or_brand_name: {
           type: "string",
-          description: "El nombre del producto o marca para la que se generarán las FAQ."
+          description: "El nombre del producto o marca para el que se generarán las FAQ."
         },
         topic: {
           type: "string",
-          description: "Un tema o área de enfoque para las preguntas. Por ejemplo, 'Preguntas sobre envíos y devoluciones'."
+          description: "El TÍTULO de la sección de FAQ (ej: 'Preguntas Frecuentes sobre Envíos y Devoluciones')."
+        },
+        // ---- PARÁMETRO PRINCIPAL ----
+        generatedContent: {
+          type: "string",
+          description: "La lista completa y formateada de preguntas y respuestas (FAQ), generada a partir de los detalles de la petición del usuario."
         },
         length: {
           type: "string",
           enum: ["corto", "medio", "largo"],
-          description: "Longitud deseada de la sección de FAQ (ej: 'corto' para 3-5 preguntas, 'medio' para 6-10, 'largo' para 10+). Por defecto es 'medio'."
+          description: "Define el número de preguntas a generar o la longitud de las respuestas. Opcional."
         },
-        details: {
+        tone: {
           type: "string",
-          description: "Puntos o preguntas específicas que los usuarios podrían tener."
+          description: "El tono para las respuestas (ej: 'claro y directo', 'amigable', 'técnico'). Opcional."
         }
       },
-      required: ["contentType", "product_or_brand_name"]
+      // Hacemos requeridos los campos esenciales para construir el FAQ.
+      required: ["product_or_brand_name", "topic", "generatedContent"]
     }
   }
 };
@@ -1348,35 +1361,35 @@ export const productManualGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "productManualGenerator",
-    category: "generation:text",
-    description: "Genera una guía de usuario completa para tu producto.",
+    // ✅ Categoría final y correcta para competir con otras herramientas de soporte.
+    category: "generation:support", 
+
+    // ✅ Descripción "endurecida" para maximizar la similitud con prompts sobre guías y manuales.
+    description: "GENERADOR DE DOCUMENTACIÓN TÉCNICA: NO es para crear productos en una tienda. Su única función es crear contenido largo y estructurado como un 'manual de usuario', 'guía de inicio rápido' o 'documento de soporte'. Extrae el nombre del producto para el parámetro 'topic' y todas las características a explicar para el parámetro 'generatedContent'.",
+    
     parameters: {
       type: "object",
       properties: {
+        // ✅ Parámetros alineados con el ContentGeneratorModal.
         contentType: {
           type: "string",
-          enum: ["Manual de Producto"],
-          description: "El tipo de contenido a generar. Debe ser 'Manual de Producto'."
-        },
-        product_or_brand_name: {
-          type: "string",
-          description: "El nombre del producto para el que se generará el manual."
+          description: "El tipo de contenido. Para esta herramienta, por defecto es 'Manual de Producto'.",
+          default: "Manual de Producto"
         },
         topic: {
           type: "string",
-          description: "El propósito del manual. Por ejemplo, 'Instrucciones de uso' o 'Guía de inicio rápido'."
+          description: "El TÍTULO del manual (que debe ser el nombre del producto, ej: 'Smart Coffee Mug 2')."
         },
-        length: {
+        generatedContent: {
           type: "string",
-          enum: ["corto", "medio", "largo"],
-          description: "Longitud deseada del manual (ej: 'corto' para una guía simple, 'largo' para una completa). Por defecto es 'medio'."
+          description: "El CUERPO completo del manual o guía, generado a partir de las características descritas por el usuario (ej: 'cómo se conecta por Bluetooth, cómo ajustar la temperatura...')."
         },
-        details: {
-          type: "string",
-          description: "Características clave, instrucciones de uso, público objetivo o cualquier información para el manual."
+        tone: {
+            type: "string",
+            description: "El tono para el manual (ej: 'sencillo y claro', 'técnico', 'fácil de entender'). Opcional."
         }
       },
-      required: ["contentType", "product_or_brand_name"]
+      required: ["topic", "generatedContent"]
     }
   }
 };
@@ -1682,8 +1695,12 @@ export const landingPageWriterTool: Tool = {
   type: "function",
   function: {
     name: "landingPageWriter",
-    category: "generation:marketing_text",
-    description: "Crea una página de aterrizaje (landing page) efectiva para tu producto o servicio.",
+    // ✅ CATEGORÍA UNIFICADA: La movemos con el resto de herramientas de contenido social y marketing.
+    category: "generation:social_media",
+
+    // ✅ DESCRIPCIÓN BLINDADA: Ultra-específica para contenido web largo.
+    description: "CONTENIDO LARGO PARA PÁGINA WEB (LANDING PAGE): Su única función es crear el texto completo y persuasivo para una PÁGINA WEB de aterrizaje. Se enfoca en títulos, listas de beneficios y llamadas a la acción extensas. NO USAR para posts cortos de redes sociales, tuits o guiones.",
+    
     parameters: {
       type: "object",
       properties: {
@@ -1702,7 +1719,6 @@ export const landingPageWriterTool: Tool = {
         },
         tone: {
           type: "string",
-          enum: ["persuasivo", "directo", "inspirador", "informativo"],
           description: "El tono deseado para el texto. Por defecto es 'persuasivo'."
         },
         details: {
@@ -1714,7 +1730,6 @@ export const landingPageWriterTool: Tool = {
     }
   }
 };
-
 
 export const productPageOptimizerTool: Tool = {
   type: "function",
@@ -1745,8 +1760,12 @@ export const popUpTextGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "popUpTextGenerator",
-    category: "generation:marketing_text",
-    description: "Crea un texto de ventana emergente (pop-up) para tu tienda online con una oferta o llamada a la acción.",
+    // ✅ CATEGORÍA UNIFICADA: La movemos con el resto de herramientas de contenido.
+    category: "generation:social_media",
+
+    // ✅ DESCRIPCIÓN BLINDADA: Ultra-específica para ventanas emergentes EN UN SITIO WEB.
+    description: "TEXTO PARA VENTANA EMERGENTE (POP-UP) DE UN SITIO WEB: Su única función es crear el texto corto y directo para un pop-up, usualmente para capturar emails u ofrecer descuentos. NO USAR para posts de redes sociales como X/Twitter, Facebook o Instagram.",
+    
     parameters: {
       type: "object",
       properties: {
@@ -1765,7 +1784,6 @@ export const popUpTextGeneratorTool: Tool = {
         },
         tone: {
           type: "string",
-          enum: ["urgente", "entusiasta", "directo", "amigable"],
           description: "El tono deseado para el pop-up. Por defecto es 'urgente'."
         },
         details: {
@@ -1924,8 +1942,11 @@ export const emailNewsletterWriterTool: Tool = {
   type: "function",
   function: {
     name: "emailNewsletterWriter",
-    category: "generation:marketing_email",
-    description: "Escribe un boletín informativo (newsletter) completo para tu lista de correos, basado en un tema específico. Incluye un asunto, puntos clave y una llamada a la acción.",
+    category: "generation:marketing_email", // Se mantiene en su categoría
+
+    // ✅ BLINDAJE SEMÁNTICO: Definición ultra-específica para comunicación UNO-A-MUCHOS.
+    description: "GENERADOR DE NEWSLETTERS (UNO-A-MUCHOS): Su única función es redactar boletines informativos para una lista de suscriptores, tratando varios temas o puntos clave. Se activa con frases como 'crea la newsletter de este mes'. NO usar para contacto personal, individual o de outreach.",
+    
     parameters: {
       type: "object",
       properties: {
@@ -1936,20 +1957,17 @@ export const emailNewsletterWriterTool: Tool = {
         key_points: {
           type: "array",
           items: {
-            type: "string",
-            description: "Un punto clave o sección a incluir en el boletín. El LLM debe generar una lista (array) de estos puntos basándose en la solicitud del usuario."
+            type: "string"
           },
-          description: "Una lista (array) de puntos clave o secciones a incluir en el boletín informativo."
+          description: "Una lista de puntos clave o secciones a incluir en el boletín."
         },
         call_to_action: {
           type: "string",
-          description: "La llamada a la acción principal del boletín (ej: 'Leer más en el blog', 'Comprar producto X'). Opcional."
+          description: "La llamada a la acción principal del boletín. Opcional."
         },
         tone: {
           type: "string",
-          enum: ["informativo", "promocional", "amigable", "inspirador"],
-          description: "El tono deseado para el boletín. Por defecto es 'informativo'.",
-          default: "informativo"
+          description: "El tono deseado para el boletín. Por defecto es 'informativo'."
         }
       },
       required: ["topic", "key_points"]
@@ -2267,54 +2285,36 @@ export const linkedInNukeTool: Tool = {
     }
   }
 };
-
 export const xPostGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "xPostGenerator",
-    category: "generation:social_media",
-    description: "Crea una publicación concisa y atractiva para redes sociales (Twitter/X) con título, descripción, hashtags y emojis, lista para publicar.",
+    category: "generation:social_media", // Categoría ya unificada
+    description: "TEXTO PARA X (TWITTER): Su única función es crear publicaciones cortas basadas en texto, ideales para anunciar noticias, compartir enlaces o interactuar con hashtags. NO USAR para contenido visual de Instagram o posts largos de Facebook.",
     parameters: {
       type: "object",
       properties: {
-        title: {
-          type: "string",
-          description: "El título corto y llamativo para la publicación de redes sociales, adecuado para el encabezado o un mensaje inicial. Opcional."
-        },
-        description: {
-          type: "string",
-          description: "Una descripción más detallada o un resumen del contenido principal de la publicación, incluyendo el producto, oferta, llamada a la acción, y cualquier detalle clave que no vaya directamente en el texto del post. Opcional."
-        },
         platform: {
           type: "string",
-          description: "La plataforma de red social objetivo, por defecto 'X' (Twitter).",
+          description: "La plataforma de red social. Por defecto es 'X'.",
           default: "X"
         },
-        post_text: {
+        text: {
           type: "string",
-          description: "El texto principal de la publicación, incluyendo emojis y hashtags relevantes. Este es el contenido que se verá directamente en el post. Obligatorio."
+          description: "El texto principal de la publicación, incluyendo emojis y hashtags."
         },
-        media_url: {
+        mediaUrl: {
           type: "string",
-          description: "URL de la imagen o video a adjuntar a la publicación, si se especifica en el prompt del usuario. Opcional."
+          // ✅ DESCRIPCIÓN MEJORADA: Le decimos explícitamente al LLM que extraiga la URL.
+          description: "Si el prompt del usuario incluye una URL o un enlace, extráelo y colócalo aquí. Opcional."
         },
-        post_type: {
+        postType: {
           type: "string",
-          description: "El tipo de contenido de la publicación (ej. 'flash_sale', 'product_launch', 'announcement', 'reel_script', 'story'). Opcional."
-        },
-        keywords: {
-          type: "array",
-          items: { type: "string" },
-          description: "Palabras clave relevantes para la publicación, que el LLM puede usar para generar hashtags si no se especifican directamente en el post_text. Opcional."
-        },
-        tone: {
-          type: "string",
-          enum: ["informativo", "humoristico", "opinión", "pregunta", "noticia", "urgente", "entusiasta", "exclusivo"],
-          description: "El tono deseado para la publicación. Por defecto es 'informativo'.",
-          default: "informativo"
+          description: "El tipo de contenido. Por defecto es 'Tweet'.",
+          default: "Tweet"
         }
       },
-      required: ["platform", "post_text"]
+      required: ["platform", "text"]
     }
   }
 };
@@ -2323,30 +2323,33 @@ export const tikTokWriterTool: Tool = {
   type: "function",
   function: {
     name: "tikTokWriter",
-    category: "generation:script",
-    description: "Genera ideas o guiones para un video de TikTok, adaptados a tendencias y tu producto/marca.",
+    category: "generation:social_media",
+
+    // ✅ DESCRIPCIÓN ACTUALIZADA: Instrucción clara y directa.
+    description: "Genera un guion detallado para un video de TikTok. Basándote en la petición del usuario (marca, objetivo, tendencia), redacta un guion completo y colócalo en el parámetro 'text'. El parámetro 'platform' debe ser 'TikTok'.",
+    
     parameters: {
       type: "object",
       properties: {
-        product_brand: {
+        platform: {
           type: "string",
-          description: "El producto o marca que se destacará en el video de TikTok."
+          // ✅ AÑADIMOS 'enum' PARA FORZAR EL VALOR
+          enum: ["TikTok"],
+          description: "La plataforma de red social. Para esta herramienta, el valor debe ser 'TikTok'.",
+          default: "TikTok"
         },
-        video_goal: {
+        text: {
           type: "string",
-          enum: ["viralidad", "ventas", "educacion", "engagement"],
-          description: "El objetivo principal del video (ej: 'viralidad', 'generar ventas', 'educar')."
+          description: "El guion completo o la idea detallada para el video de TikTok, generado a partir de la petición del usuario."
         },
-        key_message: {
+        postType: {
           type: "string",
-          description: "El mensaje clave que se quiere transmitir en el video. Opcional."
-        },
-        trend_context: {
-          type: "string",
-          description: "Una tendencia actual de TikTok a la que se desea adaptar el video. Opcional."
+          description: "El tipo de contenido. Para esta herramienta, el valor por defecto es 'Guion de Video'.",
+          default: "Guion de Video"
         }
       },
-      required: ["product_brand", "video_goal"]
+      // ✅ HACEMOS 'platform' REQUERIDO para que el LLM siempre lo incluya.
+      required: ["text", "platform"]
     }
   }
 };
@@ -2355,29 +2358,30 @@ export const reelsScriptWriterTool: Tool = {
   type: "function",
   function: {
     name: "reelsScriptWriter",
-    category: "generation:script",
-    description: "Crea un guion viral para videos de Reels (Instagram) de tu marca, con ideas creativas y ganchos para captar la atención.",
+    category: "generation:social_media",
+
+    // ✅ BLINDAJE SEMÁNTICO: Enfocado en guiones orgánicos para INSTAGRAM REELS.
+    description: "GUION PARA INSTAGRAM REELS: Crea un guion de video corto y orgánico, escena por escena, para un Reel de Instagram. Ideal para tutoriales, contenido de marca o tendencias. NO USAR para crear texto de anuncios de Facebook.",
+    
     parameters: {
       type: "object",
       properties: {
-        brand_or_product: {
+        platform: {
           type: "string",
-          description: "El nombre de la marca o producto para el Reels."
+          description: "La plataforma de red social. Para esta herramienta, el valor por defecto es 'Instagram'.",
+          default: "Instagram"
         },
-        video_theme: {
+        text: {
           type: "string",
-          description: "El tema o idea central del Reels (ej: 'mostrar proceso de fabricación', 'trucos rápidos', 'detrás de cámaras')."
+          description: "El guion completo para el Reel, generado a partir del tema y la marca proporcionados por el usuario."
         },
-        call_to_action: {
+        postType: {
           type: "string",
-          description: "Una llamada a la acción para el final del Reels (ej: 'Síguenos para más', 'Compra ahora'). Opcional."
-        },
-        target_audience: {
-          type: "string",
-          description: "El público objetivo del Reels. Opcional."
+          description: "El tipo de contenido. Para esta herramienta, el valor por defecto es 'Guion de Reel'.",
+          default: "Guion de Reel"
         }
       },
-      required: ["brand_or_product", "video_theme"]
+      required: ["text"]
     }
   }
 };
@@ -2419,8 +2423,12 @@ export const advertorialWriterTool: Tool = {
   type: "function",
   function: {
     name: "advertorialWriter",
-    category: "generation:marketing_text",
-    description: "Crea un advertorial (contenido patrocinado) atractivo para tu producto, que se integre con el contenido editorial.",
+    // ✅ CATEGORÍA UNIFICADA: La movemos con el resto de herramientas de contenido.
+    category: "generation:social_media",
+
+    // ✅ DESCRIPCIÓN BLINDADA: Ultra-específica para artículos largos y patrocinados.
+    description: "CONTENIDO PATROCINADO (ADVERTORIAL): Su única función es crear un artículo largo que parece contenido editorial pero es publicitario, diseñado para integrarse en blogs o revistas. NO USAR para posts cortos de redes sociales como X/Twitter.",
+    
     parameters: {
       type: "object",
       properties: {
@@ -2435,11 +2443,10 @@ export const advertorialWriterTool: Tool = {
         },
         topic: {
           type: "string",
-          description: "El tema o la narrativa del advertorial (ej: 'Cómo este producto resuelve un problema común')."
+          description: "El tema o la narrativa del advertorial."
         },
         tone: {
           type: "string",
-          enum: ["editorial", "informativo", "persuasivo"],
           description: "El tono del advertorial, para que se adapte a una publicación editorial. Por defecto es 'editorial'."
         },
         details: {
@@ -2457,23 +2464,29 @@ export const viralTrendFinderTool: Tool = {
   type: "function",
   function: {
     name: "viralTrendFinder",
-    category: "query:marketing",
-    description: "Encuentra tendencias virales emergentes en una industria o categoría específica, útil para crear contenido relevante y oportuno.",
+    // 1. Realineación Categórica: La movemos a la categoría donde el router se equivoca.
+    category: "generation:social_media", 
+    
+    // 2. Endurecimiento Semántico: Descripción hiper-específica y reforzada.
+    description: "HERRAMIENTA DE BÚSQUEDA SOCIAL: Encuentra las principales tendencias, videos, audios o temas virales. Se activa específicamente con frases como 'encuentra tendencias virales en TikTok', 'qué es viral en España', o 'búscame las tendencias de la última semana'. Su única función es buscar y listar tendencias. NO crea posts. NO publica contenido. NO interactúa con Instagram para crear.",
+    
     parameters: {
       type: "object",
       properties: {
         platform: {
           type: "string",
-          description: "La plataforma de red social para el enfoque de la búsqueda (ej: 'TikTok', 'Instagram', 'X', 'YouTube'). Opcional.",
+          description: "La plataforma de red social específica para la búsqueda (ej: 'TikTok', 'Instagram', 'X', 'YouTube').",
           enum: ["general", "TikTok", "Instagram", "X", "YouTube"],
         },
-        industry: {
-          type: "string",
-          description: "La industria o nicho en la que se buscarán tendencias virales (ej: 'belleza', 'tecnología', 'finanzas'). Este es un campo principal y obligatorio.",
+        // Se añade 'location' para mejorar la precisión de la búsqueda
+        location: {
+            type: "string",
+            description: "La ubicación geográfica para la búsqueda de tendencias (ej: 'España', 'México', 'Global'). Opcional."
         },
-        category: {
-          type: "string",
-          description: "Una categoría más específica dentro de la industria (ej: 'maquillaje' dentro de 'belleza', 'coches eléctricos' dentro de 'automotriz'). Opcional.",
+        // Se añade 'time_period' para mejorar la precisión
+        time_period: {
+            type: "string",
+            description: "El período de tiempo para la búsqueda (ej: 'última semana', 'últimas 24 horas', 'este mes'). Opcional."
         },
         limit: {
           type: "number",
@@ -2481,7 +2494,8 @@ export const viralTrendFinderTool: Tool = {
           default: 5,
         }
       },
-      required: ["industry"]
+      // Hacemos 'platform' requerido para evitar ambigüedad
+      required: ["platform"] 
     }
   }
 };
@@ -2491,39 +2505,39 @@ export const blogPostWriterTool: Tool = {
   function: {
     name: "blogPostWriter",
     category: "generation:text",
-    description: "Genera un artículo de blog convincente basado en un tema específico.",
+    // ✅ DESCRIPCIÓN CORREGIDA: Le decimos a la IA exactamente qué hacer.
+    description: "Genera el texto COMPLETO para un artículo de blog. Basándote en el prompt del usuario (tema, tono, consejos), redacta el artículo entero y colócalo en el parámetro 'generatedContent'. El 'topic' debe ser el título del artículo.",
+    
     parameters: {
       type: "object",
       properties: {
         contentType: {
           type: "string",
-          enum: ["Artículo de Blog"],
-          description: "El tipo de contenido a generar. Debe ser 'Artículo de Blog'."
+          description: "El tipo de contenido. Para esta herramienta, por defecto es 'Artículo de Blog'.",
+          default: "Artículo de Blog" // Lo fijamos para que no haya dudas.
         },
         topic: {
           type: "string",
-          description: "El tema principal del artículo del blog."
+          description: "El TÍTULO del artículo del blog, extraído de la petición del usuario."
         },
-        length: {
+        // ✅ PARÁMETRO CLAVE AÑADIDO: Aquí es donde irá el cuerpo del blog.
+        generatedContent: {
           type: "string",
-          enum: ["corto", "medio", "largo"],
-          description: "Longitud deseada del artículo (ej: 'corto' para 500 palabras, 'medio' para 1000). Por defecto es 'medio'."
+          description: "El CUERPO completo del artículo del blog, redactado de forma convincente a partir del tema, tono y detalles proporcionados por el usuario."
         },
         keywords: {
           type: "string",
-          description: "Palabras clave principales para el contenido del blog."
+          description: "Palabras clave principales para el contenido del blog, si se mencionan. Opcional."
         },
         tone: {
           type: "string",
-          enum: ["informativo", "casual", "profesional", "amigable", "académico"],
-          description: "El tono deseado para el artículo. Por defecto es 'informativo'."
-        },
-        details: {
-          type: "string",
-          description: "Información adicional como la audiencia objetivo o una llamada a la acción."
+          description: "El tono deseado para el artículo (ej: 'cercano y amigable', 'profesional'). Opcional."
         }
+        // Eliminamos 'details' y 'length' para simplificar y enfocarnos en el contenido.
+        // El LLM es bueno gestionando la longitud a partir del contexto.
       },
-      required: ["contentType", "topic"]
+      // Hacemos requeridos los campos que el modal necesita para tener sentido.
+      required: ["topic", "generatedContent"]
     }
   }
 };
@@ -2568,6 +2582,7 @@ export const seoBlogWriterTool: Tool = {
     }
   }
 };
+
 
 export const youtubeScriptWriterTool: Tool = {
   type: "function",
@@ -2615,7 +2630,7 @@ export const productDescriptionWriterTool: Tool = {
   function: {
     name: "productDescriptionWriter",
     category: "generation:marketing_text",
-    description: "Escribe una descripción persuasiva y detallada para tu producto de comercio electrónico.",
+    description: "CREADOR DE DESCRIPCIONES DE PRODUCTOS: Es la herramienta principal para redactar una descripción persuasiva y detallada para un producto de comercio electrónico. Se activa con prompts que especifican un nombre de producto y sus características. NO USAR para entradas de blog o artículos largos.",
     parameters: {
       type: "object",
       properties: {
@@ -3120,8 +3135,11 @@ export const investorUpdatesEmailWriterTool: Tool = {
   type: "function",
   function: {
     name: "investorUpdatesEmailWriter",
-    category: "generation:business",
-    description: "Redacta un correo profesional para actualizar inversores sobre logros recientes, hitos y planes futuros de la empresa.",
+    category: "generation:business", // Se mantiene en su categoría.
+    
+    // ✅ DESCRIPCIÓN ENDURECIDA: Se define como una acción EXCLUSIVA para inversores.
+    description: "ACCIÓN EXCLUSIVA PARA INVERSORES: Su única función es redactar correos formales y profesionales para actualizar a INVERSORES sobre el rendimiento, métricas clave, logros (milestones) y planes futuros de la empresa. NO USAR para marketing, ventas, o atención al cliente.",
+
     parameters: {
       type: "object",
       properties: {
@@ -3132,11 +3150,11 @@ export const investorUpdatesEmailWriterTool: Tool = {
         key_achievements: {
           type: "array",
           items: { type: "string" },
-          description: "Logros y hitos clave recientes a destacar."
+          description: "Logros y hitos clave recientes a destacar en el correo al inversor."
         },
         future_plans: {
           type: "string",
-          description: "Planes futuros o próximos pasos para la empresa."
+          description: "Planes futuros o próximos pasos para la empresa a comunicar al inversor."
         },
         request_or_next_steps: {
           type: "string",
@@ -3153,7 +3171,10 @@ export const emailOutreachSenderTool: Tool = {
   function: {
     name: "emailOutreachSender",
     category: "generation:business",
-    description: "Crea un correo de contacto atractivo para candidatos potenciales, colaboradores o socios, buscando iniciar una conversación.",
+    
+    // ---- ENDURECIMIENTO SEMÁNTICO APLICADO ----
+    description: "ACCIÓN DE CONTACTO DIRECTO (UNO-A-UNO): NO es para newsletters ni para envíos masivos. Su única función es crear un correo personalizado para iniciar una conversación con una persona o entidad específica (candidatos, influencers, socios). Se activa con frases como 'escríbele a este influencer' o 'contacta con este candidato para una entrevista'.",
+
     parameters: {
       type: "object",
       properties: {
