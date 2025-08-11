@@ -7,24 +7,25 @@ import {
   Calendar,
   ClipboardList,
   XCircle,
+  List,
   Info,
-  ChevronDown,
 } from 'lucide-react';
 import styles from '@/styles/modals/GenericModal.module.css';
 
+// Interfaces actualizadas para coincidir con la herramienta scheduleCreator
 interface ActionDetails {
   planType?: string;
   topic?: string;
-  duration?: string;
-  specifics?: string; // ✅ Añadido para coincidir con la herramienta
+  tasks?: Array<{ name: string; duration_minutes: number; priority: string; due_date?: string }>;
+  start_date?: string;
   message?: string;
 }
 
 interface InitialArgs {
-  planType: string;
-  topic: string;
-  duration?: string;
-  specifics?: string;
+  planType?: string;
+  topic?: string;
+  tasks?: Array<{ name: string; duration_minutes: number; priority: string; due_date?: string }>;
+  start_date?: string;
 }
 
 interface PlannerModalProps {
@@ -52,15 +53,15 @@ export default function PlannerModal({
 
   const [editedPlanType, setEditedPlanType] = useState(initialArgs?.planType || '');
   const [editedTopic, setEditedTopic] = useState(initialArgs?.topic || '');
-  const [editedDuration, setEditedDuration] = useState(initialArgs?.duration || '');
-  const [editedSpecifics, setEditedSpecifics] = useState(initialArgs?.specifics || '');
+  const [editedTasks, setEditedTasks] = useState(initialArgs?.tasks || []);
+  const [editedStartDate, setEditedStartDate] = useState(initialArgs?.start_date || '');
 
   useEffect(() => {
     if (initialArgs) {
       setEditedPlanType(initialArgs.planType || '');
       setEditedTopic(initialArgs.topic || '');
-      setEditedDuration(initialArgs.duration || '');
-      setEditedSpecifics(initialArgs.specifics || '');
+      setEditedTasks(initialArgs.tasks || []);
+      setEditedStartDate(initialArgs.start_date || '');
     }
   }, [initialArgs]);
 
@@ -68,8 +69,8 @@ export default function PlannerModal({
     onConfirm({
       planType: editedPlanType.trim(),
       topic: editedTopic.trim(),
-      duration: editedDuration.trim() || undefined,
-      specifics: editedSpecifics.trim() || undefined,
+      tasks: editedTasks,
+      start_date: editedStartDate.trim() || undefined,
     });
   };
 
@@ -100,7 +101,7 @@ export default function PlannerModal({
               value={editedPlanType}
               onChange={(e) => setEditedPlanType(e.target.value)}
               className={styles.inputField}
-              placeholder="Viaje, Comidas, Horario"
+              placeholder="Ej: Horario de trabajo, Plan semanal"
             />
           </label>
 
@@ -114,68 +115,41 @@ export default function PlannerModal({
               value={editedTopic}
               onChange={(e) => setEditedTopic(e.target.value)}
               className={styles.inputField}
-              placeholder="Viaje a Roma, Dieta Keto"
+              placeholder="Ej: Planificación del proyecto X"
             />
           </label>
-
-          {/* CAMPO EDITABLE: Duración */}
+          
+          {/* CAMPO NO EDITABLE: Tareas (ahora es una lista) */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
-              <Calendar size={16} /> {t('plannerModal.durationLabel') || 'Duración (Opcional)'}
+              <List size={16} /> {t('plannerModal.tasksLabel') || 'Tareas'}{' '}
+            </span>
+            <div className={styles.inputField} style={{ whiteSpace: 'pre-wrap', maxHeight: '200px', overflowY: 'auto' }}>
+              {editedTasks.length > 0 ? (
+                editedTasks.map((task, index) => (
+                  <p key={index} className={styles.taskItem}>
+                    • {task.name} ({task.duration_minutes} min, {t(`common.${task.priority}` || 'prioridad alta')})
+                  </p>
+                ))
+              ) : (
+                <p className={styles.placeholderText}>No hay tareas especificadas.</p>
+              )}
+            </div>
+          </label>
+          
+          {/* CAMPO EDITABLE: Fecha de Inicio */}
+          <label className={styles.formLabel}>
+            <span className={styles.labelTitle}>
+              <Calendar size={16} /> {t('plannerModal.startDateLabel') || 'Fecha de Inicio (Opcional)'}
             </span>
             <input
               type="text"
-              value={editedDuration}
-              onChange={(e) => setEditedDuration(e.target.value)}
+              value={editedStartDate}
+              onChange={(e) => setEditedStartDate(e.target.value)}
               className={styles.inputField}
-              placeholder="Ej: 4 días a la semana, 60 minutos por sesión"
+              placeholder="Ej: 2025-08-11"
             />
           </label>
-
-          {/* CAMPO EDITABLE: Detalles Específicos */}
-          <label className={styles.formLabel}>
-            <span className={styles.labelTitle}>
-              <Info size={16} /> {t('plannerModal.specificsLabel') || 'Detalles Específicos (Opcional)'}
-            </span>
-            <textarea
-              value={editedSpecifics}
-              onChange={(e) => setEditedSpecifics(e.target.value)}
-              rows={3}
-              className={styles.inputField}
-              placeholder="Ej: Incluir visitas a museos, 1800 calorías diarias"
-            />
-          </label>
-
-          {/* Detalles originales (colapsables) */}
-          <details className={styles.originalDetails}>
-            <summary className={styles.originalDetailsSummary}>
-              <Info size={18} /> {t('plannerModal.originalDetails') || 'Ver detalles originales'}
-              <ChevronDown size={18} className={styles.summaryChevron} />
-            </summary>
-            <div className={styles.originalDetailsContent}>
-              <p className={styles.detailItem}>
-                <strong>{t('plannerModal.originalPlanType') || 'Tipo de Plan Original'}:</strong>{' '}
-                {actionDetails.planType || initialArgs?.planType || t('common.notAvailable')}
-              </p>
-              <p className={styles.detailItem}>
-                <strong>{t('plannerModal.originalTopic') || 'Tema/Objetivo Original'}:</strong>{' '}
-                {actionDetails.topic || initialArgs?.topic || t('common.notAvailable')}
-              </p>
-              <p className={styles.detailItem}>
-                <strong>{t('plannerModal.originalDuration') || 'Duración Original'}:</strong>{' '}
-                {actionDetails.duration || initialArgs?.duration || t('common.notAvailable')}
-              </p>
-              <p className={styles.detailItem}>
-                <strong>{t('plannerModal.originalSpecifics') || 'Detalles Originales'}:</strong>{' '}
-                {actionDetails.specifics || initialArgs?.specifics || t('common.notAvailable')}
-              </p>
-              {actionDetails.message && (
-                <p className={styles.detailItem}>
-                  <strong>{t('common.message') || 'Mensaje'}:</strong> {actionDetails.message}
-                </p>
-              )}
-            </div>
-          </details>
         </div>
 
         {/* Botones de acción del modal */}

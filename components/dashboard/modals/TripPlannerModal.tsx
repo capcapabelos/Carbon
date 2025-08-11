@@ -10,6 +10,7 @@ import {
   ChevronDown,
   Tag,
   Wallet,
+  PenTool
 } from 'lucide-react';
 import styles from '@/styles/modals/GenericModal.module.css';
 
@@ -18,6 +19,7 @@ interface InitialArgs {
   duration_days: number;
   interests?: string[];
   budget_level?: string;
+  generatedItinerary?: string; // ✅ AÑADIDO: El itinerario generado
 }
 
 interface TripPlannerModalProps {
@@ -37,6 +39,7 @@ export default function TripPlannerModal({ isOpen, onConfirm, onCancel, initialA
   const [editedDuration, setEditedDuration] = useState(initialArgs?.duration_days ? String(initialArgs.duration_days) : '');
   const [editedInterests, setEditedInterests] = useState(initialArgs?.interests?.join(', ') || '');
   const [editedBudget, setEditedBudget] = useState(initialArgs?.budget_level || '');
+  const [editedItinerary, setEditedItinerary] = useState(initialArgs?.generatedItinerary || ''); // ✅ AÑADIDO: Nuevo estado
 
   useEffect(() => {
     if (initialArgs) {
@@ -44,6 +47,7 @@ export default function TripPlannerModal({ isOpen, onConfirm, onCancel, initialA
       setEditedDuration(initialArgs.duration_days ? String(initialArgs.duration_days) : '');
       setEditedInterests(initialArgs.interests?.join(', ') || '');
       setEditedBudget(initialArgs.budget_level || '');
+      setEditedItinerary(initialArgs.generatedItinerary || ''); // ✅ AÑADIDO: Inicializar el estado
     }
   }, [initialArgs]);
 
@@ -53,6 +57,7 @@ export default function TripPlannerModal({ isOpen, onConfirm, onCancel, initialA
       duration_days: parseInt(editedDuration, 10),
       interests: editedInterests.split(',').map(i => i.trim()).filter(i => i),
       budget_level: editedBudget || undefined,
+      generatedItinerary: editedItinerary, // ✅ AÑADIDO: Pasar el nuevo valor
     });
   };
 
@@ -85,6 +90,19 @@ export default function TripPlannerModal({ isOpen, onConfirm, onCancel, initialA
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}><Wallet size={16} /> {t('tripPlannerModal.budgetLabel') || 'Presupuesto (Opcional)'}</span>
             <input type="text" value={editedBudget} onChange={(e) => setEditedBudget(e.target.value)} className={styles.inputField} placeholder="Ej: económico, medio, lujo" />
+          </label>
+          
+          {/* ✅ AÑADIDO: Campo para mostrar el itinerario generado */}
+          <label className={styles.formLabel}>
+            <span className={styles.labelTitle}><PenTool size={16} /> {t('tripPlannerModal.itineraryLabel') || 'Itinerario Generado'}</span>
+            <textarea
+              value={editedItinerary}
+              onChange={(e) => setEditedItinerary(e.target.value)}
+              rows={10}
+              className={styles.inputField}
+              placeholder={t('tripPlannerModal.itineraryPlaceholder') || 'El itinerario detallado aparecerá aquí después de la generación...'}
+              readOnly={true} // Se hace de solo lectura para evitar que el usuario lo edite
+            />
           </label>
         </div>
         <div className={styles.modalActions}>

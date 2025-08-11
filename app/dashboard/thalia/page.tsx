@@ -197,10 +197,10 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     popUpTextGenerator: ContentGeneratorModal,
     advertorialWriter: ContentGeneratorModal,
     // Merged modals for planners
-    scheduleCreator: PlannerModal,
-    studyHelper: PlannerModal,
-    mealPlanner: PlannerModal,
-    workoutPlanner: PlannerModal,
+    scheduleCreator: PlannerModal, //✅
+    studyHelper: PlannerModal, //✅ ❌
+    mealPlanner: PlannerModal, //✅ ❌
+    workoutPlanner: PlannerModal,  //✅ ❌
     // ✅ CORRECCIÓN: Ahora tripPlanner usa su propio modal
     tripPlanner: TripPlannerModal,
     birthdayOrganizer: PlannerModal,

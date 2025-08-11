@@ -1264,12 +1264,8 @@ export const faqGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "faqGenerator",
-    category: "generation:text",
-    
-    // ---- DESCRIPCIÓN CORREGIDA ----
-    // Instruye a la IA para que genere un FAQ completo y lo ponga en 'generatedContent'.
-    description: "Crea una sección de Preguntas Frecuentes (FAQ). Basándote en el producto y los temas que pida el usuario, genera una lista completa de preguntas con sus respuestas y ponla, ya formateada, en el parámetro 'generatedContent'. El 'topic' será el título de la sección.",
-    
+    category: "generation:support",
+    description: "GENERADOR DE PREGUNTAS FRECUENTES (FAQ): Crea un documento estructurado de preguntas y respuestas cortas. Su única función es generar una lista completa de preguntas con sus respuestas para un producto o servicio. NO USAR para generar guiones de video, artículos, entradas de blog o cualquier tipo de contenido largo. Se activa con prompts que piden 'preguntas frecuentes' o 'FAQ' sobre un tema.",
     parameters: {
       type: "object",
       properties: {
@@ -1286,7 +1282,6 @@ export const faqGeneratorTool: Tool = {
           type: "string",
           description: "El TÍTULO de la sección de FAQ (ej: 'Preguntas Frecuentes sobre Envíos y Devoluciones')."
         },
-        // ---- PARÁMETRO PRINCIPAL ----
         generatedContent: {
           type: "string",
           description: "La lista completa y formateada de preguntas y respuestas (FAQ), generada a partir de los detalles de la petición del usuario."
@@ -1301,7 +1296,6 @@ export const faqGeneratorTool: Tool = {
           description: "El tono para las respuestas (ej: 'claro y directo', 'amigable', 'técnico'). Opcional."
         }
       },
-      // Hacemos requeridos los campos esenciales para construir el FAQ.
       required: ["product_or_brand_name", "topic", "generatedContent"]
     }
   }
@@ -1399,10 +1393,22 @@ export const scheduleCreatorTool: Tool = {
   function: {
     name: "scheduleCreator",
     category: "generation:planning",
-    description: "Organiza tu agenda y planifica tu semana de forma efectiva.",
+    description: "Genera un plan de horario detallado basado en las tareas y el tiempo disponible. Utiliza esta herramienta para organizar una agenda semanal o diaria, planificar un proyecto o estructurar tu tiempo de forma efectiva.",
     parameters: {
       type: "object",
       properties: {
+        planType: {
+          type: "string",
+          description: "El tipo de plan a generar (por ejemplo, 'horario de trabajo', 'plan semanal', 'agenda de proyecto')."
+        },
+        topic: {
+          type: "string",
+          description: "El tema o el objetivo principal del horario (ej. 'Horario de trabajo para la semana', 'Planificación del proyecto X')."
+        },
+        generatedPlan: {
+          type: "string",
+          description: "El plan de horario completo y formateado que se genera. Este campo contendrá la agenda detallada."
+        },
         tasks: {
           type: "array",
           items: {
@@ -1419,16 +1425,11 @@ export const scheduleCreatorTool: Tool = {
         },
         start_date: {
           type: "string",
-          description: "Fecha de inicio para la planificación (formato YYYY-MM-DD). Por defecto es hoy.",
-          default: new Date().toISOString().split('T')[0]
-        },
-        daily_work_hours: {
-          type: "number",
-          description: "Número de horas disponibles para trabajar al día. Por defecto es 8.",
-          default: 8
+          description: "Fecha de inicio para la planificación (formato YYYY-MM-DD)."
         }
       },
-      required: ["tasks"]
+      // ✅ CORRECCIÓN: 'generatedPlan' ya no es un parámetro obligatorio para la llamada inicial.
+      required: ["planType", "topic", "tasks"]
     }
   }
 };
@@ -1438,68 +1439,89 @@ export const studyHelperTool: Tool = {
   function: {
     name: "studyHelper",
     category: "generation:planning",
-    description: "Planifica y organiza una sesión de estudio o un horario de aprendizaje. Requiere un tema, el tipo de plan (ej. 'sesión intensa'), la duración, un objetivo claro y las actividades específicas a realizar.",
+    description: "Genera un plan de estudio detallado basado en las tareas y el tiempo disponible. Utiliza esta herramienta para organizar una sesión de estudio o un horario de aprendizaje. El plan de estudio se construye a partir de una lista de tareas, su duración y su prioridad.",
     parameters: {
       type: "object",
       properties: {
+        planType: {
+          type: "string",
+          description: "El tipo de plan a generar (por ejemplo, 'horario de estudio', 'sesión de repaso')."
+        },
         topic: {
           type: "string",
-          description: "EL TEMA O MATERIA PRINCIPAL a estudiar (ej. 'Historia del Arte del Siglo XX', 'Cálculo Diferencial')."
-        },
-        plan_type: {
-          type: "string",
-          description: "EL TIPO DE PLAN O ENFOQUE de la sesión de estudio. Debe ser uno de los siguientes: 'sesion_intensa', 'sesion_ligera', 'repaso', 'profundizacion', 'horario_semanal'.",
-          enum: ["sesion_intensa", "sesion_ligera", "repaso", "profundizacion", "horario_semanal"]
+          description: "El tema o el objetivo principal del estudio (ej. 'Preparación para el examen de cálculo')."
         },
         duration: {
           type: "string",
-          description: "LA DURACIÓN TOTAL O ESTIMADA de la sesión o plan de estudio (ej. '3 horas', '90 minutos', 'una semana')."
+          description: "La duración total o estimada del plan (ej. 'una semana', '4 horas')."
         },
-        specifics: {
-          type: "string",
-          description: "LOS DETALLES ESPECÍFICOS DEL CONTENIDO a cubrir, las áreas de enfoque o las actividades concretas a realizar (ej. 'cubismo y surrealismo, revisar apuntes, leer Capítulo 5 de Arte Moderno, crear mapa mental')."
+        tasks: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", description: "Nombre de la tarea." },
+              duration_minutes: { type: "number", description: "Duración estimada en minutos." },
+              priority: { type: "string", enum: ["alta", "media", "baja"], description: "Prioridad de la tarea." },
+              due_date: { type: "string", description: "Fecha límite de la tarea (formato YYYY-MM-DD). Opcional." }
+            },
+            required: ["name", "duration_minutes", "priority"]
+          },
+          description: "Lista de tareas a programar, con nombre, duración y prioridad."
         },
-        objective: {
+        start_date: {
           type: "string",
-          description: "EL PROPÓSITO FINAL Y CLARO de esta sesión de estudio. Debe ser una meta concisa y orientada al resultado (ej. 'preparar examen final', 'entender conceptos clave', 'dominar un tema', 'completar proyecto')."
+          description: "Fecha de inicio para la planificación (formato YYYY-MM-DD). Este campo es obligatorio."
         }
       },
-      required: ["topic", "plan_type", "duration", "objective", "specifics"]
+      // ✅ CORRECCIÓN CLAVE: 'objective' se ha eliminado de los parámetros requeridos
+      // y 'start_date' se ha añadido.
+      required: ["planType", "topic", "tasks", "start_date"]
     }
   }
 };
-
 
 export const mealPlannerTool: Tool = {
   type: "function",
   function: {
     name: "mealPlanner",
     category: "generation:planning",
-    description: "Genera un plan de comidas personalizado según dietas y preferencias.",
+    description: "PLAN DE COMIDAS Y DIETAS: Genera un plan de comidas detallado y personalizado, incluyendo recetas, calorías y preferencias dietéticas. Su única función es crear menús o planes de alimentación. NO USAR para generar ideas de negocio o estrategias de marketing.",
     parameters: {
       type: "object",
       properties: {
-        dietary_preferences: {
+        planType: {
+          type: "string",
+          description: "El tipo de plan de comidas (ej. 'Plan de comidas saludable', 'Plan de dieta Keto')."
+        },
+        topic: {
+          type: "string",
+          description: "El tema o el objetivo principal de la dieta (ej. 'Recetas para una dieta alta en proteínas')."
+        },
+        tasks: {
           type: "array",
-          items: { type: "string" },
-          description: "Restricciones o preferencias dietéticas (ej: 'vegetariano', 'sin gluten', 'alto en proteínas')."
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", description: "Nombre de la comida o receta." },
+              duration_minutes: { type: "number", description: "Tiempo de preparación en minutos." },
+              priority: { type: "string", enum: ["alta", "media", "baja"], description: "Prioridad de la comida." },
+              due_date: { type: "string", description: "Opcional. Fecha o momento de la comida." }
+            },
+            required: ["name", "duration_minutes", "priority"]
+          },
+          description: "Lista de comidas o recetas a planificar, con nombre, duración estimada y prioridad."
         },
-        num_days: {
-          type: "number",
-          description: "Número de días para los que se desea el plan de comidas. Por defecto es 7.",
-          default: 7
+        start_date: {
+          type: "string",
+          description: "Fecha de inicio para el plan de comidas (formato YYYY-MM-DD)."
         },
-        meals_per_day: {
-          type: "number",
-          description: "Número de comidas al día a incluir en el plan. Por defecto es 3.",
-          default: 3
-        },
-        calorie_target: {
-          type: "number",
-          description: "Objetivo calórico diario. Opcional."
+        dietary_preferences: {
+          type: "string",
+          description: "Detalles adicionales sobre preferencias dietéticas, alergias o restricciones. Opcional."
         }
       },
-      required: ["dietary_preferences"]
+      required: ["planType", "topic", "tasks"]
     }
   }
 };
@@ -1540,7 +1562,7 @@ export const tripPlannerTool: Tool = {
   function: {
     name: "tripPlanner",
     category: "generation:planning",
-    description: "Planifica un itinerario de viaje detallado según destino y duración.",
+    description: "Planifica un itinerario de viaje detallado según destino y duración. Genera un itinerario de viaje completo y lo coloca en el parámetro 'generatedItinerary'.",
     parameters: {
       type: "object",
       properties: {
@@ -1562,47 +1584,59 @@ export const tripPlannerTool: Tool = {
           enum: ["económico", "medio", "lujo"],
           description: "Nivel de presupuesto para el viaje. Opcional.",
           default: "medio"
-        }
+        },
+        generatedItinerary: {
+          type: "string",
+          description: "El itinerario de viaje completo, redactado como un texto unificado para ser insertado en el modal."
+        },
       },
+      // ✅ CORRECCIÓN: 'generatedItinerary' NO es un parámetro de entrada.
       required: ["destination", "duration_days"]
     }
   }
 };
+
 
 export const birthdayOrganizerTool: Tool = {
   type: "function",
   function: {
     name: "birthdayOrganizer",
     category: "generation:planning",
-    description: "Organiza una celebración de cumpleaños memorable basada en preferencias de la persona.",
+    description: "Organiza una celebración de cumpleaños memorable basada en preferencias de la persona. Genera un plan detallado y lo coloca en el parámetro 'generatedPlan'.",
     parameters: {
       type: "object",
       properties: {
-        person_name: {
+        planType: {
+          type: "string",
+          description: "El tipo de evento de cumpleaños (ej. 'fiesta', 'cena', 'escapada')."
+        },
+        topic: {
           type: "string",
           description: "El nombre de la persona que cumple años."
         },
-        preferences: {
+        tasks: {
           type: "array",
-          items: { type: "string" },
-          description: "Preferencias de la persona (ej: 'le gusta la sorpresa', 'prefiere algo íntimo', 'temática de ciencia ficción')."
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", description: "Nombre de la tarea (ej. 'Reservar restaurante', 'Comprar tarta')." },
+              duration_minutes: { type: "number", description: "Tiempo estimado para la tarea en minutos." },
+              priority: { type: "string", enum: ["alta", "media", "baja"], description: "Prioridad de la tarea." },
+            },
+            required: ["name", "duration_minutes", "priority"]
+          },
+          description: "Lista de tareas a planificar para la celebración."
         },
-        budget: {
+        start_date: {
           type: "string",
-          description: "Presupuesto aproximado para la celebración (ej: 'bajo', 'medio', 'alto'). Opcional."
+          description: "Fecha del evento (formato YYYY-MM-DD). Este campo es obligatorio."
         },
-        num_guests: {
-          type: "number",
-          description: "Número estimado de invitados. Opcional."
-        },
-        event_type: {
+        generatedPlan: {
           type: "string",
-          enum: ["fiesta", "cena", "escapada", "actividad"],
-          description: "Tipo de evento deseado. Opcional.",
-          default: "fiesta"
-        }
+          description: "El plan de celebración completo y formateado que se genera. Este campo contendrá la agenda detallada."
+        },
       },
-      required: ["person_name", "preferences"]
+      required: ["planType", "topic", "tasks", "start_date"]
     }
   }
 };
@@ -1878,7 +1912,7 @@ export const marketingStrategyGeneratorTool: Tool = {
   function: {
     name: "marketingStrategyGenerator",
     category: "generation:marketing_strategy",
-    description: "Genera una estrategia de marketing para un negocio. Debe usarse cuando el usuario pide un plan de marketing y especifica el tipo de estrategia, el negocio, un objetivo y una audiencia. Esto puede incluir un plan de marketing general, una estrategia de redes sociales o una de newsletter.",
+    description: "Genera una estrategia de marketing completa para un negocio. Debe usarse cuando el usuario pide un plan de marketing. La estrategia generada se coloca en el parámetro 'generatedStrategy'.",
     parameters: {
       type: "object",
       properties: {
@@ -1898,11 +1932,16 @@ export const marketingStrategyGeneratorTool: Tool = {
           type: "string",
           description: "La audiencia objetivo a la que se dirige la estrategia."
         },
+        generatedStrategy: {
+          type: "string",
+          description: "El texto completo de la estrategia de marketing generada."
+        },
       },
       required: ["strategyType", "business", "objective", "targetAudience"]
     }
   }
 };
+
 
 export const newsletterStrategyTool: Tool = {
   type: "function",
@@ -2589,7 +2628,8 @@ export const youtubeScriptWriterTool: Tool = {
   function: {
     name: "youtubeScriptWriter",
     category: "generation:script",
-    description: "Genera un guion detallado para un video de YouTube, incluyendo introducción, puntos clave y llamada a la acción. Utiliza esta herramienta para crear el guion de un video basado en un tema principal, público objetivo, objetivo, duración, palabras clave y tono.",
+    // ✅ DESCRIPCIÓN CORREGIDA para el LLM
+    description: "Genera el guion COMPLETO para un video de YouTube. Basándote en el tema, tono y detalles, redacta el guion entero y colócalo en el parámetro 'generatedContent'. El 'topic' será el título del video.",
     parameters: {
       type: "object",
       properties: {
@@ -2601,6 +2641,11 @@ export const youtubeScriptWriterTool: Tool = {
         topic: {
           type: "string",
           description: "El tema principal del video de YouTube."
+        },
+        // ✅ AÑADIMOS EL CAMPO DE SALIDA CLAVE
+        generatedContent: {
+          type: "string",
+          description: "El guion completo del video, incluyendo introducción, puntos clave y conclusión, redactado como un texto unificado para ser insertado en el modal."
         },
         length: {
           type: "string",
@@ -2620,10 +2665,12 @@ export const youtubeScriptWriterTool: Tool = {
           description: "Detalles adicionales, como el público objetivo, el objetivo del video (ej: educar, promocionar) y la llamada a la acción."
         }
       },
-      required: ["contentType", "topic", "details"]
+      // ✅ generatedContent ahora es un campo requerido
+      required: ["contentType", "topic", "generatedContent", "details"]
     }
   }
 };
+
 
 export const productDescriptionWriterTool: Tool = {
   type: "function",
@@ -2728,7 +2775,7 @@ export const businessIdeaGeneratorTool: Tool = {
   function: {
     name: "businessIdeaGenerator",
     category: "generation:strategy",
-    description: "Genera ideas innovadoras de negocio adaptadas a un objetivo específico o una industria, identificando oportunidades y posibles nichos.",
+    description: "GENERADOR DE IDEAS DE NEGOCIO: Genera ideas innovadoras para startups, empresas o proyectos. Se activa con prompts que piden 'ideas de negocio' o 'nichos de mercado'. Su función es estrictamente empresarial. NO USAR para crear planes de comidas, horarios personales o planes de ejercicio.",
     parameters: {
       type: "object",
       properties: {

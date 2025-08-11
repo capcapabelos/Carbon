@@ -2,13 +2,15 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { LineChart, Briefcase, Target, XCircle, Info, ChevronDown, Users } from 'lucide-react'; // Added Users import
+import { LineChart, Briefcase, Target, XCircle, Info, ChevronDown, Users, PenTool } from 'lucide-react';
 import styles from '@/styles/modals/GenericModal.module.css';
 
 interface ActionDetails {
-  strategyType?: string; // 'marketing', 'newsletter', 'social media'
+  strategyType?: string;
   business?: string;
   objective?: string;
+  targetAudience?: string;
+  generatedStrategy?: string; // ✅ AÑADIDO
   message?: string;
 }
 
@@ -17,6 +19,7 @@ interface InitialArgs {
   business: string;
   objective?: string;
   targetAudience?: string;
+  generatedStrategy?: string; // ✅ AÑADIDO
 }
 
 interface MarketingStrategyModalProps {
@@ -37,6 +40,7 @@ export default function MarketingStrategyModal({ isOpen, onConfirm, onCancel, ac
   const [editedBusiness, setEditedBusiness] = useState(initialArgs?.business || '');
   const [editedObjective, setEditedObjective] = useState(initialArgs?.objective || '');
   const [editedTargetAudience, setEditedTargetAudience] = useState(initialArgs?.targetAudience || '');
+  const [editedStrategy, setEditedStrategy] = useState(initialArgs?.generatedStrategy || ''); // ✅ AÑADIDO
 
   useEffect(() => {
     if (initialArgs) {
@@ -44,6 +48,7 @@ export default function MarketingStrategyModal({ isOpen, onConfirm, onCancel, ac
       setEditedBusiness(initialArgs.business || '');
       setEditedObjective(initialArgs.objective || '');
       setEditedTargetAudience(initialArgs.targetAudience || '');
+      setEditedStrategy(initialArgs.generatedStrategy || ''); // ✅ AÑADIDO
     }
   }, [initialArgs]);
 
@@ -53,6 +58,7 @@ export default function MarketingStrategyModal({ isOpen, onConfirm, onCancel, ac
       business: editedBusiness.trim(),
       objective: editedObjective.trim() || undefined,
       targetAudience: editedTargetAudience.trim() || undefined,
+      generatedStrategy: editedStrategy, // ✅ AÑADIDO
     });
   };
 
@@ -70,6 +76,7 @@ export default function MarketingStrategyModal({ isOpen, onConfirm, onCancel, ac
           {t('marketingStrategyModal.description') || 'Define los parámetros para tu estrategia de marketing.'}
         </p>
         <div className={styles.formSection}>
+          {/* Campos de entrada */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}><Briefcase size={16} /> {t('marketingStrategyModal.strategyTypeLabel') || 'Tipo de Estrategia'}</span>
             <input type="text" value={editedStrategyType} onChange={(e) => setEditedStrategyType(e.target.value)} className={styles.inputField} placeholder="Marketing General, Newsletter, Redes Sociales" />
@@ -86,6 +93,20 @@ export default function MarketingStrategyModal({ isOpen, onConfirm, onCancel, ac
             <span className={styles.labelTitle}><Users size={16} /> {t('marketingStrategyModal.targetAudienceLabel') || 'Audiencia Objetivo (Opcional)'}</span>
             <input type="text" value={editedTargetAudience} onChange={(e) => setEditedTargetAudience(e.target.value)} className={styles.inputField} placeholder="Jóvenes, Pequeñas empresas" />
           </label>
+          
+          {/* ✅ AÑADIDO: Campo de texto grande para la estrategia generada */}
+          <label className={styles.formLabel}>
+            <span className={styles.labelTitle}><PenTool size={16} /> {t('marketingStrategyModal.generatedStrategyLabel') || 'Estrategia Generada'}</span>
+            <textarea
+              value={editedStrategy}
+              onChange={(e) => setEditedStrategy(e.target.value)}
+              rows={10}
+              className={styles.inputField}
+              placeholder={t('marketingStrategyModal.strategyPlaceholder') || 'La estrategia de marketing detallada aparecerá aquí...'}
+              readOnly={true}
+            />
+          </label>
+          
           <details className={styles.originalDetails}>
             <summary className={styles.originalDetailsSummary}>
               <Info size={18} /> {t('marketingStrategyModal.originalDetails') || 'Ver detalles originales'}

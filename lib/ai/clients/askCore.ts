@@ -1316,12 +1316,12 @@ case "seoBlogWriter":
 
 
 case "youtubeScriptWriter":
-  const { video_topic, target_audience: ytTargetAudience, video_goal: ytVideoGoal, call_to_action: ytCTA } = functionArgs;
+  const { length, keywords, tone, details } = functionArgs;
   toolResult = await callInternalIntegrationApi(
     '/api/integrations/content/youtubeScriptWriter',
     userId,
     'POST',
-    { video_topic, target_audience: ytTargetAudience, video_goal: ytVideoGoal, call_to_action: ytCTA }
+    { topic: functionArgs.topic, length, keywords, tone, details }
   );
   break;
 case "productDescriptionWriter":
