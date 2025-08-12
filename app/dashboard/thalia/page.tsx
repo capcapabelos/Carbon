@@ -202,9 +202,9 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     mealPlanner: PlannerModal, //✅ ❌
     workoutPlanner: PlannerModal,  //✅ ❌
     // ✅ CORRECCIÓN: Ahora tripPlanner usa su propio modal
-    tripPlanner: TripPlannerModal,
-    birthdayOrganizer: PlannerModal,
-    interviewPlanner: PlannerModal,
+    tripPlanner: TripPlannerModal,  // ✅
+    birthdayOrganizer: PlannerModal, //✅ ❌
+    interviewPlanner: PlannerModal,//✅ 
     // Merged modals for marketing strategies
     marketingStrategyGenerator: MarketingStrategyModal,
     newsletterStrategy: MarketingStrategyModal,

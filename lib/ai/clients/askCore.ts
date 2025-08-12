@@ -1266,15 +1266,24 @@ case "reelsScriptWriter":
     functionArgs 
   );
   break;
+
 case "socialMediaStrategy":
-  const { platforms, content_pillars, frequency_per_platform, target_audience: smTargetAudience } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/social/socialMediaStrategy',
-    userId,
-    'POST',
-    { platforms, content_pillars, frequency_per_platform, target_audience: smTargetAudience }
-  );
-  break;
+
+  const { platforms, content_pillars, frequency_per_platform, target_audience: smTargetAudience } = functionArgs;
+
+  toolResult = await callInternalIntegrationApi(
+
+    '/api/integrations/social/socialMediaStrategy',
+
+    userId,
+
+    'POST',
+
+    { platforms, content_pillars, frequency_per_platform, target_audience: smTargetAudience }
+
+  );
+
+  break;
 case "advertorialWriter":
   const { product_service_name: advProductName, key_benefits: advKeyBenefits, target_publication_style, call_to_action: advCTA } = functionArgs;
   toolResult = await callInternalIntegrationApi(

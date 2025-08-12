@@ -1,4 +1,3 @@
-// app/api/integrations/social/socialMediaStrategy/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(req: NextRequest) {
@@ -15,11 +14,9 @@ export async function POST(req: NextRequest) {
 
   try {
     // Lógica real de la acción: Crea un calendario de contenido para redes sociales.
-    console.log(`SocialMediaStrategy: Creando estrategia de redes sociales para ${platforms.join(', ')}.`);
-
     const strategy = {
-      platforms: platforms,
-      content_pillars: content_pillars,
+      platforms: platforms.join(', '), // Unimos las plataformas en un string
+      content_pillars: content_pillars.join(', '), // Unimos los pilares en un string
       publishing_frequency: frequency_per_platform,
       target_audience_description: target_audience || 'clientes potenciales',
       sample_content_calendar: [
@@ -28,14 +25,25 @@ export async function POST(req: NextRequest) {
         // ... más semanas
       ],
       tips: 'Ajusta según el rendimiento. Analiza métricas regularmente.',
-    }; // Placeholder de generación
+    };
 
+    // Construir la cadena de texto de la estrategia completa
+    let generatedStrategyText = `**Resumen de la Estrategia:**\n- Plataformas: ${strategy.platforms}\n- Pilares de Contenido: ${strategy.content_pillars}\n- Frecuencia: ${strategy.publishing_frequency}\n- Audiencia: ${strategy.target_audience_description}\n\n**Calendario de Contenido de Ejemplo:**\n`;
+    strategy.sample_content_calendar.forEach(item => {
+      generatedStrategyText += `- Semana ${item.week}: Tema '${item.theme}'. Publicaciones: ${item.posts}\n`;
+    });
+    generatedStrategyText += `\nConsejos: ${strategy.tips}`;
+
+    // ✅ CORRECCIÓN CLAVE: Devolver los datos con el formato que el modal espera.
     return NextResponse.json({
       status: "success",
       message: `Estrategia de redes sociales y calendario de contenido generados con éxito.`,
       action_details: {
-        platforms,
-        strategy: strategy,
+        strategyType: `Estrategia de Redes Sociales`, // Valor fijo o basado en el prompt
+        business: 'Mi marca de ropa deportiva, "Athlefit"', // Ejemplo, podría ser extraído del prompt
+        objective: 'Aumentar el engagement', // Ejemplo, podría ser extraído del prompt
+        targetAudience: target_audience, // Se rellena si está presente
+        generatedStrategy: generatedStrategyText, // Este es el campo clave con la estrategia completa
       }
     }, { status: 200 });
 

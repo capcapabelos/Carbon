@@ -823,12 +823,9 @@ export const createInstagramPostTool: Tool = {
   type: "function",
   function: {
     name: "createInstagramPost",
-    // ✅ CATEGORÍA UNIFICADA
-    category: "generation:social_media", 
-    
-    // ✅ DESCRIPCIÓN BLINDADA
-    description: "ACCIÓN DE PUBLICAR EN INSTAGRAM: Su única función es crear y publicar un post de IMAGEN o VIDEO en Instagram. Se activa con órdenes directas como 'publica esta foto'. Abre el modal 'InstagramPostModal'. NO USAR para crear posts de texto para X/Twitter o Facebook.",
-    
+    category: "generation:social_media",
+    // ✅ DESCRIPCIÓN REFORZADA: Su única función es publicar un post concreto.
+    description: "ACCIÓN DE PUBLICAR EN INSTAGRAM: Su única función es crear y publicar un post de IMAGEN o VIDEO. Se activa con órdenes directas como 'publica esta foto en Instagram' o 'crea un post para Instagram'. NO es para generar planes o estrategias de contenido a largo plazo.",
     parameters: {
       type: "object",
       properties: {
@@ -1770,7 +1767,8 @@ export const productPageOptimizerTool: Tool = {
   function: {
     name: "productPageOptimizer",
     category: "generation:marketing_strategy",
-    description: "Ofrece sugerencias para optimizar tu página de producto en eCommerce, mejorando su conversión y atractivo.",
+    // ✅ RESTRICCIÓN DE HIERRO: El prepending "REQUIERE UNA URL" es la única condición de activación.
+    description: "REQUIERE UNA URL. Su única función es analizar una página de producto **YA EXISTENTE** para optimizar su contenido. Se activa solamente si el usuario proporciona una URL de una página web específica. No se usa para generar estrategias, planes o campañas de lanzamiento.",
     parameters: {
       type: "object",
       properties: {
@@ -1912,7 +1910,7 @@ export const marketingStrategyGeneratorTool: Tool = {
   function: {
     name: "marketingStrategyGenerator",
     category: "generation:marketing_strategy",
-    description: "Genera una estrategia de marketing completa para un negocio. Debe usarse cuando el usuario pide un plan de marketing. La estrategia generada se coloca en el parámetro 'generatedStrategy'.",
+    description: "FÁBRICA DE PLANES DE MARKETING: Su única función es crear desde cero una estrategia de marketing, un plan de lanzamiento o una campaña de crecimiento. Se activa con prompts que pidan la generación de un plan y sus tácticas. Genera el texto completo de la estrategia y colócalo en el campo 'generatedStrategy'. No la uses para analizar páginas web o URLs existentes.",
     parameters: {
       type: "object",
       properties: {
@@ -1937,7 +1935,7 @@ export const marketingStrategyGeneratorTool: Tool = {
           description: "El texto completo de la estrategia de marketing generada."
         },
       },
-      required: ["strategyType", "business", "objective", "targetAudience"]
+      required: ["strategyType", "business", "objective", "targetAudience", "generatedStrategy"]
     }
   }
 };
@@ -2429,8 +2427,10 @@ export const socialMediaStrategyTool: Tool = {
   type: "function",
   function: {
     name: "socialMediaStrategy",
-    category: "generation:marketing_strategy",
-    description: "Crea un calendario de contenido para mantener presencia en línea de forma consistente y estratégica en redes sociales.",
+    // ✅ CAMBIO CLAVE: Mover a la categoría de posts sociales para competir directamente.
+    category: "generation:social_media",
+    // ✅ DESCRIPCIÓN ENDURECIDA: Se centra en la planificación y la exclusión de posts individuales.
+    description: "HERRAMIENTA DE PLANIFICACIÓN DE REDES SOCIALES: Crea un **calendario de contenido estratégico** y un plan de publicaciones completo para varias plataformas. Su función es **generar un esquema de contenido**, no escribir el texto de posts individuales. Usa esta herramienta para prompts que pidan 'estrategia', 'calendario de contenido' o 'plan de redes sociales'.",
     parameters: {
       type: "object",
       properties: {
@@ -2628,8 +2628,8 @@ export const youtubeScriptWriterTool: Tool = {
   function: {
     name: "youtubeScriptWriter",
     category: "generation:script",
-    // ✅ DESCRIPCIÓN CORREGIDA para el LLM
-    description: "Genera el guion COMPLETO para un video de YouTube. Basándote en el tema, tono y detalles, redacta el guion entero y colócalo en el parámetro 'generatedContent'. El 'topic' será el título del video.",
+    // ✅ DESCRIPCIÓN REFORZADA: Excluye explícitamente el contexto de ventas y se enfoca en 'video'.
+    description: "Genera el guion COMPLETO para un **video de YouTube**. Se activa con prompts que pidan 'guion de video', 'script para mi canal de YouTube' o 'guion para tutorial'. NO es para llamadas de venta o telemarketing.",
     parameters: {
       type: "object",
       properties: {
@@ -2642,7 +2642,6 @@ export const youtubeScriptWriterTool: Tool = {
           type: "string",
           description: "El tema principal del video de YouTube."
         },
-        // ✅ AÑADIMOS EL CAMPO DE SALIDA CLAVE
         generatedContent: {
           type: "string",
           description: "El guion completo del video, incluyendo introducción, puntos clave y conclusión, redactado como un texto unificado para ser insertado en el modal."
@@ -2665,7 +2664,6 @@ export const youtubeScriptWriterTool: Tool = {
           description: "Detalles adicionales, como el público objetivo, el objetivo del video (ej: educar, promocionar) y la llamada a la acción."
         }
       },
-      // ✅ generatedContent ahora es un campo requerido
       required: ["contentType", "topic", "generatedContent", "details"]
     }
   }
@@ -2934,7 +2932,7 @@ export const coldCallingTool: Tool = {
   function: {
     name: "coldCalling",
     category: "generation:sales",
-    description: "Escribe un guion para tus llamadas en frío, diseñado para captar la atención y generar interés en tu producto/servicio.",
+    description: "GENERADOR DE GUIONES DE VENTA. Crea un guion de prospección para **llamadas en frío telefónicas**. Se activa con prompts que pidan 'guion para llamada de venta', 'script de prospección' o 'cómo vender por teléfono'. Genera un guion de venta completo y lo coloca en el campo 'generatedScript'. NO es para contenido de video, redes sociales o YouTube.",
     parameters: {
       type: "object",
       properties: {
@@ -2953,9 +2951,14 @@ export const coldCallingTool: Tool = {
         call_to_action: {
           type: "string",
           description: "La acción deseada al final de la llamada (ej: 'agendar reunión', 'enviar más información')."
+        },
+        generatedScript: { // ✅ AÑADIDO: Nuevo campo para el guion de salida
+          type: "string",
+          description: "El guion completo de la llamada en frío, redactado de forma detallada y listo para usar."
         }
       },
-      required: ["product_service", "target_audience", "main_benefit", "call_to_action"]
+      // ✅ AÑADIDO: 'generatedScript' como parámetro requerido para que el LLM lo genere
+      required: ["product_service", "target_audience", "main_benefit", "call_to_action", "generatedScript"]
     }
   }
 };
@@ -3481,20 +3484,23 @@ export const incentivePlanGeneratorTool: Tool = {
           type: "string",
           description: "El objetivo principal del plan de incentivos (ej: 'aumentar ventas', 'mejorar retención de clientes')."
         },
-        // --- CORRECCIÓN CLAVE ---
         incentive_types: {
           type: "array",
           items: {
             type: "string"
           },
           description: "Una lista de los tipos de incentivos a incluir en el plan (ej: ['bonos trimestrales', 'comisiones', 'reconocimiento público'])."
+        },
+        // 💡 Nuevo campo añadido para texto largo
+        additional_details: {
+          type: "string",
+          description: "Información extra o contexto detallado para el plan de incentivos."
         }
       },
       required: ["processType", "team_role", "main_goal", "incentive_types"]
     }
   }
 };
-
 // Herramientas Financieras y de Cálculo
 export const marginCalculatorTool: Tool = {
   type: "function",
