@@ -39,7 +39,6 @@ const allTools: Tool[] = [
     { type: "function", function: { name: "SalesContractGenerator", description: "Genera un contrato de venta claro y vinculante para un cliente. Beneficio: Acelera el proceso legal de ventas, reduciendo errores y tiempos de negociación.", category: "Mara", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "ColdCalling", description: "Escribe un guion para tus llamadas en frío. Beneficio: Genera discursos de venta estructurados y persuasivos para llamadas de prospección, mejorando la tasa de conversión.", category: "Mara", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "ClosingCallScriptWriter", description: "Crea un guion persuasivo para llamadas de cierre de ventas. Beneficio: Aumenta las tasas de cierre al proporcionar un discurso de venta optimizado y adaptado a tu marca.", category: "Mara", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "DiscoveryCallScriptWriter", description: "Genera un guion para llamadas exploratorias orientadas a lograr compromisos. Beneficio: Prepara diálogos efectivos para entrevistas iniciales de ventas o clientes potenciales.", category: "Mara", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "ColdEmailGenerator", description: "Escribe un correo frío para promover tu producto. Beneficio: Automatiza la redacción de correos de prospección, aumentando la tasa de respuesta en campañas de captación.", category: "Mara", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "FollowUpEmailGenerator", description: "Genera un correo de seguimiento para un prospecto. Beneficio: Facilita el cierre de ventas recordando a los leads pendientes, incrementando la efectividad en ventas y atención al cliente.", category: "Mara", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "EmailListBuilder", description: "Construye una lista de correos objetivo de posibles clientes. Beneficio: Acelera la generación de bases de datos para campañas de email marketing al seleccionar prospectos relevantes automáticamente.", category: "Mara", parameters: { type: "object", properties: {}, required: [] } } },
@@ -47,7 +46,6 @@ const allTools: Tool[] = [
     { type: "function", function: { name: "CustomerTestimonial", description: "Redacta un testimonio de cliente convincente para tu producto. Beneficio: Facilita la obtención de reseñas positivas, mejorando la credibilidad y confianza en la marca.", category: "Mara", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "InvestorUpdatesEmailWriter", description: "Redacta un correo profesional para actualizar inversores sobre logros recientes. Beneficio: Facilita las comunicaciones corporativas importantes, manteniendo informados a los inversores de manera eficiente.", category: "Mara", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "EmailOutreachSender", description: "Crea un correo de contacto atractivo para candidatos potenciales. Beneficio: Mejora la captación de talento o leads al generar correos de acercamiento personalizados y efectivos.", category: "Mara", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "VSLWriter", description: "Redacta una carta de ventas en video (VSL) persuasiva para tu producto. Beneficio: Simplifica la creación de guiones de video de ventas efectivos, lo que puede aumentar la conversión de campañas multimedia.", category: "Mara", parameters: { type: "object", properties: {}, required: [] } } },
 ];
 
 
@@ -61,7 +59,6 @@ const toolIcons: { [key: string]: React.ReactNode } = {
     "SalesContractGenerator": <FileSignature size={24} />,
     "ColdCalling": <PhoneCall size={24} />,
     "ClosingCallScriptWriter": <PhoneCall size={24} />,
-    "DiscoveryCallScriptWriter": <Mic size={24} />,
     "ColdEmailGenerator": <Mail size={24} />,
     "FollowUpEmailGenerator": <Mail size={24} />,
     "EmailListBuilder": <ListPlus size={24} />,
@@ -69,7 +66,6 @@ const toolIcons: { [key: string]: React.ReactNode } = {
     "CustomerTestimonial": <HeartHandshake size={24} />,
     "InvestorUpdatesEmailWriter": <Handshake size={24} />,
     "EmailOutreachSender": <Mail size={24} />,
-    "VSLWriter": <Video size={24} />,
 };
 
 const findTool = (name: string): Tool | undefined => {
@@ -211,7 +207,6 @@ export default function MaraToolsPage() {
             findTool('SalesContractGenerator'),
             findTool('ColdCalling'),
             findTool('ClosingCallScriptWriter'),
-            findTool('DiscoveryCallScriptWriter'),
             findTool('ColdEmailGenerator'),
             findTool('FollowUpEmailGenerator'),
             findTool('EmailListBuilder'),
@@ -219,7 +214,6 @@ export default function MaraToolsPage() {
             findTool('CustomerTestimonial'),
             findTool('InvestorUpdatesEmailWriter'),
             findTool('EmailOutreachSender'),
-            findTool('VSLWriter'),
         ].filter((tool): tool is Tool => !!tool)
     };
 

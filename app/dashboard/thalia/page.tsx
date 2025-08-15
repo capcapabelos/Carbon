@@ -49,7 +49,6 @@ import BusinessDocumentGeneratorModal from '@/components/dashboard/modals/Busine
 import HRProcessCreatorModal from '@/components/dashboard/modals/HRProcessCreatorModal';
 import FinancialReportGeneratorModal from '@/components/dashboard/modals/FinancialReportGeneratorModal';
 // ✅ Nuevos modales que hemos creado y discutido
-import TripPlannerModal from '@/components/dashboard/modals/TripPlannerModal';
 import BalanceSheetGeneratorModal from '@/components/dashboard/modals/BalanceSheetGeneratorModal';
 // ✅ Importación del nuevo modal FinancialReporterModal
 import FinancialReporterModal from '@/components/dashboard/modals/FinancialReporterModal';
@@ -155,76 +154,62 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
 
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
     // Existing Modals
-    createGoogleCalendarEvent: CalendarEventModal, //✅
-    createGmailDraft: GmailDraftModal,//✅ 
-    createShopifyProduct: ShopifyProductModal, //✅ 
-    uploadGoogleDriveFile: GoogleDriveUploadModal,// ✅
-    createInstagramPost: InstagramPostModal, //✅
-    createFacebookPagePost: FacebookPagePostModal, //✅
-    createLinkedInPost: LinkedInPostModal, 
-    createNotionPage: NotionPageModal, //✅
-    sendGmailEmail: SendGmailEmailModal,  //✅
-    updateShopifyProductStock: ShopifyProductStockModal, //✅ necesita id
-    updateShopifyProductPrice: ShopifyProductPriceModal,  //✅ necesita id
-    shareGoogleDriveFile: GoogleDriveShareFileModal, //✅ necesita id
-    createGoogleDriveFolder: GoogleDriveCreateFolderModal,  //✅
-    updateNotionPage: NotionPageUpdateModal,  //✅ necesita id
-    // --- New Modal Mappings ---
-    viralTrendFinder: ViralTrendFinderModal, //✅  ❌ 
-    imageGeneration: ImageGenerationModal, //✅ 
-    // Modales fusionados para tipos de email/campañas
-    campaignEmailGenerator: SendEmailCampaignModal, //✅  
-    emailNewsletterWriter: SendEmailCampaignModal, //✅
-    emailOutreachSender: SendEmailCampaignModal,
-    abandonedCartEmailGenerator: SendEmailCampaignModal,
-    winBackFlowEmailGenerator: SendEmailCampaignModal,
-    postPurchaseFlowEmailGenerator: SendEmailCampaignModal,
-    // Merged modals for social media posts
-    facebookAdsWriter: SocialMediaPostModal, //✅ ❌ 
-    facebookPostWriter: SocialMediaPostModal,  //✅ ❌ 
-    xPostGenerator: SocialMediaPostModal, //✅  
-    tikTokWriter: SocialMediaPostModal, //✅ 
-    reelsScriptWriter: SocialMediaPostModal, //✅ 
-    // Merged modals for general content generation
-    emailGenerator: ContentGeneratorModal, //✅ 
-    faqGenerator: ContentGeneratorModal,//✅
-    productManualGenerator: ContentGeneratorModal, //✅ 
-    blogPostWriter: ContentGeneratorModal,  //✅
-    seoBlogWriter: ContentGeneratorModal, 
-    youtubeScriptWriter: ContentGeneratorModal,
-    productDescriptionWriter: ContentGeneratorModal,
-    landingPageWriter: ContentGeneratorModal,
-    popUpTextGenerator: ContentGeneratorModal,
-    advertorialWriter: ContentGeneratorModal,
-    // Merged modals for planners
-    scheduleCreator: PlannerModal, //✅
-    studyHelper: PlannerModal, //✅ ❌
-    mealPlanner: PlannerModal, //✅ ❌
-    workoutPlanner: PlannerModal,  //✅ ❌
-    // ✅ CORRECCIÓN: Ahora tripPlanner usa su propio modal
-    tripPlanner: TripPlannerModal,  // ✅
-    birthdayOrganizer: PlannerModal, //✅ ❌
-    interviewPlanner: PlannerModal,//✅ 
-    // Merged modals for marketing strategies
-    marketingStrategyGenerator: MarketingStrategyModal,
-    newsletterStrategy: MarketingStrategyModal,
-    socialMediaStrategy: MarketingStrategyModal,
-    // Merged modals for sales scripts
-    coldCalling: SalesScriptGeneratorModal,
-    closingCallScriptWriter: SalesScriptGeneratorModal,
-    discoveryCallScriptWriter: SalesScriptGeneratorModal,
-    // Merged modals for business documents
-    proposalBuilder: BusinessDocumentGeneratorModal,
-    salesContractGenerator: BusinessDocumentGeneratorModal,
-    // Merged modals for HR processes
-    employeeOnboard: HRProcessCreatorModal,
-    jobDescriptionWriter: HRProcessCreatorModal,
-    incentivePlanGenerator: HRProcessCreatorModal,
-    // Merged modals for financial reports
-    // ✅ CORRECCIÓN: Ahora financialReporter usa su propio modal
-    financialReporter: FinancialReporterModal,
-    // ✅ CORRECCIÓN: Ahora balanceSheetGenerator usa su propio modal
-    balanceSheetGenerator: BalanceSheetGeneratorModal, // ✅
+createGoogleCalendarEvent: CalendarEventModal, //✅
+createGmailDraft: GmailDraftModal,//✅ 
+createShopifyProduct: ShopifyProductModal, //✅ 
+uploadGoogleDriveFile: GoogleDriveUploadModal,// ✅
+createInstagramPost: InstagramPostModal, //✅
+createFacebookPagePost: FacebookPagePostModal, //✅
+createLinkedInPost: LinkedInPostModal, 
+createNotionPage: NotionPageModal, //✅
+sendGmailEmail: SendGmailEmailModal, //✅
+updateShopifyProductStock: ShopifyProductStockModal, //✅ necesita id
+updateShopifyProductPrice: ShopifyProductPriceModal, //✅ necesita id
+shareGoogleDriveFile: GoogleDriveShareFileModal, //✅ necesita id
+createGoogleDriveFolder: GoogleDriveCreateFolderModal, //✅
+updateNotionPage: NotionPageUpdateModal, //✅ necesita id
+// --- New Modal Mappings ---
+viralTrendFinder: ViralTrendFinderModal, //✅ ❌ 
+imageGeneration: ImageGenerationModal, //✅ 
+// Modales fusionados para tipos de email/campañas
+campaignEmailGenerator: SendEmailCampaignModal, //✅ 
+emailOutreachSender: SendEmailCampaignModal,
+abandonedCartEmailGenerator: SendEmailCampaignModal, //✅ 
+winBackFlowEmailGenerator: SendEmailCampaignModal, //✅ 
+postPurchaseFlowEmailGenerator: SendEmailCampaignModal, //❌
+// Merged modals for social media posts
+facebookAdsWriter: SocialMediaPostModal, //✅ ❌ 
+facebookPostWriter: SocialMediaPostModal, //✅ ❌ 
+xPostGenerator: SocialMediaPostModal, //✅ 
+tikTokWriter: SocialMediaPostModal, //✅ 
+reelsScriptWriter: SocialMediaPostModal, //✅ 
+// Merged modals for general content generation
+emailGenerator: ContentGeneratorModal, //✅ 
+faqGenerator: ContentGeneratorModal,//✅
+productManualGenerator: ContentGeneratorModal, //✅ 
+blogPostWriter: ContentGeneratorModal, //✅
+seoBlogWriter: ContentGeneratorModal, //❌
+youtubeScriptWriter: ContentGeneratorModal,  //✅
+productDescriptionWriter: ContentGeneratorModal, //✅
+landingPageWriter: ContentGeneratorModal, // ❌
+advertorialWriter: ContentGeneratorModal, // ❌
+// Merged modals for planners
+scheduleCreator: PlannerModal, //✅
+// ✅ CORRECCIÓN: Ahora tripPlanner usa su propio modal
+// Merged modals for marketing strategies
+marketingStrategyGenerator: MarketingStrategyModal, // ✅
+socialMediaStrategy: MarketingStrategyModal,  // ❌
+// Merged modals for sales scripts
+coldCalling: SalesScriptGeneratorModal,  // ❌
+closingCallScriptWriter: SalesScriptGeneratorModal,
+// Merged modals for business documents
+proposalBuilder: BusinessDocumentGeneratorModal,  // ❌
+salesContractGenerator: BusinessDocumentGeneratorModal, // ❌
+// Merged modals for financial reports
+// ✅ CORRECCIÓN: Ahora financialReporter usa su propio modal
+financialReporter: FinancialReporterModal, // ✅
+// ✅ CORRECCIÓN: Ahora balanceSheetGenerator usa su propio modal
+balanceSheetGenerator: BalanceSheetGeneratorModal, // ✅
     // ----------------------------
   };
 
@@ -325,23 +310,16 @@ export default function ThaliaPage() {
   }, []);
 
 useEffect(() => {
-  const scrollContainer = scrollRef.current;
-  if (!scrollContainer) return;
-
-  // Obtenemos el último mensaje del array
-  const lastMessage = messages.length > 0 ? messages[messages.length - 1] : null;
-
-  // La condición clave: solo hacemos scroll si el último mensaje es del usuario.
-  if (lastMessage && lastMessage.role === 'user') {
-    // Usamos un timeout para asegurar que el scroll ocurre después del renderizado del mensaje
-    setTimeout(() => {
-       scrollContainer.scrollTo({
-        top: scrollContainer.scrollHeight,
-        behavior: 'smooth',
-      });
-    }, 50);
-  }
-}, [messages]);
+    const scrollContainer = scrollRef.current;
+    if (scrollContainer) {
+      setTimeout(() => {
+        scrollContainer.scrollTo({
+          top: scrollContainer.scrollHeight,
+          behavior: 'smooth',
+        });
+      }, 100);
+    }
+  }, [messages, streamingAssistantText]);
 
   // Función para guardar en el Brain (USA EL NUEVO savedMessagesStoreKey)
   const saveToBrain = async (text: string, messageIndex: number) => {

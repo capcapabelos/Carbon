@@ -1,29 +1,32 @@
+'use client';
+
 import React, { useState, useEffect, useRef } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { FileText, Type, XCircle, Info, ChevronDown, BookOpen, Target, Hash, PenTool } from 'lucide-react';
 import styles from '@/styles/modals/GenericModal.module.css';
 
-// Interfaces actualizadas para incluir el campo principal de contenido
 interface ActionDetails {
   contentType?: string;
   topic?: string;
-  generatedContent?: string; // <-- AÑADIDO
+  generatedContent?: string;
   message?: string;
   length?: string;
   keywords?: string;
   tone?: string;
   product_or_brand_name?: string;
+  details?: string;
 }
 
 interface InitialArgs {
   contentType?: string;
   topic?: string;
-  generatedContent?: string; // <-- AÑADIDO
+  generatedContent?: string;
   length?: string;
   keywords?: string;
   tone?: string;
   product_or_brand_name?: string;
+  details?: string;
 }
 
 interface ContentGeneratorModalProps {
@@ -41,39 +44,54 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
 
   const { darkMode } = useDarkMode();
 
-  // Estados del formulario, incluyendo el nuevo campo de contenido
   const [editedContentType, setEditedContentType] = useState(initialArgs?.contentType || "");
   const [editedTopic, setEditedTopic] = useState(initialArgs?.topic || "");
-  const [editedContent, setEditedContent] = useState(initialArgs?.generatedContent || ""); // <-- AÑADIDO
+  const [editedContent, setEditedContent] = useState(initialArgs?.generatedContent || "");
   const [editedLength, setEditedLength] = useState(initialArgs?.length || "");
   const [editedKeywords, setEditedKeywords] = useState(initialArgs?.keywords || "");
   const [editedTone, setEditedTone] = useState(initialArgs?.tone || "");
   const [editedProductName, setEditedProductName] = useState(initialArgs?.product_or_brand_name || "");
+  const [editedDetails, setEditedDetails] = useState(initialArgs?.details || "");
 
   useEffect(() => {
     if (initialArgs) {
       setEditedContentType(initialArgs.contentType || "");
       setEditedTopic(initialArgs.topic || "");
-      setEditedContent(initialArgs.generatedContent || ""); // <-- AÑADIDO
+      setEditedContent(initialArgs.generatedContent || "");
       setEditedLength(initialArgs.length || "");
       setEditedKeywords(initialArgs.keywords || "");
       setEditedTone(initialArgs.tone || "");
       setEditedProductName(initialArgs.product_or_brand_name || "");
+      setEditedDetails(initialArgs.details || "");
     }
   }, [initialArgs]);
 
   const handleConfirm = () => {
-    onConfirm({
-      contentType: editedContentType.trim(),
-      topic: editedTopic.trim(),
-      generatedContent: editedContent.trim(), // <-- AÑADIDO
-      length: editedLength.trim() || undefined,
-      keywords: editedKeywords.trim() || undefined,
-      tone: editedTone.trim() || undefined,
-      product_or_brand_name: editedProductName.trim() || undefined,
+    // La clave es tomar los initialArgs y luego modificarlos con los valores del estado local.
+    // Esto asegura que incluso los campos que no son visibles en el modal, pero que la IA
+    // pudo extraer del prompt, se pasen a la API.
+    const argsToConfirm: InitialArgs = {
+        ...initialArgs, // <-- Mantenemos los parámetros extraídos por la IA
+        contentType: editedContentType.trim() || initialArgs?.contentType,
+        topic: editedTopic.trim() || initialArgs?.topic,
+        generatedContent: editedContent.trim() || initialArgs?.generatedContent,
+        length: editedLength.trim() || initialArgs?.length,
+        keywords: editedKeywords.trim() || initialArgs?.keywords,
+        tone: editedTone.trim() || initialArgs?.tone,
+        product_or_brand_name: editedProductName.trim() || initialArgs?.product_or_brand_name,
+        details: editedDetails.trim() || initialArgs?.details,
+    };
+    
+    // Eliminamos los campos que quedan vacíos para evitar errores en la API
+    Object.keys(argsToConfirm).forEach(key => {
+        if (argsToConfirm[key as keyof InitialArgs] === null || argsToConfirm[key as keyof InitialArgs] === undefined || argsToConfirm[key as keyof InitialArgs] === '') {
+            delete argsToConfirm[key as keyof InitialArgs];
+        }
     });
-  };
 
+    onConfirm(argsToConfirm);
+  };
+  
   return (
     <div className={styles.modalOverlay}>
       <div className={`${styles.modalContent} ${darkMode ? styles.darkMode : ''}`} ref={modalRef}>
@@ -88,7 +106,6 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
           {t('contentGeneratorModal.description', { defaultValue: 'Revisa o ajusta los parámetros y el contenido generado antes de confirmar.' })}
         </p>
         <div className={styles.formSection}>
-          {/* Campo para el Tema Principal */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}><BookOpen size={16} /> {t('contentGeneratorModal.topicLabel', { defaultValue: 'Tema Principal / Título' })}</span>
             <input
@@ -99,20 +116,16 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
               placeholder={t('contentGeneratorModal.topicPlaceholder', { defaultValue: 'Ej: Cómo elegir una cafetera, Consejos de marketing' })}
             />
           </label>
-
-          {/* ⭐⭐ CAMPO PRINCIPAL AÑADIDO PARA TEXTO LARGO ⭐⭐ */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}><PenTool size={16} /> {t('contentGeneratorModal.contentLabel', { defaultValue: 'Contenido Generado' })}</span>
             <textarea
               value={editedContent}
               onChange={(e) => setEditedContent(e.target.value)}
-              rows={12} // Un buen tamaño para ver el contenido
+              rows={12}
               className={styles.inputField}
               placeholder={t('contentGeneratorModal.contentPlaceholder', { defaultValue: 'El contenido del artículo, email o guion aparecerá aquí...' })}
             />
           </label>
-          
-          {/* Resto de campos opcionales */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}><Type size={16} /> {t('contentGeneratorModal.contentTypeLabel', { defaultValue: 'Tipo de Contenido' })}</span>
             <input
@@ -123,7 +136,7 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
             />
           </label>
           <label className={styles.formLabel}>
-             <span className={styles.labelTitle}><Target size={16} /> {t('contentGeneratorModal.toneLabel', { defaultValue: 'Tono (Opcional)' })}</span>
+              <span className={styles.labelTitle}><Target size={16} /> {t('contentGeneratorModal.toneLabel', { defaultValue: 'Tono (Opcional)' })}</span>
             <input
               type="text"
               value={editedTone}
@@ -131,7 +144,16 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
               className={styles.inputField}
             />
           </label>
-          {/* ... puedes añadir los otros campos como 'keywords', 'length', etc. si los necesitas visibles */}
+          <label className={styles.formLabel}>
+            <span className={styles.labelTitle}><Info size={16} /> Detalles Adicionales (Opcional)</span>
+            <textarea
+              value={editedDetails}
+              onChange={(e) => setEditedDetails(e.target.value)}
+              rows={4}
+              className={styles.inputField}
+              placeholder="Ej: Público objetivo, objetivo del video, llamada a la acción."
+            />
+          </label>
         </div>
         <div className={styles.modalActions}>
           <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>{t('common.cancelButton', { defaultValue: 'Cancelar' })}</button>

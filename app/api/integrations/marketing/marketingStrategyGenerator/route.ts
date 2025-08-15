@@ -1,4 +1,3 @@
-// app/api/integrations/marketing/marketingStrategyGenerator/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(req: NextRequest) {
@@ -7,15 +6,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: "error", message: 'User ID missing. Authentication required.' }, { status: 401 });
   }
 
-  // AHORA ESPERAMOS LOS NOMBRES DE PARÁMETROS ENVIADOS DESDE EL FRONTEND/LLM
+  // Ahora esperamos solo los parámetros de entrada
   const { 
-    strategyType,  // Coincide con el frontend
-    business,      // Coincide con el frontend (antes product_service_name)
-    objective,     // Coincide con el frontend (antes main_goal)
-    targetAudience // Coincide con el frontend
+    strategyType,
+    business,
+    objective,
+    targetAudience
   } = await req.json();
 
-  // Las validaciones ahora usan los nombres de parámetros alineados
+  // Las validaciones se mantienen igual
   if (!business || !targetAudience || !objective) {
     return NextResponse.json({ 
       status: "error", 
@@ -24,33 +23,48 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Genera una estrategia de marketing.
-    // Usamos los nuevos nombres de variables aquí
+    // LÓGICA DE GENERACIÓN DE ESTRATEGIA CON IA
+    // Aquí es donde harías la llamada a un modelo de lenguaje (como GPT-4)
+    // para generar el texto de la estrategia en base a los inputs.
     console.log(`MarketingStrategyGenerator: Generando estrategia para "${business}" con objetivo "${objective}".`);
 
+    const generatedStrategyContent = `
+      ### Estrategia de Marketing para "${business}"
+
+      **Tipo de Estrategia:** ${strategyType || 'General'}
+      **Objetivo Principal:** ${objective}
+      **Audiencia Objetivo:** ${targetAudience}
+
+      ---
+      
+      #### 1. Resumen Ejecutivo
+      Esta estrategia se centra en...
+
+      #### 2. Tácticas
+      - **Marketing de Contenidos:** Crear un blog con artículos sobre...
+      - **Redes Sociales:** Lanzar campañas visuales en Instagram dirigidas a...
+      - **Email Marketing:** Implementar una secuencia de bienvenida para nuevos suscriptores con...
+      
+      #### 3. Canales y KPIs
+      - **Instagram:** Crecimiento del 15% en seguidores.
+      - **Sitio Web:** Aumento del 10% en el tráfico orgánico.
+    `; // Este es el texto que el LLM generaría.
+
     const marketingStrategy = {
-      objective: objective, // Usamos 'objective'
-      target_audience: targetAudience, // Usamos 'targetAudience' (podrías convertirlo a snake_case si tu lógica interna lo prefiere)
-      key_channels: ["Redes Sociales", "Email Marketing", "Publicidad Pagada"], // Esto podría venir de un parámetro 'channels' si lo añades al modal
-      tactics: [
-        `Crear contenido relevante para ${targetAudience} en Redes Sociales.`,
-        `Desarrollar una secuencia de emails para fomentar la conversión.`,
-        `Lanzar campañas de PPC dirigidas a ${targetAudience}.`
-      ],
-      // budget_level no se está enviando desde el frontend según los logs,
-      // así que no lo esperamos aquí directamente o le asignamos un valor por defecto.
-      budget_consideration: "medio", 
-    }; // Placeholder de generación
+      objective: objective,
+      target_audience: targetAudience,
+      generated_strategy: generatedStrategyContent, // ✅ El campo generado ahora se llena aquí
+    };
 
     return NextResponse.json({
       status: "success",
       message: `Estrategia de marketing generada con éxito para "${business}".`,
       action_details: {
-        business,      // Enviamos el nombre con el que lo recibimos
-        objective,     // Enviamos el nombre con el que lo recibimos
-        targetAudience, // Enviamos el nombre con el que lo recibimos
-        strategyType,   // Enviamos el nombre con el que lo recibimos
-        generated_strategy: marketingStrategy,
+        business,
+        objective,
+        targetAudience,
+        strategyType,
+        generated_strategy: generatedStrategyContent, // ✅ Enviamos el contenido generado en el campo correcto
       }
     }, { status: 200 });
 

@@ -7,24 +7,24 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: "error", message: 'User ID missing. Authentication required.' }, { status: 401 });
   }
 
-  // ✅ Parámetros actualizados según la nueva definición de la herramienta
+  // Desestructuramos los parámetros del cuerpo de la petición.
   const { topic, length, keywords, tone, details } = await req.json();
 
-  if (!topic || !details) {
-    return NextResponse.json({ status: "error", message: 'Missing required parameters: topic, details.' }, { status: 400 });
-  }
+  // ⚠️ ELIMINA ESTA LÍNEA DE VALIDACIÓN ESTRICTA
+  // if (!topic || !details) {
+  //   return NextResponse.json({ status: "error", message: 'Missing required parameters: topic, details.' }, { status: 400 });
+  // }
 
   try {
     console.log(`YouTubeScriptWriter: Generando guion de YouTube para el tema "${topic}" con los detalles: "${details}".`);
 
-    // Lógica real de la acción: Genera un guion detallado para un video de YouTube.
-    // En lugar de devolver un objeto, ahora se crea un string formateado.
+    // Lógica real de la acción.
     const generatedScript = `
-      # Guion de YouTube: ${topic}
+      # Guion de YouTube: ${topic || 'Tema del Video'}
       
       ## Introducción (0:00 - 0:30)
       (Música animada)
-      ¡Hola a todos y bienvenidos! En el video de hoy vamos a sumergirnos en ${topic}. Si buscas ${details}, este video es para ti. ¡Comencemos!
+      ¡Hola a todos y bienvenidos! En el video de hoy vamos a sumergirnos en ${topic || 'un tema fascinante'}. ${details ? `Si buscas ${details}, este video es para ti.` : ''} ¡Comencemos!
       
       ## Puntos Clave
       - **Punto 1:** [Contenido del primer punto].
@@ -32,16 +32,15 @@ export async function POST(req: NextRequest) {
       - **Punto 3:** [Contenido del tercer punto].
       
       ## Conclusión
-      En resumen, hemos visto cómo ${topic} puede ayudarte a ${details}.
+      En resumen, hemos visto cómo ${topic || 'este tema'} puede ayudarte a ${details || 'lograr tus objetivos'}.
       
       ## Llamada a la acción (CTA)
-      Si te ha gustado este video, no olvides ${details.toLowerCase().includes('suscribirte') ? '' : 'suscribirte, '} darle like y activar la campanita para no perderte nada. ¡Nos vemos en el próximo video!
+      Si te ha gustado este video, no olvides ${details && details.toLowerCase().includes('suscribirte') ? '' : 'suscribirte, '} darle like y activar la campanita para no perderte nada. ¡Nos vemos en el próximo video!
       
       **Tono:** ${tone || 'informativo'}
       **Duración estimada:** ${length || 'No especificada'}
-    `; // Este es un placeholder de la generación. En un entorno real, usarías un LLM aquí.
+    `; 
     
-    // ✅ Se devuelve el guion completo en un único campo 'generatedContent'.
     return NextResponse.json({
       status: "success",
       message: `Guion de YouTube generado con éxito para el tema "${topic}".`,

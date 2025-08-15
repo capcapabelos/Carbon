@@ -7,31 +7,31 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: "error", message: 'User ID missing. Authentication required.' }, { status: 401 });
   }
 
-  const { product_service_name, target_audience, key_benefits, call_to_action, unique_selling_proposition } = await req.json();
+  const { contentType, topic, tone, details } = await req.json();
 
-  if (!product_service_name || !target_audience || !key_benefits || !call_to_action) {
-    return NextResponse.json({ status: "error", message: 'Missing required parameters: product_service_name, target_audience, key_benefits, call_to_action.' }, { status: 400 });
+  if (!contentType || !topic || !details) {
+    return NextResponse.json({ status: "error", message: 'Missing required parameters: contentType, topic, details.' }, { status: 400 });
   }
 
   try {
-    // Lógica real de la acción: Genera el contenido de una landing page.
-    // Esto podría implicar un LLM para redactar secciones como el titular, cuerpo, etc.
-    console.log(`LandingPageWriter: Generando landing page para "${product_service_name}" para ${target_audience}.`);
+    console.log(`LandingPageWriter: Generando landing page para "${topic}".`);
 
+    // Lógica real de la acción.
+    const detailsArray = details.split(/[,.!?\n]/).map((d: string) => d.trim()).filter(Boolean);
+    const firstBenefit = detailsArray[0] || "Una solución definitiva para tus necesidades";
+    
     const landingPageContent = {
-      headline: `Descubre cómo ${product_service_name} Transforma tu ${target_audience}`,
-      sub_headline: unique_selling_proposition || `La solución definitiva para tus necesidades.`,
-      body: `Con ${product_service_name}, experimentarás beneficios como: ${key_benefits.join(', ')}. No te quedes atrás.`,
-      call_to_action_button: call_to_action,
-      // ... más secciones como testimonios, características, etc.
-    }; // Placeholder
+      headline: `Descubre cómo nuestro servicio de ${topic} puede ayudarte.`,
+      sub_headline: `La solución definitiva para tus necesidades de ${topic}.`,
+      body: `Con nuestro servicio, experimentarás beneficios como: ${detailsArray.join(', ')}. No te quedes atrás.`,
+      call_to_action_button: detailsArray.find((d: string) => d.toLowerCase().includes('registra')) || 'Regístrate hoy',
+    };
 
     return NextResponse.json({
       status: "success",
-      message: `Contenido de landing page generado con éxito para "${product_service_name}".`,
+      message: `Contenido de landing page generado con éxito para "${topic}".`,
       action_details: {
-        product_service_name,
-        target_audience,
+        product_service_name: topic,
         generated_content: landingPageContent,
       }
     }, { status: 200 });

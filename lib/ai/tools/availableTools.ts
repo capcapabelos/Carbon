@@ -1225,10 +1225,10 @@ export const emailGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "emailGenerator",
-    category: "generation:marketing_email", // Categoría final
-
-    // ✅ BLINDAJE SEMÁNTICO: Definición ultra-específica para comunicación UNO-A-UNO.
-    description: "EMAIL DIRECTO Y PERSONAL (UNO-A-UNO): Es la herramienta principal para redactar un correo a una persona o entidad específica. Ideal para disculpas a clientes, seguimientos de reuniones o contacto personal. NO usar para newsletters, boletines informativos o envíos masivos (uno-a-muchos).",
+    category: "generation:marketing_email",
+    
+    // ✅ Endurecimiento semántico de la descripción
+    description: "EMAIL DIRECTO Y PERSONAL (UNO-A-UNO): Herramienta para redactar un correo manual y único a una persona o entidad. Úsala para disculpas, seguimientos de reuniones, contacto personal o mensajes ad hoc. NO es para campañas automatizadas, flujos de marketing, boletines o envíos masivos.",
     
     parameters: {
       type: "object",
@@ -1431,212 +1431,11 @@ export const scheduleCreatorTool: Tool = {
   }
 };
 
-export const studyHelperTool: Tool = {
-  type: "function",
-  function: {
-    name: "studyHelper",
-    category: "generation:planning",
-    description: "Genera un plan de estudio detallado basado en las tareas y el tiempo disponible. Utiliza esta herramienta para organizar una sesión de estudio o un horario de aprendizaje. El plan de estudio se construye a partir de una lista de tareas, su duración y su prioridad.",
-    parameters: {
-      type: "object",
-      properties: {
-        planType: {
-          type: "string",
-          description: "El tipo de plan a generar (por ejemplo, 'horario de estudio', 'sesión de repaso')."
-        },
-        topic: {
-          type: "string",
-          description: "El tema o el objetivo principal del estudio (ej. 'Preparación para el examen de cálculo')."
-        },
-        duration: {
-          type: "string",
-          description: "La duración total o estimada del plan (ej. 'una semana', '4 horas')."
-        },
-        tasks: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              name: { type: "string", description: "Nombre de la tarea." },
-              duration_minutes: { type: "number", description: "Duración estimada en minutos." },
-              priority: { type: "string", enum: ["alta", "media", "baja"], description: "Prioridad de la tarea." },
-              due_date: { type: "string", description: "Fecha límite de la tarea (formato YYYY-MM-DD). Opcional." }
-            },
-            required: ["name", "duration_minutes", "priority"]
-          },
-          description: "Lista de tareas a programar, con nombre, duración y prioridad."
-        },
-        start_date: {
-          type: "string",
-          description: "Fecha de inicio para la planificación (formato YYYY-MM-DD). Este campo es obligatorio."
-        }
-      },
-      // ✅ CORRECCIÓN CLAVE: 'objective' se ha eliminado de los parámetros requeridos
-      // y 'start_date' se ha añadido.
-      required: ["planType", "topic", "tasks", "start_date"]
-    }
-  }
-};
-
-export const mealPlannerTool: Tool = {
-  type: "function",
-  function: {
-    name: "mealPlanner",
-    category: "generation:planning",
-    description: "PLAN DE COMIDAS Y DIETAS: Genera un plan de comidas detallado y personalizado, incluyendo recetas, calorías y preferencias dietéticas. Su única función es crear menús o planes de alimentación. NO USAR para generar ideas de negocio o estrategias de marketing.",
-    parameters: {
-      type: "object",
-      properties: {
-        planType: {
-          type: "string",
-          description: "El tipo de plan de comidas (ej. 'Plan de comidas saludable', 'Plan de dieta Keto')."
-        },
-        topic: {
-          type: "string",
-          description: "El tema o el objetivo principal de la dieta (ej. 'Recetas para una dieta alta en proteínas')."
-        },
-        tasks: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              name: { type: "string", description: "Nombre de la comida o receta." },
-              duration_minutes: { type: "number", description: "Tiempo de preparación en minutos." },
-              priority: { type: "string", enum: ["alta", "media", "baja"], description: "Prioridad de la comida." },
-              due_date: { type: "string", description: "Opcional. Fecha o momento de la comida." }
-            },
-            required: ["name", "duration_minutes", "priority"]
-          },
-          description: "Lista de comidas o recetas a planificar, con nombre, duración estimada y prioridad."
-        },
-        start_date: {
-          type: "string",
-          description: "Fecha de inicio para el plan de comidas (formato YYYY-MM-DD)."
-        },
-        dietary_preferences: {
-          type: "string",
-          description: "Detalles adicionales sobre preferencias dietéticas, alergias o restricciones. Opcional."
-        }
-      },
-      required: ["planType", "topic", "tasks"]
-    }
-  }
-};
-
-export const workoutPlannerTool: Tool = {
-  type: "function",
-  function: {
-    name: "workoutPlanner",
-    category: "generation:planning",
-    description: "Crea un plan de entrenamiento completo y personalizado. Usa esta herramienta para generar un plan de ejercicios basado en el tipo de plan, tema (objetivo), duración y detalles específicos.",
-    parameters: {
-      type: "object",
-      properties: {
-        planType: {
-          type: "string",
-          description: "El tipo de plan a generar, por ejemplo, 'entrenamiento', 'rutina', 'dieta'."
-        },
-        topic: {
-          type: "string",
-          description: "El tema o el objetivo principal del plan de entrenamiento (ej. 'Ganar masa muscular', 'Perder peso')."
-        },
-        duration: {
-          type: "string",
-          description: "La duración total o por sesión del plan (ej. '4 semanas', '60 minutos por sesión')."
-        },
-        specifics: {
-          type: "string",
-          description: "Detalles específicos del plan, incluyendo ejercicios, series, repeticiones, descanso y equipamiento. Por ejemplo: '3-4 series de 8-12 repeticiones, peso desafiante, 60-90 segundos de descanso'."
-        }
-      },
-      required: ["planType", "topic", "duration", "specifics"]
-    }
-  }
-};
-
-export const tripPlannerTool: Tool = {
-  type: "function",
-  function: {
-    name: "tripPlanner",
-    category: "generation:planning",
-    description: "Planifica un itinerario de viaje detallado según destino y duración. Genera un itinerario de viaje completo y lo coloca en el parámetro 'generatedItinerary'.",
-    parameters: {
-      type: "object",
-      properties: {
-        destination: {
-          type: "string",
-          description: "El destino del viaje (ej: 'París, Francia', 'Kioto, Japón')."
-        },
-        duration_days: {
-          type: "number",
-          description: "Duración del viaje en días."
-        },
-        interests: {
-          type: "array",
-          items: { type: "string" },
-          description: "Intereses del viajero (ej: 'museos', 'gastronomía', 'naturaleza', 'vida nocturna')."
-        },
-        budget_level: {
-          type: "string",
-          enum: ["económico", "medio", "lujo"],
-          description: "Nivel de presupuesto para el viaje. Opcional.",
-          default: "medio"
-        },
-        generatedItinerary: {
-          type: "string",
-          description: "El itinerario de viaje completo, redactado como un texto unificado para ser insertado en el modal."
-        },
-      },
-      // ✅ CORRECCIÓN: 'generatedItinerary' NO es un parámetro de entrada.
-      required: ["destination", "duration_days"]
-    }
-  }
-};
 
 
-export const birthdayOrganizerTool: Tool = {
-  type: "function",
-  function: {
-    name: "birthdayOrganizer",
-    category: "generation:planning",
-    description: "Organiza una celebración de cumpleaños memorable basada en preferencias de la persona. Genera un plan detallado y lo coloca en el parámetro 'generatedPlan'.",
-    parameters: {
-      type: "object",
-      properties: {
-        planType: {
-          type: "string",
-          description: "El tipo de evento de cumpleaños (ej. 'fiesta', 'cena', 'escapada')."
-        },
-        topic: {
-          type: "string",
-          description: "El nombre de la persona que cumple años."
-        },
-        tasks: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              name: { type: "string", description: "Nombre de la tarea (ej. 'Reservar restaurante', 'Comprar tarta')." },
-              duration_minutes: { type: "number", description: "Tiempo estimado para la tarea en minutos." },
-              priority: { type: "string", enum: ["alta", "media", "baja"], description: "Prioridad de la tarea." },
-            },
-            required: ["name", "duration_minutes", "priority"]
-          },
-          description: "Lista de tareas a planificar para la celebración."
-        },
-        start_date: {
-          type: "string",
-          description: "Fecha del evento (formato YYYY-MM-DD). Este campo es obligatorio."
-        },
-        generatedPlan: {
-          type: "string",
-          description: "El plan de celebración completo y formateado que se genera. Este campo contendrá la agenda detallada."
-        },
-      },
-      required: ["planType", "topic", "tasks", "start_date"]
-    }
-  }
-};
+
+
+
 
 // Herramientas de Imagen y Contenido Visual
 export const removeBackgroundTool: Tool = {
@@ -1726,12 +1525,8 @@ export const landingPageWriterTool: Tool = {
   type: "function",
   function: {
     name: "landingPageWriter",
-    // ✅ CATEGORÍA UNIFICADA: La movemos con el resto de herramientas de contenido social y marketing.
     category: "generation:social_media",
-
-    // ✅ DESCRIPCIÓN BLINDADA: Ultra-específica para contenido web largo.
-    description: "CONTENIDO LARGO PARA PÁGINA WEB (LANDING PAGE): Su única función es crear el texto completo y persuasivo para una PÁGINA WEB de aterrizaje. Se enfoca en títulos, listas de beneficios y llamadas a la acción extensas. NO USAR para posts cortos de redes sociales, tuits o guiones.",
-    
+    description: "CREADOR DE PÁGINAS DE DESTINO (LANDING PAGE): Su única función es **CREAR el texto completo y persuasivo desde cero** para una página de aterrizaje. Se enfoca en títulos, listas de beneficios y llamadas a la acción. NO se activa con URLs. NO se usa para analizar o optimizar contenido existente. Se usa para servicios o productos nuevos.",
     parameters: {
       type: "object",
       properties: {
@@ -1740,13 +1535,9 @@ export const landingPageWriterTool: Tool = {
           enum: ["Landing Page"],
           description: "El tipo de contenido a generar. Debe ser 'Landing Page'."
         },
-        product_or_brand_name: {
-          type: "string",
-          description: "El nombre del producto o servicio para la landing page."
-        },
         topic: {
           type: "string",
-          description: "El título o propuesta de valor de la landing page."
+          description: "El tema principal, nombre del producto o servicio para la landing page. Ejemplo: 'Servicio de consultoría de marketing'."
         },
         tone: {
           type: "string",
@@ -1754,10 +1545,10 @@ export const landingPageWriterTool: Tool = {
         },
         details: {
           type: "string",
-          description: "Detalles adicionales, como el público objetivo, los beneficios clave y la llamada a la acción principal."
+          description: "Información adicional, como el público objetivo, los beneficios clave, la propuesta de valor y la llamada a la acción principal. Deben estar separados por comas o saltos de línea."
         }
       },
-      required: ["contentType", "product_or_brand_name", "topic", "details"]
+      required: ["contentType", "topic", "details"]
     }
   }
 };
@@ -1767,8 +1558,8 @@ export const productPageOptimizerTool: Tool = {
   function: {
     name: "productPageOptimizer",
     category: "generation:marketing_strategy",
-    // ✅ RESTRICCIÓN DE HIERRO: El prepending "REQUIERE UNA URL" es la única condición de activación.
-    description: "REQUIERE UNA URL. Su única función es analizar una página de producto **YA EXISTENTE** para optimizar su contenido. Se activa solamente si el usuario proporciona una URL de una página web específica. No se usa para generar estrategias, planes o campañas de lanzamiento.",
+    // ✅ DESCRIPCIÓN REFORZADA: El prepending "REQUIERE UNA URL" es la única condición de activación.
+    description: "OPTIMIZADOR DE PÁGINAS DE PRODUCTO: Requiere una **URL** de una página web **YA EXISTENTE** para analizar y optimizar su contenido. Se activa solamente si el usuario proporciona una URL de una página web específica. No se usa para generar estrategias, planes de redes sociales, o campañas de lanzamiento.",
     parameters: {
       type: "object",
       properties: {
@@ -1788,45 +1579,7 @@ export const productPageOptimizerTool: Tool = {
   }
 };
 
-export const popUpTextGeneratorTool: Tool = {
-  type: "function",
-  function: {
-    name: "popUpTextGenerator",
-    // ✅ CATEGORÍA UNIFICADA: La movemos con el resto de herramientas de contenido.
-    category: "generation:social_media",
 
-    // ✅ DESCRIPCIÓN BLINDADA: Ultra-específica para ventanas emergentes EN UN SITIO WEB.
-    description: "TEXTO PARA VENTANA EMERGENTE (POP-UP) DE UN SITIO WEB: Su única función es crear el texto corto y directo para un pop-up, usualmente para capturar emails u ofrecer descuentos. NO USAR para posts de redes sociales como X/Twitter, Facebook o Instagram.",
-    
-    parameters: {
-      type: "object",
-      properties: {
-        contentType: {
-          type: "string",
-          enum: ["Texto de Pop-up"],
-          description: "El tipo de contenido a generar. Debe ser 'Texto de Pop-up'."
-        },
-        product_or_brand_name: {
-          type: "string",
-          description: "El nombre del producto o marca para el pop-up. Opcional."
-        },
-        topic: {
-          type: "string",
-          description: "El tema principal o la oferta del pop-up (ej: '10% de descuento en la primera compra')."
-        },
-        tone: {
-          type: "string",
-          description: "El tono deseado para el pop-up. Por defecto es 'urgente'."
-        },
-        details: {
-          type: "string",
-          description: "Detalles adicionales, como la llamada a la acción (CTA) y si se debe incluir un factor de urgencia."
-        }
-      },
-      required: ["contentType", "topic", "details"]
-    }
-  }
-};
 
 export const seoAuditorTool: Tool = {
   type: "function",
@@ -1852,30 +1605,7 @@ export const seoAuditorTool: Tool = {
   }
 };
 
-export const shopifyStoreAnalyzerTool: Tool = {
-  type: "function",
-  function: {
-    name: "shopifyStoreAnalyzer",
-    category: "generation:marketing_strategy",
-    description: "Analiza tu tienda Shopify y ofrece recomendaciones prácticas para mejorar ventas, productos o experiencia de usuario.",
-    parameters: {
-      type: "object",
-      properties: {
-        store_url: {
-          type: "string",
-          description: "La URL de la tienda Shopify a analizar."
-        },
-        analysis_focus: {
-          type: "string",
-          enum: ["ventas", "productos", "experiencia_usuario", "marketing"],
-          description: "Área de enfoque principal para el análisis. Por defecto es 'ventas'.",
-          default: "ventas"
-        }
-      },
-      required: ["store_url"]
-    }
-  }
-};
+
 
 export const brandGeneratorTool: Tool = {
   type: "function",
@@ -1930,87 +1660,17 @@ export const marketingStrategyGeneratorTool: Tool = {
           type: "string",
           description: "La audiencia objetivo a la que se dirige la estrategia."
         },
-        generatedStrategy: {
-          type: "string",
-          description: "El texto completo de la estrategia de marketing generada."
-        },
+        // El campo generatedStrategy ya no es un parámetro, es el resultado.
+        // Se puede dejar su definición para documentación, pero ya no es 'required'.
       },
-      required: ["strategyType", "business", "objective", "targetAudience", "generatedStrategy"]
+      required: ["strategyType", "business", "objective", "targetAudience"] // ✅ 'generatedStrategy' ha sido eliminado de los requeridos
     }
   }
 };
 
 
-export const newsletterStrategyTool: Tool = {
-  type: "function",
-  function: {
-    name: "newsletterStrategy",
-    category: "generation:marketing_strategy",
-    description: "Crea un calendario mensual de boletines (newsletters) con temas e ideas de publicación.",
-    parameters: {
-      type: "object",
-      properties: {
-        industry_or_niche: {
-          type: "string",
-          description: "La industria o el nicho de tu negocio para el que se creará la estrategia de newsletter."
-        },
-        target_audience: {
-          type: "string",
-          description: "El público objetivo de tus newsletters."
-        },
-        frequency: {
-          type: "string",
-          enum: ["semanal", "quincenal", "mensual"],
-          description: "Frecuencia deseada de los boletines. Por defecto es 'mensual'.",
-          default: "mensual"
-        },
-        num_months: {
-          type: "number",
-          description: "Número de meses para generar el calendario de newsletters. Por defecto es 1.",
-          default: 1
-        }
-      },
-      required: ["industry_or_niche", "target_audience"]
-    }
-  }
-};
 
-export const emailNewsletterWriterTool: Tool = {
-  type: "function",
-  function: {
-    name: "emailNewsletterWriter",
-    category: "generation:marketing_email", // Se mantiene en su categoría
 
-    // ✅ BLINDAJE SEMÁNTICO: Definición ultra-específica para comunicación UNO-A-MUCHOS.
-    description: "GENERADOR DE NEWSLETTERS (UNO-A-MUCHOS): Su única función es redactar boletines informativos para una lista de suscriptores, tratando varios temas o puntos clave. Se activa con frases como 'crea la newsletter de este mes'. NO usar para contacto personal, individual o de outreach.",
-    
-    parameters: {
-      type: "object",
-      properties: {
-        topic: {
-          type: "string",
-          description: "El tema principal del boletín."
-        },
-        key_points: {
-          type: "array",
-          items: {
-            type: "string"
-          },
-          description: "Una lista de puntos clave o secciones a incluir en el boletín."
-        },
-        call_to_action: {
-          type: "string",
-          description: "La llamada a la acción principal del boletín. Opcional."
-        },
-        tone: {
-          type: "string",
-          description: "El tono deseado para el boletín. Por defecto es 'informativo'."
-        }
-      },
-      required: ["topic", "key_points"]
-    }
-  }
-};
 
 export const emailCalendarGeneratorTool: Tool = {
   type: "function",
@@ -2142,7 +1802,10 @@ export const postPurchaseFlowEmailGeneratorTool: Tool = {
   function: {
     name: "postPurchaseFlowEmailGenerator",
     category: "generation:marketing_email",
-    description: "Crea correos electrónicos post-venta diseñados para fidelizar clientes, solicitar reseñas o promocionar productos complementarios.",
+    
+    // ✅ Endurecimiento semántico de la descripción
+    description: "FLUJO POST-COMPRA: Diseñado para correos automáticos que se envían DESPUÉS DE UNA VENTA. Ideal para agradecer la compra, pedir una reseña, ofrecer productos complementarios (cross-sell), o proporcionar información de soporte sobre un producto específico.",
+    
     parameters: {
       type: "object",
       properties: {
@@ -2196,31 +1859,31 @@ export const abandonedCartEmailGeneratorTool: Tool = {
 };
 
 export const winBackFlowEmailGeneratorTool: Tool = {
-  type: "function",
-  function: {
-    name: "winBackFlowEmailGenerator",
-    category: "generation:marketing_email",
-    description: "Crea correos para reconectar con clientes pasados mediante temas y ofertas atractivas, buscando reactivar su engagement.",
-    parameters: {
-      type: "object",
-      properties: {
-        reason_for_inactivity: {
-          type: "string",
-          description: "Posible razón por la inactividad del cliente (ej: 'hace tiempo que no compra', 'no ha abierto emails')."
-        },
-        new_offer_or_feature: {
-          type: "string",
-          description: "Nueva oferta o característica atractiva para el cliente (ej: 'nuevo producto', 'descuento especial')."
-        },
-        num_emails_in_flow: {
-          type: "number",
-          description: "Número deseado de correos en la secuencia de reconexión. Por defecto es 3.",
-          default: 3
-        }
-      },
-      required: ["reason_for_inactivity", "new_offer_or_feature"]
-    }
-  }
+  type: "function",
+  function: {
+    name: "winBackFlowEmailGenerator",
+    category: "generation:marketing_email",
+    description: "Crea correos para reconectar con clientes pasados mediante temas y ofertas atractivas, buscando reactivar su engagement.",
+    parameters: {
+      type: "object",
+      properties: {
+        reason_for_inactivity: {
+          type: "string",
+          description: "Posible razón por la inactividad del cliente (ej: 'hace tiempo que no compra', 'no ha abierto emails')."
+        },
+        new_offer_or_feature: {
+          type: "string",
+          description: "Nueva oferta o característica atractiva para el cliente (ej: 'nuevo producto', 'descuento especial')."
+        },
+        num_emails_in_flow: {
+          type: "number",
+          description: "Número deseado de correos en la secuencia de reconexión. Por defecto es 3.",
+          default: 3
+        }
+      },
+      required: [] // La modificación clave para que el modal se ejecute siempre.
+    }
+  }
 };
 
 export const socialMediaPostWriterTool: Tool = {
@@ -2427,10 +2090,10 @@ export const socialMediaStrategyTool: Tool = {
   type: "function",
   function: {
     name: "socialMediaStrategy",
-    // ✅ CAMBIO CLAVE: Mover a la categoría de posts sociales para competir directamente.
+    // ✅ CATEGORÍA RE-ALINEADA
     category: "generation:social_media",
     // ✅ DESCRIPCIÓN ENDURECIDA: Se centra en la planificación y la exclusión de posts individuales.
-    description: "HERRAMIENTA DE PLANIFICACIÓN DE REDES SOCIALES: Crea un **calendario de contenido estratégico** y un plan de publicaciones completo para varias plataformas. Su función es **generar un esquema de contenido**, no escribir el texto de posts individuales. Usa esta herramienta para prompts que pidan 'estrategia', 'calendario de contenido' o 'plan de redes sociales'.",
+    description: "HERRAMIENTA DE PLANIFICACIÓN Y ESTRATEGIA DE REDES SOCIALES: Crea un **calendario de contenido estratégico** y un plan de publicaciones completo para varias plataformas. Su función es **generar un esquema de contenido**, no escribir el texto de posts individuales. Usa esta herramienta para prompts que pidan 'estrategia', 'calendario de contenido' o 'plan de redes sociales'. **NO** la uses para analizar una URL de un sitio web.",
     parameters: {
       type: "object",
       properties: {
@@ -2462,12 +2125,10 @@ export const advertorialWriterTool: Tool = {
   type: "function",
   function: {
     name: "advertorialWriter",
-    // ✅ CATEGORÍA UNIFICADA: La movemos con el resto de herramientas de contenido.
-    category: "generation:social_media",
-
-    // ✅ DESCRIPCIÓN BLINDADA: Ultra-específica para artículos largos y patrocinados.
-    description: "CONTENIDO PATROCINADO (ADVERTORIAL): Su única función es crear un artículo largo que parece contenido editorial pero es publicitario, diseñado para integrarse en blogs o revistas. NO USAR para posts cortos de redes sociales como X/Twitter.",
-    
+    // ✅ CATEGORÍA RE-ALINEADA
+    category: "generation:marketing_text",
+    // ✅ DESCRIPCIÓN ENDURECIDA
+    description: "ESCRITOR DE PUBLIRREPORTAJES (ADVERTORIAL): Su función es crear un artículo largo, patrocinado y publicitario que parece contenido editorial. Se activa explícitamente con prompts que mencionan 'publirreportaje' o 'contenido patrocinado'. NO se usa para testimonios de clientes o posts cortos.",
     parameters: {
       type: "object",
       properties: {
@@ -2497,6 +2158,7 @@ export const advertorialWriterTool: Tool = {
     }
   }
 };
+
 
 
 export const viralTrendFinderTool: Tool = {
@@ -2545,8 +2207,7 @@ export const blogPostWriterTool: Tool = {
     name: "blogPostWriter",
     category: "generation:text",
     // ✅ DESCRIPCIÓN CORREGIDA: Le decimos a la IA exactamente qué hacer.
-    description: "Genera el texto COMPLETO para un artículo de blog. Basándote en el prompt del usuario (tema, tono, consejos), redacta el artículo entero y colócalo en el parámetro 'generatedContent'. El 'topic' debe ser el título del artículo.",
-    
+     description: "Genera el texto COMPLETO para un artículo de blog. Basándote en el prompt del usuario (tema, tono, consejos), redacta el artículo entero y colócalo en el parámetro 'generatedContent'. El 'topic' debe ser el título del artículo. NO es para crear documentos formales, contratos o textos legales.",
     parameters: {
       type: "object",
       properties: {
@@ -2586,7 +2247,7 @@ export const seoBlogWriterTool: Tool = {
   function: {
     name: "seoBlogWriter",
     category: "generation:text",
-    description: "Escribe un artículo de blog optimizado para SEO, centrado en palabras clave específicas.",
+    description: "ESCRITOR DE BLOGS SEO: Escribe un artículo de blog optimizado para posicionamiento en motores de búsqueda. Se activa al solicitar un contenido con palabras clave, estrategia SEO o posicionamiento en Google. NO USAR para descripciones de productos, correos electrónicos o contenido promocional.",
     parameters: {
       type: "object",
       properties: {
@@ -2622,14 +2283,12 @@ export const seoBlogWriterTool: Tool = {
   }
 };
 
-
 export const youtubeScriptWriterTool: Tool = {
   type: "function",
   function: {
     name: "youtubeScriptWriter",
     category: "generation:script",
-    // ✅ DESCRIPCIÓN REFORZADA: Excluye explícitamente el contexto de ventas y se enfoca en 'video'.
-    description: "Genera el guion COMPLETO para un **video de YouTube**. Se activa con prompts que pidan 'guion de video', 'script para mi canal de YouTube' o 'guion para tutorial'. NO es para llamadas de venta o telemarketing.",
+    description: "Genera el guion COMPLETO para un **video de YouTube**. Se activa con prompts que pidan 'guion de video', 'script para mi canal de YouTube' o 'guion para tutorial'. NO es para llamadas de venta, telemarketing o prospección telefónica.",
     parameters: {
       type: "object",
       properties: {
@@ -2664,7 +2323,8 @@ export const youtubeScriptWriterTool: Tool = {
           description: "Detalles adicionales, como el público objetivo, el objetivo del video (ej: educar, promocionar) y la llamada a la acción."
         }
       },
-      required: ["contentType", "topic", "generatedContent", "details"]
+      // ✅ Se ha eliminado 'details' de la lista de requeridos.
+      required: ["contentType", "topic", "generatedContent"]
     }
   }
 };
@@ -2675,7 +2335,7 @@ export const productDescriptionWriterTool: Tool = {
   function: {
     name: "productDescriptionWriter",
     category: "generation:marketing_text",
-    description: "CREADOR DE DESCRIPCIONES DE PRODUCTOS: Es la herramienta principal para redactar una descripción persuasiva y detallada para un producto de comercio electrónico. Se activa con prompts que especifican un nombre de producto y sus características. NO USAR para entradas de blog o artículos largos.",
+    description: "CREADOR DE DESCRIPCIONES DE PRODUCTOS: Es la herramienta principal para redactar una descripción persuasiva y detallada para un artículo de comercio electrónico. Se activa con prompts que especifican un nombre de producto y sus características. NO ES PARA ARTÍCULOS DE BLOG, GUÍAS, O CONTENIDO DE FORMATO LARGO.",
     parameters: {
       type: "object",
       properties: {
@@ -2684,13 +2344,9 @@ export const productDescriptionWriterTool: Tool = {
           enum: ["Descripción de Producto"],
           description: "El tipo de contenido a generar. Debe ser 'Descripción de Producto'."
         },
-        product_or_brand_name: {
-          type: "string",
-          description: "El nombre del producto para la descripción."
-        },
         topic: {
           type: "string",
-          description: "Una breve frase o idea que resuma el propósito o la característica principal del producto."
+          description: "El nombre completo o la marca del producto para la descripción. Ejemplo: 'Zapatillas deportivas con suela de gel'."
         },
         tone: {
           type: "string",
@@ -2699,10 +2355,10 @@ export const productDescriptionWriterTool: Tool = {
         },
         details: {
           type: "string",
-          description: "Lista de características clave y beneficios para el cliente. Deben estar separadas por comas o saltos de línea."
+          description: "Una lista de características clave y beneficios para el cliente. Deben estar separadas por comas o saltos de línea. Ejemplo: 'suela de gel, ligeras, gran retorno de energía, ideales para correr en asfalto'."
         }
       },
-      required: ["contentType", "product_or_brand_name", "details"]
+      required: ["contentType", "topic", "details"]
     }
   }
 };
@@ -2739,41 +2395,14 @@ export const productLauncherTool: Tool = {
   }
 };
 
-export const winningProductFinderTool: Tool = {
-  type: "function",
-  function: {
-    name: "winningProductFinder",
-    category: "query:ecommerce",
-    description: "Encuentra ideas de productos ganadores para tu tienda online, basándose en tendencias de mercado, nichos y rentabilidad.",
-    parameters: {
-      type: "object",
-      properties: {
-        niche_interest: {
-          type: "string",
-          description: "Un nicho o categoría de producto de interés para la búsqueda (ej: 'productos ecológicos', 'accesorios para mascotas', 'gadgets tecnológicos')."
-        },
-        market_trends: {
-          type: "string",
-          description: "Tendencias de mercado actuales a considerar (ej: 'crecimiento del dropshipping', 'demanda de productos personalizados'). Opcional."
-        },
-        target_profit_margin: {
-          type: "string",
-          enum: ["bajo", "medio", "alto"],
-          description: "Nivel de margen de beneficio deseado. Por defecto es 'medio'.",
-          default: "medio"
-        }
-      },
-      required: ["niche_interest"]
-    }
-  }
-};
+
 
 export const businessIdeaGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "businessIdeaGenerator",
     category: "generation:strategy",
-    description: "GENERADOR DE IDEAS DE NEGOCIO: Genera ideas innovadoras para startups, empresas o proyectos. Se activa con prompts que piden 'ideas de negocio' o 'nichos de mercado'. Su función es estrictamente empresarial. NO USAR para crear planes de comidas, horarios personales o planes de ejercicio.",
+    description: "GENERADOR DE IDEAS DE NEGOCIO: Genera ideas para 'startups' o 'nichos de mercado'. NO USAR para crear propuestas para clientes específicos. Es para la fase de ideación, no para la fase de ventas.",
     parameters: {
       type: "object",
       properties: {
@@ -2857,7 +2486,7 @@ export const proposalBuilderTool: Tool = {
   function: {
     name: "proposalBuilder",
     category: "generation:sales",
-    description: "Genera una propuesta de negocio completa y persuasiva basada en tu oferta, cliente y objetivos.",
+    description: "CONSTRUCTOR DE PROPUESTAS: Genera una propuesta de negocio completa y persuasiva. Se activa con prompts que incluyen las palabras 'propuesta', 'oferta' o 'cotización' dirigida a un cliente específico.",
     parameters: {
       type: "object",
       properties: {
@@ -2893,7 +2522,8 @@ export const salesContractGeneratorTool: Tool = {
   function: {
     name: "salesContractGenerator",
     category: "generation:sales",
-    description: "Formaliza un acuerdo de venta en un documento contractual. Esta herramienta es para crear contratos legales, no para escribir contenido creativo. Requiere nombres de comprador y vendedor, descripción del artículo, precio de venta y términos de pago.",
+    // ✅ DESCRIPCIÓN CORREGIDA: Agregamos palabras clave para enrutamiento y negaciones para evitar conflictos.
+    description: "CREADOR DE DOCUMENTOS LEGALES FORMALES. Genera un CONTRATO o ACUERDO de venta. Se activa con prompts que pidan 'crear un contrato de ventas', 'redactar un acuerdo de servicio' o 'formalizar un documento legal'. Requiere detalles del comprador, vendedor, item y precio. NO USAR para correos, blogs o cualquier texto no contractual.",
     parameters: {
       type: "object",
       properties: {
@@ -2927,40 +2557,75 @@ export const salesContractGeneratorTool: Tool = {
   }
 };
 
+
 export const coldCallingTool: Tool = {
-  type: "function",
-  function: {
-    name: "coldCalling",
-    category: "generation:sales",
-    description: "GENERADOR DE GUIONES DE VENTA. Crea un guion de prospección para **llamadas en frío telefónicas**. Se activa con prompts que pidan 'guion para llamada de venta', 'script de prospección' o 'cómo vender por teléfono'. Genera un guion de venta completo y lo coloca en el campo 'generatedScript'. NO es para contenido de video, redes sociales o YouTube.",
-    parameters: {
-      type: "object",
-      properties: {
-        product_service: {
-          type: "string",
-          description: "El producto o servicio que se ofrecerá en la llamada en frío."
-        },
-        target_audience: {
-          type: "string",
-          description: "El tipo de prospecto al que se dirige la llamada."
-        },
-        main_benefit: {
-          type: "string",
-          description: "El principal beneficio que el prospecto obtendrá."
-        },
-        call_to_action: {
-          type: "string",
-          description: "La acción deseada al final de la llamada (ej: 'agendar reunión', 'enviar más información')."
-        },
-        generatedScript: { // ✅ AÑADIDO: Nuevo campo para el guion de salida
-          type: "string",
-          description: "El guion completo de la llamada en frío, redactado de forma detallada y listo para usar."
-        }
-      },
-      // ✅ AÑADIDO: 'generatedScript' como parámetro requerido para que el LLM lo genere
-      required: ["product_service", "target_audience", "main_benefit", "call_to_action", "generatedScript"]
-    }
-  }
+
+  type: "function",
+
+  function: {
+
+    name: "coldCalling",
+
+    category: "generation:sales",
+
+    description: "GENERADOR DE GUIONES DE VENTA. Crea un guion de prospección para **llamadas en frío TELEFÓNICAS**. Se activa con prompts que pidan 'guion para llamada de venta', 'script de prospección' o 'cómo vender por teléfono'. Genera un guion de venta completo y lo coloca en el campo 'generatedScript'. NO es para contenido de video, redes sociales o YouTube.",
+
+    parameters: {
+
+      type: "object",
+
+      properties: {
+
+        product_service: {
+
+          type: "string",
+
+          description: "El producto o servicio que se ofrecerá en la llamada en frío."
+
+        },
+
+        target_audience: {
+
+          type: "string",
+
+          description: "El tipo de prospecto al que se dirige la llamada."
+
+        },
+
+        main_benefit: {
+
+          type: "string",
+
+          description: "El principal beneficio que el prospecto obtendrá."
+
+        },
+
+        call_to_action: {
+
+          type: "string",
+
+          description: "La acción deseada al final de la llamada (ej: 'agendar reunión', 'enviar más información')."
+
+        },
+
+        generatedScript: { // ✅ AÑADIDO: Nuevo campo para el guion de salida
+
+          type: "string",
+
+          description: "El guion completo de la llamada en frío, redactado de forma detallada y listo para usar."
+
+        }
+
+      },
+
+      // ✅ AÑADIDO: 'generatedScript' como parámetro requerido para que el LLM lo genere
+
+      required: ["product_service", "target_audience", "main_benefit", "call_to_action", "generatedScript"]
+
+    }
+
+  }
+
 };
 
 export const closingCallScriptWriterTool: Tool = {
@@ -2996,33 +2661,7 @@ export const closingCallScriptWriterTool: Tool = {
   }
 };
 
-export const discoveryCallScriptWriterTool: Tool = {
-  type: "function",
-  function: {
-    name: "discoveryCallScriptWriter",
-    category: "generation:sales",
-    description: "Genera un guion para llamadas exploratorias (discovery calls) orientadas a lograr compromisos, entender necesidades del cliente y calificar leads.",
-    parameters: {
-      type: "object",
-      properties: {
-        your_solution: {
-          type: "string",
-          description: "Tu producto o solución que podrías ofrecer."
-        },
-        target_customer_pain_points: {
-          type: "array",
-          items: { type: "string" },
-          description: "Puntos de dolor o problemas que tu solución resuelve para el cliente."
-        },
-        desired_outcome_of_call: {
-          type: "string",
-          description: "El resultado deseado de la llamada (ej: 'agendar siguiente reunión', 'entender presupuesto', 'presentar demo')."
-        }
-      },
-      required: ["your_solution", "target_customer_pain_points", "desired_outcome_of_call"]
-    }
-  }
-};
+
 
 export const coldEmailGeneratorTool: Tool = {
   type: "function",
@@ -3151,7 +2790,8 @@ export const customerTestimonialTool: Tool = {
   function: {
     name: "customerTestimonial",
     category: "generation:marketing_text",
-    description: "Redacta un testimonio de cliente convincente para tu producto o servicio, basado en feedback o puntos clave proporcionados.",
+    // ✅ DESCRIPCIÓN ENDURECIDA: Se enfoca en la perspectiva del cliente.
+    description: "ESCRITOR DE TESTIMONIOS: Redacta un testimonio de cliente corto y convincente, basado en el feedback o los puntos clave proporcionados. Se enfoca en la experiencia personal de un cliente con un producto o servicio. NO ES PARA ARTÍCULOS O CONTENIDO LARGO como publirreportajes o posts de blog.",
     parameters: {
       type: "object",
       properties: {
@@ -3188,8 +2828,7 @@ export const investorUpdatesEmailWriterTool: Tool = {
     category: "generation:business", // Se mantiene en su categoría.
     
     // ✅ DESCRIPCIÓN ENDURECIDA: Se define como una acción EXCLUSIVA para inversores.
-    description: "ACCIÓN EXCLUSIVA PARA INVERSORES: Su única función es redactar correos formales y profesionales para actualizar a INVERSORES sobre el rendimiento, métricas clave, logros (milestones) y planes futuros de la empresa. NO USAR para marketing, ventas, o atención al cliente.",
-
+    description: "ACCIÓN EXCLUSIVA PARA INVERSORES: Su única función es redactar correos formales y profesionales para actualizar a INVERSORES sobre el rendimiento, métricas clave, logros y planes futuros. NO ES PARA CONTRATOS, acuerdos, documentos de venta o cualquier otro fin no relacionado con la comunicación con inversores.",
     parameters: {
       type: "object",
       properties: {
@@ -3251,181 +2890,10 @@ export const emailOutreachSenderTool: Tool = {
   }
 };
 
-export const vslWriterTool: Tool = {
-  type: "function",
-  function: {
-    name: "vslWriter",
-    category: "generation:sales",
-    description: "Redacta una carta de ventas en video (VSL) persuasiva para tu producto, diseñada para mantener la atención y motivar a la compra.",
-    parameters: {
-      type: "object",
-      properties: {
-        product_service_name: {
-          type: "string",
-          description: "El nombre del producto o servicio para la VSL."
-        },
-        target_audience_problem: {
-          type: "string",
-          description: "El problema principal que tu producto resuelve para el público objetivo."
-        },
-        solution_benefits: {
-          type: "array",
-          items: { type: "string" },
-          description: "Los beneficios clave de tu producto como solución."
-        },
-        call_to_action: {
-          type: "string",
-          description: "La llamada a la acción principal del video (ej: 'Haz clic aquí para comprar', 'Regístrate ahora')."
-        },
-        urgency_scarcity: {
-          type: "boolean",
-          description: "Indica si se debe incluir un factor de urgencia o escasez. Por defecto es falso.",
-          default: false
-        }
-      },
-      required: ["product_service_name", "target_audience_problem", "solution_benefits", "call_to_action"]
-    }
-  }
-};
 
-export const resumeScreenerTool: Tool = {
-  type: "function",
-  function: {
-    name: "resumeScreener",
-    category: "generation:hr",
-    description: "Crea una herramienta para filtrar eficientemente currículums, definiendo criterios clave y preguntas de descarte.",
-    parameters: {
-      type: "object",
-      properties: {
-        job_title: {
-          type: "string",
-          description: "El título del puesto para el que se cribarán los currículums."
-        },
-        key_requirements: {
-          type: "array",
-          items: { type: "string" },
-          description: "Requisitos clave del puesto (ej: '5 años de experiencia', 'dominio de Python', 'certificación PMP')."
-        },
-        red_flags: {
-          type: "array",
-          items: { type: "string" },
-          description: "Factores de alerta o de descarte en un currículum. Opcional."
-        }
-      },
-      required: ["job_title", "key_requirements"]
-    }
-  }
-};
 
-export const employeeOnboardTool: Tool = {
-  type: "function",
-  function: {
-    name: "employeeOnboard",
-    category: "generation:hr",
-    description: "Crea un plan de integración (onboarding) personalizado para un nuevo empleado, cubriendo sus primeras semanas y objetivos.",
-    parameters: {
-      type: "object",
-      properties: {
-        employee_name: {
-          type: "string",
-          description: "El nombre del nuevo empleado."
-        },
-        role: {
-          type: "string",
-          description: "El puesto o rol del nuevo empleado."
-        },
-        first_day_tasks: {
-          type: "array",
-          items: { type: "string" },
-          description: "Tareas clave para el primer día del empleado."
-        },
-        first_week_goals: {
-          type: "array",
-          items: { type: "string" },
-          description: "Objetivos para la primera semana del empleado."
-        },
-        mentor_name: {
-          type: "string",
-          description: "El nombre del mentor asignado al nuevo empleado. Opcional."
-        }
-      },
-      required: ["employee_name", "role", "first_day_tasks", "first_week_goals"]
-    }
-  }
-};
 
-export const interviewPlannerTool: Tool = {
-  type: "function",
-  function: {
-    name: "interviewPlanner",
-    category: "generation:hr",
-    description: "Planifica una entrevista eficiente para un candidato potencial, incluyendo estructura, preguntas y criterios de evaluación.",
-    parameters: {
-      type: "object",
-      properties: {
-        job_title: {
-          type: "string",
-          description: "El título del puesto para el que se realiza la entrevista."
-        },
-        candidate_experience_level: {
-          type: "string",
-          enum: ["junior", "mid", "senior"],
-          description: "Nivel de experiencia del candidato."
-        },
-        interview_focus_areas: {
-          type: "array",
-          items: { type: "string" },
-          description: "Áreas clave a evaluar en la entrevista (ej: 'habilidades técnicas', 'resolución de problemas', 'adaptabilidad', 'cultura de empresa')."
-        },
-        interview_type: {
-          type: "string",
-          enum: ["inicial", "tecnica", "comportamiento", "final"],
-          description: "Tipo de entrevista a planificar. Por defecto es 'inicial'.",
-          default: "inicial"
-        }
-      },
-      required: ["job_title", "candidate_experience_level", "interview_focus_areas"]
-    }
-  }
-};
 
-export const jobDescriptionWriterTool: Tool = {
-  type: "function",
-  function: {
-    name: "jobDescriptionWriter",
-    category: "generation:hr",
-    description: "Crea una descripción de puesto precisa y atractiva para un candidato, detallando responsabilidades, requisitos y beneficios.",
-    parameters: {
-      type: "object",
-      properties: {
-        job_title: {
-          type: "string",
-          description: "El título del puesto de trabajo."
-        },
-        department: {
-          type: "string",
-          description: "El departamento al que pertenece el puesto."
-        },
-        responsibilities: {
-          type: "array",
-          items: { type: "string" },
-          description: "Lista de responsabilidades principales del puesto."
-        },
-        requirements: {
-          type: "array",
-          items: { type: "string" },
-          description: "Requisitos de experiencia, educación y habilidades para el puesto."
-        },
-        benefits: {
-          type: "array",
-          items: { type: "string" },
-          description: "Beneficios y ventajas de trabajar en la empresa. Opcional."
-        }
-      },
-      required: ["job_title", "department", "responsibilities", "requirements"]
-    }
-  }
-};
 
 export const linkedInOutreacherTool: Tool = {
   type: "function",
@@ -3458,49 +2926,7 @@ export const linkedInOutreacherTool: Tool = {
   }
 };
 
-export const incentivePlanGeneratorTool: Tool = {
-  type: "function",
-  function: {
-    name: "incentivePlanGenerator",
-    category: "generation:hr",
-    description: "Crea un plan de incentivos eficaz para tu equipo o empleados, diseñado para motivar y recompensar el rendimiento. Usa esta herramienta para generar un plan de incentivos.",
-    parameters: {
-      type: "object",
-      properties: {
-        processType: {
-          type: "string",
-          enum: ["plan de incentivos"],
-          description: "El tipo de proceso de RRHH a generar. Debe ser 'plan de incentivos'."
-        },
-        team_role: {
-          type: "string",
-          description: "El puesto o rol para el que se crea el plan de incentivos (ej: 'equipo de ventas', 'desarrolladores')."
-        },
-        department: {
-          type: "string",
-          description: "El departamento al que pertenece el equipo (ej: 'Ventas', 'Ingeniería')."
-        },
-        main_goal: {
-          type: "string",
-          description: "El objetivo principal del plan de incentivos (ej: 'aumentar ventas', 'mejorar retención de clientes')."
-        },
-        incentive_types: {
-          type: "array",
-          items: {
-            type: "string"
-          },
-          description: "Una lista de los tipos de incentivos a incluir en el plan (ej: ['bonos trimestrales', 'comisiones', 'reconocimiento público'])."
-        },
-        // 💡 Nuevo campo añadido para texto largo
-        additional_details: {
-          type: "string",
-          description: "Información extra o contexto detallado para el plan de incentivos."
-        }
-      },
-      required: ["processType", "team_role", "main_goal", "incentive_types"]
-    }
-  }
-};
+
 // Herramientas Financieras y de Cálculo
 export const marginCalculatorTool: Tool = {
   type: "function",
@@ -3699,35 +3125,35 @@ export const balanceSheetGeneratorTool: Tool = {
 
 // ✅ Exporta un array con TODAS las herramientas disponibles
 export const allAvailableTools: Tool[] = [
-  notionConnectTool,
-  shopifyConnectTool,
-  instagramConnectTool,
-  facebookConnectTool,
-  googleDriveConnectTool,
-  googleCalendarConnectTool,
-  gmailConnectTool,
-  linkedinConnectTool,
-  createShopifyProductTool,
-  getShopifySalesSummaryTool,
-  getShopifyOrdersTool,
-  updateShopifyProductStockTool,
-  updateShopifyProductPriceTool,
-  getShopifyProductDetailsTool,
-  searchShopifyProductTool,
-  sendGmailEmailTool,
-  listGmailEmailsTool,
-  readGmailEmailTool,
-  createGmailDraftTool,
-  replyToGmailEmailTool,
-  createGoogleCalendarEventTool,
-  uploadGoogleDriveFileTool,
-  listGoogleDriveFilesTool,
-  shareGoogleDriveFileTool,
-  createGoogleDriveFolderTool,
-  getGoogleDriveFileDetailsTool,
-  createNotionPageTool,
-  updateNotionPageTool,
-  searchNotionTool,
+  notionConnectTool, //✅
+  shopifyConnectTool, //✅
+  instagramConnectTool, //✅
+  facebookConnectTool, //✅
+  googleDriveConnectTool, //✅
+  googleCalendarConnectTool, //✅
+  gmailConnectTool, //✅
+  linkedinConnectTool,  //✅
+  createShopifyProductTool,  // ❌
+  getShopifySalesSummaryTool, // ❌
+  getShopifyOrdersTool, //✅
+  updateShopifyProductStockTool, //✅ necesita id 
+  updateShopifyProductPriceTool, //✅ necesita id
+  getShopifyProductDetailsTool, //✅ necesita id
+  searchShopifyProductTool, //✅
+  sendGmailEmailTool, // ❌ 
+  listGmailEmailsTool,   // ❌
+  readGmailEmailTool, // ❌
+  createGmailDraftTool, //✅
+  replyToGmailEmailTool, //✅
+  createGoogleCalendarEventTool, //✅
+  uploadGoogleDriveFileTool, //✅
+  listGoogleDriveFilesTool,  // ❌
+  shareGoogleDriveFileTool, //✅
+  createGoogleDriveFolderTool,  //✅
+  getGoogleDriveFileDetailsTool, //✅
+  createNotionPageTool, //✅ necesita id
+  updateNotionPageTool, //✅
+  searchNotionTool,  // ❌
   getNotionPageContentTool,
   createInstagramPostTool,
   getInstagramPostInsightsTool,
@@ -3751,23 +3177,14 @@ export const allAvailableTools: Tool[] = [
   websiteTranslatorTool,
   productManualGeneratorTool,
   scheduleCreatorTool,
-  studyHelperTool,
-  mealPlannerTool,
-  workoutPlannerTool,
-  tripPlannerTool,
-  birthdayOrganizerTool,
   removeBackgroundTool,
   imageGenerationTool,
   marketingBuddyTool,
   landingPageWriterTool,
   productPageOptimizerTool,
-  popUpTextGeneratorTool,
   seoAuditorTool,
-  shopifyStoreAnalyzerTool,
   brandGeneratorTool,
   marketingStrategyGeneratorTool,
-  newsletterStrategyTool,
-  emailNewsletterWriterTool,
   emailCalendarGeneratorTool,
   campaignEmailGeneratorTool,
   contentEmailGeneratorTool,
@@ -3789,7 +3206,6 @@ export const allAvailableTools: Tool[] = [
   youtubeScriptWriterTool,
   productDescriptionWriterTool,
   productLauncherTool,
-  winningProductFinderTool,
   businessIdeaGeneratorTool,
   targetAudienceAnalyzerTool,
   competitorAnalyzerTool,
@@ -3797,7 +3213,6 @@ export const allAvailableTools: Tool[] = [
   salesContractGeneratorTool,
   coldCallingTool,
   closingCallScriptWriterTool,
-  discoveryCallScriptWriterTool,
   coldEmailGeneratorTool,
   followUpEmailGeneratorTool,
   emailListBuilderTool,
@@ -3805,13 +3220,7 @@ export const allAvailableTools: Tool[] = [
   customerTestimonialTool,
   investorUpdatesEmailWriterTool,
   emailOutreachSenderTool,
-  vslWriterTool,
-  resumeScreenerTool,
-  employeeOnboardTool,
-  interviewPlannerTool,
-  jobDescriptionWriterTool,
   linkedInOutreacherTool,
-  incentivePlanGeneratorTool,
   marginCalculatorTool,
   profitLossCalculatorTool,
   roiCalculatorTool,

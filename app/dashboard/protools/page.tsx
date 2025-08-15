@@ -77,23 +77,16 @@ const newTools: Tool[] = [
     { type: "function", function: { name: "ColdEmailGenerator", category: "Ventas y Growth", description: "Escribe un correo frío para promover tu producto. Beneficio: Automatiza la redacción de correos de prospección, aumentando la tasa de respuesta en campañas de captación.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "SEOAuditor", category: "Diseño y Web", description: "Realiza una auditoría SEO de tu sitio web. Beneficio: Identifica mejoras para posicionamiento web sin necesidad de conocimientos técnicos avanzados.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "ImageGeneration", category: "Diseño y Web", description: "Genera imágenes para tus publicaciones en redes sociales. Beneficio: Crea contenido visual atractivo automáticamente, enriqueciendo tu estrategia de contenido sin diseño manual.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "WinningProductFinder", category: "eCommerce", description: "Encuentra ideas de productos ganadores para tu tienda online. Beneficio: Ayuda a descubrir oportunidades de mercado y nichos rentables con menos investigación de mercado manual.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "DiscoveryCallScriptWriter", category: "Ventas y Growth", description: "Genera un guion para llamadas exploratorias orientadas a lograr compromisos. Beneficio: Prepara diálogos efectivos para entrevistas iniciales de ventas o clientes potenciales.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "ResumeScreener", category: "Gestión y Utilidades", description: "Crea una herramienta para filtrar eficientemente currículums. Beneficio: Agiliza el proceso de selección de personal al identificar candidatos adecuados rápidamente.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "EmployeeOnboard", category: "Gestión y Utilidades", description: "Crea un plan de integración personalizado para un nuevo empleado. Beneficio: Estandariza el proceso de onboarding, asegurando que nuevos empleados reciban la información clave sin omisiones.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "MarketingStrategyGenerator", category: "Marketing y Contenido", description: "Genera una estrategia de marketing para tu producto. Beneficio: Proporciona un plan de acción estructurado para promocionar productos, acelerando la planificación de campañas de marketing.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "VSLWriter", category: "Ventas y Growth", description: "Redacta una carta de ventas en video (VSL) persuasiva para tu producto. Beneficio: Simplifica la creación de guiones de video de ventas efectivos, lo que puede aumentar la conversión de campañas multimedia.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "CommentResponder", category: "Atención al Cliente", description: "Responde comentarios en redes sociales al instante con mensajes personalizados. Beneficio: Acelera la gestión de comunidad en línea, manteniendo interacciones consistentes y oportunas con tu audiencia.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "FollowUpEmailGenerator", category: "Ventas y Growth", description: "Genera un correo de seguimiento para un prospecto. Beneficio: Facilita el cierre de ventas recordando a los leads pendientes, incrementando la efectividad en ventas y atención al cliente.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "EmailListBuilder", category: "Ventas y Growth", description: "Construye una lista de correos objetivo de posibles clientes. Beneficio: Acelera la generación de bases de datos para campañas de email marketing al seleccionar prospectos relevantes automáticamente.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "AbandonedCartEmailGenerator", category: "Marketing y Contenido", description: "Crea correos de reenganche para carritos de compra abandonados. Beneficio: Ayuda a recuperar ventas potencialmente perdidas al automatizar recordatorios personalizados a clientes indecisos.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "CampaignEmailGenerator", category: "Marketing y Contenido", description: "Crea correos para campañas basadas en tu oferta. Beneficio: Optimiza la planificación de campañas de email al generar contenidos atractivos y coherentes con la propuesta de valor.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "ContentEmailGenerator", category: "Marketing y Contenido", description: "Genera correos educativos o informativos para tus suscriptores. Beneficio: Enriquece boletines y secuencias de email con contenido de valor, mejorando la relación con la audiencia.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "StudyHelper", category: "Gestión y Utilidades", description: "Brinda asistencia en estudios mediante notas y resúmenes ajustados a tus objetivos de aprendizaje. Beneficio: Facilita el estudio y la adquisición de conocimientos al sintetizar información compleja automáticamente.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "XPostGenerator", category: "Marketing y Contenido", description: "Crea una publicación para Twitter (X) según tu personalización. Beneficio: Mantiene activa tu cuenta en Twitter generando contenido relevante sin esfuerzo manual.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "WelcomeFlowEmailGenerator", category: "Marketing y Contenido", description: "Crea una serie de correos de bienvenida para nuevos suscriptores. Beneficio: Mejora la incorporación de usuarios o clientes al automatizar un onboarding por email consistente y atractivo.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "ReelsScriptWriter", category: "Marketing y Contenido", description: "Crea un guion viral para videos de Reels (Instagram) de tu marca. Beneficio: Facilita la creación de contenido de video corto dinámico, incrementando el engagement en redes sociales.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "IncentivePlanGenerator", category: "Gestión y Utilidades", description: "Crea un plan de incentivos eficaz para tu equipo de ventas. Beneficio: Ayuda a motivar al equipo comercial con estructuras de comisiones o bonificaciones claras y alineadas a objetivos.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "BrandGenerator", category: "Diseño y Web", description: "Crea un nombre de marca y define la visión tras ella. Beneficio: Simplifica el proceso creativo para branding, proporcionando ideas de nombres y posicionamiento coherentes.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "ProfitLossCalculator", category: "Finanzas", description: "Calcula ganancias y pérdidas con perspectivas detalladas. Beneficio: Permite tomar decisiones financieras informadas sin elaborar complejos balances manualmente.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "VideoAdScriptWriter", category: "Marketing y Contenido", description: "Reescribe o adapta un anuncio de video para tu producto. Beneficio: Optimiza la creación de anuncios en video, asegurando que el mensaje se ajuste a tu audiencia y oferta.", parameters: { type: "object", properties: {}, required: [] } } },
@@ -104,30 +97,20 @@ const newTools: Tool[] = [
     { type: "function", function: { name: "SocialMediaStrategy", category: "Marketing y Contenido", description: "Crea un calendario de contenido para mantener presencia en línea de forma consistente. Beneficio: Facilita la planificación de publicaciones en redes sociales, mejorando la coherencia de marca y engagement.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "EmailCalendarGenerator", category: "Marketing y Contenido", description: "Crea un calendario mensual de campañas de email con festivos e ideas. Beneficio: Agiliza la organización de envíos de email marketing alineados con fechas clave del año.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "NegotiationAdvisor", category: "Ventas y Growth", description: "Ofrece orientación para negociar un determinado acuerdo. Beneficio: Proporciona estrategias y frases clave para cerrar tratos comerciales exitosos.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "MealPlanner", category: "Gestión y Utilidades", description: "Genera un plan de comidas personalizado según dietas y preferencias. Beneficio: Simplifica la planificación alimenticia saludable, adaptando menús a objetivos dietéticos específicos.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "ProductPageOptimizer", category: "Diseño y Web", description: "Ofrece sugerencias para optimizar tu página de producto en eCommerce. Beneficio: Mejora la conversión online al identificar cambios clave en descripciones, imágenes o llamadas a acción.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "RemoveBackground", category: "Diseño y Web", description: "Elimina el fondo de tus imágenes automáticamente. Beneficio: Facilita la edición de imágenes para presentaciones o tiendas en línea sin software especializado.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "MarketingBuddy", category: "Atención al Cliente", description: "Responde cualquier pregunta relacionada con marketing con respuestas detalladas. Beneficio: Actúa como un consultor virtual, resolviendo dudas de marketing y ofreciendo ideas en tiempo real.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "CompetitorAnalyzer", category: "Ventas y Growth", description: "Analiza a tus competidores y destaca fortalezas y debilidades. Beneficio: Proporciona insights estratégicos sobre el mercado, ayudando a ajustar tu estrategia empresarial frente a la competencia.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "WorkoutPlanner", category: "Gestión y Utilidades", description: "Crea un plan de entrenamiento personalizado según metas y tiempo disponible. Beneficio: Simplifica la rutina fitness, generando ejercicios adecuados a tus objetivos sin contratar un entrenador.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "ShopifyStoreAnalyzer", category: "Diseño y Web", description: "Analiza tu tienda Shopify y ofrece recomendaciones prácticas. Beneficio: Identifica mejoras en tu eCommerce (diseño, UX, SEO) para incrementar ventas y eficiencia.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "BalanceSheetGenerator", category: "Finanzas", description: "Genera un balance financiero a partir de tu estado bancario. Beneficio: Automatiza la elaboración de estados financieros, facilitando la contabilidad empresarial.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "ProposalBuilder", category: "Ventas y Growth", description: "Genera una propuesta de negocio completa basada en tu oferta. Beneficio: Acelera la redacción de propuestas comerciales profesionales para clientes o inversionistas.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "InterviewPlanner", category: "Gestión y Utilidades", description: "Planifica una entrevista eficiente para un candidato potencial. Beneficio: Mejora los procesos de selección al estructurar preguntas y escenarios de entrevista relevantes.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "TripPlanner", category: "Gestión y Utilidades", description: "Planifica un itinerario de viaje detallado según destino y duración. Beneficio: Facilita la organización de viajes completos, optimizando rutas, alojamientos y actividades recomendadas.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "TargetAudienceAnalyzer", category: "Ventas y Growth", description: "Analiza el público objetivo de tu producto. Beneficio: Ayuda a enfocar campañas de marketing al conocer características y preferencias de tus clientes ideales.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "WebsiteTranslator", category: "Diseño y Web", description: "Traduce tu sitio web a un nuevo idioma. Beneficio: Amplía tu alcance internacional al adaptar automáticamente el contenido web para otros mercados.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "EmailNewsletterWriter", category: "Marketing y Contenido", description: "Escribe un boletín informativo para tu lista de correos. Beneficio: Mejora la comunicación con tus suscriptores generando newsletters atractivos sin esfuerzo manual.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "PopUpTextGenerator", category: "Diseño y Web", description: "Crea un texto de ventana emergente para tu tienda con una oferta. Beneficio: Aumenta la conversión en el sitio web con mensajes promocionales efectivos para captar la atención del visitante.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "SupportReportCreator", category: "Atención al Cliente", description: "Genera un informe detallado de soporte basado en feedback de clientes. Beneficio: Agiliza la elaboración de reportes de servicio al cliente, ayudando a identificar tendencias de consultas y problemas frecuentes.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "LinkedInOutreacher", category: "Gestión y Utilidades", description: "Genera un correo de contacto personalizado para conexiones de LinkedIn. Beneficio: Facilita la prospección profesional al elaborar mensajes de acercamiento dirigidos a posibles colaboradores o empleados.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "ROICalculator", category: "Finanzas", description: "Calcula el retorno de inversión (ROI) de tus proyectos a partir de datos financieros. Beneficio: Permite medir la rentabilidad de campañas o inversiones sin complicaciones contables manuales.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "SalesForecaster", category: "Finanzas", description: "Pronostica ventas futuras basándose en tendencias actuales. Beneficio: Ayuda a planificar stock y recursos anticipándose a la demanda futura de forma automatizada.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "AdvertorialWriter", category: "Marketing y Contenido", description: "Crea un advertorial (contenido patrocinado) atractivo para tu producto. Beneficio: Facilita la generación de contenido de marketing que promociona tu marca de manera sutil y efectiva.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "NewsletterStrategy", category: "Marketing y Contenido", description: "Crea un calendario mensual de boletines con temas e ideas de publicación. Beneficio: Optimiza la planificación de tus envíos de newsletter, garantizando variedad y frecuencia adecuada.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "BirthdayOrganizer", category: "Gestión y Utilidades", description: "Organiza una celebración de cumpleaños memorable basada en preferencias de la persona. Beneficio: Aporta ideas creativas para eventos personales, automatizando la planificación de detalles festivos.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "FacebookPostWriter", category: "Marketing y Contenido", description: "Genera una publicación para Facebook. Beneficio: Acelera la creación de contenido social optimizado para Facebook, incrementando la interacción con seguidores.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "JobDescriptionWriter", category: "Gestión y Utilidades", description: "Crea una descripción de puesto precisa para un candidato. Beneficio: Facilita la elaboración de anuncios de empleo claros y atractivos, mejorando la captación de talento.", parameters: { type: "object", properties: {}, required: [] } } },
 ];
 
 const allTools = [...existingTools, ...newTools];
@@ -149,24 +132,23 @@ const TOOLS_REQUIRING_MODAL = [
     "FAQGenerator", "EmailGenerator", "FacebookAdsWriter", "BlogPostWriter",
     "TikTokWriter", "ProductDescriptionWriter", "SalesContractGenerator",
     "InvestorUpdatesEmailWriter", "EmailOutreachSender", "ClosingCallScriptWriter",
-    "ColdEmailGenerator", "SEOAuditor", "ImageGeneration", "WinningProductFinder",
-    "DiscoveryCallScriptWriter", "ResumeScreener", "EmployeeOnboard",
-    "MarketingStrategyGenerator", "VSLWriter", "CommentResponder",
+    "ColdEmailGenerator", "SEOAuditor", "ImageGeneration", "MarketingStrategyGenerator",
+    "CommentResponder",
     "FollowUpEmailGenerator", "EmailListBuilder", "AbandonedCartEmailGenerator",
-    "CampaignEmailGenerator", "ContentEmailGenerator", "StudyHelper",
+    "CampaignEmailGenerator", "ContentEmailGenerator",
     "XPostGenerator", "WelcomeFlowEmailGenerator", "ReelsScriptWriter",
-    "IncentivePlanGenerator", "BrandGenerator", "ProfitLossCalculator",
+    "BrandGenerator", "ProfitLossCalculator",
     "VideoAdScriptWriter", "BusinessIdeaGenerator", "WinBackFlowEmailGenerator",
     "CustomerEmailResponder", "ScheduleCreator", "SocialMediaStrategy",
-    "EmailCalendarGenerator", "NegotiationAdvisor", "MealPlanner",
+    "EmailCalendarGenerator", "NegotiationAdvisor",
     "ProductPageOptimizer", "RemoveBackground", "MarketingBuddy",
-    "CompetitorAnalyzer", "WorkoutPlanner", "ShopifyStoreAnalyzer",
-    "BalanceSheetGenerator", "ProposalBuilder", "InterviewPlanner",
-    "TripPlanner", "TargetAudienceAnalyzer", "WebsiteTranslator",
-    "EmailNewsletterWriter", "PopUpTextGenerator", "SupportReportCreator",
+    "CompetitorAnalyzer",
+    "BalanceSheetGenerator", "ProposalBuilder",
+    "TargetAudienceAnalyzer", "WebsiteTranslator",
+    "SupportReportCreator",
     "LinkedInOutreacher", "ROICalculator", "SalesForecaster",
-    "AdvertorialWriter", "NewsletterStrategy", "BirthdayOrganizer",
-    "FacebookPostWriter", "JobDescriptionWriter"
+    "AdvertorialWriter",
+    "FacebookPostWriter"
 ];
 
 
@@ -244,23 +226,16 @@ const toolIcons: { [key: string]: React.ReactNode } = {
     "ColdEmailGenerator": <Mail size={24} />,
     "SEOAuditor": <ShieldCheck size={24} />,
     "ImageGeneration": <Camera size={24} />,
-    "WinningProductFinder": <Lightbulb size={24} />,
-    "DiscoveryCallScriptWriter": <Mic size={24} />,
-    "ResumeScreener": <UserCheck size={24} />,
-    "EmployeeOnboard": <User size={24} />,
     "MarketingStrategyGenerator": <LayoutDashboard size={24} />,
-    "VSLWriter": <Video size={24} />,
     "CommentResponder": <MessageSquareText size={24} />,
     "FollowUpEmailGenerator": <Mail size={24} />,
     "EmailListBuilder": <ListPlus size={24} />,
     "AbandonedCartEmailGenerator": <ShoppingCart size={24} />,
     "CampaignEmailGenerator": <Megaphone size={24} />,
     "ContentEmailGenerator": <Newspaper size={24} />,
-    "StudyHelper": <Book size={24} />,
     "XPostGenerator": <MessageSquareText size={24} />,
     "WelcomeFlowEmailGenerator": <Mail size={24} />,
     "ReelsScriptWriter": <Instagram size={24} />,
-    "IncentivePlanGenerator": <CircleDollarSign size={24} />,
     "BrandGenerator": <Sparkles size={24} />,
     "ProfitLossCalculator": <PieChart size={24} />,
     "VideoAdScriptWriter": <Video size={24} />,
@@ -271,30 +246,20 @@ const toolIcons: { [key: string]: React.ReactNode } = {
     "SocialMediaStrategy": <Rss size={24} />,
     "EmailCalendarGenerator": <CalendarDays size={24} />,
     "NegotiationAdvisor": <HandshakeIcon size={24} />,
-    "MealPlanner": <Utensils size={24} />,
     "ProductPageOptimizer": <LayoutGrid size={24} />,
     "RemoveBackground": <ImageOff size={24} />,
     "MarketingBuddy": <Bot size={24} />,
     "CompetitorAnalyzer": <BarChart2 size={24} />,
-    "WorkoutPlanner": <Dumbbell size={24} />,
-    "ShopifyStoreAnalyzer": <Store size={24} />,
     "BalanceSheetGenerator": <Wallet size={24} />,
     "ProposalBuilder": <FileText size={24} />,
-    "InterviewPlanner": <Briefcase size={24} />,
-    "TripPlanner": <Plane size={24} />,
     "TargetAudienceAnalyzer": <Target size={24} />,
     "WebsiteTranslator": <Globe size={24} />,
-    "EmailNewsletterWriter": <Mail size={24} />,
-    "PopUpTextGenerator": <MessageSquareText size={24} />,
     "SupportReportCreator": <ClipboardCopy size={24} />,
     "LinkedInOutreacher": <Linkedin size={24} />,
     "ROICalculator": <LineChartIcon size={24} />,
     "SalesForecaster": <AreaChart size={24} />,
     "AdvertorialWriter": <Newspaper size={24} />,
-    "NewsletterStrategy": <Mail size={24} />,
-    "BirthdayOrganizer": <Gift size={24} />,
     "FacebookPostWriter": <Facebook size={24} />,
-    "JobDescriptionWriter": <Briefcase size={24} />,
 };
 
 // Helper para encontrar una herramienta por nombre
@@ -431,6 +396,15 @@ export default function ProToolsPage() {
         }
     };
 
+    // Lista de nombres de herramientas a suprimir
+    const toolsToRemove = [
+        'IncentivePlanGenerator', 'JobDescriptionWriter', 'InterviewPlanner',
+        'EmployeeOnboard', 'ResumeScreener', 'VSLWriter', 'DiscoveryCallScriptWriter',
+        'WinningProductFinder', 'EmailNewsletterWriter', 'NewsletterStrategy',
+        'ShopifyStoreAnalyzer', 'PopUpTextGenerator', 'BirthdayOrganizer',
+        'TripPlanner', 'WorkoutPlanner', 'MealPlanner', 'StudyHelper',
+    ];
+
     // Agrupación de herramientas por categorías personalizadas
     const categories = [
         {
@@ -453,7 +427,7 @@ export default function ProToolsPage() {
                 findTool('listGmailEmails'),
                 findTool('readGmailEmail'),
                 findTool('replyToGmailEmail'),
-            ].filter((tool): tool is Tool => !!tool)
+            ].filter((tool): tool is Tool => !!tool && !toolsToRemove.includes(tool.function.name))
         },
         {
             name: "Thalia",
@@ -466,11 +440,9 @@ export default function ProToolsPage() {
                 findTool('RemoveBackground'),
                 findTool('UpscaleImage'),
                 findTool('ImageGeneration'),
-                findTool('PopUpTextGenerator'),
                 findTool('SEOAuditor'),
-                findTool('ShopifyStoreAnalyzer'),
                 findTool('BrandGenerator'), // Generador de marca se alinea bien con la presencia web
-            ].filter((tool): tool is Tool => !!tool)
+            ].filter((tool): tool is Tool => !!tool && !toolsToRemove.includes(tool.function.name))
         },
         {
             name: "Tariq",
@@ -478,8 +450,6 @@ export default function ProToolsPage() {
             icon: <Image src={TariqImage} alt="Tariq Avatar" width={200} height={300} className={styles.categoryAvatar} />,
             tools: [
                 findTool('MarketingStrategyGenerator'),
-                findTool('NewsletterStrategy'),
-                findTool('EmailNewsletterWriter'),
                 findTool('EmailCalendarGenerator'),
                 findTool('CampaignEmailGenerator'),
                 findTool('ContentEmailGenerator'),
@@ -509,7 +479,7 @@ export default function ProToolsPage() {
                 findTool('getLinkedInPersonalProfile'),
                 findTool('getLinkedInOrganizationDetails'),
                 findTool('listLinkedInManagedOrganizations'),
-            ].filter((tool): tool is Tool => !!tool)
+            ].filter((tool): tool is Tool => !!tool && !toolsToRemove.includes(tool.function.name))
         },
         {
             name: "Ciro",
@@ -524,7 +494,7 @@ export default function ProToolsPage() {
                 findTool('BalanceSheetGenerator'),
                 findTool('getShopifySalesSummary'), // De Integraciones existentes
                 findTool('getShopifyOrders'), // De Integraciones existentes
-            ].filter((tool): tool is Tool => !!tool)
+            ].filter((tool): tool is Tool => !!tool && !toolsToRemove.includes(tool.function.name))
         },
         {
             name: "Sofía ",
@@ -537,10 +507,9 @@ export default function ProToolsPage() {
                 findTool('createShopifyProduct'), // De Integraciones existentes
                 findTool('updateShopifyProductStock'), // De Integraciones existentes
                 findTool('updateShopifyProductPrice'), // De Integraciones existentes
-                findTool('WinningProductFinder'),
                 findTool('getShopifyProductDetails'),
                 findTool('searchShopifyProduct'),
-            ].filter((tool): tool is Tool => !!tool)
+            ].filter((tool): tool is Tool => !!tool && !toolsToRemove.includes(tool.function.name))
         },
         {
             name: "Mara",
@@ -554,7 +523,6 @@ export default function ProToolsPage() {
                 findTool('SalesContractGenerator'),
                 findTool('ColdCalling'),
                 findTool('ClosingCallScriptWriter'),
-                findTool('DiscoveryCallScriptWriter'),
                 findTool('ColdEmailGenerator'),
                 findTool('FollowUpEmailGenerator'),
                 findTool('EmailListBuilder'),
@@ -562,8 +530,7 @@ export default function ProToolsPage() {
                 findTool('CustomerTestimonial'),
                 findTool('InvestorUpdatesEmailWriter'),
                 findTool('EmailOutreachSender'),
-                findTool('VSLWriter'),
-            ].filter((tool): tool is Tool => !!tool)
+            ].filter((tool): tool is Tool => !!tool && !toolsToRemove.includes(tool.function.name))
         },
         {
             name: "Utilidades y Gestión Interna",
@@ -571,17 +538,7 @@ export default function ProToolsPage() {
             icon: <Briefcase size={40} />, // Un icono general de oficina/utilidad si no hay avatar específico
             tools: [
                 findTool('ScheduleCreator'),
-                findTool('StudyHelper'),
-                findTool('MealPlanner'),
-                findTool('WorkoutPlanner'),
-                findTool('TripPlanner'),
-                findTool('BirthdayOrganizer'),
-                findTool('ResumeScreener'),
-                findTool('EmployeeOnboard'),
-                findTool('InterviewPlanner'),
-                findTool('JobDescriptionWriter'),
                 findTool('LinkedInOutreacher'),
-                findTool('IncentivePlanGenerator'),
                 findTool('createGoogleCalendarEvent'), // Integración
                 findTool('uploadGoogleDriveFile'), // Integración
                 findTool('createGoogleDriveFolder'), // Integración
@@ -601,7 +558,7 @@ export default function ProToolsPage() {
                 findTool('getGoogleDriveFileDetails'),
                 findTool('searchNotion'),
                 findTool('getNotionPageContentTool'),
-            ].filter((tool): tool is Tool => !!tool)
+            ].filter((tool): tool is Tool => !!tool && !toolsToRemove.includes(tool.function.name))
         },
     ];
 

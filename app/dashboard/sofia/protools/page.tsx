@@ -196,7 +196,6 @@ export default function SofiaToolsPage() {
             findTool('createShopifyProduct'),
             findTool('updateShopifyProductStock'),
             findTool('updateShopifyProductPrice'),
-            findTool('WinningProductFinder'),
             findTool('getShopifyProductDetails'),
             findTool('searchShopifyProduct'),
         ].filter((tool): tool is Tool => !!tool)

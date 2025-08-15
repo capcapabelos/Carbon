@@ -33,8 +33,6 @@ import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdat
 
 const allTools: Tool[] = [
     { type: "function", function: { name: "MarketingStrategyGenerator", category: "Marketing y Contenido", description: "Genera una estrategia de marketing para tu producto. Beneficio: Proporciona un plan de acción estructurado para promocionar productos, acelerando la planificación de campañas de marketing.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "NewsletterStrategy", category: "Marketing y Contenido", description: "Crea un calendario mensual de boletines con temas e ideas de publicación. Beneficio: Optimiza la planificación de tus envíos de newsletter, garantizando variedad y frecuencia adecuada.", parameters: { type: "object", properties: {}, required: [] } } },
-    { type: "function", function: { name: "EmailNewsletterWriter", category: "Marketing y Contenido", description: "Escribe un boletín informativo para tu lista de correos. Beneficio: Mejora la comunicación con tus suscriptores generando newsletters atractivos sin esfuerzo manual.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "EmailCalendarGenerator", category: "Marketing y Contenido", description: "Crea un calendario mensual de campañas de email con festivos e ideas. Beneficio: Agiliza la organización de envíos de email marketing alineados con fechas clave del año.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "CampaignEmailGenerator", category: "Marketing y Contenido", description: "Crea correos para campañas basadas en tu oferta. Beneficio: Optimiza la planificación de campañas de email al generar contenidos atractivos y coherentes con la propuesta de valor.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "ContentEmailGenerator", category: "Marketing y Contenido", description: "Genera correos educativos o informativos para tus suscriptores. Beneficio: Enriquece boletines y secuencias de email con contenido de valor, mejorando la relación con la audiencia.", parameters: { type: "object", properties: {}, required: [] } } },
@@ -71,8 +69,6 @@ const TOOLS_REQUIRING_MODAL = allTools.map(tool => tool.function.name);
 
 const toolIcons: { [key: string]: React.ReactNode } = {
     "MarketingStrategyGenerator": <LayoutDashboard size={24} />,
-    "NewsletterStrategy": <Mail size={24} />,
-    "EmailNewsletterWriter": <Mail size={24} />,
     "EmailCalendarGenerator": <CalendarDays size={24} />,
     "CampaignEmailGenerator": <Megaphone size={24} />,
     "ContentEmailGenerator": <Newspaper size={24} />,
@@ -237,8 +233,6 @@ export default function TariqToolsPage() {
         icon: <Image src={TariqImage} alt="Tariq Avatar" width={200} height={300} className={styles.categoryAvatar} />,
         tools: [
             findTool('MarketingStrategyGenerator'),
-            findTool('NewsletterStrategy'),
-            findTool('EmailNewsletterWriter'),
             findTool('EmailCalendarGenerator'),
             findTool('CampaignEmailGenerator'),
             findTool('ContentEmailGenerator'),

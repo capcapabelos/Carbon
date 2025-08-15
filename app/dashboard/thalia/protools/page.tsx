@@ -198,9 +198,7 @@ export default function ThaliaToolsPage() {
             findTool('RemoveBackground'),
             findTool('UpscaleImage'),
             findTool('ImageGeneration'),
-            findTool('PopUpTextGenerator'),
             findTool('SEOAuditor'),
-            findTool('ShopifyStoreAnalyzer'),
             findTool('BrandGenerator'),
         ].filter((tool): tool is Tool => !!tool)
     };
