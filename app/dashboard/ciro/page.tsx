@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle } from 'lucide-react';
+import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle, User2, Bot } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -137,50 +137,50 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
   const actionDetailsToPass = modalPropsFromTool.actionDetails || {};
 
   const ModalComponents: { [key: string]: React.ComponentType<any> } = {
-   createGoogleCalendarEvent: CalendarEventModal,
-createGmailDraft: GmailDraftModal,
-createShopifyProduct: ShopifyProductModal,
-uploadGoogleDriveFile: GoogleDriveUploadModal,
-createInstagramPost: InstagramPostModal,
-createFacebookPagePost: FacebookPagePostModal,
-createLinkedInPost: LinkedInPostModal,
-createNotionPage: NotionPageModal,
-sendGmailEmail: SendGmailEmailModal,
-updateShopifyProductStock: ShopifyProductStockModal,
-updateShopifyProductPrice: ShopifyProductPriceModal,
-shareGoogleDriveFile: GoogleDriveShareFileModal,
-createGoogleDriveFolder: GoogleDriveCreateFolderModal,
-updateNotionPage: NotionPageUpdateModal,
-viralTrendFinder: ViralTrendFinderModal,
-imageGeneration: ImageGenerationModal,
-campaignEmailGenerator: SendEmailCampaignModal,
-emailOutreachSender: SendEmailCampaignModal,
-abandonedCartEmailGenerator: SendEmailCampaignModal,
-winBackFlowEmailGenerator: SendEmailCampaignModal,
-postPurchaseFlowEmailGenerator: SendEmailCampaignModal,
-facebookAdsWriter: SocialMediaPostModal,
-facebookPostWriter: SocialMediaPostModal,
-xPostGenerator: SocialMediaPostModal,
-tikTokWriter: SocialMediaPostModal,
-reelsScriptWriter: SocialMediaPostModal,
-emailGenerator: ContentGeneratorModal,
-faqGenerator: ContentGeneratorModal,
-productManualGenerator: ContentGeneratorModal,
-blogPostWriter: ContentGeneratorModal,
-seoBlogWriter: ContentGeneratorModal,
-youtubeScriptWriter: ContentGeneratorModal,
-productDescriptionWriter: ContentGeneratorModal,
-landingPageWriter: ContentGeneratorModal,
-advertorialWriter: ContentGeneratorModal,
-scheduleCreator: PlannerModal,
-marketingStrategyGenerator: MarketingStrategyModal,
-socialMediaStrategy: MarketingStrategyModal,
-coldCalling: SalesScriptGeneratorModal,
-closingCallScriptWriter: SalesScriptGeneratorModal,
-proposalBuilder: BusinessDocumentGeneratorModal,
-salesContractGenerator: BusinessDocumentGeneratorModal,
-financialReporter: FinancialReporterModal,
-balanceSheetGenerator: BalanceSheetGeneratorModal,
+    createGoogleCalendarEvent: CalendarEventModal,
+    createGmailDraft: GmailDraftModal,
+    createShopifyProduct: ShopifyProductModal,
+    uploadGoogleDriveFile: GoogleDriveUploadModal,
+    createInstagramPost: InstagramPostModal,
+    createFacebookPagePost: FacebookPagePostModal,
+    createLinkedInPost: LinkedInPostModal,
+    createNotionPage: NotionPageModal,
+    sendGmailEmail: SendGmailEmailModal,
+    updateShopifyProductStock: ShopifyProductStockModal,
+    updateShopifyProductPrice: ShopifyProductPriceModal,
+    shareGoogleDriveFile: GoogleDriveShareFileModal,
+    createGoogleDriveFolder: GoogleDriveCreateFolderModal,
+    updateNotionPage: NotionPageUpdateModal,
+    viralTrendFinder: ViralTrendFinderModal,
+    imageGeneration: ImageGenerationModal,
+    campaignEmailGenerator: SendEmailCampaignModal,
+    emailOutreachSender: SendEmailCampaignModal,
+    abandonedCartEmailGenerator: SendEmailCampaignModal,
+    winBackFlowEmailGenerator: SendEmailCampaignModal,
+    postPurchaseFlowEmailGenerator: SendEmailCampaignModal,
+    facebookAdsWriter: SocialMediaPostModal,
+    facebookPostWriter: SocialMediaPostModal,
+    xPostGenerator: SocialMediaPostModal,
+    tikTokWriter: SocialMediaPostModal,
+    reelsScriptWriter: SocialMediaPostModal,
+    emailGenerator: ContentGeneratorModal,
+    faqGenerator: ContentGeneratorModal,
+    productManualGenerator: ContentGeneratorModal,
+    blogPostWriter: ContentGeneratorModal,
+    seoBlogWriter: ContentGeneratorModal,
+    youtubeScriptWriter: ContentGeneratorModal,
+    productDescriptionWriter: ContentGeneratorModal,
+    landingPageWriter: ContentGeneratorModal,
+    advertorialWriter: ContentGeneratorModal,
+    scheduleCreator: PlannerModal,
+    marketingStrategyGenerator: MarketingStrategyModal,
+    socialMediaStrategy: MarketingStrategyModal,
+    coldCalling: SalesScriptGeneratorModal,
+    closingCallScriptWriter: SalesScriptGeneratorModal,
+    proposalBuilder: BusinessDocumentGeneratorModal,
+    salesContractGenerator: BusinessDocumentGeneratorModal,
+    financialReporter: FinancialReporterModal,
+    balanceSheetGenerator: BalanceSheetGeneratorModal,
   };
 
   const SpecificModal = ModalComponents[modalState.functionName];
@@ -242,15 +242,16 @@ export default function CiroPage() {
   const accentColor = darkMode ? '#2563EB' : '#1D4ED8';
   const userBubbleBg = ciroGradient;
   const userBubbleText = '#fff';
-  const assistantBubbleBg = 'transparent';
+  const assistantBubbleBg = darkMode ? '#2d3748' : '#fff';
   const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
-  const assistantBubbleShadow = 'none';
+  const assistantBubbleShadow = '0 3px 8px rgba(0,0,0,0.1)';
   const pageBg = darkMode ? '#171717' : '#F9FAFB';
   const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
   const textColor = darkMode ? '#E0E0E0' : '#374151';
   const borderColor = darkMode ? '#333333' : '#D1D5DB';
   const modalBg = darkMode ? '#2d3748' : '#fff';
   const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
+  const userIconColor = darkMode ? '#888888' : '#777777';
 
   useEffect(() => {
     const mediaQuery = window.matchMedia('(max-width: 767px)');
@@ -751,53 +752,107 @@ export default function CiroPage() {
         )}
         <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', paddingRight: isMobile ? '0' : '1rem', paddingBottom: '1rem', display: 'flex', flexDirection: 'column', gap: '1rem', scrollbarWidth: 'thin', scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent` }}>
           {allMessagesToRender.map((msg, i) => (
-            <div key={`message-block-${i}`} ref={messageRefs[i]} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'), width: msg.isEphemeral ? 'fit-content' : 'auto' }}>
-              {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
-                <div style={{ alignSelf: 'flex-end', display: 'flex', flexDirection: 'column', gap: '0.5rem', maxWidth: isMobile ? '90%' : '75%' }}>
-                  {msg.fileAttachments.map((attachment, idx) => (
-                    <div key={`attachment-${i}-${idx}`} style={{ borderRadius: '0.75rem', overflow: 'hidden', backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'), padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem', boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)', border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'), cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default' }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
-                      {attachment.previewUrl && attachment.type.startsWith('image/') ? (
-                        <img src={attachment.previewUrl} alt={`Attached file: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
-                      ) : (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
-                          <Paperclip size={24} color={primaryColor} />
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
-                        </div>
-                      )}
+            <div key={`message-block-${i}`} ref={messageRefs[i]} style={{ display: 'flex', flexDirection: msg.role === 'user' ? 'row-reverse' : 'row', gap: '0.75rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'), width: msg.isEphemeral ? 'fit-content' : 'auto', alignItems: 'flex-start' }}>
+              {/* Contenedor del icono del usuario */}
+              {msg.role === 'user' && (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '2rem', height: '2rem', borderRadius: '50%', background: 'transparent', border: `1px solid ${userIconColor}` }}>
+                  <User2 size={20} color={userIconColor} />
+                </div>
+              )}
+              {/* Contenedor del icono del asistente */}
+              {msg.role !== 'user' && (
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '0.5rem' }}>
+                  {(i === allMessagesToRender.length - 1 && loading && streamingAssistantText === null) ? null : (
+                    <div style={{ width: '2.25rem', height: '2.25rem', borderRadius: '50%', background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <Bot size={24} color={darkMode ? '#fff' : '#000'} />
                     </div>
-                  ))}
+                  )}
                 </div>
               )}
-              {msg.isEphemeral ? (
-                <div style={{ alignSelf: 'center', color: ephemeralMessageColor, fontSize: '0.85rem', padding: '0.2rem 0.5rem', borderRadius: '0.5rem', textAlign: 'center', fontStyle: 'italic', width: '100%', maxWidth: '300px' }}>
-                  <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
-                </div>
-              ) : (
-                (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
-                  <div style={{ alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg, color: msg.role === 'user' ? userBubbleText : assistantBubbleText, padding: msg.role === 'user' ? '0.75rem 1rem' : '0', borderRadius: msg.role === 'user' ? '1.25rem' : '0', borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0', borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '0', maxWidth: '100%', boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, position: 'relative', transition: 'all 0.2s ease', fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word' }}>
-                    <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '100%' }}>
+                {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end' }}>
+                    {msg.fileAttachments.map((attachment, idx) => (
+                      <div key={`attachment-${i}-${idx}`} style={{ borderRadius: '0.75rem', overflow: 'hidden', backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'), padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem', boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)', border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'), cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default' }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
+                        {attachment.previewUrl && attachment.type.startsWith('image/') ? (
+                          <img src={attachment.previewUrl} alt={`Attached file: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
+                        ) : (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
+                            <Paperclip size={24} color={primaryColor} />
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
+                          </div>
+                        )}
+                      </div>
+                    ))}
                   </div>
-                )
-              )}
-              {msg.role !== 'user' && !msg.isEphemeral && (
-                <MessageActions messageContent={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} messageId={i} onRegenerate={() => { const lastUserMessage = allMessagesToRender.filter((m, idx) => m.role === 'user' && idx < i).pop(); if (lastUserMessage) { const textContent = typeof lastUserMessage.content === 'string' ? lastUserMessage.content : lastUserMessage.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(''); if (textContent) { setMessages(prev => prev.filter((_, idx) => idx < i)); if (inputRef.current) { inputRef.current.value = textContent; handleSubmit({ preventDefault: () => { } } as React.FormEvent); } } else { alert(t('ciroPage.noPreviousTextMessageToRegenerate') || "No hay mensaje de texto anterior para regenerar."); } } else { alert(t('ciroPage.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar."); } }} onShare={(contentToShare) => { if (navigator.share) { navigator.share({ title: t('ciroPage.shareTitle') || 'Message from Ciro', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error)); } else { navigator.clipboard.writeText(contentToShare); } }} currentUserFeedback={msg.userFeedback} onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback for message ${id}: ${feedback}`); }} onSaveToBrain={saveToBrain} />
-              )}
+                )}
+                {msg.isEphemeral ? (
+                  <div style={{ alignSelf: 'center', color: ephemeralMessageColor, fontSize: '0.85rem', padding: '0.2rem 0.5rem', borderRadius: '0.5rem', textAlign: 'center', fontStyle: 'italic', width: '100%', maxWidth: '300px' }}>
+                    <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
+                  </div>
+                ) : (
+                  (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
+                    <div style={{ background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg, color: msg.role === 'user' ? userBubbleText : assistantBubbleText, padding: '0.75rem 1rem', borderRadius: '1.25rem', borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem', borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem', maxWidth: '100%', boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, position: 'relative', transition: 'all 0.2s ease', fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word' }}>
+                      <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
+                    </div>
+                  )
+                )}
+                {msg.role !== 'user' && !msg.isEphemeral && (
+                  <div style={{ alignSelf: 'flex-start', marginTop: '0.5rem' }}>
+                    <MessageActions
+                      messageContent={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')}
+                      messageId={i}
+                      onRegenerate={() => {
+                        const lastUserMessage = allMessagesToRender.filter((m, idx) => m.role === 'user' && idx < i).pop();
+                        if (lastUserMessage) {
+                          const textContent = typeof lastUserMessage.content === 'string' ? lastUserMessage.content : lastUserMessage.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('');
+                          if (textContent) {
+                            setMessages(prev => prev.filter((_, idx) => idx < i));
+                            if (inputRef.current) {
+                              inputRef.current.value = textContent;
+                              handleSubmit({ preventDefault: () => { } } as React.FormEvent);
+                            }
+                          } else {
+                            alert(t('ciroPage.noPreviousTextMessageToRegenerate') || "No hay mensaje de texto anterior para regenerar.");
+                          }
+                        } else {
+                          alert(t('ciroPage.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar.");
+                        }
+                      }}
+                      onShare={(contentToShare) => { if (navigator.share) { navigator.share({ title: t('ciroPage.shareTitle') || 'Message from Ciro', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error)); } else { navigator.clipboard.writeText(contentToShare); } }}
+                      currentUserFeedback={msg.userFeedback}
+                      onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback for message ${id}: ${feedback}`); }}
+                      onSaveToBrain={saveToBrain}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           ))}
           {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
-            <div key="streaming-message-ciro" style={{ alignSelf: 'flex-start', background: assistantBubbleBg, color: assistantBubbleText, padding: '0.75rem 1rem', borderRadius: '1.25rem', borderTopLeftRadius: '0.5rem', borderTopRightRadius: '1.25rem', maxWidth: '100%', boxShadow: assistantBubbleShadow, position: 'relative', transition: 'all 0.2s ease', fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word' }}>
-              <MarkdownMessage text={streamingAssistantText} />
+            <div key="streaming-message-ciro" style={{ display: 'flex', flexDirection: 'row', gap: '0.75rem', alignSelf: 'flex-start', alignItems: 'flex-start' }}>
+              <div style={{ width: '2.25rem', height: '2.25rem', borderRadius: '50%', background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Bot size={24} color={darkMode ? '#fff' : '#000'} />
+              </div>
+              <div style={{ background: assistantBubbleBg, color: assistantBubbleText, padding: '0.75rem 1rem', borderRadius: '1.25rem', borderTopLeftRadius: '0.5rem', borderTopRightRadius: '1.25rem', maxWidth: '100%', boxShadow: assistantBubbleShadow, position: 'relative', transition: 'all 0.2s ease', fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word' }}>
+                <MarkdownMessage text={streamingAssistantText} />
+              </div>
             </div>
           )}
-      {loading && streamingAssistantText === null && !showActionModal && (
-  <div style={{ alignSelf: 'flex-start', padding: '0.75rem 1.25rem' }}>
-    <LoadingAnimator
-      isDarkMode={darkMode}
-      lightColor="#1D4ED8"
-      darkColor="#3B82F6"
-    />
-  </div>
-)}
+          {loading && streamingAssistantText === null && !showActionModal && (
+            <div style={{ display: 'flex', flexDirection: 'row', gap: '0.75rem', alignSelf: 'flex-start', alignItems: 'flex-start' }}>
+              <div style={{ width: '2.25rem', height: '2.25rem', borderRadius: '50%', background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Bot size={24} color={darkMode ? '#fff' : '#000'} />
+              </div>
+              <div style={{ padding: '0.75rem 1.25rem' }}>
+                <LoadingAnimator
+                  isDarkMode={darkMode}
+                  lightColor="#1D4ED8"
+                  darkColor="#3B82F6"
+                />
+              </div>
+            </div>
+          )}
         </div>
         <form onSubmit={handleSubmit} style={{ flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', gap: '0.5rem', alignItems: 'flex-start', borderTop: `1px solid ${borderColor}`, width: '100%', position: 'relative', marginTop: 'auto' }}>
           <input type="file" ref={fileInputRef} onChange={onFileChange} style={{ display: 'none' }} multiple />

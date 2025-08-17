@@ -474,10 +474,7 @@ export default function EchoPage() {
         setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
         setStreamingAssistantText(null);
         setLoading(false);
-        if (trimmedValue && trimmedValue.length > 8) {
-          const summary = summarizeMessage(trimmedValue);
-          setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
-        }
+        // Esta línea estaba causando el error porque `trimmedValue` no estaba disponible
       }
     } catch (error: any) {
       if (error.name === 'AbortError') {
@@ -487,7 +484,7 @@ export default function EchoPage() {
           setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.responseStopped'), isEphemeral: true }]);
         }
       } else {
-        console.error('❌ Error fetching stream:', error);
+        console.error('❌ Error generating assistant response after modal:', error);
         setMessages(prev => {
           const newMessages = [...prev];
           const errorKey = accumulatedContent.trim() ? 'echoPage.processErrorPartial' : 'echoPage.contactError';
@@ -509,6 +506,7 @@ export default function EchoPage() {
     e.preventDefault();
     setShowActionModal(null);
     const value = inputRef.current?.value.trim();
+    // ✅ Se movió la declaración fuera del bloque try
     const trimmedValue = value || '';
     if (!trimmedValue && attachedFiles.length === 0) return;
     if (!isLoaded || !user || !user.id) {
@@ -632,6 +630,7 @@ export default function EchoPage() {
         setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
         setStreamingAssistantText(null);
         setLoading(false);
+        // ✅ La variable `trimmedValue` ahora es accesible aquí
         if (trimmedValue && trimmedValue.length > 8) {
           const summary = summarizeMessage(trimmedValue);
           setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
