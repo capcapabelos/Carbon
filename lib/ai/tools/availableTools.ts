@@ -205,7 +205,7 @@ export const createShopifyProductTool: Tool = {
     category: "generation:productivity", // Se mantiene en su categoría
 
     // ✅ PASO 2.B: RESTRICCIÓN NEGATIVA EXPLÍCITA
-    description: "HERRAMIENTA DE API PARA SHOPIFY: Su única función es usar la API de Shopify para crear un PRODUCTO en una tienda. Se activa con la frase exacta 'crea un producto en shopify'. Abre el modal 'ShopifyProductModal'. NO USAR para generar guías, manuales de usuario o cualquier otro tipo de documento de texto largo.",
+    description: "HERRAMIENTA DE API PARA SHOPIFY: Su única función es crear un nuevo producto en una tienda. Se activa con frases que indican la creación de un nuevo artículo, como 'crea un producto', 'añade un producto' o 'crea un nuevo producto en Shopify'. No la uses para actualizar o modificar productos existentes. Abre el modal 'ShopifyProductModal'.",
     
     parameters: {
       type: "object",
@@ -284,7 +284,7 @@ export const updateShopifyProductStockTool: Tool = {
   function: {
     name: "updateShopifyProductStock",
     category: "action:shopify",
-    description: "Actualiza el **nivel de inventario (stock)** de un producto específico en Shopify. Requiere el ID numérico del producto y la nueva cantidad de stock. Usa esta herramienta para **cambiar la cantidad disponible** de un producto.",
+    description: "HERRAMIENTA DE API PARA SHOPIFY: Su única función es actualizar el nivel de inventario (stock) de un producto ya existente. Usa esta herramienta para cambiar la cantidad disponible de un artículo. Requiere el ID del producto y la nueva cantidad de stock. No la uses para crear productos nuevos.",
     parameters: {
       type: "object",
       properties: {
@@ -715,10 +715,10 @@ export const createNotionPageTool: Tool = {
   type: "function",
   function: {
     name: "createNotionPage",
-    // ✅ 1. CAMBIO INTENCIONADO: La movemos a la categoría a la que el enrutador se dirige.
+    // ✅ CATEGORÍA ESPECÍFICA para evitar colisiones
     category: "generation:productivity",
-    // ✅ 2. DESCRIPCIÓN HIPERESPECÍFICA: La blindamos para que se active solo con "Notion".
-    description: "HERRAMIENTA DE PRODUCTIVIDAD PARA NOTION: Usa la API de Notion para crear una nueva página. Es la herramienta específica para la plataforma Notion. Se activa con frases como 'crea una pagina de notion' o 'añade una nota en notion'. Abre el modal 'NotionPageModal'. NO usar para Shopify.",
+    // ✅ DESCRIPCIÓN CON ENFOQUE DIRECTO EN LA PLATAFORMA
+    description: "HERRAMIENTA DE PRODUCTIVIDAD PARA NOTION: Usa la API de Notion para crear una nueva página. Esta herramienta es específica y exclusiva para la plataforma Notion. Se activa con frases como 'crea una página en Notion', 'añade una nota en Notion' o 'escribe en mi Notion'.",
     parameters: {
       type: "object",
       properties: {
@@ -732,9 +732,8 @@ export const createNotionPageTool: Tool = {
         },
         parent_id: {
           type: "string",
-          description: "El ID REAL de la base de datos o página padre donde se creará la nueva página. Si no lo tienes, debes preguntar al usuario."
+          description: "El ID de la base de datos o página padre donde se creará la nueva página. Si no lo tienes, debes preguntar al usuario."
         },
-        // ... el resto de los parámetros se mantienen igual
       },
       required: ["title", "parent_id"]
     }
@@ -3154,79 +3153,79 @@ export const allAvailableTools: Tool[] = [
   createNotionPageTool, //✅ necesita id
   updateNotionPageTool, //✅
   searchNotionTool,  // ❌
-  getNotionPageContentTool,
-  createInstagramPostTool,
-  getInstagramPostInsightsTool,
-  createFacebookPagePostTool,
-  getFacebookPageInsightsTool,
-  getFacebookPageDetailsTool,
-  listFacebookManagedPagesTool,
-  createLinkedInPostTool,
-  getLinkedInPersonalProfileTool,
-  getLinkedInOrganizationDetailsTool,
-  listLinkedInManagedOrganizationsTool,
+  getNotionPageContentTool,  // ❌
+  createInstagramPostTool, //✅
+  getInstagramPostInsightsTool, //✅
+  createFacebookPagePostTool, //✅
+  getFacebookPageInsightsTool, // ❌
+  getFacebookPageDetailsTool, //✅
+  listFacebookManagedPagesTool,  //✅
+  createLinkedInPostTool, //✅
+  getLinkedInPersonalProfileTool, //✅
+  getLinkedInOrganizationDetailsTool, //✅
+  listLinkedInManagedOrganizationsTool, //✅
   // --- Nuevas Herramientas Integradas ---
-  customerChatResponderTool,
-  customerEmailResponderTool,
-  commentResponderTool,
-  supportReportCreatorTool,
-  meetingNotesGeneratorTool,
-  emailGeneratorTool,
-  faqGeneratorTool,
-  toneChangerTool,
-  websiteTranslatorTool,
-  productManualGeneratorTool,
-  scheduleCreatorTool,
-  removeBackgroundTool,
-  imageGenerationTool,
-  marketingBuddyTool,
-  landingPageWriterTool,
-  productPageOptimizerTool,
-  seoAuditorTool,
-  brandGeneratorTool,
-  marketingStrategyGeneratorTool,
-  emailCalendarGeneratorTool,
-  campaignEmailGeneratorTool,
-  contentEmailGeneratorTool,
-  welcomeFlowEmailGeneratorTool,
-  postPurchaseFlowEmailGeneratorTool,
-  abandonedCartEmailGeneratorTool,
-  winBackFlowEmailGeneratorTool,
-  facebookPostWriterTool,
-  facebookAdsWriterTool,
-  linkedInNukeTool,
-  xPostGeneratorTool,
-  tikTokWriterTool,
-  reelsScriptWriterTool,
-  socialMediaStrategyTool,
-  advertorialWriterTool,
-  viralTrendFinderTool,
-  blogPostWriterTool,
-  seoBlogWriterTool,
-  youtubeScriptWriterTool,
-  productDescriptionWriterTool,
-  productLauncherTool,
-  businessIdeaGeneratorTool,
-  targetAudienceAnalyzerTool,
-  competitorAnalyzerTool,
-  proposalBuilderTool,
-  salesContractGeneratorTool,
-  coldCallingTool,
-  closingCallScriptWriterTool,
-  coldEmailGeneratorTool,
-  followUpEmailGeneratorTool,
-  emailListBuilderTool,
-  negotiationAdvisorTool,
-  customerTestimonialTool,
-  investorUpdatesEmailWriterTool,
-  emailOutreachSenderTool,
-  linkedInOutreacherTool,
-  marginCalculatorTool,
-  profitLossCalculatorTool,
-  roiCalculatorTool,
-  salesForecasterTool,
-  financialReporterTool,
-  balanceSheetGeneratorTool,
+  customerChatResponderTool, //✅
+  customerEmailResponderTool, //✅
+  commentResponderTool, // ❌
+  supportReportCreatorTool, //✅
+  meetingNotesGeneratorTool, // ❌
+  emailGeneratorTool, //✅
+  faqGeneratorTool, //✅
+  toneChangerTool, // ❌
+  websiteTranslatorTool, // ❌
+  productManualGeneratorTool, // ❌
+  scheduleCreatorTool, //✅
+  removeBackgroundTool, // ❌
+  imageGenerationTool, //✅ ✅
+  marketingBuddyTool, // ❌
+  landingPageWriterTool, // ❌
+  productPageOptimizerTool, //✅
+  seoAuditorTool, //✅
+  brandGeneratorTool, //✅
+  marketingStrategyGeneratorTool, //✅
+  emailCalendarGeneratorTool, // ❌
+  campaignEmailGeneratorTool, //✅
+  contentEmailGeneratorTool, //✅
+  welcomeFlowEmailGeneratorTool, //✅
+  postPurchaseFlowEmailGeneratorTool, //✅
+  abandonedCartEmailGeneratorTool, //✅
+  winBackFlowEmailGeneratorTool, //✅
+  facebookPostWriterTool, // ❌
+  facebookAdsWriterTool, //✅
+  linkedInNukeTool, // ❌
+  xPostGeneratorTool,//✅
+  tikTokWriterTool,  // ❌
+  reelsScriptWriterTool, //✅
+  socialMediaStrategyTool,  //✅
+  advertorialWriterTool, // ❌
+  viralTrendFinderTool,  //✅
+  blogPostWriterTool, //✅
+  seoBlogWriterTool, // ❌
+  youtubeScriptWriterTool, // ❌
+  productDescriptionWriterTool, //✅
+  productLauncherTool,  //✅
+  businessIdeaGeneratorTool,  // ❌
+  targetAudienceAnalyzerTool, // ❌
+  competitorAnalyzerTool, // ❌
+  proposalBuilderTool, // ❌
+  salesContractGeneratorTool, // ❌
+  coldCallingTool,  // ❌
+  closingCallScriptWriterTool, // ❌
+  coldEmailGeneratorTool, // ❌
+  followUpEmailGeneratorTool, // ❌
+  emailListBuilderTool, // ❌
+  negotiationAdvisorTool, // ❌
+  customerTestimonialTool, // ❌
+  investorUpdatesEmailWriterTool, //✅
+  emailOutreachSenderTool, // ❌
+  linkedInOutreacherTool, // ❌
+  marginCalculatorTool,//✅
+  profitLossCalculatorTool, //✅
+  roiCalculatorTool,  //✅
+  salesForecasterTool,// ❌
+  financialReporterTool, // ❌
+  balanceSheetGeneratorTool, // ❌+
 ];
 
 // Nueva interfaz para la versión resumida de la herramienta

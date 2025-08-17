@@ -61,7 +61,7 @@ async function findBestToolsInList(userQuery: string, toolList: Tool[], userId: 
             query: userQuery,
             queryEmbedding: queryEmbedding,
             topK: 5,
-            similarityThreshold: 0.25,
+            similarityThreshold: 0.10,
             allowedTypes: ['tool_definition'],
         });
 

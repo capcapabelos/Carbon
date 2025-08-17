@@ -31,7 +31,7 @@ export async function searchRelevantChunks({
   query,
   queryEmbedding: providedQueryEmbedding, // Renombra para evitar conflicto con el parámetro
   topK = 2,
-  similarityThreshold = 0.30, // Valor por defecto
+  similarityThreshold = 0.10, // Valor por defecto
   // `allowedTypes` por defecto incluye 'tool_definition' para búsquedas generales
   allowedTypes = ['text', 'link', 'file', 'tool_definition'], 
 }: SearchInput): Promise<SearchResult> {
