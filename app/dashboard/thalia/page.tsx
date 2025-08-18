@@ -44,13 +44,6 @@ import FinancialReportGeneratorModal from '@/components/dashboard/modals/Financi
 import BalanceSheetGeneratorModal from '@/components/dashboard/modals/BalanceSheetGeneratorModal';
 import FinancialReporterModal from '@/components/dashboard/modals/FinancialReporterModal';
 
-// Modificaciones: Añade el campo `toolCallId` a la interfaz ActionModalState
-interface ActionModalState {
-    functionName: string;
-    arguments: any;
-    result?: any;
-    toolCallId?: string; // Este campo es el que soluciona el problema de sincronización
-}
 
 interface ChatMessageWithFile extends ChatMessage {
     fileAttachments?: {
