@@ -601,7 +601,6 @@ export const uploadGoogleDriveFileTool: Tool = {
   }
 };
 
-// Drive: 2. Listar Archivos/Carpetas
 export const listGoogleDriveFilesTool: Tool = {
   type: "function",
   function: {
@@ -2464,9 +2463,8 @@ export const salesContractGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "salesContractGenerator",
-    category: "generation:sales",
-    // ✅ DESCRIPCIÓN CORREGIDA: Agregamos palabras clave para enrutamiento y negaciones para evitar conflictos.
-    description: "CREADOR DE DOCUMENTOS LEGALES FORMALES. Genera un CONTRATO o ACUERDO de venta. Se activa con prompts que pidan 'crear un contrato de ventas', 'redactar un acuerdo de servicio' o 'formalizar un documento legal'. Requiere detalles del comprador, vendedor, item y precio. NO USAR para correos, blogs o cualquier texto no contractual.",
+    category: "generation:legal:contract",
+    description: "CREADOR DE DOCUMENTOS LEGALES. Genera un **CONTRATO**, **ACUERDO**, **PACTO** o **ESCRITO FORMAL** de venta. Se activa con prompts que contengan 'contrato de ventas', 'acuerdo comercial', 'documento legal', 'pacto de servicio', 'redactar un contrato' o 'formalizar un convenio'. Su función es estrictamente para crear documentos vinculantes. NO USAR para borradores, correos electrónicos, propuestas, artículos de blog o texto simple. Se necesita el comprador, vendedor, item y precio.",
     parameters: {
       type: "object",
       properties: {
@@ -2500,169 +2498,6 @@ export const salesContractGeneratorTool: Tool = {
   }
 };
 
-
-export const coldCallingTool: Tool = {
-
-  type: "function",
-
-  function: {
-
-    name: "coldCalling",
-
-    category: "generation:sales",
-
-    description: "GENERADOR DE GUIONES DE VENTA. Crea un guion de prospección para **llamadas en frío TELEFÓNICAS**. Se activa con prompts que pidan 'guion para llamada de venta', 'script de prospección' o 'cómo vender por teléfono'. Genera un guion de venta completo y lo coloca en el campo 'generatedScript'. NO es para contenido de video, redes sociales o YouTube.",
-
-    parameters: {
-
-      type: "object",
-
-      properties: {
-
-        product_service: {
-
-          type: "string",
-
-          description: "El producto o servicio que se ofrecerá en la llamada en frío."
-
-        },
-
-        target_audience: {
-
-          type: "string",
-
-          description: "El tipo de prospecto al que se dirige la llamada."
-
-        },
-
-        main_benefit: {
-
-          type: "string",
-
-          description: "El principal beneficio que el prospecto obtendrá."
-
-        },
-
-        call_to_action: {
-
-          type: "string",
-
-          description: "La acción deseada al final de la llamada (ej: 'agendar reunión', 'enviar más información')."
-
-        },
-
-        generatedScript: { // ✅ AÑADIDO: Nuevo campo para el guion de salida
-
-          type: "string",
-
-          description: "El guion completo de la llamada en frío, redactado de forma detallada y listo para usar."
-
-        }
-
-      },
-
-      // ✅ AÑADIDO: 'generatedScript' como parámetro requerido para que el LLM lo genere
-
-      required: ["product_service", "target_audience", "main_benefit", "call_to_action", "generatedScript"]
-
-    }
-
-  }
-
-};
-
-export const closingCallScriptWriterTool: Tool = {
-  type: "function",
-  function: {
-    name: "closingCallScriptWriter",
-    category: "generation:sales",
-    description: "Crea un guion persuasivo para llamadas de cierre de ventas, abordando objeciones comunes y guiando hacia la conversión.",
-    parameters: {
-      type: "object",
-      properties: {
-        product_service: {
-          type: "string",
-          description: "El producto o servicio que se intenta cerrar la venta."
-        },
-        common_objections: {
-          type: "array",
-          items: { type: "string" },
-          description: "Objeciones comunes que los clientes suelen tener (ej: 'es muy caro', 'necesito pensarlo', 'no es el momento')."
-        },
-        key_selling_points: {
-          type: "array",
-          items: { type: "string" },
-          description: "Puntos de venta clave a reforzar durante la llamada."
-        },
-        call_to_action: {
-          type: "string",
-          description: "La acción final para cerrar la venta (ej: 'firma del contrato', 'procesar pago')."
-        }
-      },
-      required: ["product_service", "key_selling_points", "call_to_action"]
-    }
-  }
-};
-
-
-
-export const coldEmailGeneratorTool: Tool = {
-  type: "function",
-  function: {
-    name: "coldEmailGenerator",
-    category: "generation:sales",
-    description: "Escribe un correo frío (cold email) para promover tu producto o servicio, diseñado para captar la atención de prospectos desconocidos.",
-    parameters: {
-      type: "object",
-      properties: {
-        product_service_name: {
-          type: "string",
-          description: "El nombre del producto o servicio que se promocionará."
-        },
-        target_prospect_type: {
-          type: "string",
-          description: "El tipo de prospecto al que se dirige el correo (ej: 'empresarios', 'directores de marketing', 'pequeños negocios')."
-        },
-        value_proposition: {
-          type: "string",
-          description: "La propuesta de valor clave o el beneficio principal para el prospecto."
-        },
-        call_to_action: {
-          type: "string",
-          description: "La llamada a la acción deseada (ej: 'responder a este email', 'agendar una demo', 'visitar nuestro sitio web')."
-        }
-      },
-      required: ["product_service_name", "target_prospect_type", "value_proposition", "call_to_action"]
-    }
-  }
-};
-
-export const followUpEmailGeneratorTool: Tool = {
-  type: "function",
-  function: {
-    name: "followUpEmailGenerator",
-    category: "generation:sales",
-    description: "Genera un correo de seguimiento persuasivo para un prospecto o cliente después de una interacción previa.",
-    parameters: {
-      type: "object",
-      properties: {
-        previous_interaction_context: {
-          type: "string",
-          description: "Contexto de la interacción previa (ej: 'reunión sobre X', 'envío de propuesta', 'demostración de producto')."
-        },
-        purpose_of_follow_up: {
-          type: "string",
-          description: "El propósito del correo de seguimiento (ej: 'confirmar interés', 'aclarar dudas', 'recordatorio de oferta')."
-        },
-        call_to_action: {
-          type: "string",
-          description: "La llamada a la acción deseada para este seguimiento."
-        }
-      },
-      required: ["previous_interaction_context", "purpose_of_follow_up", "call_to_action"]
-    }
-  }
-};
 
 export const emailListBuilderTool: Tool = {
   type: "function",
@@ -2728,41 +2563,6 @@ export const negotiationAdvisorTool: Tool = {
   }
 };
 
-export const customerTestimonialTool: Tool = {
-  type: "function",
-  function: {
-    name: "customerTestimonial",
-    category: "generation:marketing_text",
-    // ✅ DESCRIPCIÓN ENDURECIDA: Se enfoca en la perspectiva del cliente.
-    description: "ESCRITOR DE TESTIMONIOS: Redacta un testimonio de cliente corto y convincente, basado en el feedback o los puntos clave proporcionados. Se enfoca en la experiencia personal de un cliente con un producto o servicio. NO ES PARA ARTÍCULOS O CONTENIDO LARGO como publirreportajes o posts de blog.",
-    parameters: {
-      type: "object",
-      properties: {
-        customer_name: {
-          type: "string",
-          description: "El nombre del cliente (opcional, se puede usar 'Cliente Satisfecho' si es anónimo)."
-        },
-        product_service_used: {
-          type: "string",
-          description: "El producto o servicio del que se testifica."
-        },
-        key_benefit_experienced: {
-          type: "string",
-          description: "El principal beneficio o resultado que el cliente experimentó al usar el producto/servicio."
-        },
-        problem_solved: {
-          type: "string",
-          description: "El problema que el producto/servicio ayudó a resolver. Opcional."
-        },
-        rating: {
-          type: "number",
-          description: "Una calificación numérica o de estrellas si está disponible (ej: 5). Opcional."
-        }
-      },
-      required: ["product_service_used", "key_benefit_experienced"]
-    }
-  }
-};
 
 export const investorUpdatesEmailWriterTool: Tool = {
   type: "function",
@@ -2798,73 +2598,27 @@ export const investorUpdatesEmailWriterTool: Tool = {
   }
 };
 
-export const emailOutreachSenderTool: Tool = {
+
+
+export const linkedInSenderTool: Tool = {
   type: "function",
   function: {
-    name: "emailOutreachSender",
-    category: "generation:business",
-    
-    // ---- ENDURECIMIENTO SEMÁNTICO APLICADO ----
-    description: "ACCIÓN DE CONTACTO DIRECTO (UNO-A-UNO): NO es para newsletters ni para envíos masivos. Su única función es crear un correo personalizado para iniciar una conversación con una persona o entidad específica (candidatos, influencers, socios). Se activa con frases como 'escríbele a este influencer' o 'contacta con este candidato para una entrevista'.",
-
-    parameters: {
-      type: "object",
-      properties: {
-        recipient_type: {
-          type: "string",
-          enum: ["candidato", "colaborador", "socio", "influencer"],
-          description: "El tipo de destinatario del correo de contacto."
-        },
-        purpose_of_outreach: {
-          type: "string",
-          description: "El propósito del contacto (ej: 'ofrecer puesto', 'proponer colaboración', 'solicitar entrevista')."
-        },
-        personalization_details: {
-          type: "string",
-          description: "Detalles específicos del destinatario para personalizar el correo (ej: 'trabajos previos', 'intereses compartidos'). Opcional."
-        },
-        call_to_action: {
-          type: "string",
-          description: "La llamada a la acción deseada (ej: 'responder con disponibilidad', 'visitar enlace')."
-        }
-      },
-      required: ["recipient_type", "purpose_of_outreach", "call_to_action"]
-    }
-  }
-};
-
-
-
-
-
-
-export const linkedInOutreacherTool: Tool = {
-  type: "function",
-  function: {
-    name: "linkedInOutreacher",
-    category: "generation:business",
-    description: "Genera un correo de contacto personalizado para conexiones de LinkedIn, ideal para networking, colaboraciones o prospección.",
+    name: "linkedInSender",
+    category: "action:linkedin",
+    description: "Envía un mensaje a un contacto de LinkedIn. Esta herramienta solo se usa cuando el mensaje ya está completo y el usuario ha proporcionado el destinatario y el texto exacto del mensaje. NO genera contenido, solo realiza la acción de envío.",
     parameters: {
       type: "object",
       properties: {
         connection_name: {
           type: "string",
-          description: "El nombre de la conexión de LinkedIn."
+          description: "El nombre de la conexión de LinkedIn que recibirá el mensaje."
         },
-        purpose: {
+        message_body: {
           type: "string",
-          description: "El propósito del mensaje (ej: 'networking', 'propuesta de colaboración', 'presentación de servicio')."
-        },
-        mutual_interest_or_connection: {
-          type: "string",
-          description: "Un interés mutuo o conexión para personalizar el mensaje. Opcional."
-        },
-        call_to_action: {
-          type: "string",
-          description: "La acción deseada (ej: 'agendar llamada', 'intercambiar ideas')."
+          description: "El contenido completo y final del mensaje que se va a enviar."
         }
       },
-      required: ["connection_name", "purpose", "call_to_action"]
+      required: ["connection_name", "message_body"]
     }
   }
 };
@@ -3083,21 +2837,21 @@ export const allAvailableTools: Tool[] = [
   updateShopifyProductPriceTool, //✅ ✅ necesita id
   getShopifyProductDetailsTool, //✅ ✅ necesita id
   searchShopifyProductTool, //✅
-  sendGmailEmailTool, // ❌ 
-  listGmailEmailsTool,   // ❌
-  readGmailEmailTool, // ❌
+  sendGmailEmailTool, // ✅
+  listGmailEmailsTool,   //  ✅
+  readGmailEmailTool, // ✅ 
   createGmailDraftTool, //✅
   replyToGmailEmailTool, //✅
   createGoogleCalendarEventTool, //✅
-  uploadGoogleDriveFileTool, //✅
-  listGoogleDriveFilesTool,  // ❌
+  uploadGoogleDriveFileTool, //❌
+  listGoogleDriveFilesTool,  // ✅
   shareGoogleDriveFileTool, //✅
   createGoogleDriveFolderTool,  //✅
   getGoogleDriveFileDetailsTool, //✅
   createNotionPageTool, //✅ necesita id
   updateNotionPageTool, //✅
-  searchNotionTool,  // ❌
-  getNotionPageContentTool,  // ❌
+  searchNotionTool,  //✅  ✅ 
+  getNotionPageContentTool,  //✅  ✅  necesita id  
   createInstagramPostTool, //✅
   getInstagramPostInsightsTool, //✅
   createFacebookPagePostTool, //✅
@@ -3154,22 +2908,23 @@ export const allAvailableTools: Tool[] = [
   competitorAnalyzerTool, // ❌
   proposalBuilderTool, // ❌
   salesContractGeneratorTool, // ❌
-  coldCallingTool,  // ❌
-  closingCallScriptWriterTool, // ❌
-  coldEmailGeneratorTool, // ❌
-  followUpEmailGeneratorTool, // ❌
-  emailListBuilderTool, // ❌
+  //coldCallingTool,  // ❌ eliminar de protools
+  //closingCallScriptWriterTool, // ❌ eliminar de protools
+  //coldEmailGeneratorTool, // ❌ eliminar de protools
+  //followUpEmailGeneratorTool, // ❌ eliminar de protools
+  emailListBuilderTool, // ❌ esto necesitaria una conexion con shopify api para poder saber de alguna manera los correos de los clientes que visitaronn la tienda del usurio y poder enviar promociones
   negotiationAdvisorTool, // ❌
-  customerTestimonialTool, // ❌
+  //customerTestimonialTool, // ❌ eliminar de protools 
   investorUpdatesEmailWriterTool, //✅
-  emailOutreachSenderTool, // ❌
-  linkedInOutreacherTool, // ❌
+//  emailOutreachSenderTool, // ❌  eliminar de protools
+  //linkedInOutreacherTool, // ❌  eliminar de protools
   marginCalculatorTool,//✅
   profitLossCalculatorTool, //✅
   roiCalculatorTool,  //✅
   salesForecasterTool,// ❌
   financialReporterTool, // ❌
-  balanceSheetGeneratorTool, // ❌+
+  balanceSheetGeneratorTool,
+  linkedInSenderTool, // ✅ ✅
 ];
 
 // Nueva interfaz para la versión resumida de la herramienta

@@ -37,12 +37,12 @@ import SocialMediaPostModal from '@/components/dashboard/modals/SocialMediaPostM
 import ContentGeneratorModal from '@/components/dashboard/modals/ContentGeneratorModal';
 import PlannerModal from '@/components/dashboard/modals/PlannerModal';
 import MarketingStrategyModal from '@/components/dashboard/modals/MarketingStrategyModal';
-import SalesScriptGeneratorModal from '@/components/dashboard/modals/SalesScriptGeneratorModal';
 import BusinessDocumentGeneratorModal from '@/components/dashboard/modals/BusinessDocumentGeneratorModal';
 import HRProcessCreatorModal from '@/components/dashboard/modals/HRProcessCreatorModal';
 import FinancialReportGeneratorModal from '@/components/dashboard/modals/FinancialReportGeneratorModal';
 import BalanceSheetGeneratorModal from '@/components/dashboard/modals/BalanceSheetGeneratorModal';
 import FinancialReporterModal from '@/components/dashboard/modals/FinancialReporterModal';
+import LinkedInSenderModal from '@/components/dashboard/modals/LinkedInSenderModal';
 
 interface ChatMessageWithFile extends ChatMessage {
   fileAttachments?: {
@@ -165,7 +165,6 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     xPostGenerator: SocialMediaPostModal,
     tikTokWriter: SocialMediaPostModal,
     reelsScriptWriter: SocialMediaPostModal,
-    emailGenerator: ContentGeneratorModal,
     faqGenerator: ContentGeneratorModal,
     productManualGenerator: ContentGeneratorModal,
     blogPostWriter: ContentGeneratorModal,
@@ -177,12 +176,11 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     scheduleCreator: PlannerModal,
     marketingStrategyGenerator: MarketingStrategyModal,
     socialMediaStrategy: MarketingStrategyModal,
-    coldCalling: SalesScriptGeneratorModal,
-    closingCallScriptWriter: SalesScriptGeneratorModal,
     proposalBuilder: BusinessDocumentGeneratorModal,
     salesContractGenerator: BusinessDocumentGeneratorModal,
     financialReporter: FinancialReporterModal,
     balanceSheetGenerator: BalanceSheetGeneratorModal,
+    linkedInSender: LinkedInSenderModal,
   };
 
   const SpecificModal = ModalComponents[modalState.functionName];

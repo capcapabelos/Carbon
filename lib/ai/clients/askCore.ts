@@ -150,7 +150,8 @@ const TOOLS_REQUIRING_MODAL: string[] = [
   "roiCalculator", // Realiza cálculo
   "salesForecaster", // Pronostica ventas
   "financialReporter", // Genera informe
-  "balanceSheetGenerator", // Genera balance
+  "balanceSheetGenerator",
+  "linkedInSender", // Genera balance
 ];
 
 // Definiciones de sobrecarga (actualizadas para incluir `confirmedAction`)
@@ -474,6 +475,16 @@ export async function askCoreAI({
           case "checkLinkedInConnection":
             toolResult = await callInternalIntegrationApi('/api/integrations/linkedin/checkConnection', userId);
             break;
+            case "linkedInSender":
+  const { connection_name: senderConnectionName, message_body } = functionArgs;
+  toolResult = await callInternalIntegrationApi(
+    '/api/integrations/social/linkedInSender',
+    userId,
+    'POST',
+    { connection_name: senderConnectionName, message_body }
+  );
+  break;
+
 
           case "createShopifyProduct":
             const { name, price, description, image_base64 } = functionArgs;
