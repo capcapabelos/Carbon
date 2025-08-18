@@ -52,6 +52,8 @@ interface ChatMessageWithFile extends ChatMessage {
   }[];
   isEphemeral?: boolean;
   userFeedback?: 'like' | 'dislike' | null;
+  // Añadimos un campo para guardar el contenido original de la respuesta del asistente
+  originalContent?: string;
 }
 
 interface ModifiedToolArgs {
@@ -237,6 +239,9 @@ export default function TariqPage() {
   const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
 
+  // Estado para la regeneración
+  const [regeneratingMessage, setRegeneratingMessage] = useState<{ id: number; content: string } | null>(null);
+
   const primaryColor = '#C5B358';
   const tariqGradient = 'linear-gradient(135deg, #D4AF37, #C5B358)';
   const accentColor = darkMode ? '#A5912F' : '#9B8731';
@@ -359,6 +364,10 @@ export default function TariqPage() {
       setLoading(false);
       setStreamingAssistantText(null);
     }
+    if (regeneratingMessage) {
+      setRegeneratingMessage(null);
+      setMessages(prev => prev.map((msg, i) => i === regeneratingMessage.id ? { ...msg, content: regeneratingMessage.content } : msg));
+    }
   };
 
   const handleModalCloseAndAssistantResponse = async (
@@ -458,16 +467,16 @@ export default function TariqPage() {
           }
         };
         await readStream();
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
         setStreamingAssistantText(null);
         setLoading(false);
       }
     } catch (error: any) {
       if (error.name === 'AbortError') {
         if (accumulatedContent.trim().length > 0) {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
         } else {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('tariqPage.responseStopped'), isEphemeral: true }]);
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('tariqPage.responseStopped'), isEphemeral: true, originalContent: t('tariqPage.responseStopped') }]);
         }
       } else {
         console.error('❌ Error generating assistant response after modal:', error);
@@ -475,7 +484,7 @@ export default function TariqPage() {
           const newMessages = [...prev];
           const errorKey = accumulatedContent.trim() ? 'tariqPage.processErrorPartial' : 'tariqPage.contactError';
           const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
-          newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText });
+          newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
           return newMessages;
         });
       }
@@ -612,7 +621,8 @@ export default function TariqPage() {
           }
         };
         await readStream();
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        // Guardamos el contenido original para la regeneración
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
         setStreamingAssistantText(null);
         setLoading(false);
         if (trimmedValue && trimmedValue.length > 8) {
@@ -623,9 +633,9 @@ export default function TariqPage() {
     } catch (error: any) {
       if (error.name === 'AbortError') {
         if (accumulatedContent.trim().length > 0) {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
         } else {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('tariqPage.responseStopped'), isEphemeral: true }]);
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('tariqPage.responseStopped'), isEphemeral: true, originalContent: t('tariqPage.responseStopped') }]);
         }
       } else {
         console.error('❌ Error fetching stream:', error);
@@ -633,7 +643,7 @@ export default function TariqPage() {
           const newMessages = [...prev];
           const errorKey = accumulatedContent.trim() ? 'tariqPage.processErrorPartial' : 'tariqPage.contactError';
           const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
-          newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText });
+          newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
           return newMessages;
         });
       }
@@ -646,6 +656,38 @@ export default function TariqPage() {
     }
   };
 
+  const handleRegenerateStream = (messageId: number, contentToStream: string) => {
+    // 1. Borrar el mensaje anterior del asistente
+    setMessages(prev => prev.filter((_, idx) => idx !== messageId));
+  
+    setLoading(true);
+    setStreamingAssistantText('');
+    setRegeneratingMessage({ id: messageId, content: contentToStream });
+  
+    const words = contentToStream.split(' ');
+    let currentText = '';
+    let i = 0;
+  
+    const streamWord = () => {
+      if (i < words.length && abortControllerRef.current?.signal.aborted !== true) {
+        currentText += (i > 0 ? ' ' : '') + words[i];
+        setStreamingAssistantText(currentText);
+        i++;
+        setTimeout(streamWord, 50); // Simula el streaming con un retraso de 50ms por palabra
+      } else {
+        // 2. Cuando el streaming termine, añadir el mensaje completo de nuevo
+        if (currentText.length > 0) {
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
+        }
+        setStreamingAssistantText(null);
+        setLoading(false);
+        setRegeneratingMessage(null);
+      }
+    };
+  
+    streamWord();
+  };
+  
   const handleNewChat = () => {
     setMessages([
       { role: 'tariq', content: t('tariqPage.initialGreeting', { assistantName: assistantName }) },
@@ -656,6 +698,7 @@ export default function TariqPage() {
     setAttachedFilePreviews([]);
     setSelectedImage(null);
     setShowActionModal(null);
+    setRegeneratingMessage(null);
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -701,6 +744,9 @@ export default function TariqPage() {
   }
 
   const allMessagesToRender = [...messages];
+  if (regeneratingMessage) {
+    allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: regeneratingMessage.content, isEphemeral: true });
+  }
   const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
 
   return (
@@ -814,7 +860,16 @@ export default function TariqPage() {
                     <MessageActions
                       messageContent={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')}
                       messageId={i}
-                      onRegenerate={() => { const lastUserMessage = allMessagesToRender.filter((m, idx) => m.role === 'user' && idx < i).pop(); if (lastUserMessage) { const textContent = typeof lastUserMessage.content === 'string' ? lastUserMessage.content : lastUserMessage.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(''); if (textContent) { setMessages(prev => prev.filter((_, idx) => idx < i)); if (inputRef.current) { inputRef.current.value = textContent; handleSubmit({ preventDefault: () => { } } as React.FormEvent); } } else { alert(t('tariqPage.noPreviousTextMessageToRegenerate') || "No hay mensaje de texto anterior para regenerar."); } } else { alert(t('tariqPage.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar."); } }}
+                      // Se cambia la lógica del onRegenerate para llamar a la nueva función
+                      onRegenerate={() => {
+                        const messageToRegenerate = messages[i];
+                        if (messageToRegenerate.originalContent) {
+                          handleRegenerateStream(i, messageToRegenerate.originalContent);
+                        } else {
+                          // Manejar el caso si no hay contenido original, aunque con los cambios esto no debería pasar
+                          alert(t('chatActions.noOriginalContentToRegenerate') || "No hay contenido original para regenerar.");
+                        }
+                      }}
                       onShare={(contentToShare) => { if (navigator.share) { navigator.share({ title: t('tariqPage.shareTitle') || 'Message from Tariq', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error)); } else { navigator.clipboard.writeText(contentToShare); } }}
                       currentUserFeedback={msg.userFeedback}
                       onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback for message ${id}: ${feedback}`); }}
@@ -874,8 +929,8 @@ export default function TariqPage() {
             <button type="button" onClick={() => setShowAttachModal(!showAttachModal)} style={{ background: 'none', border: 'none', color: textColor, padding: '0.6rem', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'background-color 0.2s ease', flexShrink: 0 }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'} title="Attach file">
               <Paperclip size={24} />
             </button>
-            <textarea ref={inputRef} name="msg" placeholder={t('tariqPage.typeQuestionPlaceholder')} disabled={loading || !!showActionModal} rows={1} style={{ flex: 1, padding: '1rem 1.25rem', borderRadius: '1.5rem', border: `1px solid ${borderColor}`, fontSize: '1rem', backgroundColor: darkMode ? '#2d3748' : '#fff', color: textColor, boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)', outline: 'none', resize: 'none', minHeight: '2.8rem', maxHeight: '150px', overflowY: 'auto', scrollbarWidth: 'thin', scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent` }} onFocus={e => { e.target.style.borderColor = primaryColor; e.target.style.boxShadow = `0 0 0 3px ${primaryColor}40`; }} onBlur={e => { e.target.style.borderColor = borderColor; e.target.style.boxShadow = 'inset 0 1px 3px rgba(0,0,0,0.05)'; }} onInput={(e) => { const target = e.target as HTMLTextAreaElement; target.style.height = 'auto'; target.style.height = `${target.scrollHeight}px`; }} onKeyDown={handleKeyDown} />
-            <button type={loading || streamingAssistantText !== null ? "button" : "submit"} onClick={loading || streamingAssistantText !== null ? handleCancelResponse : handleSubmit} disabled={!!showActionModal} style={{ background: tariqGradient, color: '#fff', border: 'none', padding: '0.8rem', borderRadius: loading || streamingAssistantText !== null ? '0.75rem' : '50%', width: '48px', height: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: !!showActionModal ? 'not-allowed' : 'pointer', boxShadow: '0 4px 10px rgba(0,0,0,0.2)', transition: 'all 0.2s ease', flexShrink: 0 }} onMouseEnter={e => { if (!showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }} onMouseLeave={e => { if (!showActionModal) e.currentTarget.style.transform = 'scale(1)'; }} onMouseDown={e => { if (!showActionModal) e.currentTarget.style.transform = 'scale(0.95)'; }} onMouseUp={e => { if (!showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}>
+            <textarea ref={inputRef} name="msg" placeholder={t('tariqPage.typeQuestionPlaceholder')} disabled={loading || !!showActionModal || !!regeneratingMessage} rows={1} style={{ flex: 1, padding: '1rem 1.25rem', borderRadius: '1.5rem', border: `1px solid ${borderColor}`, fontSize: '1rem', backgroundColor: darkMode ? '#2d3748' : '#fff', color: textColor, boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)', outline: 'none', resize: 'none', minHeight: '2.8rem', maxHeight: '150px', overflowY: 'auto', scrollbarWidth: 'thin', scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent` }} onFocus={e => { e.target.style.borderColor = primaryColor; e.target.style.boxShadow = `0 0 0 3px ${primaryColor}40`; }} onBlur={e => { e.target.style.borderColor = borderColor; e.target.style.boxShadow = 'inset 0 1px 3px rgba(0,0,0,0.05)'; }} onInput={(e) => { const target = e.target as HTMLTextAreaElement; target.style.height = 'auto'; target.style.height = `${target.scrollHeight}px`; }} onKeyDown={handleKeyDown} />
+            <button type={loading || streamingAssistantText !== null ? "button" : "submit"} onClick={loading || streamingAssistantText !== null ? handleCancelResponse : handleSubmit} disabled={!!showActionModal || !!regeneratingMessage} style={{ background: tariqGradient, color: '#fff', border: 'none', padding: '0.8rem', borderRadius: loading || streamingAssistantText !== null ? '0.75rem' : '50%', width: '48px', height: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: !!showActionModal || !!regeneratingMessage ? 'not-allowed' : 'pointer', boxShadow: '0 4px 10px rgba(0,0,0,0.2)', transition: 'all 0.2s ease', flexShrink: 0 }} onMouseEnter={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }} onMouseLeave={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1)'; }} onMouseDown={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)'; }} onMouseUp={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}>
               {loading || streamingAssistantText !== null ? (<div style={{ width: '20px', height: '20px', backgroundColor: 'white', borderRadius: '2px' }} />) : (<Send size={22} />)}
             </button>
           </div>

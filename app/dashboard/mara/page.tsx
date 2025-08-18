@@ -11,7 +11,7 @@ import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 import Link from 'next/link';
 
-import MessageActions from '@/components/dashboard/MessageActions'; // Importar el componente MessageActions
+import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
 import LoadingAnimator from '@/components/LoadingAnimator';
 
@@ -52,6 +52,8 @@ interface ChatMessageWithFile extends ChatMessage {
   }[];
   isEphemeral?: boolean;
   userFeedback?: 'like' | 'dislike' | null;
+  // Añadimos un campo para guardar el contenido original de la respuesta del asistente
+  originalContent?: string;
 }
 
 interface ModifiedToolArgs {
@@ -236,6 +238,9 @@ export default function MaraPage() {
   const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [isHoveringProTools, setIsHoveringProTools] = useState(false);
+  // Estado para la regeneración
+  const [regeneratingMessage, setRegeneratingMessage] = useState<{ id: number; content: string } | null>(null);
+
 
   const primaryColor = '#00CED1';
   const maraGradient = 'linear-gradient(135deg, #00BFFF, #00CED1)';
@@ -366,6 +371,10 @@ export default function MaraPage() {
       setLoading(false);
       setStreamingAssistantText(null);
     }
+    if (regeneratingMessage) {
+      setRegeneratingMessage(null);
+      setMessages(prev => prev.map((msg, i) => i === regeneratingMessage.id ? { ...msg, content: regeneratingMessage.content } : msg));
+    }
   };
 
   const handleModalCloseAndAssistantResponse = async (
@@ -465,16 +474,16 @@ export default function MaraPage() {
           }
         };
         await readStream();
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
         setStreamingAssistantText(null);
         setLoading(false);
       }
     } catch (error: any) {
       if (error.name === 'AbortError') {
         if (accumulatedContent.trim().length > 0) {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
         } else {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.responseStopped'), isEphemeral: true }]);
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.responseStopped'), isEphemeral: true, originalContent: t('maraPage.responseStopped') }]);
         }
       } else {
         console.error('❌ Error generating assistant response after modal:', error);
@@ -482,7 +491,7 @@ export default function MaraPage() {
           const newMessages = [...prev];
           const errorKey = accumulatedContent.trim() ? 'maraPage.processErrorPartial' : 'maraPage.contactError';
           const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
-          newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText });
+          newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
           return newMessages;
         });
       }
@@ -619,7 +628,7 @@ export default function MaraPage() {
           }
         };
         await readStream();
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
         setStreamingAssistantText(null);
         setLoading(false);
         if (trimmedValue && trimmedValue.length > 8) {
@@ -630,9 +639,9 @@ export default function MaraPage() {
     } catch (error: any) {
       if (error.name === 'AbortError') {
         if (accumulatedContent.trim().length > 0) {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent }]);
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
         } else {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.responseStopped'), isEphemeral: true }]);
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.responseStopped'), isEphemeral: true, originalContent: t('maraPage.responseStopped') }]);
         }
       } else {
         console.error('❌ Error fetching stream or processing response:', error);
@@ -640,7 +649,7 @@ export default function MaraPage() {
           const newMessages = [...prev];
           const errorKey = accumulatedContent.trim() ? 'maraPage.processErrorPartial' : 'maraPage.contactError';
           const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
-          newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText });
+          newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
           return newMessages;
         });
       }
@@ -653,6 +662,39 @@ export default function MaraPage() {
     }
   };
 
+  const handleRegenerateStream = (messageId: number, contentToStream: string) => {
+    // 1. Borrar el mensaje anterior del asistente
+    setMessages(prev => prev.filter((_, idx) => idx !== messageId));
+  
+    setLoading(true);
+    setStreamingAssistantText('');
+    setRegeneratingMessage({ id: messageId, content: contentToStream });
+  
+    const words = contentToStream.split(' ');
+    let currentText = '';
+    let i = 0;
+  
+    const streamWord = () => {
+      if (i < words.length && abortControllerRef.current?.signal.aborted !== true) {
+        currentText += (i > 0 ? ' ' : '') + words[i];
+        setStreamingAssistantText(currentText);
+        i++;
+        setTimeout(streamWord, 50); // Simula el streaming con un retraso de 50ms por palabra
+      } else {
+        // 2. Cuando el streaming termine, añadir el mensaje completo de nuevo
+        if (currentText.length > 0) {
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
+        }
+        setStreamingAssistantText(null);
+        setLoading(false);
+        setRegeneratingMessage(null);
+      }
+    };
+  
+    streamWord();
+  };
+  
+
   const handleNewChat = () => {
     setMessages([
       { role: 'mara', content: t('maraPage.initialGreeting', { assistantName: assistantName }) },
@@ -664,6 +706,7 @@ export default function MaraPage() {
     setAttachedFilePreviews([]);
     setSelectedImage(null);
     setShowActionModal(null);
+    setRegeneratingMessage(null);
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -717,6 +760,9 @@ export default function MaraPage() {
   }
 
   const allMessagesToRender = [...messages];
+  if (regeneratingMessage) {
+    allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: regeneratingMessage.content, isEphemeral: true });
+  }
   const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
 
   return (
@@ -954,7 +1000,7 @@ export default function MaraPage() {
               {/* Contenedor del icono del asistente */}
               {msg.role !== 'user' && (
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '0.5rem' }}>
-                  {(i === allMessagesToRender.length - 1 && loading && streamingAssistantText === null) ? null : (
+                  {(i === allMessagesToRender.length - 1 && loading && streamingAssistantText === null && !regeneratingMessage) ? null : (
                     <div style={{ width: '2.25rem', height: '2.25rem', borderRadius: '50%', background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                       <Bot size={24} color={darkMode ? '#fff' : '#000'} />
                     </div>
@@ -1056,8 +1102,17 @@ export default function MaraPage() {
                     <MessageActions
                       messageContent={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')}
                       messageId={i}
-                      onRegenerate={() => { const lastUserMessage = allMessagesToRender.filter((m, idx) => m.role === 'user' && idx < i).pop(); if (lastUserMessage) { const textContent = typeof lastUserMessage.content === 'string' ? lastUserMessage.content : lastUserMessage.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(''); if (textContent) { setMessages(prev => prev.filter((_, idx) => idx < i)); if (inputRef.current) { inputRef.current.value = textContent; handleSubmit({ preventDefault: () => { } } as React.FormEvent); } } else { alert(t('chatActions.noPreviousTextMessageToRegenerate') || "No hay mensaje de texto anterior para regenerar."); } } else { alert(t('chatActions.noPreviousMessageToRegenerate') || "No hay mensaje anterior para regenerar."); } }}
-                      onShare={(contentToShare) => { if (navigator.share) { navigator.share({ title: t('chatActions.shareTitle') || 'Mensaje de Sofía', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error)); } else { navigator.clipboard.writeText(contentToShare); } }}
+                      // Se cambia la lógica del onRegenerate para llamar a la nueva función
+                      onRegenerate={() => {
+                        const messageToRegenerate = messages[i];
+                        if (messageToRegenerate.originalContent) {
+                          handleRegenerateStream(i, messageToRegenerate.originalContent);
+                        } else {
+                          // Manejar el caso si no hay contenido original, aunque con los cambios esto no debería pasar
+                          alert(t('chatActions.noOriginalContentToRegenerate') || "No hay contenido original para regenerar.");
+                        }
+                      }}
+                      onShare={(contentToShare) => { if (navigator.share) { navigator.share({ title: t('chatActions.shareTitle') || 'Mensaje de Mara', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error)); } else { navigator.clipboard.writeText(contentToShare); } }}
                       currentUserFeedback={msg.userFeedback}
                       onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback para mensaje ${id}: ${feedback}`); }}
                       onSaveToBrain={saveToBrain}
@@ -1098,7 +1153,7 @@ export default function MaraPage() {
               </div>
             </div>
           )}
-          {loading && streamingAssistantText === null && !showActionModal && (
+          {loading && streamingAssistantText === null && !showActionModal && !regeneratingMessage && (
             <div
               style={{
                 display: 'flex', flexDirection: 'row', gap: '0.75rem',
@@ -1198,7 +1253,7 @@ export default function MaraPage() {
               ref={inputRef}
               name="msg"
               placeholder={t('maraPage.typeQuestionPlaceholder')}
-              disabled={loading || !!showActionModal}
+              disabled={loading || !!showActionModal || !!regeneratingMessage}
               rows={1}
               style={{
                 flex: 1, padding: '1rem 1.25rem', borderRadius: '1.5rem',
@@ -1231,7 +1286,7 @@ export default function MaraPage() {
                   ? handleCancelResponse
                   : handleSubmit
               }
-              disabled={!!showActionModal}
+              disabled={!!showActionModal || !!regeneratingMessage}
               style={{
                 background: maraGradient,
                 color: '#fff',
@@ -1243,16 +1298,16 @@ export default function MaraPage() {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                cursor: !!showActionModal ? 'not-allowed' : 'pointer',
+                cursor: !!showActionModal || !!regeneratingMessage ? 'not-allowed' : 'pointer',
                 boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                 transition: 'all 0.2s ease',
                 flexShrink: 0,
                 userSelect: 'none',
               }}
-              onMouseEnter={e => { if (!showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
-              onMouseLeave={e => { if (!showActionModal) e.currentTarget.style.transform = 'scale(1)'; }}
-              onMouseDown={e => { if (!showActionModal) e.currentTarget.style.transform = 'scale(0.95)'; }}
-              onMouseUp={e => { if (!showActionModal) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseEnter={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
+              onMouseLeave={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1)'; }}
+              onMouseDown={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)'; }}
+              onMouseUp={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
             >
               {loading || streamingAssistantText !== null ? (
                 <div style={{
