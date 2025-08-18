@@ -1220,40 +1220,7 @@ export const meetingNotesGeneratorTool: Tool = {
 };
 
 // En availableTools.ts
-export const emailGeneratorTool: Tool = {
-  type: "function",
-  function: {
-    name: "emailGenerator",
-    category: "generation:marketing_email",
-    
-    // ✅ Endurecimiento semántico de la descripción
-    description: "EMAIL DIRECTO Y PERSONAL (UNO-A-UNO): Herramienta para redactar un correo manual y único a una persona o entidad. Úsala para disculpas, seguimientos de reuniones, contacto personal o mensajes ad hoc. NO es para campañas automatizadas, flujos de marketing, boletines o envíos masivos.",
-    
-    parameters: {
-      type: "object",
-      properties: {
-        contentType: {
-          type: "string",
-          description: "El tipo de contenido. Por defecto es 'Correo Electrónico'.",
-          default: "Correo Electrónico"
-        },
-        topic: {
-          type: "string",
-          description: "El ASUNTO del correo electrónico."
-        },
-        generatedContent: {
-          type: "string",
-          description: "El CUERPO completo del correo electrónico."
-        },
-        tone: {
-          type: "string",
-          description: "Tono deseado para el correo. Opcional."
-        },
-      },
-      required: ["topic", "generatedContent"]
-    }
-  }
-};
+
 
 
 export const faqGeneratorTool: Tool = {
@@ -1437,30 +1404,7 @@ export const scheduleCreatorTool: Tool = {
 
 
 // Herramientas de Imagen y Contenido Visual
-export const removeBackgroundTool: Tool = {
-  type: "function",
-  function: {
-    name: "removeBackground",
-    category: "action:image",
-    description: "Elimina el fondo de una imagen existente automáticamente. Ideal para fotos de productos o avatares. Esta herramienta requiere una URL de una imagen ya creada.",
-    parameters: {
-      type: "object",
-      properties: {
-        image_url: {
-          type: "string",
-          description: "La URL de la imagen de la que se desea eliminar el fondo. Debe ser públicamente accesible."
-        },
-        output_format: {
-          type: "string",
-          enum: ["png", "jpeg"],
-          description: "Formato de la imagen de salida. 'png' para transparencia. Por defecto es 'png'.",
-          default: "png"
-        }
-      },
-      required: ["image_url"]
-    }
-  }
-};
+
 
 export const imageGenerationTool: Tool = {
   type: "function",
@@ -3122,22 +3066,22 @@ export const balanceSheetGeneratorTool: Tool = {
 };
 
 
-// ✅ Exporta un array con TODAS las herramientas disponibles
+// ✅ Exporta un array con TODAS las herramientas disponibles     // icono izquierda esta en dev, icono derecha estado en prod, tres iconos significa tool optimizada y completa lista para prod en dev y prod
 export const allAvailableTools: Tool[] = [
-  notionConnectTool, //✅
-  shopifyConnectTool, //✅
-  instagramConnectTool, //✅
-  facebookConnectTool, //✅
-  googleDriveConnectTool, //✅
-  googleCalendarConnectTool, //✅
-  gmailConnectTool, //✅
-  linkedinConnectTool,  //✅
-  createShopifyProductTool,  // ❌
-  getShopifySalesSummaryTool, // ❌
-  getShopifyOrdersTool, //✅
-  updateShopifyProductStockTool, //✅ necesita id 
-  updateShopifyProductPriceTool, //✅ necesita id
-  getShopifyProductDetailsTool, //✅ necesita id
+ notionConnectTool, //✅ ✅
+  shopifyConnectTool, //✅ ✅
+  instagramConnectTool, //✅ ✅
+  facebookConnectTool, //✅ ✅
+  googleDriveConnectTool, //✅ ✅
+  googleCalendarConnectTool, //✅ ✅
+  gmailConnectTool, //✅ ✅
+  linkedinConnectTool,  //✅ ✅
+  createShopifyProductTool,  // ❌ ❌
+  getShopifySalesSummaryTool, // ✅ ✅
+  getShopifyOrdersTool, //✅ ✅
+  updateShopifyProductStockTool, //✅ ✅ necesita id 
+  updateShopifyProductPriceTool, //✅ ✅ necesita id
+  getShopifyProductDetailsTool, //✅ ✅ necesita id
   searchShopifyProductTool, //✅
   sendGmailEmailTool, // ❌ 
   listGmailEmailsTool,   // ❌
@@ -3170,13 +3114,13 @@ export const allAvailableTools: Tool[] = [
   commentResponderTool, // ❌
   supportReportCreatorTool, //✅
   meetingNotesGeneratorTool, // ❌
-  emailGeneratorTool, //✅
+   //✅
   faqGeneratorTool, //✅
   toneChangerTool, // ❌
   websiteTranslatorTool, // ❌
   productManualGeneratorTool, // ❌
   scheduleCreatorTool, //✅
-  removeBackgroundTool, // ❌
+  //removeBackgroundTool, // ❌ ELIMINAR DE LAS PROTOOLS UI
   imageGenerationTool, //✅ ✅
   marketingBuddyTool, // ❌
   landingPageWriterTool, // ❌
