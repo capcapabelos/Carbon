@@ -153,7 +153,7 @@ const TOOLS_REQUIRING_MODAL: string[] = [
     "balanceSheetGenerator", // Genera balance
 ];
 
-// Definiciones de sobrecarga (actualizadas para incluir `confirmedAction` y su `toolCallId`)
+// Definiciones de sobrecarga (actualizadas con el tipo de retorno corregido)
 export async function askCoreAI(input: {
     messages: ChatMessage[];
     model: string;
@@ -165,6 +165,7 @@ export async function askCoreAI(input: {
     isModalConfirmation?: boolean;
     isModalCancelled?: boolean;
     confirmedAction?: { functionName: string; arguments: any; toolCallId?: string };
+// ⭐⭐ CORRECCIÓN CLAVE AQUÍ: AÑADE `toolCallId` al tipo de retorno
 }): Promise<ReadableStream | { type: 'modal_action'; functionName: string; arguments: any; result?: any; toolCallId?: string }>;
 
 export async function askCoreAI(input: {
@@ -178,7 +179,9 @@ export async function askCoreAI(input: {
     isModalConfirmation?: boolean;
     isModalCancelled?: boolean;
     confirmedAction?: { functionName: string; arguments: any; toolCallId?: string };
+// ⭐⭐ CORRECCIÓN CLAVE AQUÍ: AÑADE `toolCallId` al tipo de retorno
 }): Promise<string | { type: 'modal_action'; functionName: string; arguments: any; result?: any; toolCallId?: string }>;
+
 
 // Implementación principal (actualizada para incluir `confirmedAction` y su `toolCallId`)
 export async function askCoreAI({
