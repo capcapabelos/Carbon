@@ -44,167 +44,166 @@ import FinancialReportGeneratorModal from '@/components/dashboard/modals/Financi
 import BalanceSheetGeneratorModal from '@/components/dashboard/modals/BalanceSheetGeneratorModal';
 import FinancialReporterModal from '@/components/dashboard/modals/FinancialReporterModal';
 
-
 interface ChatMessageWithFile extends ChatMessage {
-    fileAttachments?: {
-        name: string;
-        type: string;
-        previewUrl?: string;
-    }[];
-    isEphemeral?: boolean;
-    userFeedback?: 'like' | 'dislike' | null;
-    // Añadimos un campo para guardar el contenido original de la respuesta del asistente
-    originalContent?: string;
+  fileAttachments?: {
+    name: string;
+    type: string;
+    previewUrl?: string;
+  }[];
+  isEphemeral?: boolean;
+  userFeedback?: 'like' | 'dislike' | null;
+  // Añadimos un campo para guardar el contenido original de la respuesta del asistente
+  originalContent?: string;
 }
 
 interface ModifiedToolArgs {
-    summary?: string;
-    start_time?: string;
-    end_time?: string;
-    description?: string;
-    location?: string;
-    attendees?: string[];
-    to?: string | string[];
-    subject?: string;
-    body?: string;
-    cc?: string | string[];
-    bcc?: string | string[];
-    attachments?: Array<{ filename: string; content: string }>;
-    name?: string;
-    price?: number;
-    productId?: string;
-    newStock?: number;
-    newPrice?: number;
-    file_id?: string;
-    recipient_email?: string;
-    role?: string;
-    folder_name?: string;
-    parent_folder_id?: string;
-    page_id?: string;
-    new_content?: string;
-    properties_to_update?: any;
-    platform?: string;
-    category?: string;
-    limit?: number;
-    prompt?: string;
-    style?: string;
-    count?: number;
-    campaignType?: string;
-    mediaUrl?: string;
-    postType?: string;
-    contentType?: string;
-    topic?: string;
-    length?: string;
-    keywords?: string;
-    tone?: string;
-    planType?: string;
-    duration?: string;
-    specifics?: string;
-    scriptType?: string;
-    productService?: string;
-    customerProfile?: string;
-    objective?: string;
-    documentType?: string;
-    clientName?: string;
-    projectName?: string;
-    amount?: number;
-    specificTerms?: string;
-    processType?: string;
-    department?: string;
-    period?: string;
-    includeDetails?: string;
-    destination?: string;
-    duration_days?: number;
-    interests?: string[];
-    budget_level?: string;
-    assets_data?: { name: string; value: number }[];
-    liabilities_data?: { name: string; value: number }[];
-    report_date?: string;
+  summary?: string;
+  start_time?: string;
+  end_time?: string;
+  description?: string;
+  location?: string;
+  attendees?: string[];
+  to?: string | string[];
+  subject?: string;
+  body?: string;
+  cc?: string | string[];
+  bcc?: string | string[];
+  attachments?: Array<{ filename: string; content: string }>;
+  name?: string;
+  price?: number;
+  productId?: string;
+  newStock?: number;
+  newPrice?: number;
+  file_id?: string;
+  recipient_email?: string;
+  role?: string;
+  folder_name?: string;
+  parent_folder_id?: string;
+  page_id?: string;
+  new_content?: string;
+  properties_to_update?: any;
+  platform?: string;
+  category?: string;
+  limit?: number;
+  prompt?: string;
+  style?: string;
+  count?: number;
+  campaignType?: string;
+  mediaUrl?: string;
+  postType?: string;
+  contentType?: string;
+  topic?: string;
+  length?: string;
+  keywords?: string;
+  tone?: string;
+  planType?: string;
+  duration?: string;
+  specifics?: string;
+  scriptType?: string;
+  productService?: string;
+  customerProfile?: string;
+  objective?: string;
+  documentType?: string;
+  clientName?: string;
+  projectName?: string;
+  amount?: number;
+  specificTerms?: string;
+  processType?: string;
+  department?: string;
+  period?: string;
+  includeDetails?: string;
+  destination?: string;
+  duration_days?: number;
+  interests?: string[];
+  budget_level?: string;
+  assets_data?: { name: string; value: number }[];
+  liabilities_data?: { name: string; value: number }[];
+  report_date?: string;
 }
 
 interface ActionModalManagerProps {
-    modalState: ActionModalState | null;
-    onModalAction: (
-        status: 'confirmed' | 'cancelled',
-        modifiedArgs?: ModifiedToolArgs,
-        originalModalState?: ActionModalState
-    ) => void;
-    t: (key: string, options?: Record<string, any>) => string;
+  modalState: ActionModalState | null;
+  onModalAction: (
+    status: 'confirmed' | 'cancelled',
+    modifiedArgs?: ModifiedToolArgs,
+    originalModalState?: ActionModalState
+  ) => void;
+  t: (key: string, options?: Record<string, any>) => string;
 }
 
 const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => {
-    if (!modalState) return null;
+  if (!modalState) return null;
 
-    const modalPropsFromTool = modalState.result || {};
-    const initialArgsToPass = modalPropsFromTool.initialArgs || modalState.arguments || {};
-    const actionDetailsToPass = modalPropsFromTool.actionDetails || {};
+  const modalPropsFromTool = modalState.result || {};
+  const initialArgsToPass = modalPropsFromTool.initialArgs || modalState.arguments || {};
+  const actionDetailsToPass = modalPropsFromTool.actionDetails || {};
 
-    const ModalComponents: { [key: string]: React.ComponentType<any> } = {
-        createGoogleCalendarEvent: CalendarEventModal,
-        createGmailDraft: GmailDraftModal,
-        createShopifyProduct: ShopifyProductModal,
-        uploadGoogleDriveFile: GoogleDriveUploadModal,
-        createInstagramPost: InstagramPostModal,
-        createFacebookPagePost: FacebookPagePostModal,
-        createLinkedInPost: LinkedInPostModal,
-        createNotionPage: NotionPageModal,
-        sendGmailEmail: SendGmailEmailModal,
-        updateShopifyProductStock: ShopifyProductStockModal,
-        updateShopifyProductPrice: ShopifyProductPriceModal,
-        shareGoogleDriveFile: GoogleDriveShareFileModal,
-        createGoogleDriveFolder: GoogleDriveCreateFolderModal,
-        updateNotionPage: NotionPageUpdateModal,
-        viralTrendFinder: ViralTrendFinderModal,
-        imageGeneration: ImageGenerationModal,
-        campaignEmailGenerator: SendEmailCampaignModal,
-        emailOutreachSender: SendEmailCampaignModal,
-        abandonedCartEmailGenerator: SendEmailCampaignModal,
-        winBackFlowEmailGenerator: SendEmailCampaignModal,
-        postPurchaseFlowEmailGenerator: SendEmailCampaignModal,
-        facebookAdsWriter: SocialMediaPostModal,
-        facebookPostWriter: SocialMediaPostModal,
-        xPostGenerator: SocialMediaPostModal,
-        tikTokWriter: SocialMediaPostModal,
-        reelsScriptWriter: SocialMediaPostModal,
-        emailGenerator: ContentGeneratorModal,
-        faqGenerator: ContentGeneratorModal,
-        productManualGenerator: ContentGeneratorModal,
-        blogPostWriter: ContentGeneratorModal,
-        seoBlogWriter: ContentGeneratorModal,
-        youtubeScriptWriter: ContentGeneratorModal,
-        productDescriptionWriter: ContentGeneratorModal,
-        landingPageWriter: ContentGeneratorModal,
-        advertorialWriter: ContentGeneratorModal,
-        scheduleCreator: PlannerModal,
-        marketingStrategyGenerator: MarketingStrategyModal,
-        socialMediaStrategy: MarketingStrategyModal,
-        coldCalling: SalesScriptGeneratorModal,
-        closingCallScriptWriter: SalesScriptGeneratorModal,
-        proposalBuilder: BusinessDocumentGeneratorModal,
-        salesContractGenerator: BusinessDocumentGeneratorModal,
-        financialReporter: FinancialReporterModal,
-        balanceSheetGenerator: BalanceSheetGeneratorModal,
-    };
+  const ModalComponents: { [key: string]: React.ComponentType<any> } = {
+    createGoogleCalendarEvent: CalendarEventModal,
+    createGmailDraft: GmailDraftModal,
+    createShopifyProduct: ShopifyProductModal,
+    uploadGoogleDriveFile: GoogleDriveUploadModal,
+    createInstagramPost: InstagramPostModal,
+    createFacebookPagePost: FacebookPagePostModal,
+    createLinkedInPost: LinkedInPostModal,
+    createNotionPage: NotionPageModal,
+    sendGmailEmail: SendGmailEmailModal,
+    updateShopifyProductStock: ShopifyProductStockModal,
+    updateShopifyProductPrice: ShopifyProductPriceModal,
+    shareGoogleDriveFile: GoogleDriveShareFileModal,
+    createGoogleDriveFolder: GoogleDriveCreateFolderModal,
+    updateNotionPage: NotionPageUpdateModal,
+    viralTrendFinder: ViralTrendFinderModal,
+    imageGeneration: ImageGenerationModal,
+    campaignEmailGenerator: SendEmailCampaignModal,
+    emailOutreachSender: SendEmailCampaignModal,
+    abandonedCartEmailGenerator: SendEmailCampaignModal,
+    winBackFlowEmailGenerator: SendEmailCampaignModal,
+    postPurchaseFlowEmailGenerator: SendEmailCampaignModal,
+    facebookAdsWriter: SocialMediaPostModal,
+    facebookPostWriter: SocialMediaPostModal,
+    xPostGenerator: SocialMediaPostModal,
+    tikTokWriter: SocialMediaPostModal,
+    reelsScriptWriter: SocialMediaPostModal,
+    emailGenerator: ContentGeneratorModal,
+    faqGenerator: ContentGeneratorModal,
+    productManualGenerator: ContentGeneratorModal,
+    blogPostWriter: ContentGeneratorModal,
+    seoBlogWriter: ContentGeneratorModal,
+    youtubeScriptWriter: ContentGeneratorModal,
+    productDescriptionWriter: ContentGeneratorModal,
+    landingPageWriter: ContentGeneratorModal,
+    advertorialWriter: ContentGeneratorModal,
+    scheduleCreator: PlannerModal,
+    marketingStrategyGenerator: MarketingStrategyModal,
+    socialMediaStrategy: MarketingStrategyModal,
+    coldCalling: SalesScriptGeneratorModal,
+    closingCallScriptWriter: SalesScriptGeneratorModal,
+    proposalBuilder: BusinessDocumentGeneratorModal,
+    salesContractGenerator: BusinessDocumentGeneratorModal,
+    financialReporter: FinancialReporterModal,
+    balanceSheetGenerator: BalanceSheetGeneratorModal,
+  };
 
-    const SpecificModal = ModalComponents[modalState.functionName];
+  const SpecificModal = ModalComponents[modalState.functionName];
 
-    if (!SpecificModal) {
-        console.warn(`No modal component defined for function: ${modalState.functionName}. Closing modal.`);
-        return null;
-    }
+  if (!SpecificModal) {
+    console.warn(`No modal component defined for function: ${modalState.functionName}. Closing modal.`);
+    return null;
+  }
 
-    const detailsToPass = modalState.result && modalState.result.action_details ? modalState.result.action_details : {};
+  const detailsToPass = modalState.result && modalState.result.action_details ? modalState.result.action_details : {};
 
-    return (
-        <SpecificModal
-            isOpen={true}
-            onConfirm={(modifiedArgs: ModifiedToolArgs) => onModalAction('confirmed', modifiedArgs, modalState)}
-            onCancel={() => onModalAction('cancelled', undefined, modalState)}
-            actionDetails={detailsToPass}
-            initialArgs={initialArgsToPass}
-            t={t}
-        />
-    );
+  return (
+    <SpecificModal
+      isOpen={true}
+      onConfirm={(modifiedArgs: ModifiedToolArgs) => onModalAction('confirmed', modifiedArgs, modalState)}
+      onCancel={() => onModalAction('cancelled', undefined, modalState)}
+      actionDetails={detailsToPass}
+      initialArgs={initialArgsToPass}
+      t={t}
+    />
+  );
 };
 
 export default function ThaliaPage() {
