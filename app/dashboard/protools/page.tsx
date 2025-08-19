@@ -403,6 +403,8 @@ export default function ProToolsPage() {
         'WinningProductFinder', 'EmailNewsletterWriter', 'NewsletterStrategy',
         'ShopifyStoreAnalyzer', 'PopUpTextGenerator', 'BirthdayOrganizer',
         'TripPlanner', 'WorkoutPlanner', 'MealPlanner', 'StudyHelper',
+        'LinkedInOutreacher', 'EmailOutreachSender', 'CustomerTestimonial', 'FollowUpEmailGenerator',
+        'ColdEmailGenerator', 'ClosingCallScriptWriter', 'ColdCalling', 'RemoveBackground',
     ];
 
     // Agrupación de herramientas por categorías personalizadas
@@ -521,15 +523,9 @@ export default function ProToolsPage() {
                 findTool('CompetitorAnalyzer'),
                 findTool('ProposalBuilder'),
                 findTool('SalesContractGenerator'),
-                findTool('ColdCalling'),
-                findTool('ClosingCallScriptWriter'),
-                findTool('ColdEmailGenerator'),
-                findTool('FollowUpEmailGenerator'),
-                findTool('EmailListBuilder'),
                 findTool('NegotiationAdvisor'),
-                findTool('CustomerTestimonial'),
+                findTool('EmailListBuilder'),
                 findTool('InvestorUpdatesEmailWriter'),
-                findTool('EmailOutreachSender'),
             ].filter((tool): tool is Tool => !!tool && !toolsToRemove.includes(tool.function.name))
         },
         {
@@ -538,7 +534,6 @@ export default function ProToolsPage() {
             icon: <Briefcase size={40} />, // Un icono general de oficina/utilidad si no hay avatar específico
             tools: [
                 findTool('ScheduleCreator'),
-                findTool('LinkedInOutreacher'),
                 findTool('createGoogleCalendarEvent'), // Integración
                 findTool('uploadGoogleDriveFile'), // Integración
                 findTool('createGoogleDriveFolder'), // Integración

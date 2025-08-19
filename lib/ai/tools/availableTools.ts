@@ -1961,72 +1961,6 @@ export const xPostGeneratorTool: Tool = {
   }
 };
 
-export const tikTokWriterTool: Tool = {
-  type: "function",
-  function: {
-    name: "tikTokWriter",
-    category: "generation:social_media",
-
-    // ✅ DESCRIPCIÓN ACTUALIZADA: Instrucción clara y directa.
-    description: "Genera un guion detallado para un video de TikTok. Basándote en la petición del usuario (marca, objetivo, tendencia), redacta un guion completo y colócalo en el parámetro 'text'. El parámetro 'platform' debe ser 'TikTok'.",
-    
-    parameters: {
-      type: "object",
-      properties: {
-        platform: {
-          type: "string",
-          // ✅ AÑADIMOS 'enum' PARA FORZAR EL VALOR
-          enum: ["TikTok"],
-          description: "La plataforma de red social. Para esta herramienta, el valor debe ser 'TikTok'.",
-          default: "TikTok"
-        },
-        text: {
-          type: "string",
-          description: "El guion completo o la idea detallada para el video de TikTok, generado a partir de la petición del usuario."
-        },
-        postType: {
-          type: "string",
-          description: "El tipo de contenido. Para esta herramienta, el valor por defecto es 'Guion de Video'.",
-          default: "Guion de Video"
-        }
-      },
-      // ✅ HACEMOS 'platform' REQUERIDO para que el LLM siempre lo incluya.
-      required: ["text", "platform"]
-    }
-  }
-};
-
-export const reelsScriptWriterTool: Tool = {
-  type: "function",
-  function: {
-    name: "reelsScriptWriter",
-    category: "generation:social_media",
-
-    // ✅ BLINDAJE SEMÁNTICO: Enfocado en guiones orgánicos para INSTAGRAM REELS.
-    description: "GUION PARA INSTAGRAM REELS: Crea un guion de video corto y orgánico, escena por escena, para un Reel de Instagram. Ideal para tutoriales, contenido de marca o tendencias. NO USAR para crear texto de anuncios de Facebook.",
-    
-    parameters: {
-      type: "object",
-      properties: {
-        platform: {
-          type: "string",
-          description: "La plataforma de red social. Para esta herramienta, el valor por defecto es 'Instagram'.",
-          default: "Instagram"
-        },
-        text: {
-          type: "string",
-          description: "El guion completo para el Reel, generado a partir del tema y la marca proporcionados por el usuario."
-        },
-        postType: {
-          type: "string",
-          description: "El tipo de contenido. Para esta herramienta, el valor por defecto es 'Guion de Reel'.",
-          default: "Guion de Reel"
-        }
-      },
-      required: ["text"]
-    }
-  }
-};
 
 export const socialMediaStrategyTool: Tool = {
   type: "function",
@@ -2059,44 +1993,6 @@ export const socialMediaStrategyTool: Tool = {
         }
       },
       required: ["platforms", "content_pillars", "frequency_per_platform"]
-    }
-  }
-};
-
-export const advertorialWriterTool: Tool = {
-  type: "function",
-  function: {
-    name: "advertorialWriter",
-    // ✅ CATEGORÍA RE-ALINEADA
-    category: "generation:marketing_text",
-    // ✅ DESCRIPCIÓN ENDURECIDA
-    description: "ESCRITOR DE PUBLIRREPORTAJES (ADVERTORIAL): Su función es crear un artículo largo, patrocinado y publicitario que parece contenido editorial. Se activa explícitamente con prompts que mencionan 'publirreportaje' o 'contenido patrocinado'. NO se usa para testimonios de clientes o posts cortos.",
-    parameters: {
-      type: "object",
-      properties: {
-        contentType: {
-          type: "string",
-          enum: ["Advertorial"],
-          description: "El tipo de contenido a generar. Debe ser 'Advertorial'."
-        },
-        product_or_brand_name: {
-          type: "string",
-          description: "El nombre del producto o servicio para el advertorial."
-        },
-        topic: {
-          type: "string",
-          description: "El tema o la narrativa del advertorial."
-        },
-        tone: {
-          type: "string",
-          description: "El tono del advertorial, para que se adapte a una publicación editorial. Por defecto es 'editorial'."
-        },
-        details: {
-          type: "string",
-          description: "Detalles adicionales como los beneficios clave del producto y el estilo de la publicación donde aparecerá."
-        }
-      },
-      required: ["contentType", "product_or_brand_name", "topic", "details"]
     }
   }
 };
@@ -2344,7 +2240,7 @@ export const businessIdeaGeneratorTool: Tool = {
   function: {
     name: "businessIdeaGenerator",
     category: "generation:strategy",
-    description: "GENERADOR DE IDEAS DE NEGOCIO: Genera ideas para 'startups' o 'nichos de mercado'. NO USAR para crear propuestas para clientes específicos. Es para la fase de ideación, no para la fase de ventas.",
+    description: "GENERADOR DE IDEAS DE NEGOCIO Y PROYECTOS. Diseña ideas de **startups**, **negocios**, o **proyectos** para un nicho de mercado, industria o problema. Se activa con prompts que buscan conceptualizar o crear un plan de negocio desde cero. Ejemplos: 'ideas para ganar dinero', 'empezar un negocio', 'qué tipo de startup puedo crear'.",
     parameters: {
       type: "object",
       properties: {
@@ -2393,42 +2289,13 @@ export const targetAudienceAnalyzerTool: Tool = {
   }
 };
 
-export const competitorAnalyzerTool: Tool = {
-  type: "function",
-  function: {
-    name: "competitorAnalyzer",
-    category: "generation:strategy",
-    description: "Analiza a tus competidores y destaca fortalezas y debilidades, ayudándote a identificar oportunidades estratégicas.",
-    parameters: {
-      type: "object",
-      properties: {
-        your_company_name: {
-          type: "string",
-          description: "El nombre de tu empresa o marca."
-        },
-        competitor_names: {
-          type: "array",
-          items: { type: "string" },
-          description: "Lista de nombres de tus competidores a analizar."
-        },
-        analysis_scope: {
-          type: "string",
-          enum: ["general", "marketing", "productos", "precios", "servicio_cliente"],
-          description: "Alcance del análisis (ej: 'marketing', 'productos', 'general'). Por defecto es 'general'.",
-          default: "general"
-        }
-      },
-      required: ["your_company_name", "competitor_names"]
-    }
-  }
-};
 
 export const proposalBuilderTool: Tool = {
   type: "function",
   function: {
     name: "proposalBuilder",
     category: "generation:sales",
-    description: "CONSTRUCTOR DE PROPUESTAS: Genera una propuesta de negocio completa y persuasiva. Se activa con prompts que incluyen las palabras 'propuesta', 'oferta' o 'cotización' dirigida a un cliente específico.",
+    description: "CONSTRUCTOR DE PROPUESTAS DE VENTA PARA CLIENTES. Genera propuestas de negocio, cotizaciones detalladas u ofertas de servicio. Su propósito es convencer a un **cliente** para que contrate tus servicios o compre tu producto. NO DEBE USARSE para correos de actualización a inversores, resúmenes financieros, ni para la comunicación interna de la empresa.",
     parameters: {
       type: "object",
       properties: {
@@ -2571,7 +2438,7 @@ export const investorUpdatesEmailWriterTool: Tool = {
     category: "generation:business", // Se mantiene en su categoría.
     
     // ✅ DESCRIPCIÓN ENDURECIDA: Se define como una acción EXCLUSIVA para inversores.
-    description: "ACCIÓN EXCLUSIVA PARA INVERSORES: Su única función es redactar correos formales y profesionales para actualizar a INVERSORES sobre el rendimiento, métricas clave, logros y planes futuros. NO ES PARA CONTRATOS, acuerdos, documentos de venta o cualquier otro fin no relacionado con la comunicación con inversores.",
+    description: "HERRAMIENTA EXCLUSIVA PARA REDACCIÓN DE EMAILS A INVERSORES. Se activa únicamente para **redactar** o **escribir** un correo formal de **actualización a inversores**. No la uses para generar ideas de negocio, ni para otros documentos.",
     parameters: {
       type: "object",
       properties: {
@@ -2819,6 +2686,73 @@ export const balanceSheetGeneratorTool: Tool = {
   }
 };
 
+export const reelsScriptWriterTool: Tool = {
+  type: "function",
+  function: {
+    name: "reelsScriptWriter",
+    category: "generation:social_media",
+
+    // ✅ BLINDAJE SEMÁNTICO: Enfocado en guiones orgánicos para INSTAGRAM REELS.
+    description: "GUION PARA INSTAGRAM REELS: Crea un guion de video corto y orgánico, escena por escena, para un Reel de Instagram. Ideal para tutoriales, contenido de marca o tendencias. NO USAR para crear texto de anuncios de Facebook.",
+    
+    parameters: {
+      type: "object",
+      properties: {
+        platform: {
+          type: "string",
+          description: "La plataforma de red social. Para esta herramienta, el valor por defecto es 'Instagram'.",
+          default: "Instagram"
+        },
+        text: {
+          type: "string",
+          description: "El guion completo para el Reel, generado a partir del tema y la marca proporcionados por el usuario."
+        },
+        postType: {
+          type: "string",
+          description: "El tipo de contenido. Para esta herramienta, el valor por defecto es 'Guion de Reel'.",
+          default: "Guion de Reel"
+        }
+      },
+      required: ["text"]
+    }
+  }
+};
+
+export const tikTokWriterTool: Tool = {
+  type: "function",
+  function: {
+    name: "tikTokWriter",
+    category: "generation:social_media",
+
+    // ✅ DESCRIPCIÓN ACTUALIZADA: Instrucción clara y directa.
+    description: "Genera un guion detallado para un video de TikTok. Basándote en la petición del usuario (marca, objetivo, tendencia), redacta un guion completo y colócalo en el parámetro 'text'. El parámetro 'platform' debe ser 'TikTok'.",
+    
+    parameters: {
+      type: "object",
+      properties: {
+        platform: {
+          type: "string",
+          // ✅ AÑADIMOS 'enum' PARA FORZAR EL VALOR
+          enum: ["TikTok"],
+          description: "La plataforma de red social. Para esta herramienta, el valor debe ser 'TikTok'.",
+          default: "TikTok"
+        },
+        text: {
+          type: "string",
+          description: "El guion completo o la idea detallada para el video de TikTok, generado a partir de la petición del usuario."
+        },
+        postType: {
+          type: "string",
+          description: "El tipo de contenido. Para esta herramienta, el valor por defecto es 'Guion de Video'.",
+          default: "Guion de Video"
+        }
+      },
+      // ✅ HACEMOS 'platform' REQUERIDO para que el LLM siempre lo incluya.
+      required: ["text", "platform"]
+    }
+  }
+};
+
 
 // ✅ Exporta un array con TODAS las herramientas disponibles     // icono izquierda esta en dev, icono derecha estado en prod, tres iconos significa tool optimizada y completa lista para prod en dev y prod
 export const allAvailableTools: Tool[] = [
@@ -2874,7 +2808,7 @@ export const allAvailableTools: Tool[] = [
   websiteTranslatorTool, // ❌
   productManualGeneratorTool, // ❌
   scheduleCreatorTool, //✅
-  //removeBackgroundTool, // ❌ ELIMINAR DE LAS PROTOOLS UI
+  //removeBackgroundTool, // ❌ ELIMINAR DE askcore
   imageGenerationTool, //✅ ✅
   marketingBuddyTool, // ❌
   landingPageWriterTool, // ❌
@@ -2893,38 +2827,38 @@ export const allAvailableTools: Tool[] = [
   facebookAdsWriterTool, //✅
   linkedInNukeTool, // ❌
   xPostGeneratorTool,//✅
-  tikTokWriterTool,  // ❌
-  reelsScriptWriterTool, //✅
+  tikTokWriterTool,  
+  reelsScriptWriterTool, 
   socialMediaStrategyTool,  //✅
-  advertorialWriterTool, // ❌
+ // advertorialWriterTool, //  elimanr de protools y de askcore
   viralTrendFinderTool,  //✅
   blogPostWriterTool, //✅
-  seoBlogWriterTool, // ❌
-  youtubeScriptWriterTool, // ❌
+  seoBlogWriterTool, // ✅
+  youtubeScriptWriterTool, // ✅
   productDescriptionWriterTool, //✅
   productLauncherTool,  //✅
   businessIdeaGeneratorTool,  // ❌
-  targetAudienceAnalyzerTool, // ❌
-  competitorAnalyzerTool, // ❌
+  targetAudienceAnalyzerTool, // ✅
+//  competitorAnalyzerTool, //  Eliminar de protools y de askcore
   proposalBuilderTool, // ❌
-  salesContractGeneratorTool, // ❌
-  //coldCallingTool,  // ❌ eliminar de protools
-  //closingCallScriptWriterTool, // ❌ eliminar de protools
-  //coldEmailGeneratorTool, // ❌ eliminar de protools
-  //followUpEmailGeneratorTool, // ❌ eliminar de protools
+  salesContractGeneratorTool, // ✅
+  //coldCallingTool,  //  eliminar de askcore
+  //closingCallScriptWriterTool, //  eliminar de askcore
+  //coldEmailGeneratorTool, //  eliminar de askcore
+  //followUpEmailGeneratorTool, //  eliminar de askcore
   emailListBuilderTool, // ❌ esto necesitaria una conexion con shopify api para poder saber de alguna manera los correos de los clientes que visitaronn la tienda del usurio y poder enviar promociones
   negotiationAdvisorTool, // ❌
-  //customerTestimonialTool, // ❌ eliminar de protools 
+  //customerTestimonialTool, //  eliminar de askcore
   investorUpdatesEmailWriterTool, //✅
-//  emailOutreachSenderTool, // ❌  eliminar de protools
-  //linkedInOutreacherTool, // ❌  eliminar de protools
+//  emailOutreachSenderTool, //   eliminar de askcore
+  //linkedInOutreacherTool, //   eliminar de askcore
   marginCalculatorTool,//✅
   profitLossCalculatorTool, //✅
   roiCalculatorTool,  //✅
   salesForecasterTool,// ❌
   financialReporterTool, // ❌
   balanceSheetGeneratorTool,
-  linkedInSenderTool, // ✅ ✅
+  linkedInSenderTool,  // ✅ ✅ AÑADIR EN PROTOOLS
 ];
 
 // Nueva interfaz para la versión resumida de la herramienta

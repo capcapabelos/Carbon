@@ -43,6 +43,7 @@ import FinancialReportGeneratorModal from '@/components/dashboard/modals/Financi
 import BalanceSheetGeneratorModal from '@/components/dashboard/modals/BalanceSheetGeneratorModal';
 import FinancialReporterModal from '@/components/dashboard/modals/FinancialReporterModal';
 import LinkedInSenderModal from '@/components/dashboard/modals/LinkedInSenderModal';
+import TargetAudienceAnalyzerModal from '@/components/dashboard/modals/TargetAudienceAnalyzerModal';
 
 interface ChatMessageWithFile extends ChatMessage {
   fileAttachments?: {
@@ -163,8 +164,6 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     facebookAdsWriter: SocialMediaPostModal,
     facebookPostWriter: SocialMediaPostModal,
     xPostGenerator: SocialMediaPostModal,
-    tikTokWriter: SocialMediaPostModal,
-    reelsScriptWriter: SocialMediaPostModal,
     faqGenerator: ContentGeneratorModal,
     productManualGenerator: ContentGeneratorModal,
     blogPostWriter: ContentGeneratorModal,
@@ -172,7 +171,6 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     youtubeScriptWriter: ContentGeneratorModal,
     productDescriptionWriter: ContentGeneratorModal,
     landingPageWriter: ContentGeneratorModal,
-    advertorialWriter: ContentGeneratorModal,
     scheduleCreator: PlannerModal,
     marketingStrategyGenerator: MarketingStrategyModal,
     socialMediaStrategy: MarketingStrategyModal,
@@ -181,6 +179,9 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     financialReporter: FinancialReporterModal,
     balanceSheetGenerator: BalanceSheetGeneratorModal,
     linkedInSender: LinkedInSenderModal,
+    targetAudienceAnalyzer: TargetAudienceAnalyzerModal,
+    reelsScriptWriter: SocialMediaPostModal,
+    tikTokWriter: SocialMediaPostModal,
   };
 
   const SpecificModal = ModalComponents[modalState.functionName];
@@ -836,9 +837,18 @@ export default function ThaliaPage() {
             <div key={`message-block-${i}`} ref={messageRefs[i]} style={{ display: 'flex', flexDirection: msg.role === 'user' ? 'row-reverse' : 'row', gap: '0.75rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'), width: msg.isEphemeral ? 'fit-content' : 'auto', alignItems: 'flex-start' }}>
               {/* Contenedor del icono del usuario */}
               {msg.role === 'user' && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '2rem', height: '2rem', borderRadius: '50%', background: 'transparent', border: `1px solid ${userIconColor}` }}>
-                  <User2 size={20} color={userIconColor} />
-                </div>
+                  <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: '2.5rem',
+                      aspectRatio: '1 / 1',
+                      borderRadius: '50%',
+                      background: 'transparent',
+                      border: `1px solid ${userIconColor}`
+                  }}>
+                      <User2 size={24} color={userIconColor} />
+                  </div>
               )}
               {/* Contenedor del icono del asistente */}
               {msg.role !== 'user' && (

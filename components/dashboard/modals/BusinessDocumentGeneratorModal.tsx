@@ -5,18 +5,20 @@ import { FileText, Briefcase, User, DollarSign, XCircle, Info, ChevronDown } fro
 import styles from '@/styles/modals/GenericModal.module.css';
 
 interface ActionDetails {
-  documentType?: string; // 'proposal', 'sales contract'
+  documentType?: string;
   clientName?: string;
   projectName?: string;
   message?: string;
 }
 
 interface InitialArgs {
-  documentType: string;
-  clientName: string;
-  projectName?: string;
-  amount?: number;
-  specificTerms?: string;
+  documentType?: string;
+  buyer_name: string;
+  seller_name?: string;
+  item_description?: string;
+  sale_price?: number;
+  payment_terms?: string;
+  delivery_details?: string;
 }
 
 interface BusinessDocumentGeneratorModalProps {
@@ -34,28 +36,34 @@ export default function BusinessDocumentGeneratorModal({ isOpen, onConfirm, onCa
 
   const { darkMode } = useDarkMode();
   const [editedDocumentType, setEditedDocumentType] = useState(initialArgs?.documentType || '');
-  const [editedClientName, setEditedClientName] = useState(initialArgs?.clientName || '');
-  const [editedProjectName, setEditedProjectName] = useState(initialArgs?.projectName || '');
-  const [editedAmount, setEditedAmount] = useState(initialArgs?.amount ? String(initialArgs.amount) : '');
-  const [editedSpecificTerms, setEditedSpecificTerms] = useState(initialArgs?.specificTerms || '');
+  const [editedBuyerName, setEditedBuyerName] = useState(initialArgs?.buyer_name || '');
+  const [editedSellerName, setEditedSellerName] = useState(initialArgs?.seller_name || '');
+  const [editedItemDescription, setEditedItemDescription] = useState(initialArgs?.item_description || '');
+  const [editedSalePrice, setEditedSalePrice] = useState(initialArgs?.sale_price ? String(initialArgs.sale_price) : '');
+  const [editedPaymentTerms, setEditedPaymentTerms] = useState(initialArgs?.payment_terms || '');
+  const [editedDeliveryDetails, setEditedDeliveryDetails] = useState(initialArgs?.delivery_details || '');
 
   useEffect(() => {
     if (initialArgs) {
       setEditedDocumentType(initialArgs.documentType || '');
-      setEditedClientName(initialArgs.clientName || '');
-      setEditedProjectName(initialArgs.projectName || '');
-      setEditedAmount(initialArgs.amount ? String(initialArgs.amount) : '');
-      setEditedSpecificTerms(initialArgs.specificTerms || '');
+      setEditedBuyerName(initialArgs.buyer_name || '');
+      setEditedSellerName(initialArgs.seller_name || '');
+      setEditedItemDescription(initialArgs.item_description || '');
+      setEditedSalePrice(initialArgs.sale_price ? String(initialArgs.sale_price) : '');
+      setEditedPaymentTerms(initialArgs.payment_terms || '');
+      setEditedDeliveryDetails(initialArgs.delivery_details || '');
     }
   }, [initialArgs]);
 
   const handleConfirm = () => {
     onConfirm({
       documentType: editedDocumentType.trim(),
-      clientName: editedClientName.trim(),
-      projectName: editedProjectName.trim() || undefined,
-      amount: editedAmount ? parseFloat(editedAmount) : undefined,
-      specificTerms: editedSpecificTerms.trim() || undefined,
+      buyer_name: editedBuyerName.trim(),
+      seller_name: editedSellerName.trim() || undefined,
+      item_description: editedItemDescription.trim() || undefined,
+      sale_price: editedSalePrice ? parseFloat(editedSalePrice) : undefined,
+      payment_terms: editedPaymentTerms.trim() || undefined,
+      delivery_details: editedDeliveryDetails.trim() || undefined,
     });
   };
 
@@ -78,21 +86,30 @@ export default function BusinessDocumentGeneratorModal({ isOpen, onConfirm, onCa
             <input type="text" value={editedDocumentType} onChange={(e) => setEditedDocumentType(e.target.value)} className={styles.inputField} placeholder="Propuesta, Contrato de Venta" />
           </label>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><User size={16} /> {t('businessDocumentGeneratorModal.clientNameLabel') || 'Nombre del Cliente'}</span>
-            <input type="text" value={editedClientName} onChange={(e) => setEditedClientName(e.target.value)} className={styles.inputField} />
+            <span className={styles.labelTitle}><User size={16} /> {t('businessDocumentGeneratorModal.buyerNameLabel') || 'Nombre del Comprador'}</span>
+            <input type="text" value={editedBuyerName} onChange={(e) => setEditedBuyerName(e.target.value)} className={styles.inputField} />
           </label>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Briefcase size={16} /> {t('businessDocumentGeneratorModal.projectNameLabel') || 'Nombre del Proyecto (Opcional)'}</span>
-            <input type="text" value={editedProjectName} onChange={(e) => setEditedProjectName(e.target.value)} className={styles.inputField} placeholder="Desarrollo de Software, Campaña de Marketing" />
+            <span className={styles.labelTitle}><User size={16} /> {t('businessDocumentGeneratorModal.sellerNameLabel') || 'Nombre del Vendedor'}</span>
+            <input type="text" value={editedSellerName} onChange={(e) => setEditedSellerName(e.target.value)} className={styles.inputField} />
           </label>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><DollarSign size={16} /> {t('businessDocumentGeneratorModal.amountLabel') || 'Monto (Opcional)'}</span>
-            <input type="number" value={editedAmount} onChange={(e) => setEditedAmount(e.target.value)} className={styles.inputField} placeholder="10000" />
+            <span className={styles.labelTitle}><FileText size={16} /> {t('businessDocumentGeneratorModal.itemDescriptionLabel') || 'Descripción del Producto/Servicio'}</span>
+            <textarea value={editedItemDescription} onChange={(e) => setEditedItemDescription(e.target.value)} rows={5} className={styles.inputField} placeholder="Una descripción detallada y específica del producto, servicio o alcance del trabajo." />
           </label>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Info size={16} /> {t('businessDocumentGeneratorModal.specificTermsLabel') || 'Términos Específicos (Opcional)'}</span>
-            <textarea value={editedSpecificTerms} onChange={(e) => setEditedSpecificTerms(e.target.value)} rows={3} className={styles.inputField} placeholder="Cláusula de confidencialidad, Fechas de entrega" />
+            <span className={styles.labelTitle}><DollarSign size={16} /> {t('businessDocumentGeneratorModal.salePriceLabel') || 'Precio de Venta'}</span>
+            <input type="number" value={editedSalePrice} onChange={(e) => setEditedSalePrice(e.target.value)} className={styles.inputField} placeholder="10000" />
           </label>
+          <label className={styles.formLabel}>
+            <span className={styles.labelTitle}><Info size={16} /> {t('businessDocumentGeneratorModal.paymentTermsLabel') || 'Términos de Pago'}</span>
+            <input type="text" value={editedPaymentTerms} onChange={(e) => setEditedPaymentTerms(e.target.value)} className={styles.inputField} placeholder="50% por adelantado, 50% a la entrega" />
+          </label>
+          <label className={styles.formLabel}>
+            <span className={styles.labelTitle}><Info size={16} /> {t('businessDocumentGeneratorModal.deliveryDetailsLabel') || 'Detalles de Entrega (Opcional)'}</span>
+            <input type="text" value={editedDeliveryDetails} onChange={(e) => setEditedDeliveryDetails(e.target.value)} className={styles.inputField} placeholder="Entrega en 15 días hábiles..." />
+          </label>
+
           <details className={styles.originalDetails}>
             <summary className={styles.originalDetailsSummary}>
               <Info size={18} /> {t('businessDocumentGeneratorModal.originalDetails') || 'Ver detalles originales'}

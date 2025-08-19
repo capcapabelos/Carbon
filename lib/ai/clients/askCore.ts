@@ -112,8 +112,7 @@ const TOOLS_REQUIRING_MODAL: string[] = [
   "facebookPostWriter", // Genera posts
   "linkedInNuke", // Genera posts
   "xPostGenerator", // Genera posts
-  "tikTokWriter", // Genera guiones
-  "reelsScriptWriter", // Genera guiones
+  "shortVideoScriptWriter", // Genera guiones
   "socialMediaStrategy", // Genera estrategia
   "advertorialWriter", // Escribe advertorials
   "viralTrendFinder", // Encuentra tendencias
@@ -128,7 +127,7 @@ const TOOLS_REQUIRING_MODAL: string[] = [
   "competitorAnalyzer", // Analiza competidores
   "proposalBuilder", // Genera propuestas
   "salesContractGenerator", // Genera contratos
-  "coldCalling", // Escribe guiones
+  "coldCalling", // Escribe guiones´
   "closingCallScriptWriter", // Escribe guiones
   "discoveryCallScriptWriter", // Escribe guiones
   "coldEmailGenerator", // Escribe emails
@@ -152,6 +151,8 @@ const TOOLS_REQUIRING_MODAL: string[] = [
   "financialReporter", // Genera informe
   "balanceSheetGenerator",
   "linkedInSender", // Genera balance
+  "reelsScriptWriter",
+  "tikTokWriter", // Genera guiones
 ];
 
 // Definiciones de sobrecarga (actualizadas para incluir `confirmedAction`)
@@ -1266,17 +1267,7 @@ case "tikTokWriter":
     functionArgs 
   );
   break;
-case "reelsScriptWriter":
-  // ✅ CORRECCIÓN: Pasamos 'functionArgs' directamente. 
-  // Este objeto ya tiene la forma correcta { text, platform, postType }
-  // que viene del SocialMediaPostModal y que nuestra API ahora espera.
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/social/reelsScriptWriter',
-    userId,
-    'POST',
-    functionArgs 
-  );
-  break;
+
 
 case "socialMediaStrategy":
 
@@ -1513,6 +1504,17 @@ case "vslWriter":
     userId,
     'POST',
     { product_service_name: vslProductName, target_audience_problem, solution_benefits, call_to_action: vslCTA, urgency_scarcity }
+  );
+  break;
+  case "reelsScriptWriter":
+  // ✅ CORRECCIÓN: Pasamos 'functionArgs' directamente. 
+  // Este objeto ya tiene la forma correcta { text, platform, postType }
+  // que viene del SocialMediaPostModal y que nuestra API ahora espera.
+  toolResult = await callInternalIntegrationApi(
+    '/api/integrations/social/reelsScriptWriter',
+    userId,
+    'POST',
+    functionArgs 
   );
   break;
 case "resumeScreener":
