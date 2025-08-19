@@ -2499,7 +2499,7 @@ export const marginCalculatorTool: Tool = {
   function: {
     name: "marginCalculator",
     category: "calculation:finance",
-    description: "Calcula márgenes y rentabilidad de productos de comercio electrónico, basándose en el costo y el precio de venta.",
+    description: "Calculadora de margen de beneficio: calcula la rentabilidad de **un solo producto** basándose en su **precio de venta** y **costo de adquisición**. Se activa con preguntas sobre 'márgenes', 'rentabilidad de un producto' o 'cálculo de ganancia'. NO es para generar informes financieros de toda una empresa.",
     parameters: {
       type: "object",
       properties: {
@@ -2649,7 +2649,7 @@ export const balanceSheetGeneratorTool: Tool = {
   function: {
     name: "balanceSheetGenerator",
     category: "generation:finance",
-    description: "GENERADOR DE BALANCE GENERAL: Crea un balance general a partir de datos de activos, pasivos y patrimonio neto. La herramienta requiere que los datos de activos y pasivos sean proporcionados como una lista de objetos, donde cada objeto tiene un nombre y un valor numérico.",
+    description: "GENERADOR DE BALANCE GENERAL: Crea un estado financiero completo que resume los activos, pasivos y el patrimonio neto de una empresa. Se activa con prompts que pregunten por 'balance general', 'qué poseo y qué debo', 'situación financiera de mi empresa' o 'reporte de fin de año'. NO es para cálculos de productos individuales.",
     parameters: {
       type: "object",
       properties: {

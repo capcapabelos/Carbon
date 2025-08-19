@@ -25,45 +25,61 @@ interface BalanceSheetGeneratorModalProps {
   t: (key: string, options?: Record<string, any>) => string;
 }
 
-// Función auxiliar para convertir el texto en un array de objetos
-const parseData = (text: string): AssetOrLiability[] => {
-  return text.split('\n').map(line => {
-    const [name, valueStr] = line.split(':').map(s => s.trim());
-    const value = parseFloat(valueStr.replace(/[^0-9.]/g, ''));
-    return { name, value: isNaN(value) ? 0 : value };
-  }).filter(item => item.name);
-};
+// ✅ ELIMINAMOS las funciones de parseo, ya que el LLM nos da el array de objetos directamente.
 
-// Función auxiliar para convertir el array de objetos en texto
-const formatData = (items: AssetOrLiability[]): string => {
-  return items.map(item => `${item.name}: ${item.value.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' })}`).join('\n');
-};
-
-export default function BalanceSheetGeneratorModal({ isOpen, onConfirm, onCancel, initialArgs, t }: BalanceSheetGeneratorModalProps) {
+export default function BalanceSheetGeneratorModal({ isOpen, onConfirm, onCancel, initialArgs, t }: BalanceSheetGeneratorModalModalProps) {
   const modalRef = useRef<HTMLDivElement>(null);
   if (!isOpen) return null;
 
   const { darkMode } = useDarkMode();
 
-  const [editedAssets, setEditedAssets] = useState('');
-  const [editedLiabilities, setEditedLiabilities] = useState('');
+  // ✅ MODIFICAMOS el estado para manejar arrays de objetos.
+  const [editedAssets, setEditedAssets] = useState<AssetOrLiability[]>([]);
+  const [editedLiabilities, setEditedLiabilities] = useState<AssetOrLiability[]>([]);
   const [editedReportDate, setEditedReportDate] = useState(initialArgs?.report_date || '');
 
   useEffect(() => {
     if (initialArgs) {
-      setEditedAssets(formatData(initialArgs.assets_data));
-      setEditedLiabilities(formatData(initialArgs.liabilities_data));
+      // ✅ ASIGNAMOS los arrays directamente desde initialArgs.
+      setEditedAssets(initialArgs.assets_data || []);
+      setEditedLiabilities(initialArgs.liabilities_data || []);
       setEditedReportDate(initialArgs.report_date || '');
     }
   }, [initialArgs]);
 
   const handleConfirm = () => {
     onConfirm({
-      assets_data: parseData(editedAssets),
-      liabilities_data: parseData(editedLiabilities),
+      // ✅ PASAMOS los arrays directamente, ya que el LLM los ha generado.
+      assets_data: editedAssets,
+      liabilities_data: editedLiabilities,
       report_date: editedReportDate.trim() || undefined,
     });
   };
+
+  // ✅ FUNCIONES para manejar los cambios en los campos de texto
+  const handleAssetsChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      // ✅ Se necesita una función de parseo para los cambios en el frontend
+      setEditedAssets(parseDataFromText(e.target.value));
+  };
+
+  const handleLiabilitiesChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      // ✅ Se necesita una función de parseo para los cambios en el frontend
+      setEditedLiabilities(parseDataFromText(e.target.value));
+  };
+    
+  // ✅ Nueva función auxiliar para el parseo del texto del modal (para cambios del usuario)
+  const parseDataFromText = (text: string): AssetOrLiability[] => {
+      return text.split('\n').map(line => {
+          const [name, valueStr] = line.split(':').map(s => s.trim());
+          const value = parseFloat(valueStr.replace(/[^0-9.]/g, ''));
+          return { name, value: isNaN(value) ? 0 : value };
+      }).filter(item => item.name);
+  };
+
+  const formatDataToText = (items: AssetOrLiability[]): string => {
+    return items.map(item => `${item.name}: ${item.value.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' })}`).join('\n');
+  };
+
 
   return (
     <div className={styles.modalOverlay}>
@@ -88,11 +104,11 @@ export default function BalanceSheetGeneratorModal({ isOpen, onConfirm, onCancel
           </label>
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}><Wallet size={16} /> {t('balanceSheetGeneratorModal.assetsLabel') || 'Activos (Nombre: Valor)'}</span>
-            <textarea value={editedAssets} onChange={(e) => setEditedAssets(e.target.value)} rows={5} className={styles.inputField} placeholder="Efectivo: 25000&#10;Cuentas por cobrar: 10000" />
+            <textarea value={formatDataToText(editedAssets)} onChange={handleAssetsChange} rows={5} className={styles.inputField} placeholder="Efectivo: 25000&#10;Cuentas por cobrar: 10000" />
           </label>
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}><ArrowDownCircle size={16} /> {t('balanceSheetGeneratorModal.liabilitiesLabel') || 'Pasivos (Nombre: Valor)'}</span>
-            <textarea value={editedLiabilities} onChange={(e) => setEditedLiabilities(e.target.value)} rows={5} className={styles.inputField} placeholder="Cuentas por pagar: 15000&#10;Préstamos: 5000" />
+            <textarea value={formatDataToText(editedLiabilities)} onChange={handleLiabilitiesChange} rows={5} className={styles.inputField} placeholder="Cuentas por pagar: 15000&#10;Préstamos: 5000" />
           </label>
         </div>
 
