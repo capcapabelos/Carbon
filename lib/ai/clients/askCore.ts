@@ -718,15 +718,16 @@ export async function askCoreAI({
               { page_id, message, link_url, image_url: fbImageUrl, video_url, image_base64: fbImageBase64 }
             );
             break;
-          case "getFacebookPageInsights":
-            const { page_id: fbInsightsPageId, metric_types: fbMetricTypes, period: fbPeriod } = functionArgs;
-            toolResult = await callInternalIntegrationApi(
-              '/api/integrations/facebook/getPageInsights',
-              userId,
-              'GET',
-              { page_id: fbInsightsPageId, metric_types: fbMetricTypes, period: fbPeriod }
-            );
-            break;
+         case "getFacebookPageInsights":
+    const { page_id: fbInsightsPageId, metric_types: fbMetricTypes, period: fbPeriod } = functionArgs;
+    toolResult = await callInternalIntegrationApi(
+        // ✅ RUTA CORREGIDA: Apunta al nombre de la carpeta correcta
+        '/api/integrations/facebook/getFacebookPageInsights', 
+        userId,
+        'GET',
+        { page_id: fbInsightsPageId, metric_types: fbMetricTypes, period: fbPeriod }
+    );
+    break;
           case "getFacebookPageDetails":
             const { page_id: fbDetailsPageId } = functionArgs;
             toolResult = await callInternalIntegrationApi(

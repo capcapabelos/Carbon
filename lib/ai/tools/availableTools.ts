@@ -823,7 +823,7 @@ export const createInstagramPostTool: Tool = {
     name: "createInstagramPost",
     category: "generation:social_media",
     // ✅ DESCRIPCIÓN REFORZADA: Su única función es publicar un post concreto.
-    description: "ACCIÓN DE PUBLICAR EN INSTAGRAM: Su única función es crear y publicar un post de IMAGEN o VIDEO. Se activa con órdenes directas como 'publica esta foto en Instagram' o 'crea un post para Instagram'. NO es para generar planes o estrategias de contenido a largo plazo.",
+    description: "CREADOR DE POSTS DE INSTAGRAM: Su única función es **CREAR** y **PUBLICAR** un post de imagen o video en Instagram. Se activa con órdenes directas como 'publica esta foto' o 'crea un post para Instagram'. NO es para analizar, obtener datos o ver métricas de una página.",
     parameters: {
       type: "object",
       properties: {
@@ -925,8 +925,10 @@ export const getFacebookPageInsightsTool: Tool = {
   type: "function",
   function: {
     name: "getFacebookPageInsights",
-    category: "query:facebook",
-    description: "Obtiene **métricas de rendimiento** para una página específica de Facebook (ej: fans, alcance, impresiones). Requiere el ID de la página. Útil para **analizar el rendimiento de tu página de Facebook**.",
+    // ✅ CATEGORÍA RE-ALINEADA para corregir el sesgo
+    category: "generation:social_media", 
+    // ✅ DESCRIPCIÓN OPTIMIZADA
+    description: "ANALIZADOR DE METRICAS DE FACEBOOK: Su única función es **OBTENER** y **ANALIZAR** datos de rendimiento de una página de Facebook, como el **número de seguidores** o el **alcance de las publicaciones**. Se activa con prompts que pregunten por 'rendimiento', 'métricas', 'estadísticas' o 'datos de Facebook'. NO crea, ni publica, ni genera contenido.",
     parameters: {
       type: "object",
       properties: {
@@ -2647,41 +2649,38 @@ export const balanceSheetGeneratorTool: Tool = {
   function: {
     name: "balanceSheetGenerator",
     category: "generation:finance",
-    description: "Genera un balance financiero a partir de tu estado bancario o datos de activos y pasivos, proporcionando una instantánea de la salud financiera.",
+    description: "GENERADOR DE BALANCE GENERAL: Crea un balance general a partir de datos de activos, pasivos y patrimonio neto. La herramienta requiere que los datos de activos y pasivos sean proporcionados como una lista de objetos, donde cada objeto tiene un nombre y un valor numérico.",
     parameters: {
       type: "object",
       properties: {
-        assets_data: {
+        assets: {
           type: "array",
           items: {
             type: "object",
             properties: {
-              name: { type: "string", description: "Nombre del activo (ej: 'Efectivo', 'Cuentas por cobrar')." },
-              value: { type: "number", description: "Valor del activo." }
-            },
-            required: ["name", "value"]
+              name: { type: "string" },
+              value: { type: "number" }
+            }
           },
-          description: "Lista de activos con sus valores."
+          description: "Una lista de los activos de la empresa, cada uno con su nombre y valor."
         },
-        liabilities_data: {
+        liabilities: {
           type: "array",
           items: {
             type: "object",
             properties: {
-              name: { type: "string", description: "Nombre del pasivo (ej: 'Cuentas por pagar', 'Préstamos bancarios')." },
-              value: { type: "number", description: "Valor del pasivo." }
-            },
-            required: ["name", "value"]
+              name: { type: "string" },
+              value: { type: "number" }
+            }
           },
-          description: "Lista de pasivos con sus valores."
+          description: "Una lista de los pasivos de la empresa, cada uno con su nombre y valor."
         },
         report_date: {
           type: "string",
-          description: "La fecha para la cual se genera el balance (formato YYYY-MM-DD). Por defecto es la fecha actual.",
-          default: new Date().toISOString().split('T')[0]
+          description: "La fecha del balance general."
         }
       },
-      required: ["assets_data", "liabilities_data"]
+      required: ["assets", "liabilities"]
     }
   }
 };
@@ -2764,7 +2763,7 @@ export const allAvailableTools: Tool[] = [
   googleCalendarConnectTool, //✅ ✅
   gmailConnectTool, //✅ ✅
   linkedinConnectTool,  //✅ ✅
-  createShopifyProductTool,  // ❌ ❌
+  createShopifyProductTool,  // ✅
   getShopifySalesSummaryTool, // ✅ ✅
   getShopifyOrdersTool, //✅ ✅
   updateShopifyProductStockTool, //✅ ✅ necesita id 
@@ -2777,7 +2776,7 @@ export const allAvailableTools: Tool[] = [
   createGmailDraftTool, //✅
   replyToGmailEmailTool, //✅
   createGoogleCalendarEventTool, //✅
-  uploadGoogleDriveFileTool, //❌
+  uploadGoogleDriveFileTool, //✅
   listGoogleDriveFilesTool,  // ✅
   shareGoogleDriveFileTool, //✅
   createGoogleDriveFolderTool,  //✅
@@ -2789,7 +2788,7 @@ export const allAvailableTools: Tool[] = [
   createInstagramPostTool, //✅
   getInstagramPostInsightsTool, //✅
   createFacebookPagePostTool, //✅
-  getFacebookPageInsightsTool, // ❌
+  getFacebookPageInsightsTool, // ✅
   getFacebookPageDetailsTool, //✅
   listFacebookManagedPagesTool,  //✅
   createLinkedInPostTool, //✅
@@ -2827,8 +2826,8 @@ export const allAvailableTools: Tool[] = [
   facebookAdsWriterTool, //✅
   linkedInNukeTool, // ❌
   xPostGeneratorTool,//✅
-  tikTokWriterTool,  
-  reelsScriptWriterTool, 
+  tikTokWriterTool,  //✅
+  reelsScriptWriterTool,  //❌
   socialMediaStrategyTool,  //✅
  // advertorialWriterTool, //  elimanr de protools y de askcore
   viralTrendFinderTool,  //✅

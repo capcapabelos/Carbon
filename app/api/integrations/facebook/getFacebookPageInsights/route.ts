@@ -1,11 +1,10 @@
-// app/api/integrations/facebook/getFacebookPageInsights/route.ts
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { db, supabase } from '@/lib/token-db';
 import axios from 'axios';
 
 const FACEBOOK_GRAPH_API_VERSION = 'v19.0';
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   const userId = req.headers.get('X-User-Id');
   if (!userId) {
     return NextResponse.json({ status: "error", message: "User ID missing" }, { status: 401 });
@@ -14,7 +13,7 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const pageId = searchParams.get('page_id');
   const metricTypesParam = searchParams.get('metric_types');
-  const period = searchParams.get('period') || 'day'; // 'day', 'week', 'days_28', 'lifetime'
+  const period = searchParams.get('period') || 'day';
 
   if (!pageId || typeof pageId !== 'string') {
     return NextResponse.json({ status: "error", message: "El ID de la página de Facebook es obligatorio para obtener insights." }, { status: 400 });
@@ -25,7 +24,7 @@ export async function GET(req: Request) {
   try {
     const { data: connectionData, error: fetchError } = await supabase
       .from('api_connections')
-      .select('access_token') // El token de usuario
+      .select('access_token')
       .eq('user_id', userId)
       .eq('service_type', 'facebook')
       .single();
@@ -51,7 +50,7 @@ export async function GET(req: Request) {
     const pageAccessToken = pageAccessTokenResponse.data.access_token;
 
     if (!pageAccessToken) {
-        return NextResponse.json({ status: "error", message: "No se pudo obtener el token de acceso para la página de Facebook. Asegúrate de tener los permisos 'pages_show_list'." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "No se pudo obtener el token de acceso para la página de Facebook. Asegúrate de tener los permisos 'pages_show_list'." }, { status: 200 });
     }
 
     // 2. Obtener los insights de la página
@@ -70,7 +69,6 @@ export async function GET(req: Request) {
     const formattedInsights: { [key: string]: number | string } = {};
 
     insightsData.forEach((item: any) => {
-      // Los insights pueden tener múltiples valores por período. Usamos el último.
       formattedInsights[item.name] = item.values[item.values.length - 1].value;
     });
 
@@ -88,7 +86,7 @@ export async function GET(req: Request) {
     if (e.response?.data?.error) {
       errorMessage = `Error de la API de Facebook: ${e.response.data.error.message}`;
       if (e.response.data.error.code === 200) {
-          errorMessage += ". Permisos insuficientes. Asegúrate de tener 'pages_read_engagement'.";
+        errorMessage += ". Permisos insuficientes. Asegúrate de tener 'pages_read_engagement'.";
       }
     }
     return NextResponse.json({ status: "error", message: errorMessage }, { status: 200 });
