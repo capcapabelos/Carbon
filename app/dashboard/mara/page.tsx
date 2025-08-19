@@ -363,16 +363,34 @@ export default function MaraPage() {
   };
 
   const handleCancelResponse = () => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      setLoading(false);
-      setStreamingAssistantText(null);
-    }
-    if (regeneratingMessage) {
-      setRegeneratingMessage(null);
-      setMessages(prev => prev.map((msg, i) => i === regeneratingMessage.id ? { ...msg, content: regeneratingMessage.content } : msg));
-    }
-  };
+  // 1. Lógica actual de pausa (NO TOCAR)
+  if (abortControllerRef.current) {
+    abortControllerRef.current.abort();
+    setLoading(false);
+    setStreamingAssistantText(null);
+  }
+  if (regeneratingMessage) {
+    setRegeneratingMessage(null);
+    setMessages(prev => prev.map((msg, i) => i === regeneratingMessage.id ? { ...msg, content: regeneratingMessage.content } : msg));
+  }
+
+  // 2. ✨ AÑADIR ESTA LÓGICA: Devolver el mensaje del usuario al input ✨
+  const lastUserMessage = messages.findLast(m => m.role === 'user');
+  if (lastUserMessage && inputRef.current) {
+    // Si el contenido es un array (multimodal), lo convertimos a string
+    const userQueryText = typeof lastUserMessage.content === 'string'
+      ? lastUserMessage.content
+      : lastUserMessage.content.map(part => (part as { text: string }).text).join(' ');
+
+    // Ponemos el texto de vuelta en el campo de entrada
+    inputRef.current.value = userQueryText;
+
+    // Aseguramos que el textarea se ajuste y se enfoque
+    inputRef.current.style.height = 'auto';
+    inputRef.current.style.height = `${inputRef.current.scrollHeight}px`;
+    inputRef.current.focus();
+  }
+};
 
   const handleModalCloseAndAssistantResponse = async (
     status: 'confirmed' | 'cancelled',
@@ -726,11 +744,13 @@ export default function MaraPage() {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSubmit(e as unknown as React.FormEvent);
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    if (!loading && !streamingAssistantText && !regeneratingMessage) {
+        handleSubmit(e as unknown as React.FormEvent);
     }
-  };
+  }
+};
 
   if (!isLoaded) {
     return (
@@ -1286,46 +1306,50 @@ export default function MaraPage() {
               onKeyDown={handleKeyDown}
             />
             <button
-              type={loading || streamingAssistantText !== null ? "button" : "submit"}
-              onClick={
-                loading || streamingAssistantText !== null
-                  ? handleCancelResponse
-                  : handleSubmit
-              }
-              disabled={!!showActionModal || !!regeneratingMessage}
-              style={{
-                background: maraGradient,
-                color: '#fff',
-                border: 'none',
-                padding: '0.8rem',
-                borderRadius: loading || streamingAssistantText !== null ? '0.75rem' : '50%',
-                width: '48px',
-                height: '48px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: !!showActionModal || !!regeneratingMessage ? 'not-allowed' : 'pointer',
-                boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
-                transition: 'all 0.2s ease',
-                flexShrink: 0,
-                userSelect: 'none',
-              }}
-              onMouseEnter={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
-              onMouseLeave={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1)'; }}
-              onMouseDown={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)'; }}
-              onMouseUp={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
-            >
-              {loading || streamingAssistantText !== null ? (
-                <div style={{
-                  width: '20px',
-                  height: '20px',
-                  backgroundColor: 'white',
-                  borderRadius: '2px',
-                }} />
-              ) : (
-                <Send size={22} />
-              )}
-            </button>
+  type="button" // Se cambia el tipo a "button" para una gestión más segura
+  onClick={() => {
+    if (loading || streamingAssistantText !== null || regeneratingMessage) {
+      handleCancelResponse();
+    } else {
+      // De lo contrario, envía la consulta.
+      // Se pasa un objeto ficticio para simular el evento del formulario.
+      handleSubmit({ preventDefault: () => {} } as React.FormEvent);
+    }
+  }}
+  disabled={!!showActionModal || !!regeneratingMessage}
+  style={{
+    background: maraGradient,
+    color: '#fff',
+    border: 'none',
+    padding: '0.8rem',
+    borderRadius: loading || streamingAssistantText !== null || regeneratingMessage ? '0.75rem' : '50%',
+    width: '48px',
+    height: '48px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    cursor: !!showActionModal || !!regeneratingMessage ? 'not-allowed' : 'pointer',
+    boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+    transition: 'all 0.2s ease',
+    flexShrink: 0,
+    userSelect: 'none',
+  }}
+  onMouseEnter={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
+  onMouseLeave={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1)'; }}
+  onMouseDown={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)'; }}
+  onMouseUp={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
+>
+  {loading || streamingAssistantText !== null || regeneratingMessage ? (
+    <div style={{
+      width: '20px',
+      height: '20px',
+      backgroundColor: 'white',
+      borderRadius: '2px',
+    }} />
+  ) : (
+    <Send size={22} />
+  )}
+</button>
           </div>
           {showAttachModal && (
             <div

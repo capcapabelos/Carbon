@@ -27,7 +27,7 @@ interface BalanceSheetGeneratorModalProps {
 
 // ✅ ELIMINAMOS las funciones de parseo, ya que el LLM nos da el array de objetos directamente.
 
-export default function BalanceSheetGeneratorModal({ isOpen, onConfirm, onCancel, initialArgs, t }: BalanceSheetGeneratorModalModalProps) {
+export default function BalanceSheetGeneratorModal({ isOpen, onConfirm, onCancel, initialArgs, t }: BalanceSheetGeneratorModalProps) {
   const modalRef = useRef<HTMLDivElement>(null);
   if (!isOpen) return null;
 

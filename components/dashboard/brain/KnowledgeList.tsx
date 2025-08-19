@@ -1,30 +1,90 @@
 'use client';
 
 import { useEffect, useState, forwardRef, useImperativeHandle } from 'react';
-import { FileText, Link, File, Trash2, Loader2, LightbulbOff } from 'lucide-react';
+import { FileText, Link, File, Trash2, Loader2, LightbulbOff, X } from 'lucide-react';
 import { BrainItem } from '@/lib/db/schema';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 
-import {
-  DndContext,
-  closestCenter,
-  MouseSensor,
-  TouchSensor,
-  useSensor,
-  useSensors,
-  DragEndEvent,
-} from '@dnd-kit/core';
-
-import {
-  SortableContext,
-  arrayMove,
-  useSortable,
-  verticalListSortingStrategy,
-} from '@dnd-kit/sortable';
-
-import { CSS } from '@dnd-kit/utilities';
 import { motion, AnimatePresence } from 'framer-motion';
+
+// Componente Pop-up
+function ItemPopup({ isOpen, onClose, item, darkMode }: { isOpen: boolean; onClose: () => void; item: BrainItem | null; darkMode: boolean }) {
+  if (!isOpen || !item) return null;
+
+  const title = item.title || 'Contenido';
+  const content = item.content;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      style={{
+        position: 'fixed',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        backgroundColor: 'rgba(0, 0, 0, 0.7)',
+        display: 'flex',
+        justifyContent: 'center',
+        alignItems: 'center',
+        zIndex: 1000,
+        padding: '1rem',
+      }}
+      onClick={onClose} // Cierra al hacer clic fuera del modal
+    >
+      <motion.div
+        initial={{ scale: 0.9, y: 50, opacity: 0 }}
+        animate={{ scale: 1, y: 0, opacity: 1 }}
+        exit={{ scale: 0.9, y: 50, opacity: 0 }}
+        transition={{ type: 'spring', damping: 20, stiffness: 300 }}
+        style={{
+          background: darkMode ? '#1A1A1A' : '#ffffff',
+          color: darkMode ? '#E0E0E0' : '#333333',
+          padding: '2rem',
+          borderRadius: '1rem',
+          boxShadow: darkMode ? '0 8px 30px rgba(0,0,0,0.6)' : '0 8px 30px rgba(0,0,0,0.2)',
+          maxWidth: '600px',
+          width: '100%',
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          maxHeight: '80vh',
+        }}
+        onClick={(e) => e.stopPropagation()} // Evita que el clic en el contenido cierre el pop-up
+      >
+        <button
+          onClick={onClose}
+          style={{
+            position: 'absolute',
+            top: '1rem',
+            right: '1rem',
+            background: 'none',
+            border: 'none',
+            color: darkMode ? '#888' : '#aaa',
+            cursor: 'pointer',
+            transition: 'color 0.2s ease',
+          }}
+          onMouseEnter={(e) => e.currentTarget.style.color = darkMode ? '#fff' : '#000'}
+          onMouseLeave={(e) => e.currentTarget.style.color = darkMode ? '#888' : '#aaa'}
+        >
+          <X size={24} />
+        </button>
+        <h3 style={{ fontSize: '1.5rem', fontWeight: 600, marginBottom: '1rem', borderBottom: `1px solid ${darkMode ? '#333' : '#eee'}`, paddingBottom: '0.5rem', wordWrap: 'break-word' }}>
+          {item.type === 'link' && (
+            <span style={{ marginRight: '0.5rem', color: darkMode ? '#E0E0E0' : '#666666' }}>🔗</span>
+          )}
+          {title}
+        </h3>
+        <div style={{ flexGrow: 1, overflowY: 'auto', paddingRight: '1rem', wordWrap: 'break-word', whiteSpace: 'pre-wrap' }}>
+          <p>{content}</p>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}
 
 // DEFINICIÓN DE filterOptions MOVIDA FUERA DEL COMPONENTE para accesibilidad
 const filterOptions = ['all', 'text', 'link', 'file'] as const;
@@ -58,8 +118,8 @@ const KnowledgeList = forwardRef(function KnowledgeList(
   const [items, setItems] = useState<BrainItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<FilterType>('all');
-
-  const sensors = useSensors(useSensor(MouseSensor), useSensor(TouchSensor));
+  const [selectedItem, setSelectedItem] = useState<BrainItem | null>(null);
+  const [isPopupOpen, setIsPopupOpen] = useState(false);
 
   const fetchData = async () => {
     setLoading(true);
@@ -91,70 +151,38 @@ const KnowledgeList = forwardRef(function KnowledgeList(
     refetch: fetchData,
   }));
 
-const handleDelete = async (id: string) => {
-    const originalItems = items;
-    setItems(prev => prev.filter(i => i.id !== id));
-    // Comentario: onItemDeleted debería reflejar el estado _después_ de la eliminación optimista.
-    // Si este callback actualiza un contador, ya debería considerar el ítem eliminado.
-    // Si necesitas que el contador sepa el total de ítems restantes, deberías pasarlo como argumento,
-    // o el padre debería tener su propia lógica de recuento.
-
-    try {
-      const res = await fetch(`/api/brain/${id}`, { method: 'DELETE' });
-
-      if (!res.ok) {
-        console.error('❌ Error al eliminar el ítem con status:', res.status);
-        setItems(originalItems); // Revertir la UI
-        alert('Hubo un error al eliminar el elemento. Por favor, inténtalo de nuevo.');
-      } else {
-        console.log('✅ Ítem eliminado correctamente del backend:', id);
-        // ¡AQUÍ ESTÁ EL CAMBIO CLAVE!
-        // Después de la eliminación exitosa, refetch para asegurar la consistencia.
-        await fetchData(); // Dispara un fetch para actualizar el estado del componente
-        if (onItemDeleted) onItemDeleted(); // Llama a esto _después_ de que fetchData haya actualizado el estado interno
-      }
-    } catch (error) {
-      console.error('❌ Error en la red o desconocido al eliminar el ítem:', error);
-      setItems(originalItems); // Revertir la UI
-      alert('Error de conexión al eliminar el elemento. Por favor, revisa tu conexión.');
-    }
-  };
-
-
-  const handleDragEnd = async (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (!over || active.id === over.id) return;
-
-    const oldIndex = items.findIndex(item => item.id === active.id);
-    const newIndex = items.findIndex(item => item.id === over.id);
-
-    // Captura los ítems originales antes de la reordenación optimista
+  const handleDelete = async (id: string) => {
     const originalItems = items;
-    const reordered = arrayMove(items, oldIndex, newIndex);
-    setItems(reordered); // Actualiza la UI optimísticamente
-
-    const payload = reordered.map((item, index) => ({
-      id: item.id,
-      position: index,
-    }));
+    setItems(prev => prev.filter(i => i.id !== id));
+    // Comentario: onItemDeleted debería reflejar el estado _después_ de la eliminación optimista.
+    // Si este callback actualiza un contador, ya debería considerar el ítem eliminado.
+    // Si necesitas que el contador sepa el total de ítems restantes, deberías pasarlo como argumento,
+    // o el padre debería tener su propia lógica de recuento.
 
     try {
-      const response = await fetch('/api/brain/reorder', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: payload }),
-      });
+      const res = await fetch(`/api/brain/${id}`, { method: 'DELETE' });
 
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+      if (!res.ok) {
+        console.error('❌ Error al eliminar el ítem con status:', res.status);
+        setItems(originalItems); // Revertir la UI
+        alert('Hubo un error al eliminar el elemento. Por favor, inténtalo de nuevo.');
+      } else {
+        console.log('✅ Ítem eliminado correctamente del backend:', id);
+        // ¡AQUÍ ESTÁ EL CAMBIO CLAVE!
+        // Después de la eliminación exitosa, refetch para asegurar la consistencia.
+        await fetchData(); // Dispara un fetch para actualizar el estado del componente
+        if (onItemDeleted) onItemDeleted(); // Llama a esto _después_ de que fetchData haya actualizado el estado interno
       }
-      await response.json(); // Consumir la respuesta
-      console.log('✅ Reordenación exitosa.');
     } catch (error) {
-      console.error('❌ Falló la reordenación de ítems:', error);
-      setItems(originalItems); // Revertir la UI si la reordenación falla en el backend
-      alert('Hubo un error al reordenar los elementos. Por favor, inténtalo de nuevo.'); // Notificación al usuario
+      console.error('❌ Error en la red o desconocido al eliminar el ítem:', error);
+      setItems(originalItems); // Revertir la UI
+      alert('Error de conexión al eliminar el elemento. Por favor, revisa tu conexión.');
     }
+  };
+
+  const handleItemClick = (item: BrainItem) => {
+    setSelectedItem(item);
+    setIsPopupOpen(true);
   };
 
   const filteredItems = filter === 'all' ? items : items.filter(i => i.type === filter);
@@ -278,38 +306,35 @@ const handleDelete = async (id: string) => {
             </p>
           </div>
         ) : (
-          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-            <SortableContext items={filteredItems.map(i => i.id)} strategy={verticalListSortingStrategy}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                <AnimatePresence>
-                  {filteredItems.map(item => (
-                    <SortableItem key={item.id} item={item} onDelete={handleDelete} darkMode={darkMode} />
-                  ))}
-                </AnimatePresence>
-              </div>
-            </SortableContext>
-          </DndContext>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <AnimatePresence>
+              {filteredItems.map(item => (
+                <StoreableItem key={item.id} item={item} onDelete={handleDelete} darkMode={darkMode} onClick={handleItemClick} />
+              ))}
+            </AnimatePresence>
+          </div>
         )}
       </div>
+      <ItemPopup isOpen={isPopupOpen} onClose={() => setIsPopupOpen(false)} item={selectedItem} darkMode={darkMode} />
     </>
   );
 });
 
 export default KnowledgeList;
 
-function SortableItem({ item, onDelete, darkMode }: { item: BrainItem; onDelete: (id: string) => void; darkMode: boolean }) {
-  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: item.id });
-
+function StoreableItem({ item, onDelete, darkMode, onClick }: { item: BrainItem; onDelete: (id: string) => void; darkMode: boolean; onClick: (item: BrainItem) => void; }) {
   const itemBackgroundColor = darkMode ? '#3A3A3C' : '#fcfcfc';
   const itemTextColor = darkMode ? '#E0E0E0' : '#333333';
   const iconColor = darkMode ? '#B0B0B0' : '#666666';
 
+  const [isHovered, setIsHovered] = useState(false);
+
   return (
-    <motion.div
-      ref={setNodeRef}
+    <motion.div // <-- Corregido: Se cambió de <motion.button> a <motion.div>
+      onClick={() => onClick(item)}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
       style={{
-        transform: CSS.Transform.toString(transform),
-        transition,
         padding: '1.2rem 1.5rem',
         borderRadius: '1.25rem',
         background: itemBackgroundColor,
@@ -317,12 +342,13 @@ function SortableItem({ item, onDelete, darkMode }: { item: BrainItem; onDelete:
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
-        cursor: 'default',
+        cursor: 'pointer',
         boxShadow: darkMode ? '0 2px 10px rgba(0,0,0,0.3)' : '0 2px 10px rgba(0,0,0,0.05)',
         border: darkMode ? '1px solid rgba(255,255,255,0.05)' : '1px solid #EDEDED',
         position: 'relative',
+        width: '100%',
+        textAlign: 'left',
       }}
-      {...attributes}
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -10 }}
@@ -332,32 +358,11 @@ function SortableItem({ item, onDelete, darkMode }: { item: BrainItem; onDelete:
         scale: 1.005,
       }}
     >
-      {/* Visual drag handle dots */}
-      <div
-        style={{
-          position: 'absolute',
-          left: '0.75rem',
-          top: '50%',
-          transform: 'translateY(-50%)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '2px',
-          opacity: 0.4,
-          cursor: 'grab',
-        }}
-        {...listeners}
-      >
-        <span style={{ width: '4px', height: '4px', borderRadius: '50%', background: iconColor }}></span>
-        <span style={{ width: '4px', height: '4px', borderRadius: '50%', background: iconColor }}></span>
-        <span style={{ width: '4px', height: '4px', borderRadius: '50%', background: iconColor }}></span>
-      </div>
-
       <div
         style={{
           display: 'flex',
           gap: '1rem',
           alignItems: 'center',
-          marginLeft: '1.5rem', // Offset para el handle de arrastre
           flexGrow: 1, // Permite que este div ocupe el espacio disponible
           minWidth: 0, // CRUCIAL para que el ellipsis funcione correctamente dentro de un flex item
         }}
@@ -384,7 +389,8 @@ function SortableItem({ item, onDelete, darkMode }: { item: BrainItem; onDelete:
 
       {/* Botón de eliminar */}
       <button
-        onClick={() => {
+        onClick={(e) => {
+          e.stopPropagation(); // <-- Corregido: Evita que el clic en el botón de eliminar abra el pop-up
           console.log('🗑️ Delete button clicked:', item.id);
           onDelete(item.id);
         }}
@@ -395,16 +401,9 @@ function SortableItem({ item, onDelete, darkMode }: { item: BrainItem; onDelete:
           padding: '0.4rem',
           display: 'flex',
           alignItems: 'center',
-          color: darkMode ? '#A0A0A0' : '#888888',
+          color: isHovered ? '#EF4444' : (darkMode ? '#A0A0A0' : '#888888'),
           transition: 'color 0.2s ease, transform 0.2s ease',
-        }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.color = '#EF4444';
-          e.currentTarget.style.transform = 'scale(1.1)';
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.color = darkMode ? '#A0A0A0' : '#888888';
-          e.currentTarget.style.transform = 'scale(1)';
+          transform: isHovered ? 'scale(1.1)' : 'scale(1)',
         }}
       >
         <Trash2 size={18} />

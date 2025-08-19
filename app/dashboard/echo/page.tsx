@@ -370,16 +370,34 @@ export default function EchoPage() {
   };
 
   const handleCancelResponse = () => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      setLoading(false);
-      setStreamingAssistantText(null);
-    }
-    if (regeneratingMessage) {
-      setRegeneratingMessage(null);
-      setMessages(prev => prev.map((msg, i) => i === regeneratingMessage.id ? { ...msg, content: regeneratingMessage.content } : msg));
-    }
-  };
+  // 1. Lógica actual de pausa (NO TOCAR)
+  if (abortControllerRef.current) {
+    abortControllerRef.current.abort();
+    setLoading(false);
+    setStreamingAssistantText(null);
+  }
+  if (regeneratingMessage) {
+    setRegeneratingMessage(null);
+    setMessages(prev => prev.map((msg, i) => i === regeneratingMessage.id ? { ...msg, content: regeneratingMessage.content } : msg));
+  }
+
+  // 2. ✨ AÑADIR ESTA LÓGICA: Devolver el mensaje del usuario al input ✨
+  const lastUserMessage = messages.findLast(m => m.role === 'user');
+  if (lastUserMessage && inputRef.current) {
+    // Si el contenido es un array (multimodal), lo convertimos a string
+    const userQueryText = typeof lastUserMessage.content === 'string'
+      ? lastUserMessage.content
+      : lastUserMessage.content.map(part => (part as { text: string }).text).join(' ');
+
+    // Ponemos el texto de vuelta en el campo de entrada
+    inputRef.current.value = userQueryText;
+
+    // Aseguramos que el textarea se ajuste y se enfoque
+    inputRef.current.style.height = 'auto';
+    inputRef.current.style.height = `${inputRef.current.scrollHeight}px`;
+    inputRef.current.focus();
+  }
+};
 
   const handleModalCloseAndAssistantResponse = async (
     status: 'confirmed' | 'cancelled',
@@ -731,11 +749,13 @@ export default function EchoPage() {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSubmit(e as unknown as React.FormEvent);
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    if (!loading && !streamingAssistantText && !regeneratingMessage) {
+        handleSubmit(e as unknown as React.FormEvent);
     }
-  };
+  }
+};
 
   if (!isLoaded) {
     return (
@@ -948,9 +968,42 @@ export default function EchoPage() {
               <Paperclip size={24} />
             </button>
             <textarea ref={inputRef} name="msg" placeholder={t('echoPage.typeQuestionPlaceholder')} disabled={loading || !!showActionModal || !!regeneratingMessage} rows={1} style={{ flex: 1, padding: '1rem 1.25rem', borderRadius: '1.5rem', border: `1px solid ${borderColor}`, fontSize: '1rem', backgroundColor: darkMode ? '#2d3748' : '#fff', color: textColor, boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)', outline: 'none', resize: 'none', minHeight: '2.8rem', maxHeight: '150px', overflowY: 'auto', scrollbarWidth: 'thin', scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent` }} onFocus={e => { e.target.style.borderColor = primaryColor; e.target.style.boxShadow = `0 0 0 3px ${primaryColor}40`; }} onBlur={e => { e.target.style.borderColor = borderColor; e.target.style.boxShadow = 'inset 0 1px 3px rgba(0,0,0,0.05)'; }} onInput={(e) => { const target = e.target as HTMLTextAreaElement; target.style.height = 'auto'; target.style.height = `${target.scrollHeight}px`; }} onKeyDown={handleKeyDown} />
-            <button type={loading || streamingAssistantText !== null || regeneratingMessage ? "button" : "submit"} onClick={loading || streamingAssistantText !== null || regeneratingMessage ? handleCancelResponse : handleSubmit} disabled={!!showActionModal} style={{ background: echoGradient, color: '#fff', border: 'none', padding: '0.8rem', borderRadius: loading || streamingAssistantText !== null || regeneratingMessage ? '0.75rem' : '50%', width: '48px', height: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: !!showActionModal || !!regeneratingMessage ? 'not-allowed' : 'pointer', boxShadow: '0 4px 10px rgba(0,0,0,0.2)', transition: 'all 0.2s ease', flexShrink: 0 }} onMouseEnter={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }} onMouseLeave={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1)'; }} onMouseDown={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)'; }} onMouseUp={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}>
-              {loading || streamingAssistantText !== null || regeneratingMessage ? (<div style={{ width: '20px', height: '20px', backgroundColor: 'white', borderRadius: '2px' }} />) : (<Send size={22} />)}
-            </button>
+           <button
+  type="button" // Se cambia el tipo a "button"
+  onClick={() => {
+    // Si está cargando, cancela la respuesta y recupera el texto.
+    if (loading || streamingAssistantText !== null || regeneratingMessage) {
+      handleCancelResponse();
+    } else {
+      // De lo contrario, envía la consulta.
+      // Se pasa un objeto ficticio para simular el evento del formulario.
+      handleSubmit({ preventDefault: () => {} } as React.FormEvent);
+    }
+  }}
+  disabled={!!showActionModal || !!regeneratingMessage}
+  style={{
+    background: echoGradient,
+    color: '#fff',
+    border: 'none',
+    padding: '0.8rem',
+    borderRadius: loading || streamingAssistantText !== null || regeneratingMessage ? '0.75rem' : '50%',
+    width: '48px',
+    height: '48px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    cursor: !!showActionModal || !!regeneratingMessage ? 'not-allowed' : 'pointer',
+    boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+    transition: 'all 0.2s ease',
+    flexShrink: 0
+  }}
+  onMouseEnter={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
+  onMouseLeave={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1)'; }}
+  onMouseDown={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)'; }}
+  onMouseUp={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
+>
+  {loading || streamingAssistantText !== null || regeneratingMessage ? (<div style={{ width: '20px', height: '20px', backgroundColor: 'white', borderRadius: '2px' }} />) : (<Send size={22} />)}
+</button>
           </div>
           {showAttachModal && (
             <div style={{ position: 'absolute', bottom: 'calc(100% + 10px)', left: '0', backgroundColor: modalBg, border: `1px solid ${modalBorder}`, borderRadius: '0.75rem', boxShadow: '0 4px 15px rgba(0,0,0,0.2)', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', zIndex: 101, minWidth: '160px', animation: 'fadeInUp 0.3s forwards' }}>

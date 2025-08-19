@@ -823,7 +823,7 @@ export const createInstagramPostTool: Tool = {
     name: "createInstagramPost",
     category: "generation:social_media",
     // ✅ DESCRIPCIÓN REFORZADA: Su única función es publicar un post concreto.
-    description: "CREADOR DE POSTS DE INSTAGRAM: Su única función es **CREAR** y **PUBLICAR** un post de imagen o video en Instagram. Se activa con órdenes directas como 'publica esta foto' o 'crea un post para Instagram'. NO es para analizar, obtener datos o ver métricas de una página.",
+    description: "CREADOR DE POSTS DE INSTAGRAM: Su única función es **CREAR** y **PUBLICAR** un post nuevo de imagen o video en Instagram. Se activa con órdenes directas como 'publica esta foto', 'crea un post para Instagram' o 'haz una publicación'. NO es para responder a comentarios o mensajes existentes.",
     parameters: {
       type: "object",
       properties: {
@@ -1134,7 +1134,7 @@ export const commentResponderTool: Tool = {
   function: {
     name: "commentResponder",
     category: "generation:support",
-    description: "Responde comentarios en redes sociales al instante con mensajes personalizados.",
+    description: "RESPONDE A COMENTARIOS DE REDES SOCIALES: Su única función es **GENERAR UNA RESPUESTA** para un comentario específico de un usuario. Se activa con prompts que pidan 'responder a un comentario', 'contestar a un mensaje' o 'generar una respuesta para un post'. NO se usa para crear o publicar un post nuevo.",
     parameters: {
       type: "object",
       properties: {
@@ -1194,7 +1194,7 @@ export const meetingNotesGeneratorTool: Tool = {
     category: "generation:productivity",
     
     // ✅ DESCRIPCIÓN CON RESTRICCIONES: Evitamos que sea elegida por error.
-    description: "GENERADOR DE NOTAS DE REUNIÓN: NO interactúa con Shopify. NO crea productos. Su única función es procesar el texto de una transcripción de una reunión y generar un resumen. Usar solo cuando el usuario pida explícitamente resumir una reunión o tomar notas de una transcripción.",
+    description: "GENERADOR DE NOTAS DE REUNIÓN: Su única función es procesar el texto de una reunión (ya sea una transcripción o un resumen) y generar notas concisas. Se activa con prompts que pidan 'generar notas de reunión', 'resumir una reunión', o 'crear un resumen de una conversación'. NO se usa para crear horarios o agendas desde cero.",
     
     parameters: {
       type: "object",
@@ -1357,7 +1357,7 @@ export const scheduleCreatorTool: Tool = {
   function: {
     name: "scheduleCreator",
     category: "generation:planning",
-    description: "Genera un plan de horario detallado basado en las tareas y el tiempo disponible. Utiliza esta herramienta para organizar una agenda semanal o diaria, planificar un proyecto o estructurar tu tiempo de forma efectiva.",
+    description: "GENERADOR DE HORARIOS Y AGENDAS: Su función es crear un plan de actividades o un horario detallado con base en tareas y fechas. Se activa con prompts que pidan 'crear un horario', 'planificar mi semana', o 'organizar mi agenda'. NO se usa para resumir contenido de texto ya existente, como transcripciones de reuniones.",
     parameters: {
       type: "object",
       properties: {
@@ -1397,12 +1397,6 @@ export const scheduleCreatorTool: Tool = {
     }
   }
 };
-
-
-
-
-
-
 
 // Herramientas de Imagen y Contenido Visual
 
