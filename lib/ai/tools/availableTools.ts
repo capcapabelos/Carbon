@@ -919,7 +919,6 @@ export const createFacebookPagePostTool: Tool = {
   }
 };
 
-
 // Facebook: 2. Obtener Métricas de Página
 export const getFacebookPageInsightsTool: Tool = {
   type: "function",
@@ -1129,34 +1128,6 @@ export const customerEmailResponderTool: Tool = {
   }
 };
 
-export const commentResponderTool: Tool = {
-  type: "function",
-  function: {
-    name: "commentResponder",
-    category: "generation:support",
-    description: "RESPONDE A COMENTARIOS DE REDES SOCIALES: Su única función es **GENERAR UNA RESPUESTA** para un comentario específico de un usuario. Se activa con prompts que pidan 'responder a un comentario', 'contestar a un mensaje' o 'generar una respuesta para un post'. NO se usa para crear o publicar un post nuevo.",
-    parameters: {
-      type: "object",
-      properties: {
-        comment_text: {
-          type: "string",
-          description: "El texto del comentario de red social al que se va a responder."
-        },
-        platform: {
-          type: "string",
-          enum: ["Facebook", "Instagram", "TikTok", "LinkedIn", "X", "YouTube"],
-          description: "La plataforma de red social donde se publicó el comentario."
-        },
-        response_type: {
-          type: "string",
-          enum: ["agradecimiento", "informacion", "resolucion", "promocion", "general"],
-          description: "Tipo de respuesta deseada."
-        }
-      },
-      required: ["comment_text", "platform"]
-    }
-  }
-};
 
 export const supportReportCreatorTool: Tool = {
   type: "function",
@@ -1186,39 +1157,7 @@ export const supportReportCreatorTool: Tool = {
   }
 };
 
-// Herramientas de Productividad y Contenido General
-export const meetingNotesGeneratorTool: Tool = {
-  type: "function",
-  function: {
-    name: "meetingNotesGenerator",
-    category: "generation:productivity",
-    
-    // ✅ DESCRIPCIÓN CON RESTRICCIONES: Evitamos que sea elegida por error.
-    description: "GENERADOR DE NOTAS DE REUNIÓN: Su única función es procesar el texto de una reunión (ya sea una transcripción o un resumen) y generar notas concisas. Se activa con prompts que pidan 'generar notas de reunión', 'resumir una reunión', o 'crear un resumen de una conversación'. NO se usa para crear horarios o agendas desde cero.",
-    
-    parameters: {
-      type: "object",
-      properties: {
-        transcript: {
-          type: "string",
-          description: "La transcripción completa de la reunión."
-        },
-        key_topics: {
-          type: "array",
-          items: { type: "string" },
-          description: "Temas clave o puntos de acción específicos a extraer de la transcripción."
-        },
-        format: {
-          type: "string",
-          enum: ["bullet_points", "summary", "action_items"],
-          description: "Formato deseado para las notas (ej: 'bullet_points', 'summary', 'action_items').",
-          default: "summary"
-        }
-      },
-      required: ["transcript"]
-    }
-  }
-};
+
 
 // En availableTools.ts
 
@@ -1265,55 +1204,8 @@ export const faqGeneratorTool: Tool = {
   }
 };
 
-export const toneChangerTool: Tool = {
-  type: "function",
-  function: {
-    name: "toneChanger",
-    category: "generation:productivity",
-    description: "Cambia el tono y formato de un texto dado.",
-    parameters: {
-      type: "object",
-      properties: {
-        text: {
-          type: "string",
-          description: "El texto original a modificar."
-        },
-        new_tone: {
-          type: "string",
-          description: "El nuevo tono deseado para el texto (ej: 'formal', 'casual', 'persuasivo', 'humorístico', 'académico')."
-        },
-        new_format: {
-          type: "string",
-          description: "El nuevo formato deseado (ej: 'párrafos', 'puntos clave', 'lista numerada', 'guion de video'). Opcional."
-        }
-      },
-      required: ["text", "new_tone"]
-    }
-  }
-};
 
-export const websiteTranslatorTool: Tool = {
-  type: "function",
-  function: {
-    name: "websiteTranslator",
-    category: "generation:productivity",
-    description: "Traduce tu sitio web a un nuevo idioma. Requiere la URL del sitio y el idioma de destino. Ideal para expansión internacional.",
-    parameters: {
-      type: "object",
-      properties: {
-        website_url: {
-          type: "string",
-          description: "La URL del sitio web a traducir."
-        },
-        target_language: {
-          type: "string",
-          description: "El idioma al que se desea traducir el sitio web (ej: 'inglés', 'francés', 'alemán')."
-        }
-      },
-      required: ["website_url", "target_language"]
-    }
-  }
-};
+
 
 export const productManualGeneratorTool: Tool = {
   type: "function",
@@ -1323,7 +1215,7 @@ export const productManualGeneratorTool: Tool = {
     category: "generation:support", 
 
     // ✅ Descripción "endurecida" para maximizar la similitud con prompts sobre guías y manuales.
-    description: "GENERADOR DE DOCUMENTACIÓN TÉCNICA: NO es para crear productos en una tienda. Su única función es crear contenido largo y estructurado como un 'manual de usuario', 'guía de inicio rápido' o 'documento de soporte'. Extrae el nombre del producto para el parámetro 'topic' y todas las características a explicar para el parámetro 'generatedContent'.",
+    description: "CREADOR DE DOCUMENTOS Y GUÍAS: Su única función es **crear contenido técnico y estructurado** como un 'manual de usuario', 'guía de inicio rápido' o 'documento de soporte'. Se activa con prompts que solicitan **información detallada, instrucciones o un documento completo** sobre un producto o tema específico. NO se usa para generar respuestas cortas ni para responder a comentarios.",
     
     parameters: {
       type: "object",
@@ -1440,8 +1332,8 @@ export const marketingBuddyTool: Tool = {
   type: "function",
   function: {
     name: "marketingBuddy",
-    category: "query:marketing",
-    description: "Responde cualquier pregunta relacionada con marketing con respuestas detalladas y estratégicas.",
+    category: "generation:marketing",
+    description: "CONSULTOR DE MARKETING: Responde cualquier pregunta estratégica sobre marketing, planes de negocio y optimización de campañas. NO genera contenido ni textos. Proporciona análisis y recomendaciones para mejorar tus resultados.",
     parameters: {
       type: "object",
       properties: {
@@ -1459,37 +1351,6 @@ export const marketingBuddyTool: Tool = {
   }
 };
 
-export const landingPageWriterTool: Tool = {
-  type: "function",
-  function: {
-    name: "landingPageWriter",
-    category: "generation:social_media",
-    description: "CREADOR DE PÁGINAS DE DESTINO (LANDING PAGE): Su única función es **CREAR el texto completo y persuasivo desde cero** para una página de aterrizaje. Se enfoca en títulos, listas de beneficios y llamadas a la acción. NO se activa con URLs. NO se usa para analizar o optimizar contenido existente. Se usa para servicios o productos nuevos.",
-    parameters: {
-      type: "object",
-      properties: {
-        contentType: {
-          type: "string",
-          enum: ["Landing Page"],
-          description: "El tipo de contenido a generar. Debe ser 'Landing Page'."
-        },
-        topic: {
-          type: "string",
-          description: "El tema principal, nombre del producto o servicio para la landing page. Ejemplo: 'Servicio de consultoría de marketing'."
-        },
-        tone: {
-          type: "string",
-          description: "El tono deseado para el texto. Por defecto es 'persuasivo'."
-        },
-        details: {
-          type: "string",
-          description: "Información adicional, como el público objetivo, los beneficios clave, la propuesta de valor y la llamada a la acción principal. Deben estar separados por comas o saltos de línea."
-        }
-      },
-      required: ["contentType", "topic", "details"]
-    }
-  }
-};
 
 export const productPageOptimizerTool: Tool = {
   type: "function",
@@ -1607,46 +1468,12 @@ export const marketingStrategyGeneratorTool: Tool = {
 };
 
 
-
-
-
-export const emailCalendarGeneratorTool: Tool = {
-  type: "function",
-  function: {
-    name: "emailCalendarGenerator",
-    category: "generation:marketing_strategy",
-    description: "Crea un calendario mensual de campañas de email con festivos, eventos relevantes e ideas de contenido.",
-    parameters: {
-      type: "object",
-      properties: {
-        month: {
-          type: "string",
-          description: "El mes para el que se desea generar el calendario (ej: 'Julio', 'Agosto')."
-        },
-        year: {
-          type: "number",
-          description: "El año para el que se desea generar el calendario (ej: 2025)."
-        },
-        industry_focus: {
-          type: "string",
-          description: "Enfoque de la industria para adaptar festivos y eventos (ej: 'eCommerce', 'moda', 'tecnología'). Opcional."
-        },
-        target_audience: {
-          type: "string",
-          description: "El público objetivo de las campañas de email. Opcional."
-        }
-      },
-      required: ["month", "year"]
-    }
-  }
-};
-
 export const campaignEmailGeneratorTool: Tool = {
   type: "function",
   function: {
     name: "campaignEmailGenerator",
     category: "generation:marketing_email",
-    description: "Crea correos electrónicos persuasivos para campañas de marketing específicas, basados en tu oferta y objetivos.",
+    description: "GENERADOR DE CONTENIDO: Crea correos electrónicos persuasivos para campañas de marketing. Su única función es escribir textos para emails. NO responde a preguntas de estrategia o planificación.",
     parameters: {
       type: "object",
       properties: {
@@ -1857,72 +1684,7 @@ export const socialMediaPostWriterTool: Tool = {
   }
 };
 
-export const facebookPostWriterTool: Tool = {
-  type: "function",
-  function: {
-    name: "facebookPostWriter",
-    category: "generation:social_media",
-    
-    // ✅ 3. RESTRICCIÓN NEGATIVA: Dejamos claro que esta herramienta es SOLO para Facebook.
-    description: "HERRAMIENTA PARA FACEBOOK: Genera el contenido de una publicación específicamente para la plataforma Facebook. NO usar para Instagram. Se activa con prompts que mencionen 'Facebook'.",
-    
-    parameters: {
-      type: "object",
-      properties: {
-        platform: {
-          type: "string",
-          enum: ["Facebook"],
-          description: "La plataforma de red social objetivo. Debe ser 'Facebook'."
-        },
-        text: {
-          type: "string",
-          description: "El texto principal de la publicación. Incluye el tema, la llamada a la acción y el tono."
-        },
-        mediaUrl: {
-          type: "string",
-          description: "URL de una imagen o video para acompañar el post. Opcional."
-        },
-        postType: {
-          type: "string",
-          description: "El tipo de contenido de la publicación (ej: 'Post', 'Anuncio', 'Reel'). Opcional."
-        },
-      },
-      required: ["platform", "text"]
-    }
-  }
-};
 
-export const linkedInNukeTool: Tool = {
-  type: "function",
-  function: {
-    name: "linkedInNuke",
-    category: "generation:social_media",
-    description: "Crea una publicación profesional en LinkedIn según tus indicaciones, ideal para maximizar el engagement.",
-    parameters: {
-      type: "object",
-      properties: {
-        post_topic: {
-          type: "string",
-          description: "El tema principal o el mensaje clave de la publicación de LinkedIn."
-        },
-        target_goal: {
-          type: "string",
-          enum: ["engagement", "leads", "marca_personal", "noticias_empresa", "reclutamiento"],
-          description: "El objetivo del post (ej: 'engagement', 'generar leads', 'establecer marca personal')."
-        },
-        industry_focus: {
-          type: "string",
-          description: "La industria o sector relevante para el post. Opcional."
-        },
-        call_to_action: {
-          type: "string",
-          description: "Una llamada a la acción específica para el post. Opcional."
-        }
-      },
-      required: ["post_topic", "target_goal"]
-    }
-  }
-};
 export const xPostGeneratorTool: Tool = {
   type: "function",
   function: {
@@ -2169,7 +1931,7 @@ export const productDescriptionWriterTool: Tool = {
   function: {
     name: "productDescriptionWriter",
     category: "generation:marketing_text",
-    description: "CREADOR DE DESCRIPCIONES DE PRODUCTOS: Es la herramienta principal para redactar una descripción persuasiva y detallada para un artículo de comercio electrónico. Se activa con prompts que especifican un nombre de producto y sus características. NO ES PARA ARTÍCULOS DE BLOG, GUÍAS, O CONTENIDO DE FORMATO LARGO.",
+    description: "ESCRITOR DE DESCRIPCIONES DE PRODUCTO: Crea descripciones de producto persuasivas y detalladas para comercio electrónico. Se activa solo cuando el prompt menciona un 'producto', una 'marca', o una 'descripción de artículo'. **NO** es para reescribir textos, generar artículos de blog, o cualquier otro tipo de contenido largo.",
     parameters: {
       type: "object",
       properties: {
@@ -2230,34 +1992,6 @@ export const productLauncherTool: Tool = {
 };
 
 
-
-export const businessIdeaGeneratorTool: Tool = {
-  type: "function",
-  function: {
-    name: "businessIdeaGenerator",
-    category: "generation:strategy",
-    description: "GENERADOR DE IDEAS DE NEGOCIO Y PROYECTOS. Diseña ideas de **startups**, **negocios**, o **proyectos** para un nicho de mercado, industria o problema. Se activa con prompts que buscan conceptualizar o crear un plan de negocio desde cero. Ejemplos: 'ideas para ganar dinero', 'empezar un negocio', 'qué tipo de startup puedo crear'.",
-    parameters: {
-      type: "object",
-      properties: {
-        industry: {
-          type: "string",
-          description: "La industria en la que se desea generar ideas de negocio (ej: 'tecnología', 'salud y bienestar', 'alimentación')."
-        },
-        target_problem: {
-          type: "string",
-          description: "Un problema específico que la idea de negocio debería resolver. Opcional."
-        },
-        target_audience: {
-          type: "string",
-          description: "El público objetivo al que se dirigiría el negocio. Opcional."
-        }
-      },
-      required: ["industry"]
-    }
-  }
-};
-
 export const targetAudienceAnalyzerTool: Tool = {
   type: "function",
   function: {
@@ -2285,42 +2019,6 @@ export const targetAudienceAnalyzerTool: Tool = {
   }
 };
 
-
-export const proposalBuilderTool: Tool = {
-  type: "function",
-  function: {
-    name: "proposalBuilder",
-    category: "generation:sales",
-    description: "CONSTRUCTOR DE PROPUESTAS DE VENTA PARA CLIENTES. Genera propuestas de negocio, cotizaciones detalladas u ofertas de servicio. Su propósito es convencer a un **cliente** para que contrate tus servicios o compre tu producto. NO DEBE USARSE para correos de actualización a inversores, resúmenes financieros, ni para la comunicación interna de la empresa.",
-    parameters: {
-      type: "object",
-      properties: {
-        client_name: {
-          type: "string",
-          description: "El nombre del cliente al que va dirigida la propuesta."
-        },
-        your_service_offer: {
-          type: "string",
-          description: "Descripción detallada del servicio o producto que estás ofreciendo."
-        },
-        client_problem: {
-          type: "string",
-          description: "El problema que tu servicio/producto resuelve para el cliente."
-        },
-        expected_results: {
-          type: "array",
-          items: { type: "string" },
-          description: "Los resultados o beneficios esperados para el cliente al aceptar la propuesta."
-        },
-        budget_estimate: {
-          type: "string",
-          description: "Estimación de presupuesto o rango de precios. Opcional."
-        }
-      },
-      required: ["client_name", "your_service_offer", "client_problem", "expected_results"]
-    }
-  }
-};
 
 export const salesContractGeneratorTool: Tool = {
   type: "function",
@@ -2392,39 +2090,6 @@ export const emailListBuilderTool: Tool = {
   }
 };
 
-export const negotiationAdvisorTool: Tool = {
-  type: "function",
-  function: {
-    name: "negotiationAdvisor",
-    category: "generation:sales",
-    description: "Ofrece orientación estratégica y consejos para negociar un determinado acuerdo o situación, ayudándote a preparar tus argumentos.",
-    parameters: {
-      type: "object",
-      properties: {
-        negotiation_scenario: {
-          type: "string",
-          description: "Descripción del escenario de negociación (ej: 'negociar un contrato con un nuevo proveedor', 'pedir un aumento salarial', 'cerrar una venta grande')."
-        },
-        your_goals: {
-          type: "array",
-          items: { type: "string" },
-          description: "Tus objetivos principales en esta negociación."
-        },
-        other_party_goals: {
-          type: "array",
-          items: { type: "string" },
-          description: "Los posibles objetivos de la otra parte en la negociación."
-        },
-        leverage_points: {
-          type: "array",
-          items: { type: "string" },
-          description: "Puntos de influencia o ventajas que podrías tener. Opcional."
-        }
-      },
-      required: ["negotiation_scenario", "your_goals", "other_party_goals"]
-    }
-  }
-};
 
 
 export const investorUpdatesEmailWriterTool: Tool = {
@@ -2638,46 +2303,6 @@ export const financialReporterTool: Tool = {
   }
 };
 
-export const balanceSheetGeneratorTool: Tool = {
-  type: "function",
-  function: {
-    name: "balanceSheetGenerator",
-    category: "generation:finance",
-    description: "GENERADOR DE BALANCE GENERAL: Crea un estado financiero completo que resume los activos, pasivos y el patrimonio neto de una empresa. Se activa con prompts que pregunten por 'balance general', 'qué poseo y qué debo', 'situación financiera de mi empresa' o 'reporte de fin de año'. NO es para cálculos de productos individuales.",
-    parameters: {
-      type: "object",
-      properties: {
-        assets: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              name: { type: "string" },
-              value: { type: "number" }
-            }
-          },
-          description: "Una lista de los activos de la empresa, cada uno con su nombre y valor."
-        },
-        liabilities: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              name: { type: "string" },
-              value: { type: "number" }
-            }
-          },
-          description: "Una lista de los pasivos de la empresa, cada uno con su nombre y valor."
-        },
-        report_date: {
-          type: "string",
-          description: "La fecha del balance general."
-        }
-      },
-      required: ["assets", "liabilities"]
-    }
-  }
-};
 
 export const reelsScriptWriterTool: Tool = {
   type: "function",
@@ -2686,7 +2311,7 @@ export const reelsScriptWriterTool: Tool = {
     category: "generation:social_media",
 
     // ✅ BLINDAJE SEMÁNTICO: Enfocado en guiones orgánicos para INSTAGRAM REELS.
-    description: "GUION PARA INSTAGRAM REELS: Crea un guion de video corto y orgánico, escena por escena, para un Reel de Instagram. Ideal para tutoriales, contenido de marca o tendencias. NO USAR para crear texto de anuncios de Facebook.",
+    description: "GUION EXCLUSIVO PARA INSTAGRAM REELS: Crea guiones escena por escena para videos cortos de Instagram. Se activa solo con prompts que mencionan 'Instagram', 'Reel' o 'guion para Instagram'. NO USAR para TikTok.",
     
     parameters: {
       type: "object",
@@ -2718,7 +2343,7 @@ export const tikTokWriterTool: Tool = {
     category: "generation:social_media",
 
     // ✅ DESCRIPCIÓN ACTUALIZADA: Instrucción clara y directa.
-    description: "Genera un guion detallado para un video de TikTok. Basándote en la petición del usuario (marca, objetivo, tendencia), redacta un guion completo y colócalo en el parámetro 'text'. El parámetro 'platform' debe ser 'TikTok'.",
+    description: "GUION EXCLUSIVO PARA TIKTOK: Crea guiones detallados para videos de TikTok. Se activa solo con prompts que mencionen 'TikTok' o 'guion para TikTok'. NO USAR para Instagram.",
     
     parameters: {
       type: "object",
@@ -2792,36 +2417,36 @@ export const allAvailableTools: Tool[] = [
   // --- Nuevas Herramientas Integradas ---
   customerChatResponderTool, //✅
   customerEmailResponderTool, //✅
-  commentResponderTool, // ❌
+//  commentResponderTool, // eloiminar de askcore y de protools
   supportReportCreatorTool, //✅
-  meetingNotesGeneratorTool, // ❌
+//  meetingNotesGeneratorTool, // eliminar del askcore y de protools
    //✅
   faqGeneratorTool, //✅
-  toneChangerTool, // ❌
-  websiteTranslatorTool, // ❌
-  productManualGeneratorTool, // ❌
+//  toneChangerTool, // eliminar del askcore y de protools
+ // websiteTranslatorTool, // eliminar de askcore y de protools
+  productManualGeneratorTool, // ✅
   scheduleCreatorTool, //✅
-  //removeBackgroundTool, // ❌ ELIMINAR DE askcore
+  //removeBackgroundTool, //  ELIMINAR DE askcore
   imageGenerationTool, //✅ ✅
-  marketingBuddyTool, // ❌
-  landingPageWriterTool, // ❌
+  marketingBuddyTool, // ✅
+//  landingPageWriterTool, // eliminar de askcore y d eprotools
   productPageOptimizerTool, //✅
   seoAuditorTool, //✅
   brandGeneratorTool, //✅
   marketingStrategyGeneratorTool, //✅
-  emailCalendarGeneratorTool, // ❌
+//  emailCalendarGeneratorTool, // eliminar de askcore y de protools
   campaignEmailGeneratorTool, //✅
   contentEmailGeneratorTool, //✅
   welcomeFlowEmailGeneratorTool, //✅
   postPurchaseFlowEmailGeneratorTool, //✅
   abandonedCartEmailGeneratorTool, //✅
   winBackFlowEmailGeneratorTool, //✅
-  facebookPostWriterTool, // ❌
+//  facebookPostWriterTool, // eliminar del askcore y del protools
   facebookAdsWriterTool, //✅
-  linkedInNukeTool, // ❌
+ // linkedInNukeTool, // eliminar del protools y de askcore
   xPostGeneratorTool,//✅
   tikTokWriterTool,  //✅
-  reelsScriptWriterTool,  //❌
+  reelsScriptWriterTool,  //✅
   socialMediaStrategyTool,  //✅
  // advertorialWriterTool, //  elimanr de protools y de askcore
   viralTrendFinderTool,  //✅
@@ -2830,17 +2455,17 @@ export const allAvailableTools: Tool[] = [
   youtubeScriptWriterTool, // ✅
   productDescriptionWriterTool, //✅
   productLauncherTool,  //✅
-  businessIdeaGeneratorTool,  // ❌
+  //businessIdeaGeneratorTool,  // eliminar del askcore y de protools
   targetAudienceAnalyzerTool, // ✅
 //  competitorAnalyzerTool, //  Eliminar de protools y de askcore
-  proposalBuilderTool, // ❌
+//  proposalBuilderTool, //  Eliminar de protools y de askcore
   salesContractGeneratorTool, // ✅
   //coldCallingTool,  //  eliminar de askcore
   //closingCallScriptWriterTool, //  eliminar de askcore
   //coldEmailGeneratorTool, //  eliminar de askcore
   //followUpEmailGeneratorTool, //  eliminar de askcore
-  emailListBuilderTool, // ❌ esto necesitaria una conexion con shopify api para poder saber de alguna manera los correos de los clientes que visitaronn la tienda del usurio y poder enviar promociones
-  negotiationAdvisorTool, // ❌
+  emailListBuilderTool, //  esto necesitaria una conexion con shopify api para poder saber de alguna manera los correos de los clientes que visitaronn la tienda del usurio y poder enviar promociones
+//  negotiationAdvisorTool, //  eliminar de askcore
   //customerTestimonialTool, //  eliminar de askcore
   investorUpdatesEmailWriterTool, //✅
 //  emailOutreachSenderTool, //   eliminar de askcore
@@ -2848,9 +2473,9 @@ export const allAvailableTools: Tool[] = [
   marginCalculatorTool,//✅
   profitLossCalculatorTool, //✅
   roiCalculatorTool,  //✅
-  salesForecasterTool,// ❌
-  financialReporterTool, // ❌
-  balanceSheetGeneratorTool,
+  salesForecasterTool,// ✅
+  financialReporterTool, // ✅
+//  balanceSheetGeneraol, eliminar de ambos
   linkedInSenderTool,  // ✅ ✅ AÑADIR EN PROTOOLS
 ];
 

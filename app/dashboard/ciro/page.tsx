@@ -40,7 +40,6 @@ import MarketingStrategyModal from '@/components/dashboard/modals/MarketingStrat
 import BusinessDocumentGeneratorModal from '@/components/dashboard/modals/BusinessDocumentGeneratorModal';
 import HRProcessCreatorModal from '@/components/dashboard/modals/HRProcessCreatorModal';
 import FinancialReportGeneratorModal from '@/components/dashboard/modals/FinancialReportGeneratorModal';
-import BalanceSheetGeneratorModal from '@/components/dashboard/modals/BalanceSheetGeneratorModal';
 import FinancialReporterModal from '@/components/dashboard/modals/FinancialReporterModal';
 import LinkedInSenderModal from '@/components/dashboard/modals/LinkedInSenderModal';
 
@@ -176,10 +175,11 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     proposalBuilder: BusinessDocumentGeneratorModal,
     salesContractGenerator: BusinessDocumentGeneratorModal,
     financialReporter: FinancialReporterModal,
-    balanceSheetGenerator: BalanceSheetGeneratorModal,
     linkedInSender: LinkedInSenderModal,
     reelsScriptWriter: SocialMediaPostModal,
     tikTokWriter: SocialMediaPostModal,
+    marketingBuddy: PlannerModal,
+    salesForecaster: FinancialReporterModal,
   };
 
   const SpecificModal = ModalComponents[modalState.functionName];

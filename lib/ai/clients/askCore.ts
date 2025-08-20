@@ -149,7 +149,6 @@ const TOOLS_REQUIRING_MODAL: string[] = [
   "roiCalculator", // Realiza cálculo
   "salesForecaster", // Pronostica ventas
   "financialReporter", // Genera informe
-  "balanceSheetGenerator",
   "linkedInSender", // Genera balance
   "reelsScriptWriter",
   "tikTokWriter", // Genera guiones
@@ -1619,15 +1618,7 @@ case "incentivePlanGenerator":
               { financial_data_source, report_type, start_date: frStartDate, end_date: frEndDate, key_metrics_to_highlight }
             );
             break;
-          case "balanceSheetGenerator":
-            const { assets_data, liabilities_data, report_date } = functionArgs;
-            toolResult = await callInternalIntegrationApi(
-              '/api/integrations/finance/balanceSheetGenerator',
-              userId,
-              'POST',
-              { assets_data, liabilities_data, report_date }
-            );
-            break;
+        
 
           default:
             toolResult = { status: "error", message: `Función de herramienta no reconocida: ${functionName}.` };
