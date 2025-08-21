@@ -48,6 +48,7 @@ import {
 // --- Definiciones de las nuevas herramientas a partir de la lista del usuario ---
 // CORRECCIÓN: Se ha añadido la propiedad 'category' a cada objeto 'function' para cumplir con el tipo 'Tool'.
 const newTools: Tool[] = [
+    { type: "function", function: { name: "linkedInSender", category: "action:linkedin", description: "Envía un mensaje a un contacto de LinkedIn. Esta herramienta solo se usa cuando el mensaje ya está completo y el usuario ha proporcionado el destinatario y el texto exacto del mensaje. NO genera contenido, solo realiza la acción de envío.", parameters: { type: "object", properties: { connection_name: { type: "string", description: "El nombre de la conexión de LinkedIn que recibirá el mensaje." }, message_body: { type: "string", description: "El contenido completo y final del mensaje que se va a enviar." } }, required: ["connection_name", "message_body"] } } },
     { type: "function", function: { name: "MarginCalculator", category: "Finanzas", description: "Calcula márgenes y rentabilidad de productos de comercio electrónico. Beneficio: Evalúa rápidamente la rentabilidad de un producto sin cálculos manuales.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "UpscaleImage", category: "Diseño y Web", description: "Mejora la calidad de tus imágenes aumentando su resolución. Beneficio: Optimiza visualmente recursos para publicaciones o anuncios sin programas especializados.", parameters: { type: "object", properties: {}, required: [] } } },
     { type: "function", function: { name: "LandingPageWriter", category: "Diseño y Web", description: "Crea una página de aterrizaje efectiva para tu producto. Beneficio: Acelera la generación de páginas de venta o presentación, siguiendo buenas prácticas de conversión y tono de marca.", parameters: { type: "object", properties: {}, required: [] } } },
@@ -124,7 +125,7 @@ const TOOLS_REQUIRING_MODAL = [
     "updateShopifyProductStock", "updateShopifyProductPrice", "shareGoogleDriveFile",
     "createGoogleDriveFolder", "updateNotionPage",
     // Nuevas herramientas que presumimos requerirán un modal para sus parámetros
-    "MarginCalculator", "UpscaleImage", "LandingPageWriter", "LinkedInNuke",
+    "linkedInSender", "MarginCalculator", "UpscaleImage", "LandingPageWriter", "LinkedInNuke",
     "ColdCalling", "PostPurchaseFlowEmailGenerator", "MeetingNotesGenerator",
     "ViralTrendFinder", "SEOBlogWriter", "YouTubeScriptWriter",
     "CustomerChatResponder", "ToneChanger", "FinancialReporter",
@@ -197,6 +198,7 @@ const toolIcons: { [key: string]: React.ReactNode } = {
     "listLinkedInManagedOrganizations": <Linkedin size={24} />,
 
     // Nuevas herramientas
+    "linkedInSender": <Linkedin size={24} />,
     "MarginCalculator": <Calculator size={24} />,
     "UpscaleImage": <ImagePlus size={24} />,
     "LandingPageWriter": <Layout size={24} />,
@@ -398,13 +400,7 @@ export default function ProToolsPage() {
 
     // Lista de nombres de herramientas a suprimir
     const toolsToRemove = [
-        'IncentivePlanGenerator', 'JobDescriptionWriter', 'InterviewPlanner',
-        'EmployeeOnboard', 'ResumeScreener', 'VSLWriter', 'DiscoveryCallScriptWriter',
-        'WinningProductFinder', 'EmailNewsletterWriter', 'NewsletterStrategy',
-        'ShopifyStoreAnalyzer', 'PopUpTextGenerator', 'BirthdayOrganizer',
-        'TripPlanner', 'WorkoutPlanner', 'MealPlanner', 'StudyHelper',
-        'LinkedInOutreacher', 'EmailOutreachSender', 'CustomerTestimonial', 'FollowUpEmailGenerator',
-        'ColdEmailGenerator', 'ClosingCallScriptWriter', 'ColdCalling', 'RemoveBackground',
+        'MeetingNotesGenerator', 'ToneChanger', 'WebsiteTranslator', 'RemoveBackground', 'LandingPageWriter', 'EmailCalendarGenerator', 'LinkedInNuke', 'AdvertorialWriter', 'BusinessIdeaGenerator', 'CompetitorAnalyzer', 'ProposalBuilder', 'ColdCalling', 'ClosingCallScriptWriter', 'ColdEmailGenerator', 'FollowUpEmailGenerator', 'NegotiationAdvisor', 'CustomerTestimonial', 'EmailOutreachSender', 'LinkedInOutreacher',
     ];
 
     // Agrupación de herramientas por categorías personalizadas
@@ -540,6 +536,7 @@ export default function ProToolsPage() {
                 findTool('shareGoogleDriveFile'), // Integración
                 findTool('createNotionPage'), // Integración
                 findTool('updateNotionPage'), // Integración
+                findTool('linkedInSender'), // Nueva herramienta
                 // Herramientas de "check connection" al final de esta categoría, si se quieren mostrar
                 findTool('checkNotionConnection'),
                 findTool('checkShopifyConnection'),

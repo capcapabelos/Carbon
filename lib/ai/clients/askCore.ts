@@ -74,34 +74,17 @@ const TOOLS_REQUIRING_MODAL: string[] = [
   // --- Nuevas Herramientas que requieren modal ---
   "customerChatResponder",
   "customerEmailResponder",
-  "commentResponder",
   "supportReportCreator", // Genera un informe detallado, buena idea para confirmar
-  "meetingNotesGenerator", // Genera notas, podría ser largo
-  "emailGenerator",
   "faqGenerator",
-  "toneChanger", // Modifica contenido
-  "websiteTranslator", // Impacta en el sitio web
   "productManualGenerator", // Genera documento extenso
   "scheduleCreator", // Crea un plan complejo
-  "studyHelper", // Genera contenido educativo
-  "mealPlanner", // Genera un plan
-  "workoutPlanner", // Genera un plan
-  "tripPlanner", // Genera un itinerario
-  "birthdayOrganizer", // Genera un plan de evento
-  "removeBackground", // Modifica una imagen
   // "upscaleImage", // Eliminada según tu indicación
   "imageGeneration", // Genera nuevas imágenes
   "marketingBuddy", // Provee respuestas detalladas, podría ser larga
-  "landingPageWriter", // Genera una página web
   "productPageOptimizer", // Da sugerencias de optimización
-  "popUpTextGenerator", // Genera texto para pop-ups
   "seoAuditor", // Realiza una auditoría
-  "shopifyStoreAnalyzer", // Analiza la tienda
   "brandGenerator", // Genera identidad de marca
   "marketingStrategyGenerator", // Genera una estrategia completa
-  "newsletterStrategy", // Genera una estrategia
-  "emailNewsletterWriter", // Escribe un newsletter
-  "emailCalendarGenerator", // Genera un calendario
   "campaignEmailGenerator", // Genera emails de campaña
   "contentEmailGenerator", // Genera emails de contenido
   "welcomeFlowEmailGenerator", // Genera flujo de emails
@@ -109,41 +92,17 @@ const TOOLS_REQUIRING_MODAL: string[] = [
   "abandonedCartEmailGenerator", // Genera emails
   "winBackFlowEmailGenerator", // Genera emails
   "facebookAdsWriter", // Escribe anuncios
-  "facebookPostWriter", // Genera posts
-  "linkedInNuke", // Genera posts
   "xPostGenerator", // Genera posts
-  "shortVideoScriptWriter", // Genera guiones
   "socialMediaStrategy", // Genera estrategia
-  "advertorialWriter", // Escribe advertorials
   "viralTrendFinder", // Encuentra tendencias
   "blogPostWriter", // Escribe blogs
   "seoBlogWriter", // Escribe blogs
   "youtubeScriptWriter", // Escribe guiones
   "productDescriptionWriter", // Escribe descripciones
   "productLauncher", // Crea un plan de lanzamiento
-  "winningProductFinder", // Encuentra productos
-  "businessIdeaGenerator", // Genera ideas de negocio
   "targetAudienceAnalyzer", // Analiza audiencia
-  "competitorAnalyzer", // Analiza competidores
-  "proposalBuilder", // Genera propuestas
   "salesContractGenerator", // Genera contratos
-  "coldCalling", // Escribe guiones´
-  "closingCallScriptWriter", // Escribe guiones
-  "discoveryCallScriptWriter", // Escribe guiones
-  "coldEmailGenerator", // Escribe emails
-  "followUpEmailGenerator", // Escribe emails
-  "emailListBuilder", // Construye lista
-  "negotiationAdvisor", // Ofrece consejos
-  "customerTestimonial", // Redacta testimonios
   "investorUpdatesEmailWriter", // Redacta emails
-  "emailOutreachSender", // Crea emails
-  "vslWriter", // Redacta VSLs
-  "resumeScreener", // Crea herramienta
-  "employeeOnboard", // Crea plan
-  "interviewPlanner", // Planifica
-  "jobDescriptionWriter", // Crea descripción
-  "linkedInOutreacher", // Genera correo
-  "incentivePlanGenerator", // Crea plan
   "marginCalculator", // Realiza cálculo
   "profitLossCalculator", // Realiza cálculo
   "roiCalculator", // Realiza cálculo
@@ -797,15 +756,7 @@ export async function askCoreAI({
               { email_content, response_tone, key_points_to_address }
             );
             break;
-          case "commentResponder":
-            const { comment_text, platform, response_type } = functionArgs;
-            toolResult = await callInternalIntegrationApi(
-              '/api/integrations/social/commentResponder',
-              userId,
-              'POST',
-              { comment_text, platform, response_type }
-            );
-            break;
+         
           case "supportReportCreator":
             const { feedback_data, report_period, focus_areas } = functionArgs;
             toolResult = await callInternalIntegrationApi(
@@ -817,25 +768,6 @@ export async function askCoreAI({
             break;
 
           // Herramientas de Productividad y Contenido General
-          case "meetingNotesGenerator":
-            const { transcript, key_topics, format } = functionArgs;
-            toolResult = await callInternalIntegrationApi(
-              '/api/integrations/productivity/meetingNotesGenerator',
-              userId,
-              'POST',
-              { transcript, key_topics, format }
-            );
-            break;
-          case "emailGenerator":
-  // ✅ CORRECCIÓN: Como en los casos anteriores, simplemente pasamos
-  // el objeto 'functionArgs' directamente, ya que contiene { topic, generatedContent, tone }.
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/content/emailGenerator',
-    userId,
-    'POST',
-    functionArgs
-  );
-  break;
           case "faqGenerator":
             const { product_or_brand_name, common_questions, source_material, num_questions } = functionArgs;
             toolResult = await callInternalIntegrationApi(
@@ -843,24 +775,6 @@ export async function askCoreAI({
               userId,
               'POST',
               { product_or_brand_name, common_questions, source_material, num_questions }
-            );
-            break;
-          case "toneChanger":
-            const { text, new_tone, new_format } = functionArgs;
-            toolResult = await callInternalIntegrationApi(
-              '/api/integrations/content/toneChanger',
-              userId,
-              'POST',
-              { text, new_tone, new_format }
-            );
-            break;
-          case "websiteTranslator":
-            const { website_url: wtWebsiteUrl, target_language } = functionArgs;
-            toolResult = await callInternalIntegrationApi(
-              '/api/integrations/website/translator',
-              userId,
-              'POST',
-              { website_url: wtWebsiteUrl, target_language }
             );
             break;
        case "productManualGenerator":
@@ -883,64 +797,8 @@ export async function askCoreAI({
               { tasks, start_date, daily_work_hours }
             );
             break;
-          case "studyHelper":
-            const { topic, study_goal, input_text, output_format } = functionArgs;
-            toolResult = await callInternalIntegrationApi(
-              '/api/integrations/productivity/studyHelper',
-              userId,
-              'POST',
-              { topic, study_goal, input_text, output_format }
-            );
-            break;
-          case "mealPlanner":
-            const { dietary_preferences, num_days, meals_per_day, calorie_target } = functionArgs;
-            toolResult = await callInternalIntegrationApi(
-              '/api/integrations/lifestyle/mealPlanner',
-              userId,
-              'POST',
-              { dietary_preferences, num_days, meals_per_day, calorie_target }
-            );
-            break;
-           case "workoutPlanner":
-            // AQUÍ LLAMAS A LA FUNCIÓN CON LOS ARGUMENTOS YA PROCESADOS
-            // EN TU API, Y LE PASAS `functionArgs` DIRECTAMENTE.
-            // NO ES NECESARIO DESESTRUCTURAR NI RECREAR EL OBJETO AQUÍ.
-            toolResult = await callInternalIntegrationApi(
-              '/api/integrations/lifestyle/workoutPlanner',
-              userId,
-              'POST',
-              functionArgs
-            );
-            break;
-          case "tripPlanner":
-            const { destination, duration_days, interests, budget_level } = functionArgs;
-            toolResult = await callInternalIntegrationApi(
-              '/api/integrations/lifestyle/tripPlanner',
-              userId,
-              'POST',
-              { destination, duration_days, interests, budget_level }
-            );
-            break;
-          case "birthdayOrganizer":
-            const { person_name, preferences, budget, num_guests, event_type } = functionArgs;
-            toolResult = await callInternalIntegrationApi(
-              '/api/integrations/lifestyle/birthdayOrganizer',
-              userId,
-              'POST',
-              { person_name, preferences, budget, num_guests, event_type }
-            );
-            break;
-
+         
           // Herramientas de Imagen y Contenido Visual
-          case "removeBackground":
-            const { image_url: rbImageUrl, output_format: imgOutputFormat } = functionArgs;
-            toolResult = await callInternalIntegrationApi(
-              '/api/integrations/image/removeBackground',
-              userId,
-              'POST',
-              { image_url: rbImageUrl, output_format: imgOutputFormat }
-            );
-            break;
           case "imageGeneration":
             const { prompt: imgGenPrompt, style: imgGenStyle, aspect_ratio: imgGenAspectRatio, num_images: imgGenNumImages } = functionArgs;
             toolResult = await callInternalIntegrationApi(
@@ -960,15 +818,6 @@ case "marketingBuddy":
     { question, context: marketingContext }
   );
   break;
-case "landingPageWriter":
-  const { product_service_name, target_audience: lpTargetAudience, key_benefits, call_to_action: landingCTA, unique_selling_proposition } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/marketing/landingPageWriter',
-    userId,
-    'POST',
-    { product_service_name, target_audience: lpTargetAudience, key_benefits, call_to_action: landingCTA, unique_selling_proposition }
-  );
-  break;
 case "productPageOptimizer":
   const { product_page_url, optimization_focus } = functionArgs;
   toolResult = await callInternalIntegrationApi(
@@ -978,15 +827,6 @@ case "productPageOptimizer":
     { product_page_url, optimization_focus }
   );
   break;
-case "popUpTextGenerator":
-  const { offer_details, call_to_action_text, urgency_factor } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/marketing/popUpTextGenerator',
-    userId,
-    'POST',
-    { offer_details, call_to_action_text, urgency_factor }
-  );
-  break;
 case "seoAuditor":
   const { website_url: seoWebsiteUrl, keywords_to_target } = functionArgs;
   toolResult = await callInternalIntegrationApi(
@@ -994,15 +834,6 @@ case "seoAuditor":
     userId,
     'POST',
     { website_url: seoWebsiteUrl, keywords_to_target }
-  );
-  break;
-case "shopifyStoreAnalyzer":
-  const { store_url, analysis_focus } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/ecommerce/shopifyStoreAnalyzer',
-    userId,
-    'POST',
-    { store_url, analysis_focus }
   );
   break;
 case "brandGenerator":
@@ -1053,56 +884,6 @@ case "marketingStrategyGenerator":
     }
   );
   break; // <-- ¡Añadir el 'break;' aquí es la clave!
-case "newsletterStrategy":
-  // Extrae los parámetros de la IA
-  const { industry_or_niche, target_audience, frequency, num_months } = functionArgs;
-
-  // VERIFICA SI FALTAN PARÁMETROS AQUÍ
-  const missingParams = [];
-  if (!industry_or_niche) missingParams.push('industry_or_niche');
-  if (!target_audience) missingParams.push('target_audience');
-
-  if (missingParams.length > 0) {
-    // Si faltan, devuelve una respuesta de modal para que el frontend los pida
-    return {
-      type: 'modal_action',
-      functionName: 'newsletterStrategy',
-      arguments: functionArgs,
-      result: {
-        status: "pending_info",
-        message: `Para poder generar una estrategia de newsletter, necesito la siguiente información: ${missingParams.map(p => `"${p}"`).join(', ')}.`,
-        missing_parameters: missingParams,
-        action_details: functionArgs,
-      },
-    };
-  }
-
-  // Si todos los parámetros están, ejecuta la llamada a la API interna
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/emailMarketing/newsletterStrategy',
-    userId,
-    'POST',
-    { industry_or_niche, target_audience, frequency, num_months }
-  );
-  break;
-case "emailNewsletterWriter":
-  const { topic: newsTopic, key_points, call_to_action: newsCTA, tone: newsTone } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/emailMarketing/emailNewsletterWriter',
-    userId,
-    'POST',
-    { topic: newsTopic, key_points, call_to_action: newsCTA, tone: newsTone }
-  );
-  break;
-case "emailCalendarGenerator":
-  const { month, year, industry_focus: ecgIndustryFocus, target_audience: calTargetAudience } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/emailMarketing/emailCalendarGenerator',
-    userId,
-    'POST',
-    { month, year, industry_focus: ecgIndustryFocus, target_audience: calTargetAudience }
-  );
-  break;
 case "campaignEmailGenerator":
   const { campaign_goal, offer_details: ceOfferDetails, target_segment, num_emails } = functionArgs;
   toolResult = await callInternalIntegrationApi(
@@ -1227,24 +1008,6 @@ case "facebookAdsWriter":
   }
   
   break;
-case "facebookPostWriter":
-  const { topic: fbPostTopic, call_to_action: fbPostCTA, tone: fbPostTone } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/social/facebookPostWriter',
-    userId,
-    'POST',
-    { topic: fbPostTopic, call_to_action: fbPostCTA, tone: fbPostTone }
-  );
-  break;
-case "linkedInNuke":
-  const { post_topic: liNukeTopic, target_goal, industry_focus: liNukeIndustryFocus, call_to_action: liNukeCTA } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/social/linkedInNuke',
-    userId,
-    'POST',
-    { post_topic: liNukeTopic, target_goal, industry_focus: liNukeIndustryFocus, call_to_action: liNukeCTA }
-  );
-  break;
 case "xPostGenerator":
   // ✅ CORRECCIÓN: Pasamos 'functionArgs' directamente. 
   // Este objeto ya tiene la forma correcta { text, platform, mediaUrl, postType }
@@ -1286,15 +1049,6 @@ case "socialMediaStrategy":
   );
 
   break;
-case "advertorialWriter":
-  const { product_service_name: advProductName, key_benefits: advKeyBenefits, target_publication_style, call_to_action: advCTA } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/marketing/advertorialWriter',
-    userId,
-    'POST',
-    { product_service_name: advProductName, key_benefits: advKeyBenefits, target_publication_style, call_to_action: advCTA }
-  );
-  break;
 case "viralTrendFinder":
   const { industry, platform_focus } = functionArgs;
   toolResult = await callInternalIntegrationApi(
@@ -1353,24 +1107,6 @@ case "productLauncher":
     { product_name: plProductName, launch_date, target_market, marketing_channels }
   );
   break;
-case "winningProductFinder":
-  const { niche_interest, market_trends, target_profit_margin } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/ecommerce/winningProductFinder',
-    userId,
-    'POST',
-    { niche_interest, market_trends, target_profit_margin }
-  );
-  break;
-case "businessIdeaGenerator":
-  const { industry: bizIndustry, target_problem, target_audience: bizTargetAudience } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/business/businessIdeaGenerator',
-    userId,
-    'POST',
-    { industry: bizIndustry, target_problem, target_audience: bizTargetAudience }
-  );
-  break;
 case "targetAudienceAnalyzer":
   const { product_service_name: taaProductName, current_customer_description, industry_context: taaIndustryContext } = functionArgs;
   toolResult = await callInternalIntegrationApi(
@@ -1378,24 +1114,6 @@ case "targetAudienceAnalyzer":
     userId,
     'POST',
     { product_service_name: taaProductName, current_customer_description, industry_context: taaIndustryContext }
-  );
-  break;
-case "competitorAnalyzer":
-  const { your_company_name, competitor_names, analysis_scope } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/business/competitorAnalyzer',
-    userId,
-    'POST',
-    { your_company_name, competitor_names, analysis_scope }
-  );
-  break;
-case "proposalBuilder":
-  const { client_name, your_service_offer, client_problem, expected_results, budget_estimate } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/sales/proposalBuilder',
-    userId,
-    'POST',
-    { client_name, your_service_offer, client_problem, expected_results, budget_estimate }
   );
   break;
 case "salesContractGenerator":
@@ -1407,78 +1125,6 @@ case "salesContractGenerator":
     { buyer_name, seller_name, item_description, sale_price, payment_terms, delivery_details }
   );
   break;
-case "coldCalling":
-  const { product_service, target_audience: ccTargetAudience, main_benefit, call_to_action: ccCTA } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/sales/coldCalling',
-    userId,
-    'POST',
-    { product_service, target_audience: ccTargetAudience, main_benefit, call_to_action: ccCTA }
-  );
-  break;
-case "closingCallScriptWriter":
-  const { product_service: closProdService, common_objections, key_selling_points, call_to_action: closCTA } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/sales/closingCallScriptWriter',
-    userId,
-    'POST',
-    { product_service: closProdService, common_objections, key_selling_points, call_to_action: closCTA }
-  );
-  break;
-case "discoveryCallScriptWriter":
-  const { your_solution, target_customer_pain_points, desired_outcome_of_call } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/sales/discoveryCallScriptWriter',
-    userId,
-    'POST',
-    { your_solution, target_customer_pain_points, desired_outcome_of_call }
-  );
-  break;
-case "coldEmailGenerator":
-  const { product_service_name: ceProductName, target_prospect_type, value_proposition, call_to_action: ceCTA } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/sales/coldEmailGenerator',
-    userId,
-    'POST',
-    { product_service_name: ceProductName, target_prospect_type, value_proposition, call_to_action: ceCTA }
-  );
-  break;
-case "followUpEmailGenerator":
-  const { previous_interaction_context, purpose_of_follow_up, call_to_action: fuCTA } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/sales/followUpEmailGenerator',
-    userId,
-    'POST',
-    { previous_interaction_context, purpose_of_follow_up, call_to_action: fuCTA }
-  );
-  break;
-case "emailListBuilder":
-  const { target_niche_or_demographic, data_sources_to_consider, output_format: elbOutputFormat } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/sales/emailListBuilder',
-    userId,
-    'POST',
-    { target_niche_or_demographic, data_sources_to_consider, output_format: elbOutputFormat }
-  );
-  break;
-case "negotiationAdvisor":
-  const { negotiation_scenario, your_goals, other_party_goals, leverage_points } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/business/negotiationAdvisor',
-    userId,
-    'POST',
-    { negotiation_scenario, your_goals, other_party_goals, leverage_points }
-  );
-  break;
-case "customerTestimonial":
-  const { customer_name, product_service_used, key_benefit_experienced, problem_solved, rating } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/marketing/customerTestimonial',
-    userId,
-    'POST',
-    { customer_name, product_service_used, key_benefit_experienced, problem_solved, rating }
-  );
-  break;
 case "investorUpdatesEmailWriter":
   const { company_name: iuCompany, key_achievements, future_plans, request_or_next_steps } = functionArgs;
   toolResult = await callInternalIntegrationApi(
@@ -1486,24 +1132,6 @@ case "investorUpdatesEmailWriter":
     userId,
     'POST',
     { company_name: iuCompany, key_achievements, future_plans, request_or_next_steps }
-  );
-  break;
-case "emailOutreachSender":
-  const { recipient_type, purpose_of_outreach, personalization_details, call_to_action: eosCTA } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/recruitment/emailOutreachSender',
-    userId,
-    'POST',
-    { recipient_type, purpose_of_outreach, personalization_details, call_to_action: eosCTA }
-  );
-  break;
-case "vslWriter":
-  const { product_service_name: vslProductName, target_audience_problem, solution_benefits, call_to_action: vslCTA, urgency_scarcity } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/sales/vslWriter',
-    userId,
-    'POST',
-    { product_service_name: vslProductName, target_audience_problem, solution_benefits, call_to_action: vslCTA, urgency_scarcity }
   );
   break;
   case "reelsScriptWriter":
@@ -1515,60 +1143,6 @@ case "vslWriter":
     userId,
     'POST',
     functionArgs 
-  );
-  break;
-case "resumeScreener":
-  const { job_title: rsJobTitle, key_requirements, red_flags } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/recruitment/resumeScreener',
-    userId,
-    'POST',
-    { job_title: rsJobTitle, key_requirements, red_flags }
-  );
-  break;
-case "employeeOnboard":
-  const { employee_name, role: eoRole, first_day_tasks, first_week_goals, mentor_name } = functionArgs; // Renamed role
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/hr/employeeOnboard',
-    userId,
-    'POST',
-    { employee_name, role: eoRole, first_day_tasks, first_week_goals, mentor_name } // Use eoRole here
-  );
-  break;
-case "interviewPlanner":
-  const { job_title: ipJobTitle, candidate_experience_level, interview_focus_areas, interview_type } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/recruitment/interviewPlanner',
-    userId,
-    'POST',
-    { job_title: ipJobTitle, candidate_experience_level, interview_focus_areas, interview_type }
-  );
-  break;
-case "jobDescriptionWriter":
-  const { job_title: jdwJobTitle, department, responsibilities, requirements, benefits } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/hr/jobDescriptionWriter',
-    userId,
-    'POST',
-    { job_title: jdwJobTitle, department, responsibilities, requirements, benefits }
-  );
-  break;
-case "linkedInOutreacher":
-  const { connection_name, purpose: liPurpose, mutual_interest_or_connection, call_to_action: liCTA } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/social/linkedInOutreacher',
-    userId,
-    'POST',
-    { connection_name, purpose: liPurpose, mutual_interest_or_connection, call_to_action: liCTA }
-  );
-  break;
-case "incentivePlanGenerator":
-  const { team_role, main_goal: ipgMainGoal, incentive_types, duration_months } = functionArgs;
-  toolResult = await callInternalIntegrationApi(
-    '/api/integrations/hr/incentivePlanGenerator',
-    userId,
-    'POST',
-    { team_role, main_goal: ipgMainGoal, incentive_types, duration_months }
   );
   break;
 

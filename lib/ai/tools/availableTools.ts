@@ -185,7 +185,7 @@ export const linkedinConnectTool: Tool = {
   function: {
     name: "checkLinkedInConnection",
     category: "connection:check",
-    description: "Verifica si la integración con LinkedIn está activa. El asistente puede acceder a datos de perfil personal o publicaciones. Útil para confirmar la conexión a LinkedIn.",
+    description: "Verifica si la integración con Linkedin esta activa. Úsala para confirmar si el asistente tiene una conexión activa con LinkedIn. Su único propósito es chequear el estado de la conexión.",
     parameters: {
       type: "object",
       properties: {},
@@ -2060,37 +2060,6 @@ export const salesContractGeneratorTool: Tool = {
 };
 
 
-export const emailListBuilderTool: Tool = {
-  type: "function",
-  function: {
-    name: "emailListBuilder",
-    category: "generation:sales",
-    description: "Construye una lista de correos objetivo de posibles clientes basándose en un nicho de mercado o perfil demográfico.",
-    parameters: {
-      type: "object",
-      properties: {
-        target_niche_or_demographic: {
-          type: "string",
-          description: "El nicho de mercado o la descripción demográfica del público objetivo para la lista de correos (ej: 'dueños de pequeños negocios en la industria de la hostelería', 'profesionales de marketing digital')."
-        },
-        data_sources_to_consider: {
-          type: "array",
-          items: { type: "string" },
-          description: "Fuentes de datos que podrían ser útiles para construir la lista (ej: 'LinkedIn Sales Navigator', 'ferias comerciales', 'directorios online'). Opcional."
-        },
-        output_format: {
-          type: "string",
-          enum: ["ideas_de_segmentacion", "estrategias_de_captacion"],
-          description: "Formato de la salida (ej: 'ideas_de_segmentacion' para perfiles, 'estrategias_de_captacion' para métodos).",
-          default: "ideas_de_segmentacion"
-        }
-      },
-      required: ["target_niche_or_demographic"]
-    }
-  }
-};
-
-
 
 export const investorUpdatesEmailWriterTool: Tool = {
   type: "function",
@@ -2133,7 +2102,7 @@ export const linkedInSenderTool: Tool = {
   function: {
     name: "linkedInSender",
     category: "action:linkedin",
-    description: "Envía un mensaje a un contacto de LinkedIn. Esta herramienta solo se usa cuando el mensaje ya está completo y el usuario ha proporcionado el destinatario y el texto exacto del mensaje. NO genera contenido, solo realiza la acción de envío.",
+    description: "Envía un mensaje a una conexión de LinkedIn. NO USAR SI EL PROMT DEL USURIO REQUERE VERIFICAR UNA CONEXION",
     parameters: {
       type: "object",
       properties: {
@@ -2371,112 +2340,87 @@ export const tikTokWriterTool: Tool = {
   }
 };
 
-
+ //podemos modifcar en el askcore para que  los modales se abran aunque falten parametros
 // ✅ Exporta un array con TODAS las herramientas disponibles     // icono izquierda esta en dev, icono derecha estado en prod, tres iconos significa tool optimizada y completa lista para prod en dev y prod
 export const allAvailableTools: Tool[] = [
- notionConnectTool, //✅ ✅
-  shopifyConnectTool, //✅ ✅
-  instagramConnectTool, //✅ ✅
-  facebookConnectTool, //✅ ✅
-  googleDriveConnectTool, //✅ ✅
-  googleCalendarConnectTool, //✅ ✅
-  gmailConnectTool, //✅ ✅
-  linkedinConnectTool,  //✅ ✅
-  createShopifyProductTool,  // ✅
-  getShopifySalesSummaryTool, // ✅ ✅
-  getShopifyOrdersTool, //✅ ✅
-  updateShopifyProductStockTool, //✅ ✅ necesita id 
-  updateShopifyProductPriceTool, //✅ ✅ necesita id
-  getShopifyProductDetailsTool, //✅ ✅ necesita id
-  searchShopifyProductTool, //✅
-  sendGmailEmailTool, // ✅
-  listGmailEmailsTool,   //  ✅
-  readGmailEmailTool, // ✅ 
-  createGmailDraftTool, //✅
-  replyToGmailEmailTool, //✅
-  createGoogleCalendarEventTool, //✅
-  uploadGoogleDriveFileTool, //✅
-  listGoogleDriveFilesTool,  // ✅
-  shareGoogleDriveFileTool, //✅
-  createGoogleDriveFolderTool,  //✅
-  getGoogleDriveFileDetailsTool, //✅
-  createNotionPageTool, //✅ necesita id
-  updateNotionPageTool, //✅
-  searchNotionTool,  //✅  ✅ 
-  getNotionPageContentTool,  //✅  ✅  necesita id  
-  createInstagramPostTool, //✅
-  getInstagramPostInsightsTool, //✅
-  createFacebookPagePostTool, //✅
-  getFacebookPageInsightsTool, // ✅
-  getFacebookPageDetailsTool, //✅
-  listFacebookManagedPagesTool,  //✅
-  createLinkedInPostTool, //✅
-  getLinkedInPersonalProfileTool, //✅
-  getLinkedInOrganizationDetailsTool, //✅
-  listLinkedInManagedOrganizationsTool, //✅
-  // --- Nuevas Herramientas Integradas ---
-  customerChatResponderTool, //✅
-  customerEmailResponderTool, //✅
-//  commentResponderTool, // eloiminar de askcore y de protools
-  supportReportCreatorTool, //✅
-//  meetingNotesGeneratorTool, // eliminar del askcore y de protools
-   //✅
-  faqGeneratorTool, //✅
-//  toneChangerTool, // eliminar del askcore y de protools
- // websiteTranslatorTool, // eliminar de askcore y de protools
-  productManualGeneratorTool, // ✅
-  scheduleCreatorTool, //✅
-  //removeBackgroundTool, //  ELIMINAR DE askcore
-  imageGenerationTool, //✅ ✅
-  marketingBuddyTool, // ✅
-//  landingPageWriterTool, // eliminar de askcore y d eprotools
-  productPageOptimizerTool, //✅
-  seoAuditorTool, //✅
-  brandGeneratorTool, //✅
-  marketingStrategyGeneratorTool, //✅
-//  emailCalendarGeneratorTool, // eliminar de askcore y de protools
-  campaignEmailGeneratorTool, //✅
-  contentEmailGeneratorTool, //✅
-  welcomeFlowEmailGeneratorTool, //✅
-  postPurchaseFlowEmailGeneratorTool, //✅
-  abandonedCartEmailGeneratorTool, //✅
-  winBackFlowEmailGeneratorTool, //✅
-//  facebookPostWriterTool, // eliminar del askcore y del protools
-  facebookAdsWriterTool, //✅
- // linkedInNukeTool, // eliminar del protools y de askcore
-  xPostGeneratorTool,//✅
-  tikTokWriterTool,  //✅
-  reelsScriptWriterTool,  //✅
-  socialMediaStrategyTool,  //✅
- // advertorialWriterTool, //  elimanr de protools y de askcore
-  viralTrendFinderTool,  //✅
-  blogPostWriterTool, //✅
-  seoBlogWriterTool, // ✅
-  youtubeScriptWriterTool, // ✅
-  productDescriptionWriterTool, //✅
-  productLauncherTool,  //✅
-  //businessIdeaGeneratorTool,  // eliminar del askcore y de protools
-  targetAudienceAnalyzerTool, // ✅
-//  competitorAnalyzerTool, //  Eliminar de protools y de askcore
-//  proposalBuilderTool, //  Eliminar de protools y de askcore
-  salesContractGeneratorTool, // ✅
-  //coldCallingTool,  //  eliminar de askcore
-  //closingCallScriptWriterTool, //  eliminar de askcore
-  //coldEmailGeneratorTool, //  eliminar de askcore
-  //followUpEmailGeneratorTool, //  eliminar de askcore
-  emailListBuilderTool, //  esto necesitaria una conexion con shopify api para poder saber de alguna manera los correos de los clientes que visitaronn la tienda del usurio y poder enviar promociones
-//  negotiationAdvisorTool, //  eliminar de askcore
-  //customerTestimonialTool, //  eliminar de askcore
-  investorUpdatesEmailWriterTool, //✅
-//  emailOutreachSenderTool, //   eliminar de askcore
-  //linkedInOutreacherTool, //   eliminar de askcore
-  marginCalculatorTool,//✅
-  profitLossCalculatorTool, //✅
-  roiCalculatorTool,  //✅
-  salesForecasterTool,// ✅
-  financialReporterTool, // ✅
-//  balanceSheetGeneraol, eliminar de ambos
-  linkedInSenderTool,  // ✅ ✅ AÑADIR EN PROTOOLS
+  notionConnectTool, //✅ ✅ 
+  shopifyConnectTool,  //✅ ✅
+  instagramConnectTool,  //✅ ✅
+  facebookConnectTool,  //✅ ✅
+  googleDriveConnectTool, //✅ ✅ 
+  googleCalendarConnectTool,  //✅ ✅ 
+  gmailConnectTool, //✅ ✅  
+  linkedinConnectTool,  
+  createShopifyProductTool,  
+  getShopifySalesSummaryTool, 
+  getShopifyOrdersTool, 
+  updateShopifyProductStockTool, 
+  updateShopifyProductPriceTool, 
+  getShopifyProductDetailsTool, 
+  searchShopifyProductTool, 
+  sendGmailEmailTool, 
+  listGmailEmailsTool,   
+  readGmailEmailTool,
+  createGmailDraftTool, 
+  replyToGmailEmailTool, 
+  createGoogleCalendarEventTool, 
+  uploadGoogleDriveFileTool, 
+  listGoogleDriveFilesTool,  
+  shareGoogleDriveFileTool,
+  createGoogleDriveFolderTool,  
+  getGoogleDriveFileDetailsTool, 
+  createNotionPageTool, 
+  updateNotionPageTool, 
+  searchNotionTool,   
+  getNotionPageContentTool,    
+  createInstagramPostTool, 
+  getInstagramPostInsightsTool, 
+  createFacebookPagePostTool, 
+  getFacebookPageInsightsTool, 
+  getFacebookPageDetailsTool, 
+  listFacebookManagedPagesTool,  
+  createLinkedInPostTool, 
+  getLinkedInPersonalProfileTool, 
+  getLinkedInOrganizationDetailsTool, 
+  listLinkedInManagedOrganizationsTool, 
+  customerChatResponderTool,
+  customerEmailResponderTool, 
+  supportReportCreatorTool, 
+  faqGeneratorTool, 
+  productManualGeneratorTool, 
+  scheduleCreatorTool, 
+  imageGenerationTool, 
+  marketingBuddyTool, 
+  productPageOptimizerTool, 
+  seoAuditorTool, 
+  brandGeneratorTool, 
+  marketingStrategyGeneratorTool, 
+  campaignEmailGeneratorTool, 
+  contentEmailGeneratorTool, 
+  welcomeFlowEmailGeneratorTool, 
+  postPurchaseFlowEmailGeneratorTool, 
+  abandonedCartEmailGeneratorTool, 
+  winBackFlowEmailGeneratorTool, 
+  facebookAdsWriterTool, 
+  xPostGeneratorTool,
+  tikTokWriterTool,  
+  reelsScriptWriterTool,  
+  socialMediaStrategyTool,  
+  viralTrendFinderTool,  
+  blogPostWriterTool, 
+  seoBlogWriterTool, 
+  youtubeScriptWriterTool, 
+  productDescriptionWriterTool, 
+  productLauncherTool,  
+  targetAudienceAnalyzerTool, 
+  salesContractGeneratorTool, 
+  investorUpdatesEmailWriterTool, 
+  marginCalculatorTool,
+  profitLossCalculatorTool, 
+  roiCalculatorTool,  
+  salesForecasterTool,
+  financialReporterTool, 
+  linkedInSenderTool,  
 ];
 
 // Nueva interfaz para la versión resumida de la herramienta
