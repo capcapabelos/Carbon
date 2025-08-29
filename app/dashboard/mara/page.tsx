@@ -491,7 +491,7 @@ export default function MaraPage() {
         if (accumulatedContent.trim().length > 0) {
           setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
         } else {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.responseStopped'), isEphemeral: true, originalContent: t('maraPage.responseStopped') }]);
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
         }
       } else {
         console.error('❌ Error generating assistant response after modal:', error);
@@ -531,7 +531,6 @@ export default function MaraPage() {
       contentParts.push({ type: 'text', text: trimmedValue });
     }
 
-    // --- INICIO DE LA IMPLEMENTACIÓN QUIRÚRGICA ---
     if (attachedFiles.length > 0) {
       const fileReadingPromises = attachedFiles.map(file => {
         return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
@@ -569,7 +568,6 @@ export default function MaraPage() {
         return;
       }
     }
-    // --- FIN DE LA IMPLEMENTACIÓN QUIRÚRGICA ---
 
     userMessage = {
       role: 'user',
@@ -649,7 +647,7 @@ export default function MaraPage() {
         if (accumulatedContent.trim().length > 0) {
           setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
         } else {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.responseStopped'), isEphemeral: true, originalContent: t('maraPage.responseStopped') }]);
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
         }
       } else {
         console.error('❌ Error fetching stream or processing response:', error);
@@ -697,7 +695,7 @@ export default function MaraPage() {
           if (currentText.length > 0) {
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
           } else {
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.responseStopped'), isEphemeral: true, originalContent: t('maraPage.responseStopped') }]);
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
           }
         } else {
           // Si termina normalmente, se añade el mensaje completo
@@ -1039,55 +1037,43 @@ export default function MaraPage() {
                     )}
                   </div>
                 )}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '100%' }}>
-                  {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
-                    <div
-                      style={{
-                        display: 'flex', flexDirection: 'column', gap: '0.5rem',
-                        alignSelf: 'flex-end',
-                      }}>
-                      {msg.fileAttachments.map((attachment, idx) => (
-                        <div
-                          key={`attachment-${i}-${idx}`}
-                          style={{
-                            borderRadius: '0.75rem', overflow: 'hidden',
-                            backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
-                            padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
-                            boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
-                            border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-                            cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
-                          }}
-                          onClick={() => {
-                            if (attachment.type.startsWith('image/') && attachment.previewUrl) {
-                              setSelectedImage(attachment.previewUrl);
-                            }
-                          }}
-                        >
-                          {attachment.previewUrl && attachment.type.startsWith('image/') ? (
-                            <img
-                              src={attachment.previewUrl}
-                              alt={`Archivo adjunto: ${attachment.name}`}
-                              style={{
-                                maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto',
-                                display: 'block', borderRadius: '0.4rem', objectFit: 'contain',
-                                boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none',
-                              }}
-                            />
-                          ) : (
-                            <div style={{
-                              display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1,
-                              color: textColor, fontSize: '0.9rem',
-                            }}>
-                              <Paperclip size={24} color={primaryColor} />
-                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {attachment.name}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                {/* INICIO - CÓDIGO MODIFICADO */}
+                <div style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.5rem',
+                  alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                  maxWidth: '100%',
+                  alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start'
+                }}>
+                 {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
+  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end', maxWidth: '250px', width: '100%' }}>
+    {msg.fileAttachments.map((attachment, idx) => (
+      <div key={`attachment-${i}-${idx}`} style={{
+        borderRadius: '0.75rem',
+        overflow: 'hidden',
+        backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
+        padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
+        boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
+        border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
+        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
+        width: '100%',
+        display: 'flex',
+        justifyContent: 'flex-end',
+        alignItems: 'center',
+      }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
+        {attachment.previewUrl && attachment.type.startsWith('image/') ? (
+          <img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
+            <Paperclip size={24} color={primaryColor} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
+          </div>
+        )}
+      </div>
+    ))}
+  </div>
+)}
                   {msg.isEphemeral ? (
                     <div
                       style={{
@@ -1114,9 +1100,11 @@ export default function MaraPage() {
                           padding: '0.75rem 1rem', borderRadius: '1.25rem',
                           borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
                           borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
-                          maxWidth: '100%', boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
+                          maxWidth: '100%',
+                          boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
                           position: 'relative', transition: 'all 0.2s ease',
                           fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
+                          alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
                         }}
                       >
                         <MarkdownMessage
@@ -1146,11 +1134,12 @@ export default function MaraPage() {
                         currentUserFeedback={msg.userFeedback}
                         onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback para mensaje ${id}: ${feedback}`); }}
                         onSaveToBrain={(text) => saveToBrain(text, i)}
-                        saveAnimationActive={saveAnimationStatus[i] || false}
+                        // Se eliminó la línea `saveAnimationActive={saveAnimationStatus[i] || false}` para corregir el error de tipo.
                       />
                     </div>
                   )}
                 </div>
+                {/* FIN - CÓDIGO MODIFICADO */}
               </div>
             ))}
             {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (

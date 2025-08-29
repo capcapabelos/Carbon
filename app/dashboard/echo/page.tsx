@@ -494,7 +494,7 @@ export default function EchoPage() {
         if (accumulatedContent.trim().length > 0) {
           setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
         } else {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.responseStopped'), isEphemeral: true, originalContent: t('echoPage.responseStopped') }]);
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
         }
       } else {
         console.error('❌ Error generating assistant response after modal:', error);
@@ -652,7 +652,7 @@ export default function EchoPage() {
         if (accumulatedContent.trim().length > 0) {
           setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
         } else {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.responseStopped'), isEphemeral: true, originalContent: t('echoPage.responseStopped') }]);
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
         }
       } else {
         console.error('❌ Error fetching stream:', error);
@@ -700,7 +700,7 @@ export default function EchoPage() {
           if (currentText.length > 0) {
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
           } else {
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.responseStopped'), isEphemeral: true, originalContent: t('echoPage.responseStopped') }]);
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
           }
         } else {
           // Si termina normalmente, se añade el mensaje completo
@@ -866,30 +866,53 @@ export default function EchoPage() {
                     )}
                   </div>
                 )}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '100%' }}>
-                  {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end' }}>
-                      {msg.fileAttachments.map((attachment, idx) => (
-                        <div key={`attachment-${i}-${idx}`} style={{ borderRadius: '0.75rem', overflow: 'hidden', backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'), padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem', boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)', border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'), cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default' }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
-                          {attachment.previewUrl && attachment.type.startsWith('image/') ? (
-                            <img src={attachment.previewUrl} alt={`Attached file: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
-                          ) : (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
-                              <Paperclip size={24} color={primaryColor} />
-                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '100%', alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start' }}>
+                 {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
+  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end', maxWidth: '250px', width: '100%' }}>
+    {msg.fileAttachments.map((attachment, idx) => (
+      <div key={`attachment-${i}-${idx}`} style={{
+        borderRadius: '0.75rem',
+        overflow: 'hidden',
+        backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
+        padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
+        boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
+        border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
+        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
+        width: '100%',
+        display: 'flex',
+        justifyContent: 'flex-end',
+        alignItems: 'center',
+      }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
+        {attachment.previewUrl && attachment.type.startsWith('image/') ? (
+          <img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
+            <Paperclip size={24} color={primaryColor} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
+          </div>
+        )}
+      </div>
+    ))}
+  </div>
+)}
                   {msg.isEphemeral ? (
                     <div style={{ alignSelf: 'center', color: ephemeralMessageColor, fontSize: '0.85rem', padding: '0.2rem 0.5rem', borderRadius: '0.5rem', textAlign: 'center', fontStyle: 'italic', width: '100%', maxWidth: '300px' }}>
                       <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
                     </div>
                   ) : (
                     (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
-                      <div style={{ background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg, color: msg.role === 'user' ? userBubbleText : assistantBubbleText, padding: '0.75rem 1rem', borderRadius: '1.25rem', borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem', borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem', maxWidth: '100%', boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, position: 'relative', transition: 'all 0.2s ease', fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word' }}>
+                      <div style={{
+                        background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
+                        color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
+                        padding: '0.75rem 1rem', borderRadius: '1.25rem',
+                        borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
+                        borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
+                        maxWidth: '100%',
+                        boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
+                        position: 'relative', transition: 'all 0.2s ease',
+                        fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
+                        alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                      }}>
                         <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
                       </div>
                     )
@@ -972,50 +995,50 @@ export default function EchoPage() {
                     <textarea ref={inputRef} name="msg" placeholder="" disabled={loading || !!showActionModal || !!regeneratingMessage} rows={1} style={{ width: '100%', flex: 1, padding: '1rem 0', borderRadius: '1.5rem', border: 'none', fontSize: '1rem', backgroundColor: 'transparent', color: textColor, outline: 'none', resize: 'none', minHeight: '2.8rem', maxHeight: '150px', overflowY: 'auto', scrollbarWidth: 'thin', scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent` }} onInput={(e) => { const target = e.target as HTMLTextAreaElement; setInputValue(target.value); target.style.height = 'auto'; target.style.height = `${target.scrollHeight}px`; }} onKeyDown={handleKeyDown} />
                   </div>
                   <button
-  type="button"
-  onClick={() => {
-    if (loading || streamingAssistantText !== null || regeneratingMessage) {
-      handleCancelResponse();
-    } else {
-      handleSubmit({ preventDefault: () => {} } as React.FormEvent);
-    }
-  }}
-  disabled={!!showActionModal || !!regeneratingMessage}
-  style={{
-    background: echoGradient,
-    color: '#fff',
-    border: 'none',
-    padding: '0.8rem',
-    borderRadius: '50%',
-    width: '48px',
-    height: '48px',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    cursor: !!showActionModal || !!regeneratingMessage ? 'not-allowed' : 'pointer',
-    boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
-    transition: 'all 0.2s ease',
-    flexShrink: 0,
-  }}
-  onMouseEnter={e => {
-    if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)';
-  }}
-  onMouseLeave={e => {
-    if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1)';
-  }}
-  onMouseDown={e => {
-    if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)';
-  }}
-  onMouseUp={e => {
-    if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)';
-  }}
->
-  {loading || streamingAssistantText !== null || regeneratingMessage ? (
-    <Square size={22} fill="white" strokeWidth={0} />
-  ) : (
-    <Send size={22} />
-  )}
-</button>
+                    type="button"
+                    onClick={() => {
+                      if (loading || streamingAssistantText !== null || regeneratingMessage) {
+                        handleCancelResponse();
+                      } else {
+                        handleSubmit({ preventDefault: () => {} } as React.FormEvent);
+                      }
+                    }}
+                    disabled={!!showActionModal || !!regeneratingMessage}
+                    style={{
+                      background: echoGradient,
+                      color: '#fff',
+                      border: 'none',
+                      padding: '0.8rem',
+                      borderRadius: '50%',
+                      width: '48px',
+                      height: '48px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: !!showActionModal || !!regeneratingMessage ? 'not-allowed' : 'pointer',
+                      boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+                      transition: 'all 0.2s ease',
+                      flexShrink: 0,
+                    }}
+                    onMouseEnter={e => {
+                      if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)';
+                    }}
+                    onMouseLeave={e => {
+                      if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1)';
+                    }}
+                    onMouseDown={e => {
+                      if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)';
+                    }}
+                    onMouseUp={e => {
+                      if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)';
+                    }}
+                  >
+                    {loading || streamingAssistantText !== null || regeneratingMessage ? (
+                      <Square size={22} fill="white" strokeWidth={0} />
+                    ) : (
+                      <Send size={22} />
+                    )}
+                  </button>
                 </div>
               </div>
             </form>

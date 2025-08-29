@@ -487,7 +487,7 @@ export default function SofiaPage() {
         if (accumulatedContent.trim().length > 0) {
           setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
         } else {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('sofiaPage.responseStopped'), isEphemeral: true, originalContent: t('sofiaPage.responseStopped') }]);
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
         }
       } else {
         console.error('❌ Error generating assistant response after modal:', error);
@@ -643,7 +643,7 @@ export default function SofiaPage() {
         if (accumulatedContent.trim().length > 0) {
           setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
         } else {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('sofiaPage.responseStopped'), isEphemeral: true, originalContent: t('sofiaPage.responseStopped') }]);
+          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
         }
       } else {
         console.error('❌ Error fetching stream:', error);
@@ -685,7 +685,7 @@ export default function SofiaPage() {
           if (currentText.length > 0) {
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
           } else {
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('sofiaPage.responseStopped'), isEphemeral: true, originalContent: t('sofiaPage.responseStopped') }]);
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
           }
         } else {
           if (currentText.length > 0) {
@@ -873,11 +873,25 @@ export default function SofiaPage() {
                     )}
                   </div>
                 )}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '100%' }}>
+                {/* INICIO - CÓDIGO MODIFICADO */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '100%', alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start' }}>
                   {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignItems: 'center' }}>
                       {msg.fileAttachments.map((attachment, idx) => (
-                        <div key={`attachment-${i}-${idx}`} style={{ borderRadius: '0.75rem', overflow: 'hidden', backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'), padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem', boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)', border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'), cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default' }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
+                        <div key={`attachment-${i}-${idx}`} style={{
+                          borderRadius: '0.75rem',
+                          overflow: 'hidden',
+                          backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
+                          padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
+                          boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
+                          border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
+                          cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
+                          maxWidth: '250px', // Limita el ancho de la imagen
+                          width: '100%', // Asegura que se ajuste al 100% de su contenedor
+                          display: 'flex', // Asegura la alineación de archivos no-imagen
+                          justifyContent: 'center',
+                          alignItems: 'center',
+                        }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
                           {attachment.previewUrl && attachment.type.startsWith('image/') ? (
                             <img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
                           ) : (
@@ -896,7 +910,21 @@ export default function SofiaPage() {
                     </div>
                   ) : (
                     (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
-                      <div style={{ background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg, color: msg.role === 'user' ? userBubbleText : assistantBubbleText, padding: '0.75rem 1rem', borderRadius: '1.25rem', borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem', borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem', maxWidth: '100%', boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, position: 'relative', transition: 'all 0.2s ease', fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word' }}>
+                      <div style={{
+                        background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
+                        color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
+                        padding: '0.75rem 1rem',
+                        borderRadius: '1.25rem',
+                        borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
+                        borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
+                        maxWidth: '100%',
+                        boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
+                        position: 'relative',
+                        transition: 'all 0.2s ease',
+                        fontSize: isMobile ? '0.95rem' : 'inherit',
+                        wordBreak: 'break-word',
+                        alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                      }}>
                         <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
                       </div>
                     )
@@ -922,6 +950,7 @@ export default function SofiaPage() {
                     </div>
                   )}
                 </div>
+                {/* FIN - CÓDIGO MODIFICADO */}
               </div>
             ))}
             {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
@@ -1048,7 +1077,7 @@ export default function SofiaPage() {
                       color: '#fff',
                       border: 'none',
                       padding: '0.8rem',
-                      borderRadius: '50%', 
+                      borderRadius: '50%',
                       width: '48px',
                       height: '48px',
                       display: 'flex',
