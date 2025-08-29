@@ -1138,7 +1138,6 @@ export default function MaraPage() {
                         currentUserFeedback={msg.userFeedback}
                         onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback para mensaje ${id}: ${feedback}`); }}
                         onSaveToBrain={(text) => saveToBrain(text, i)}
-                        saveAnimationActive={saveAnimationStatus[i] || false}
                       />
                     </div>
                   )}
