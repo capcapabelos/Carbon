@@ -468,7 +468,7 @@ export default function SofiaPage() {
           try {
             while (true) {
               const { done, value } = await reader.read();
-              if (done) { break; }
+              if (done) break;
               const chunk = decoder.decode(value, { stream: true });
               accumulatedContent += chunk;
               setStreamingAssistantText(accumulatedContent);
@@ -886,9 +886,9 @@ export default function SofiaPage() {
                           boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
                           border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
                           cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
-                          maxWidth: '250px', // Limita el ancho de la imagen
-                          width: '100%', // Asegura que se ajuste al 100% de su contenedor
-                          display: 'flex', // Asegura la alineación de archivos no-imagen
+                          maxWidth: '250px',
+                          width: '100%',
+                          display: 'flex',
                           justifyContent: 'center',
                           alignItems: 'center',
                         }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
@@ -963,7 +963,7 @@ export default function SofiaPage() {
                 </div>
               </div>
             )}
-            {loading && streamingAssistantText === null && !showActionModal && (
+            {loading && streamingAssistantText === null && !showActionModal && !regeneratingMessage && (
               <div style={{ display: 'flex', flexDirection: 'row', gap: '0.75rem', alignSelf: 'flex-start', alignItems: 'flex-start' }}>
                 <div style={{ width: '2.25rem', height: '2.25rem', borderRadius: '50%', background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                   <Bot size={24} color={darkMode ? '#fff' : '#000'} />
@@ -980,9 +980,22 @@ export default function SofiaPage() {
           </div>
 
           <div style={{ flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', position: 'relative', marginTop: 'auto' }}>
-            <form onSubmit={handleSubmit} style={{ display: 'flex', alignItems: 'flex-end', width: isMobile ? '95%' : '70%', maxWidth: '800px', borderRadius: '2rem', border: `1px solid ${borderColor}`, boxShadow: '0 4px 15px rgba(0,0,0,0.1)', padding: '0.5rem', background: darkMode ? '#2d3748' : '#fff' }}>
+            <form onSubmit={handleSubmit} style={{
+              display: 'flex',
+              alignItems: 'center',
+              width: isMobile ? '95%' : '70%',
+              maxWidth: '800px',
+              borderRadius: '2rem',
+              border: `1px solid ${borderColor}`,
+              boxShadow: '0 4px 15px rgba(0,0,0,0.1)',
+              padding: '0.4rem',
+              background: darkMode ? '#2d3748' : '#fff',
+              justifyContent: 'space-between',
+              gap: '0.5rem',
+              boxSizing: 'border-box'
+            }}>
               <input type="file" ref={fileInputRef} onChange={onFileChange} style={{ display: 'none' }} multiple />
-              <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, width: '100%' }}>
                 {attachedFiles.length > 0 && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', paddingLeft: '0.5rem' }}>
                     {attachedFiles.map((file, index) => (
@@ -1000,7 +1013,7 @@ export default function SofiaPage() {
                     ))}
                   </div>
                 )}
-                <div style={{ display: 'flex', alignItems: 'flex-end', width: '100%' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-end', width: '100%', padding: '0 0.5rem' }}>
                   <button
                     type="button"
                     onClick={() => setShowAttachModal(!showAttachModal)}
@@ -1015,7 +1028,8 @@ export default function SofiaPage() {
                       justifyContent: 'center',
                       cursor: 'pointer',
                       transition: 'background-color 0.2s ease',
-                      flexShrink: 0
+                      flexShrink: 0,
+                      marginBottom: '0.4rem'
                     }}
                     onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
                     onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
@@ -1023,7 +1037,7 @@ export default function SofiaPage() {
                   >
                     <Plus size={24} />
                   </button>
-                  <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: '0.5rem', paddingRight: '0.5rem' }}>
+                  <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0.5rem' }}>
                     {inputValue.trim().length === 0 && (
                       <span style={{ fontSize: '1rem', color: textColor, opacity: 0.7, position: 'absolute', left: '0', pointerEvents: 'none', paddingLeft: '0.5rem', transition: 'opacity 0.2s ease' }}>
                         {t('Pregunta a Sofia')}
@@ -1038,7 +1052,7 @@ export default function SofiaPage() {
                       style={{
                         width: '100%',
                         flex: 1,
-                        padding: '1rem 0',
+                        padding: '0.8rem 0',
                         borderRadius: '1.5rem',
                         border: 'none',
                         fontSize: '1rem',
@@ -1046,7 +1060,7 @@ export default function SofiaPage() {
                         color: textColor,
                         outline: 'none',
                         resize: 'none',
-                        minHeight: '2.8rem',
+                        minHeight: '2.4rem',
                         maxHeight: '150px',
                         overflowY: 'auto',
                         scrollbarWidth: 'thin',
@@ -1086,7 +1100,8 @@ export default function SofiaPage() {
                       cursor: !!showActionModal || !!regeneratingMessage ? 'not-allowed' : 'pointer',
                       boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                       transition: 'all 0.2s ease',
-                      flexShrink: 0
+                      flexShrink: 0,
+                      marginBottom: '0.2rem'
                     }}
                     onMouseEnter={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
                     onMouseLeave={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1)'; }}
@@ -1099,18 +1114,18 @@ export default function SofiaPage() {
               </div>
             </form>
             {showAttachModal && (
-              <div style={{ position: 'absolute', bottom: 'calc(100% + 10px)', left: isMobile ? '2.5%' : '15%', transform: isMobile ? 'none' : 'translateX(0)', backgroundColor: modalBg, border: `1px solid ${modalBorder}`, borderRadius: '0.75rem', boxShadow: '0 4px 15px rgba(0,0,0,0.2)', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', zIndex: 101, minWidth: '160px', animation: 'fadeInUp 0.3s forwards' }}>
+              <div style={{ position: 'absolute', bottom: 'calc(100% - 10px)', left: isMobile ? '2.5%' : '15%', transform: isMobile ? 'none' : 'translateX(0)', backgroundColor: modalBg, border: `1px solid ${modalBorder}`, borderRadius: '1.5rem', boxShadow: '0 4px 15px rgba(0,0,0,0.2)', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', zIndex: 101, minWidth: '160px', animation: 'fadeInUp 0.3s forwards' }}>
                 <style>{`@keyframes fadeInUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }`}</style>
-                <button onClick={() => handleAttachFile('image')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                <button onClick={() => handleAttachFile('image')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                   <Image size={20} /> Imágenes
                 </button>
-                <button onClick={() => handleAttachFile('drive')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                <button onClick={() => handleAttachFile('drive')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                   <Paperclip size={20} /> Añadir desde Drive
                 </button>
-                <button onClick={() => handleAttachFile('web')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                <button onClick={() => handleAttachFile('web')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                   <Sparkles size={20} /> Búsqueda por internet
                 </button>
-                <button onClick={() => handleAttachFile('generate')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                <button onClick={() => handleAttachFile('generate')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                   <Image size={20} /> Generar Imagen
                 </button>
               </div>

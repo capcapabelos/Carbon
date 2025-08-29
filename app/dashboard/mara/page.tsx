@@ -344,19 +344,31 @@ export default function MaraPage() {
     setAttachedFiles(newFiles);
   };
 
-  const handleAttachFile = (fileType: 'image' | 'document') => {
+  const handleAttachFile = (fileType: 'image' | 'drive' | 'web' | 'generate') => {
     setShowAttachModal(false);
     if (fileInputRef.current) {
       fileInputRef.current.multiple = true;
       switch (fileType) {
         case 'image':
           fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
+          fileInputRef.current.click();
           break;
-        case 'document':
-          fileInputRef.current.accept = '.pdf,.doc,.docx,.txt,.csv,.xlsx';
+        case 'drive':
+          // Lógica para seleccionar desde Drive
+          // Esto puede requerir una integración con la API de Google Drive
+          alert('Función de "Añadir desde Drive" en desarrollo.');
+          break;
+        case 'web':
+          // Lógica para búsqueda por internet
+          // Esto puede requerir un modal o un nuevo componente de búsqueda
+          alert('Función de "Búsqueda por internet" en desarrollo.');
+          break;
+        case 'generate':
+          // Lógica para generar imagen
+          // Esto puede requerir un modal con un prompt de texto
+          alert('Función de "Generar Imagen" en desarrollo.');
           break;
       }
-      fileInputRef.current.click();
     }
   };
 
@@ -1037,43 +1049,35 @@ export default function MaraPage() {
                     )}
                   </div>
                 )}
-                {/* INICIO - CÓDIGO MODIFICADO */}
-                <div style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.5rem',
-                  alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                  maxWidth: '100%',
-                  alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start'
-                }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '100%', alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start' }}>
                  {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
-  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end', maxWidth: '250px', width: '100%' }}>
-    {msg.fileAttachments.map((attachment, idx) => (
-      <div key={`attachment-${i}-${idx}`} style={{
-        borderRadius: '0.75rem',
-        overflow: 'hidden',
-        backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
-        padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
-        boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
-        border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
-        width: '100%',
-        display: 'flex',
-        justifyContent: 'flex-end',
-        alignItems: 'center',
-      }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
-        {attachment.previewUrl && attachment.type.startsWith('image/') ? (
-          <img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
-        ) : (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
-            <Paperclip size={24} color={primaryColor} />
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
-          </div>
-        )}
-      </div>
-    ))}
-  </div>
-)}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end', maxWidth: '250px', width: '100%' }}>
+                    {msg.fileAttachments.map((attachment, idx) => (
+                      <div key={`attachment-${i}-${idx}`} style={{
+                        borderRadius: '0.75rem',
+                        overflow: 'hidden',
+                        backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
+                        padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
+                        boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
+                        border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
+                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
+                        width: '100%',
+                        display: 'flex',
+                        justifyContent: 'flex-end',
+                        alignItems: 'center',
+                      }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
+                        {attachment.previewUrl && attachment.type.startsWith('image/') ? (
+                          <img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
+                        ) : (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
+                            <Paperclip size={24} color={primaryColor} />
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
                   {msg.isEphemeral ? (
                     <div
                       style={{
@@ -1134,12 +1138,11 @@ export default function MaraPage() {
                         currentUserFeedback={msg.userFeedback}
                         onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback para mensaje ${id}: ${feedback}`); }}
                         onSaveToBrain={(text) => saveToBrain(text, i)}
-                        // Se eliminó la línea `saveAnimationActive={saveAnimationStatus[i] || false}` para corregir el error de tipo.
+                        saveAnimationActive={saveAnimationStatus[i] || false}
                       />
                     </div>
                   )}
                 </div>
-                {/* FIN - CÓDIGO MODIFICADO */}
               </div>
             ))}
             {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
@@ -1199,14 +1202,17 @@ export default function MaraPage() {
               onSubmit={handleSubmit}
               style={{
                 display: 'flex',
-                alignItems: 'flex-end',
+                alignItems: 'center',
                 width: isMobile ? '95%' : '70%',
                 maxWidth: '800px',
                 borderRadius: '2rem',
                 border: `1px solid ${borderColor}`,
                 boxShadow: '0 4px 15px rgba(0,0,0,0.1)',
-                padding: '0.5rem',
-                background: darkMode ? '#2d3748' : '#fff'
+                padding: '0.4rem',
+                background: darkMode ? '#2d3748' : '#fff',
+                justifyContent: 'space-between',
+                gap: '0.5rem',
+                boxSizing: 'border-box'
               }}
             >
               <input
@@ -1216,7 +1222,7 @@ export default function MaraPage() {
                 style={{ display: 'none' }}
                 multiple
               />
-              <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, width: '100%' }}>
                 {attachedFiles.length > 0 && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', paddingLeft: '0.5rem' }}>
                     {attachedFiles.map((file, index) => (
@@ -1234,7 +1240,7 @@ export default function MaraPage() {
                     ))}
                   </div>
                 )}
-                <div style={{ display: 'flex', alignItems: 'flex-end', width: '100%' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-end', width: '100%', padding: '0 0.5rem' }}>
                   <button
                     type="button"
                     onClick={() => setShowAttachModal(!showAttachModal)}
@@ -1249,7 +1255,8 @@ export default function MaraPage() {
                       justifyContent: 'center',
                       cursor: 'pointer',
                       transition: 'background-color 0.2s ease',
-                      flexShrink: 0
+                      flexShrink: 0,
+                      marginBottom: '0.4rem'
                     }}
                     onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
                     onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
@@ -1257,7 +1264,7 @@ export default function MaraPage() {
                   >
                     <Plus size={24} />
                   </button>
-                  <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: '0.5rem', paddingRight: '0.5rem' }}>
+                  <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0.5rem' }}>
                     {inputValue.trim().length === 0 && (
                       <span style={{ fontSize: '1rem', color: textColor, opacity: 0.7, position: 'absolute', left: '0', pointerEvents: 'none', paddingLeft: '0.5rem', transition: 'opacity 0.2s ease' }}>
                         {t('maraPage.typeQuestionPlaceholder')}
@@ -1272,7 +1279,7 @@ export default function MaraPage() {
                       style={{
                         width: '100%',
                         flex: 1,
-                        padding: '1rem 0',
+                        padding: '0.8rem 0',
                         borderRadius: '1.5rem',
                         border: 'none',
                         fontSize: '1rem',
@@ -1280,7 +1287,7 @@ export default function MaraPage() {
                         color: textColor,
                         outline: 'none',
                         resize: 'none',
-                        minHeight: '2.8rem',
+                        minHeight: '2.4rem',
                         maxHeight: '150px',
                         overflowY: 'auto',
                         scrollbarWidth: 'thin',
@@ -1320,7 +1327,8 @@ export default function MaraPage() {
                       cursor: !!showActionModal || !!regeneratingMessage ? 'not-allowed' : 'pointer',
                       boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                       transition: 'all 0.2s ease',
-                      flexShrink: 0
+                      flexShrink: 0,
+                      marginBottom: '0.2rem'
                     }}
                     onMouseEnter={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
                     onMouseLeave={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1)'; }}
@@ -1333,19 +1341,19 @@ export default function MaraPage() {
               </div>
             </form>
             {showAttachModal && (
-              <div style={{ position: 'absolute', bottom: 'calc(100% + 10px)', left: isMobile ? '2.5%' : '15%', transform: isMobile ? 'none' : 'translateX(0)', backgroundColor: modalBg, border: `1px solid ${modalBorder}`, borderRadius: '0.75rem', boxShadow: '0 4px 15px rgba(0,0,0,0.2)', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', zIndex: 101, minWidth: '160px', animation: 'fadeInUp 0.3s forwards' }}>
+              <div style={{ position: 'absolute', bottom: 'calc(100% - 10px)', left: isMobile ? '2.5%' : '15%', transform: isMobile ? 'none' : 'translateX(0)', backgroundColor: modalBg, border: `1px solid ${modalBorder}`, borderRadius: '1.5rem', boxShadow: '0 4px 15px rgba(0,0,0,0.2)', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', zIndex: 101, minWidth: '160px', animation: 'fadeInUp 0.3s forwards' }}>
                 <style>{`@keyframes fadeInUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }`}</style>
-                <button onClick={() => handleAttachFile('image')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                <button onClick={() => handleAttachFile('image')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                   <Image size={20} /> Imágenes
                 </button>
-                <button onClick={() => handleAttachFile('document')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-                  <Paperclip size={20} /> Documentos
-                </button>
-                <button onClick={() => { /* Lógica para "Añadir desde Drive" */ }} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                <button onClick={() => handleAttachFile('drive')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                   <Paperclip size={20} /> Añadir desde Drive
                 </button>
-                <button onClick={() => { /* Lógica para "Búsqueda por internet" */ }} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                <button onClick={() => handleAttachFile('web')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                   <Sparkles size={20} /> Búsqueda por internet
+                </button>
+                <button onClick={() => handleAttachFile('generate')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                  <Image size={20} /> Generar Imagen
                 </button>
               </div>
             )}
