@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle, User2, Bot } from 'lucide-react';
+import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle, User2, Bot, Plus, Square } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -173,7 +173,6 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
     salesContractGenerator: BusinessDocumentGeneratorModal,
     financialReporter: FinancialReporterModal,
     linkedInSender: LinkedInSenderModal,
-    targetAudienceAnalyzer: TargetAudienceAnalyzerModal,
     reelsScriptWriter: SocialMediaPostModal,
     tikTokWriter: SocialMediaPostModal,
     marketingBuddy: PlannerModal,
@@ -233,10 +232,11 @@ export default function ThaliaPage() {
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [inputValue, setInputValue] = useState('');
+
 
   // Estado para la regeneración
   const [regeneratingMessage, setRegeneratingMessage] = useState<{ id: number; content: string } | null>(null);
-
 
   const primaryColor = '#EC4899';
   const thaliaGradient = 'linear-gradient(135deg, #EC4899, #F472B6)';
@@ -338,51 +338,58 @@ export default function ThaliaPage() {
     setAttachedFiles(newFiles);
   };
 
-  const handleAttachFile = (fileType: 'image' | 'document') => {
+  const handleAttachFile = (fileType: 'image' | 'drive' | 'web' | 'generate') => {
     setShowAttachModal(false);
     if (fileInputRef.current) {
       fileInputRef.current.multiple = true;
       switch (fileType) {
         case 'image':
           fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
+          fileInputRef.current.click();
           break;
-        case 'document':
-          fileInputRef.current.accept = '.pdf,.doc,.docx,.txt,.csv,.xlsx';
+        case 'drive':
+          // Lógica para seleccionar desde Drive
+          // Esto puede requerir una integración con la API de Google Drive
+          alert('Función de "Añadir desde Drive" en desarrollo.');
+          break;
+        case 'web':
+          // Lógica para búsqueda por internet
+          // Esto puede requerir un modal o un nuevo componente de búsqueda
+          alert('Función de "Búsqueda por internet" en desarrollo.');
+          break;
+        case 'generate':
+          // Lógica para generar imagen
+          // Esto puede requerir un modal con un prompt de texto
+          alert('Función de "Generar Imagen" en desarrollo.');
           break;
       }
-      fileInputRef.current.click();
     }
   };
 
- const handleCancelResponse = () => {
-  // 1. Lógica actual de pausa (NO TOCAR)
-  if (abortControllerRef.current) {
-    abortControllerRef.current.abort();
-    setLoading(false);
-    setStreamingAssistantText(null);
-  }
-  if (regeneratingMessage) {
-    setRegeneratingMessage(null);
-    setMessages(prev => prev.map((msg, i) => i === regeneratingMessage.id ? { ...msg, content: regeneratingMessage.content } : msg));
-  }
+  const handleCancelResponse = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      setLoading(false);
+      setStreamingAssistantText(null);
+    }
+    if (regeneratingMessage) {
+      setRegeneratingMessage(null);
+      setMessages(prev => prev.map((msg, i) => i === regeneratingMessage.id ? { ...msg, content: regeneratingMessage.content } : msg));
+    }
 
-  // 2. ✨ AÑADIR ESTA LÓGICA: Devolver el mensaje del usuario al input ✨
-  const lastUserMessage = messages.findLast(m => m.role === 'user');
-  if (lastUserMessage && inputRef.current) {
-    // Si el contenido es un array (multimodal), lo convertimos a string
-    const userQueryText = typeof lastUserMessage.content === 'string'
-      ? lastUserMessage.content
-      : lastUserMessage.content.map(part => (part as { text: string }).text).join(' ');
+    const lastUserMessage = messages.findLast(m => m.role === 'user');
+    if (lastUserMessage && inputRef.current) {
+      const userQueryText = typeof lastUserMessage.content === 'string'
+        ? lastUserMessage.content
+        : lastUserMessage.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ');
 
-    // Ponemos el texto de vuelta en el campo de entrada
-    inputRef.current.value = userQueryText;
-
-    // Aseguramos que el textarea se ajuste y se enfoque
-    inputRef.current.style.height = 'auto';
-    inputRef.current.style.height = `${inputRef.current.scrollHeight}px`;
-    inputRef.current.focus();
-  }
-};
+      setInputValue(userQueryText);
+      inputRef.current.value = userQueryText;
+      inputRef.current.style.height = 'auto';
+      inputRef.current.style.height = `${inputRef.current.scrollHeight}px`;
+      inputRef.current.focus();
+    }
+  };
 
   const handleModalCloseAndAssistantResponse = async (
     status: 'confirmed' | 'cancelled',
@@ -710,20 +717,33 @@ export default function ThaliaPage() {
     let currentText = '';
     let i = 0;
 
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     const streamWord = () => {
-      if (i < words.length && abortControllerRef.current?.signal.aborted !== true) {
+      if (i < words.length && controller.signal.aborted !== true) {
         currentText += (i > 0 ? ' ' : '') + words[i];
         setStreamingAssistantText(currentText);
         i++;
         setTimeout(streamWord, 50); // Simula el streaming con un retraso de 50ms por palabra
       } else {
-        // 2. Cuando el streaming termine, añadir el mensaje completo de nuevo
-        if (currentText.length > 0) {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
+        // Si se aborta, no se añade el mensaje completo
+        if (controller.signal.aborted) {
+          if (currentText.length > 0) {
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
+          } else {
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('thaliaPage.responseStopped'), isEphemeral: true, originalContent: t('thaliaPage.responseStopped') }]);
+          }
+        } else {
+          // Si termina normalmente, se añade el mensaje completo
+          if (currentText.length > 0) {
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
+          }
         }
         setStreamingAssistantText(null);
         setLoading(false);
         setRegeneratingMessage(null);
+        abortControllerRef.current = null;
       }
     };
 
@@ -741,6 +761,7 @@ export default function ThaliaPage() {
     setSelectedImage(null);
     setShowActionModal(null);
     setRegeneratingMessage(null);
+    setInputValue('');
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -763,13 +784,13 @@ export default function ThaliaPage() {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault();
-    if (!loading && !streamingAssistantText && !regeneratingMessage) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      if (!loading && !streamingAssistantText && !regeneratingMessage) {
         handleSubmit(e as unknown as React.FormEvent);
+      }
     }
-  }
-};
+  };
 
   if (!isLoaded) {
     return (
@@ -793,210 +814,205 @@ export default function ThaliaPage() {
   const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
 
   return (
-    <div style={{ display: 'flex', height: '100vh', background: pageBg, color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`, borderRadius: isMobile ? '0' : '1rem', overflow: 'hidden', boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', flexDirection: isMobile ? 'column' : 'row' }}>
-      {isMobile && !showMobileSidebar && (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1rem', borderBottom: `1px solid ${borderColor}`, flexShrink: 0 }}>
-          <button onClick={() => setShowMobileSidebar(true)} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Menu size={24} />
-            <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{assistantName}</span>
-          </button>
-        </div>
-      )}
-      <aside style={{ width: isMobile ? '100%' : '300px', minWidth: isMobile ? '100%' : '280px', height: '100%', position: isMobile ? 'fixed' : 'relative', top: 0, left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0', background: sidebarBg, padding: '2rem 1.5rem', display: 'flex', flexDirection: 'column', borderRight: isMobile ? 'none' : `1px solid ${borderColor}`, transition: 'left 0.3s ease', zIndex: 100, boxShadow: '0 0 20px rgba(0,0,0,0.3)', flexShrink: 0, overflowY: 'auto' }}>
-        {isMobile && (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
-            <button onClick={() => setShowMobileSidebar(false)} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <ArrowLeft size={24} />
-              <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{t('thaliaPage.historyTitle')}</span>
+    <>
+      <div style={{ display: 'flex', height: '100vh', background: pageBg, color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`, borderRadius: isMobile ? '0' : '1rem', overflow: 'hidden', boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', flexDirection: isMobile ? 'column' : 'row' }}>
+        {isMobile && !showMobileSidebar && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1rem', borderBottom: `1px solid ${borderColor}`, flexShrink: 0 }}>
+            <button onClick={() => setShowMobileSidebar(true)} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Menu size={24} />
+              <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{assistantName}</span>
             </button>
           </div>
         )}
-        <div>
-          <div style={{ width: '100%', height: '160px', backgroundColor: darkMode ? '#262626' : '#FFFFFF', borderRadius: '1.25rem', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 600, fontSize: '1.1rem', color: darkMode ? '#A0A0A0' : '#6B7280', boxShadow: '0 4px 10px rgba(0,0,0,0.1)' }}>
-            [ Thalia Image Placeholder ]
+        <aside style={{ width: isMobile ? '100%' : '300px', minWidth: isMobile ? '100%' : '280px', height: '100%', position: isMobile ? 'fixed' : 'relative', top: 0, left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0', background: sidebarBg, padding: '2rem 1.5rem', display: 'flex', flexDirection: 'column', borderRight: isMobile ? 'none' : `1px solid ${borderColor}`, transition: 'left 0.3s ease', zIndex: 100, boxShadow: '0 0 20px rgba(0,0,0,0.3)', flexShrink: 0, overflowY: 'auto' }}>
+          {isMobile && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
+              <button onClick={() => setShowMobileSidebar(false)} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <ArrowLeft size={24} />
+                <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{t('thaliaPage.historyTitle')}</span>
+              </button>
+            </div>
+          )}
+          <div>
+            <div style={{ width: '100%', height: '160px', backgroundColor: darkMode ? '#262626' : '#FFFFFF', borderRadius: '1.25rem', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 600, fontSize: '1.1rem', color: darkMode ? '#A0A0A0' : '#6B7280', boxShadow: '0 4px 10px rgba(0,0,0,0.1)' }}>
+              [ Thalia Image Placeholder ]
+            </div>
+            <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem' }}>{assistantName}</h2>
+            <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5 }}>{t('thaliaPage.assistantRole')}</p>
+            <button onClick={handleNewChat} style={{ marginTop: '2rem', marginBottom: '1rem', padding: '0.8rem 1.25rem', background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff', color: darkMode ? '#fff' : primaryColor, borderRadius: '0.75rem', border: `1px solid ${darkMode ? '#4a5568' : accentColor}`, fontWeight: 600, cursor: 'pointer', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', transition: 'all 0.2s ease', boxShadow: '0 2px 8px rgba(0,0,0,0.05)' }} onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)'; }} onMouseLeave={e => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)'; }}>
+              <Sparkles size={18} /> {t('thaliaPage.newChatButton')}
+            </button>
           </div>
-          <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem' }}>{assistantName}</h2>
-          <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5 }}>{t('thaliaPage.assistantRole')}</p>
-          <button onClick={handleNewChat} style={{ marginTop: '2rem', marginBottom: '1rem', padding: '0.8rem 1.25rem', background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff', color: darkMode ? '#fff' : primaryColor, borderRadius: '0.75rem', border: `1px solid ${darkMode ? '#4a5568' : accentColor}`, fontWeight: 600, cursor: 'pointer', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', transition: 'all 0.2s ease', boxShadow: '0 2px 8px rgba(0,0,0,0.05)' }} onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)'; }} onMouseLeave={e => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)'; }}>
-            <Sparkles size={18} /> {t('thaliaPage.newChatButton')}
-          </button>
-        </div>
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', marginTop: '2rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-            <h4 style={{ fontSize: '1rem', fontWeight: 700 }}>Thalia Pro Tools</h4>
-            <Link href="/dashboard/thalia/protools" style={{ fontSize: '0.875rem', textDecoration: isHoveringProTools ? 'underline' : 'none', cursor: 'pointer', opacity: isHoveringProTools ? 1 : 0.8, transition: 'opacity 0.2s ease' }} onMouseEnter={() => setIsHoveringProTools(true)} onMouseLeave={() => setIsHoveringProTools(false)}>
-              Ver Todo
-            </Link>
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', marginTop: '2rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+              <h4 style={{ fontSize: '1rem', fontWeight: 700 }}>Thalia Pro Tools</h4>
+              <Link href="/dashboard/thalia/protools" style={{ fontSize: '0.875rem', textDecoration: isHoveringProTools ? 'underline' : 'none', cursor: 'pointer', opacity: isHoveringProTools ? 1 : 0.8, transition: 'opacity 0.2s ease' }} onMouseEnter={() => setIsHoveringProTools(true)} onMouseLeave={() => setIsHoveringProTools(false)}>
+                Ver Todo
+              </Link>
+            </div>
+            <div style={{ flex: 1, overflowY: 'auto', paddingRight: '0.5rem', scrollbarWidth: 'thin', scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent` }}>
+              <ul style={{ listStyle: 'none', padding: 0 }}>
+                {historyItems.map((item, idx) => (
+                  <li key={idx} style={{ marginBottom: '0.75rem' }}>
+                    <button onClick={() => scrollToMessage(item.index)} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '0.6rem 0.75rem', background: 'none', border: 'none', borderRadius: '0.5rem', fontSize: '0.875rem', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', transition: 'background-color 0.2s ease' }} onMouseEnter={e => { e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }} onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; }}>
+                      {item.summary}
+                    </button>
+                  </li>
+                ))}
+                {historyItems.length === 0 && (<p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>No hay historial de chat.</p>)}
+              </ul>
+            </div>
           </div>
-          <div style={{ flex: 1, overflowY: 'auto', paddingRight: '0.5rem', scrollbarWidth: 'thin', scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent` }}>
-            <ul style={{ listStyle: 'none', padding: 0 }}>
-              {historyItems.map((item, idx) => (
-                <li key={idx} style={{ marginBottom: '0.75rem' }}>
-                  <button onClick={() => scrollToMessage(item.index)} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '0.6rem 0.75rem', background: 'none', border: 'none', borderRadius: '0.5rem', fontSize: '0.875rem', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', transition: 'background-color 0.2s ease' }} onMouseEnter={e => { e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }} onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; }}>
-                    {item.summary}
-                  </button>
-                </li>
-              ))}
-              {historyItems.length === 0 && (<p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>No hay historial de chat.</p>)}
-            </ul>
-          </div>
-        </div>
-      </aside>
-      <section style={{ flex: 1, display: isMobile && showMobileSidebar ? 'none' : 'flex', flexDirection: 'column', padding: '2.5rem 3rem', paddingTop: isMobile ? '1rem' : '2.5rem', width: '100%', minWidth: 0, overflow: 'hidden', position: 'relative' }}>
-        {!isMobile && (
-          <div style={{ flexShrink: 0, marginBottom: '2rem' }}>
-            <h1 style={{ fontSize: '2.8rem', fontWeight: 800, marginBottom: '0.5rem', letterSpacing: '-0.03em' }}>{t('thaliaPage.initialGreeting', { assistantName: assistantName })}</h1>
-          </div>
-        )}
-        <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', paddingRight: isMobile ? '0' : '1rem', paddingBottom: '1rem', display: 'flex', flexDirection: 'column', gap: '1rem', scrollbarWidth: 'thin', scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent` }}>
-          {allMessagesToRender.map((msg, i) => (
-            <div key={`message-block-${i}`} ref={messageRefs[i]} style={{ display: 'flex', flexDirection: msg.role === 'user' ? 'row-reverse' : 'row', gap: '0.75rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'), width: msg.isEphemeral ? 'fit-content' : 'auto', alignItems: 'flex-start' }}>
-              {/* Contenedor del icono del usuario */}
-              {msg.role === 'user' && (
+        </aside>
+        <section style={{ flex: 1, display: isMobile && showMobileSidebar ? 'none' : 'flex', flexDirection: 'column', padding: '2.5rem 3rem', paddingTop: isMobile ? '1rem' : '2.5rem', width: '100%', minWidth: 0, overflow: 'hidden', position: 'relative' }}>
+          {!isMobile && (
+            <div style={{ flexShrink: 0, marginBottom: '2rem' }}>
+              <h1 style={{ fontSize: '2.8rem', fontWeight: 800, marginBottom: '0.5rem', letterSpacing: '-0.03em' }}>{t('thaliaPage.initialGreeting', { assistantName: assistantName })}</h1>
+            </div>
+          )}
+          <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', paddingRight: isMobile ? '0' : '1rem', paddingBottom: '1rem', display: 'flex', flexDirection: 'column', gap: '1rem', scrollbarWidth: 'thin', scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent` }}>
+            {allMessagesToRender.map((msg, i) => (
+              <div key={`message-block-${i}`} ref={messageRefs[i]} style={{ display: 'flex', flexDirection: msg.role === 'user' ? 'row-reverse' : 'row', gap: '0.75rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'), width: msg.isEphemeral ? 'fit-content' : 'auto', alignItems: 'flex-start' }}>
+                {/* Contenedor del icono del usuario */}
+                {msg.role === 'user' && (
                   <div style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      width: '2.5rem',
-                      aspectRatio: '1 / 1',
-                      borderRadius: '50%',
-                      background: 'transparent',
-                      border: `1px solid ${userIconColor}`
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: '2.5rem',
+                    aspectRatio: '1 / 1',
+                    borderRadius: '50%',
+                    background: 'transparent',
+                    border: `1px solid ${userIconColor}`
                   }}>
-                      <User2 size={24} color={userIconColor} />
+                    <User2 size={24} color={userIconColor} />
                   </div>
-              )}
-              {/* Contenedor del icono del asistente */}
-              {msg.role !== 'user' && (
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '0.5rem' }}>
-                  {(i === allMessagesToRender.length - 1 && loading && streamingAssistantText === null) ? null : (
-                    <div style={{ width: '2.25rem', height: '2.25rem', borderRadius: '50%', background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                      <Bot size={24} color={darkMode ? '#fff' : '#000'} />
+                )}
+                {/* Contenedor del icono del asistente */}
+                {msg.role !== 'user' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '0.5rem' }}>
+                    {(i === allMessagesToRender.length - 1 && loading && streamingAssistantText === null) ? null : (
+                      <div style={{ width: '2.25rem', height: '2.25rem', borderRadius: '50%', background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        <Bot size={24} color={darkMode ? '#fff' : '#000'} />
+                      </div>
+                    )}
+                  </div>
+                )}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '100%' }}>
+                  {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', alignSelf: 'flex-end' }}>
+                      {msg.fileAttachments.map((attachment, idx) => (
+                        <div key={`attachment-${i}-${idx}`} style={{ borderRadius: '0.75rem', overflow: 'hidden', backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'), padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem', boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)', border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'), cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default' }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
+                          {attachment.previewUrl && attachment.type.startsWith('image/') ? (
+                            <img src={attachment.previewUrl} alt={`Attached file: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
+                          ) : (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
+                              <Paperclip size={24} color={primaryColor} />
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {msg.isEphemeral ? (
+                    <div style={{ alignSelf: 'center', color: ephemeralMessageColor, fontSize: '0.85rem', padding: '0.2rem 0.5rem', borderRadius: '0.5rem', textAlign: 'center', fontStyle: 'italic', width: '100%', maxWidth: '300px' }}>
+                      <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
+                    </div>
+                  ) : (
+                    (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
+                      <div style={{ background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg, color: msg.role === 'user' ? userBubbleText : assistantBubbleText, padding: '0.75rem 1rem', borderRadius: '1.25rem', borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem', borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem', maxWidth: '100%', boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, position: 'relative', transition: 'all 0.2s ease', fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word' }}>
+                        <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
+                      </div>
+                    )
+                  )}
+                  {msg.role !== 'user' && !msg.isEphemeral && (
+                    <div style={{ alignSelf: 'flex-start', marginTop: '0.5rem' }}>
+                      <MessageActions
+                        messageContent={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')}
+                        messageId={i}
+                        onRegenerate={() => {
+                          const messageToRegenerate = messages[i];
+                          if (messageToRegenerate.originalContent) {
+                            handleRegenerateStream(i, messageToRegenerate.originalContent);
+                          } else {
+                            alert(t('chatActions.noOriginalContentToRegenerate') || "No hay contenido original para regenerar.");
+                          }
+                        }}
+                        onShare={(contentToShare) => { if (navigator.share) { navigator.share({ title: t('thaliaPage.shareTitle') || 'Message from Thalia', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error)); } else { navigator.clipboard.writeText(contentToShare); } }}
+                        currentUserFeedback={msg.userFeedback}
+                        onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback for message ${id}: ${feedback}`); }}
+                        onSaveToBrain={saveToBrain}
+                      />
                     </div>
                   )}
                 </div>
-              )}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '100%' }}>
-                {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end' }}>
-                    {msg.fileAttachments.map((attachment, idx) => (
-                      <div key={`attachment-${i}-${idx}`} style={{ borderRadius: '0.75rem', overflow: 'hidden', backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'), padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem', boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)', border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'), cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default' }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
-                        {attachment.previewUrl && attachment.type.startsWith('image/') ? (
-                          <img src={attachment.previewUrl} alt={`Attached file: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
-                        ) : (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
-                            <Paperclip size={24} color={primaryColor} />
-                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
-                          </div>
-                        )}
+              </div>
+            ))}
+            {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
+              <div key="streaming-message-thalia" style={{ display: 'flex', flexDirection: 'row', gap: '0.75rem', alignSelf: 'flex-start', alignItems: 'flex-start' }}>
+                <div style={{ width: '2.25rem', height: '2.25rem', borderRadius: '50%', background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <Bot size={24} color={darkMode ? '#fff' : '#000'} />
+                </div>
+                <div style={{ background: assistantBubbleBg, color: assistantBubbleText, padding: '0.75rem 1rem', borderRadius: '1.25rem', borderTopLeftRadius: '0.5rem', borderTopRightRadius: '1.25rem', maxWidth: '100%', boxShadow: assistantBubbleShadow, position: 'relative', transition: 'all 0.2s ease', fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word' }}>
+                  <MarkdownMessage text={streamingAssistantText} />
+                </div>
+              </div>
+            )}
+            {loading && streamingAssistantText === null && !showActionModal && !regeneratingMessage && (
+              <div style={{ display: 'flex', flexDirection: 'row', gap: '0.75rem', alignSelf: 'flex-start', alignItems: 'flex-start' }}>
+                <div style={{ width: '2.25rem', height: '2.25rem', borderRadius: '50%', background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <Bot size={24} color={darkMode ? '#fff' : '#000'} />
+                </div>
+                <div style={{ padding: '0.75rem 1.25rem' }}>
+                  <LoadingAnimator
+                    isDarkMode={darkMode}
+                    lightColor="#BE185D"
+                    darkColor="#EC4899"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+          <div style={{ flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', position: 'relative', marginTop: 'auto' }}>
+            <form onSubmit={handleSubmit} style={{ display: 'flex', alignItems: 'flex-end', width: isMobile ? '95%' : '70%', maxWidth: '800px', borderRadius: '2rem', border: `1px solid ${borderColor}`, boxShadow: '0 4px 15px rgba(0,0,0,0.1)', padding: '0.5rem', background: darkMode ? '#2d3748' : '#fff' }}>
+              <input type="file" ref={fileInputRef} onChange={onFileChange} style={{ display: 'none' }} multiple />
+              <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1 }}>
+                {attachedFiles.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', paddingLeft: '0.5rem' }}>
+                    {attachedFiles.map((file, index) => (
+                      <div key={`preview-${index}`} style={{ display: 'flex', alignItems: 'center', padding: '0.4rem 0.6rem', gap: '0.5rem', backgroundColor: darkMode ? '#2d3748' : '#fff', border: `1px solid ${modalBorder}`, borderRadius: '0.5rem', maxWidth: '100%', boxShadow: '0 2px 8px rgba(0,0,0,0.1)' }}>
+                        {file.type.startsWith('image/') && attachedFilePreviews[index] ? (<img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />) : (<Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />)}
+                        <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
+                        <button type="button" onClick={() => { setAttachedFiles(prev => prev.filter((_, i) => i !== index)); setAttachedFilePreviews(prev => prev.filter((_, i) => i !== index)); }} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }} title="Remove attachment">
+                          <XCircle size={14} />
+                        </button>
                       </div>
                     ))}
                   </div>
                 )}
-                {msg.isEphemeral ? (
-                  <div style={{ alignSelf: 'center', color: ephemeralMessageColor, fontSize: '0.85rem', padding: '0.2rem 0.5rem', borderRadius: '0.5rem', textAlign: 'center', fontStyle: 'italic', width: '100%', maxWidth: '300px' }}>
-                    <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
-                  </div>
-                ) : (
-                  (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
-                    <div style={{ background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg, color: msg.role === 'user' ? userBubbleText : assistantBubbleText, padding: '0.75rem 1rem', borderRadius: '1.25rem', borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem', borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem', maxWidth: '100%', boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow, position: 'relative', transition: 'all 0.2s ease', fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word' }}>
-                      <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
-                    </div>
-                  )
-                )}
-                {msg.role !== 'user' && !msg.isEphemeral && (
-                  <div style={{ alignSelf: 'flex-start', marginTop: '0.5rem' }}>
-                    <MessageActions
-                      messageContent={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')}
-                      messageId={i}
-                      // Se cambia la lógica del onRegenerate para llamar a la nueva función
-                      onRegenerate={() => {
-                        const messageToRegenerate = messages[i];
-                        if (messageToRegenerate.originalContent) {
-                          handleRegenerateStream(i, messageToRegenerate.originalContent);
-                        } else {
-                          // Manejar el caso si no hay contenido original, aunque con los cambios esto no debería pasar
-                          alert(t('chatActions.noOriginalContentToRegenerate') || "No hay contenido original para regenerar.");
-                        }
-                      }}
-                      onShare={(contentToShare) => {
-                        if (navigator.share) {
-                          navigator.share({ title: t('thaliaPage.shareTitle') || 'Message from Thalia', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error));
-                        } else {
-                          navigator.clipboard.writeText(contentToShare);
-                        }
-                      }}
-                      currentUserFeedback={msg.userFeedback}
-                      onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback for message ${id}: ${feedback}`); }}
-                      onSaveToBrain={saveToBrain}
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-          ))}
-          {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
-            <div key="streaming-message-thalia" style={{ display: 'flex', flexDirection: 'row', gap: '0.75rem', alignSelf: 'flex-start', alignItems: 'flex-start' }}>
-              <div style={{ width: '2.25rem', height: '2.25rem', borderRadius: '50%', background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <Bot size={24} color={darkMode ? '#fff' : '#000'} />
-              </div>
-              <div style={{ background: assistantBubbleBg, color: assistantBubbleText, padding: '0.75rem 1rem', borderRadius: '1.25rem', borderTopLeftRadius: '0.5rem', borderTopRightRadius: '1.25rem', maxWidth: '100%', boxShadow: assistantBubbleShadow, position: 'relative', transition: 'all 0.2s ease', fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word' }}>
-                <MarkdownMessage text={streamingAssistantText} />
-              </div>
-            </div>
-          )}
-          {loading && streamingAssistantText === null && !showActionModal && (
-            <div style={{ display: 'flex', flexDirection: 'row', gap: '0.75rem', alignSelf: 'flex-start', alignItems: 'flex-start' }}>
-              <div style={{ width: '2.25rem', height: '2.25rem', borderRadius: '50%', background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <Bot size={24} color={darkMode ? '#fff' : '#000'} />
-              </div>
-              <div style={{ padding: '0.75rem 1.25rem' }}>
-                <LoadingAnimator
-                  isDarkMode={darkMode}
-                  lightColor="#BE185D"
-                  darkColor="#EC4899"
-                />
-              </div>
-            </div>
-          )}
-        </div>
-        <form onSubmit={handleSubmit} style={{ flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', gap: '0.5rem', alignItems: 'flex-start', borderTop: `1px solid ${borderColor}`, width: '100%', position: 'relative', marginTop: 'auto' }}>
-          <input type="file" ref={fileInputRef} onChange={onFileChange} style={{ display: 'none' }} multiple />
-          {attachedFiles.length > 0 && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem' }}>
-              {attachedFiles.map((file, index) => (
-                <div key={`preview-${index}`} style={{ display: 'flex', alignItems: 'center', padding: '0.4rem 0.6rem', gap: '0.5rem', backgroundColor: darkMode ? '#2d3748' : '#fff', border: `1px solid ${modalBorder}`, borderRadius: '0.5rem', maxWidth: isMobile ? '80%' : '350px', boxShadow: '0 2px 8px rgba(0,0,0,0.1)' }}>
-                  {file.type.startsWith('image/') && attachedFilePreviews[index] ? (<img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />) : (<Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />)}
-                  <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
-                  <button type="button" onClick={() => { setAttachedFiles(prev => prev.filter((_, i) => i !== index)); setAttachedFilePreviews(prev => prev.filter((_, i) => i !== index)); }} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }} title="Remove attachment">
-                    <XCircle size={14} />
+                <div style={{ display: 'flex', alignItems: 'flex-end', width: '100%' }}>
+                  <button type="button" onClick={() => setShowAttachModal(!showAttachModal)} style={{ background: 'none', border: 'none', color: textColor, padding: '0.6rem', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'background-color 0.2s ease', flexShrink: 0 }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'} title="Attach file">
+                    <Plus size={24} />
                   </button>
-                </div>
-              ))}
-            </div>
-          )}
-          <div style={{ display: 'flex', width: '100%', gap: '0.75rem', alignItems: 'flex-end' }}>
-            <button type="button" onClick={() => setShowAttachModal(!showAttachModal)} style={{ background: 'none', border: 'none', color: textColor, padding: '0.6rem', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'background-color 0.2s ease', flexShrink: 0 }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'} title="Attach file">
-              <Paperclip size={24} />
-            </button>
-            <textarea ref={inputRef} name="msg" placeholder={t('thaliaPage.typeQuestionPlaceholder')} disabled={loading || !!showActionModal || !!regeneratingMessage} rows={1} style={{ flex: 1, padding: '1rem 1.25rem', borderRadius: '1.5rem', border: `1px solid ${borderColor}`, fontSize: '1rem', backgroundColor: darkMode ? '#2d3748' : '#fff', color: textColor, boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)', outline: 'none', resize: 'none', minHeight: '2.8rem', maxHeight: '150px', overflowY: 'auto', scrollbarWidth: 'thin', scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent` }} onFocus={e => { e.target.style.borderColor = primaryColor; e.target.style.boxShadow = `0 0 0 3px ${primaryColor}40`; }} onBlur={e => { e.target.style.borderColor = borderColor; e.target.style.boxShadow = 'inset 0 1px 3px rgba(0,0,0,0.05)'; }} onInput={(e) => { const target = e.target as HTMLTextAreaElement; target.style.height = 'auto'; target.style.height = `${target.scrollHeight}px`; }} onKeyDown={handleKeyDown} />
-            <button
+                  <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: '0.5rem', paddingRight: '0.5rem' }}>
+                    {inputValue.trim().length === 0 && (
+                      <span style={{ fontSize: '1rem', color: textColor, opacity: 0.7, position: 'absolute', left: '0', pointerEvents: 'none', paddingLeft: '0.5rem', transition: 'opacity 0.2s ease' }}>
+                        {t('thaliaPage.typeQuestionPlaceholder')}
+                      </span>
+                    )}
+                    <textarea ref={inputRef} name="msg" placeholder="" disabled={loading || !!showActionModal || !!regeneratingMessage} rows={1} style={{ width: '100%', flex: 1, padding: '1rem 0', borderRadius: '1.5rem', border: 'none', fontSize: '1rem', backgroundColor: 'transparent', color: textColor, outline: 'none', resize: 'none', minHeight: '2.8rem', maxHeight: '150px', overflowY: 'auto', scrollbarWidth: 'thin', scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent` }} onInput={(e) => { const target = e.target as HTMLTextAreaElement; setInputValue(target.value); target.style.height = 'auto'; target.style.height = `${target.scrollHeight}px`; }} onKeyDown={handleKeyDown} />
+                  </div>
+                  <button
   type="button"
-  onClick={() => {
-    if (loading || streamingAssistantText !== null || regeneratingMessage) {
-      handleCancelResponse();
-    } else {
-      // Usamos un evento ficticio para llamar a handleSubmit
-      handleSubmit({ preventDefault: () => {} } as React.FormEvent);
-    }
-  }}
+  onClick={() => { if (loading || streamingAssistantText !== null || regeneratingMessage) { handleCancelResponse(); } else { handleSubmit({ preventDefault: () => {} } as React.FormEvent); } }}
   disabled={!!showActionModal || !!regeneratingMessage}
   style={{
-    background: thaliaGradient,
+    background: thaliaGradient, // Mantenemos el degradado de Tariq
     color: '#fff',
     border: 'none',
     padding: '0.8rem',
-    borderRadius: loading || streamingAssistantText !== null || regeneratingMessage ? '0.75rem' : '50%',
+    borderRadius: '50%', // <-- ESTILO DINÁMICO
     width: '48px',
     height: '48px',
     display: 'flex',
@@ -1012,29 +1028,41 @@ export default function ThaliaPage() {
   onMouseDown={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)'; }}
   onMouseUp={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
 >
-  {loading || streamingAssistantText !== null || regeneratingMessage ? (<div style={{ width: '20px', height: '20px', backgroundColor: 'white', borderRadius: '2px' }} />) : (<Send size={22} />)}
+  {loading || streamingAssistantText !== null || regeneratingMessage ? (<Square size={22} fill="white" strokeWidth={0} />) : (<Send size={22} />)}
 </button>
+                </div>
+              </div>
+            </form>
+            {showAttachModal && (
+              <div style={{ position: 'absolute', bottom: 'calc(100% + 10px)', left: isMobile ? '2.5%' : '15%', transform: isMobile ? 'none' : 'translateX(0)', backgroundColor: modalBg, border: `1px solid ${modalBorder}`, borderRadius: '0.75rem', boxShadow: '0 4px 15px rgba(0,0,0,0.2)', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', zIndex: 101, minWidth: '160px', animation: 'fadeInUp 0.3s forwards' }}>
+                <style>{`@keyframes fadeInUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }`}</style>
+                <button onClick={() => handleAttachFile('image')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                  <Image size={20} /> Imágenes
+                </button>
+                <button onClick={() => handleAttachFile('drive')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                  <Paperclip size={20} /> Añadir desde Drive
+                </button>
+                <button onClick={() => handleAttachFile('web')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                  <Sparkles size={20} /> Búsqueda por internet
+                </button>
+                <button onClick={() => handleAttachFile('generate')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                  <Image size={20} /> Generar Imagen
+                </button>
+              </div>
+            )}
           </div>
-          {showAttachModal && (
-            <div style={{ position: 'absolute', bottom: 'calc(100% + 10px)', left: '0', backgroundColor: modalBg, border: `1px solid ${modalBorder}`, borderRadius: '0.75rem', boxShadow: '0 4px 15px rgba(0,0,0,0.2)', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', zIndex: 101, minWidth: '160px', animation: 'fadeInUp 0.3s forwards' }}>
-              <style>{`@keyframes fadeInUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }`}</style>
-              <button onClick={() => handleAttachFile('image')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-                <Image size={20} /> Imágenes
-              </button>
-            </div>
-          )}
-        </form>
-      </section>
-      <ActionModalManager modalState={showActionModal} onModalAction={handleModalCloseAndAssistantResponse} t={t} />
-      {selectedImage && (
-        <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.85)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 200, backdropFilter: 'blur(5px)', animation: 'fadeIn 0.3s forwards' }} onClick={() => setSelectedImage(null)}>
-          <style>{`@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } } @keyframes zoomIn { from { transform: scale(0.9); opacity: 0.8; } to { transform: scale(1); opacity: 1; } }`}</style>
-          <img src={selectedImage} alt="Image preview" style={{ maxWidth: '90%', maxHeight: '90%', objectFit: 'contain', borderRadius: '0.75rem', boxShadow: '0 8px 30px rgba(0,0,0,0.5)', animation: 'zoomIn 0.3s forwards' }} onClick={(e) => e.stopPropagation()} />
-          <button onClick={() => setSelectedImage(null)} style={{ position: 'absolute', top: isMobile ? '10px' : '20px', right: isMobile ? '10px' : '20px', background: 'rgba(255, 255, 255, 0.2)', border: 'none', borderRadius: '50%', padding: '10px', cursor: 'pointer', color: '#fff', fontSize: '1.5rem', display: 'flex', justifyContent: 'center', alignItems: 'center', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.4)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.2)'}>
-            <XCircle size={30} />
-          </button>
-        </div>
-      )}
-    </div>
+        </section>
+        <ActionModalManager modalState={showActionModal} onModalAction={handleModalCloseAndAssistantResponse} t={t} />
+        {selectedImage && (
+          <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.85)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 200, backdropFilter: 'blur(5px)', animation: 'fadeIn 0.3s forwards' }} onClick={() => setSelectedImage(null)}>
+            <style>{`@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } } @keyframes zoomIn { from { transform: scale(0.9); opacity: 0.8; } to { transform: scale(1); opacity: 1; } }`}</style>
+            <img src={selectedImage} alt="Vista previa de la imagen" style={{ maxWidth: '90%', maxHeight: '90%', objectFit: 'contain', borderRadius: '0.75rem', boxShadow: '0 8px 30px rgba(0,0,0,0.5)', animation: 'zoomIn 0.3s forwards' }} onClick={(e) => e.stopPropagation()} />
+            <button onClick={() => setSelectedImage(null)} style={{ position: 'absolute', top: isMobile ? '10px' : '20px', right: isMobile ? '10px' : '20px', background: 'rgba(255, 255, 255, 0.2)', border: 'none', borderRadius: '50%', padding: '10px', cursor: 'pointer', color: '#fff', fontSize: '1.5rem', display: 'flex', justifyContent: 'center', alignItems: 'center', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.4)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.2)'}>
+              <XCircle size={30} />
+            </button>
+          </div>
+        )}
+      </div>
+    </>
   );
 }

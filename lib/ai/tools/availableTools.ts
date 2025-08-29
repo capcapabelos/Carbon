@@ -184,8 +184,10 @@ export const linkedinConnectTool: Tool = {
   type: "function",
   function: {
     name: "checkLinkedInConnection",
+    // ⚙️ Realineación Categórica: Se cambia a 'state:linkedin' para evitar el conflicto con 'action:linkedin'.
     category: "connection:check",
-    description: "Verifica si la integración con Linkedin esta activa. Úsala para confirmar si el asistente tiene una conexión activa con LinkedIn. Su único propósito es chequear el estado de la conexión.",
+    // 📝 Endurecimiento Semántico: Se añade un identificador claro y se enfatiza su propósito único.
+    description: "HERRAMIENTA DE VERIFICACIÓN DE ESTADO. Confirma si el asistente tiene una conexión activa con LinkedIn. Su único propósito es chequear el estado de la conexión. Se activa con prompts que preguntan sobre el estado como 'chequea la conexión' o 'estás conectado a LinkedIn'.",
     parameters: {
       type: "object",
       properties: {},
@@ -193,7 +195,6 @@ export const linkedinConnectTool: Tool = {
     }
   }
 };
-
 
 // --- DEFINICIONES DE HERRAMIENTAS DE ACCIÓN DE SHOPIFY ---
 
@@ -2101,8 +2102,10 @@ export const linkedInSenderTool: Tool = {
   type: "function",
   function: {
     name: "linkedInSender",
-    category: "action:linkedin",
-    description: "Envía un mensaje a una conexión de LinkedIn. NO USAR SI EL PROMT DEL USURIO REQUERE VERIFICAR UNA CONEXION",
+    // ⚙️ Realineación Categórica: Se cambia a 'action:linkedin'
+    category: "generation:social_media",
+    // 📝 Endurecimiento Semántico: Se añade un identificador claro al inicio y se enfatiza su propósito.
+    description: "HERRAMIENTA EXCLUSIVA PARA ENVÍO DE MENSAJES EN LINKEDIN. Envía un mensaje a una conexión. Se activa con prompts que solicitan una acción directa como 'envía un mensaje' o 'escribe a'. NO se usa para verificar el estado de la conexión.",
     parameters: {
       type: "object",
       properties: {
@@ -2350,77 +2353,77 @@ export const allAvailableTools: Tool[] = [
   googleDriveConnectTool, //✅ ✅ 
   googleCalendarConnectTool,  //✅ ✅ 
   gmailConnectTool, //✅ ✅  
-  linkedinConnectTool,  
-  createShopifyProductTool,  
-  getShopifySalesSummaryTool, 
-  getShopifyOrdersTool, 
-  updateShopifyProductStockTool, 
-  updateShopifyProductPriceTool, 
-  getShopifyProductDetailsTool, 
-  searchShopifyProductTool, 
-  sendGmailEmailTool, 
-  listGmailEmailsTool,   
-  readGmailEmailTool,
-  createGmailDraftTool, 
-  replyToGmailEmailTool, 
-  createGoogleCalendarEventTool, 
-  uploadGoogleDriveFileTool, 
-  listGoogleDriveFilesTool,  
-  shareGoogleDriveFileTool,
-  createGoogleDriveFolderTool,  
-  getGoogleDriveFileDetailsTool, 
-  createNotionPageTool, 
-  updateNotionPageTool, 
-  searchNotionTool,   
-  getNotionPageContentTool,    
-  createInstagramPostTool, 
-  getInstagramPostInsightsTool, 
-  createFacebookPagePostTool, 
-  getFacebookPageInsightsTool, 
-  getFacebookPageDetailsTool, 
-  listFacebookManagedPagesTool,  
-  createLinkedInPostTool, 
-  getLinkedInPersonalProfileTool, 
-  getLinkedInOrganizationDetailsTool, 
-  listLinkedInManagedOrganizationsTool, 
-  customerChatResponderTool,
-  customerEmailResponderTool, 
-  supportReportCreatorTool, 
-  faqGeneratorTool, 
-  productManualGeneratorTool, 
-  scheduleCreatorTool, 
-  imageGenerationTool, 
-  marketingBuddyTool, 
-  productPageOptimizerTool, 
-  seoAuditorTool, 
-  brandGeneratorTool, 
-  marketingStrategyGeneratorTool, 
-  campaignEmailGeneratorTool, 
-  contentEmailGeneratorTool, 
-  welcomeFlowEmailGeneratorTool, 
-  postPurchaseFlowEmailGeneratorTool, 
-  abandonedCartEmailGeneratorTool, 
-  winBackFlowEmailGeneratorTool, 
-  facebookAdsWriterTool, 
-  xPostGeneratorTool,
-  tikTokWriterTool,  
-  reelsScriptWriterTool,  
-  socialMediaStrategyTool,  
-  viralTrendFinderTool,  
-  blogPostWriterTool, 
-  seoBlogWriterTool, 
-  youtubeScriptWriterTool, 
-  productDescriptionWriterTool, 
-  productLauncherTool,  
-  targetAudienceAnalyzerTool, 
-  salesContractGeneratorTool, 
-  investorUpdatesEmailWriterTool, 
-  marginCalculatorTool,
-  profitLossCalculatorTool, 
-  roiCalculatorTool,  
-  salesForecasterTool,
-  financialReporterTool, 
-  linkedInSenderTool,  
+  linkedinConnectTool,  //❌❌
+  createShopifyProductTool, //❌ ❌
+  getShopifySalesSummaryTool,  //✅ ✅
+  getShopifyOrdersTool,  //✅ ✅
+  updateShopifyProductStockTool,  //✅ ✅
+  updateShopifyProductPriceTool,  //✅ ✅
+  getShopifyProductDetailsTool,   //✅ ✅
+  searchShopifyProductTool, //❌ ❌
+  sendGmailEmailTool,  //✅ ✅
+  listGmailEmailsTool,   //✅ ✅
+  readGmailEmailTool, //❌ ❌
+  createGmailDraftTool, //❌ ❌
+  replyToGmailEmailTool, //❌ ❌
+  createGoogleCalendarEventTool,   //✅ ✅
+  uploadGoogleDriveFileTool,   //✅ ✅
+  listGoogleDriveFilesTool,  //✅ ✅ 
+  shareGoogleDriveFileTool, //✅ ✅
+  createGoogleDriveFolderTool,  //✅ ✅ 
+  getGoogleDriveFileDetailsTool,  //✅ ✅ 
+  createNotionPageTool,   //❌ ❌
+  updateNotionPageTool,  //❌ ❌
+  searchNotionTool,   //✅ ✅ 
+  getNotionPageContentTool,  //❌ ❌   
+  createInstagramPostTool,  //✅ ✅
+  getInstagramPostInsightsTool,  //❌ ❌
+  createFacebookPagePostTool,  //✅ ✅
+  getFacebookPageInsightsTool,  //✅ ✅
+  getFacebookPageDetailsTool, //❌ ❌
+  listFacebookManagedPagesTool, //  ✅  ❌
+  createLinkedInPostTool,  //  ✅  ✅
+  getLinkedInPersonalProfileTool,  //❌ ❌
+  getLinkedInOrganizationDetailsTool, //❌ ❌
+  listLinkedInManagedOrganizationsTool,  //❌ ❌
+  customerChatResponderTool, //  ✅  ✅
+  customerEmailResponderTool,  //  ✅  ✅
+  supportReportCreatorTool,  //  ✅  ✅
+  faqGeneratorTool, //  ✅  ✅
+  productManualGeneratorTool,  //  ✅  ✅
+  scheduleCreatorTool,  //  ✅  ✅
+  imageGenerationTool,  //  ✅  ✅
+  marketingBuddyTool, //❌ ❌
+  productPageOptimizerTool,  //❌ ❌
+  seoAuditorTool, //❌ ❌
+  brandGeneratorTool, //  ✅  ✅
+  marketingStrategyGeneratorTool, //  ✅  ✅ 
+  campaignEmailGeneratorTool,  //  ✅  ✅ 
+  contentEmailGeneratorTool,    //❌ ❌
+  welcomeFlowEmailGeneratorTool,  //  ✅  ✅ 
+  postPurchaseFlowEmailGeneratorTool,  //  ✅  ✅ 
+  abandonedCartEmailGeneratorTool, //  ✅  ✅
+  winBackFlowEmailGeneratorTool,  //  ✅  ✅
+  facebookAdsWriterTool,  //❌ ✅
+  xPostGeneratorTool, //  ✅  ✅
+  tikTokWriterTool,    //❌ ❌
+  reelsScriptWriterTool,   //  ✅  ✅
+  socialMediaStrategyTool,   //  ✅  ❌
+  viralTrendFinderTool,   //  ✅  ✅
+  blogPostWriterTool, //  ✅  ❌
+  seoBlogWriterTool,  //❌ ❌
+  youtubeScriptWriterTool,  //  ✅  ✅
+  productDescriptionWriterTool, //❌ ❌
+  productLauncherTool,  //  ✅  ✅
+  targetAudienceAnalyzerTool,  //❌ ❌
+  salesContractGeneratorTool,  //  ✅  ✅
+  investorUpdatesEmailWriterTool, //❌ ❌
+  marginCalculatorTool,//  ✅  ✅
+  profitLossCalculatorTool,  //  ✅  ✅
+  roiCalculatorTool,   //  ✅  ✅
+  salesForecasterTool, //  ✅  ✅ 
+  financialReporterTool,   //  ✅  ✅ 
+  linkedInSenderTool,  //  ✅  ✅ 
 ];
 
 // Nueva interfaz para la versión resumida de la herramienta

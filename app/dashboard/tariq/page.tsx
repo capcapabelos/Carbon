@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle, User2, Bot } from 'lucide-react';
+import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle, User2, Bot, Plus, Square } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -231,6 +231,7 @@ export default function TariqPage() {
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [inputValue, setInputValue] = useState('');
 
   // Estado para la regeneración
   const [regeneratingMessage, setRegeneratingMessage] = useState<{ id: number; content: string } | null>(null);
@@ -266,7 +267,6 @@ export default function TariqPage() {
     };
   }, []);
 
-  // --- LÓGICA DE SCROLL CORREGIDA Y UNIFICADA ---
   useEffect(() => {
     const scrollContainer = scrollRef.current;
     if (scrollContainer) {
@@ -335,48 +335,50 @@ export default function TariqPage() {
     setAttachedFiles(newFiles);
   };
 
-  const handleAttachFile = (fileType: 'image' | 'document') => {
+  const handleAttachFile = (fileType: 'image' | 'drive' | 'web' | 'generate') => {
     setShowAttachModal(false);
     if (fileInputRef.current) {
       fileInputRef.current.multiple = true;
       switch (fileType) {
         case 'image':
           fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
+          fileInputRef.current.click();
           break;
-        case 'document':
-          fileInputRef.current.accept = '.pdf,.doc,.docx,.txt,.csv,.xlsx';
+        case 'drive':
+          alert('Función de "Añadir desde Drive" en desarrollo.');
+          break;
+        case 'web':
+          alert('Función de "Búsqueda por internet" en desarrollo.');
+          break;
+        case 'generate':
+          alert('Función de "Generar Imagen" en desarrollo.');
           break;
       }
-      fileInputRef.current.click();
     }
   };
 
   const handleCancelResponse = () => {
-    // 1. Lógica actual de pausa (NO TOCAR)
     if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-        setLoading(false);
-        setStreamingAssistantText(null);
+      abortControllerRef.current.abort();
+      setLoading(false);
+      setStreamingAssistantText(null);
     }
     if (regeneratingMessage) {
-        setRegeneratingMessage(null);
-        setMessages(prev => prev.map((msg, i) => i === regeneratingMessage.id ? { ...msg, content: regeneratingMessage.content } : msg));
+      setRegeneratingMessage(null);
+      setMessages(prev => prev.map((msg, i) => i === regeneratingMessage.id ? { ...msg, content: regeneratingMessage.content } : msg));
     }
-
-    // 2. ✨ AÑADIR ESTA LÓGICA: Devolver el mensaje del usuario al input ✨
     const lastUserMessage = messages.findLast(m => m.role === 'user');
     if (lastUserMessage && inputRef.current) {
-        const userQueryText = typeof lastUserMessage.content === 'string'
-            ? lastUserMessage.content
-            : lastUserMessage.content.map(part => (part as { text: string }).text).join(' ');
-
-        inputRef.current.value = userQueryText;
-        inputRef.current.style.height = 'auto';
-        inputRef.current.style.height = `${inputRef.current.scrollHeight}px`;
-        inputRef.current.focus();
+      const userQueryText = typeof lastUserMessage.content === 'string'
+        ? lastUserMessage.content
+        : lastUserMessage.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ');
+      setInputValue(userQueryText);
+      inputRef.current.value = userQueryText;
+      inputRef.current.style.height = 'auto';
+      inputRef.current.style.height = `${inputRef.current.scrollHeight}px`;
+      inputRef.current.focus();
     }
-};
-
+  };
 
   const handleModalCloseAndAssistantResponse = async (
     status: 'confirmed' | 'cancelled',
@@ -524,7 +526,6 @@ export default function TariqPage() {
       contentParts.push({ type: 'text', text: trimmedValue });
     }
 
-    // --- INICIO DE LA IMPLEMENTACIÓN QUIRÚRGICA ---
     if (attachedFiles.length > 0) {
       const fileReadingPromises = attachedFiles.map(file => {
         return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
@@ -562,7 +563,6 @@ export default function TariqPage() {
         return;
       }
     }
-    // --- FIN DE LA IMPLEMENTACIÓN QUIRÚRGICA ---
 
     userMessage = {
       role: 'user',
@@ -629,7 +629,6 @@ export default function TariqPage() {
           }
         };
         await readStream();
-        // Guardamos el contenido original para la regeneración
         setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
         setStreamingAssistantText(null);
         setLoading(false);
@@ -676,20 +675,33 @@ export default function TariqPage() {
     let currentText = '';
     let i = 0;
   
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+  
     const streamWord = () => {
-      if (i < words.length && abortControllerRef.current?.signal.aborted !== true) {
+      if (i < words.length && controller.signal.aborted !== true) {
         currentText += (i > 0 ? ' ' : '') + words[i];
         setStreamingAssistantText(currentText);
         i++;
         setTimeout(streamWord, 50); // Simula el streaming con un retraso de 50ms por palabra
       } else {
-        // 2. Cuando el streaming termine, añadir el mensaje completo de nuevo
-        if (currentText.length > 0) {
-          setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
+        // Si se aborta, no se añade el mensaje completo
+        if (controller.signal.aborted) {
+          if (currentText.length > 0) {
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
+          } else {
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('tariqPage.responseStopped'), isEphemeral: true, originalContent: t('tariqPage.responseStopped') }]);
+          }
+        } else {
+          // Si termina normalmente, se añade el mensaje completo
+          if (currentText.length > 0) {
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
+          }
         }
         setStreamingAssistantText(null);
         setLoading(false);
         setRegeneratingMessage(null);
+        abortControllerRef.current = null;
       }
     };
   
@@ -707,6 +719,7 @@ export default function TariqPage() {
     setSelectedImage(null);
     setShowActionModal(null);
     setRegeneratingMessage(null);
+    setInputValue('');
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -732,10 +745,10 @@ export default function TariqPage() {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       if (!loading && !streamingAssistantText && !regeneratingMessage) {
-          handleSubmit(e as unknown as React.FormEvent);
+        handleSubmit(e as unknown as React.FormEvent);
       }
     }
-};
+  };
 
   if (!isLoaded) {
     return (
@@ -821,20 +834,20 @@ export default function TariqPage() {
           {allMessagesToRender.map((msg, i) => (
             <div key={`message-block-${i}`} ref={messageRefs[i]} style={{ display: 'flex', flexDirection: msg.role === 'user' ? 'row-reverse' : 'row', gap: '0.75rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'), width: msg.isEphemeral ? 'fit-content' : 'auto', alignItems: 'flex-start' }}>
               {/* Contenedor del icono del usuario */}
-             {msg.role === 'user' && (
-                 <div style={{
-                     display: 'flex',
-                     alignItems: 'center',
-                     justifyContent: 'center',
-                     width: '2.5rem',
-                     aspectRatio: '1 / 1',
-                     borderRadius: '50%',
-                     background: 'transparent',
-                     border: `1px solid ${userIconColor}`
-                 }}>
-                     <User2 size={24} color={userIconColor} />
-                 </div>
-             )}
+              {msg.role === 'user' && (
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: '2.5rem',
+                  aspectRatio: '1 / 1',
+                  borderRadius: '50%',
+                  background: 'transparent',
+                  border: `1px solid ${userIconColor}`
+                }}>
+                  <User2 size={24} color={userIconColor} />
+                </div>
+              )}
 
               {/* Contenedor del icono del asistente */}
               {msg.role !== 'user' && (
@@ -879,13 +892,11 @@ export default function TariqPage() {
                     <MessageActions
                       messageContent={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')}
                       messageId={i}
-                      // Se cambia la lógica del onRegenerate para llamar a la nueva función
                       onRegenerate={() => {
                         const messageToRegenerate = messages[i];
                         if (messageToRegenerate.originalContent) {
                           handleRegenerateStream(i, messageToRegenerate.originalContent);
                         } else {
-                          // Manejar el caso si no hay contenido original, aunque con los cambios esto no debería pasar
                           alert(t('chatActions.noOriginalContentToRegenerate') || "No hay contenido original para regenerar.");
                         }
                       }}
@@ -925,74 +936,143 @@ export default function TariqPage() {
           )}
         </div>
 
-        <form onSubmit={handleSubmit} style={{ flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', gap: '0.5rem', alignItems: 'flex-start', borderTop: `1px solid ${borderColor}`, width: '100%', position: 'relative', marginTop: 'auto' }}>
-          <input type="file" ref={fileInputRef} onChange={onFileChange} style={{ display: 'none' }} multiple />
-          {attachedFiles.length > 0 && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem' }}>
-              {attachedFiles.map((file, index) => (
-                <div key={`preview-${index}`} style={{ display: 'flex', alignItems: 'center', padding: '0.4rem 0.6rem', gap: '0.5rem', backgroundColor: darkMode ? '#2d3748' : '#fff', border: `1px solid ${modalBorder}`, borderRadius: '0.5rem', maxWidth: isMobile ? '80%' : '350px', boxShadow: '0 2px 8px rgba(0,0,0,0.1)' }}>
-                  {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
-                    <img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />
-                  ) : (
-                    <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
-                  )}
-                  <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
-                  <button type="button" onClick={() => { setAttachedFiles(prev => prev.filter((_, i) => i !== index)); setAttachedFilePreviews(prev => prev.filter((_, i) => i !== index)); }} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }} title="Remove attachment">
-                    <XCircle size={14} />
-                  </button>
+        <div style={{ flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', position: 'relative', marginTop: 'auto' }}>
+          <form onSubmit={handleSubmit} style={{ display: 'flex', alignItems: 'flex-end', width: isMobile ? '95%' : '70%', maxWidth: '800px', borderRadius: '2rem', border: `1px solid ${borderColor}`, boxShadow: '0 4px 15px rgba(0,0,0,0.1)', padding: '0.5rem', background: darkMode ? '#2d3748' : '#fff' }}>
+            <input type="file" ref={fileInputRef} onChange={onFileChange} style={{ display: 'none' }} multiple />
+            <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1 }}>
+              {attachedFiles.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', paddingLeft: '0.5rem' }}>
+                  {attachedFiles.map((file, index) => (
+                    <div key={`preview-${index}`} style={{ display: 'flex', alignItems: 'center', padding: '0.4rem 0.6rem', gap: '0.5rem', backgroundColor: darkMode ? '#2d3748' : '#fff', border: `1px solid ${modalBorder}`, borderRadius: '0.5rem', maxWidth: '100%', boxShadow: '0 2px 8px rgba(0,0,0,0.1)' }}>
+                      {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
+                        <img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />
+                      ) : (
+                        <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
+                      )}
+                      <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
+                      <button type="button" onClick={() => { setAttachedFiles(prev => prev.filter((_, i) => i !== index)); setAttachedFilePreviews(prev => prev.filter((_, i) => i !== index)); }} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }} title="Remove attachment">
+                        <XCircle size={14} />
+                      </button>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              )}
+              <div style={{ display: 'flex', alignItems: 'flex-end', width: '100%' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowAttachModal(!showAttachModal)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: textColor,
+                    padding: '0.6rem',
+                    borderRadius: '50%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    transition: 'background-color 0.2s ease',
+                    flexShrink: 0
+                  }}
+                  onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+                  onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                  title="Attach file"
+                >
+                  <Plus size={24} />
+                </button>
+                <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: '0.5rem', paddingRight: '0.5rem' }}>
+                  {inputValue.trim().length === 0 && (
+                    <span style={{ fontSize: '1rem', color: textColor, opacity: 0.7, position: 'absolute', left: '0', pointerEvents: 'none', paddingLeft: '0.5rem', transition: 'opacity 0.2s ease' }}>
+                      {t('Pregunta a Tariq')}
+                    </span>
+                  )}
+                  <textarea
+                    ref={inputRef}
+                    name="msg"
+                    placeholder=""
+                    disabled={loading || !!showActionModal || !!regeneratingMessage}
+                    rows={1}
+                    style={{
+                      width: '100%',
+                      flex: 1,
+                      padding: '1rem 0',
+                      borderRadius: '1.5rem',
+                      border: 'none',
+                      fontSize: '1rem',
+                      backgroundColor: 'transparent',
+                      color: textColor,
+                      outline: 'none',
+                      resize: 'none',
+                      minHeight: '2.8rem',
+                      maxHeight: '150px',
+                      overflowY: 'auto',
+                      scrollbarWidth: 'thin',
+                      scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
+                      textAlign: 'left'
+                    }}
+                    onInput={(e) => {
+                      const target = e.target as HTMLTextAreaElement;
+                      setInputValue(target.value);
+                      target.style.height = 'auto';
+                      target.style.height = `${target.scrollHeight}px`;
+                    }}
+                    onKeyDown={handleKeyDown}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (loading || streamingAssistantText !== null || regeneratingMessage) {
+                      handleCancelResponse();
+                    } else {
+                      handleSubmit({ preventDefault: () => { } } as React.FormEvent);
+                    }
+                  }}
+                  disabled={!!showActionModal || !!regeneratingMessage}
+                  style={{
+                    background: tariqGradient,
+                    color: '#fff',
+                    border: 'none',
+                    padding: '0.8rem',
+                    borderRadius: '50%',
+                    width: '48px',
+                    height: '48px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: !!showActionModal || !!regeneratingMessage ? 'not-allowed' : 'pointer',
+                    boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+                    transition: 'all 0.2s ease',
+                    flexShrink: 0
+                  }}
+                  onMouseEnter={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
+                  onMouseLeave={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1)'; }}
+                  onMouseDown={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)'; }}
+                  onMouseUp={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
+                >
+                  {loading || streamingAssistantText !== null || regeneratingMessage ? (<Square size={22} fill="white" strokeWidth={0} />) : (<Send size={22} />)}
+                </button>
+              </div>
             </div>
-          )}
-          <div style={{ display: 'flex', width: '100%', gap: '0.75rem', alignItems: 'flex-end' }}>
-            <button type="button" onClick={() => setShowAttachModal(!showAttachModal)} style={{ background: 'none', border: 'none', color: textColor, padding: '0.6rem', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'background-color 0.2s ease', flexShrink: 0 }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'} title="Attach file">
-              <Paperclip size={24} />
-            </button>
-            <textarea ref={inputRef} name="msg" placeholder={t('tariqPage.typeQuestionPlaceholder')} disabled={loading || !!showActionModal || !!regeneratingMessage} rows={1} style={{ flex: 1, padding: '1rem 1.25rem', borderRadius: '1.5rem', border: `1px solid ${borderColor}`, fontSize: '1rem', backgroundColor: darkMode ? '#2d3748' : '#fff', color: textColor, boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)', outline: 'none', resize: 'none', minHeight: '2.8rem', maxHeight: '150px', overflowY: 'auto', scrollbarWidth: 'thin', scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent` }} onFocus={e => { e.target.style.borderColor = primaryColor; e.target.style.boxShadow = `0 0 0 3px ${primaryColor}40`; }} onBlur={e => { e.target.style.borderColor = borderColor; e.target.style.boxShadow = 'inset 0 1px 3px rgba(0,0,0,0.05)'; }} onInput={(e) => { const target = e.target as HTMLTextAreaElement; target.style.height = 'auto'; target.style.height = `${target.scrollHeight}px`; }} onKeyDown={handleKeyDown} />
-            <button
-  type="button" // Se cambia el tipo a "button"
-  onClick={() => {
-    if (loading || streamingAssistantText !== null || regeneratingMessage) {
-      handleCancelResponse();
-    } else {
-      // Se crea un evento simulado para llamar a handleSubmit
-      handleSubmit({ preventDefault: () => {} } as React.FormEvent);
-    }
-  }}
-  disabled={!!showActionModal || !!regeneratingMessage}
-  style={{
-    background: tariqGradient,
-    color: '#fff',
-    border: 'none',
-    padding: '0.8rem',
-    borderRadius: loading || streamingAssistantText !== null || regeneratingMessage ? '0.75rem' : '50%',
-    width: '48px',
-    height: '48px',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    cursor: !!showActionModal || !!regeneratingMessage ? 'not-allowed' : 'pointer',
-    boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
-    transition: 'all 0.2s ease',
-    flexShrink: 0
-  }}
-  onMouseEnter={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
-  onMouseLeave={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1)'; }}
-  onMouseDown={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)'; }}
-  onMouseUp={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
->
-  {loading || streamingAssistantText !== null || regeneratingMessage ? (<div style={{ width: '20px', height: '20px', backgroundColor: 'white', borderRadius: '2px' }} />) : (<Send size={22} />)}
-</button>
-          </div>
+          </form>
           {showAttachModal && (
-            <div style={{ position: 'absolute', bottom: 'calc(100% + 10px)', left: '0', backgroundColor: modalBg, border: `1px solid ${modalBorder}`, borderRadius: '0.75rem', boxShadow: '0 4px 15px rgba(0,0,0,0.2)', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', zIndex: 101, minWidth: '160px', animation: 'fadeInUp 0.3s forwards' }}>
+            <div style={{ position: 'absolute', bottom: 'calc(100% + 10px)', left: '50%', transform: 'translateX(-50%)', backgroundColor: modalBg, border: `1px solid ${modalBorder}`, borderRadius: '0.75rem', boxShadow: '0 4px 15px rgba(0,0,0,0.2)', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', zIndex: 101, minWidth: '160px', animation: 'fadeInUp 0.3s forwards' }}>
               <style>{`@keyframes fadeInUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }`}</style>
               <button onClick={() => handleAttachFile('image')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-                <Image size={20} /> Images
+                <Image size={20} /> Imágenes
+              </button>
+              <button onClick={() => handleAttachFile('drive')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                <Paperclip size={20} /> Añadir desde Drive
+              </button>
+              <button onClick={() => handleAttachFile('web')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                <Sparkles size={20} /> Búsqueda por internet
+              </button>
+              <button onClick={() => handleAttachFile('generate')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '0.5rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                <Image size={20} /> Generar Imagen
               </button>
             </div>
           )}
-        </form>
+        </div>
       </section>
 
       <ActionModalManager modalState={showActionModal} onModalAction={handleModalCloseAndAssistantResponse} t={t} />
@@ -1000,7 +1080,7 @@ export default function TariqPage() {
       {selectedImage && (
         <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.85)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 200, backdropFilter: 'blur(5px)', animation: 'fadeIn 0.3s forwards' }} onClick={() => setSelectedImage(null)}>
           <style>{`@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } } @keyframes zoomIn { from { transform: scale(0.9); opacity: 0.8; } to { transform: scale(1); opacity: 1; } }`}</style>
-          <img src={selectedImage} alt="Image preview" style={{ maxWidth: '90%', maxHeight: '90%', objectFit: 'contain', borderRadius: '0.75rem', boxShadow: '0 8px 30px rgba(0,0,0,0.5)', animation: 'zoomIn 0.3s forwards' }} onClick={(e) => e.stopPropagation()} />
+          <img src={selectedImage} alt="Vista previa de la imagen" style={{ maxWidth: '90%', maxHeight: '90%', objectFit: 'contain', borderRadius: '0.75rem', boxShadow: '0 8px 30px rgba(0,0,0,0.5)', animation: 'zoomIn 0.3s forwards' }} onClick={(e) => e.stopPropagation()} />
           <button onClick={() => setSelectedImage(null)} style={{ position: 'absolute', top: isMobile ? '10px' : '20px', right: isMobile ? '10px' : '20px', background: 'rgba(255, 255, 255, 0.2)', border: 'none', borderRadius: '50%', padding: '10px', cursor: 'pointer', color: '#fff', fontSize: '1.5rem', display: 'flex', justifyContent: 'center', alignItems: 'center', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.4)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.2)'}>
             <XCircle size={30} />
           </button>
