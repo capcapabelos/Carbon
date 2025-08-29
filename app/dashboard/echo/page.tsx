@@ -209,12 +209,7 @@ export default function EchoPage() {
   const brainStoreKey = 'echo';
   const savedMessagesStoreKey = 'blue';
 
-  const [messages, setMessages] = useState<ChatMessageWithFile[]>([
-    {
-      role: 'echo',
-      content: t('echoPage.initialGreeting', { assistantName: assistantName }),
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessageWithFile[]>([]);
   const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
   const [loading, setLoading] = useState(false);
   const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
@@ -237,9 +232,9 @@ export default function EchoPage() {
   // Estado para la regeneración
   const [regeneratingMessage, setRegeneratingMessage] = useState<{ id: number; content: string } | null>(null);
 
-  const primaryColor = '#22D3EE';
-  const echoGradient = 'linear-gradient(135deg, #22D3EE, #67E8F9)';
-  const accentColor = darkMode ? '#06B6D4' : '#0891B2';
+  const primaryColor = '#22c55e'; // Verde
+  const echoGradient = 'linear-gradient(135deg, #22c55e, #86efac)'; // Verde más claro
+  const accentColor = darkMode ? '#16a34a' : '#15803d'; // Tonos de verde para acentos
   const userBubbleBg = echoGradient;
   const userBubbleText = '#fff';
   const assistantBubbleBg = darkMode ? '#2d3748' : '#fff';
@@ -719,9 +714,7 @@ export default function EchoPage() {
   };
 
   const handleNewChat = () => {
-    setMessages([
-      { role: 'echo', content: t('echoPage.initialGreeting', { assistantName: assistantName }) },
-    ]);
+    setMessages([]);
     setHistoryItems([]);
     setStreamingAssistantText(null);
     setAttachedFiles([]);
@@ -867,34 +860,34 @@ export default function EchoPage() {
                   </div>
                 )}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '100%', alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start' }}>
-                 {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end', maxWidth: '250px', width: '100%' }}>
-                    {msg.fileAttachments.map((attachment, idx) => (
-                      <div key={`attachment-${i}-${idx}`} style={{
-                        borderRadius: '0.75rem',
-                        overflow: 'hidden',
-                        backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
-                        padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
-                        boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
-                        border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
-                        width: '100%',
-                        display: 'flex',
-                        justifyContent: 'flex-end',
-                        alignItems: 'center',
-                      }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
-                        {attachment.previewUrl && attachment.type.startsWith('image/') ? (
-                          <img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
-                        ) : (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
-                            <Paperclip size={24} color={primaryColor} />
-                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
+                  {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end', maxWidth: '250px', width: '100%' }}>
+                      {msg.fileAttachments.map((attachment, idx) => (
+                        <div key={`attachment-${i}-${idx}`} style={{
+                          borderRadius: '0.75rem',
+                          overflow: 'hidden',
+                          backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
+                          padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
+                          boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
+                          border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
+                          cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
+                          width: '100%',
+                          display: 'flex',
+                          justifyContent: 'flex-end',
+                          alignItems: 'center',
+                        }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
+                          {attachment.previewUrl && attachment.type.startsWith('image/') ? (
+                            <img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
+                          ) : (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
+                              <Paperclip size={24} color={primaryColor} />
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {msg.isEphemeral ? (
                     <div style={{ alignSelf: 'center', color: ephemeralMessageColor, fontSize: '0.85rem', padding: '0.2rem 0.5rem', borderRadius: '0.5rem', textAlign: 'center', fontStyle: 'italic', width: '100%', maxWidth: '300px' }}>
                       <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
@@ -958,8 +951,8 @@ export default function EchoPage() {
                 <div style={{ padding: '0.75rem 1.25rem' }}>
                   <LoadingAnimator
                     isDarkMode={darkMode}
-                    lightColor="#0891B2"
-                    darkColor="#22D3EE"
+                    lightColor="#15803d"
+                    darkColor="#22c55e"
                   />
                 </div>
               </div>
@@ -969,12 +962,12 @@ export default function EchoPage() {
             <form onSubmit={handleSubmit} style={{
               display: 'flex',
               alignItems: 'center',
-              width: isMobile ? '95%' : '70%',
+              width: isMobile ? '95%' : '60%',
               maxWidth: '800px',
               borderRadius: '2rem',
               border: `1px solid ${borderColor}`,
               boxShadow: '0 4px 15px rgba(0,0,0,0.1)',
-              padding: '0.4rem',
+              padding: '0.25rem',
               background: darkMode ? '#2d3748' : '#fff',
               justifyContent: 'space-between',
               gap: '0.5rem',
@@ -1043,7 +1036,7 @@ export default function EchoPage() {
                       if (loading || streamingAssistantText !== null || regeneratingMessage) {
                         handleCancelResponse();
                       } else {
-                        handleSubmit({ preventDefault: () => {} } as React.FormEvent);
+                        handleSubmit({ preventDefault: () => { } } as React.FormEvent);
                       }
                     }}
                     disabled={!!showActionModal || !!regeneratingMessage}

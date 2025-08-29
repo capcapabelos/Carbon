@@ -42,6 +42,7 @@ import HRProcessCreatorModal from '@/components/dashboard/modals/HRProcessCreato
 import FinancialReportGeneratorModal from '@/components/dashboard/modals/FinancialReportGeneratorModal';
 import FinancialReporterModal from '@/components/dashboard/modals/FinancialReporterModal';
 import LinkedInSenderModal from '@/components/dashboard/modals/LinkedInSenderModal';
+import TargetAudienceAnalyzerModal from '@/components/dashboard/modals/TargetAudienceAnalyzerModal';
 
 interface ChatMessageWithFile extends ChatMessage {
   fileAttachments?: {
@@ -206,12 +207,7 @@ export default function SofiaPage() {
   const assistantName = "Sofia";
   const storeKey = 'blue';
 
-  const [messages, setMessages] = useState<ChatMessageWithFile[]>([
-    {
-      role: 'sofia',
-      content: t('sofiaPage.initialGreeting', { assistantName: assistantName }),
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessageWithFile[]>([]);
   const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
   const [loading, setLoading] = useState(false);
   const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
@@ -234,9 +230,9 @@ export default function SofiaPage() {
   // Estado para la regeneración
   const [regeneratingMessage, setRegeneratingMessage] = useState<{ id: number; content: string } | null>(null);
 
-  const primaryColor = '#8B5CF6';
-  const sofiaGradient = 'linear-gradient(135deg, #8B5CF6, #A78BFA)';
-  const accentColor = darkMode ? '#7C3AED' : '#6D28D9';
+  const primaryColor = '#F97316'; // Elegante naranja
+  const sofiaGradient = 'linear-gradient(135deg, #F97316, #FB923C)'; // Gradiente de naranja elegante
+  const accentColor = darkMode ? '#EA580C' : '#C2410C'; // Acentos de naranja
   const userBubbleBg = sofiaGradient;
   const userBubbleText = '#fff';
   const assistantBubbleBg = darkMode ? '#2d3748' : '#fff';
@@ -702,9 +698,7 @@ export default function SofiaPage() {
   };
 
   const handleNewChat = () => {
-    setMessages([
-      { role: 'sofia', content: t('sofiaPage.initialGreeting', { assistantName: assistantName }) },
-    ]);
+    setMessages([]);
     setHistoryItems([]);
     setStreamingAssistantText(null);
     setAttachedFiles([]);
@@ -971,8 +965,8 @@ export default function SofiaPage() {
                 <div style={{ padding: '0.75rem 1.25rem' }}>
                   <LoadingAnimator
                     isDarkMode={darkMode}
-                    lightColor="#6D28D9"
-                    darkColor="#8B5CF6"
+                    lightColor="#F69150"
+                    darkColor="#9A4222"
                   />
                 </div>
               </div>
@@ -983,12 +977,12 @@ export default function SofiaPage() {
             <form onSubmit={handleSubmit} style={{
               display: 'flex',
               alignItems: 'center',
-              width: isMobile ? '95%' : '70%',
+              width: isMobile ? '95%' : '60%',
               maxWidth: '800px',
               borderRadius: '2rem',
               border: `1px solid ${borderColor}`,
               boxShadow: '0 4px 15px rgba(0,0,0,0.1)',
-              padding: '0.4rem',
+              padding: '0.25rem',
               background: darkMode ? '#2d3748' : '#fff',
               justifyContent: 'space-between',
               gap: '0.5rem',
