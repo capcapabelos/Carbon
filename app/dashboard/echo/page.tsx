@@ -1008,7 +1008,7 @@ export default function EchoPage() {
                   <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0.5rem' }}>
                     {inputValue.trim().length === 0 && (
                       <span style={{ fontSize: '1rem', color: textColor, opacity: 0.7, position: 'absolute', left: '0', pointerEvents: 'none', paddingLeft: '0.5rem', transition: 'opacity 0.2s ease' }}>
-                        {t('echoPage.typeQuestionPlaceholder')}
+                        {t('Pregunta a Echo')}
                       </span>
                     )}
                     <textarea ref={inputRef} name="msg" placeholder="" disabled={loading || !!showActionModal || !!regeneratingMessage} rows={1} style={{

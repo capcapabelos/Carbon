@@ -1259,7 +1259,7 @@ export default function MaraPage() {
                   <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0.5rem' }}>
                     {inputValue.trim().length === 0 && (
                       <span style={{ fontSize: '1rem', color: textColor, opacity: 0.7, position: 'absolute', left: '0', pointerEvents: 'none', paddingLeft: '0.5rem', transition: 'opacity 0.2s ease' }}>
-                        {t('maraPage.typeQuestionPlaceholder')}
+                        {t('Pregunta a Mara')}
                       </span>
                     )}
                     <textarea
