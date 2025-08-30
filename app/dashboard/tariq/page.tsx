@@ -11,6 +11,8 @@ import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
+import ImageNext from 'next/image';
+import TariqImage from '@/public/avatars/amarillocortado.png';
 
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
@@ -502,7 +504,7 @@ export default function TariqPage() {
                     setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
                 }
             } else {
-                console.error('❌ Error generating assistant response after modal:', error);
+                console.error('❌ Error fetching stream:', error);
                 setMessages(prev => {
                     const newMessages = [...prev];
                     const errorKey = accumulatedContent.trim() ? 'tariqPage.processErrorPartial' : 'tariqPage.contactError';
@@ -791,6 +793,13 @@ export default function TariqPage() {
     }
     const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
 
+    // Nuevo degradado para el título en light mode
+    const titleGradient = {
+    background: 'linear-gradient(90deg, #9C6B00, #FFC300, #FFAA00)',
+    WebkitBackgroundClip: 'text',
+    WebkitTextFillColor: 'transparent',
+};
+
     return (
         <div style={{ display: 'flex', height: '100vh', background: pageBg, color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`, borderRadius: isMobile ? '0' : '1rem', overflow: 'hidden', boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', flexDirection: isMobile ? 'column' : 'row' }}>
             {isMobile && !showMobileSidebar && (
@@ -854,6 +863,7 @@ export default function TariqPage() {
                         right: 0,
                         bottom: isInputCentered ? '250px' : '0',
                         display: 'flex',
+                        flexDirection: 'column',
                         justifyContent: 'center',
                         alignItems: 'center',
                         pointerEvents: 'none',
@@ -870,15 +880,34 @@ export default function TariqPage() {
                                 transition={{ duration: 0.5, ease: "easeInOut" }}
                                 style={{
                                     textAlign: 'center',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    alignItems: 'center',
+                                    gap: '1rem',
                                 }}
                             >
+                                {/* Imagen de Tariq con el efecto de línea de corte */}
+                                <div style={{ position: 'relative', width: '200px', height: '300px' }}>
+                                    <ImageNext src={TariqImage} alt="Tariq Avatar" width={200} height={300} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'center bottom' }} />
+                                    <div style={{
+                                        content: '""',
+                                        position: 'absolute',
+                                        bottom: 0,
+                                        left: 0,
+                                        width: '100%',
+                                        height: '1px',
+                                        background: darkMode ? `linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,0.6) 25%, rgba(255,255,255,0.9) 50%, rgba(255,255,255,0.6) 75%, rgba(255,255,255,0) 100%)` : `linear-gradient(to right, rgba(255,215,0,0) 0%, rgba(255,195,0,0.6) 25%, rgba(255,140,0,0.9) 50%, rgba(255,195,0,0.6) 75%, rgba(255,215,0,0) 100%)`,
+                                        filter: 'blur(0.5px)',
+                                        pointerEvents: 'none',
+                                    }} />
+                                </div>
                                 <h1
                                     style={{
                                         fontSize: '2.8rem',
                                         fontWeight: 800,
-                                        color: textColor,
                                         letterSpacing: '-0.03em',
                                         opacity: 0.8,
+                                        ...(!darkMode && titleGradient),
                                     }}
                                 >
                                     Hola, soy Tariq.

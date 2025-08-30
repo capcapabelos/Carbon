@@ -11,6 +11,8 @@ import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
+import ImageNext from 'next/image';
+import EchoImage from '@/public/avatars/verdecortado.png';
 
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
@@ -791,6 +793,13 @@ export default function EchoPage() {
     }
     const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
 
+    // Nuevo degradado para el título en light mode
+    const titleGradient = {
+        background: 'linear-gradient(90deg, #093028, #237A57, #3FAF82)',
+        WebkitBackgroundClip: 'text',
+        WebkitTextFillColor: 'transparent',
+    };
+
     return (
         <>
             <div style={{ display: 'flex', height: '100vh', background: pageBg, color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`, borderRadius: isMobile ? '0' : '1rem', overflow: 'hidden', boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', flexDirection: isMobile ? 'column' : 'row' }}>
@@ -844,7 +853,7 @@ export default function EchoPage() {
                 </aside>
                 <section style={{ flex: 1, display: isMobile && showMobileSidebar ? 'none' : 'flex', flexDirection: 'column', padding: '2.5rem 3rem', paddingTop: isMobile ? '1rem' : '2.5rem', width: '100%', minWidth: 0, overflow: 'hidden', position: 'relative' }}>
                     
-                    {/* Contenedor del mensaje inicial "Hola, soy Echo" */}
+                    {/* Contenedor del mensaje inicial "Hola, soy Echo" y la imagen */}
                     <div
                         style={{
                             position: 'absolute',
@@ -853,6 +862,7 @@ export default function EchoPage() {
                             right: 0,
                             bottom: isInputCentered ? '250px' : '0',
                             display: 'flex',
+                            flexDirection: 'column',
                             justifyContent: 'center',
                             alignItems: 'center',
                             pointerEvents: 'none',
@@ -869,15 +879,34 @@ export default function EchoPage() {
                                     transition={{ duration: 0.5, ease: "easeInOut" }}
                                     style={{
                                         textAlign: 'center',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        alignItems: 'center',
+                                        gap: '1rem',
                                     }}
                                 >
+                                    {/* Imagen de Echo con el efecto de línea de corte */}
+                                    <div style={{ position: 'relative', width: '200px', height: '300px' }}>
+                                        <ImageNext src={EchoImage} alt="Echo Avatar" width={200} height={300} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'center bottom' }} />
+                                        <div style={{
+                                            content: '""',
+                                            position: 'absolute',
+                                            bottom: 0,
+                                            left: 0,
+                                            width: '100%',
+                                            height: '1px',
+                                            background: darkMode ? `linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,0.6) 25%, rgba(255,255,255,0.9) 50%, rgba(255,255,255,0.6) 75%, rgba(255,255,255,0) 100%)` : `linear-gradient(to right, rgba(35,122,87,0) 0%, rgba(35,122,87,0.6) 25%, rgba(35,122,87,0.9) 50%, rgba(35,122,87,0.6) 75%, rgba(35,122,87,0) 100%)`,
+                                            filter: 'blur(0.5px)',
+                                            pointerEvents: 'none',
+                                        }} />
+                                    </div>
                                     <h1
                                         style={{
                                             fontSize: '2.8rem',
                                             fontWeight: 800,
-                                            color: textColor,
                                             letterSpacing: '-0.03em',
                                             opacity: 0.8,
+                                            ...(!darkMode && titleGradient), // Aplica el gradiente solo en light mode
                                         }}
                                     >
                                         Hola, soy Echo.

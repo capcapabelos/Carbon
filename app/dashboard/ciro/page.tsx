@@ -11,6 +11,8 @@ import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
+import ImageNext from 'next/image';
+import CiroImage from '@/public/avatars/azulcortado.png';
 
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
@@ -480,7 +482,7 @@ export default function CiroPage() {
                     try {
                         while (true) {
                             const { done, value } = await reader.read();
-                            if (done) { break; }
+                            if (done) break;
                             const chunk = decoder.decode(value, { stream: true });
                             accumulatedContent += chunk;
                             setStreamingAssistantText(accumulatedContent);
@@ -502,7 +504,7 @@ export default function CiroPage() {
                     setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
                 }
             } else {
-                console.error('❌ Error generating assistant response after modal:', error);
+                console.error('❌ Error fetching stream:', error);
                 setMessages(prev => {
                     const newMessages = [...prev];
                     const errorKey = accumulatedContent.trim() ? 'ciroPage.processErrorPartial' : 'ciroPage.contactError';
@@ -778,6 +780,7 @@ export default function CiroPage() {
             </div>
         );
     }
+
     if (!user) {
         return (
             <div style={{ display: 'flex', height: '100vh', background: pageBg, justifyContent: 'center', alignItems: 'center' }}>
@@ -791,6 +794,13 @@ export default function CiroPage() {
         allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: regeneratingMessage.content, isEphemeral: true });
     }
     const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
+
+    // Nuevo gradiente para el título en light mode
+    const titleGradient = {
+        background: 'linear-gradient(90deg, #001F54, #004AAD, #2E8BFF)',
+        WebkitBackgroundClip: 'text',
+        WebkitTextFillColor: 'transparent',
+    };
 
     return (
         <>
@@ -854,6 +864,7 @@ export default function CiroPage() {
                             right: 0,
                             bottom: isInputCentered ? '250px' : '0',
                             display: 'flex',
+                            flexDirection: 'column',
                             justifyContent: 'center',
                             alignItems: 'center',
                             pointerEvents: 'none',
@@ -870,15 +881,34 @@ export default function CiroPage() {
                                     transition={{ duration: 0.5, ease: "easeInOut" }}
                                     style={{
                                         textAlign: 'center',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        alignItems: 'center',
+                                        gap: '1rem',
                                     }}
                                 >
+                                    {/* Imagen de Ciro con el efecto de línea de corte */}
+                                    <div style={{ position: 'relative', width: '200px', height: '300px' }}>
+                                        <ImageNext src={CiroImage} alt="Ciro Avatar" width={200} height={300} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'center bottom' }} />
+                                        <div style={{
+                                            content: '""',
+                                            position: 'absolute',
+                                            bottom: 0,
+                                            left: 0,
+                                            width: '100%',
+                                            height: '1px',
+                                            background: darkMode ? `linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,0.6) 25%, rgba(255,255,255,0.9) 50%, rgba(255,255,255,0.6) 75%, rgba(255,255,255,0) 100%)` : `linear-gradient(to right, rgba(0,31,84,0) 0%, rgba(0,74,173,0.6) 25%, rgba(46,139,255,0.9) 50%, rgba(0,74,173,0.6) 75%, rgba(0,31,84,0) 100%)`,
+                                            filter: 'blur(0.5px)',
+                                            pointerEvents: 'none',
+                                        }} />
+                                    </div>
                                     <h1
                                         style={{
                                             fontSize: '2.8rem',
                                             fontWeight: 800,
-                                            color: textColor,
                                             letterSpacing: '-0.03em',
                                             opacity: 0.8,
+                                            ...(!darkMode && titleGradient),
                                         }}
                                     >
                                         Hola, soy Ciro.
@@ -1159,7 +1189,7 @@ export default function CiroPage() {
                                         transition: 'background-color 0.2s ease',
                                         flexShrink: 0,
                                         marginBottom: '0.4rem'
-                                    }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'} title="Attach file">
+                                    }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                                         <Plus size={24} />
                                     </button>
                                     <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0.5rem' }}>
@@ -1168,42 +1198,71 @@ export default function CiroPage() {
                                                 {t('Pregunta a Ciro')}
                                             </span>
                                         )}
-                                        <textarea ref={inputRef} name="msg" placeholder="" disabled={loading || !!showActionModal || !!regeneratingMessage} rows={1} style={{
-                                            width: '100%',
-                                            flex: 1,
-                                            padding: '0.8rem 0',
-                                            borderRadius: '1.5rem',
-                                            border: 'none',
-                                            fontSize: '1rem',
-                                            backgroundColor: 'transparent',
-                                            color: textColor,
-                                            outline: 'none',
-                                            resize: 'none',
-                                            minHeight: '2.4rem',
-                                            maxHeight: '150px',
-                                            overflowY: 'auto',
-                                            scrollbarWidth: 'thin',
-                                            scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
-                                            textAlign: 'left'
-                                        }} onInput={(e) => { const target = e.target as HTMLTextAreaElement; setInputValue(target.value); target.style.height = 'auto'; target.style.height = `${target.scrollHeight}px`; }} onKeyDown={handleKeyDown} />
+                                        <textarea
+                                            ref={inputRef}
+                                            name="msg"
+                                            placeholder=""
+                                            disabled={loading || !!showActionModal || !!regeneratingMessage}
+                                            rows={1}
+                                            style={{
+                                                width: '100%',
+                                                flex: 1,
+                                                padding: '0.8rem 0',
+                                                borderRadius: '1.5rem',
+                                                border: 'none',
+                                                fontSize: '1rem',
+                                                backgroundColor: 'transparent',
+                                                color: textColor,
+                                                outline: 'none',
+                                                resize: 'none',
+                                                minHeight: '2.4rem',
+                                                maxHeight: '150px',
+                                                overflowY: 'auto',
+                                                scrollbarWidth: 'thin',
+                                                scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
+                                                textAlign: 'left'
+                                            }}
+                                            onInput={(e) => {
+                                                const target = e.target as HTMLTextAreaElement;
+                                                setInputValue(target.value);
+                                                target.style.height = 'auto';
+                                                target.style.height = `${target.scrollHeight}px`;
+                                            }}
+                                            onKeyDown={handleKeyDown}
+                                        />
                                     </div>
-                                    <button type="button" onClick={() => { if (loading || streamingAssistantText !== null || regeneratingMessage) { handleCancelResponse(); } else { handleSubmit({ preventDefault: () => { } } as React.FormEvent); } }} disabled={!!showActionModal || !!regeneratingMessage} style={{
-                                        background: ciroGradient,
-                                        color: '#fff',
-                                        border: 'none',
-                                        padding: '0.8rem',
-                                        borderRadius: '50%',
-                                        width: '48px',
-                                        height: '48px',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        cursor: !!showActionModal || !!regeneratingMessage ? 'not-allowed' : 'pointer',
-                                        boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
-                                        transition: 'all 0.2s ease',
-                                        flexShrink: 0,
-                                        marginBottom: '0.2rem'
-                                    }} onMouseEnter={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }} onMouseLeave={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1)'; }} onMouseDown={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)'; }} onMouseUp={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }} >
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            if (loading || streamingAssistantText !== null || regeneratingMessage) {
+                                                handleCancelResponse();
+                                            } else {
+                                                handleSubmit({ preventDefault: () => { } } as React.FormEvent);
+                                            }
+                                        }}
+                                        disabled={!!showActionModal || !!regeneratingMessage}
+                                        style={{
+                                            background: ciroGradient,
+                                            color: '#fff',
+                                            border: 'none',
+                                            padding: '0.8rem',
+                                            borderRadius: '50%',
+                                            width: '48px',
+                                            height: '48px',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            cursor: !!showActionModal || !!regeneratingMessage ? 'not-allowed' : 'pointer',
+                                            boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+                                            transition: 'all 0.2s ease',
+                                            flexShrink: 0,
+                                            marginBottom: '0.2rem'
+                                        }}
+                                        onMouseEnter={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
+                                        onMouseLeave={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1)'; }}
+                                        onMouseDown={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)'; }}
+                                        onMouseUp={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
+                                    >
                                         {loading || streamingAssistantText !== null || regeneratingMessage ? (<Square size={22} fill="white" strokeWidth={0} />) : (<Send size={22} />)}
                                     </button>
                                 </div>

@@ -11,6 +11,8 @@ import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
+import ImageNext from 'next/image';
+import SofiaImage from '@/public/avatars/naranjacortado.png';
 
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
@@ -786,6 +788,13 @@ export default function SofiaPage() {
 
     const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
 
+    // Nuevo gradiente para el título en light mode
+    const titleGradient = {
+    background: 'linear-gradient(90deg, #7B3000, #FF6F00, #FFA500)',
+    WebkitBackgroundClip: 'text',
+    WebkitTextFillColor: 'transparent',
+};
+
     return (
         <>
             <div
@@ -865,6 +874,7 @@ export default function SofiaPage() {
                             right: 0,
                             bottom: isInputCentered ? '250px' : '0',
                             display: 'flex',
+                            flexDirection: 'column',
                             justifyContent: 'center',
                             alignItems: 'center',
                             pointerEvents: 'none',
@@ -881,15 +891,34 @@ export default function SofiaPage() {
                                     transition={{ duration: 0.5, ease: "easeInOut" }}
                                     style={{
                                         textAlign: 'center',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        alignItems: 'center',
+                                        gap: '1rem',
                                     }}
                                 >
+                                    {/* Imagen de Sofia con el efecto de línea de corte */}
+                                    <div style={{ position: 'relative', width: '200px', height: '300px' }}>
+                                        <ImageNext src={SofiaImage} alt="Sofia Avatar" width={200} height={300} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'center bottom' }} />
+                                        <div style={{
+                                            content: '""',
+                                            position: 'absolute',
+                                            bottom: 0,
+                                            left: 0,
+                                            width: '100%',
+                                            height: '1px',
+                                            background: darkMode ? `linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,0.6) 25%, rgba(255,255,255,0.9) 50%, rgba(255,255,255,0.6) 75%, rgba(255,255,255,0) 100%)` : `linear-gradient(to right, rgba(255,111,0,0) 0%, rgba(184,115,51,0.6) 25%, rgba(255,215,0,0.9) 50%, rgba(184,115,51,0.6) 75%, rgba(255,111,0,0) 100%)`,
+                                            filter: 'blur(0.5px)',
+                                            pointerEvents: 'none',
+                                        }} />
+                                    </div>
                                     <h1
                                         style={{
                                             fontSize: '2.8rem',
                                             fontWeight: 800,
-                                            color: textColor,
                                             letterSpacing: '-0.03em',
                                             opacity: 0.8,
+                                            ...(!darkMode && titleGradient),
                                         }}
                                     >
                                         Hola, soy Sofia.

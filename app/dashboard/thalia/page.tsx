@@ -11,6 +11,8 @@ import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
+import ImageNext from 'next/image';
+import ThaliaImage from '@/public/avatars/moradocortado.png';
 
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
@@ -239,7 +241,6 @@ export default function ThaliaPage() {
 
     const primaryColor = '#8B5CF6';
     const thaliaGradient = 'linear-gradient(135deg, #8B5CF6, #A78BFA)';
-    const accentColor = darkMode ? '#7C3AED' : '#6D28D9';
     const userBubbleBg = thaliaGradient;
     const userBubbleText = '#fff';
     const assistantBubbleBg = darkMode ? '#2d3748' : '#fff';
@@ -822,6 +823,13 @@ export default function ThaliaPage() {
     }
     const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
 
+    // Nuevo gradiente para el título en light mode
+    const titleGradient = {
+        background: 'linear-gradient(90deg, #4B0082, #800080, #BA55D3)',
+        WebkitBackgroundClip: 'text',
+        WebkitTextFillColor: 'transparent',
+    };
+
     return (
         <>
             <div style={{ display: 'flex', height: '100vh', background: pageBg, color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`, borderRadius: isMobile ? '0' : '1rem', overflow: 'hidden', boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', flexDirection: isMobile ? 'column' : 'row' }}>
@@ -848,7 +856,7 @@ export default function ThaliaPage() {
                         </div>
                         <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem' }}>{assistantName}</h2>
                         <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5 }}>{t('thaliaPage.assistantRole')}</p>
-                        <button onClick={handleNewChat} style={{ marginTop: '2rem', marginBottom: '1rem', padding: '0.8rem 1.25rem', background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff', color: darkMode ? '#fff' : primaryColor, borderRadius: '0.75rem', border: `1px solid ${darkMode ? '#4a5568' : accentColor}`, fontWeight: 600, cursor: 'pointer', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', transition: 'all 0.2s ease', boxShadow: '0 2px 8px rgba(0,0,0,0.05)' }} onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)'; }} onMouseLeave={e => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)'; }}>
+                        <button onClick={handleNewChat} style={{ marginTop: '2rem', marginBottom: '1rem', padding: '0.8rem 1.25rem', background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff', color: darkMode ? '#fff' : primaryColor, borderRadius: '0.75rem', border: `1px solid ${darkMode ? '#4a5568' : '#800080'}`, fontWeight: 600, cursor: 'pointer', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', transition: 'all 0.2s ease', boxShadow: '0 2px 8px rgba(0,0,0,0.05)' }} onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)'; }} onMouseLeave={e => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)'; }}>
                             <Sparkles size={18} /> {t('thaliaPage.newChatButton')}
                         </button>
                     </div>
@@ -884,6 +892,7 @@ export default function ThaliaPage() {
                             right: 0,
                             bottom: isInputCentered ? '250px' : '0',
                             display: 'flex',
+                            flexDirection: 'column',
                             justifyContent: 'center',
                             alignItems: 'center',
                             pointerEvents: 'none',
@@ -900,15 +909,38 @@ export default function ThaliaPage() {
                                     transition={{ duration: 0.5, ease: "easeInOut" }}
                                     style={{
                                         textAlign: 'center',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        alignItems: 'center',
+                                        gap: '1rem',
                                     }}
                                 >
+                                    {/* Imagen de Thalia con el efecto de línea de corte */}
+                                    <div style={{ position: 'relative', width: '200px', height: '300px' }}>
+                                        <ImageNext src={ThaliaImage} alt="Thalia Avatar" width={200} height={300} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'center bottom' }} />
+                                        <div style={{
+                                            content: '""',
+                                            position: 'absolute',
+                                            bottom: 0,
+                                            left: 0,
+                                            width: '100%',
+                                            height: '1px',
+                                            background: darkMode ? `linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,0.6) 25%, rgba(255,255,255,0.9) 50%, rgba(255,255,255,0.6) 75%, rgba(255,255,255,0) 100%)` : `linear-gradient(to right, rgba(139,0,206,0) 0%, rgba(128,0,128,0.6) 25%, rgba(186,85,211,0.9) 50%, rgba(128,0,128,0.6) 75%, rgba(139,0,206,0) 100%)`,
+                                            filter: 'blur(0.5px)',
+                                            pointerEvents: 'none',
+                                        }} />
+                                    </div>
                                     <h1
                                         style={{
                                             fontSize: '2.8rem',
                                             fontWeight: 800,
-                                            color: textColor,
                                             letterSpacing: '-0.03em',
                                             opacity: 0.8,
+                                            ...(!darkMode && {
+                                                background: 'linear-gradient(90deg, #4B0082, #800080, #BA55D3)',
+                                                WebkitBackgroundClip: 'text',
+                                                WebkitTextFillColor: 'transparent',
+                                            }),
                                         }}
                                     >
                                         Hola, soy Thalia.
@@ -1168,7 +1200,7 @@ export default function ThaliaPage() {
                                             <div key={`preview-${index}`} style={{ display: 'flex', alignItems: 'center', padding: '0.4rem 0.6rem', gap: '0.5rem', backgroundColor: darkMode ? '#2d3748' : '#fff', border: `1px solid ${modalBorder}`, borderRadius: '0.5rem', maxWidth: '100%', boxShadow: '0 2px 8px rgba(0,0,0,0.1)' }}>
                                                 {file.type.startsWith('image/') && attachedFilePreviews[index] ? (<img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />) : (<Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />)}
                                                 <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
-                                                <button type="button" onClick={() => { setAttachedFiles(prev => prev.filter((_, i) => i !== index)); setAttachedFilePreviews(prev => prev.filter((_, i) => i !== index)); }} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }} title="Eliminar adjunto">
+                                                <button type="button" onClick={() => { setAttachedFiles(prev => prev.filter((_, i) => i !== index)); setAttachedFilePreviews(prev => prev.filter((_, i) => i !== index)); }} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }} title="Remove attachment">
                                                     <XCircle size={14} />
                                                 </button>
                                             </div>
@@ -1195,7 +1227,7 @@ export default function ThaliaPage() {
                                         }}
                                         onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
                                         onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-                                        title="Adjuntar archivo"
+                                        title="Attach file"
                                     >
                                         <Plus size={24} />
                                     </button>
