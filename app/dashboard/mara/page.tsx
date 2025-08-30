@@ -272,10 +272,10 @@ export default function MaraPage() {
   useEffect(() => {
     if (messages.length > 0) {
       setIsInputCentered(false);
-      setHasSentFirstMessage(true); // Una vez que hay mensajes, se considera que el primer mensaje ha sido enviado
+      setHasSentFirstMessage(true);
     } else {
       setIsInputCentered(true);
-      setHasSentFirstMessage(false); // Si no hay mensajes, reseteamos este estado
+      setHasSentFirstMessage(false);
     }
   }, [messages.length]);
 
@@ -367,17 +367,14 @@ export default function MaraPage() {
           break;
         case 'drive':
           // Lógica para seleccionar desde Drive
-          // Esto puede requerir una integración con la API de Google Drive
           alert('Función de "Añadir desde Drive" en desarrollo.');
           break;
         case 'web':
           // Lógica para búsqueda por internet
-          // Esto puede requerir un modal o un nuevo componente de búsqueda
           alert('Función de "Búsqueda por internet" en desarrollo.');
           break;
         case 'generate':
           // Lógica para generar imagen
-          // Esto puede requerir un modal con un prompt de texto
           alert('Función de "Generar Imagen" en desarrollo.');
           break;
       }
@@ -536,6 +533,85 @@ export default function MaraPage() {
     }
   };
 
+  const handleRegenerateStream = (messageId: number, contentToStream: string) => {
+    // 1. Borrar el mensaje anterior del asistente
+    setMessages(prev => prev.filter((_, idx) => idx !== messageId));
+
+    setLoading(true);
+    setStreamingAssistantText('');
+    setRegeneratingMessage({ id: messageId, content: contentToStream });
+
+    const words = contentToStream.split(' ');
+    let currentText = '';
+    let i = 0;
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    const streamWord = () => {
+      if (i < words.length && controller.signal.aborted !== true) {
+        currentText += (i > 0 ? ' ' : '') + words[i];
+        setStreamingAssistantText(currentText);
+        i++;
+        setTimeout(streamWord, 50); // Simula el streaming con un retraso de 50ms por palabra
+      } else {
+        // Si se aborta, no se añade el mensaje completo
+        if (controller.signal.aborted) {
+          if (currentText.length > 0) {
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
+          } else {
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
+          }
+        } else {
+          // Si termina normalmente, se añade el mensaje completo
+          if (currentText.length > 0) {
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
+          }
+        }
+        setStreamingAssistantText(null);
+        setLoading(false);
+        setRegeneratingMessage(null);
+        abortControllerRef.current = null;
+      }
+    };
+
+    streamWord();
+  };
+
+
+  const handleNewChat = () => {
+    setMessages([]);
+    setHistoryItems([]);
+    setSaveAnimationStatus({});
+    setStreamingAssistantText(null);
+    setAttachedFiles([]);
+    setAttachedFilePreviews([]);
+    setSelectedImage(null);
+    setShowActionModal(null);
+    setRegeneratingMessage(null);
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    if (isMobile) {
+      setShowMobileSidebar(false);
+    }
+    setIsInputCentered(true);
+    setHasSentFirstMessage(false); // Reinicia el estado para que "Hola, soy Echo" pueda aparecer de nuevo
+  };
+
+  const scrollToMessage = (index: number) => {
+    const messageElement = messageRefs[index]?.current;
+    const container = scrollRef.current;
+    if (messageElement && container) {
+      const relativeOffset = messageElement.offsetTop - container.offsetTop;
+      container.scrollTo({ top: relativeOffset - 40, behavior: 'smooth' });
+      if (isMobile) {
+        setShowMobileSidebar(false);
+      }
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setShowActionModal(null);
@@ -547,12 +623,10 @@ export default function MaraPage() {
       return;
     }
 
-    // Marca que se ha enviado el primer mensaje para ocultar "Hola, soy Echo"
     if (!hasSentFirstMessage) {
       setHasSentFirstMessage(true);
     }
-    setIsInputCentered(false); // Siempre desencentrar el input al enviar un mensaje
-
+    setIsInputCentered(false);
 
     const currentUserId = user.id;
     let userMessage: ChatMessageWithFile;
@@ -697,85 +771,6 @@ export default function MaraPage() {
       setAttachedFiles([]);
       setAttachedFilePreviews([]);
       abortControllerRef.current = null;
-    }
-  };
-
-  const handleRegenerateStream = (messageId: number, contentToStream: string) => {
-    // 1. Borrar el mensaje anterior del asistente
-    setMessages(prev => prev.filter((_, idx) => idx !== messageId));
-
-    setLoading(true);
-    setStreamingAssistantText('');
-    setRegeneratingMessage({ id: messageId, content: contentToStream });
-
-    const words = contentToStream.split(' ');
-    let currentText = '';
-    let i = 0;
-
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    const streamWord = () => {
-      if (i < words.length && controller.signal.aborted !== true) {
-        currentText += (i > 0 ? ' ' : '') + words[i];
-        setStreamingAssistantText(currentText);
-        i++;
-        setTimeout(streamWord, 50); // Simula el streaming con un retraso de 50ms por palabra
-      } else {
-        // Si se aborta, no se añade el mensaje completo
-        if (controller.signal.aborted) {
-          if (currentText.length > 0) {
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
-          } else {
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
-          }
-        } else {
-          // Si termina normalmente, se añade el mensaje completo
-          if (currentText.length > 0) {
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
-          }
-        }
-        setStreamingAssistantText(null);
-        setLoading(false);
-        setRegeneratingMessage(null);
-        abortControllerRef.current = null;
-      }
-    };
-
-    streamWord();
-  };
-
-
-  const handleNewChat = () => {
-    setMessages([]);
-    setHistoryItems([]);
-    setSaveAnimationStatus({});
-    setStreamingAssistantText(null);
-    setAttachedFiles([]);
-    setAttachedFilePreviews([]);
-    setSelectedImage(null);
-    setShowActionModal(null);
-    setRegeneratingMessage(null);
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
-    }
-    if (isMobile) {
-      setShowMobileSidebar(false);
-    }
-    setIsInputCentered(true);
-    setHasSentFirstMessage(false); // Reinicia el estado para que "Hola, soy Echo" pueda aparecer de nuevo
-  };
-
-  const scrollToMessage = (index: number) => {
-    const messageElement = messageRefs[index]?.current;
-    const container = scrollRef.current;
-    if (messageElement && container) {
-      const relativeOffset = messageElement.offsetTop - container.offsetTop;
-      container.scrollTo({ top: relativeOffset - 40, behavior: 'smooth' });
-      if (isMobile) {
-        setShowMobileSidebar(false);
-      }
     }
   };
 
@@ -1011,12 +1006,12 @@ export default function MaraPage() {
               top: 0,
               left: 0,
               right: 0,
-              bottom: isInputCentered ? '250px' : '0', // Ajusta según la posición del input
+              bottom: isInputCentered ? '250px' : '0',
               display: 'flex',
               justifyContent: 'center',
               alignItems: 'center',
               pointerEvents: 'none',
-              zIndex: 1, // Asegura que esté sobre el scroll pero debajo del input
+              zIndex: 1,
               transition: 'all 0.5s ease-in-out',
             }}
           >
@@ -1058,11 +1053,10 @@ export default function MaraPage() {
               gap: '1rem',
               scrollbarWidth: 'thin',
               scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
-              // Ajusta la alineación vertical solo si el input no está centrado
-              justifyContent: isInputCentered ? 'flex-end' : 'flex-start', // Empuja el contenido hacia arriba si el input está centrado
+              justifyContent: isInputCentered ? 'flex-end' : 'flex-start',
               alignItems: 'flex-start',
               transition: 'justify-content 0.5s ease-in-out',
-              opacity: isInputCentered && !hasSentFirstMessage ? 0 : 1, // Oculta el contenido de chat si el mensaje inicial está visible
+              opacity: isInputCentered && !hasSentFirstMessage ? 0 : 1,
               pointerEvents: isInputCentered && !hasSentFirstMessage ? 'none' : 'auto',
             }}
             ref={scrollRef}
@@ -1072,181 +1066,206 @@ export default function MaraPage() {
                 key={`message-block-${i}`}
                 ref={messageRefs[i]}
                 style={{
-                  display: 'flex', flexDirection: msg.role === 'user' ? 'row-reverse' : 'row', gap: '0.75rem',
-                  alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                  maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'),
-                  width: msg.isEphemeral ? 'fit-content' : 'auto',
+                  display: 'flex',
+                  flexDirection: msg.role === 'user' ? 'row-reverse' : 'row',
+                  gap: '0.75rem',
+                  width: '100%',
+                  justifyContent: 'center',
                   alignItems: 'flex-start',
                 }}
               >
-                {/* Contenedor del icono del usuario */}
-                {msg.role === 'user' && (
+                <div style={{ display: 'flex', flexDirection: msg.role === 'user' ? 'row-reverse' : 'row', gap: '0.75rem', maxWidth: '800px', width: '100%' }}>
+                  {/* Icono del usuario */}
+                  {msg.role === 'user' && (
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: '2.5rem',
+                      height: '2.5rem',
+                      borderRadius: '50%',
+                      background: 'transparent',
+                      border: `1px solid ${userIconColor}`,
+                      flexShrink: 0,
+                    }}>
+                      <User2 size={24} color={userIconColor} />
+                    </div>
+                  )}
+
+                  {/* Icono del asistente */}
+                  {msg.role !== 'user' && (
+                    <div style={{
+                      width: '2.25rem',
+                      height: '2.25rem',
+                      borderRadius: '50%',
+                      background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}>
+                      <Bot size={24} color={darkMode ? '#fff' : '#000'} />
+                    </div>
+                  )}
+
                   <div style={{
                     display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    width: '2.5rem',
-                    aspectRatio: '1 / 1',
-                    borderRadius: '50%',
-                    background: 'transparent',
-                    border: `1px solid ${userIconColor}`
+                    flexDirection: 'column',
+                    gap: '0.5rem',
+                    maxWidth: isMobile ? '90%' : '75%',
+                    alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                    width: 'auto',
                   }}>
-                    <User2 size={24} color={userIconColor} />
-                  </div>
-                )}
-
-                {/* Contenedor del icono del asistente */}
-                {msg.role !== 'user' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '0.5rem' }}>
-                    {(i === allMessagesToRender.length - 1 && loading && streamingAssistantText === null && !regeneratingMessage) ? null : (
-                      <div style={{ width: '2.25rem', height: '2.25rem', borderRadius: '50%', background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        <Bot size={24} color={darkMode ? '#fff' : '#000'} />
+                    {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end', maxWidth: '250px', width: '100%' }}>
+                        {msg.fileAttachments.map((attachment, idx) => (
+                          <div key={`attachment-${i}-${idx}`} style={{
+                            borderRadius: '0.75rem',
+                            overflow: 'hidden',
+                            backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
+                            padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
+                            boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
+                            border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
+                            cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
+                            width: '100%',
+                            display: 'flex',
+                            justifyContent: 'flex-end',
+                            alignItems: 'center',
+                          }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
+                            {attachment.previewUrl && attachment.type.startsWith('image/') ? (
+                              <img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
+                            ) : (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
+                                <Paperclip size={24} color={primaryColor} />
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {msg.isEphemeral ? (
+                      <div
+                        style={{
+                          alignSelf: 'center',
+                          color: ephemeralMessageColor,
+                          fontSize: '0.85rem',
+                          padding: '0.2rem 0.5rem',
+                          borderRadius: '0.5rem',
+                          transition: 'color 0.3s ease',
+                          textAlign: 'center',
+                          fontStyle: 'italic',
+                          width: '100%',
+                          maxWidth: '300px'
+                        }}
+                      >
+                        <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
+                      </div>
+                    ) : (
+                      (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
+                        <div
+                          style={{
+                            background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
+                            color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
+                            padding: '0.75rem 1rem', borderRadius: '1.25rem',
+                            borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
+                            borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
+                            maxWidth: '100%',
+                            boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
+                            position: 'relative', transition: 'all 0.2s ease',
+                            fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
+                            alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                          }}
+                        >
+                          <MarkdownMessage
+                            text={
+                              typeof msg.content === 'string'
+                                ? msg.content
+                                : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
+                            }
+                          />
+                        </div>
+                      )
+                    )}
+                    {msg.role !== 'user' && !msg.isEphemeral && (
+                      <div style={{ alignSelf: 'flex-start', marginTop: '0.5rem' }}>
+                        <MessageActions
+                          messageContent={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')}
+                          messageId={i}
+                          onRegenerate={() => {
+                            const messageToRegenerate = messages[i];
+                            if (messageToRegenerate.originalContent) {
+                              handleRegenerateStream(i, messageToRegenerate.originalContent);
+                            } else {
+                              alert(t('chatActions.noOriginalContentToRegenerate') || "No hay contenido original para regenerar.");
+                            }
+                          }}
+                          onShare={(contentToShare) => { if (navigator.share) { navigator.share({ title: t('chatActions.shareTitle') || 'Mensaje de Mara', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error)); } else { navigator.clipboard.writeText(contentToShare); } }}
+                          currentUserFeedback={msg.userFeedback}
+                          onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback para mensaje ${id}: ${feedback}`); }}
+                          onSaveToBrain={(text) => saveToBrain(text, i)}
+                        />
                       </div>
                     )}
                   </div>
-                )}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '100%', alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start' }}>
-                  {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end', maxWidth: '250px', width: '100%' }}>
-                      {msg.fileAttachments.map((attachment, idx) => (
-                        <div key={`attachment-${i}-${idx}`} style={{
-                          borderRadius: '0.75rem',
-                          overflow: 'hidden',
-                          backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
-                          padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
-                          boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
-                          border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-                          cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
-                          width: '100%',
-                          display: 'flex',
-                          justifyContent: 'flex-end',
-                          alignItems: 'center',
-                        }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
-                          {attachment.previewUrl && attachment.type.startsWith('image/') ? (
-                            <img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
-                          ) : (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
-                              <Paperclip size={24} color={primaryColor} />
-                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {msg.isEphemeral ? (
-                    <div
-                      style={{
-                        alignSelf: 'center',
-                        color: ephemeralMessageColor,
-                        fontSize: '0.85rem',
-                        padding: '0.2rem 0.5rem',
-                        borderRadius: '0.5rem',
-                        transition: 'color 0.3s ease',
-                        textAlign: 'center',
-                        fontStyle: 'italic',
-                        width: '100%',
-                        maxWidth: '300px'
-                      }}
-                    >
-                      <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
-                    </div>
-                  ) : (
-                    (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
-                      <div
-                        style={{
-                          background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
-                          color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
-                          padding: '0.75rem 1rem', borderRadius: '1.25rem',
-                          borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
-                          borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
-                          maxWidth: '100%',
-                          boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
-                          position: 'relative', transition: 'all 0.2s ease',
-                          fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
-                          alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                        }}
-                      >
-                        <MarkdownMessage
-                          text={
-                            typeof msg.content === 'string'
-                              ? msg.content
-                              : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
-                          }
-                        />
-                      </div>
-                    )
-                  )}
-                  {msg.role !== 'user' && !msg.isEphemeral && (
-                    <div style={{ alignSelf: 'flex-start', marginTop: '0.5rem' }}>
-                      <MessageActions
-                        messageContent={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')}
-                        messageId={i}
-                        onRegenerate={() => {
-                          const messageToRegenerate = messages[i];
-                          if (messageToRegenerate.originalContent) {
-                            handleRegenerateStream(i, messageToRegenerate.originalContent);
-                          } else {
-                            alert(t('chatActions.noOriginalContentToRegenerate') || "No hay contenido original para regenerar.");
-                          }
-                        }}
-                        onShare={(contentToShare) => { if (navigator.share) { navigator.share({ title: t('chatActions.shareTitle') || 'Mensaje de Mara', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error)); } else { navigator.clipboard.writeText(contentToShare); } }}
-                        currentUserFeedback={msg.userFeedback}
-                        onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback para mensaje ${id}: ${feedback}`); }}
-                        onSaveToBrain={(text) => saveToBrain(text, i)}
-                      />
-                    </div>
-                  )}
                 </div>
               </div>
             ))}
-            {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
+
+            {/* Burbuja de carga y streaming del asistente */}
+            {loading && (
               <div
-                key="streaming-message-mara"
                 style={{
-                  display: 'flex', flexDirection: 'row', gap: '0.75rem',
-                  alignSelf: 'flex-start', alignItems: 'flex-start',
+                  display: 'flex',
+                  flexDirection: 'row',
+                  gap: '0.75rem',
+                  width: '100%',
+                  justifyContent: 'center',
+                  alignItems: 'flex-start',
                 }}
               >
-                <div style={{ width: '2.25rem', height: '2.25rem', borderRadius: '50%', background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <Bot size={24} color={darkMode ? '#fff' : '#000'} />
-                </div>
-                <div
-                  style={{
-                    background: assistantBubbleBg,
-                    color: assistantBubbleText,
+                <div style={{
+                  display: 'flex',
+                  flexDirection: 'row',
+                  gap: '0.75rem',
+                  maxWidth: '800px',
+                  width: '100%',
+                }}>
+                  {/* Icono del asistente */}
+                  <div style={{
+                    width: '2.25rem',
+                    height: '2.25rem',
+                    borderRadius: '50%',
+                    background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}>
+                    <Bot size={24} color={darkMode ? '#fff' : '#000'} />
+                  </div>
+                  {/* Contenido del streaming o la animación de carga */}
+                  <div style={{ 
                     padding: '0.75rem 1rem',
+                    background: streamingAssistantText ? assistantBubbleBg : 'transparent',
+                    color: assistantBubbleText,
                     borderRadius: '1.25rem',
                     borderTopLeftRadius: '0.5rem',
                     borderTopRightRadius: '1.25rem',
                     maxWidth: '100%',
-                    boxShadow: assistantBubbleShadow,
-                    position: 'relative',
-                    transition: 'all 0.2s ease',
-                    fontSize: isMobile ? '0.95rem' : 'inherit',
+                    boxShadow: streamingAssistantText ? assistantBubbleShadow : 'none',
                     wordBreak: 'break-word',
-                  }}
-                >
-                  <MarkdownMessage text={streamingAssistantText} />
-                </div>
-              </div>
-            )}
-            {loading && streamingAssistantText === null && !showActionModal && !regeneratingMessage && (
-              <div
-                style={{
-                  display: 'flex', flexDirection: 'row', gap: '0.75rem',
-                  alignSelf: 'flex-start', alignItems: 'flex-start',
-                }}
-              >
-                <div style={{ width: '2.25rem', height: '2.25rem', borderRadius: '50%', background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <Bot size={24} color={darkMode ? '#fff' : '#000'} />
-                </div>
-                <div style={{ padding: '0.75rem 1.25rem' }}>
-                  <LoadingAnimator
-                    isDarkMode={darkMode}
-                    lightColor="#00AFB2"
-                    darkColor="#00CED1"
-                  />
+                  }}>
+                    {streamingAssistantText ? (
+                      <MarkdownMessage text={streamingAssistantText} />
+                    ) : (
+                      <LoadingAnimator
+                        isDarkMode={darkMode}
+                        lightColor="#00AFB2"
+                        darkColor="#00CED1"
+                      />
+                    )}
+                  </div>
                 </div>
               </div>
             )}
@@ -1261,7 +1280,7 @@ export default function MaraPage() {
             style={{
               flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', position: 'relative',
               marginTop: isInputCentered ? 'auto' : 'auto',
-              zIndex: 10, // Asegura que el input esté sobre el mensaje inicial
+              zIndex: 10,
             }}
           >
             <form
@@ -1418,7 +1437,7 @@ export default function MaraPage() {
                 <button onClick={() => handleAttachFile('web')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                   <Sparkles size={20} /> Búsqueda por internet
                 </button>
-                <button onClick={() => handleAttachFile('generate')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1' }}>
+                <button onClick={() => handleAttachFile('generate')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                   <Image size={20} /> Generar Imagen
                 </button>
               </div>
