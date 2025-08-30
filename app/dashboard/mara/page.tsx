@@ -10,6 +10,7 @@ import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 import Link from 'next/link';
+import { motion, AnimatePresence } from 'framer-motion';
 
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
@@ -232,6 +233,10 @@ export default function MaraPage() {
   // Estado para la regeneración
   const [regeneratingMessage, setRegeneratingMessage] = useState<{ id: number; content: string } | null>(null);
 
+  // Estados para la animación de la barra de entrada
+  const [isInputCentered, setIsInputCentered] = useState(messages.length === 0);
+  const [hasSentFirstMessage, setHasSentFirstMessage] = useState(false); // Nuevo estado para controlar si se ha enviado el primer mensaje
+
   const primaryColor = '#00CED1';
   const maraGradient = 'linear-gradient(135deg, #00BFFF, #00CED1)';
   const accentColor = darkMode ? '#00A3D9' : '#00AFB2';
@@ -263,10 +268,22 @@ export default function MaraPage() {
     };
   }, []);
 
-  // --- LÓGICA DE SCROLL CORREGIDA Y UNIFICADA ---
+  // Controla la animación de la barra de entrada y la visibilidad del mensaje inicial
+  useEffect(() => {
+    if (messages.length > 0) {
+      setIsInputCentered(false);
+      setHasSentFirstMessage(true); // Una vez que hay mensajes, se considera que el primer mensaje ha sido enviado
+    } else {
+      setIsInputCentered(true);
+      setHasSentFirstMessage(false); // Si no hay mensajes, reseteamos este estado
+    }
+  }, [messages.length]);
+
+
+  // Lógica de scroll
   useEffect(() => {
     const scrollContainer = scrollRef.current;
-    if (scrollContainer) {
+    if (scrollContainer && !isInputCentered) {
       setTimeout(() => {
         scrollContainer.scrollTo({
           top: scrollContainer.scrollHeight,
@@ -274,7 +291,7 @@ export default function MaraPage() {
         });
       }, 100);
     }
-  }, [messages, streamingAssistantText]);
+  }, [messages, streamingAssistantText, isInputCentered]);
 
   const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
@@ -529,6 +546,14 @@ export default function MaraPage() {
       setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
       return;
     }
+
+    // Marca que se ha enviado el primer mensaje para ocultar "Hola, soy Echo"
+    if (!hasSentFirstMessage) {
+      setHasSentFirstMessage(true);
+    }
+    setIsInputCentered(false); // Siempre desencentrar el input al enviar un mensaje
+
+
     const currentUserId = user.id;
     let userMessage: ChatMessageWithFile;
     const contentParts: ContentPart[] = [];
@@ -738,6 +763,8 @@ export default function MaraPage() {
     if (isMobile) {
       setShowMobileSidebar(false);
     }
+    setIsInputCentered(true);
+    setHasSentFirstMessage(false); // Reinicia el estado para que "Hola, soy Echo" pueda aparecer de nuevo
   };
 
   const scrollToMessage = (index: number) => {
@@ -977,21 +1004,50 @@ export default function MaraPage() {
             width: '100%', minWidth: 0, overflow: 'hidden', position: 'relative',
           }}
         >
-          {!isMobile && (
-            <div style={{ flexShrink: 0, marginBottom: '2rem' }}>
-              <h1
-                style={{
-                  fontSize: '2.8rem', fontWeight: 800, marginBottom: '0.5rem',
-                  color: textColor, letterSpacing: '-0.03em',
-                }}
-              >
-                {t('maraPage.initialGreeting', { assistantName: assistantName })}
-              </h1>
-            </div>
-          )}
+          {/* Contenedor del mensaje inicial "Hola, soy Echo" */}
+          <div
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: isInputCentered ? '250px' : '0', // Ajusta según la posición del input
+              display: 'flex',
+              justifyContent: 'center',
+              alignItems: 'center',
+              pointerEvents: 'none',
+              zIndex: 1, // Asegura que esté sobre el scroll pero debajo del input
+              transition: 'all 0.5s ease-in-out',
+            }}
+          >
+            <AnimatePresence>
+              {isInputCentered && !hasSentFirstMessage && (
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  transition={{ duration: 0.5, ease: "easeInOut" }}
+                  style={{
+                    textAlign: 'center',
+                  }}
+                >
+                  <h1
+                    style={{
+                      fontSize: '2.8rem',
+                      fontWeight: 800,
+                      color: textColor,
+                      letterSpacing: '-0.03em',
+                      opacity: 0.8,
+                    }}
+                  >
+                    Hola, soy Mara.
+                  </h1>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
 
           <div
-            ref={scrollRef}
             style={{
               flex: 1,
               overflowY: 'auto',
@@ -1002,9 +1058,16 @@ export default function MaraPage() {
               gap: '1rem',
               scrollbarWidth: 'thin',
               scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+              // Ajusta la alineación vertical solo si el input no está centrado
+              justifyContent: isInputCentered ? 'flex-end' : 'flex-start', // Empuja el contenido hacia arriba si el input está centrado
+              alignItems: 'flex-start',
+              transition: 'justify-content 0.5s ease-in-out',
+              opacity: isInputCentered && !hasSentFirstMessage ? 0 : 1, // Oculta el contenido de chat si el mensaje inicial está visible
+              pointerEvents: isInputCentered && !hasSentFirstMessage ? 'none' : 'auto',
             }}
+            ref={scrollRef}
           >
-            {allMessagesToRender.map((msg, i) => (
+            {!isInputCentered && allMessagesToRender.map((msg, i) => (
               <div
                 key={`message-block-${i}`}
                 ref={messageRefs[i]}
@@ -1189,7 +1252,18 @@ export default function MaraPage() {
             )}
           </div>
 
-          <div style={{ flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', position: 'relative', marginTop: 'auto' }}>
+          <motion.div
+            initial={{ y: 0 }}
+            animate={{
+              y: isInputCentered ? (isMobile ? -250 : -200) : 0,
+            }}
+            transition={{ type: "spring", stiffness: 100, damping: 20 }}
+            style={{
+              flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', position: 'relative',
+              marginTop: isInputCentered ? 'auto' : 'auto',
+              zIndex: 10, // Asegura que el input esté sobre el mensaje inicial
+            }}
+          >
             <form
               onSubmit={handleSubmit}
               style={{
@@ -1344,12 +1418,12 @@ export default function MaraPage() {
                 <button onClick={() => handleAttachFile('web')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                   <Sparkles size={20} /> Búsqueda por internet
                 </button>
-                <button onClick={() => handleAttachFile('generate')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                <button onClick={() => handleAttachFile('generate')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1' }}>
                   <Image size={20} /> Generar Imagen
                 </button>
               </div>
             )}
-          </div>
+          </motion.div>
         </section>
 
         <ActionModalManager modalState={showActionModal} onModalAction={handleModalCloseAndAssistantResponse} t={t} />

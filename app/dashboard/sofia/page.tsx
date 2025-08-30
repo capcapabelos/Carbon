@@ -10,6 +10,7 @@ import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
 import Link from 'next/link';
+import { motion, AnimatePresence } from 'framer-motion';
 
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
@@ -230,6 +231,10 @@ export default function SofiaPage() {
   // Estado para la regeneración
   const [regeneratingMessage, setRegeneratingMessage] = useState<{ id: number; content: string } | null>(null);
 
+  // Estados para la animación de la barra de entrada
+  const [isInputCentered, setIsInputCentered] = useState(messages.length === 0);
+  const [hasSentFirstMessage, setHasSentFirstMessage] = useState(false);
+
   const primaryColor = '#F97316'; // Elegante naranja
   const sofiaGradient = 'linear-gradient(135deg, #F97316, #FB923C)'; // Gradiente de naranja elegante
   const accentColor = darkMode ? '#EA580C' : '#C2410C'; // Acentos de naranja
@@ -261,9 +266,21 @@ export default function SofiaPage() {
     };
   }, []);
 
+  // Controla la animación de la barra de entrada y la visibilidad del mensaje inicial
+  useEffect(() => {
+    if (messages.length > 0) {
+      setIsInputCentered(false);
+      setHasSentFirstMessage(true);
+    } else {
+      setIsInputCentered(true);
+      setHasSentFirstMessage(false);
+    }
+  }, [messages.length]);
+
+  // Lógica de scroll
   useEffect(() => {
     const scrollContainer = scrollRef.current;
-    if (scrollContainer) {
+    if (scrollContainer && !isInputCentered) {
       setTimeout(() => {
         scrollContainer.scrollTo({
           top: scrollContainer.scrollHeight,
@@ -271,9 +288,9 @@ export default function SofiaPage() {
         });
       }, 100);
     }
-  }, [messages, streamingAssistantText]);
+  }, [messages, streamingAssistantText, isInputCentered]);
 
-  const saveToBrain = async (text: string) => {
+  const saveToBrain = async (text: string, messageIndex: number) => {
     if (!user || !user.id) {
       console.error('Error: Usuario no autenticado o ID no disponible para guardar en Brain.');
       return;
@@ -514,6 +531,13 @@ export default function SofiaPage() {
       setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
       return;
     }
+
+    // Marca que se ha enviado el primer mensaje para ocultar "Hola, soy Sofia"
+    if (!hasSentFirstMessage) {
+      setHasSentFirstMessage(true);
+    }
+    setIsInputCentered(false); // Siempre desencentrar el input al enviar un mensaje
+
     const currentUserId = user.id;
     let userMessage: ChatMessageWithFile;
     const contentParts: ContentPart[] = [];
@@ -714,6 +738,8 @@ export default function SofiaPage() {
     if (isMobile) {
       setShowMobileSidebar(false);
     }
+    setIsInputCentered(true);
+    setHasSentFirstMessage(false);
   };
 
   const scrollToMessage = (index: number) => {
@@ -830,15 +856,68 @@ export default function SofiaPage() {
         </aside>
 
         <section style={{ flex: 1, display: isMobile && showMobileSidebar ? 'none' : 'flex', flexDirection: 'column', padding: '2.5rem 3rem', paddingTop: isMobile ? '1rem' : '2.5rem', width: '100%', minWidth: 0, overflow: 'hidden', position: 'relative' }}>
-          {!isMobile && (
-            <div style={{ flexShrink: 0, marginBottom: '2rem' }}>
-              <h1 style={{ fontSize: '2.8rem', fontWeight: 800, marginBottom: '0.5rem', letterSpacing: '-0.03em' }}>
-                {t('sofiaPage.initialGreeting', { assistantName: assistantName })}
-              </h1>
-            </div>
-          )}
+          {/* Contenedor del mensaje inicial "Hola, soy Sofia" */}
+          <div
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: isInputCentered ? '250px' : '0',
+              display: 'flex',
+              justifyContent: 'center',
+              alignItems: 'center',
+              pointerEvents: 'none',
+              zIndex: 1,
+              transition: 'all 0.5s ease-in-out',
+            }}
+          >
+            <AnimatePresence>
+              {isInputCentered && !hasSentFirstMessage && (
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  transition={{ duration: 0.5, ease: "easeInOut" }}
+                  style={{
+                    textAlign: 'center',
+                  }}
+                >
+                  <h1
+                    style={{
+                      fontSize: '2.8rem',
+                      fontWeight: 800,
+                      color: textColor,
+                      letterSpacing: '-0.03em',
+                      opacity: 0.8,
+                    }}
+                  >
+                    Hola, soy Sofia.
+                  </h1>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
 
-          <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', paddingRight: isMobile ? '0' : '1rem', paddingBottom: '1rem', display: 'flex', flexDirection: 'column', gap: '1rem', scrollbarWidth: 'thin', scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent` }}>
+          <div
+            ref={scrollRef}
+            style={{
+              flex: 1,
+              overflowY: 'auto',
+              paddingRight: isMobile ? '0' : '1rem',
+              paddingBottom: '1rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '1rem',
+              scrollbarWidth: 'thin',
+              scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+              justifyContent: isInputCentered ? 'flex-end' : 'flex-start',
+              alignItems: 'flex-start',
+              transition: 'justify-content 0.5s ease-in-out',
+              opacity: isInputCentered && !hasSentFirstMessage ? 0 : 1,
+              pointerEvents: isInputCentered && !hasSentFirstMessage ? 'none' : 'auto',
+            }}
+          >
             {allMessagesToRender.map((msg, i) => (
               <div key={`message-block-${i}`} ref={messageRefs[i]} style={{ display: 'flex', flexDirection: msg.role === 'user' ? 'row-reverse' : 'row', gap: '0.75rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: msg.isEphemeral ? 'auto' : (isMobile ? '90%' : '75%'), width: msg.isEphemeral ? 'fit-content' : 'auto', alignItems: 'flex-start' }}>
                 {/* Contenedor del icono del usuario */}
@@ -856,7 +935,6 @@ export default function SofiaPage() {
                     <User2 size={24} color={userIconColor} />
                   </div>
                 )}
-
                 {/* Contenedor del icono del asistente */}
                 {msg.role !== 'user' && (
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '0.5rem' }}>
@@ -867,7 +945,6 @@ export default function SofiaPage() {
                     )}
                   </div>
                 )}
-                {/* INICIO - CÓDIGO MODIFICADO */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '100%', alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start' }}>
                   {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignItems: 'center' }}>
@@ -944,7 +1021,6 @@ export default function SofiaPage() {
                     </div>
                   )}
                 </div>
-                {/* FIN - CÓDIGO MODIFICADO */}
               </div>
             ))}
             {loading && streamingAssistantText !== null && streamingAssistantText.trim().length > 0 && (
@@ -973,7 +1049,18 @@ export default function SofiaPage() {
             )}
           </div>
 
-          <div style={{ flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', position: 'relative', marginTop: 'auto' }}>
+          <motion.div
+            initial={{ y: 0 }}
+            animate={{
+              y: isInputCentered ? (isMobile ? -250 : -200) : 0,
+            }}
+            transition={{ type: "spring", stiffness: 100, damping: 20 }}
+            style={{
+              flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', position: 'relative',
+              marginTop: 'auto',
+              zIndex: 10,
+            }}
+          >
             <form onSubmit={handleSubmit} style={{
               display: 'flex',
               alignItems: 'center',
@@ -1124,7 +1211,7 @@ export default function SofiaPage() {
                 </button>
               </div>
             )}
-          </div>
+          </motion.div>
         </section>
 
         <ActionModalManager modalState={showActionModal} onModalAction={handleModalCloseAndAssistantResponse} t={t} />
