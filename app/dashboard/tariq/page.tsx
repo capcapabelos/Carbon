@@ -795,10 +795,10 @@ export default function TariqPage() {
 
     // Nuevo degradado para el título en light mode
     const titleGradient = {
-    background: 'linear-gradient(90deg, #9C6B00, #FFC300, #FFAA00)',
+    background: 'linear-gradient(90deg, #8B5E00, #D4A017, #FFB800)',
     WebkitBackgroundClip: 'text',
     WebkitTextFillColor: 'transparent',
-};
+}
 
     return (
         <div style={{ display: 'flex', height: '100vh', background: pageBg, color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`, borderRadius: isMobile ? '0' : '1rem', overflow: 'hidden', boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', flexDirection: isMobile ? 'column' : 'row' }}>
