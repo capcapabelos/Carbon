@@ -125,6 +125,7 @@ export async function POST(req: NextRequest) {
     isFirstMessage: chatHistoryLength === 0,
     chatHistoryLength: chatHistoryLength,
     accountStoreKey: 'blue',
+    userIntent: userIntentObject, // ✅ CORRECCIÓN: Se añade el objeto de la intención aquí.
   });
 
   console.log('📡 systemPrompt generado:\n', systemPrompt);
