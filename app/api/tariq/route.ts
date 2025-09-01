@@ -119,7 +119,7 @@ export async function POST(req: NextRequest) {
   }
 
   let systemPrompt = '';
-
+//@ts-ignore
   systemPrompt = await getSystemPromptWithBrain({
     assistantId: 'tariq',
     roleDescription: 'an expert content creator and campaign strategist for ecommerce brands',

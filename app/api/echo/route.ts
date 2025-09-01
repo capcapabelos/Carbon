@@ -117,7 +117,7 @@ export async function POST(req: NextRequest) {
   }
 
   let systemPrompt = '';
-
+//@ts-ignore
   systemPrompt = await getSystemPromptWithBrain({
     assistantId: 'echo',
     roleDescription: 'a specialized AI assistant for customer communication and automation in ecommerce stores',

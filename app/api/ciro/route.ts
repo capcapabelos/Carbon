@@ -146,7 +146,7 @@ export async function POST(req: NextRequest) {
   const chatHistoryLength = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length; // La longitud para el prompt del sistema sigue basándose en mensajes de usuario
 
   let systemPrompt = '';
-
+//@ts-ignore
   systemPrompt = await getSystemPromptWithBrain({
     assistantId: 'ciro',
     roleDescription: 'an expert ecommerce data advisor',

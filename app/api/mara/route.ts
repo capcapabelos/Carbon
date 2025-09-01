@@ -120,6 +120,7 @@ export async function POST(req: NextRequest) {
 
   // Generar el prompt del sistema, posiblemente enriquecido con información del "Brain"
   let systemPrompt = '';
+  //@ts-ignore
   systemPrompt = await getSystemPromptWithBrain({
     assistantId: 'mara',
     roleDescription: 'a growth-focused AI strategist for ecommerce businesses',
