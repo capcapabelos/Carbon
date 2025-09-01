@@ -206,7 +206,7 @@ export const createShopifyProductTool: Tool = {
     category: "generation:productivity", // Se mantiene en su categoría
 
     // ✅ PASO 2.B: RESTRICCIÓN NEGATIVA EXPLÍCITA
-    description: "HERRAMIENTA DE API PARA SHOPIFY: Su única función es crear un nuevo producto en una tienda. Se activa con frases que indican la creación de un nuevo artículo, como 'crea un producto', 'añade un producto' o 'crea un nuevo producto en Shopify'. No la uses para actualizar o modificar productos existentes. Abre el modal 'ShopifyProductModal'.",
+    description: "SHOPIFY API TOOL: Its sole function is to create a new product in a store. It is activated by phrases that indicate the creation of a new item, such as 'create a product', 'add a product', or 'create a new product on Shopify'. Do not use it to update or modify existing products. It opens the 'ShopifyProductModal' modal.",
     
     parameters: {
       type: "object",
@@ -2346,7 +2346,7 @@ export const tikTokWriterTool: Tool = {
  //podemos modifcar en el askcore para que  los modales se abran aunque falten parametros
 // ✅ Exporta un array con TODAS las herramientas disponibles     // icono izquierda esta en dev, icono derecha estado en prod, tres iconos significa tool optimizada y completa lista para prod en dev y prod
 export const allAvailableTools: Tool[] = [
-  notionConnectTool, //✅ ✅ 
+  notionConnectTool, //✅ ✅  
   shopifyConnectTool,  //✅ ✅
   instagramConnectTool,  //✅ ✅
   facebookConnectTool,  //✅ ✅
