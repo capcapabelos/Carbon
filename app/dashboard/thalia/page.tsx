@@ -239,6 +239,30 @@ export default function ThaliaPage() {
     const [isInputCentered, setIsInputCentered] = useState(messages.length === 0);
     const [hasSentFirstMessage, setHasSentFirstMessage] = useState(false);
 
+    // Opciones de mensajes de bienvenida con sus pesos
+    const welcomeMessages = [
+        { text: "Hola, soy Thalia.", weight: 55 },
+        { text: "Me alegro de verte.", weight: 20 },
+        { text: "¿Por dónde empezamos?", weight: 15 },
+        { text: "Cuando quieras.", weight: 10 },
+    ];
+
+    // Función para seleccionar un mensaje de bienvenida aleatorio
+    const getRandomWelcomeMessage = () => {
+        const totalWeight = welcomeMessages.reduce((sum, msg) => sum + msg.weight, 0);
+        let randomNum = Math.random() * totalWeight;
+
+        for (const msg of welcomeMessages) {
+            if (randomNum < msg.weight) {
+                return msg.text;
+            }
+            randomNum -= msg.weight;
+        }
+        return "Hola, soy Thalia."; // Fallback
+    };
+    
+    const initialWelcomeMessage = useRef<string>(getRandomWelcomeMessage());
+
     const primaryColor = '#8B5CF6';
     const thaliaGradient = 'linear-gradient(135deg, #8B5CF6, #A78BFA)';
     const userBubbleBg = thaliaGradient;
@@ -936,14 +960,10 @@ export default function ThaliaPage() {
                                             fontWeight: 800,
                                             letterSpacing: '-0.03em',
                                             opacity: 0.8,
-                                            ...(!darkMode && {
-                                                background: 'linear-gradient(90deg, #4B0082, #800080, #BA55D3)',
-                                                WebkitBackgroundClip: 'text',
-                                                WebkitTextFillColor: 'transparent',
-                                            }),
+                                            ...(!darkMode && titleGradient),
                                         }}
                                     >
-                                        Hola, soy Thalia.
+                                        {initialWelcomeMessage.current}
                                     </h1>
                                 </motion.div>
                             )}
@@ -1037,14 +1057,7 @@ export default function ThaliaPage() {
                                                         justifyContent: 'flex-end',
                                                         alignItems: 'center',
                                                     }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
-                                                        {attachment.previewUrl && attachment.type.startsWith('image/') ? (
-                                                            <img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
-                                                        ) : (
-                                                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
-                                                                <Paperclip size={24} color={primaryColor} />
-                                                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
-                                                            </div>
-                                                        )}
+                                                        {attachment.previewUrl && attachment.type.startsWith('image/') ? (<img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />) : (<div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}><Paperclip size={24} color={primaryColor} /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span></div>)}
                                                     </div>
                                                 ))}
                                             </div>
@@ -1080,8 +1093,15 @@ export default function ThaliaPage() {
                                                         position: 'relative', transition: 'all 0.2s ease',
                                                         fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
                                                         alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                                                    }}>
-                                                    <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
+                                                    }}
+                                                >
+                                                    <MarkdownMessage
+                                                        text={
+                                                            typeof msg.content === 'string'
+                                                                ? msg.content
+                                                                : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
+                                                        }
+                                                    />
                                                 </div>
                                             )
                                         )}

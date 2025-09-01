@@ -237,6 +237,31 @@ export default function SofiaPage() {
     const [isInputCentered, setIsInputCentered] = useState(messages.length === 0);
     const [hasSentFirstMessage, setHasSentFirstMessage] = useState(false);
 
+    // Opciones de mensajes de bienvenida con sus pesos
+    const welcomeMessages = [
+        { text: "Hola, soy Sofia.", weight: 55 },
+        { text: "Me alegro de verte.", weight: 20 },
+        { text: "¿Por dónde empezamos?", weight: 15 },
+        { text: "Cuando quieras.", weight: 10 },
+    ];
+
+    // Función para seleccionar un mensaje de bienvenida aleatorio
+    const getRandomWelcomeMessage = () => {
+        const totalWeight = welcomeMessages.reduce((sum, msg) => sum + msg.weight, 0);
+        let randomNum = Math.random() * totalWeight;
+
+        for (const msg of welcomeMessages) {
+            if (randomNum < msg.weight) {
+                return msg.text;
+            }
+            randomNum -= msg.weight;
+        }
+        return "Hola, soy Sofia."; // Fallback
+    };
+    
+    const initialWelcomeMessage = useRef<string>(getRandomWelcomeMessage());
+
+
     const primaryColor = '#F97316'; // Elegante naranja
     const sofiaGradient = 'linear-gradient(135deg, #F97316, #FB923C)'; // Gradiente de naranja elegante
     const accentColor = darkMode ? '#EA580C' : '#C2410C'; // Acentos de naranja
@@ -790,10 +815,10 @@ export default function SofiaPage() {
 
     // Nuevo gradiente para el título en light mode
     const titleGradient = {
-    background: 'linear-gradient(90deg, #7B3000, #FF6F00, #FFA500)',
-    WebkitBackgroundClip: 'text',
-    WebkitTextFillColor: 'transparent',
-};
+        background: 'linear-gradient(90deg, #7B3000, #FF6F00, #FFA500)',
+        WebkitBackgroundClip: 'text',
+        WebkitTextFillColor: 'transparent',
+    };
 
     return (
         <>
@@ -921,7 +946,7 @@ export default function SofiaPage() {
                                             ...(!darkMode && titleGradient),
                                         }}
                                     >
-                                        Hola, soy Sofia.
+                                        {initialWelcomeMessage.current}
                                     </h1>
                                 </motion.div>
                             )}

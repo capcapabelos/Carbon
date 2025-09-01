@@ -239,6 +239,30 @@ export default function TariqPage() {
     const [isInputCentered, setIsInputCentered] = useState(messages.length === 0);
     const [hasSentFirstMessage, setHasSentFirstMessage] = useState(false);
 
+    // Opciones de mensajes de bienvenida con sus pesos
+    const welcomeMessages = [
+        { text: "Hola, soy Tariq.", weight: 55 },
+        { text: "Me alegro de verte.", weight: 20 },
+        { text: "¿Por dónde empezamos?", weight: 15 },
+        { text: "Cuando quieras.", weight: 10 },
+    ];
+
+    // Función para seleccionar un mensaje de bienvenida aleatorio
+    const getRandomWelcomeMessage = () => {
+        const totalWeight = welcomeMessages.reduce((sum, msg) => sum + msg.weight, 0);
+        let randomNum = Math.random() * totalWeight;
+
+        for (const msg of welcomeMessages) {
+            if (randomNum < msg.weight) {
+                return msg.text;
+            }
+            randomNum -= msg.weight;
+        }
+        return "Hola, soy Tariq."; // Fallback
+    };
+    
+    const initialWelcomeMessage = useRef<string>(getRandomWelcomeMessage());
+
     const primaryColor = '#C5B358';
     const tariqGradient = 'linear-gradient(135deg, #D4AF37, #C5B358)';
     const accentColor = darkMode ? '#A5912F' : '#9B8731';
@@ -386,7 +410,7 @@ export default function TariqPage() {
         if (lastUserMessage && inputRef.current) {
             const userQueryText = typeof lastUserMessage.content === 'string'
                 ? lastUserMessage.content
-                : lastUserMessage.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ');
+                : lastUserMessage.content.map(part => (part as { text: string }).text).join(' ');
             setInputValue(userQueryText);
             inputRef.current.value = userQueryText;
             inputRef.current.style.height = 'auto';
@@ -795,10 +819,10 @@ export default function TariqPage() {
 
     // Nuevo degradado para el título en light mode
     const titleGradient = {
-    background: 'linear-gradient(90deg, #8B5E00, #D4A017, #FFB800)',
-    WebkitBackgroundClip: 'text',
-    WebkitTextFillColor: 'transparent',
-}
+        background: 'linear-gradient(90deg, #8B5E00, #D4A017, #FFB800)',
+        WebkitBackgroundClip: 'text',
+        WebkitTextFillColor: 'transparent',
+    }
 
     return (
         <div style={{ display: 'flex', height: '100vh', background: pageBg, color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`, borderRadius: isMobile ? '0' : '1rem', overflow: 'hidden', boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', flexDirection: isMobile ? 'column' : 'row' }}>
@@ -910,7 +934,7 @@ export default function TariqPage() {
                                         ...(!darkMode && titleGradient),
                                     }}
                                 >
-                                    Hola, soy Tariq.
+                                    {initialWelcomeMessage.current}
                                 </h1>
                             </motion.div>
                         )}

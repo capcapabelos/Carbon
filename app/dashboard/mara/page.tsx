@@ -255,6 +255,30 @@ export default function MaraPage() {
     const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
     const userIconColor = darkMode ? '#888888' : '#777777';
 
+    // Opciones de mensajes de bienvenida con sus pesos
+    const welcomeMessages = [
+        { text: "Hola, soy Mara.", weight: 55 },
+        { text: "Me alegro de verte.", weight: 20 },
+        { text: "¿Por dónde empezamos?", weight: 15 },
+        { text: "Cuando quieras.", weight: 10 },
+    ];
+
+    // Función para seleccionar un mensaje de bienvenida aleatorio
+    const getRandomWelcomeMessage = () => {
+        const totalWeight = welcomeMessages.reduce((sum, msg) => sum + msg.weight, 0);
+        let randomNum = Math.random() * totalWeight;
+
+        for (const msg of welcomeMessages) {
+            if (randomNum < msg.weight) {
+                return msg.text;
+            }
+            randomNum -= msg.weight;
+        }
+        return "Hola, soy Mara."; // Fallback
+    };
+
+    const initialWelcomeMessage = useRef<string>(getRandomWelcomeMessage());
+
     useEffect(() => {
         const mediaQuery = window.matchMedia('(max-width: 767px)');
         const handleMediaQueryChange = (event: MediaQueryListEvent) => {
@@ -816,10 +840,10 @@ export default function MaraPage() {
 
     // Nuevo gradiente para el título en light mode
     const titleGradient = {
-    background: 'linear-gradient(90deg, #006D77, #00B5AD, #40E0D0)',
-    WebkitBackgroundClip: 'text',
-    WebkitTextFillColor: 'transparent',
-};
+        background: 'linear-gradient(90deg, #006D77, #00B5AD, #40E0D0)',
+        WebkitBackgroundClip: 'text',
+        WebkitTextFillColor: 'transparent',
+    };
 
     return (
         <>
@@ -1063,7 +1087,7 @@ export default function MaraPage() {
                                             ...(!darkMode && titleGradient),
                                         }}
                                     >
-                                        Hola, soy Mara.
+                                        {initialWelcomeMessage.current}
                                     </h1>
                                 </motion.div>
                             )}

@@ -239,6 +239,30 @@ export default function EchoPage() {
     const [isInputCentered, setIsInputCentered] = useState(messages.length === 0);
     const [hasSentFirstMessage, setHasSentFirstMessage] = useState(false);
 
+    // Opciones de mensajes de bienvenida con sus pesos
+    const welcomeMessages = [
+        { text: "Hola, soy Echo.", weight: 55 },
+        { text: "Me alegro de verte.", weight: 20 },
+        { text: "¿Por dónde empezamos?", weight: 15 },
+        { text: "Cuando quieras.", weight: 10 },
+    ];
+
+    // Función para seleccionar un mensaje de bienvenida aleatorio
+    const getRandomWelcomeMessage = () => {
+        const totalWeight = welcomeMessages.reduce((sum, msg) => sum + msg.weight, 0);
+        let randomNum = Math.random() * totalWeight;
+
+        for (const msg of welcomeMessages) {
+            if (randomNum < msg.weight) {
+                return msg.text;
+            }
+            randomNum -= msg.weight;
+        }
+        return "Hola, soy Echo."; // Fallback
+    };
+    
+    const initialWelcomeMessage = useRef<string>(getRandomWelcomeMessage());
+
     const primaryColor = '#22c55e'; // Verde
     const echoGradient = 'linear-gradient(135deg, #22c55e, #86efac)'; // Verde más claro
     const accentColor = darkMode ? '#16a34a' : '#15803d'; // Tonos de verde para acentos
@@ -909,7 +933,7 @@ export default function EchoPage() {
                                             ...(!darkMode && titleGradient), // Aplica el gradiente solo en light mode
                                         }}
                                     >
-                                        Hola, soy Echo.
+                                        {initialWelcomeMessage.current}
                                     </h1>
                                 </motion.div>
                             )}
@@ -1003,14 +1027,7 @@ export default function EchoPage() {
                                                         justifyContent: 'flex-end',
                                                         alignItems: 'center',
                                                     }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
-                                                        {attachment.previewUrl && attachment.type.startsWith('image/') ? (
-                                                            <img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
-                                                        ) : (
-                                                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
-                                                                <Paperclip size={24} color={primaryColor} />
-                                                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
-                                                            </div>
-                                                        )}
+                                                        {attachment.previewUrl && attachment.type.startsWith('image/') ? (<img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />) : (<div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}><Paperclip size={24} color={primaryColor} /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span></div>)}
                                                     </div>
                                                 ))}
                                             </div>
@@ -1046,7 +1063,8 @@ export default function EchoPage() {
                                                         position: 'relative', transition: 'all 0.2s ease',
                                                         fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
                                                         alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                                                    }}>
+                                                    }}
+                                                >
                                                     <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
                                                 </div>
                                             )

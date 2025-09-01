@@ -2353,17 +2353,17 @@ export const allAvailableTools: Tool[] = [
   googleDriveConnectTool, //✅ ✅ 
   googleCalendarConnectTool,  //✅ ✅ 
   gmailConnectTool, //✅ ✅  
-  linkedinConnectTool,  //❌❌
+  linkedinConnectTool,  //✅ ✅
   createShopifyProductTool, //✅ ✅
   getShopifySalesSummaryTool,  //✅ ✅
   getShopifyOrdersTool,  //✅ ✅
   updateShopifyProductStockTool,  //✅ ✅
   updateShopifyProductPriceTool,  //✅ ✅
   getShopifyProductDetailsTool,   //✅ ✅
-  searchShopifyProductTool, //❌ ❌
+  searchShopifyProductTool, //✅ ✅
   sendGmailEmailTool,  //✅ ✅
   listGmailEmailsTool,   //✅ ✅
-  readGmailEmailTool, //❌ ❌
+  readGmailEmailTool, //✅ ✅
   createGmailDraftTool, //❌ ❌
   replyToGmailEmailTool, //❌ ❌
   createGoogleCalendarEventTool,   //✅ ✅
@@ -2373,19 +2373,19 @@ export const allAvailableTools: Tool[] = [
   createGoogleDriveFolderTool,  //✅ ✅ 
   getGoogleDriveFileDetailsTool,  //✅ ✅ 
   createNotionPageTool,   //❌ ❌
-  updateNotionPageTool,  //❌ ❌
+  updateNotionPageTool,  //✅ ✅
   searchNotionTool,   //✅ ✅ 
-  getNotionPageContentTool,  //❌ ❌   
+  getNotionPageContentTool,   //✅ ✅    
   createInstagramPostTool,  //✅ ✅
-  getInstagramPostInsightsTool,  //❌ ❌
+  getInstagramPostInsightsTool,  //✅ ✅ 
   createFacebookPagePostTool,  //✅ ✅
   getFacebookPageInsightsTool,  //✅ ✅
-  getFacebookPageDetailsTool, //❌ ❌
+  getFacebookPageDetailsTool, //✅ ✅
   listFacebookManagedPagesTool, //  ✅  ❌
   createLinkedInPostTool,  //  ✅  ✅
-  getLinkedInPersonalProfileTool,  //❌ ❌
-  getLinkedInOrganizationDetailsTool, //❌ ❌
-  listLinkedInManagedOrganizationsTool,  //❌ ❌
+  getLinkedInPersonalProfileTool,   //  ✅  ✅
+  getLinkedInOrganizationDetailsTool, //  ✅  ✅
+  listLinkedInManagedOrganizationsTool,  //  ✅  ✅
   customerChatResponderTool, //  ✅  ✅
   customerEmailResponderTool,  //  ✅  ✅
   supportReportCreatorTool,  //  ✅  ✅
@@ -2406,18 +2406,18 @@ export const allAvailableTools: Tool[] = [
   winBackFlowEmailGeneratorTool,  //  ✅  ✅
   facebookAdsWriterTool,  //❌ ✅
   xPostGeneratorTool, //  ✅  ✅
-  tikTokWriterTool,    //❌ ❌
+  tikTokWriterTool,    //  ✅  ✅
   reelsScriptWriterTool,   //  ✅  ✅
   socialMediaStrategyTool,   //  ✅  ❌
   viralTrendFinderTool,   //  ✅  ✅
   blogPostWriterTool, //  ✅  ❌
   seoBlogWriterTool,  //❌ ❌
   youtubeScriptWriterTool,  //  ✅  ✅
-  productDescriptionWriterTool, //❌ ❌
+  productDescriptionWriterTool, //  ✅  ✅
   productLauncherTool,  //  ✅  ✅
   targetAudienceAnalyzerTool,  //❌ ❌
   salesContractGeneratorTool,  //  ✅  ✅
-  investorUpdatesEmailWriterTool, //❌ ❌
+  investorUpdatesEmailWriterTool, //  ✅  ✅
   marginCalculatorTool,//  ✅  ✅
   profitLossCalculatorTool,  //  ✅  ✅
   roiCalculatorTool,   //  ✅  ✅
