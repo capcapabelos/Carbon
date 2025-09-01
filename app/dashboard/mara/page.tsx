@@ -231,36 +231,24 @@ export default function MaraPage() {
     const [selectedImage, setSelectedImage] = useState<string | null>(null);
     const [isHoveringProTools, setIsHoveringProTools] = useState(false);
     const [inputValue, setInputValue] = useState('');
+    const [displayedUserName, setDisplayedUserName] = useState<string | null>(null);
+
 
     // Estado para la regeneración
     const [regeneratingMessage, setRegeneratingMessage] = useState<{ id: number; content: string } | null>(null);
 
     // Estados para la animación de la barra de entrada
     const [isInputCentered, setIsInputCentered] = useState(messages.length === 0);
-    const [hasSentFirstMessage, setHasSentFirstMessage] = useState(false); // Nuevo estado para controlar si se ha enviado el primer mensaje
-
-    const primaryColor = '#00CED1';
-    const maraGradient = 'linear-gradient(135deg, #00BFFF, #00CED1)';
-    const accentColor = darkMode ? '#00A3D9' : '#00AFB2';
-    const userBubbleBg = maraGradient;
-    const userBubbleText = '#fff';
-    const assistantBubbleBg = darkMode ? '#2d3748' : '#fff';
-    const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
-    const assistantBubbleShadow = '0 3px 8px rgba(0,0,0,0.1)';
-    const pageBg = darkMode ? '#171717' : '#F9FAFB';
-    const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
-    const textColor = darkMode ? '#E0E0E0' : '#374151';
-    const borderColor = darkMode ? '#333333' : '#D1D5DB';
-    const modalBg = darkMode ? '#2d3748' : '#fff';
-    const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
-    const userIconColor = darkMode ? '#888888' : '#777777';
+    const [hasSentFirstMessage, setHasSentFirstMessage] = useState(false);
 
     // Opciones de mensajes de bienvenida con sus pesos
     const welcomeMessages = [
         { text: "Hola, soy Mara.", weight: 55 },
-        { text: "Me alegro de verte.", weight: 20 },
-        { text: "¿Por dónde empezamos?", weight: 15 },
+        { text: "Me alegro de verte", weight: 20 },
+        { text: "¿En qué puedo ayudarte?", weight: 15 },
+        { text: "¿Por dónde empezamos?", weight: 10 },
         { text: "Cuando quieras.", weight: 10 },
+        { text: "¿En qué puedo ayudar?", weight: 15 },
     ];
 
     // Función para seleccionar un mensaje de bienvenida aleatorio
@@ -277,7 +265,8 @@ export default function MaraPage() {
         return "Hola, soy Mara."; // Fallback
     };
 
-    const initialWelcomeMessage = useRef<string>(getRandomWelcomeMessage());
+    const initialWelcomeMessage = useRef<string | null>(null);
+
 
     useEffect(() => {
         const mediaQuery = window.matchMedia('(max-width: 767px)');
@@ -293,6 +282,47 @@ export default function MaraPage() {
             mediaQuery.removeEventListener('change', handleMediaQueryChange);
         };
     }, []);
+
+    // Efecto para cargar el nombre de usuario
+    useEffect(() => {
+        const loadUserName = async () => {
+            if (isLoaded && user?.id) {
+                try {
+                    const response = await fetch(`/api/brain?userId=${user.id}&storeKey=${storeKey}`);
+                    const data = await response.json();
+
+                    if (response.ok) {
+                        const settingsItem = data.items.find(
+                            (item: any) => item.source === 'general-settings' && item.type === 'text'
+                        );
+                        if (settingsItem && settingsItem.content) {
+                            const parsedContent = JSON.parse(settingsItem.content);
+                            setDisplayedUserName(parsedContent.userName || user.fullName || user.firstName);
+                        } else {
+                            setDisplayedUserName(user.fullName || user.firstName);
+                        }
+                    } else {
+                        console.error('Error al cargar ajustes del usuario:', data?.error || 'Error desconocido');
+                        setDisplayedUserName(user.fullName || user.firstName);
+                    }
+                } catch (error) {
+                    console.error('Error de red al cargar ajustes del usuario:', error);
+                    setDisplayedUserName(user.fullName || user.firstName);
+                }
+            } else if (isLoaded && !user) {
+                setDisplayedUserName(null);
+            }
+        };
+
+        loadUserName();
+    }, [isLoaded, user, storeKey]);
+
+    // Generar el mensaje de bienvenida solo una vez cuando el nombre de usuario esté disponible
+    useEffect(() => {
+        if (isLoaded && initialWelcomeMessage.current === null) {
+            initialWelcomeMessage.current = getRandomWelcomeMessage();
+        }
+    }, [isLoaded]);
 
     // Controla la animación de la barra de entrada y la visibilidad del mensaje inicial
     useEffect(() => {
@@ -318,6 +348,22 @@ export default function MaraPage() {
             }, 100);
         }
     }, [messages, streamingAssistantText, isInputCentered]);
+
+    const primaryColor = '#00CED1';
+    const maraGradient = 'linear-gradient(135deg, #00BFFF, #00CED1)';
+    const accentColor = darkMode ? '#00A3D9' : '#00AFB2';
+    const userBubbleBg = maraGradient;
+    const userBubbleText = '#fff';
+    const assistantBubbleBg = darkMode ? '#2d3748' : '#fff';
+    const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
+    const assistantBubbleShadow = '0 3px 8px rgba(0,0,0,0.1)';
+    const pageBg = darkMode ? '#171717' : '#F9FAFB';
+    const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
+    const textColor = darkMode ? '#E0E0E0' : '#374151';
+    const borderColor = darkMode ? '#333333' : '#D1D5DB';
+    const modalBg = darkMode ? '#2d3748' : '#fff';
+    const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
+    const userIconColor = darkMode ? '#888888' : '#777777';
 
     const saveToBrain = async (text: string, messageIndex: number) => {
         if (!user || !user.id) {
@@ -519,7 +565,7 @@ export default function MaraPage() {
                     try {
                         while (true) {
                             const { done, value } = await reader.read();
-                            if (done) { break; }
+                            if (done) break;
                             const chunk = decoder.decode(value, { stream: true });
                             accumulatedContent += chunk;
                             setStreamingAssistantText(accumulatedContent);
@@ -558,85 +604,8 @@ export default function MaraPage() {
             abortControllerRef.current = null;
         }
     };
-
-    const handleRegenerateStream = (messageId: number, contentToStream: string) => {
-        // 1. Borrar el mensaje anterior del asistente
-        setMessages(prev => prev.filter((_, idx) => idx !== messageId));
-
-        setLoading(true);
-        setStreamingAssistantText('');
-        setRegeneratingMessage({ id: messageId, content: contentToStream });
-
-        const words = contentToStream.split(' ');
-        let currentText = '';
-        let i = 0;
-
-        const controller = new AbortController();
-        abortControllerRef.current = controller;
-
-        const streamWord = () => {
-            if (i < words.length && controller.signal.aborted !== true) {
-                currentText += (i > 0 ? ' ' : '') + words[i];
-                setStreamingAssistantText(currentText);
-                i++;
-                setTimeout(streamWord, 50); // Simula el streaming con un retraso de 50ms por palabra
-            } else {
-                // Si se aborta, no se añade el mensaje completo
-                if (controller.signal.aborted) {
-                    if (currentText.length > 0) {
-                        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
-                    } else {
-                        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
-                    }
-                } else {
-                    // Si termina normalmente, se añade el mensaje completo
-                    if (currentText.length > 0) {
-                        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
-                    }
-                }
-                setStreamingAssistantText(null);
-                setLoading(false);
-                setRegeneratingMessage(null);
-                abortControllerRef.current = null;
-            }
-        };
-
-        streamWord();
-    };
-
-    const handleNewChat = () => {
-        setMessages([]);
-        setHistoryItems([]);
-        setSaveAnimationStatus({});
-        setStreamingAssistantText(null);
-        setAttachedFiles([]);
-        setAttachedFilePreviews([]);
-        setSelectedImage(null);
-        setShowActionModal(null);
-        setRegeneratingMessage(null);
-        if (abortControllerRef.current) {
-            abortControllerRef.current.abort();
-            abortControllerRef.current = null;
-        }
-        if (isMobile) {
-            setShowMobileSidebar(false);
-        }
-        setIsInputCentered(true);
-        setHasSentFirstMessage(false); // Reinicia el estado para que "Hola, soy Echo" pueda aparecer de nuevo
-    };
-
-    const scrollToMessage = (index: number) => {
-        const messageElement = messageRefs[index]?.current;
-        const container = scrollRef.current;
-        if (messageElement && container) {
-            const relativeOffset = messageElement.offsetTop - container.offsetTop;
-            container.scrollTo({ top: relativeOffset - 40, behavior: 'smooth' });
-            if (isMobile) {
-                setShowMobileSidebar(false);
-            }
-        }
-    };
-
+    
+    // Moved handleSubmit function here, outside of useEffect
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setShowActionModal(null);
@@ -798,6 +767,86 @@ export default function MaraPage() {
             abortControllerRef.current = null;
         }
     };
+    
+    const handleRegenerateStream = (messageId: number, contentToStream: string) => {
+        // 1. Borrar el mensaje anterior del asistente
+        setMessages(prev => prev.filter((_, idx) => idx !== messageId));
+
+        setLoading(true);
+        setStreamingAssistantText('');
+        setRegeneratingMessage({ id: messageId, content: contentToStream });
+
+        const words = contentToStream.split(' ');
+        let currentText = '';
+        let i = 0;
+
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+
+        const streamWord = () => {
+            if (i < words.length && controller.signal.aborted !== true) {
+                currentText += (i > 0 ? ' ' : '') + words[i];
+                setStreamingAssistantText(currentText);
+                i++;
+                setTimeout(streamWord, 50); // Simula el streaming con un retraso de 50ms por palabra
+            } else {
+                // Si se aborta, no se añade el mensaje completo
+                if (controller.signal.aborted) {
+                    if (currentText.length > 0) {
+                        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
+                    } else {
+                        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
+                    }
+                } else {
+                    // Si termina normalmente, se añade el mensaje completo
+                    if (currentText.length > 0) {
+                        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
+                    }
+                }
+                setStreamingAssistantText(null);
+                setLoading(false);
+                setRegeneratingMessage(null);
+                abortControllerRef.current = null;
+            }
+        };
+
+        streamWord();
+    };
+
+    const handleNewChat = () => {
+        setMessages([]);
+        setHistoryItems([]);
+        setSaveAnimationStatus({});
+        setStreamingAssistantText(null);
+        setAttachedFiles([]);
+        setAttachedFilePreviews([]);
+        setSelectedImage(null);
+        setShowActionModal(null);
+        setRegeneratingMessage(null);
+        setInputValue('');
+        if (abortControllerRef.current) {
+            abortControllerRef.current.abort();
+            abortControllerRef.current = null;
+        }
+        if (isMobile) {
+            setShowMobileSidebar(false);
+        }
+        setIsInputCentered(true);
+        setHasSentFirstMessage(false); // Reinicia el estado para que "Hola, soy Mara" pueda aparecer de nuevo
+        initialWelcomeMessage.current = getRandomWelcomeMessage(); // Regenerar el mensaje inicial
+    };
+
+    const scrollToMessage = (index: number) => {
+        const messageElement = messageRefs[index]?.current;
+        const container = scrollRef.current;
+        if (messageElement && container) {
+            const relativeOffset = messageElement.offsetTop - container.offsetTop;
+            container.scrollTo({ top: relativeOffset - 40, behavior: 'smooth' });
+            if (isMobile) {
+                setShowMobileSidebar(false);
+            }
+        }
+    };
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
         if (e.key === 'Enter' && !e.shiftKey) {
@@ -844,6 +893,15 @@ export default function MaraPage() {
         WebkitBackgroundClip: 'text',
         WebkitTextFillColor: 'transparent',
     };
+
+    // Frase de bienvenida dinámica
+    const welcomeMessageText = initialWelcomeMessage.current;
+    const dynamicMessage = welcomeMessageText
+        ? (welcomeMessageText.includes("Me alegro de verte") || welcomeMessageText.includes("¿En qué puedo ayudarte?") || welcomeMessageText.includes("¿En qué puedo ayudar?")) && displayedUserName
+            ? `${welcomeMessageText}, ${displayedUserName}`
+            : welcomeMessageText
+        : 'Cargando...';
+
 
     return (
         <>
@@ -1087,7 +1145,7 @@ export default function MaraPage() {
                                             ...(!darkMode && titleGradient),
                                         }}
                                     >
-                                        {initialWelcomeMessage.current}
+                                        {dynamicMessage}
                                     </h1>
                                 </motion.div>
                             )}
@@ -1364,13 +1422,9 @@ export default function MaraPage() {
                                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', paddingLeft: '0.5rem' }}>
                                         {attachedFiles.map((file, index) => (
                                             <div key={`preview-${index}`} style={{ display: 'flex', alignItems: 'center', padding: '0.4rem 0.6rem', gap: '0.5rem', backgroundColor: darkMode ? '#2d3748' : '#fff', border: `1px solid ${modalBorder}`, borderRadius: '0.5rem', maxWidth: '100%', boxShadow: '0 2px 8px rgba(0,0,0,0.1)' }}>
-                                                {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
-                                                    <img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />
-                                                ) : (
-                                                    <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
-                                                )}
+                                                {file.type.startsWith('image/') && attachedFilePreviews[index] ? (<img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />) : (<Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />)}
                                                 <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
-                                                <button type="button" onClick={() => { setAttachedFiles(prev => prev.filter((_, i) => i !== index)); setAttachedFilePreviews(prev => prev.filter((_, i) => i !== index)); }} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }} title="Eliminar adjunto">
+                                                <button type="button" onClick={() => { setAttachedFiles(prev => prev.filter((_, i) => i !== index)); setAttachedFilePreviews(prev => prev.filter((_, i) => i !== index)); }} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }} title="Remove attachment">
                                                     <XCircle size={14} />
                                                 </button>
                                             </div>
@@ -1397,7 +1451,7 @@ export default function MaraPage() {
                                         }}
                                         onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
                                         onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-                                        title="Adjuntar archivo"
+                                        title="Attach file"
                                     >
                                         <Plus size={24} />
                                     </button>

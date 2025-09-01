@@ -231,6 +231,8 @@ export default function TariqPage() {
     const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
     const [selectedImage, setSelectedImage] = useState<string | null>(null);
     const [inputValue, setInputValue] = useState('');
+    const [displayedUserName, setDisplayedUserName] = useState<string | null>(null);
+
 
     // Estado para la regeneración
     const [regeneratingMessage, setRegeneratingMessage] = useState<{ id: number; content: string } | null>(null);
@@ -242,9 +244,11 @@ export default function TariqPage() {
     // Opciones de mensajes de bienvenida con sus pesos
     const welcomeMessages = [
         { text: "Hola, soy Tariq.", weight: 55 },
-        { text: "Me alegro de verte.", weight: 20 },
-        { text: "¿Por dónde empezamos?", weight: 15 },
+        { text: "Me alegro de verte", weight: 20 },
+        { text: "¿En qué puedo ayudarte?", weight: 15 },
+        { text: "¿Por dónde empezamos?", weight: 10 },
         { text: "Cuando quieras.", weight: 10 },
+        { text: "¿En qué puedo ayudar?", weight: 15 },
     ];
 
     // Función para seleccionar un mensaje de bienvenida aleatorio
@@ -261,7 +265,48 @@ export default function TariqPage() {
         return "Hola, soy Tariq."; // Fallback
     };
     
-    const initialWelcomeMessage = useRef<string>(getRandomWelcomeMessage());
+    const initialWelcomeMessage = useRef<string | null>(null);
+
+    // Efecto para cargar el nombre de usuario
+    useEffect(() => {
+        const loadUserName = async () => {
+            if (isLoaded && user?.id) {
+                try {
+                    const response = await fetch(`/api/brain?userId=${user.id}&storeKey=${savedMessagesStoreKey}`);
+                    const data = await response.json();
+
+                    if (response.ok) {
+                        const settingsItem = data.items.find(
+                            (item: any) => item.source === 'general-settings' && item.type === 'text'
+                        );
+                        if (settingsItem && settingsItem.content) {
+                            const parsedContent = JSON.parse(settingsItem.content);
+                            setDisplayedUserName(parsedContent.userName || user.fullName || user.firstName);
+                        } else {
+                            setDisplayedUserName(user.fullName || user.firstName);
+                        }
+                    } else {
+                        console.error('Error al cargar ajustes del usuario:', data?.error || 'Error desconocido');
+                        setDisplayedUserName(user.fullName || user.firstName);
+                    }
+                } catch (error) {
+                    console.error('Error de red al cargar ajustes del usuario:', error);
+                    setDisplayedUserName(user.fullName || user.firstName);
+                }
+            } else if (isLoaded && !user) {
+                setDisplayedUserName(null);
+            }
+        };
+
+        loadUserName();
+    }, [isLoaded, user, savedMessagesStoreKey]);
+
+    // Generar el mensaje de bienvenida solo una vez cuando el nombre de usuario esté disponible
+    useEffect(() => {
+        if (isLoaded && initialWelcomeMessage.current === null) {
+            initialWelcomeMessage.current = getRandomWelcomeMessage();
+        }
+    }, [isLoaded]);
 
     const primaryColor = '#C5B358';
     const tariqGradient = 'linear-gradient(135deg, #D4AF37, #C5B358)';
@@ -772,6 +817,7 @@ export default function TariqPage() {
         }
         setIsInputCentered(true);
         setHasSentFirstMessage(false);
+        initialWelcomeMessage.current = getRandomWelcomeMessage(); // Regenerar el mensaje inicial
     };
 
     const scrollToMessage = (index: number) => {
@@ -823,6 +869,15 @@ export default function TariqPage() {
         WebkitBackgroundClip: 'text',
         WebkitTextFillColor: 'transparent',
     }
+
+    // Frase de bienvenida dinámica
+    const welcomeMessageText = initialWelcomeMessage.current;
+    const dynamicMessage = welcomeMessageText
+        ? (welcomeMessageText.includes("Me alegro de verte") || welcomeMessageText.includes("¿En qué puedo ayudarte?") || welcomeMessageText.includes("¿En qué puedo ayudar?")) && displayedUserName
+            ? `${welcomeMessageText}, ${displayedUserName}`
+            : welcomeMessageText
+        : 'Cargando...';
+
 
     return (
         <div style={{ display: 'flex', height: '100vh', background: pageBg, color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`, borderRadius: isMobile ? '0' : '1rem', overflow: 'hidden', boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', flexDirection: isMobile ? 'column' : 'row' }}>
@@ -934,7 +989,7 @@ export default function TariqPage() {
                                         ...(!darkMode && titleGradient),
                                     }}
                                 >
-                                    {initialWelcomeMessage.current}
+                                    {dynamicMessage}
                                 </h1>
                             </motion.div>
                         )}
