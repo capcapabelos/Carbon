@@ -166,7 +166,7 @@ export async function askCoreAI({
   confirmedAction?: { functionName: string; arguments: any; };
 }) {
   try {
-    const COMPLETION_MAX_TOKENS = max_tokens ?? 600;
+    const COMPLETION_MAX_TOKENS = max_tokens ?? 2000;
 
     const openaiMessages = messages.map(msg => {
       if (Array.isArray(msg.content)) {
