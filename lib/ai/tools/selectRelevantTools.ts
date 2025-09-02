@@ -29,7 +29,7 @@ async function classifyUserIntent(userQuery: string, categories: string[], userI
         const categoryResponse = await askCoreAI({
             messages: [{ role: 'user', content: prompt }],
             model: 'gpt-3.5-turbo', // Usamos un modelo rápido y barato para clasificación
-            max_tokens: 50,
+            max_tokens: 70,
             stream: false, // ¡Importante! Necesitamos la respuesta completa, no un stream.
             tools: [], // No queremos que intente usar herramientas aquí.
             userId: userId, // Pasamos el userId.
