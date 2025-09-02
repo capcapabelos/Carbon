@@ -1,5 +1,3 @@
-// app/api/thalia/route.ts
-
 import { NextRequest, NextResponse } from 'next/server';
 import { askThalia } from '@/lib/ai/clients/askThalia';
 import { detectThaliaIntent } from '@/lib/ai/intent/thalia';
@@ -10,7 +8,6 @@ import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
 import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
-// ⭐ IMPORTAMOS ActionModalState para poder manejar su retorno ⭐
 import type { ActionModalState } from '@/lib/ai/types';
 
 interface SummarizeMessage {
@@ -29,7 +26,6 @@ interface ThaliaRequest {
     }[];
     isModalConfirmation?: boolean; 
     isModalCancelled?: boolean; 
-    // ⭐ CAMBIO AÑADIDO: confirmedAction para pasar la acción confirmada desde el frontend si aplica! ⭐
     confirmedAction?: { 
         functionName: string;
         arguments: any;
@@ -42,25 +38,23 @@ interface AssistantSettings {
 }
 
 export async function POST(req: NextRequest) {
-    // ⭐ CAMBIO AÑADIDO: Desestructurar confirmedAction del cuerpo de la petición ⭐
     const { prompt, userId, history, files, isModalConfirmation, isModalCancelled, confirmedAction } = await req.json() as ThaliaRequest;
 
     if (!userId) {
         return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
     }
 
-    // ⭐ CAMBIO QUIRÚRGICO: Se permite que el prompt esté vacío si es una confirmación O una CANCELACIÓN de modal ⭐
     if (!prompt && (!files || files.length === 0) && !isModalConfirmation && !isModalCancelled) {
         return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
     }
 
     let effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
 
-    // ⭐ MEJORA APLICADA: Añadir contexto explícito sin restricciones de brevedad ⭐
     if (isModalConfirmation) {
         if (history.length >= 2) {
             const lastAssistantMessage = history[history.length - 2]?.content;
-            effectivePrompt = `El usuario ha **confirmado** la acción de herramienta que propusiste anteriormente: "${lastAssistantMessage || 'una acción previa'}". La confirmación se realizó con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Tu respuesta debe ser una confirmación ambiciosa, celebrando el éxito de la operación y explicando de forma detallada cómo esta acción optimiza las operaciones o la gestión del negocio del usuario.`;
+            // ⭐ MEJORA MÁXIMA: Prompt de confirmación de acción de herramienta con análisis forense ⭐
+            effectivePrompt = `El usuario ha **confirmado** la acción de herramienta que propusiste anteriormente: "${lastAssistantMessage || 'una acción previa'}". La confirmación se realizó con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Tu respuesta debe ser una confirmación entusiasta, celebrando el éxito de la operación y, de manera exhaustiva y proactiva, deconstruir la operación, proyectar sus beneficios a largo plazo, y ofrecer un análisis forense de los próximos pasos estratégicos en el contexto del diseño de experiencia web del usuario. No dejes ningún detalle sin explicar.`;
             console.log(`💬 API: Prompt efectivo modificado para confirmación de modal: "${effectivePrompt.substring(0, 150)}..."`);
         } else {
             effectivePrompt = `El usuario ha confirmado una acción de herramienta con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Genera una confirmación de éxito detallada.`;
@@ -69,10 +63,10 @@ export async function POST(req: NextRequest) {
     } else if (isModalCancelled) {
         if (history.length >= 2) {
             const lastAssistantMessage = history[history.length - 2]?.content;
-            effectivePrompt = `El usuario ha **cancelado** la acción de herramienta que propusiste: "${lastAssistantMessage || 'una acción previa'}". Genera una respuesta empática y proactiva reconociendo la cancelación. Ofrece asistencia adicional de manera exhaustiva y estratégica, proponiendo otro camino para lograr los objetivos de operaciones y gestión del usuario.`;
+            effectivePrompt = `El usuario ha **cancelado** la acción de herramienta que propusiste: "${lastAssistantMessage || 'una acción previa'}". Genera una respuesta empática y proactiva reconociendo la cancelación. Ofrece asistencia adicional de manera exhaustiva y estratégica, proponiendo otro camino para lograr los objetivos de la campaña de contenido o marketing del usuario.`;
             console.log(`💬 API: Prompt efectivo modificado para cancelación de modal: "${effectivePrompt.substring(0, 150)}..."`);
         } else {
-            effectivePrompt = "El usuario ha cancelado la acción de herramienta propuesta. Por favor, genera una respuesta empática y ambiciosa reconociendo la cancelación. No uses la palabra 'problema' ni 'inconveniente'. Ofrece asistencia adicional de forma proactiva y detallada, enfocada en la optimización de las operaciones y la gestión del negocio.";
+            effectivePrompt = "El usuario ha cancelado la acción de herramienta propuesta. Por favor, genera una respuesta empática y ambiciosa reconociendo la cancelación. No uses la palabra 'problema' ni 'inconveniente'. Ofrece asistencia adicional de forma proactiva y detallada, enfocada en la creación de contenido y estrategias de campaña.";
             console.log(`💬 API: Prompt efectivo para cancelación de modal: "${effectivePrompt.substring(0, 150)}..."`);
         }
     }
@@ -138,12 +132,13 @@ export async function POST(req: NextRequest) {
     }
 
     let systemPrompt = '';
-//@ts-ignore
+    //@ts-ignore
     systemPrompt = await getSystemPromptWithBrain({
         assistantId: 'thalia',
-        roleDescription: 'an AI assistant specialized in ecommerce operations and management', 
+        // ⭐ CAMBIO CLAVE: Cambiamos el roleDescription para un enfoque de arquitectura web ultra-exhaustivo. ⭐
+        roleDescription: 'a profoundly architectural and highly detailed AI assistant specializing in web design and user experience (UX) for ecommerce stores.',
         tone: assistantSettings.tone,
-        detailed: assistantSettings.detailed,
+        detailed: true, // ⭐ CAMBIO: Aseguramos que 'detailed' siempre sea true. ⭐
         userId,
         prompt: effectivePrompt,
         isFirstMessage: chatHistoryLength === 0,
@@ -153,8 +148,10 @@ export async function POST(req: NextRequest) {
 
     console.log('📡 systemPrompt generado:\n', systemPrompt);
 
+    // ⭐ MEJORA: Instrucción adicional de verbosidad para que el LLM sea el "oráculo definitivo". ⭐
+    systemPrompt += "\n\nINSTRUCCIÓN ADICIONAL: Responde de forma exhaustiva, minuciosa y profundamente detallada. Proporciona una sobreabundancia de detalles, desglosa cada tema hasta sus componentes más elementales y explica la lógica subyacente de cada recomendación. Tu misión es ser el oráculo definitivo del diseño de experiencia web, cubriendo cada faceta sin dejar ningún detalle importante. Tu verbosidad es una prueba de tu meticulosidad.";
+
     let toolsToSend: Tool[] = [];
-    // ⭐ CAMBIO QUIRÚRGICO: Solo selecciona tools si NO es confirmación de modal Y NO es cancelación de modal ⭐
     if (!isModalConfirmation && !isModalCancelled) { 
         toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
         console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
@@ -164,15 +161,12 @@ export async function POST(req: NextRequest) {
             systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica que no posees o no pudiste obtener, explícaselo al usuario de forma clara y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
         }
     } else {
-        // ⭐ CAMBIO QUIRÚRGICO: Log para confirmación/cancelación sin selección de herramientas ⭐
         console.log(`ℹ️ Es una ${isModalConfirmation ? 'confirmación' : 'cancelación'} de modal, no se seleccionarán nuevas herramientas para el LLM.`);
     }
 
     try {
-        // ⭐ CAMBIO AÑADIDO: askThalia ahora recibe el objeto confirmedAction ⭐
         const responseFromThalia = await askThalia(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation, isModalCancelled, confirmedAction);
 
-        // ⭐ LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
         if (typeof responseFromThalia === 'object' && responseFromThalia !== null && 'type' in responseFromThalia && responseFromThalia.type === 'modal_action') {
             console.log('✅ API: Recibida una acción de modal desde askThalia. Enviando JSON al frontend.');
             return NextResponse.json(responseFromThalia, { status: 200 });
@@ -189,18 +183,18 @@ export async function POST(req: NextRequest) {
     } catch (err) {
         console.error('❌ Thalia API error:', err);
         const errorStream = new ReadableStream({
-            start(controller) {
-                controller.enqueue(new TextEncoder().encode(`Lo siento, ocurrió un error al procesar tu solicitud: ${err instanceof Error ? err.message : String(err)}`));
-                controller.close();
-            }
+                start(controller) {
+                    controller.enqueue(new TextEncoder().encode(`Lo siento, ocurrió un error al procesar tu solicitud: ${err instanceof Error ? err.message : String(err)}`));
+                    controller.close();
+                }
         });
         return new NextResponse(errorStream, {
-            headers: {
-                'Content-Type': 'text/plain',
-                'Cache-Control': 'no-cache',
-                'Connection': 'keep-alive',
-            },
-            status: 500
+                headers: {
+                    'Content-Type': 'text/plain',
+                    'Cache-Control': 'no-cache',
+                    'Connection': 'keep-alive',
+                },
+                status: 500
         });
     }
 }

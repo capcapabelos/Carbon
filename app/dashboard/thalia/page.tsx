@@ -310,11 +310,12 @@ export default function ThaliaPage() {
 
     const primaryColor = '#8B5CF6';
     const thaliaGradient = 'linear-gradient(135deg, #8B5CF6, #A78BFA)';
+    const accentColor = darkMode ? '#6D28D9' : '#800080';
     const userBubbleBg = thaliaGradient;
     const userBubbleText = '#fff';
-    const assistantBubbleBg = darkMode ? '#2d3748' : '#fff';
+    const assistantBubbleBg = 'transparent';
     const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
-    const assistantBubbleShadow = '0 3px 8px rgba(0,0,0,0.1)';
+    const assistantBubbleShadow = 'none';
     const pageBg = darkMode ? '#171717' : '#F9FAFB';
     const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
     const textColor = darkMode ? '#E0E0E0' : '#374151';
@@ -1137,17 +1138,27 @@ export default function ThaliaPage() {
                                         ) : (
                                             (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
                                                 <div
-                                                    style={{
-                                                        background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
-                                                        color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
+                                                    style={msg.role === 'user' ? {
+                                                        background: userBubbleBg,
+                                                        color: userBubbleText,
                                                         padding: '0.75rem 1rem', borderRadius: '1.25rem',
-                                                        borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
-                                                        borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
+                                                        borderTopLeftRadius: '1.25rem',
+                                                        borderTopRightRadius: '0.5rem',
                                                         maxWidth: '100%',
-                                                        boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
+                                                        boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
                                                         position: 'relative', transition: 'all 0.2s ease',
                                                         fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
-                                                        alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                                                        alignSelf: 'flex-end',
+                                                    } : {
+                                                        background: 'none',
+                                                        color: assistantBubbleText,
+                                                        padding: '0',
+                                                        borderRadius: '0',
+                                                        maxWidth: '100%',
+                                                        boxShadow: 'none',
+                                                        transition: 'all 0.2s ease',
+                                                        fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
+                                                        alignSelf: 'flex-start',
                                                     }}
                                                 >
                                                     <MarkdownMessage
@@ -1217,14 +1228,12 @@ export default function ThaliaPage() {
                                     </div>
                                     {/* Contenido del streaming o la animación de carga */}
                                     <div style={{
-                                        padding: '0.75rem 1rem',
-                                        background: streamingAssistantText ? assistantBubbleBg : 'transparent',
+                                        padding: '0',
+                                        background: 'transparent',
                                         color: assistantBubbleText,
-                                        borderRadius: '1.25rem',
-                                        borderTopLeftRadius: '0.5rem',
-                                        borderTopRightRadius: '1.25rem',
+                                        borderRadius: '0',
                                         maxWidth: '100%',
-                                        boxShadow: streamingAssistantText ? assistantBubbleShadow : 'none',
+                                        boxShadow: 'none',
                                         wordBreak: 'break-word',
                                     }}>
                                         {streamingAssistantText ? (

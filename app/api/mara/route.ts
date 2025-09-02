@@ -1,5 +1,3 @@
-// app/api/mara/route.ts
-
 import { NextRequest, NextResponse } from 'next/server';
 import { askMara } from '@/lib/ai/clients/askMara'; 
 import { detectMaraIntent } from '@/lib/ai/intent/mara';
@@ -59,7 +57,8 @@ export async function POST(req: NextRequest) {
   if (isModalConfirmation) {
     if (history.length >= 2) {
       const lastAssistantMessage = history[history.length - 2]?.content; 
-      effectivePrompt = `El usuario ha **confirmado** la acción de herramienta que propusiste anteriormente: "${lastAssistantMessage || 'una acción previa'}". La confirmación se realizó con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Tu respuesta debe ser una confirmación ambiciosa, celebrando el éxito de la operación y explicando de forma detallada cómo esta acción contribuye a la estrategia de crecimiento del usuario.`;
+      // ⭐ MEJORA: Prompt de confirmación de acción de herramienta detallado y alineado con su rol de estrategia ⭐
+      effectivePrompt = `El usuario ha **confirmado** la acción de herramienta que propusiste anteriormente: "${lastAssistantMessage || 'una acción previa'}". La confirmación se realizó con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Tu respuesta debe ser una confirmación ambiciosa, celebrando el éxito de la operación y explicando de forma detallada cómo esta acción contribuirá a los objetivos de crecimiento y conversiones del usuario.`;
       console.log(`💬 API: Prompt efectivo modificado para confirmación de modal: "${effectivePrompt.substring(0, 150)}..."`);
     } else {
       effectivePrompt = `El usuario ha confirmado una acción de herramienta con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Genera una confirmación de éxito detallada.`;
@@ -143,15 +142,19 @@ export async function POST(req: NextRequest) {
   //@ts-ignore
   systemPrompt = await getSystemPromptWithBrain({
     assistantId: 'mara',
-    roleDescription: 'a growth-focused AI strategist for ecommerce businesses',
+    // ⭐ CAMBIO CLAVE: Cambiamos el roleDescription para un enfoque de estrategia exhaustiva. ⭐
+    roleDescription: 'an exceptionally strategic and expansive AI assistant specializing in business growth and conversion optimization for ecommerce stores.',
     tone: assistantSettings.tone,
-    detailed: assistantSettings.detailed,
+    detailed: true, // ⭐ CAMBIO: Aseguramos que 'detailed' siempre sea true ⭐
     userId,
     prompt: effectivePrompt,
     isFirstMessage: chatHistoryLength === 0,
     chatHistoryLength: chatHistoryLength,
     accountStoreKey: 'blue',
   });
+  
+  // ⭐ CAMBIO AÑADIDO: Añadimos la instrucción agresiva de verbosidad. ⭐
+  systemPrompt += "\n\nINSTRUCCIÓN ADICIONAL: Responde de forma exhaustiva, minuciosa y profundamente detallada. Proporciona múltiples ejemplos, escenarios, y explicaciones forenses. Tu objetivo es ser una fuente de información completa, ambiciosa y proactiva, cubriendo cada faceta del crecimiento y las conversiones sin dejar ningún detalle importante. Tu misión es hacer todo el trabajo de estrategia por el usuario.";
 
   console.log('📡 systemPrompt generado:\n', systemPrompt);
 

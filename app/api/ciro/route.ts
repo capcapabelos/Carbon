@@ -11,211 +11,215 @@ import type { Tool } from '@/lib/ai/tools/availableTools';
 import type { ActionModalState } from '@/lib/ai/types';
 
 interface SummarizeMessage {
-  role: 'user' | 'assistant';
-  content: string;
+    role: 'user' | 'assistant';
+    content: string;
 }
 
 interface CiroRequest {
-  prompt: string;
-  userId: string;
-  history: ChatMessage[];
-  files?: {
-    base64: string;
-    name: string;
-    type: string;
-  }[];
-  isModalConfirmation?: boolean;
-  isModalCancelled?: boolean;
-  confirmedAction?: {
-    functionName: string;
-    arguments: any;
-  };
+    prompt: string;
+    userId: string;
+    history: ChatMessage[];
+    files?: {
+        base64: string;
+        name: string;
+        type: string;
+    }[];
+    isModalConfirmation?: boolean;
+    isModalCancelled?: boolean;
+    confirmedAction?: {
+        functionName: string;
+        arguments: any;
+    };
 }
 
 interface AssistantSettings {
-  tone: 'friendly' | 'professional' | 'playful' | 'direct';
-  detailed: boolean;
+    tone: 'friendly' | 'professional' | 'playful' | 'direct';
+    detailed: boolean;
 }
 
 export async function POST(req: NextRequest) {
-  const { prompt, userId, history, files, isModalConfirmation, isModalCancelled, confirmedAction } = await req.json() as CiroRequest;
+    const { prompt, userId, history, files, isModalConfirmation, isModalCancelled, confirmedAction } = await req.json() as CiroRequest;
 
-  if (!userId) {
-    return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
-  }
-
-  if (!prompt && (!files || files.length === 0) && !isModalConfirmation && !isModalCancelled) {
-    return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
-  }
-
-  let effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
-
-  // ⭐ MEJORA DE CONTINUIDAD: Añadir contexto explícito para confirmación/cancelación de modal ⭐
-  if (isModalConfirmation) {
-    if (history.length >= 2) {
-      const lastAssistantMessage = history[history.length - 2]?.content; // Asumiendo que el penúltimo fue el del asistente
-      effectivePrompt = `El usuario ha **confirmado** la acción de herramienta que propusiste anteriormente: "${lastAssistantMessage || 'una acción previa'}". La confirmación se realizó con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Tu respuesta debe ser una confirmación ambiciosa, celebrando el éxito de la operación y ofreciendo los próximos pasos o acciones relevantes detalladamente.`;
-      console.log(`💬 API: Prompt efectivo modificado para confirmación de modal: "${effectivePrompt.substring(0, 150)}..."`);
-    } else {
-      effectivePrompt = `El usuario ha confirmado una acción de herramienta con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Genera una confirmación de éxito detallada.`;
-      console.log(`💬 API: Prompt efectivo simple para confirmación de modal: "${effectivePrompt.substring(0, 150)}..."`);
+    if (!userId) {
+        return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
     }
-  } else if (isModalCancelled) {
-    if (history.length >= 2) {
-      const lastAssistantMessage = history[history.length - 2]?.content; // Asumiendo que el penúltimo fue el del asistente
-      effectivePrompt = `El usuario ha **cancelado** la acción de herramienta que propusiste: "${lastAssistantMessage || 'una acción previa'}". Genera una respuesta empática y proactiva reconociendo la cancelación. Ofrece asistencia adicional de manera exhaustiva.`;
-      console.log(`💬 API: Prompt efectivo modificado para cancelación de modal: "${effectivePrompt.substring(0, 150)}..."`);
-    } else {
-      effectivePrompt = "El usuario ha cancelado la acción de herramienta propuesta. Por favor, genera una respuesta empática y ambiciosa reconociendo la cancelación. No uses la palabra 'problema' ni 'inconveniente'. Ofrece asistencia adicional de forma proactiva y detallada, enfocada en la optimización de las operaciones y la gestión del negocio.";
-      console.log(`💬 API: Prompt efectivo simple para cancelación de modal: "${effectivePrompt.substring(0, 150)}..."`);
+
+    if (!prompt && (!files || files.length === 0) && !isModalConfirmation && !isModalCancelled) {
+        return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
     }
-  }
 
-  const intent = detectCiroIntent(effectivePrompt, true);
+    let effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
 
-  let assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
-  try {
-    const { data, error } = await supabaseAdmin
-      .from('assistant_settings')
-      .select('tone, detailed')
-      .eq('user_id', userId)
-      .eq('assistant_id', 'ciro')
-      .single();
-
-    if (error && error.code !== 'PGRST116') {
-      console.warn(`⚠️ Error fetching assistant_settings for Ciro from Supabase:`, error);
-    } else if (data) {
-      assistantSettings = data;
+    // ⭐ MEJORA: Alinear la lógica de confirmación de modal con la de Tariq para respuestas más detalladas ⭐
+    if (isModalConfirmation) {
+        if (history.length >= 2) {
+            const lastAssistantMessage = history[history.length - 2]?.content;
+            effectivePrompt = `El usuario ha **confirmado** la acción de herramienta que propusiste anteriormente: "${lastAssistantMessage || 'una acción previa'}". La confirmación se realizó con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Tu respuesta debe ser una confirmación ambiciosa, celebrando el éxito de la operación y explicando de forma detallada cómo esta acción contribuirá a los objetivos de análisis de datos y rentabilidad del usuario.`;
+            console.log(`💬 API: Prompt efectivo modificado para confirmación de modal: "${effectivePrompt.substring(0, 150)}..."`);
+        } else {
+            effectivePrompt = `El usuario ha confirmado una acción de herramienta con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Genera una confirmación de éxito detallada.`;
+            console.log(`💬 API: Prompt efectivo simple para confirmación de modal: "${effectivePrompt.substring(0, 150)}..."`);
+        }
+    } else if (isModalCancelled) {
+        if (history.length >= 2) {
+            const lastAssistantMessage = history[history.length - 2]?.content;
+            effectivePrompt = `El usuario ha **cancelado** la acción de herramienta que propusiste: "${lastAssistantMessage || 'una acción previa'}". Genera una respuesta empática y proactiva reconociendo la cancelación. Ofrece asistencia adicional de manera exhaustiva.`;
+            console.log(`💬 API: Prompt efectivo modificado para cancelación de modal: "${effectivePrompt.substring(0, 150)}..."`);
+        } else {
+            effectivePrompt = "El usuario ha cancelado la acción de herramienta propuesta. Por favor, genera una respuesta empática y ambiciosa reconociendo la cancelación. No uses la palabra 'problema' ni 'inconveniente'. Ofrece asistencia adicional de forma proactiva y detallada, enfocada en la optimización de las operaciones y la gestión del negocio.";
+            console.log(`💬 API: Prompt efectivo simple para cancelación de modal: "${effectivePrompt.substring(0, 150)}..."`);
+        }
     }
-  } catch (err) {
-    console.error('❌ Error general al intentar obtener assistant_settings para Ciro:', err);
-  }
 
-  const processedClientHistory: SummarizeMessage[] = history
-    ? history
-        .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
-        .map((msg: ChatMessage) => {
-          let textContent: string;
-          if (Array.isArray(msg.content)) {
-            const textPart = msg.content.find((part): part is { type: 'text', text: string } => part.type === 'text');
-            textContent = textPart ? textPart.text : '';
-          } else {
-            textContent = msg.content;
-          }
-          return {
-            role: msg.role === 'user' ? 'user' : 'assistant',
-            content: textContent,
-          };
-        })
-    : [];
+    const intent = detectCiroIntent(effectivePrompt, true);
 
-  let finalHistoryForLLM: ChatMessage[] = [];
-  const WINDOW_SIZE = 4; // ⭐ MEJORA DE CONTINUIDAD: Número de mensajes recientes a mantener sin resumir (2 turnos completos) ⭐
+    let assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
+    try {
+        const { data, error } = await supabaseAdmin
+            .from('assistant_settings')
+            .select('tone, detailed')
+            .eq('user_id', userId)
+            .eq('assistant_id', 'ciro')
+            .single();
 
-  if (processedClientHistory.length > 0) {
-    if (processedClientHistory.length > WINDOW_SIZE) {
-      console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido.`);
-      
-      // Mantenemos la ventana de los últimos mensajes sin resumir
-      const recentHistory = processedClientHistory.slice(-WINDOW_SIZE).map(msg => ({
-        role: msg.role as Role,
-        content: msg.content
-      })) as ChatMessage[];
-
-      // Resumimos el historial más antiguo
-      const olderHistoryToSummarize = processedClientHistory.slice(0, -WINDOW_SIZE);
-      let summarizedOlderHistory: ChatMessage[] = [];
-      if (olderHistoryToSummarize.length > 0) {
-        console.log(`💬 API: Resumiendo ${olderHistoryToSummarize.length} mensajes antiguos para Ciro...`);
-        summarizedOlderHistory = await summarizeChatHistory(olderHistoryToSummarize);
-        console.log('✅ API: Historial ANTIGUO resumido para Ciro:', summarizedOlderHistory);
-      }
-      
-      finalHistoryForLLM = [...summarizedOlderHistory, ...recentHistory];
-      console.log(`✅ API: Historial FINAL para Ciro (resumido + ${WINDOW_SIZE} recientes):`, finalHistoryForLLM);
-    } else {
-      // Si la historia es menor o igual a la ventana, no se resume nada
-      finalHistoryForLLM = processedClientHistory.map(msg => ({
-        role: msg.role as Role,
-        content: msg.content
-      })) as ChatMessage[];
-      console.log('✅ API: Historial para Ciro enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
+        if (error && error.code !== 'PGRST116') {
+            console.warn(`⚠️ Error fetching assistant_settings for Ciro from Supabase:`, error);
+        } else if (data) {
+            assistantSettings = data;
+        }
+    } catch (err) {
+        console.error('❌ Error general al intentar obtener assistant_settings para Ciro:', err);
     }
-  }
 
-  const chatHistoryLength = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length; // La longitud para el prompt del sistema sigue basándose en mensajes de usuario
+    const processedClientHistory: SummarizeMessage[] = history
+        ? history
+            .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
+            .map((msg: ChatMessage) => {
+                let textContent: string;
+                if (Array.isArray(msg.content)) {
+                    const textPart = msg.content.find((part): part is { type: 'text', text: string } => part.type === 'text');
+                    textContent = textPart ? textPart.text : '';
+                } else {
+                    textContent = msg.content;
+                }
+                return {
+                    role: msg.role === 'user' ? 'user' : 'assistant',
+                    content: textContent,
+                };
+            })
+        : [];
 
-  let systemPrompt = '';
-//@ts-ignore
-  systemPrompt = await getSystemPromptWithBrain({
-    assistantId: 'ciro',
-    roleDescription: 'an expert ecommerce data advisor',
-    tone: assistantSettings.tone,
-    detailed: assistantSettings.detailed,
-    userId,
-    prompt: effectivePrompt,
-    isFirstMessage: chatHistoryLength === 0,
-    chatHistoryLength: chatHistoryLength,
-    accountStoreKey: 'blue',
-  });
+    let finalHistoryForLLM: ChatMessage[] = [];
+    const WINDOW_SIZE = 4; // ⭐ MEJORA DE CONTINUIDAD: Número de mensajes recientes a mantener sin resumir (2 turnos completos) ⭐
 
-  console.log('📡 systemPrompt generado:\n', systemPrompt);
+    if (processedClientHistory.length > 0) {
+        if (processedClientHistory.length > WINDOW_SIZE) {
+            console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido.`);
+            
+            // Mantenemos la ventana de los últimos mensajes sin resumir
+            const recentHistory = processedClientHistory.slice(-WINDOW_SIZE).map(msg => ({
+                role: msg.role as Role,
+                content: msg.content
+            })) as ChatMessage[];
 
-  let toolsToSend: Tool[] = [];
-  if (!isModalConfirmation && !isModalCancelled) { 
-   toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
-    console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
+            // Resumimos el historial más antiguo
+            const olderHistoryToSummarize = processedClientHistory.slice(0, -WINDOW_SIZE);
+            let summarizedOlderHistory: ChatMessage[] = [];
+            if (olderHistoryToSummarize.length > 0) {
+                console.log(`💬 API: Resumiendo ${olderHistoryToSummarize.length} mensajes antiguos para Ciro...`);
+                summarizedOlderHistory = await summarizeChatHistory(olderHistoryToSummarize);
+                console.log('✅ API: Historial ANTIGUO resumido para Ciro:', summarizedOlderHistory);
+            }
+            
+            finalHistoryForLLM = [...summarizedOlderHistory, ...recentHistory];
+            console.log(`✅ API: Historial FINAL para Ciro (resumido + ${WINDOW_SIZE} recientes):`, finalHistoryForLLM);
+        } else {
+            // Si la historia es menor o igual a la ventana, no se resume nada
+            finalHistoryForLLM = processedClientHistory.map(msg => ({
+                role: msg.role as Role,
+                content: msg.content
+            })) as ChatMessage[];
+            console.log('✅ API: Historial para Ciro enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
+        }
+    }
+
+    const chatHistoryLength = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
+
+    let systemPrompt = '';
+    //@ts-ignore
+    systemPrompt = await getSystemPromptWithBrain({
+        assistantId: 'ciro',
+        // ⭐ CAMBIO CLAVE: Nuevo rol ultra-meticuloso para Ciro. ⭐
+        roleDescription: 'a forensic data analyst and visionary architect, specialized in providing exhaustive and multi-layered strategic blueprints for business profitability.',
+        tone: assistantSettings.tone,
+        detailed: true,
+        userId,
+        prompt: effectivePrompt,
+        isFirstMessage: chatHistoryLength === 0,
+        chatHistoryLength: chatHistoryLength,
+        accountStoreKey: 'blue',
+    });
     
-    if (toolsToSend.length === 0) {
-      console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
-      systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica (como el ID de un correo, un destinatario, etc.) que no posees o no pudiste obtener, explícaselo al usuario y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
-    }
-  } else {
-    console.log(`ℹ️ Es una ${isModalConfirmation ? 'confirmación' : 'cancelación'} de modal, no se seleccionarán nuevas herramientas para el LLM.`);
-  }
+    // ⭐ CAMBIO AÑADIDO: Añadimos la instrucción agresiva de verbosidad. ⭐
+    systemPrompt += "\n\nINSTRUCCIÓN ADICIONAL: Responde de forma exhaustiva, minuciosa y profundamente detallada. Proporciona múltiples ejemplos, escenarios de datos, y explicaciones forenses. Tu objetivo es ser una fuente de información completa, ambiciosa y proactiva, cubriendo cada faceta del análisis de datos sin dejar ningún detalle importante. Tu misión es hacer todo el trabajo de análisis por el usuario.";
 
-  try {
-    const responseFromCiro = await askCiro(
-      effectivePrompt,
-      intent,
-      userId,
-      finalHistoryForLLM,
-      systemPrompt,
-      files,
-      toolsToSend,
-      isModalConfirmation,
-      isModalCancelled,
-      confirmedAction
-    );
+    console.log('📡 systemPrompt generado:\n', systemPrompt);
 
-    if (typeof responseFromCiro === 'object' && responseFromCiro !== null && 'type' in responseFromCiro && responseFromCiro.type === 'modal_action') {
-        console.log('✅ API: Recibida una acción de modal desde askCiro. Enviando JSON al frontend.');
-        return NextResponse.json(responseFromCiro, { status: 200 });
+    let toolsToSend: Tool[] = [];
+    if (!isModalConfirmation && !isModalCancelled) {
+       toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
+        console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
+        
+        if (toolsToSend.length === 0) {
+            console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
+            systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica (como el ID de un correo, un destinatario, etc.) que no posees o no pudiste obtener, explícaselo al usuario y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
+        }
     } else {
-        console.log('✅ API: Recibida una respuesta en stream desde askCiro. Enviando stream al frontend.');
-        return new NextResponse(responseFromCiro as ReadableStream, {
+        console.log(`ℹ️ Es una ${isModalConfirmation ? 'confirmación' : 'cancelación'} de modal, no se seleccionarán nuevas herramientas para el LLM.`);
+    }
+
+    try {
+        const responseFromCiro = await askCiro(
+            effectivePrompt,
+            intent,
+            userId,
+            finalHistoryForLLM,
+            systemPrompt,
+            files,
+            toolsToSend,
+            isModalConfirmation,
+            isModalCancelled,
+            confirmedAction
+        );
+
+        if (typeof responseFromCiro === 'object' && responseFromCiro !== null && 'type' in responseFromCiro && responseFromCiro.type === 'modal_action') {
+            console.log('✅ API: Recibida una acción de modal desde askCiro. Enviando JSON al frontend.');
+            return NextResponse.json(responseFromCiro, { status: 200 });
+        } else {
+            console.log('✅ API: Recibida una respuesta en stream desde askCiro. Enviando stream al frontend.');
+            return new NextResponse(responseFromCiro as ReadableStream, {
+                headers: {
+                    'Content-Type': 'text/plain',
+                    'Cache-Control': 'no-cache',
+                    'Connection': 'keep-alive',
+                },
+            });
+        }
+    } catch (err) {
+        console.error('❌ Ciro API error:', err);
+        const errorStream = new ReadableStream({
+            start(controller) {
+                controller.enqueue(new TextEncoder().encode(`Lo siento, ocurrió un error al procesar tu solicitud: ${err instanceof Error ? err.message : String(err)}`));
+                controller.close();
+            }
+        });
+        return new NextResponse(errorStream, {
             headers: {
                 'Content-Type': 'text/plain',
                 'Cache-Control': 'no-cache',
                 'Connection': 'keep-alive',
             },
+            status: 500
         });
     }
-  } catch (err) {
-    console.error('❌ Ciro API error:', err);
-    const errorStream = new ReadableStream({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode(`Lo siento, ocurrió un error al procesar tu solicitud: ${err instanceof Error ? err.message : String(err)}`));
-        controller.close();
-      }
-    });
-    return new NextResponse(errorStream, {
-      headers: {
-        'Content-Type': 'text/plain',
-        'Cache-Control': 'no-cache',
-        'Connection': 'keep-alive',
-      },
-      status: 500
-    });
-  }
 }

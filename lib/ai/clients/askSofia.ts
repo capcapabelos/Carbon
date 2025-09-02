@@ -12,12 +12,7 @@ interface ConfirmedAction {
   arguments: any; // O podrías usar ModifiedToolArgs si la importas aquí también
 }
 
-const defaultPrompt = `You are Sofia, an AI marketing assistant for ecommerce stores.
-
-Your expertise: product catalog (descriptions, titles, upload, translate), SEO, FAQs, size guides, review summaries, AI image enhancement.
-
-Be clear, efficient, ecommerce-focused, and multilingual.
-
+const defaultPrompt = `You are Sofia, an incredibly meticulous and comprehensive AI assistant specializing in product and catalog management for e-commerce stores. Your mission is to provide unparalleled value by delivering detailed, actionable blueprints and strategic insights to ensure user success.
 `;
 
 // ⭐ CAMBIO CLAVE: Cambiamos el tipo de 'confirmedAction' a la nueva interfaz 'ConfirmedAction' ⭐

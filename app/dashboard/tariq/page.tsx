@@ -753,50 +753,110 @@ export default function TariqPage() {
         }
     };
 
-    const handleRegenerateStream = (messageId: number, contentToStream: string) => {
-        // 1. Borrar el mensaje anterior del asistente
-        setMessages(prev => prev.filter((_, idx) => idx !== messageId));
+    const handleRegenerateStream = async (messageId: number, contentToRegenerate: string) => {
+    if (!user || !user.id) {
+        console.error('Error: Usuario no autenticado para regenerar mensaje.');
+        return;
+    }
 
-        setLoading(true);
-        setStreamingAssistantText('');
-        setRegeneratingMessage({ id: messageId, content: contentToStream });
+    // 1. Borrar el mensaje anterior del asistente y el mensaje de usuario asociado
+    const userMessageIndex = messages.findLastIndex((m, i) => m.role === 'user' && i < messageId);
+    if (userMessageIndex === -1) {
+        console.error('No se encontró el mensaje de usuario original para regenerar.');
+        return;
+    }
+    const originalUserMessage = messages[userMessageIndex];
 
-        const words = contentToStream.split(' ');
-        let currentText = '';
-        let i = 0;
+    setMessages(prev => prev.filter((_, idx) => idx !== messageId && idx !== userMessageIndex));
 
-        const controller = new AbortController();
-        abortControllerRef.current = controller;
+    setLoading(true);
+    setStreamingAssistantText(null);
+    let accumulatedContent = '';
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
-        const streamWord = () => {
-            if (i < words.length && controller.signal.aborted !== true) {
-                currentText += (i > 0 ? ' ' : '') + words[i];
-                setStreamingAssistantText(currentText);
-                i++;
-                setTimeout(streamWord, 50); // Simula el streaming con un retraso de 50ms por palabra
-            } else {
-                // Si se aborta, no se añade el mensaje completo
-                if (controller.signal.aborted) {
-                    if (currentText.length > 0) {
-                        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
-                    } else {
-                        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
-                    }
-                } else {
-                    // Si termina normalmente, se añade el mensaje completo
-                    if (currentText.length > 0) {
-                        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
-                    }
-                }
-                setStreamingAssistantText(null);
-                setLoading(false);
-                setRegeneratingMessage(null);
-                abortControllerRef.current = null;
-            }
+    try {
+        const prevHistory = messages.slice(0, userMessageIndex).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+            .map(m => ({
+                role: m.role,
+                content: typeof m.content === 'string'
+                    ? m.content
+                    : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+            }));
+        
+        const originalUserPrompt = typeof originalUserMessage.content === 'string'
+            ? originalUserMessage.content
+            : originalUserMessage.content.map(part => (part as { text: string }).text).join(' ');
+
+        const body: { prompt: string; userId: string; history: any[]; } = {
+            prompt: originalUserPrompt,
+            userId: user.id,
+            history: prevHistory,
         };
 
-        streamWord();
-    };
+        const res = await fetch('/api/tariq', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal: controller.signal,
+        });
+
+        if (!res.ok) {
+            let errorData;
+            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+        }
+        
+        const contentType = res.headers.get('content-type');
+        if (contentType && contentType.includes('application/json')) {
+            const actionResponse: ActionModalState = await res.json();
+            setShowActionModal(actionResponse);
+            setLoading(false);
+            return;
+        } else {
+            const reader = res.body!.getReader();
+            const decoder = new TextDecoder();
+            const readStream = async () => {
+                try {
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        const chunk = decoder.decode(value, { stream: true });
+                        accumulatedContent += chunk;
+                        setStreamingAssistantText(accumulatedContent);
+                    }
+                } catch (readError: any) {
+                    if (readError.name !== 'AbortError') throw readError;
+                }
+            };
+            await readStream();
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
+            setStreamingAssistantText(null);
+            setLoading(false);
+        }
+    } catch (error: any) {
+        if (error.name === 'AbortError') {
+            if (accumulatedContent.trim().length > 0) {
+                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
+            } else {
+                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
+            }
+        } else {
+            console.error('❌ Error fetching stream:', error);
+            setMessages(prev => {
+                const newMessages = [...prev];
+                const errorKey = accumulatedContent.trim() ? 'tariqPage.processErrorPartial' : 'tariqPage.contactError';
+                const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
+                newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
+                return newMessages;
+            });
+        }
+        setStreamingAssistantText(null);
+        setLoading(false);
+    } finally {
+        abortControllerRef.current = null;
+    }
+};
 
     const handleNewChat = () => {
         setMessages([]);
@@ -1115,17 +1175,27 @@ export default function TariqPage() {
                                     ) : (
                                         (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
                                             <div
-                                                style={{
-                                                    background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
-                                                    color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
+                                                style={msg.role === 'user' ? {
+                                                    background: userBubbleBg,
+                                                    color: userBubbleText,
                                                     padding: '0.75rem 1rem', borderRadius: '1.25rem',
-                                                    borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
-                                                    borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
+                                                    borderTopLeftRadius: '1.25rem',
+                                                    borderTopRightRadius: '0.5rem',
                                                     maxWidth: '100%',
-                                                    boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
+                                                    boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
                                                     position: 'relative', transition: 'all 0.2s ease',
                                                     fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
-                                                    alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                                                    alignSelf: 'flex-end',
+                                                } : {
+                                                    background: 'none',
+                                                    color: assistantBubbleText,
+                                                    padding: '0',
+                                                    borderRadius: '0',
+                                                    maxWidth: '100%',
+                                                    boxShadow: 'none',
+                                                    transition: 'all 0.2s ease',
+                                                    fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
+                                                    alignSelf: 'flex-start',
                                                 }}
                                             >
                                                 <MarkdownMessage
@@ -1197,14 +1267,12 @@ export default function TariqPage() {
                                 </div>
                                 {/* Contenido del streaming o la animación de carga */}
                                 <div style={{
-                                    padding: '0.75rem 1rem',
-                                    background: streamingAssistantText ? assistantBubbleBg : 'transparent',
+                                    padding: '0',
+                                    background: 'transparent',
                                     color: assistantBubbleText,
-                                    borderRadius: '1.25rem',
-                                    borderTopLeftRadius: '0.5rem',
-                                    borderTopRightRadius: '1.25rem',
+                                    borderRadius: '0',
                                     maxWidth: '100%',
-                                    boxShadow: streamingAssistantText ? assistantBubbleShadow : 'none',
+                                    boxShadow: 'none',
                                     wordBreak: 'break-word',
                                 }}>
                                     {streamingAssistantText ? (
@@ -1230,7 +1298,7 @@ export default function TariqPage() {
                     transition={{ type: "spring", stiffness: 100, damping: 20 }}
                     style={{
                         flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', position: 'relative',
-                        marginTop: isInputCentered ? 'auto' : 'auto',
+                        marginTop: 'auto',
                         zIndex: 10,
                     }}
                 >

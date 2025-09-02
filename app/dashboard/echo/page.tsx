@@ -1084,6 +1084,7 @@ export default function EchoPage() {
                                                 ))}
                                             </div>
                                         )}
+                                        {/* Modificación 1: Eliminación de la burbuja del asistente */}
                                         {msg.isEphemeral ? (
                                             <div
                                                 style={{
@@ -1104,17 +1105,29 @@ export default function EchoPage() {
                                         ) : (
                                             (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
                                                 <div
-                                                    style={{
-                                                        background: msg.role === 'user' ? userBubbleBg : assistantBubbleBg,
-                                                        color: msg.role === 'user' ? userBubbleText : assistantBubbleText,
+                                                    // Estilos de la burbuja para el usuario (se mantiene)
+                                                    style={msg.role === 'user' ? {
+                                                        background: userBubbleBg,
+                                                        color: userBubbleText,
                                                         padding: '0.75rem 1rem', borderRadius: '1.25rem',
-                                                        borderTopLeftRadius: msg.role === 'user' ? '1.25rem' : '0.5rem',
-                                                        borderTopRightRadius: msg.role === 'user' ? '0.5rem' : '1.25rem',
+                                                        borderTopLeftRadius: '1.25rem',
+                                                        borderTopRightRadius: '0.5rem',
                                                         maxWidth: '100%',
-                                                        boxShadow: msg.role === 'user' ? '0 3px 8px rgba(0,0,0,0.1)' : assistantBubbleShadow,
+                                                        boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
                                                         position: 'relative', transition: 'all 0.2s ease',
                                                         fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
-                                                        alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                                                        alignSelf: 'flex-end',
+                                                    } : {
+                                                        // Estilos para el asistente: elimina el fondo y el padding
+                                                        background: 'none',
+                                                        color: assistantBubbleText,
+                                                        padding: '0',
+                                                        borderRadius: '0',
+                                                        maxWidth: '100%',
+                                                        boxShadow: 'none',
+                                                        transition: 'all 0.2s ease',
+                                                        fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
+                                                        alignSelf: 'flex-start',
                                                     }}
                                                 >
                                                     <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
@@ -1178,14 +1191,13 @@ export default function EchoPage() {
                                     </div>
                                     {/* Contenido del streaming o la animación de carga */}
                                     <div style={{
-                                        padding: '0.75rem 1rem',
-                                        background: streamingAssistantText ? assistantBubbleBg : 'transparent',
+                                        // Estilos para el streaming: no hay burbuja
+                                        padding: '0',
+                                        background: 'transparent',
                                         color: assistantBubbleText,
-                                        borderRadius: '1.25rem',
-                                        borderTopLeftRadius: '0.5rem',
-                                        borderTopRightRadius: '1.25rem',
+                                        borderRadius: '0',
                                         maxWidth: '100%',
-                                        boxShadow: streamingAssistantText ? assistantBubbleShadow : 'none',
+                                        boxShadow: 'none',
                                         wordBreak: 'break-word',
                                     }}>
                                         {streamingAssistantText ? (

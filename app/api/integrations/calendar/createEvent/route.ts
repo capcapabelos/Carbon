@@ -1,8 +1,6 @@
 // app/api/integrations/calendar/createEvent/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { google } from 'googleapis';
-// Asegúrate de que esta ruta es correcta para db y supabase si los usas directamente aquí
-// import { db, supabase } from '@/lib/token-db'; 
 import { ensureCalendarTokensAreValid } from '@/lib/google-auth'; // Importa la función de validación de tokens
 
 export async function POST(req: NextRequest) {
