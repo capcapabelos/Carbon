@@ -4,12 +4,12 @@ import { askBaseAI } from '@/lib/ai/clients/askBaseAI';
 import type { AiIntent, ChatMessage } from '@/lib/ai/types';
 import type { AttachedFile } from '@/lib/ai/types';
 import { Tool } from '@/lib/ai/tools/availableTools'; 
-import type { ActionModalState } from '@/lib/ai/types';
+import type { ActionModalState } from '@/lib/ai/types'; // Ya la tienes importada
 
 // Definimos la interfaz para ConfirmedAction aquí directamente
 interface ConfirmedAction {
-  functionName: string;
-  arguments: any;
+  functionName: string;
+  arguments: any; // O podrías usar ModifiedToolArgs si la importas aquí también
 }
 
 const defaultPrompt = `You are Sofia, an AI marketing assistant for ecommerce stores.
@@ -20,33 +20,34 @@ Be clear, efficient, ecommerce-focused, and multilingual.
 
 `;
 
+// ⭐ CAMBIO CLAVE: Cambiamos el tipo de 'confirmedAction' a la nueva interfaz 'ConfirmedAction' ⭐
 export async function askSofia(
-  prompt: string,
-  intent: AiIntent,
-  userId: string,
-  history: ChatMessage[] = [],
-  systemPrompt: string = defaultPrompt,
-  files?: AttachedFile[],
-  tools?: Tool[], 
-  isModalConfirmation?: boolean, 
-  isModalCancelled?: boolean, 
-  confirmedAction?: ConfirmedAction
+  prompt: string,
+  intent: AiIntent,
+  userId: string,
+  history: ChatMessage[] = [],
+  systemPrompt: string = defaultPrompt,
+  files?: AttachedFile[],
+  tools?: Tool[], 
+  isModalConfirmation?: boolean, 
+  isModalCancelled?: boolean, 
+  confirmedAction?: ConfirmedAction // ⭐ ¡CORRECCIÓN AQUÍ! ⭐
 ): Promise<ReadableStream | ActionModalState> { 
-  if (!userId) {
-    throw new Error("User ID is required for Sofia operations.");
-  }
+  if (!userId) {
+    throw new Error("User ID is required for Sofia operations.");
+  }
 
-  return await askBaseAI({
-    prompt,
-    intent,
-    systemPrompt,
-    history,
-    stream: true,
-    files,
-    tools: tools || [], 
-    userId,
-    isModalConfirmation, 
-    isModalCancelled, 
-    confirmedAction, 
-  });
+  return await askBaseAI({
+    prompt,
+    intent,
+    systemPrompt,
+    history,
+    stream: true,
+    files,
+    tools: tools || [], 
+    userId,
+    isModalConfirmation, 
+    isModalCancelled, 
+    confirmedAction, 
+  });
 }
