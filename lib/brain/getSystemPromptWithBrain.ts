@@ -1,16 +1,21 @@
 import { searchRelevantChunks } from './searchRelevantChunks';
 import { refineContext } from './refineContext';
 import supabaseAdmin from '@/lib/db/client';
-import { ContentPart, ChatMessage } from '@/lib/ai/types'; // Asegúrate de importar ChatMessage
+import { ContentPart, ChatMessage } from '@/lib/ai/types';
 
 type ToneType = 'friendly' | 'professional' | 'playful' | 'direct';
 
+// ⭐ Mapeo de instrucciones de tono por defecto
 const defaultToneInstructions: Record<ToneType, string> = {
     friendly: 'Utiliza un tono cálido y amigable. Responde de manera útil y empática. Solo ofrece o usa herramientas cuando la intención del usuario sea clara y directa para una acción específica. Prioriza la conversación natural y el entendimiento del contexto.',
     professional: 'Use a formal, concise and business-like tone.',
     playful: 'Use light-hearted language, emojis and humor where appropriate.',
     direct: 'Be short, clear and to the point.',
 };
+
+// ⭐ Caché en memoria para los chunks del brain
+const brainCache = new Map<string, { chunks: any[]; timestamp: number }>();
+const CACHE_EXPIRY_SECONDS = 300; // 5 minutos de validez para el caché
 
 export async function getSystemPromptWithBrain({
     assistantId,
@@ -19,13 +24,13 @@ export async function getSystemPromptWithBrain({
     detailed = true,
     userId,
     prompt, // Puede ser string o ContentPart[]
-    topK = 1,
+    topK = 3,
     maxCharPerChunk = 540,
     toneInstructions = defaultToneInstructions,
     isFirstMessage = false,
     chatHistoryLength = 0,
     accountStoreKey = 'blue',
-    history = [], // ⭐ CAMBIO: Nuevo parámetro para recibir el historial de chat completo
+    history = [], // Nuevo parámetro para recibir el historial de chat completo
 }: {
     assistantId: string;
     roleDescription: string;
@@ -39,7 +44,7 @@ export async function getSystemPromptWithBrain({
     isFirstMessage?: boolean;
     chatHistoryLength?: number;
     accountStoreKey?: string;
-    history?: ChatMessage[]; // ⭐ CAMBIO: Nuevo parámetro con su tipo
+    history?: ChatMessage[];
 }) {
     console.log(`[getSystemPromptWithBrain] Received chatHistoryLength: ${chatHistoryLength}`);
 
@@ -92,12 +97,28 @@ Contexto relevante sobre el usuario y su negocio:
 (No hay información adicional relevante del "Brain" disponible para esta consulta).`.trim();
     }
 
-    const { chunks: brainChunks, queryEmbedding } = await searchRelevantChunks({
-        userId,
-        assistantId,
-        query: textOnlyPromptForEmbedding,
-        topK,
-    });
+    // ⭐ Lógica de caching: Comprobar si los resultados ya están en el caché
+    const cacheKey = `${userId}:${assistantId}:${textOnlyPromptForEmbedding.toLowerCase()}`;
+    const cachedResult = brainCache.get(cacheKey);
+    const now = Date.now();
+
+    let brainChunks;
+
+    if (cachedResult && (now - cachedResult.timestamp) < CACHE_EXPIRY_SECONDS * 1000) {
+        console.log(`⚡️ [getSystemPromptWithBrain] Usando resultados de la caché para la consulta: "${textOnlyPromptForEmbedding}"`);
+        brainChunks = cachedResult.chunks;
+    } else {
+        console.log(`🧠 [getSystemPromptWithBrain] Buscando nuevos chunks para la consulta: "${textOnlyPromptForEmbedding}"`);
+        const { chunks, queryEmbedding } = await searchRelevantChunks({
+            userId,
+            assistantId,
+            query: textOnlyPromptForEmbedding,
+            topK,
+        });
+        brainChunks = chunks;
+        // ⭐ Almacenar los nuevos resultados en el caché
+        brainCache.set(cacheKey, { chunks, timestamp: now });
+    }
 
     const filteredBrainChunks = brainChunks.filter(chunk => {
         return !restrictedBrainItemIds.includes(chunk.document_id);
@@ -192,8 +213,8 @@ Contexto relevante sobre el usuario y su negocio:
     }
     // ⭐ FIN DE LA LÓGICA CLAVE DE LA SOLUCIÓN ⭐
     
-    const finalToneInstructions = toneInstructions[tone] || defaultToneInstructions['friendly']; 
-    const finalDetailedSetting = detailed; 
+    const finalToneInstructions = toneInstructions[tone] || defaultToneInstructions['friendly'];
+    const finalDetailedSetting = detailed;
 
     const introPrompt = `${finalToneInstructions}
 

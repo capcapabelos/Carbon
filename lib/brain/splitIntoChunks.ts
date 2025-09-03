@@ -30,49 +30,40 @@ export function splitIntoChunks(
 
     const allChunks: string[] = [];
 
-    // Función recursiva principal
-    function recursiveSplit(textToSplit: string, separatorIndex: number) {
-        if (textToSplit.length === 0) {
+    // ⭐ MEJORA 1: Lógica de división principal consolidada
+    function recursiveSplit(textToSplit: string, separatorIndex: number, currentMaxTokens: number, currentOverlapTokens: number) {
+        // Caso base: si el texto es vacío o ya cabe en el chunk
+        if (textToSplit.length === 0 || estimateTokens(textToSplit) <= currentMaxTokens) {
+            if (textToSplit.length > 0) {
+                 // ⭐ MEJORA 2: Implementar la lógica de granularidad fina en la misma función
+                // Si el chunk es más grande que el límite fino Y tiene estructura,
+                // se procesa con los parámetros finos para dividirlo aún más.
+                if (estimateTokens(textToSplit) > fineGrainedMaxTokens && textToSplit.includes('\n') && currentMaxTokens > fineGrainedMaxTokens) {
+                    console.log(`⚙️ Fragmento principal (tokens: ${estimateTokens(textToSplit)}) necesita división fina. Re-procesando...`);
+                    recursiveSplit(textToSplit, 0, fineGrainedMaxTokens, fineGrainedOverlapTokens);
+                } else {
+                    allChunks.push(textToSplit);
+                }
+            }
             return;
         }
 
-        // --- Lógica NUEVA para Granularidad Fina ---
-        // Si el texto ya cabe dentro del límite de tokens principal (maxTokens),
-        // pero es más grande que fineGrainedMaxTokens Y contiene saltos de línea (indicando estructura),
-        // entonces intentamos una división más fina en este fragmento.
-        if (estimateTokens(textToSplit) <= maxTokens) {
-            if (
-                estimateTokens(textToSplit) > fineGrainedMaxTokens && // Es más grande que el límite fino
-                textToSplit.includes('\n') // Y tiene estructura (saltos de línea)
-            ) {
-                // Llamamos a una función auxiliar para dividir este fragmento de forma fina.
-                // Usamos una copia de los separadores para que la división fina sea sobre el texto actual.
-                splitFineGrained(textToSplit, fineGrainedMaxTokens, fineGrainedOverlapTokens, allChunks, separators);
-            } else {
-                // Si no necesita división fina, o ya es muy pequeño, lo añadimos directamente.
-                allChunks.push(textToSplit);
-            }
-            return; // Termina la recursión para este fragmento
-        }
-        // --- Fin Lógica NUEVA ---
-
-        // Si el texto es demasiado grande para el maxTokens principal y no es un caso base, continuamos dividiendo.
+        // Caso base de emergencia: si no hay más separadores, forzar división por caracteres
         if (separatorIndex >= separators.length) {
-            forceCharacterSplit(textToSplit, maxTokens, overlapTokens, allChunks);
+            forceCharacterSplit(textToSplit, currentMaxTokens, currentOverlapTokens, allChunks);
             return;
         }
 
         const separator = separators[separatorIndex];
         const parts = textToSplit.split(separator);
-
         let currentAccumulatedText: string = "";
 
         for (const part of parts) {
             const potentialContent = currentAccumulatedText.length === 0 ? part : currentAccumulatedText + separator + part;
 
-            if (estimateTokens(potentialContent) > maxTokens) {
+            if (estimateTokens(potentialContent) > currentMaxTokens) {
                 if (currentAccumulatedText.length > 0) {
-                    recursiveSplit(currentAccumulatedText, separatorIndex + 1);
+                    recursiveSplit(currentAccumulatedText, separatorIndex + 1, currentMaxTokens, currentOverlapTokens);
                 }
                 currentAccumulatedText = part;
             } else {
@@ -81,88 +72,49 @@ export function splitIntoChunks(
         }
 
         if (currentAccumulatedText.length > 0) {
-            recursiveSplit(currentAccumulatedText, separatorIndex + 1);
+            recursiveSplit(currentAccumulatedText, separatorIndex + 1, currentMaxTokens, currentOverlapTokens);
         }
     }
 
-    // --- NUEVA FUNCIÓN AUXILIAR para la división fina ---
-    // Esta función es similar a recursiveSplit, pero opera con `fineGrainedMaxTokens`.
-    // Se asegura de que, incluso si un fragmento principal es pequeño, se divida si tiene estructura.
-    function splitFineGrained(text: string, fgMaxTokens: number, fgOverlapTokens: number, outputChunks: string[], baseSeparators: string[]) {
-        // En este contexto, podemos simplificar los separadores para la división fina,
-        // enfocándonos en líneas y palabras.
-        const fgSeparators = ["\n", " ", ""]; // Líneas, palabras, caracteres
-
-        // Adaptamos la lógica de recursiveSplit pero con los nuevos parámetros y output directo
-        function _fgRecursiveSplit(textToSplit: string, currentSeparatorIndex: number) {
-            if (textToSplit.length === 0) return;
-
-            if (estimateTokens(textToSplit) <= fgMaxTokens) {
-                outputChunks.push(textToSplit); // Añade directamente a allChunks
-                return;
-            }
-
-            if (currentSeparatorIndex >= fgSeparators.length) {
-                // Si no quedan separadores para la división fina, forzar por caracter para el resto
-                forceCharacterSplit(textToSplit, fgMaxTokens, fgOverlapTokens, outputChunks);
-                return;
-            }
-
-            const separator = fgSeparators[currentSeparatorIndex];
-            const parts = textToSplit.split(separator);
-            let currentAccumulatedFgText: string = "";
-
-            for (const part of parts) {
-                const potentialContent = currentAccumulatedFgText.length === 0 ? part : currentAccumulatedFgText + separator + part;
-                if (estimateTokens(potentialContent) > fgMaxTokens) {
-                    if (currentAccumulatedFgText.length > 0) {
-                        _fgRecursiveSplit(currentAccumulatedFgText, currentSeparatorIndex + 1);
-                    }
-                    currentAccumulatedFgText = part;
-                } else {
-                    currentAccumulatedFgText = potentialContent;
-                }
-            }
-            if (currentAccumulatedFgText.length > 0) {
-                _fgRecursiveSplit(currentAccumulatedFgText, currentSeparatorIndex + 1);
-            }
-        }
-        _fgRecursiveSplit(normalize(text), 0); // Iniciar la división fina
-    }
-    // --- FIN NUEVA FUNCIÓN AUXILIAR ---
-
-
-    // Función auxiliar para forzar la división por caracteres (ya existente)
+    // ⭐ FUNCIÓN AUXILIAR REFACTORIZADA para la división de emergencia por caracteres
     function forceCharacterSplit(text: string, maxTokens: number, overlapTokens: number, outputChunks: string[]) {
+        const tokenLength = estimateTokens(text);
+        if (tokenLength <= maxTokens) {
+            outputChunks.push(text);
+            return;
+        }
+
         let currentStartIndex = 0;
+        let currentEndIndex = 0;
+        let currentChunkText = '';
+
         while (currentStartIndex < text.length) {
-            let currentEndIndex = currentStartIndex;
-            let currentChunkText = '';
+            currentChunkText = '';
+            currentEndIndex = currentStartIndex;
+
             while (currentEndIndex < text.length && estimateTokens(currentChunkText + text[currentEndIndex]) <= maxTokens) {
                 currentChunkText += text[currentEndIndex];
                 currentEndIndex++;
             }
-            if (currentChunkText.length === 0 && currentEndIndex < text.length) {
-                currentChunkText = text[currentEndIndex];
-                currentEndIndex++;
+
+            if (currentChunkText.length === 0) {
+                // Previene bucle infinito si un solo carácter excede el tamaño del chunk
+                currentChunkText = text.substring(currentStartIndex, currentStartIndex + 1);
+                currentEndIndex = currentStartIndex + 1;
             }
-            if (currentChunkText.length > 0) {
-                outputChunks.push(currentChunkText);
-            } else {
-                break;
-            }
+
+            outputChunks.push(currentChunkText);
+
+            // ⭐ MEJORA 3: Lógica más clara para el solapamiento.
             currentStartIndex = currentEndIndex - (overlapTokens * 4);
             if (currentStartIndex < 0) {
                 currentStartIndex = 0;
-            }
-            if (currentStartIndex >= text.length && currentChunkText.length > 0) {
-                break;
             }
         }
     }
 
     // Iniciar el proceso de división recursiva principal
-    recursiveSplit(normalize(text), 0);
+    recursiveSplit(normalize(text), 0, maxTokens, overlapTokens);
 
     // Filtra cualquier chunk vacío que pueda haber quedado
     return allChunks.filter(chunk => chunk.trim().length > 0);

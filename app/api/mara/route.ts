@@ -91,7 +91,7 @@ export async function POST(req: NextRequest) {
     if (error && error.code !== 'PGRST116') { 
       console.warn(`⚠️ Error fetching assistant_settings for Mara from Supabase:`, error);
     } else if (data) {
-      assistantSettings = data;
+      assistantSettings.tone = data.tone;
     }
   } catch (err) {
     console.error('❌ Error general al intentar obtener assistant_settings para Mara:', err);

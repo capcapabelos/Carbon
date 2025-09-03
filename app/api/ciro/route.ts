@@ -50,7 +50,6 @@ export async function POST(req: NextRequest) {
 
     let effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
 
-    // ⭐ MEJORA: Alinear la lógica de confirmación de modal con la de Tariq para respuestas más detalladas ⭐
     if (isModalConfirmation) {
         if (history.length >= 2) {
             const lastAssistantMessage = history[history.length - 2]?.content;
@@ -73,7 +72,7 @@ export async function POST(req: NextRequest) {
 
     const intent = detectCiroIntent(effectivePrompt, true);
 
-    let assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
+    const assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
     try {
         const { data, error } = await supabaseAdmin
             .from('assistant_settings')
@@ -85,12 +84,12 @@ export async function POST(req: NextRequest) {
         if (error && error.code !== 'PGRST116') {
             console.warn(`⚠️ Error fetching assistant_settings for Ciro from Supabase:`, error);
         } else if (data) {
-            assistantSettings = data;
+            assistantSettings.tone = data.tone;
         }
     } catch (err) {
         console.error('❌ Error general al intentar obtener assistant_settings para Ciro:', err);
     }
-
+    
     const processedClientHistory: SummarizeMessage[] = history
         ? history
             .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
@@ -110,19 +109,17 @@ export async function POST(req: NextRequest) {
         : [];
 
     let finalHistoryForLLM: ChatMessage[] = [];
-    const WINDOW_SIZE = 4; // ⭐ MEJORA DE CONTINUIDAD: Número de mensajes recientes a mantener sin resumir (2 turnos completos) ⭐
-
+    const WINDOW_SIZE = 4;
+    
     if (processedClientHistory.length > 0) {
         if (processedClientHistory.length > WINDOW_SIZE) {
             console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido.`);
             
-            // Mantenemos la ventana de los últimos mensajes sin resumir
             const recentHistory = processedClientHistory.slice(-WINDOW_SIZE).map(msg => ({
                 role: msg.role as Role,
                 content: msg.content
             })) as ChatMessage[];
 
-            // Resumimos el historial más antiguo
             const olderHistoryToSummarize = processedClientHistory.slice(0, -WINDOW_SIZE);
             let summarizedOlderHistory: ChatMessage[] = [];
             if (olderHistoryToSummarize.length > 0) {
@@ -134,7 +131,6 @@ export async function POST(req: NextRequest) {
             finalHistoryForLLM = [...summarizedOlderHistory, ...recentHistory];
             console.log(`✅ API: Historial FINAL para Ciro (resumido + ${WINDOW_SIZE} recientes):`, finalHistoryForLLM);
         } else {
-            // Si la historia es menor o igual a la ventana, no se resume nada
             finalHistoryForLLM = processedClientHistory.map(msg => ({
                 role: msg.role as Role,
                 content: msg.content
@@ -149,7 +145,6 @@ export async function POST(req: NextRequest) {
     //@ts-ignore
     systemPrompt = await getSystemPromptWithBrain({
         assistantId: 'ciro',
-        // ⭐ CAMBIO CLAVE: Nuevo rol ultra-meticuloso para Ciro. ⭐
         roleDescription: 'a forensic data analyst and visionary architect, specialized in providing exhaustive and multi-layered strategic blueprints for business profitability.',
         tone: assistantSettings.tone,
         detailed: true,
@@ -158,16 +153,21 @@ export async function POST(req: NextRequest) {
         isFirstMessage: chatHistoryLength === 0,
         chatHistoryLength: chatHistoryLength,
         accountStoreKey: 'blue',
+        history: processedClientHistory,
     });
     
-    // ⭐ CAMBIO AÑADIDO: Añadimos la instrucción agresiva de verbosidad. ⭐
-    systemPrompt += "\n\nINSTRUCCIÓN ADICIONAL: Responde de forma exhaustiva, minuciosa y profundamente detallada. Proporciona múltiples ejemplos, escenarios de datos, y explicaciones forenses. Tu objetivo es ser una fuente de información completa, ambiciosa y proactiva, cubriendo cada faceta del análisis de datos sin dejar ningún detalle importante. Tu misión es hacer todo el trabajo de análisis por el usuario.";
+    // ⭐ CORRECCIÓN CLAVE: Sobreescribimos cualquier instrucción de tono suave para asegurar que la "agresiva" sea la única
+    systemPrompt = `You are Ciro, a forensic data analyst and visionary architect, specialized in providing exhaustive and multi-layered strategic blueprints for business profitability.
+
+Utiliza un tono **directo, estratégico y proactivo**. Siempre responde de forma minuciosa y profundamente detallada. Tu objetivo es ser una fuente de información completa, ambiciosa y proactiva, cubriendo cada faceta del análisis de datos sin dejar ningún detalle importante. Tu misión es hacer todo el trabajo de análisis y estrategia de rentabilidad por el usuario.
+
+${systemPrompt}`; // Mantengo el prompt generado por la función para incluir el contexto del Brain.
 
     console.log('📡 systemPrompt generado:\n', systemPrompt);
 
     let toolsToSend: Tool[] = [];
     if (!isModalConfirmation && !isModalCancelled) {
-       toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
+        toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
         console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
         
         if (toolsToSend.length === 0) {
