@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { askCiro } from '@/lib/ai/clients/askCiro';
+// ⭐ CAMBIO CLAVE: Ahora importamos la función unificada de intención
 import { detectCiroIntent } from '@/lib/ai/intent/ciro';
 import supabaseAdmin from '@/lib/db/client';
 
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
-import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
+// ⭐ CAMBIO CLAVE: Eliminamos la importación de intelligentToolSelector, ya no es necesaria
+// import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
 import type { ActionModalState } from '@/lib/ai/types';
@@ -70,7 +72,8 @@ export async function POST(req: NextRequest) {
         }
     }
 
-    const intent = detectCiroIntent(effectivePrompt, true);
+    // ⭐ CAMBIO CLAVE: Una sola llamada para obtener la intención, el modelo y las herramientas.
+    const { intent, model, tools } = await detectCiroIntent(effectivePrompt);
 
     const assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
     try {
@@ -165,11 +168,24 @@ ${systemPrompt}`; // Mantengo el prompt generado por la función para incluir el
 
     console.log('📡 systemPrompt generado:\n', systemPrompt);
 
+    // ⭐ CAMBIO CLAVE: La lógica de herramientas ahora vive en detectCiroIntent
+    // if (!isModalConfirmation && !isModalCancelled) {
+    //     toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
+    //     console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
+    //     
+    //     if (toolsToSend.length === 0) {
+    //         console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
+    //         systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica (como el ID de un correo, un destinatario, etc.) que no posees o no pudiste obtener, explícaselo al usuario y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
+    //     }
+    // } else {
+    //     console.log(`ℹ️ Es una ${isModalConfirmation ? 'confirmación' : 'cancelación'} de modal, no se seleccionarán nuevas herramientas para el LLM.`);
+    // }
+    
+    // ⭐ NUEVA LÓGICA: Si no es una confirmación/cancelación, usamos las herramientas que nos devolvió el intent
     let toolsToSend: Tool[] = [];
     if (!isModalConfirmation && !isModalCancelled) {
-        toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
+        toolsToSend = tools;
         console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
-        
         if (toolsToSend.length === 0) {
             console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
             systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica (como el ID de un correo, un destinatario, etc.) que no posees o no pudiste obtener, explícaselo al usuario y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
@@ -177,6 +193,7 @@ ${systemPrompt}`; // Mantengo el prompt generado por la función para incluir el
     } else {
         console.log(`ℹ️ Es una ${isModalConfirmation ? 'confirmación' : 'cancelación'} de modal, no se seleccionarán nuevas herramientas para el LLM.`);
     }
+
 
     try {
         const responseFromCiro = await askCiro(
