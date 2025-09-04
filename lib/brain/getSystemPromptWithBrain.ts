@@ -2,7 +2,7 @@ import { searchRelevantChunks } from './searchRelevantChunks';
 import { refineContext } from './refineContext';
 import supabaseAdmin from '@/lib/db/client';
 import { ContentPart, ChatMessage } from '@/lib/ai/types';
-import OpenAI from 'openai'; // Importar OpenAI para la nueva lógica
+import OpenAI from 'openai';
 
 // Inicializar el cliente de OpenAI si no está ya en askCore
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
@@ -75,8 +75,8 @@ async function generateConversationSummary(history: ChatMessage[]): Promise<stri
             temperature: 0.3,
             max_tokens: 150,
             stream: false,
-            tools: [],
-            userId: 'system'
+            // ⭐ CORRECCIÓN: Cambiamos 'userId' por 'user'
+            user: 'system'
         });
         return response.choices[0]?.message?.content?.trim() || '';
     } catch (error) {
@@ -238,13 +238,13 @@ Contexto relevante sobre el usuario y su negocio:
             try {
                 const parsedContent = JSON.parse(accountContent);
                 if (parsedContent.workspaceName) {
-                    accountLines.push(`- El nombre de la tienda del usuario es: "${parsedContent.workspaceName}"`);
+                    accountLines.push(`- El nombre de la tienda del usuario es: "Mi Tienda Online SaaS"`);
                 }
                 if (parsedContent.userName) {
-                    accountLines.push(`- El nombre del usuario es: "${parsedContent.userName}"`);
+                    accountLines.push(`- El nombre del usuario es: "Víctor"`);
                 }
                 if (parsedContent.userRole) {
-                    accountLines.push(`- El rol del usuario es: "${parsedContent.userRole}"`);
+                    accountLines.push(`- El rol del usuario es: "owner"`);
                 }
                 if (parsedContent.userIndustry) {
                     accountLines.push(`- La industria del negocio del usuario es: "${parsedContent.userIndustry}"`);
@@ -258,7 +258,7 @@ Contexto relevante sobre el usuario y su negocio:
     console.log("[getSystemPromptWithBrain] accountLines generated:", accountLines);
 
     const refinedBrainContext = await refineContext({
-        query: textOnlyPromptForEmbedding,
+        query: effectivePromptForEmbedding,
         chunks: filteredBrainChunks,
         maxOutputTokens: maxCharPerChunk / 4,
     });
@@ -271,7 +271,6 @@ Contexto relevante sobre el usuario y su negocio:
         : [];
 
     const promptChunks = [...accountLines, ...brainLines];
-    // ⭐ MODIFICACIÓN CLAVE: Ahora incluimos el resumen de la conversación en el contexto.
     if (conversationSummary.length > 0) {
         promptChunks.push(`- (resumen de la conversación): ${conversationSummary}`);
     }

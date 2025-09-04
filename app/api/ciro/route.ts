@@ -180,12 +180,42 @@ ${systemPrompt}`; // Mantengo el prompt generado por la función para incluir el
         console.log(`ℹ️ La intención es conversacional, de modal, o cancelación. No se seleccionarán nuevas herramientas para el LLM.`);
     }
 
+    // ⭐ INICIO DE LA CORRECCIÓN CLAVE: Inyectar un resumen situacional en el historial final ⭐
+    const finalMessages = [...finalHistoryForLLM];
+
+    if (processedClientHistory.length > 0) {
+        // En lugar de añadir el prompt literal, inyectamos un resumen situacional.
+        const situationSummary = await getSystemPromptWithBrain({
+            assistantId: 'ciro',
+            roleDescription: 'a forensic data analyst and visionary architect, specialized in providing exhaustive and multi-layered strategic blueprints for business profitability.',
+            tone: assistantSettings.tone,
+            detailed: true,
+            userId,
+            prompt: effectivePrompt,
+            isFirstMessage: chatHistoryLength === 0,
+            chatHistoryLength: chatHistoryLength,
+            accountStoreKey: 'blue',
+            history: processedClientHistory,
+        });
+
+        // Reemplazamos el último mensaje del usuario con un mensaje que incluya el resumen de la situación.
+        const lastUserMessageIndex = finalMessages.slice().reverse().findIndex(msg => msg.role === 'user');
+        if (lastUserMessageIndex !== -1) {
+            const actualIndex = finalMessages.length - 1 - lastUserMessageIndex;
+            finalMessages[actualIndex] = {
+                role: 'user',
+                content: `${situationSummary}\n\nMi solicitud actual es: "${effectivePrompt}"`
+            };
+        }
+    }
+    // ⭐ FIN DE LA CORRECCIÓN CLAVE ⭐
+
     try {
         const responseFromCiro = await askCiro(
             effectivePrompt,
             intent,
             userId,
-            finalHistoryForLLM,
+            finalMessages, // Usamos el historial modificado
             systemPrompt,
             files,
             toolsToSend,

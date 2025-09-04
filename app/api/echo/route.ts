@@ -76,7 +76,7 @@ export async function POST(req: NextRequest) {
         }
     }
 
-    const intent = detectEchoIntent(effectivePrompt, true);
+    const intent = await detectEchoIntent(effectivePrompt, true);
 
     let assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
     try {
@@ -114,26 +114,35 @@ export async function POST(req: NextRequest) {
             })
         : [];
 
-    const userMessagesInHistory = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
-    const chatHistoryLength = userMessagesInHistory;
-
     let finalHistoryForLLM: ChatMessage[] = [];
 
-    if (processedClientHistory.length > 0) {
-        if (processedClientHistory.length > 2) {
-            console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido. Resumiendo a "papilla" para Echo...`);
-            finalHistoryForLLM = await summarizeChatHistory(processedClientHistory);
-            console.log('✅ API: Historial FINAL "papilla" para Echo:', finalHistoryForLLM);
-        } else {
-            finalHistoryForLLM = processedClientHistory.map(msg => {
-                return {
-                    role: msg.role as Role,
-                    content: msg.content
-                }
-            }) as ChatMessage[];
-            console.log('✅ API: Historial para Echo enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
-        }
+    // ⭐ INICIO DE LA MODIFICACIÓN CLAVE PARA EL HISTORIAL ⭐
+    const WINDOW_SIZE = 4;
+    
+    if (processedClientHistory.length > WINDOW_SIZE) {
+        console.log(`💬 API: Historial de ${processedClientHistory.length} mensajes conversacionales recibido. Resumiendo a "papilla" para Echo...`);
+        const olderHistoryToSummarize = processedClientHistory.slice(0, -WINDOW_SIZE);
+        const summarizedOlderHistory = await summarizeChatHistory(olderHistoryToSummarize);
+        const recentHistory = processedClientHistory.slice(-WINDOW_SIZE);
+
+        finalHistoryForLLM = [
+            ...summarizedOlderHistory,
+            ...recentHistory.map(msg => ({
+                role: msg.role as Role,
+                content: msg.content
+            }))
+        ];
+        console.log(`✅ API: Historial FINAL "papilla" para Echo:`, finalHistoryForLLM);
+    } else {
+        finalHistoryForLLM = processedClientHistory.map(msg => ({
+            role: msg.role as Role,
+            content: msg.content
+        }));
+        console.log('✅ API: Historial para Echo enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
     }
+    // ⭐ FIN DE LA MODIFICACIÓN CLAVE PARA EL HISTORIAL ⭐
+
+    const chatHistoryLength = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
 
     let systemPrompt = '';
     //@ts-ignore
@@ -148,6 +157,7 @@ export async function POST(req: NextRequest) {
         isFirstMessage: chatHistoryLength === 0,
         chatHistoryLength: chatHistoryLength,
         accountStoreKey: 'blue',
+        history: finalHistoryForLLM // Pasar el historial ya procesado
     });
     
     // ⭐ CAMBIO AÑADIDO: Añadimos la instrucción agresiva de verbosidad. ⭐
@@ -157,7 +167,7 @@ export async function POST(req: NextRequest) {
 
     let toolsToSend: Tool[] = [];
     if (!isModalConfirmation && !isModalCancelled) { 
-       toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
+        toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
         console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
 
         if (toolsToSend.length === 0) {

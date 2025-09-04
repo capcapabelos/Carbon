@@ -1,9 +1,7 @@
 // lib/ai/intent/ciro.ts
-
 import { askCoreAI } from '@/lib/ai/clients/askCore';
 import type { AiIntent } from '@/lib/ai/types';
 
-// Definimos los tipos de intenciones más claras
 type CiroIntent = 'conversational' | 'tool_call' | 'data_analysis' | 'content_generation' | 'general_question';
 
 interface CiroIntentResult {
@@ -12,12 +10,6 @@ interface CiroIntentResult {
     tool: string; 
 }
 
-/**
- * Función avanzada para detectar la intención de la consulta del usuario.
- * Usa un modelo de IA para una clasificación más precisa y robusta.
- * @param prompt La consulta del usuario.
- * @returns Un objeto con la intención y el modelo recomendado.
- */
 async function classifyIntentWithAI(prompt: string): Promise<CiroIntent> {
     const classificationPrompt = `
         Analiza la siguiente consulta del usuario y clasifica su intención en una de estas categorías:
@@ -39,8 +31,8 @@ async function classifyIntentWithAI(prompt: string): Promise<CiroIntent> {
             model: 'gpt-3.5-turbo',
             max_tokens: 20,
             stream: false,
-            tools: [], // ✨ CORRECCIÓN: Agregar un array vacío para 'tools'
-            userId: 'system' // ✨ CORRECCIÓN: Agregar un userId, ya que también es requerido.
+            tools: [],
+            userId: 'system'
         });
 
         const classification = (response as string).trim().toLowerCase().replace(/['"`]/g, '');
@@ -62,14 +54,13 @@ async function classifyIntentWithAI(prompt: string): Promise<CiroIntent> {
         }
 
         console.warn(`⚠️ Clasificación de intención desconocida del LLM: ${classification}`);
-        return 'general_question'; // Fallback seguro
+        return 'general_question';
     } catch (error) {
         console.error('❌ Error en la clasificación de intención con IA:', error);
-        return 'general_question'; // Fallback en caso de error
+        return 'general_question';
     }
 }
 
-// Handler de intención para Ciro, ahora más inteligente
 export async function detectCiroIntent(prompt: string, fromUser: boolean): Promise<CiroIntentResult> {
     if (!fromUser) {
         return {
