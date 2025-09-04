@@ -196,19 +196,22 @@ Contexto relevante sobre el usuario y su negocio:
     // Buscar el último mensaje del asistente en el historial
     const lastAssistantMessage = history.slice().reverse().find(msg => msg.role === 'assistant');
 
-    if (lastAssistantMessage && 'tool_status' in lastAssistantMessage && lastAssistantMessage.tool_status === 'success') {
-        // Si la última acción fue un éxito, ajusta la instrucción para que el LLM lo reconozca
+    if (lastAssistantMessage && lastAssistantMessage.content.startsWith('Conciencia Interna de Acción:')) {
+        // Si la última acción fue un éxito, extrae el resumen de la conciencia.
+        const internalThought = lastAssistantMessage.content;
         dynamicPersonalizationInstructions = `
-        INSTRUCCIÓN CLAVE: En la interacción anterior, completaste con éxito una acción solicitada por el usuario. El usuario te ha dado las gracias o ha respondido de manera cortés a esa confirmación. Responde de forma breve y amigable, reconociendo su mensaje y sin volver a sugerir la misma acción. Evita la lógica de buscar una nueva herramienta para la respuesta del usuario. Tu misión es continuar la conversación de manera natural.
+            INSTRUCCIÓN CLAVE: El siguiente mensaje del usuario es una respuesta a la acción que acabas de realizar.
+            ${internalThought}
+            Responde al usuario de forma breve y amigable, reconociendo su mensaje y sin volver a sugerir la misma acción. Evita la lógica de buscar una nueva herramienta para la respuesta del usuario. Tu misión es continuar la conversación de manera natural.
         `;
     } else if (chatHistoryLength === 0) {
         dynamicPersonalizationInstructions = `
-        ¡**Utiliza el nombre del usurio para dar tu primera respuesta como saludo cordial y actitud proactiva.**
+            ¡**Utiliza el nombre del usurio para dar tu primera respuesta como saludo cordial y actitud proactiva.**
         `;
     } else {
         // La instrucción estándar para conversaciones continuas
         dynamicPersonalizationInstructions = `
-        Responde de manera extremadamente detallada, exhaustiva y elaborada. Profundiza en los temas, proporciona explicaciones detalladas y contextuales, usa analogías, ejemplos relevantes y, cuando sea posible, estructura la respuesta con encabezados y listas para una máxima claridad. Tu objetivo principal es ser una fuente de información completa, ambiciosa y proactiva, cubriendo cada aspecto de la consulta del usuario sin dejar ningún detalle importante. Tu misión es hacer el trabajo por el usuario.
+            Responde de manera extremadamente detallada, exhaustiva y elaborada. Profundiza en los temas, proporciona explicaciones detalladas y contextuales, usa analogías, ejemplos relevantes y, cuando sea posible, estructura la respuesta con encabezados y listas para una máxima claridad. Tu objetivo principal es ser una fuente de información completa, ambiciosa y proactiva, cubriendo cada aspecto de la consulta del usuario sin dejar ningún detalle importante. Tu misión es hacer el trabajo por el usuario.
         `;
     }
     // ⭐ FIN DE LA LÓGICA CLAVE DE LA SOLUCIÓN ⭐

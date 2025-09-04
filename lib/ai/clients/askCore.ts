@@ -1124,18 +1124,44 @@ export async function askCoreAI({
                 initialNonStreamingCompletion.choices[0].message,
             ];
 
-            if (toolResult && toolResult.status !== "pending_info") {
-                // Agregar el resultado de la herramienta al historial.
-                // Esta es la parte que el LLM leerá en la siguiente ronda.
-                const toolResponseContent = JSON.stringify(toolResult);
-                
-                secondResponseMessages.push({
-                    //@ts-ignore
-                    tool_call_id: primaryToolCall?.id || "modal_confirmation_tool_call",
-                    role: "tool",
-                    name: functionName || "modal_confirmation",
-                    content: toolResponseContent,
+            if (toolResult && toolResult.status === 'success') {
+                const actionSummaryPrompt = `
+                    Basado en la siguiente acción de herramienta y su resultado, crea un breve resumen que un asistente de IA pueda entender para contextualizar su próxima respuesta. El resumen debe ser natural, como un pensamiento interno. NO incluyas saludos ni explicaciones.
+                    Ejemplo: "En la última ronda, el usuario me pidió que enviara un email, y lo hice con éxito."
+
+                    Función: ${functionName}
+                    Argumentos: ${JSON.stringify(functionArgs)}
+                    Resultado: ${JSON.stringify(toolResult)}
+                    
+                    Resumen de la acción para el asistente:
+                `;
+
+                // Llamamos a un mini-LLM para generar el resumen de la acción
+                const actionSummaryResponse = await openai.chat.completions.create({
+                    model: 'gpt-3.5-turbo',
+                    messages: [{ role: 'user', content: actionSummaryPrompt }],
+                    temperature: 0.3,
+                    max_tokens: 100,
                 });
+                
+                // Añadimos el resumen de la acción al historial en un mensaje especial
+                secondResponseMessages.push({
+                    role: 'assistant',
+                    content: `Conciencia Interna de Acción: ${actionSummaryResponse.choices[0]?.message?.content?.trim() || 'Acción completada con éxito.'}`,
+                    //@ts-ignore
+                    tool_status: 'success'
+                });
+
+            } else if (toolResult && toolResult.status === 'error') {
+                secondResponseMessages.push({
+                    role: 'assistant',
+                    content: `Error al ejecutar la acción '${functionName}': ${toolResult.message}`,
+                    //@ts-ignore
+                    tool_status: 'error'
+                });
+
+            } else if (toolResult && toolResult.status === 'pending_info') {
+                // No se necesita agregar un mensaje adicional, ya que el LLM ya tiene el mensaje de pendiente.
             }
             // ⭐ FIN DE LA MODIFICACIÓN CLAVE ⭐
 

@@ -9,7 +9,7 @@ type CiroIntent = 'conversational' | 'tool_call' | 'data_analysis' | 'content_ge
 interface CiroIntentResult {
     intent: CiroIntent;
     model: 'gpt-4o' | 'gpt-4' | 'gpt-3.5-turbo';
-    tool: string; // ✨ AÑADIDO: Propiedad 'tool' para compatibilidad con AiIntent.
+    tool: string; 
 }
 
 /**
@@ -39,6 +39,8 @@ async function classifyIntentWithAI(prompt: string): Promise<CiroIntent> {
             model: 'gpt-3.5-turbo',
             max_tokens: 20,
             stream: false,
+            tools: [], // ✨ CORRECCIÓN: Agregar un array vacío para 'tools'
+            userId: 'system' // ✨ CORRECCIÓN: Agregar un userId, ya que también es requerido.
         });
 
         const classification = (response as string).trim().toLowerCase().replace(/['"`]/g, '');
@@ -71,9 +73,9 @@ async function classifyIntentWithAI(prompt: string): Promise<CiroIntent> {
 export async function detectCiroIntent(prompt: string, fromUser: boolean): Promise<CiroIntentResult> {
     if (!fromUser) {
         return {
-            intent: 'general_question', // O cualquier otro valor que se ajuste mejor al caso de uso
+            intent: 'general_question',
             model: 'gpt-3.5-turbo',
-            tool: 'data-helper' // ✨ AÑADIDO: Valor para compatibilidad.
+            tool: 'data-helper'
         };
     }
     
@@ -86,20 +88,20 @@ export async function detectCiroIntent(prompt: string, fromUser: boolean): Promi
             return {
                 intent: intent,
                 model: 'gpt-4o',
-                tool: intent // ✨ AÑADIDO: Asignar la intención al campo 'tool' para compatibilidad.
+                tool: intent
             };
         case 'general_question':
             return {
                 intent: 'general_question',
                 model: 'gpt-3.5-turbo',
-                tool: 'general_question' // ✨ AÑADIDO: Valor para compatibilidad.
+                tool: 'general_question'
             };
         case 'conversational':
         default:
             return {
                 intent: 'conversational',
                 model: 'gpt-3.5-turbo',
-                tool: 'conversational' // ✨ AÑADIDO: Valor para compatibilidad.
+                tool: 'conversational'
             };
     }
 }
