@@ -5,6 +5,7 @@ import supabaseAdmin from '@/lib/db/client';
 
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
+import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
 import type { ActionModalState } from '@/lib/ai/types';
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest) {
         }
     }
 
-    const { intent, model, tools } = await detectCiroIntent(effectivePrompt);
+    const intent = detectCiroIntent(effectivePrompt, true);
 
     const assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
     try {
@@ -155,18 +156,20 @@ export async function POST(req: NextRequest) {
         history: processedClientHistory,
     });
     
+    // ⭐ CORRECCIÓN CLAVE: Sobreescribimos cualquier instrucción de tono suave para asegurar que la "agresiva" sea la única
     systemPrompt = `You are Ciro, a forensic data analyst and visionary architect, specialized in providing exhaustive and multi-layered strategic blueprints for business profitability.
 
 Utiliza un tono **directo, estratégico y proactivo**. Siempre responde de forma minuciosa y profundamente detallada. Tu objetivo es ser una fuente de información completa, ambiciosa y proactiva, cubriendo cada faceta del análisis de datos sin dejar ningún detalle importante. Tu misión es hacer todo el trabajo de análisis y estrategia de rentabilidad por el usuario.
 
-${systemPrompt}`;
+${systemPrompt}`; // Mantengo el prompt generado por la función para incluir el contexto del Brain.
 
     console.log('📡 systemPrompt generado:\n', systemPrompt);
 
     let toolsToSend: Tool[] = [];
     if (!isModalConfirmation && !isModalCancelled) {
-        toolsToSend = tools;
+        toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
         console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
+        
         if (toolsToSend.length === 0) {
             console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
             systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica (como el ID de un correo, un destinatario, etc.) que no posees o no pudiste obtener, explícaselo al usuario y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
@@ -178,8 +181,7 @@ ${systemPrompt}`;
     try {
         const responseFromCiro = await askCiro(
             effectivePrompt,
-            // ⭐ LÍNEA CORREGIDA: Se pasa el objeto de tipo AiIntent
-            { tool: intent, model: model },
+            intent,
             userId,
             finalHistoryForLLM,
             systemPrompt,
