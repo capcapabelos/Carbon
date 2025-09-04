@@ -167,8 +167,8 @@ ${systemPrompt}`; // Mantengo el prompt generado por la función para incluir el
 
     let toolsToSend: Tool[] = [];
     
-    // ⭐ NUEVA LÓGICA: SÓLO SELECCIONAR HERRAMIENTAS SI EL INTENTO NO ES CONVERSACIONAL NI DE PREGUNTA GENERAL ⭐
-    if (!isModalConfirmation && !isModalCancelled && intent.tool !== 'conversational' && intent.tool !== 'general_question') {
+    // ⭐ CORRECCIÓN DEL ERROR DE TIPO: Se cambia 'intent.tool' por 'intent.intent' ⭐
+    if (!isModalConfirmation && !isModalCancelled && intent.intent !== 'conversational' && intent.intent !== 'general_question') {
         toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
         console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
         
@@ -178,7 +178,6 @@ ${systemPrompt}`; // Mantengo el prompt generado por la función para incluir el
         }
     } else {
         console.log(`ℹ️ La intención es conversacional, de modal, o cancelación. No se seleccionarán nuevas herramientas para el LLM.`);
-        // No se necesita añadir la instrucción de advertencia aquí, ya que el LLM está en modo conversacional.
     }
 
     try {
