@@ -1,139 +1,106 @@
 import type { AiIntent } from '@/lib/ai/types';
+import { askCoreAI } from '@/lib/ai/clients/askCore';
+import type { ChatMessage } from '@/lib/ai/types';
 
-export function detectSofiaIntent(prompt: string, fromUser: boolean): AiIntent {
-  // ✅ Si no es del usuario, usar fallback seguro con GPT-3.5
-  if (!fromUser) {
-    return {
-      tool: 'text-generator',
-      model: 'gpt-3.5-turbo',
-    };
-  }
+// Definimos los tipos de intenciones más claras para Sofía
+type SofiaIntent = 'conversational' | 'tool_call' | 'data_analysis' | 'content_generation' | 'general_question';
 
-  const lower = prompt.toLowerCase();
+interface SofiaIntentResult {
+    intent: SofiaIntent;
+    model: 'gpt-4o' | 'gpt-4' | 'gpt-3.5-turbo';
+    tool: string;
+}
 
-  // Auditoría o análisis avanzado de ficha
-  if (
-    lower.includes('auditoría') ||
-    lower.includes('audit') ||
-    lower.includes('análisis seo') ||
-    lower.includes('seo audit') ||
-    lower.includes('reseñas largas') ||
-    lower.includes('long reviews') ||
-    lower.includes('review summary') ||
-    lower.includes('resumen de reseñas')
-  ) {
-    return {
-      tool: 'product-page-optimizer',
-      model: 'gpt-4',
-    };
-  }
+/**
+ * Función avanzada para detectar la intención de la consulta del usuario.
+ * Usa un modelo de IA para una clasificación más precisa y robusta.
+ * @param prompt La consulta del usuario.
+ * @returns Un objeto con la intención y el modelo recomendado.
+ */
+async function classifyIntentWithAI(prompt: string): Promise<SofiaIntent> {
+    const classificationPrompt = `
+        Analiza la siguiente consulta del usuario y clasifica su intención en una de estas categorías:
+        1. 'tool_call': El usuario quiere que se realice una acción específica (ej. "crea un producto en Shopify", "actualiza el stock de un producto").
+        2. 'data_analysis': El usuario busca un análisis de datos relacionado con la gestión de productos (ej. "analiza la descripción de este producto", "dame una auditoría SEO").
+        3. 'content_generation': El usuario quiere que se cree contenido para su catálogo (ej. "escribe una descripción de producto", "genera un manual de producto").
+        4. 'general_question': El usuario tiene una pregunta general que no requiere una herramienta o análisis profundo.
+        5. 'conversational': El usuario está respondiendo a una pregunta o simplemente saludando (ej. "gracias", "perfecto", "hola").
+        
+        Responde **ÚNICAMENTE** con el nombre de la categoría, sin explicaciones ni texto adicional.
 
-  // Carga desde CSV, proveedor o tabla
-  if (
-    lower.includes('cargar csv') ||
-    lower.includes('importar productos') ||
-    lower.includes('subir catálogo') ||
-    lower.includes('proveedor') ||
-    lower.includes('excel') ||
-    lower.includes('csv upload') ||
-    lower.includes('spreadsheet') ||
-    lower.includes('product importer')
-  ) {
-    return {
-      tool: 'smart-product-uploader',
-      model: 'gpt-3.5-turbo',
-    };
-  }
+        Consulta del usuario: "${prompt}"
+        Clasificación:
+    `;
 
-  // Generación u optimización de descripciones
-  if (
-    lower.includes('descripción') ||
-    lower.includes('descripcion de producto') ||
-    lower.includes('generar descripción') ||
-    lower.includes('description') ||
-    lower.includes('product description')
-  ) {
-    return {
-      tool: 'description-generator',
-      model: 'gpt-3.5-turbo',
-    };
-  }
+    try {
+        const response = await askCoreAI({
+            messages: [{ role: 'user', content: classificationPrompt }],
+            model: 'gpt-3.5-turbo',
+            max_tokens: 20,
+            stream: false,
+            tools: [],
+            userId: 'system'
+        });
 
-  // Optimización de títulos o SEO on-page
-  if (
-    lower.includes('título') ||
-    lower.includes('optimizar título') ||
-    lower.includes('title optimizer') ||
-    lower.includes('seo') ||
-    lower.includes('meta título') ||
-    lower.includes('seo title')
-  ) {
-    return {
-      tool: 'seo-title-optimizer',
-      model: 'gpt-4',
-    };
-  }
+        const classification = (response as string).trim().toLowerCase().replace(/['"`]/g, '');
 
-  // Traducción de catálogo o productos
-  if (
-    lower.includes('traducir') ||
-    lower.includes('traducción') ||
-    lower.includes('translator') ||
-    lower.includes('translate product') ||
-    lower.includes('multi language') ||
-    lower.includes('translate catalog')
-  ) {
-    return {
-      tool: 'catalog-translator',
-      model: 'gpt-3.5-turbo',
-    };
-  }
+        if (classification.includes('tool_call')) {
+            return 'tool_call';
+        }
+        if (classification.includes('data_analysis')) {
+            return 'data_analysis';
+        }
+        if (classification.includes('content_generation')) {
+            return 'content_generation';
+        }
+        if (classification.includes('general_question')) {
+            return 'general_question';
+        }
+        if (classification.includes('conversational')) {
+            return 'conversational';
+        }
 
-  // FAQs generator
-  if (
-    lower.includes('preguntas frecuentes') ||
-    lower.includes('faqs') ||
-    lower.includes('frequent questions') ||
-    lower.includes('faq generator') ||
-    lower.includes('generar preguntas')
-  ) {
-    return {
-      tool: 'faqs-generator',
-      model: 'gpt-3.5-turbo',
-    };
-  }
+        console.warn(`⚠️ Clasificación de intención desconocida del LLM: ${classification}`);
+        return 'general_question';
+    } catch (error) {
+        console.error('❌ Error en la clasificación de intención con IA:', error);
+        return 'general_question';
+    }
+}
 
-  // Generador de guía de tallas
-  if (
-    lower.includes('guía de tallas') ||
-    lower.includes('size guide') ||
-    lower.includes('size helper') ||
-    lower.includes('tallas') ||
-    lower.includes('size chart')
-  ) {
-    return {
-      tool: 'size-helper',
-      model: 'gpt-3.5-turbo',
-    };
-  }
+// Handler de intención para Sofía, ahora más inteligente
+export async function detectSofiaIntent(prompt: string, fromUser: boolean): Promise<SofiaIntentResult> {
+    if (!fromUser) {
+        return {
+            intent: 'general_question',
+            model: 'gpt-3.5-turbo',
+            tool: 'product-helper'
+        };
+    }
+    
+    const intent = await classifyIntentWithAI(prompt);
 
-  // Editor de imágenes con IA
-  if (
-    lower.includes('editor de imágenes') ||
-    lower.includes('image editor') ||
-    lower.includes('editar imagen') ||
-    lower.includes('generar imagen') ||
-    lower.includes('ai image')
-  ) {
-    return {
-      tool: 'ai-image-editor',
-      model: 'gpt-4',
-    };
-  }
-
-  // Fallback
-  return {
-    tool: 'text-generator',
-    model: 'gpt-3.5-turbo',
-  };
+    switch (intent) {
+        case 'tool_call':
+        case 'data_analysis':
+        case 'content_generation':
+            return {
+                intent: intent,
+                model: 'gpt-4o',
+                tool: intent
+            };
+        case 'general_question':
+            return {
+                intent: 'general_question',
+                model: 'gpt-3.5-turbo',
+                tool: 'general_question'
+            };
+        case 'conversational':
+        default:
+            return {
+                intent: 'conversational',
+                model: 'gpt-3.5-turbo',
+                tool: 'conversational'
+            };
+    }
 }

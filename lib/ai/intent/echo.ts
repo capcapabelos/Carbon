@@ -1,5 +1,6 @@
 import type { AiIntent } from '@/lib/ai/types';
-import { askCoreAI } from '@/lib/ai/clients/askCore'; // Asumo que askCoreAI es el cliente para el modelo
+import { askCoreAI } from '@/lib/ai/clients/askCore';
+import type { ChatMessage } from '@/lib/ai/types';
 
 // Definimos los tipos de intenciones más claras para Echo
 type EchoIntent = 'conversational' | 'tool_call' | 'data_analysis' | 'content_generation' | 'general_question';
@@ -7,7 +8,7 @@ type EchoIntent = 'conversational' | 'tool_call' | 'data_analysis' | 'content_ge
 interface EchoIntentResult {
     intent: EchoIntent;
     model: 'gpt-4o' | 'gpt-4' | 'gpt-3.5-turbo';
-    tool: string; 
+    tool: string;
 }
 
 /**
@@ -37,8 +38,8 @@ async function classifyIntentWithAI(prompt: string): Promise<EchoIntent> {
             model: 'gpt-3.5-turbo',
             max_tokens: 20,
             stream: false,
-            tools: [], 
-            userId: 'system' 
+            tools: [],
+            userId: 'system'
         });
 
         const classification = (response as string).trim().toLowerCase().replace(/['"`]/g, '');
@@ -92,14 +93,14 @@ export async function detectEchoIntent(prompt: string, fromUser: boolean): Promi
             return {
                 intent: 'general_question',
                 model: 'gpt-3.5-turbo',
-                tool: 'auto-response-general'
+                tool: 'general_question'
             };
         case 'conversational':
         default:
             return {
                 intent: 'conversational',
                 model: 'gpt-3.5-turbo',
-                tool: 'auto-response-general'
+                tool: 'conversational'
             };
     }
 }

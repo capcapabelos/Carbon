@@ -8,7 +8,7 @@ type MaraIntent = 'conversational' | 'tool_call' | 'data_analysis' | 'content_ge
 interface MaraIntentResult {
     intent: MaraIntent;
     model: 'gpt-4o' | 'gpt-4' | 'gpt-3.5-turbo';
-    tool: string; 
+    tool: string;
 }
 
 /**
@@ -38,8 +38,8 @@ async function classifyIntentWithAI(prompt: string): Promise<MaraIntent> {
             model: 'gpt-3.5-turbo',
             max_tokens: 20,
             stream: false,
-            tools: [], 
-            userId: 'system' 
+            tools: [],
+            userId: 'system'
         });
 
         const classification = (response as string).trim().toLowerCase().replace(/['"`]/g, '');

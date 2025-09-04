@@ -1,111 +1,106 @@
 import type { AiIntent } from '@/lib/ai/types';
+import { askCoreAI } from '@/lib/ai/clients/askCore';
+import type { ChatMessage } from '@/lib/ai/types';
 
-// Handler de intención para Tariq, especialista en contenido, anuncios y campañas
-export function detectTariqIntent(prompt: string, fromUser: boolean): AiIntent {
-  // Si el mensaje no proviene del usuario, usar el modelo por defecto más económico
-  if (!fromUser) {
-    return {
-      tool: 'content-creator',
-      model: 'gpt-3.5-turbo',
-    };
-  }
+// Definimos los tipos de intenciones más claras para Tariq
+type TariqIntent = 'conversational' | 'tool_call' | 'data_analysis' | 'content_generation' | 'general_question';
 
-  const lower = prompt.toLowerCase();
+interface TariqIntentResult {
+    intent: TariqIntent;
+    model: 'gpt-4o' | 'gpt-4' | 'gpt-3.5-turbo';
+    tool: string;
+}
 
-  // Publicaciones para redes sociales
-  if (
-    lower.includes('redes sociales') ||
-    lower.includes('post para instagram') ||
-    lower.includes('publicación') ||
-    lower.includes('contenido para redes') ||
-    lower.includes('post para tiktok') ||
-    lower.includes('social media') ||
-    lower.includes('instagram post') ||
-    lower.includes('social post') ||
-    lower.includes('tiktok post')
-  ) {
-    return {
-      tool: 'social-post-generator',
-      model: 'gpt-4',
-    };
-  }
+/**
+ * Función avanzada para detectar la intención de la consulta del usuario.
+ * Usa un modelo de IA para una clasificación más precisa y robusta.
+ * @param prompt La consulta del usuario.
+ * @returns Un objeto con la intención y el modelo recomendado.
+ */
+async function classifyIntentWithAI(prompt: string): Promise<TariqIntent> {
+    const classificationPrompt = `
+        Analiza la siguiente consulta del usuario y clasifica su intención en una de estas categorías:
+        1. 'tool_call': El usuario quiere que se realice una acción específica (ej. "crear un post en Instagram", "escribe un blog post", "crear una estrategia de marketing").
+        2. 'data_analysis': El usuario busca un análisis de datos relacionado con el marketing o el contenido (ej. "dame una auditoría SEO", "analiza las tendencias virales").
+        3. 'content_generation': El usuario quiere que se cree contenido para redes sociales, blogs o campañas (ej. "escribe un script para un reel", "genera un anuncio de Facebook", "crea un email de campaña").
+        4. 'general_question': El usuario tiene una pregunta general que no requiere una herramienta o análisis profundo.
+        5. 'conversational': El usuario está respondiendo a una pregunta o simplemente saludando (ej. "gracias", "perfecto", "hola").
+        
+        Responde **ÚNICAMENTE** con el nombre de la categoría, sin explicaciones ni texto adicional.
 
-  // Email marketing o flujos de email
-  if (
-    lower.includes('email') ||
-    lower.includes('correo') ||
-    lower.includes('flujo') ||
-    lower.includes('campaña de email') ||
-    lower.includes('mailing') ||
-    lower.includes('email marketing') ||
-    lower.includes('email flow') ||
-    lower.includes('email campaign') ||
-    lower.includes('mail sequence')
-  ) {
-    return {
-      tool: 'email-campaign-assistant',
-      model: 'gpt-4',
-    };
-  }
+        Consulta del usuario: "${prompt}"
+        Clasificación:
+    `;
 
-  // Anuncios (ads), banners, campañas de promoción
-  if (
-    lower.includes('anuncio') ||
-    lower.includes('ads') ||
-    lower.includes('facebook ads') ||
-    lower.includes('banner') ||
-    lower.includes('promoción') ||
-    lower.includes('copy publicitario') ||
-    lower.includes('ad') ||
-    lower.includes('promotion') ||
-    lower.includes('ad copy')
-  ) {
-    return {
-      tool: 'ad-copy-generator',
-      model: 'gpt-4',
-    };
-  }
+    try {
+        const response = await askCoreAI({
+            messages: [{ role: 'user', content: classificationPrompt }],
+            model: 'gpt-3.5-turbo',
+            max_tokens: 20,
+            stream: false,
+            tools: [],
+            userId: 'system'
+        });
 
-  // Contenido para blogs o artículos optimizados para SEO
-  if (
-    lower.includes('blog') ||
-    lower.includes('seo') ||
-    lower.includes('artículo') ||
-    lower.includes('post largo') ||
-    lower.includes('contenido seo') ||
-    lower.includes('long form') ||
-    lower.includes('article') ||
-    lower.includes('blog post') ||
-    lower.includes('seo content')
-  ) {
-    return {
-      tool: 'blog-seo-writer',
-      model: 'gpt-4',
-    };
-  }
+        const classification = (response as string).trim().toLowerCase().replace(/['"`]/g, '');
 
-  // Guiones para anuncios en video
-  if (
-    lower.includes('guion de video') ||
-    lower.includes('video ad') ||
-    lower.includes('script de anuncio') ||
-    lower.includes('guion') ||
-    lower.includes('video promocional') ||
-    lower.includes('video para tiktok') ||
-    lower.includes('reel') ||
-    lower.includes('video script') ||
-    lower.includes('tiktok video') ||
-    lower.includes('ad script')
-  ) {
-    return {
-      tool: 'video-ad-script-generator',
-      model: 'gpt-4',
-    };
-  }
+        if (classification.includes('tool_call')) {
+            return 'tool_call';
+        }
+        if (classification.includes('data_analysis')) {
+            return 'data_analysis';
+        }
+        if (classification.includes('content_generation')) {
+            return 'content_generation';
+        }
+        if (classification.includes('general_question')) {
+            return 'general_question';
+        }
+        if (classification.includes('conversational')) {
+            return 'conversational';
+        }
 
-  // Fallback
-  return {
-    tool: 'content-creator',
-    model: 'gpt-3.5-turbo',
-  };
+        console.warn(`⚠️ Clasificación de intención desconocida del LLM: ${classification}`);
+        return 'general_question';
+    } catch (error) {
+        console.error('❌ Error en la clasificación de intención con IA:', error);
+        return 'general_question';
+    }
+}
+
+// Handler de intención para Tariq, ahora más inteligente
+export async function detectTariqIntent(prompt: string, fromUser: boolean): Promise<TariqIntentResult> {
+    if (!fromUser) {
+        return {
+            intent: 'general_question',
+            model: 'gpt-3.5-turbo',
+            tool: 'marketing-helper'
+        };
+    }
+    
+    const intent = await classifyIntentWithAI(prompt);
+
+    switch (intent) {
+        case 'tool_call':
+        case 'data_analysis':
+        case 'content_generation':
+            return {
+                intent: intent,
+                model: 'gpt-4o',
+                tool: intent
+            };
+        case 'general_question':
+            return {
+                intent: 'general_question',
+                model: 'gpt-3.5-turbo',
+                tool: 'general_question'
+            };
+        case 'conversational':
+        default:
+            return {
+                intent: 'conversational',
+                model: 'gpt-3.5-turbo',
+                tool: 'conversational'
+            };
+    }
 }

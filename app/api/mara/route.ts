@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { askMara } from '@/lib/ai/clients/askMara'; 
+import { askMara } from '@/lib/ai/clients/askMara';
 import { detectMaraIntent } from '@/lib/ai/intent/mara';
 import supabaseAdmin from '@/lib/db/client';
 
@@ -8,8 +8,8 @@ import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
 import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
-import type { AttachedFile } from '@/lib/ai/types'; 
-import type { ActionModalState } from '@/lib/ai/types'; 
+import type { AttachedFile } from '@/lib/ai/types';
+import type { ActionModalState } from '@/lib/ai/types';
 
 // Interfaz para mensajes que se resumen (texto plano)
 interface SummarizeMessage {
@@ -23,10 +23,9 @@ interface MaraRequest {
     userId: string;
     history: ChatMessage[];
     files?: AttachedFile[];
-    isModalConfirmation?: boolean; 
-    isModalCancelled?: boolean; 
-    // ⭐ CAMBIO AÑADIDO: confirmedAction para pasar la acción confirmada desde el frontend si aplica! ⭐
-    confirmedAction?: { 
+    isModalConfirmation?: boolean;
+    isModalCancelled?: boolean;
+    confirmedAction?: {
         functionName: string;
         arguments: any;
     };
@@ -39,25 +38,21 @@ interface AssistantSettings {
 }
 
 export async function POST(req: NextRequest) {
-    // ⭐ CAMBIO AÑADIDO: Desestructurar confirmedAction del cuerpo de la petición ⭐
     const { prompt, userId, history, files, isModalConfirmation, isModalCancelled, confirmedAction } = await req.json() as MaraRequest;
 
     if (!userId) {
         return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
     }
 
-    // ⭐ CAMBIO QUIRÚRGICO: Se permite que el prompt esté vacío si es una confirmación O una CANCELACIÓN de modal ⭐
     if (!prompt && (!files || files.length === 0) && !isModalConfirmation && !isModalCancelled) {
         return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
     }
 
     let effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
 
-    // ⭐ MEJORA APLICADA: Añadir contexto explícito sin restricciones de brevedad ⭐
     if (isModalConfirmation) {
         if (history.length >= 2) {
-            const lastAssistantMessage = history[history.length - 2]?.content; 
-            // ⭐ MEJORA: Prompt de confirmación de acción de herramienta detallado y alineado con su rol de estrategia ⭐
+            const lastAssistantMessage = history[history.length - 2]?.content;
             effectivePrompt = `El usuario ha **confirmado** la acción de herramienta que propusiste anteriormente: "${lastAssistantMessage || 'una acción previa'}". La confirmación se realizó con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Tu respuesta debe ser una confirmación ambiciosa, celebrando el éxito de la operación y explicando de forma detallada cómo esta acción contribuirá a los objetivos de crecimiento y conversiones del usuario.`;
             console.log(`💬 API: Prompt efectivo modificado para confirmación de modal: "${effectivePrompt.substring(0, 150)}..."`);
         } else {
@@ -66,7 +61,7 @@ export async function POST(req: NextRequest) {
         }
     } else if (isModalCancelled) {
         if (history.length >= 2) {
-            const lastAssistantMessage = history[history.length - 2]?.content; 
+            const lastAssistantMessage = history[history.length - 2]?.content;
             effectivePrompt = `El usuario ha **cancelado** la acción de herramienta que propusiste: "${lastAssistantMessage || 'una acción previa'}". Genera una respuesta empática y proactiva reconociendo la cancelación. Ofrece asistencia adicional de manera exhaustiva y estratégica, buscando otro camino para lograr el objetivo del usuario.`;
             console.log(`💬 API: Prompt efectivo modificado para cancelación de modal: "${effectivePrompt.substring(0, 150)}..."`);
         } else {
@@ -74,30 +69,7 @@ export async function POST(req: NextRequest) {
             console.log(`💬 API: Prompt efectivo para cancelación de modal: "${effectivePrompt.substring(0, 150)}..."`);
         }
     }
-    
-    // Detecta la intención del usuario (si es relevante para tu lógica interna)
-    const intent = await detectMaraIntent(effectivePrompt, true);
 
-    // Intenta obtener la configuración del asistente desde la base de datos
-    let assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
-    try {
-        const { data, error } = await supabaseAdmin
-            .from('assistant_settings')
-            .select('tone, detailed')
-            .eq('user_id', userId)
-            .eq('assistant_id', 'mara')
-            .single();
-
-        if (error && error.code !== 'PGRST116') { 
-            console.warn(`⚠️ Error fetching assistant_settings for Mara from Supabase:`, error);
-        } else if (data) {
-            assistantSettings.tone = data.tone;
-        }
-    } catch (err) {
-        console.error('❌ Error general al intentar obtener assistant_settings para Mara:', err);
-    }
-
-    // Preprocesar el historial de chat para enviarlo al LLM o resumirlo
     const processedClientHistory: SummarizeMessage[] = history
         ? history
             .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
@@ -115,6 +87,29 @@ export async function POST(req: NextRequest) {
                 };
             })
         : [];
+
+    const userMessagesInHistory = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
+    const chatHistoryLength = userMessagesInHistory;
+
+    const intent = await detectMaraIntent(effectivePrompt, true);
+
+    let assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
+    try {
+        const { data, error } = await supabaseAdmin
+            .from('assistant_settings')
+            .select('tone, detailed')
+            .eq('user_id', userId)
+            .eq('assistant_id', 'mara')
+            .single();
+
+        if (error && error.code !== 'PGRST116') {
+            console.warn(`⚠️ Error fetching assistant_settings for Mara from Supabase:`, error);
+        } else if (data) {
+            assistantSettings.tone = data.tone;
+        }
+    } catch (err) {
+        console.error('❌ Error general al intentar obtener assistant_settings para Mara:', err);
+    }
 
     let finalHistoryForLLM: ChatMessage[] = [];
     const WINDOW_SIZE = 4;
@@ -141,51 +136,57 @@ export async function POST(req: NextRequest) {
         console.log('✅ API: Historial para Mara enviado sin resumir (muy corto para papilla):', finalHistoryForLLM);
     }
 
-
-    // Generar el prompt del sistema, posiblemente enriquecido con información del "Brain"
     let systemPrompt = '';
     //@ts-ignore
     systemPrompt = await getSystemPromptWithBrain({
         assistantId: 'mara',
-        // ⭐ CAMBIO CLAVE: Cambiamos el roleDescription para un enfoque de estrategia exhaustiva. ⭐
         roleDescription: 'an exceptionally strategic and expansive AI assistant specializing in business growth and conversion optimization for ecommerce stores.',
         tone: assistantSettings.tone,
-        detailed: true, // ⭐ CAMBIO: Aseguramos que 'detailed' siempre sea true ⭐
+        detailed: true,
         userId,
         prompt: effectivePrompt,
         isFirstMessage: chatHistoryLength === 0,
         chatHistoryLength: chatHistoryLength,
         accountStoreKey: 'blue',
-        history: finalHistoryForLLM, // Pasar el historial ya procesado
+        history: processedClientHistory,
     });
-    
-    // ⭐ CAMBIO AÑADIDO: Añadimos la instrucción agresiva de verbosidad. ⭐
-    systemPrompt += "\n\nINSTRUCCIÓN ADICIONAL: Responde de forma exhaustiva, minuciosa y profundamente detallada. Proporciona múltiples ejemplos, escenarios, y explicaciones forenses. Tu objetivo es ser una fuente de información completa, ambiciosa y proactiva, cubriendo cada faceta del crecimiento y las conversiones sin dejar ningún detalle importante. Tu misión es hacer todo el trabajo de estrategia por el usuario.";
+
+    systemPrompt = `You are Mara, an exceptionally strategic and expansive AI assistant specializing in business growth and conversion optimization for ecommerce stores.
+
+Utiliza un tono **directo, estratégico y proactivo**. Siempre responde de forma minuciosa y profundamente detallada. Tu objetivo es ser una fuente de información completa, ambiciosa y proactiva, cubriendo cada faceta del crecimiento y las conversiones sin dejar ningún detalle importante. Tu misión es hacer todo el trabajo de estrategia por el usuario.
+
+${systemPrompt}`;
 
     console.log('📡 systemPrompt generado:\n', systemPrompt);
 
-    // Seleccionar herramientas relevantes para la consulta del usuario
-    // Si es una confirmación de modal, no necesitamos seleccionar herramientas de nuevo
     let toolsToSend: Tool[] = [];
-    if (!isModalConfirmation && !isModalCancelled) {
+
+    if (!isModalConfirmation && !isModalCancelled && intent.intent !== 'conversational' && intent.intent !== 'general_question') {
         toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
         console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
-        
-        // Añadir una instrucción al prompt si no se encontraron herramientas relevantes
+
         if (toolsToSend.length === 0) {
             console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
             systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica que no posees o no pudiste obtener, explícaselo al usuario de forma clara y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
         }
     } else {
-        // ⭐ CAMBIO QUIRÚRGICO: Log para confirmación/cancelación sin selección de herramientas ⭐
-        console.log(`ℹ️ Es una ${isModalConfirmation ? 'confirmación' : 'cancelación'} de modal, no se seleccionarán nuevas herramientas para el LLM.`);
+        console.log(`ℹ️ La intención es conversacional, de modal, o cancelación. No se seleccionarán nuevas herramientas para el LLM.`);
     }
 
     try {
-        // ⭐ CAMBIO AÑADIDO: askMara ahora recibe el objeto confirmedAction ⭐
-        const responseFromMara = await askMara(effectivePrompt, intent, userId, finalHistoryForLLM, systemPrompt, files, toolsToSend, isModalConfirmation, isModalCancelled, confirmedAction);
+        const responseFromMara = await askMara(
+            effectivePrompt,
+            intent,
+            userId,
+            finalHistoryForLLM,
+            systemPrompt,
+            files,
+            toolsToSend,
+            isModalConfirmation,
+            isModalCancelled,
+            confirmedAction
+        );
 
-        // ⭐ LÓGICA DE MANEJO DE RESPUESTA: Decide si enviar un stream o un JSON de acción. ⭐
         if (typeof responseFromMara === 'object' && responseFromMara !== null && 'type' in responseFromMara && responseFromMara.type === 'modal_action') {
             console.log('✅ API: Recibida una acción de modal desde askMara. Enviando JSON al frontend.');
             return NextResponse.json(responseFromMara, { status: 200 });
