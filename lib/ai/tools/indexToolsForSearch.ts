@@ -10,8 +10,8 @@ import { v4 as uuidv4 } from 'uuid';
 export async function indexToolsForEmbeddingSearch() {
   console.log("🚀 Iniciando la indexación de herramientas para búsqueda semántica...");
 
-  const toolIndexingAssistantId = 'tool-selector'; 
-  const toolIndexingType = 'tool_definition'; 
+  const toolIndexingAssistantId = 'tool-selector';  
+  const toolIndexingType = 'tool_definition';  
 
   for (const tool of allAvailableTools) {
     const toolName = tool.function.name;
@@ -22,17 +22,17 @@ export async function indexToolsForEmbeddingSearch() {
     // ⭐⭐⭐ FIN MODIFICACIÓN QUIRÚRGICA ⭐⭐⭐
 
     try {
-      const newDocumentId = uuidv4(); 
+      const newDocumentId = uuidv4();  
 
       await saveBrainEmbedding({
-        userId: 'system', 
+        userId: 'system',  
         assistantId: toolIndexingAssistantId,
         content: internalEmbeddingContent, // ✅ Usamos la nueva descripción orientada a la acción
-        documentId: newDocumentId, 
+        documentId: newDocumentId,  
         type: toolIndexingType,
         source: 'tool_definition',
         category: 'tooling',
-        metadata: { tool_name: toolName } 
+        metadata: { tool_name: toolName }  
       });
       console.log(`✅ Indexada herramienta: ${toolName} con document_id: ${newDocumentId}`);
     } catch (error) {

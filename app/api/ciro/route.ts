@@ -70,7 +70,7 @@ export async function POST(req: NextRequest) {
         }
     }
 
-    const intent = detectCiroIntent(effectivePrompt, true);
+    const intent = await detectCiroIntent(effectivePrompt, true);
 
     const assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
     try {
@@ -166,7 +166,9 @@ ${systemPrompt}`; // Mantengo el prompt generado por la función para incluir el
     console.log('📡 systemPrompt generado:\n', systemPrompt);
 
     let toolsToSend: Tool[] = [];
-    if (!isModalConfirmation && !isModalCancelled) {
+    
+    // ⭐ NUEVA LÓGICA: SÓLO SELECCIONAR HERRAMIENTAS SI EL INTENTO NO ES CONVERSACIONAL NI DE PREGUNTA GENERAL ⭐
+    if (!isModalConfirmation && !isModalCancelled && intent.tool !== 'conversational' && intent.tool !== 'general_question') {
         toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
         console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
         
@@ -175,7 +177,8 @@ ${systemPrompt}`; // Mantengo el prompt generado por la función para incluir el
             systemPrompt += `\n\nINSTRUCCIONES CLAVE: No se encontró ninguna herramienta relevante para la solicitud del usuario. Por favor, responde con honestidad sobre tus capacidades actuales. Si la acción solicitada requiere una herramienta o información específica (como el ID de un correo, un destinatario, etc.) que no posees o no pudiste obtener, explícaselo al usuario y ofrece alternativas o pídeles la información necesaria. Evita afirmar que has realizado una acción si no se ha ejecutado una herramienta.`;
         }
     } else {
-        console.log(`ℹ️ Es una ${isModalConfirmation ? 'confirmación' : 'cancelación'} de modal, no se seleccionarán nuevas herramientas para el LLM.`);
+        console.log(`ℹ️ La intención es conversacional, de modal, o cancelación. No se seleccionarán nuevas herramientas para el LLM.`);
+        // No se necesita añadir la instrucción de advertencia aquí, ya que el LLM está en modo conversacional.
     }
 
     try {
