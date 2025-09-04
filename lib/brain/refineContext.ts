@@ -1,8 +1,6 @@
 import OpenAI from 'openai';
-// ⭐⭐ CORRECCIÓN QUIRÚRGICA: Importar ChunkWithVector desde lib/ai/types.ts ⭐⭐
 import type { ChunkWithVector } from '@/lib/ai/types';
 
-// Una aproximación simple para tokens:
 const estimateTokens = (str: string) => Math.ceil(str.length / 4);
 
 const openai = new OpenAI({
@@ -11,24 +9,17 @@ const openai = new OpenAI({
 
 type RefineContextInput = {
   query: string;
-  chunks: ChunkWithVector[]; // Los chunks ya filtrados por searchRelevantChunks (1 o 2 en tu caso)
-  maxOutputTokens?: number; // El límite de tokens para la salida final (aprox. 130)
+  chunks: ChunkWithVector[];
+  maxOutputTokens?: number;
 };
 
-/**
- * Refina el contexto extrayendo las oraciones/frases más relevantes de los chunks.
- * Utiliza un LLM (gpt-3.5-turbo) para la tarea de extracción.
- *
- * @param input Objeto con la query, los chunks relevantes y el límite de tokens.
- * @returns El contexto refinado como una cadena de texto.
- */
 export async function refineContext({
   query,
   chunks,
-  maxOutputTokens = 135, // Tu objetivo de ~130 tokens (aprox. 540 caracteres)
+  maxOutputTokens = 135,
 }: RefineContextInput): Promise<string> {
   if (chunks.length === 0) {
-    return ""; // No hay chunks para refinar
+    return "";
   }
 
   let combinedExtractedContent = '';
@@ -36,18 +27,13 @@ export async function refineContext({
 
   console.log(`🔄 Refinando contexto de ${chunks.length} chunk(s) con gpt-3.5-turbo.`);
 
-  // Itera sobre cada chunk (serán 1 o 2 en tu caso), ordenados por similitud
   for (const chunk of chunks) {
     const context = chunk.content;
-
-    // Si ya hemos alcanzado el límite de tokens con extracciones anteriores, no procesamos más chunks
-    // Dejamos un pequeño margen para el separador entre frases.
-    if (currentEstimatedTokens >= maxOutputTokens - 10) { // Deja 10 tokens de margen
+    if (currentEstimatedTokens >= maxOutputTokens - 10) {
       console.log(`Límite de tokens de ${maxOutputTokens} casi alcanzado. Deteniendo extracción.`);
       break;
     }
 
-    // ⭐ CAMBIO CLAVE: Prompt del extractor más conciso y ambicioso
     const extractionPrompt = `
       Eres un extractor de texto experto. Tu única tarea es examinar el CONTEXTO y extraer **SOLO** la información más relevante, precisa y directamente aplicable a la PREGUNTA del usuario. No incluyas explicaciones, saludos ni preámbulos. Si no hay información relevante, devuelve una cadena vacía.
       CONTEXTO:
@@ -59,21 +45,18 @@ export async function refineContext({
     `;
 
     try {
-      // Llama a gpt-3.5-turbo para la extracción
       const response = await openai.chat.completions.create({
-        model: 'gpt-3.5-turbo', // El modelo más económico para esta tarea
+        model: 'gpt-3.5-turbo',
         messages: [{ role: 'user', content: extractionPrompt }],
         temperature: 0.3,
-        max_tokens: maxOutputTokens - currentEstimatedTokens, // Limita los tokens de salida del extractor para no exceder el total
+        max_tokens: maxOutputTokens - currentEstimatedTokens,
       });
 
       let extractedText = response.choices[0].message?.content?.trim() || "";
 
-      // Si el modelo devuelve una respuesta vacía o una frase de abstención, la tratamos como tal
       if (extractedText.length === 0 || extractedText.includes("no disponible") || extractedText.includes("no encontrado")) {
         extractedText = "";
       } else {
-        // Asegurar que el texto extraído no es demasiado largo por sí solo
         const estimatedExtractedTokens = estimateTokens(extractedText);
         if (estimatedExtractedTokens > maxOutputTokens) {
             const maxCharsForSingleExtract = maxOutputTokens * 4;
@@ -82,10 +65,9 @@ export async function refineContext({
         }
       }
 
-      // Añadir el texto extraído al contenido combinado, separándolo por un salto de línea
       if (extractedText.length > 0) {
         if (combinedExtractedContent.length > 0) {
-          combinedExtractedContent += "\n"; // Añade un salto de línea entre extracciones de diferentes chunks
+          combinedExtractedContent += "\n";
         }
         combinedExtractedContent += extractedText;
         currentEstimatedTokens = estimateTokens(combinedExtractedContent);
@@ -96,13 +78,11 @@ export async function refineContext({
 
     } catch (error) {
       console.error('❌ Error durante la extracción de contexto con gpt-3.5-turbo:', error);
-      // En caso de error en la extracción de un chunk, lo ignoramos y continuamos con el siguiente.
     }
   }
 
-  // Asegurar el truncamiento final al límite de tokens deseado (doble seguridad)
   if (estimateTokens(combinedExtractedContent) > maxOutputTokens) {
-    const maxChars = maxOutputTokens * 4; // Aproximación
+    const maxChars = maxOutputTokens * 4;
     combinedExtractedContent = combinedExtractedContent.slice(0, maxChars).replace(/\s\S*$/, '') + '…';
     console.log(`Recorte final del contexto combinado a ${estimateTokens(combinedExtractedContent)} tokens.`);
   }

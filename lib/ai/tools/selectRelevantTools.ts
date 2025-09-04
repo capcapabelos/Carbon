@@ -3,22 +3,29 @@ import { searchRelevantChunks } from '@/lib/brain/searchRelevantChunks';
 import { generateEmbeddings } from '@/lib/brain/saveEmbedding';
 import { askCoreAI } from '@/lib/ai/clients/askCore';
 import { refineContext } from '@/lib/brain/refineContext';
+import OpenAI from 'openai'; // Importar OpenAI
+
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
 // ⭐ MEJORA: Caché en memoria para los embeddings de consultas recientes.
 const queryEmbeddingCache = new Map<string, { embedding: number[]; timestamp: number }>();
 const CACHE_EXPIRY_SECONDS = 300; // 5 minutos de validez
 
 // --- CAPA 2: REGLAS DE PRIORIDAD (VÍA RÁPIDA) ---
-// Se mantiene esta capa porque es la más rápida.
 const fastTrackRules = [
     { regex: /envi.*correo a .*/i, toolName: 'sendGmailEmail' },
     { regex: /mand.* un email a/i, toolName: 'sendGmailEmail' },
     { regex: /crea.*evento en el calendario/i, toolName: 'createGoogleCalendarEvent' },
     { regex: /agenda una reunión/i, toolName: 'createGoogleCalendarEvent' },
     { regex: /sube este archivo a drive/i, toolName: 'uploadGoogleDriveFile' },
+    // ⭐ AÑADIR NUEVAS REGLAS CLARAS
+    { regex: /lista.*mis ultimos.*correos/i, toolName: 'listGmailEmails' },
+    { regex: /ahora los ultimos \d+/i, toolName: 'listGmailEmails' },
 ];
 
-// ⭐ MEJORA: Lógica unificada para encontrar las mejores herramientas.
+/**
+ * Función para encontrar las mejores herramientas candidatas usando búsqueda semántica.
+ */
 async function findBestTools(userQuery: string, userId: string): Promise<Tool[]> {
     try {
         let queryEmbedding: number[];
@@ -26,50 +33,30 @@ async function findBestTools(userQuery: string, userId: string): Promise<Tool[]>
         const cachedEntry = queryEmbeddingCache.get(cacheKey);
         const now = Date.now();
 
-        // ⭐ Lógica de caché para evitar la generación de embeddings duplicados.
         if (cachedEntry && (now - cachedEntry.timestamp) < CACHE_EXPIRY_SECONDS * 1000) {
             queryEmbedding = cachedEntry.embedding;
             console.log('⚡️ Usando embedding de la caché.');
         } else {
-            // Generar el embedding una sola vez para la consulta
             queryEmbedding = await generateEmbeddings(userQuery);
             queryEmbeddingCache.set(cacheKey, { embedding: queryEmbedding, timestamp: now });
             console.log('🔍 Generado embedding para la búsqueda de herramientas.');
         }
         
-        // Buscar en el Brain chunks de tipo 'tool_definition'
         const { chunks: relevantToolChunks } = await searchRelevantChunks({
-            userId: 'system', // Usamos un userId fijo para el acceso a herramientas
+            userId: 'system',
             assistantId: 'tool-selector',
             query: userQuery,
             queryEmbedding: queryEmbedding,
-            topK: 5, // Recuperamos un top-5 para tener margen
+            topK: 5,
             similarityThreshold: 0.10,
             allowedTypes: ['tool_definition'],
         });
 
-        // Extraer los nombres de las herramientas de la metadata de los chunks
         const candidateNames = relevantToolChunks.map(chunk => chunk.metadata?.tool_name as string).filter(Boolean);
-        
-        // Filtramos para obtener las herramientas completas de nuestro listado
         const foundTools = allAvailableTools.filter(tool => candidateNames.includes(tool.function.name));
 
         console.log(`✅ Herramientas candidatas encontradas (por similitud): [${foundTools.map(t => t.function.name).join(', ')}]`);
-
-        // Si no se encontraron herramientas por similitud, devolvemos una lista vacía.
-        if (foundTools.length === 0) {
-             console.warn('⚠️ La búsqueda semántica no encontró herramientas relevantes. Devolviendo lista vacía.');
-             return [];
-        }
-
-        // ⭐ MEJORA: Eliminar la llamada a askCoreAI para refinar. Se confía en el ranking de similitud.
-        // Si hay más de una herramienta candidata, se devuelve la mejor por similitud.
-        if (foundTools.length > 1) {
-             console.log('⚙️ Más de una herramienta candidata. Devolviendo la más similar como la mejor opción.');
-             return [foundTools[0]];
-        }
         
-        // Si solo hay una herramienta candidata, la devolvemos directamente
         return foundTools;
 
     } catch (error) {
@@ -82,7 +69,7 @@ async function findBestTools(userQuery: string, userId: string): Promise<Tool[]>
 export async function intelligentToolSelector(userQuery: string, userId: string): Promise<Tool[]> {
     console.log(`🚀 Iniciando selección inteligente para: "${userQuery}"`);
 
-    // ⭐ PASO 1: PRIORIZAR REGLAS DE ACCESO RÁPIDO
+    // ⭐ PASO 1: PRIORIZAR REGLAS DE ACCESO RÁPIDO para consultas claras y ambiguas.
     const ruleMatch = fastTrackRules.find(r => r.regex.test(userQuery));
     if (ruleMatch) {
         console.log(`✅ Regla rápida activada. Herramienta forzada: ${ruleMatch.toolName}`);
@@ -90,9 +77,57 @@ export async function intelligentToolSelector(userQuery: string, userId: string)
         return tool ? [tool] : [];
     }
     
-    // ⭐ PASO 2: REALIZAR LA BÚSQUEDA SEMÁNTICA DIRECTA Y UNIFICADA
-    const finalTools = await findBestTools(userQuery, userId);
-    
-    console.log(`✨ Herramientas finales seleccionadas para el LLM principal:`, finalTools.map(t => t.function.name));
-    return finalTools;
+    // ⭐ PASO 2: REALIZAR LA BÚSQUEDA SEMÁNTICA DIRECTA para obtener candidatos.
+    const candidateTools = await findBestTools(userQuery, userId);
+
+    // ⭐ PASO 3: AÑADIR CAPA DE VALIDACIÓN CON LLM SI HAY MÁS DE UNA HERRAMIENTA CANDIDATA
+    if (candidateTools.length > 1) {
+        console.log(`⚙️ Se encontraron ${candidateTools.length} candidatas. Usando LLM para validar la mejor opción.`);
+
+        // Crea una lista de herramientas candidatas para que el LLM las elija.
+        const toolsForLLM = candidateTools.map(tool => ({
+            name: tool.function.name,
+            description: tool.function.description,
+        }));
+        
+        const validationPrompt = `
+            El usuario ha solicitado: "${userQuery}".
+            Tu tarea es seleccionar la herramienta más apropiada de la lista de candidatas para ejecutar la acción. Solo responde con el nombre de la herramienta, sin explicaciones ni formato adicional. Si ninguna herramienta es apropiada, responde "ninguna".
+            
+            Herramientas candidatas:
+            ${JSON.stringify(toolsForLLM, null, 2)}
+            
+            Herramienta seleccionada:
+        `;
+
+        try {
+            const response = await openai.chat.completions.create({
+                model: 'gpt-3.5-turbo',
+                messages: [{ role: 'user', content: validationPrompt }],
+                temperature: 0.1,
+                max_tokens: 50,
+            });
+
+            const selectedToolName = response.choices[0]?.message?.content?.trim() || 'ninguna';
+            
+            if (selectedToolName !== 'ninguna') {
+                const finalTool = allAvailableTools.find(t => t.function.name === selectedToolName);
+                if (finalTool) {
+                    console.log(`✅ LLM ha seleccionado la herramienta: ${selectedToolName}`);
+                    return [finalTool];
+                }
+            }
+        } catch (error) {
+            console.error("❌ Error en la validación de herramientas por LLM:", error);
+        }
+    }
+
+    // ⭐ PASO 4: Devolver la única candidata o una lista vacía si la validación falla.
+    if (candidateTools.length > 0) {
+      console.log(`✨ Se encontró una única herramienta candidata. Devolviendo:`, candidateTools.map(t => t.function.name));
+      return [candidateTools[0]];
+    }
+
+    console.log(`⚠️ No se seleccionaron herramientas relevantes después de la validación.`);
+    return [];
 }
