@@ -31,7 +31,7 @@ const GeneralSettings = () => {
   const [userRole, setUserRole] = useState('owner');
   const [userIndustry, setUserIndustry] = useState('');
 
-  const [workspaceName, setWorkspaceName] = useState('Mi Tienda Online SaaS');
+  const [workspaceName, setWorkspaceName] = useState('Tu tienda');
   const [timezone, setTimezone] = useState('Europe/London (GMT+01:00)');
   // interfaceTheme y setInterfaceTheme ya no son necesarios si no hay un selector de tema aquí.
   // const [interfaceTheme, setInterfaceTheme] = useState(darkMode ? 'Dark' : 'Light'); 
@@ -65,7 +65,7 @@ const GeneralSettings = () => {
             );
             if (settingsItem && settingsItem.content) {
               const parsedContent = JSON.parse(settingsItem.content);
-              setWorkspaceName(parsedContent.workspaceName || 'Mi Tienda Online SaaS');
+              setWorkspaceName(parsedContent.workspaceName || 'Tu tienda');
               setUserName(parsedContent.userName || user?.fullName || user?.firstName || '');
               setUserRole(parsedContent.userRole || 'owner');
               setUserIndustry(parsedContent.userIndustry || '');

@@ -2,6 +2,10 @@ import { searchRelevantChunks } from './searchRelevantChunks';
 import { refineContext } from './refineContext';
 import supabaseAdmin from '@/lib/db/client';
 import { ContentPart, ChatMessage } from '@/lib/ai/types';
+import OpenAI from 'openai'; // Importar OpenAI para la nueva lógica
+
+// Inicializar el cliente de OpenAI si no está ya en askCore
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
 type ToneType = 'friendly' | 'professional' | 'playful' | 'direct';
 
@@ -16,6 +20,71 @@ const defaultToneInstructions: Record<ToneType, string> = {
 // ⭐ Caché en memoria para los chunks del brain
 const brainCache = new Map<string, { chunks: any[]; timestamp: number }>();
 const CACHE_EXPIRY_SECONDS = 300; // 5 minutos de validez para el caché
+
+/**
+ * Función para generar un resumen semántico del historial de chat reciente.
+ * Esto evita pasar mensajes literales que pueden llevar a confusiones.
+ * @param history El historial de mensajes a resumir.
+ * @returns Un resumen conciso y semántico de la conversación.
+ */
+async function generateConversationSummary(history: ChatMessage[]): Promise<string> {
+    if (history.length < 2) {
+        return "";
+    }
+    const recentHistory = history.slice(-4); // Tomamos los últimos 4 mensajes para un resumen conciso
+    const messagesToSummarize = recentHistory.map(msg => `${msg.role}: ${
+        typeof msg.content === 'string' ? msg.content : msg.content.map(p => p.type === 'text' ? p.text : `[${p.type}]`).join(' ')
+    }`).join('\n');
+
+    const summaryPrompt = `
+        Eres un resumidor de conversaciones experto. Tu tarea es generar una "conciencia interna" para un asistente de IA, resumiendo el estado de la conversación más reciente. 
+        Detecta si se ha completado una acción (como enviar un email, agendar un evento, etc.) y menciona el éxito o fracaso de esta.
+        
+        Responde en primera persona, de forma concisa, objetiva y directa.
+        
+        Ejemplo 1:
+        Últimos mensajes:
+        user: crea un evento en el calendario
+        assistant: Acción completada con éxito.
+        Resumen: "El usuario me ha pedido crear un evento en el calendario, y la acción se completó con éxito."
+        
+        Ejemplo 2:
+        Últimos mensajes:
+        user: envía un correo
+        assistant: Lo siento, no pude enviar el correo. Hubo un error de conexión.
+        Resumen: "El usuario me pidió enviar un correo, pero la acción falló debido a un problema técnico."
+        
+        Ejemplo 3:
+        Últimos mensajes:
+        user: hola
+        assistant: ¡Hola Víctor! Estoy aquí para ayudarte.
+        user: perfecto, pon otro a las 2
+        Resumen: "El usuario ha respondido a mi saludo y ahora me pide que ponga otro recordatorio a las 2."
+        
+        A continuación, la conversación actual:
+        
+        ${messagesToSummarize}
+        
+        Resumen:
+    `;
+
+    try {
+        const response = await openai.chat.completions.create({
+            model: 'gpt-3.5-turbo',
+            messages: [{ role: 'user', content: summaryPrompt }],
+            temperature: 0.3,
+            max_tokens: 150,
+            stream: false,
+            tools: [],
+            userId: 'system'
+        });
+        return response.choices[0]?.message?.content?.trim() || '';
+    } catch (error) {
+        console.error('❌ Error al generar el resumen del historial:', error);
+        return ''; // Retorna una cadena vacía en caso de error para evitar fallos
+    }
+}
+
 
 export async function getSystemPromptWithBrain({
     assistantId,
@@ -85,8 +154,21 @@ export async function getSystemPromptWithBrain({
         textOnlyPromptForEmbedding = textOnlyPromptForEmbedding.substring(0, EMBEDDING_MAX_CHARS);
     }
 
-    if (textOnlyPromptForEmbedding.length < 3) {
-        console.warn(`[getSystemPromptWithBrain] Prompt para embedding muy corto o vacío (${textOnlyPromptForEmbedding.length} caracteres). Saltando búsqueda de chunks relevantes.`);
+    // ⭐ NUEVA LÓGICA: Generar el resumen de la conversación
+    let conversationSummary = "";
+    if (history.length > 0) {
+        console.log('📝 Generando resumen de la conversación reciente para el contexto...');
+        conversationSummary = await generateConversationSummary(history);
+        console.log('✅ Resumen de conversación generado:', conversationSummary);
+    }
+    
+    // ⭐ MODIFICACIÓN CLAVE: Si el prompt es muy corto, usamos el resumen para la búsqueda
+    const effectivePromptForEmbedding = textOnlyPromptForEmbedding.length < 3 
+        ? conversationSummary || textOnlyPromptForEmbedding 
+        : textOnlyPromptForEmbedding;
+    
+    if (effectivePromptForEmbedding.length < 3) {
+        console.warn(`[getSystemPromptWithBrain] Prompt para embedding muy corto o vacío (${effectivePromptForEmbedding.length} caracteres). Saltando búsqueda de chunks relevantes.`);
         return `You are ${capitalize(assistantId)}, ${roleDescription}.
 
 ${defaultToneInstructions[tone] || defaultToneInstructions['friendly']}
@@ -96,23 +178,23 @@ ${defaultToneInstructions[tone] || defaultToneInstructions['friendly']}
 Contexto relevante sobre el usuario y su negocio:
 (No hay información adicional relevante del "Brain" disponible para esta consulta).`.trim();
     }
-
+    
     // ⭐ Lógica de caching: Comprobar si los resultados ya están en el caché
-    const cacheKey = `${userId}:${assistantId}:${textOnlyPromptForEmbedding.toLowerCase()}`;
+    const cacheKey = `${userId}:${assistantId}:${effectivePromptForEmbedding.toLowerCase()}`;
     const cachedResult = brainCache.get(cacheKey);
     const now = Date.now();
 
     let brainChunks;
 
     if (cachedResult && (now - cachedResult.timestamp) < CACHE_EXPIRY_SECONDS * 1000) {
-        console.log(`⚡️ [getSystemPromptWithBrain] Usando resultados de la caché para la consulta: "${textOnlyPromptForEmbedding}"`);
+        console.log(`⚡️ [getSystemPromptWithBrain] Usando resultados de la caché para la consulta: "${effectivePromptForEmbedding}"`);
         brainChunks = cachedResult.chunks;
     } else {
-        console.log(`🧠 [getSystemPromptWithBrain] Buscando nuevos chunks para la consulta: "${textOnlyPromptForEmbedding}"`);
+        console.log(`🧠 [getSystemPromptWithBrain] Buscando nuevos chunks para la consulta: "${effectivePromptForEmbedding}"`);
         const { chunks, queryEmbedding } = await searchRelevantChunks({
             userId,
             assistantId,
-            query: textOnlyPromptForEmbedding,
+            query: effectivePromptForEmbedding,
             topK,
         });
         brainChunks = chunks;
@@ -189,15 +271,17 @@ Contexto relevante sobre el usuario y su negocio:
         : [];
 
     const promptChunks = [...accountLines, ...brainLines];
+    // ⭐ MODIFICACIÓN CLAVE: Ahora incluimos el resumen de la conversación en el contexto.
+    if (conversationSummary.length > 0) {
+        promptChunks.push(`- (resumen de la conversación): ${conversationSummary}`);
+    }
 
     let dynamicPersonalizationInstructions = '';
     
     // ⭐ INICIO DE LA LÓGICA CLAVE DE LA SOLUCIÓN ⭐
-    // Buscar el último mensaje del asistente en el historial
     const lastAssistantMessage = history.slice().reverse().find(msg => msg.role === 'assistant');
 
-    if (lastAssistantMessage && lastAssistantMessage.content.startsWith('Conciencia Interna de Acción:')) {
-        // Si la última acción fue un éxito, extrae el resumen de la conciencia.
+    if (lastAssistantMessage && typeof lastAssistantMessage.content === 'string' && lastAssistantMessage.content.startsWith('Conciencia Interna de Acción:')) {
         const internalThought = lastAssistantMessage.content;
         dynamicPersonalizationInstructions = `
             INSTRUCCIÓN CLAVE: El siguiente mensaje del usuario es una respuesta a la acción que acabas de realizar.
@@ -209,7 +293,6 @@ Contexto relevante sobre el usuario y su negocio:
             ¡**Utiliza el nombre del usurio para dar tu primera respuesta como saludo cordial y actitud proactiva.**
         `;
     } else {
-        // La instrucción estándar para conversaciones continuas
         dynamicPersonalizationInstructions = `
             Responde de manera extremadamente detallada, exhaustiva y elaborada. Profundiza en los temas, proporciona explicaciones detalladas y contextuales, usa analogías, ejemplos relevantes y, cuando sea posible, estructura la respuesta con encabezados y listas para una máxima claridad. Tu objetivo principal es ser una fuente de información completa, ambiciosa y proactiva, cubriendo cada aspecto de la consulta del usuario sin dejar ningún detalle importante. Tu misión es hacer el trabajo por el usuario.
         `;

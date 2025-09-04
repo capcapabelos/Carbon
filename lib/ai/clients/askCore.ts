@@ -1118,52 +1118,24 @@ export async function askCoreAI({
                 toolResult = { status: "error", message: `Error interno al intentar ejecutar la acción '${functionName}': ${apiError.message || 'Error desconocido'}. Por favor, inténtalo de nuevo o contacta con soporte si el problema persiste.` };
             }
 
-            // ⭐ INICIO DE LA MODIFICACIÓN CLAVE ⭐
+            // ⭐ INICIO DE LA CORRECCIÓN CLAVE ⭐
+            // Preparamos los mensajes que se enviarán al LLM en la segunda ronda
             const secondResponseMessages = [
                 ...openaiMessages,
                 initialNonStreamingCompletion.choices[0].message,
             ];
 
-            if (toolResult && toolResult.status === 'success') {
-                const actionSummaryPrompt = `
-                    Basado en la siguiente acción de herramienta y su resultado, crea un breve resumen que un asistente de IA pueda entender para contextualizar su próxima respuesta. El resumen debe ser natural, como un pensamiento interno. NO incluyas saludos ni explicaciones.
-                    Ejemplo: "En la última ronda, el usuario me pidió que enviara un email, y lo hice con éxito."
-
-                    Función: ${functionName}
-                    Argumentos: ${JSON.stringify(functionArgs)}
-                    Resultado: ${JSON.stringify(toolResult)}
-                    
-                    Resumen de la acción para el asistente:
-                `;
-
-                // Llamamos a un mini-LLM para generar el resumen de la acción
-                const actionSummaryResponse = await openai.chat.completions.create({
-                    model: 'gpt-3.5-turbo',
-                    messages: [{ role: 'user', content: actionSummaryPrompt }],
-                    temperature: 0.3,
-                    max_tokens: 100,
-                });
-                
-                // Añadimos el resumen de la acción al historial en un mensaje especial
+            // Aseguramos que la respuesta de la herramienta se inyecte en el historial
+            if (toolResult && toolResult.status !== "pending_info") {
                 secondResponseMessages.push({
-                    role: 'assistant',
-                    content: `Conciencia Interna de Acción: ${actionSummaryResponse.choices[0]?.message?.content?.trim() || 'Acción completada con éxito.'}`,
                     //@ts-ignore
-                    tool_status: 'success'
+                    tool_call_id: primaryToolCall.id,
+                    role: "tool",
+                    name: functionName,
+                    content: JSON.stringify(toolResult),
                 });
-
-            } else if (toolResult && toolResult.status === 'error') {
-                secondResponseMessages.push({
-                    role: 'assistant',
-                    content: `Error al ejecutar la acción '${functionName}': ${toolResult.message}`,
-                    //@ts-ignore
-                    tool_status: 'error'
-                });
-
-            } else if (toolResult && toolResult.status === 'pending_info') {
-                // No se necesita agregar un mensaje adicional, ya que el LLM ya tiene el mensaje de pendiente.
             }
-            // ⭐ FIN DE LA MODIFICACIÓN CLAVE ⭐
+            // ⭐ FIN DE LA CORRECCIÓN CLAVE ⭐
 
 
             const finalCompletionParams: OpenAI.Chat.Completions.ChatCompletionCreateParams = {
