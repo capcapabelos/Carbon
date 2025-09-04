@@ -1,5 +1,7 @@
-import type { AiIntent } from '@/lib/ai/types';
+// lib/ai/intent/ciro.ts
+
 import { askCoreAI } from '@/lib/ai/clients/askCore';
+import type { AiIntent } from '@/lib/ai/types';
 
 // Definimos los tipos de intenciones más claras
 type CiroIntent = 'conversational' | 'tool_call' | 'data_analysis' | 'content_generation' | 'general_question';
@@ -7,6 +9,7 @@ type CiroIntent = 'conversational' | 'tool_call' | 'data_analysis' | 'content_ge
 interface CiroIntentResult {
     intent: CiroIntent;
     model: 'gpt-4o' | 'gpt-4' | 'gpt-3.5-turbo';
+    tool: string; // ✨ AÑADIDO: Propiedad 'tool' para compatibilidad con AiIntent.
 }
 
 /**
@@ -66,40 +69,37 @@ async function classifyIntentWithAI(prompt: string): Promise<CiroIntent> {
 
 // Handler de intención para Ciro, ahora más inteligente
 export async function detectCiroIntent(prompt: string, fromUser: boolean): Promise<CiroIntentResult> {
-    // Si no proviene del usuario o es una respuesta a una acción de modal, usar el modelo conversacional.
-    // La lógica de `isModalConfirmation` y `isModalCancelled` se sigue gestionando en el orquestador (route.ts).
     if (!fromUser) {
         return {
-            tool: 'data-helper',
+            intent: 'general_question', // O cualquier otro valor que se ajuste mejor al caso de uso
             model: 'gpt-3.5-turbo',
+            tool: 'data-helper' // ✨ AÑADIDO: Valor para compatibilidad.
         };
     }
     
-    // ⭐ NUEVA LÓGICA DE CLASIFICACIÓN ⭐
     const intent = await classifyIntentWithAI(prompt);
 
     switch (intent) {
         case 'tool_call':
         case 'data_analysis':
         case 'content_generation':
-            // Si la intención es una de estas, usar el modelo más avanzado (GPT-4)
-            // Esto permite que el modelo entienda mejor la función a llamar y sus argumentos
             return {
-                tool: intent, // Usamos la intención como tipo de herramienta
+                intent: intent,
                 model: 'gpt-4o',
+                tool: intent // ✨ AÑADIDO: Asignar la intención al campo 'tool' para compatibilidad.
             };
         case 'general_question':
-            // Para preguntas generales, usamos un modelo más rápido
             return {
-                tool: 'general_question',
+                intent: 'general_question',
                 model: 'gpt-3.5-turbo',
+                tool: 'general_question' // ✨ AÑADIDO: Valor para compatibilidad.
             };
         case 'conversational':
         default:
-            // Para conversaciones, usamos el modelo más rápido y no disparamos el tool selector
             return {
-                tool: 'conversational',
+                intent: 'conversational',
                 model: 'gpt-3.5-turbo',
+                tool: 'conversational' // ✨ AÑADIDO: Valor para compatibilidad.
             };
     }
 }
