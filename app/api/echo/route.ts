@@ -164,8 +164,6 @@ export async function POST(req: NextRequest) {
     let situationSummary = '';
     let finalUserPrompt = effectivePrompt;
     if (history.length > 0) {
-        // ⭐ Corregido: La llamada a la función se mantiene igual, pero la definición de `getSystemPromptWithBrain`
-        // debe ser actualizada para aceptar 'conversationSummary' y 'currentQuerySummary'.
         situationSummary = await getSystemPromptWithBrain({
             assistantId: 'echo',
             roleDescription: 'a forensic data analyst and visionary architect, specialized in providing exhaustive and multi-layered strategic blueprints for business profitability.',
@@ -177,8 +175,8 @@ export async function POST(req: NextRequest) {
             chatHistoryLength: chatHistoryLength,
             accountStoreKey: 'blue',
             history: processedClientHistory,
-            conversationSummary: conversationSummary, // Esta es la propiedad que causaba el error
-            currentQuerySummary: currentQuerySummary, // Esta es la propiedad que causaba el error
+            conversationSummary: conversationSummary,
+            currentQuerySummary: currentQuerySummary,
         });
         finalUserPrompt = situationSummary;
         console.log(`✅ API: El prompt literal del usuario "${effectivePrompt}" ha sido reemplazado por un resumen situacional.`);
