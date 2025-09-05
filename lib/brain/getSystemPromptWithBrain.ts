@@ -295,7 +295,7 @@ Contexto relevante sobre el usuario y su negocio:
         `;
     } else {
         dynamicPersonalizationInstructions = `
-            Responde de manera extremadamente detallada, exhaustiva y elaborada. Profundiza en los temas, proporciona explicaciones detalladas y contextuales, usa analogías, ejemplos relevantes y, cuando sea posible, estructura la respuesta con encabezados y listas para una máxima claridad. Tu objetivo principal es ser una fuente de información completa, ambiciosa y proactiva, cubriendo cada aspecto de la consulta del usuario sin dejar ningún detalle importante. Tu misión es hacer el trabajo por el usuario.
+            Responde de manera extremadamente detallada, exhaustiva y elaborada. No saludes al usurio bajo ningun conepto. Profundiza en los temas, proporciona explicaciones detalladas y contextuales, usa analogías, ejemplos relevantes y, cuando sea posible, estructura la respuesta con encabezados y listas para una máxima claridad. Tu objetivo principal es ser una fuente de información completa, ambiciosa y proactiva, cubriendo cada aspecto de la consulta del usuario sin dejar ningún detalle importante. Tu misión es hacer el trabajo por el usuario.
         `;
     }
     

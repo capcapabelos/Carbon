@@ -37,24 +37,22 @@ async function classifyIntentWithAI(prompt: string): Promise<CiroIntent> {
 
         const classification = (response as string).trim().toLowerCase().replace(/['"`]/g, '');
 
-        if (classification.includes('tool_call')) {
-            return 'tool_call';
+        // Utilizar un switch para un mapeo más limpio y robusto.
+        switch (classification) {
+            case 'tool_call':
+                return 'tool_call';
+            case 'data_analysis':
+                return 'data_analysis';
+            case 'content_generation':
+                return 'content_generation';
+            case 'general_question':
+                return 'general_question';
+            case 'conversational':
+                return 'conversational';
+            default:
+                console.warn(`⚠️ Clasificación de intención desconocida del LLM: ${classification}. Se usará la categoría por defecto.`);
+                return 'general_question';
         }
-        if (classification.includes('data_analysis')) {
-            return 'data_analysis';
-        }
-        if (classification.includes('content_generation')) {
-            return 'content_generation';
-        }
-        if (classification.includes('general_question')) {
-            return 'general_question';
-        }
-        if (classification.includes('conversational')) {
-            return 'conversational';
-        }
-
-        console.warn(`⚠️ Clasificación de intención desconocida del LLM: ${classification}`);
-        return 'general_question';
     } catch (error) {
         console.error('❌ Error en la clasificación de intención con IA:', error);
         return 'general_question';
@@ -72,27 +70,29 @@ export async function detectCiroIntent(prompt: string, fromUser: boolean): Promi
     
     const intent = await classifyIntentWithAI(prompt);
 
-    switch (intent) {
-        case 'tool_call':
-        case 'data_analysis':
-        case 'content_generation':
-            return {
-                intent: intent,
-                model: 'gpt-4o',
-                tool: intent
-            };
-        case 'general_question':
-            return {
-                intent: 'general_question',
-                model: 'gpt-3.5-turbo',
-                tool: 'general_question'
-            };
-        case 'conversational':
-        default:
-            return {
-                intent: 'conversational',
-                model: 'gpt-3.5-turbo',
-                tool: 'conversational'
-            };
+    // Mapeo de intención a modelo y herramienta de manera más directa
+    const intentMap: Record<CiroIntent, { model: CiroIntentResult['model']; tool: string }> = {
+        'tool_call': { model: 'gpt-4o', tool: 'tool_call' },
+        'data_analysis': { model: 'gpt-4o', tool: 'data_analysis' },
+        'content_generation': { model: 'gpt-4o', tool: 'content_generation' },
+        'general_question': { model: 'gpt-3.5-turbo', tool: 'general_question' },
+        'conversational': { model: 'gpt-3.5-turbo', tool: 'conversational' },
+    };
+
+    const result = intentMap[intent];
+
+    if (!result) {
+        // Fallback robusto en caso de que el mapeo falle (aunque no debería)
+        return {
+            intent: 'general_question',
+            model: 'gpt-3.5-turbo',
+            tool: 'general_question'
+        };
     }
+    
+    return {
+        intent: intent,
+        model: result.model,
+        tool: result.tool
+    };
 }
