@@ -17,6 +17,7 @@ import MaraImage from '@/public/avatars/turquesacortado.png';
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
 import LoadingAnimator from '@/components/LoadingAnimator';
+import DriveLogo from '@/public/logos/drive.png';
 
 // Componentes de Modales
 import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
@@ -1545,9 +1546,34 @@ export default function MaraPage() {
                                 <button onClick={() => handleAttachFile('image')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                                     <Image size={20} /> Imágenes
                                 </button>
-                                <button onClick={() => handleAttachFile('drive')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-                                    <Paperclip size={20} /> Añadir desde Drive
-                                </button>
+                                <button
+    onClick={() => handleAttachFile('drive')}
+    style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: '0.75rem',
+        padding: '0.6rem 0.8rem',
+        borderRadius: '1rem',
+        border: 'none',
+        background: 'none',
+        color: textColor,
+        fontSize: '0.95rem',
+        cursor: 'pointer',
+        transition: 'background-color 0.2s ease'
+    }}
+    onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+    onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+>
+    <ImageNext 
+        src={DriveLogo} 
+        alt="Google Drive Logo" 
+        style={{
+            display: 'block',
+            maxWidth: '20px',
+            height: 'auto',
+        }} 
+    /> Añadir desde Drive
+</button>
                                 <button onClick={() => handleAttachFile('web')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                                     <Sparkles size={20} /> Búsqueda por internet
                                 </button>
