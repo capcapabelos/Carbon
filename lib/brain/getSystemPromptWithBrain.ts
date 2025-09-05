@@ -312,7 +312,7 @@ ${brainLines.join('\n')}
 ---
 
 Historial de la conversación previa:
-- ${conversationSummary ? `En queries pasadas: ${conversationSummary}` : 'No hay historial previo relevante para resumir.'}
+- ${conversationSummary ? `En turnos anteriores...(ya respondiste a estos mensajes): ${conversationSummary}` : 'No hay historial previo relevante para resumir.'}
 
 ---
 
