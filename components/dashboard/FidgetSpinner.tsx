@@ -1,72 +1,67 @@
 'use client';
 
 import React from 'react';
-import { motion, useCycle } from 'framer-motion';
+import { motion, linear } from 'framer-motion'; // Import 'linear' easing function
 
-interface SingleRingSpinnerProps {
-  size?: number;
-  color?: string;
-  duration?: number;
+interface FidgetSpinnerProps {
+    size?: number;
+    color?: string;
+    duration?: number;
 }
 
-const SingleRingSpinner: React.FC<SingleRingSpinnerProps> = ({ 
-  size = 50, 
-  color = '#42A5F5', // Azul vibrante por defecto
-  duration = 2 
-}) => {
-  const [isAnimating, cycleAnimation] = useCycle(0, 1);
+const FidgetSpinner: React.FC<FidgetSpinnerProps> = ({ size = 30, color = '#C5B358', duration = 1.2 }) => {
+    const spinnerVariants = {
+        animate: {
+            rotate: 360,
+            transition: {
+                loop: Infinity,
+                ease: linear, // Changed 'linear' string to linear function
+                duration: duration,
+            },
+        },
+    };
 
-  const spinnerVariants = {
-    // La animación principal rota el contenedor
-    rotate: {
-      rotate: 360,
-      transition: {
-        repeat: Infinity,
-        ease: 'linear',
-        duration: duration,
-      },
-    },
-    // La animación del anillo añade un efecto de "pulso" y escala
-    pulse: (index: number) => ({
-      scale: [1, 1.1, 1], // Escala para crear el efecto de pulso
-      opacity: [1, 0.8, 1], // Opacidad para el efecto de pulso
-      transition: {
-        repeat: Infinity,
-        ease: 'easeInOut',
-        duration: duration / 1.5,
-        delay: index * (duration / 4),
-      },
-    }),
-  };
-
-  return (
-    <motion.div
-      style={{
-        width: size,
-        height: size,
-        position: 'relative',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
-      variants={spinnerVariants}
-      animate="rotate"
-    >
-      <motion.div
-        style={{
-          width: size,
-          height: size,
-          border: `${size * 0.08}px solid transparent`,
-          borderTopColor: color,
-          borderRightColor: color,
-          borderRadius: '50%',
-          position: 'absolute',
-          boxShadow: `0 0 ${size * 0.05}px ${color}`,
-        }}
-        variants={spinnerVariants.pulse(isAnimating)}
-      />
-    </motion.div>
-  );
+    return (
+        <motion.div
+            style={{
+                width: size,
+                height: size,
+                position: 'relative',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+            }}
+            variants={spinnerVariants}
+            animate="animate"
+        >
+            <div style={{
+                width: size * 0.7,
+                height: size * 0.7,
+                border: `${size * 0.08}px solid transparent`,
+                borderTopColor: color,
+                borderRightColor: color,
+                borderRadius: '50%',
+                position: 'absolute',
+                top: '50%',
+                left: '50%',
+                transform: 'translate(-50%, -50%)',
+                boxShadow: `0 0 ${size * 0.05}px ${color}`,
+            }} />
+            <div style={{
+                width: size * 0.5,
+                height: size * 0.5,
+                border: `${size * 0.08}px solid transparent`,
+                borderBottomColor: color,
+                borderLeftColor: color,
+                borderRadius: '50%',
+                position: 'absolute',
+                top: '50%',
+                left: '50%',
+                transform: 'translate(-50%, -50%)',
+                boxShadow: `0 0 ${size * 0.05}px ${color}`,
+            }} />
+        </motion.div>
+    );
 };
 
-export default SingleRingSpinner;
+export default FidgetSpinner;
