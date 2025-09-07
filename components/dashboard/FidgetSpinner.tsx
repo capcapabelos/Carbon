@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { motion, linear } from 'framer-motion'; // Import 'linear' easing function
+import { motion } from 'framer-motion';
 
 interface FidgetSpinnerProps {
     size?: number;
@@ -10,12 +10,16 @@ interface FidgetSpinnerProps {
 }
 
 const FidgetSpinner: React.FC<FidgetSpinnerProps> = ({ size = 30, color = '#C5B358', duration = 1.2 }) => {
+    
+    // Define the linear easing array to resolve the type error.
+    const linear = [0, 0, 1, 1];
+
     const spinnerVariants = {
         animate: {
             rotate: 360,
             transition: {
                 loop: Infinity,
-                ease: linear, // Changed 'linear' string to linear function
+                ease: linear,
                 duration: duration,
             },
         },
