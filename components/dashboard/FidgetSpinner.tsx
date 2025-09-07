@@ -10,7 +10,7 @@ interface SingleRingSpinnerProps {
   profileImageUrl?: string;
 }
 
-const SingleRingSpinner: React.FC<SingleRingRingSpinnerProps> = ({
+const SingleRingSpinner: React.FC<SingleRingSpinnerProps> = ({
   size = 60,
   color = '#42A5F5',
   duration = 4,
@@ -32,7 +32,6 @@ const SingleRingSpinner: React.FC<SingleRingRingSpinnerProps> = ({
   ];
 
   // Keyframes para el desplazamiento de la banda (strokeDashoffset)
-  // Valores crecientes y cuidadosamente espaciados para evitar cualquier "salto".
   const dashOffsetKeyframes = [
     0,
     -circumference * 0.4,
@@ -49,7 +48,6 @@ const SingleRingSpinner: React.FC<SingleRingRingSpinnerProps> = ({
   const timesArray = [0, 0.2, 0.4, 0.6, 0.8, 1];
 
   // Funciones de easing para un efecto de péndulo ultra fluido.
-  // 'easeOut' y 'easeIn' para transiciones suaves entre la desaceleración y la aceleración.
   const easeFunctions = [
     'easeOut',
     'linear',
