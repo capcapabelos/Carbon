@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle, User2, Bot, Plus, Square } from 'lucide-react';
+import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle, User2, Plus, Square } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -16,7 +16,7 @@ import TariqImage from '@/public/avatars/amarillocortado.png';
 
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
-import LoadingAnimator from '@/components/LoadingAnimator';
+import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import DriveLogo from '@/public/logos/drive.png';
 
 // Componentes de Modales
@@ -362,7 +362,7 @@ export default function TariqPage() {
                 });
             }, 100);
         }
-    }, [messages, streamingAssistantText, isInputCentered]);
+    }, [messages]);
 
     const saveToBrain = async (text: string, messageIndex?: number) => { // Añadido messageIndex para mantener la compatibilidad aunque no se use aquí
         if (!user || !user.id) {
@@ -1109,14 +1109,40 @@ export default function TariqPage() {
                                     <div style={{
                                         width: '2.25rem',
                                         height: '2.25rem',
-                                        borderRadius: '50%',
-                                        background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)',
+                                        flexShrink: 0,
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',
-                                        flexShrink: 0,
+                                        alignSelf: 'flex-start',
+                                        position: 'relative'
                                     }}>
-                                        <Bot size={24} color={darkMode ? '#fff' : '#000'} />
+                                        <AnimatePresence>
+                                            {loading && streamingAssistantText === null && i === allMessagesToRender.length -1 && (
+                                                <motion.div
+                                                    initial={{ opacity: 0, scale: 0.5 }}
+                                                    animate={{ opacity: 1, scale: 1 }}
+                                                    exit={{ opacity: 0, scale: 0.5 }}
+                                                    transition={{ duration: 0.3 }}
+                                                    style={{
+                                                        position: 'absolute',
+                                                        zIndex: 2
+                                                    }}
+                                                >
+                                                    <FidgetSpinner size={42} color={darkMode ? '#C5B358' : '#D4AF37'} />
+                                                </motion.div>
+                                            )}
+                                        </AnimatePresence>
+                                        <motion.div
+                                            initial={{ scale: 1 }}
+                                            animate={{ scale: (loading && streamingAssistantText === null && i === allMessagesToRender.length -1) ? 0.75 : 1 }}
+                                            transition={{ duration: 0.3, type: "spring", stiffness: 200, damping: 20 }}
+                                            style={{
+                                                position: 'absolute',
+                                                zIndex: 3
+                                            }}
+                                        >
+                                            <ImageNext src={TariqImage} alt="Tariq Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+                                        </motion.div>
                                     </div>
                                 )}
 
@@ -1253,20 +1279,49 @@ export default function TariqPage() {
                                 maxWidth: '800px',
                                 width: '100%',
                             }}>
-                                {/* Icono del asistente */}
+                                {/* Ícono del asistente con animaciones */}
                                 <div style={{
                                     width: '2.25rem',
                                     height: '2.25rem',
-                                    borderRadius: '50%',
-                                    background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)',
+                                    flexShrink: 0,
                                     display: 'flex',
                                     alignItems: 'center',
                                     justifyContent: 'center',
-                                    flexShrink: 0,
+                                    alignSelf: 'flex-start',
+                                    position: 'relative'
                                 }}>
-                                    <Bot size={24} color={darkMode ? '#fff' : '#000'} />
+                                    <AnimatePresence>
+                                        {loading && (
+                                            <motion.div
+                                                initial={{ opacity: 0, scale: 0.5 }}
+                                                animate={{ opacity: 1, scale: 1 }}
+                                                exit={{ opacity: 0, scale: 0.5 }}
+                                                transition={{ duration: 0.3 }}
+                                                style={{
+                                                    position: 'absolute',
+                                                    zIndex: 2,
+                                                    display: 'flex',
+                                                    justifyContent: 'center',
+                                                    alignItems: 'center',
+                                                }}
+                                            >
+                                                <FidgetSpinner size={42} color={darkMode ? '#C5B358' : '#D4AF37'} />
+                                            </motion.div>
+                                        )}
+                                    </AnimatePresence>
+                                    <motion.div
+                                        initial={{ scale: 1 }}
+                                        animate={{ scale: loading ? 0.75 : 1 }}
+                                        transition={{ duration: 0.3, type: "spring", stiffness: 200, damping: 20 }}
+                                        style={{
+                                            position: 'absolute',
+                                            zIndex: 3
+                                        }}
+                                    >
+                                        <ImageNext src={TariqImage} alt="Tariq Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+                                    </motion.div>
                                 </div>
-                                {/* Contenido del streaming o la animación de carga */}
+                                {/* Contenido del streaming del asistente */}
                                 <div style={{
                                     padding: '0',
                                     background: 'transparent',
@@ -1279,11 +1334,8 @@ export default function TariqPage() {
                                     {streamingAssistantText ? (
                                         <MarkdownMessage text={streamingAssistantText} />
                                     ) : (
-                                        <LoadingAnimator
-                                            isDarkMode={darkMode}
-                                            lightColor="#B8860B"
-                                            darkColor="#C5B358"
-                                        />
+                                        // Espacio de carga para la primera parte de la respuesta antes de que comience el streaming
+                                        <div style={{ width: '100%', height: '2.4rem' }} />
                                     )}
                                 </div>
                             </div>
@@ -1443,33 +1495,33 @@ export default function TariqPage() {
                                 <Image size={20} /> Imágenes
                             </button>
                             <button
-    onClick={() => handleAttachFile('drive')}
-    style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: '0.75rem',
-        padding: '0.6rem 0.8rem',
-        borderRadius: '1rem',
-        border: 'none',
-        background: 'none',
-        color: textColor,
-        fontSize: '0.95rem',
-        cursor: 'pointer',
-        transition: 'background-color 0.2s ease'
-    }}
-    onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-    onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
->
-    <ImageNext 
-        src={DriveLogo} 
-        alt="Google Drive Logo" 
-        style={{
-            display: 'block',
-            maxWidth: '20px',
-            height: 'auto',
-        }} 
-    /> Añadir desde Drive
-</button>
+                                onClick={() => handleAttachFile('drive')}
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '0.75rem',
+                                    padding: '0.6rem 0.8rem',
+                                    borderRadius: '1rem',
+                                    border: 'none',
+                                    background: 'none',
+                                    color: textColor,
+                                    fontSize: '0.95rem',
+                                    cursor: 'pointer',
+                                    transition: 'background-color 0.2s ease'
+                                }}
+                                onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+                                onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                            >
+                                <ImageNext 
+                                    src={DriveLogo} 
+                                    alt="Google Drive Logo" 
+                                    style={{
+                                        display: 'block',
+                                        maxWidth: '20px',
+                                        height: 'auto',
+                                    }} 
+                                /> Añadir desde Drive
+                            </button>
                             <button onClick={() => handleAttachFile('web')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                                 <Sparkles size={20} /> Búsqueda por internet
                             </button>
