@@ -362,7 +362,7 @@ export default function TariqPage() {
                 });
             }, 100);
         }
-    }, [messages]);
+    }, [messages, isInputCentered]);
 
     const saveToBrain = async (text: string, messageIndex?: number) => { // Añadido messageIndex para mantener la compatibilidad aunque no se use aquí
         if (!user || !user.id) {
@@ -1117,7 +1117,7 @@ export default function TariqPage() {
                                         position: 'relative'
                                     }}>
                                         <AnimatePresence>
-                                            {loading && streamingAssistantText === null && i === allMessagesToRender.length -1 && (
+                                            {loading && streamingAssistantText === null && i === messages.length && (
                                                 <motion.div
                                                     initial={{ opacity: 0, scale: 0.5 }}
                                                     animate={{ opacity: 1, scale: 1 }}
@@ -1125,7 +1125,10 @@ export default function TariqPage() {
                                                     transition={{ duration: 0.3 }}
                                                     style={{
                                                         position: 'absolute',
-                                                        zIndex: 2
+                                                        zIndex: 2,
+                                                        display: 'flex',
+                                                        justifyContent: 'center',
+                                                        alignItems: 'center'
                                                     }}
                                                 >
                                                     <FidgetSpinner size={42} color={darkMode ? '#C5B358' : '#D4AF37'} />
@@ -1134,7 +1137,7 @@ export default function TariqPage() {
                                         </AnimatePresence>
                                         <motion.div
                                             initial={{ scale: 1 }}
-                                            animate={{ scale: (loading && streamingAssistantText === null && i === allMessagesToRender.length -1) ? 0.75 : 1 }}
+                                            animate={{ scale: (loading && streamingAssistantText === null && i === messages.length) ? 0.75 : 1 }}
                                             transition={{ duration: 0.3, type: "spring", stiffness: 200, damping: 20 }}
                                             style={{
                                                 position: 'absolute',
@@ -1302,7 +1305,7 @@ export default function TariqPage() {
                                                     zIndex: 2,
                                                     display: 'flex',
                                                     justifyContent: 'center',
-                                                    alignItems: 'center',
+                                                    alignItems: 'center'
                                                 }}
                                             >
                                                 <FidgetSpinner size={42} color={darkMode ? '#C5B358' : '#D4AF37'} />

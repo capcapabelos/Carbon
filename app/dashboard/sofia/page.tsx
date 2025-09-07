@@ -16,7 +16,7 @@ import SofiaImage from '@/public/avatars/naranjacortado.png';
 
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
-import LoadingAnimator from '@/components/LoadingAnimator';
+import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import DriveLogo from '@/public/logos/drive.png';
 
 // Componentes de Modales
@@ -132,9 +132,10 @@ interface ActionModalManagerProps {
         originalModalState?: ActionModalState
     ) => void;
     t: (key: string, options?: Record<string, any>) => string;
+    modalBg: string;
 }
 
-const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => {
+const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t, modalBg }) => {
     if (!modalState) return null;
 
     const modalPropsFromTool = modalState.result || {};
@@ -199,6 +200,9 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
             actionDetails={detailsToPass}
             initialArgs={initialArgsToPass}
             t={t}
+            // Aseguramos de que el prop modalBg se pase si es necesario
+            // @ts-ignore
+            modalBg={modalBg}
         />
     );
 };
@@ -360,7 +364,7 @@ export default function SofiaPage() {
                 });
             }, 100);
         }
-    }, [messages, streamingAssistantText, isInputCentered]);
+    }, [messages, isInputCentered]);
 
     const saveToBrain = async (text: string, messageIndex: number) => {
         if (!user || !user.id) {
@@ -575,7 +579,7 @@ export default function SofiaPage() {
                     setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
                 }
             } else {
-                console.error('❌ Error generating assistant response after modal:', error);
+                console.error('❌ Error fetching stream:', error);
                 setMessages(prev => {
                     const newMessages = [...prev];
                     const errorKey = accumulatedContent.trim() ? 'sofiaPage.processErrorPartial' : 'sofiaPage.contactError';
@@ -604,11 +608,10 @@ export default function SofiaPage() {
             return;
         }
 
-        // Marca que se ha enviado el primer mensaje para ocultar "Hola, soy Sofia"
         if (!hasSentFirstMessage) {
             setHasSentFirstMessage(true);
         }
-        setIsInputCentered(false); // Siempre desencentrar el input al enviar un mensaje
+        setIsInputCentered(false);
 
         const currentUserId = user.id;
         let userMessage: ChatMessageWithFile;
@@ -618,7 +621,7 @@ export default function SofiaPage() {
         if (trimmedValue) {
             contentParts.push({ type: 'text', text: trimmedValue });
         }
-
+        // --- Lógica de procesamiento de archivos ---
         if (attachedFiles.length > 0) {
             const fileReadingPromises = attachedFiles.map(file => {
                 return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
@@ -656,7 +659,7 @@ export default function SofiaPage() {
                 return;
             }
         }
-
+        // --- Fin de la lógica de procesamiento de archivos ---
         userMessage = {
             role: 'user',
             content: contentParts,
@@ -756,43 +759,110 @@ export default function SofiaPage() {
         }
     };
 
-    const handleRegenerateStream = (messageId: number, contentToStream: string) => {
-        setMessages(prev => prev.filter((_, idx) => idx !== messageId));
+    const handleRegenerateStream = async (messageId: number, contentToRegenerate: string) => {
+        if (!user || !user.id) {
+            console.error('Error: Usuario no autenticado para regenerar mensaje.');
+            return;
+        }
+
+        const userMessageIndex = messages.findLastIndex((m, i) => m.role === 'user' && i < messageId);
+        if (userMessageIndex === -1) {
+            console.error('No se encontró el mensaje de usuario original para regenerar.');
+            return;
+        }
+        const originalUserMessage = messages[userMessageIndex];
+    
+        setMessages(prev => prev.filter((_, idx) => idx !== messageId && idx !== userMessageIndex));
+    
         setLoading(true);
-        setStreamingAssistantText('');
-        setRegeneratingMessage({ id: messageId, content: contentToStream });
-        const words = contentToStream.split(' ');
-        let currentText = '';
-        let i = 0;
+        setStreamingAssistantText(null);
+        let accumulatedContent = '';
         const controller = new AbortController();
         abortControllerRef.current = controller;
-        const streamWord = () => {
-            if (i < words.length && controller.signal.aborted !== true) {
-                currentText += (i > 0 ? ' ' : '') + words[i];
-                setStreamingAssistantText(currentText);
-                i++;
-                setTimeout(streamWord, 50);
+    
+        try {
+            const prevHistory = messages.slice(0, userMessageIndex).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+                .map(m => ({
+                    role: m.role,
+                    content: typeof m.content === 'string'
+                        ? m.content
+                        : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+                }));
+            
+            const originalUserPrompt = typeof originalUserMessage.content === 'string'
+                ? originalUserMessage.content
+                : originalUserMessage.content.map(part => (part as { text: string }).text).join(' ');
+    
+            const body: { prompt: string; userId: string; history: any[]; } = {
+                prompt: originalUserPrompt,
+                userId: user.id,
+                history: prevHistory,
+            };
+    
+            const res = await fetch('/api/sofia', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+                signal: controller.signal,
+            });
+    
+            if (!res.ok) {
+                let errorData;
+                try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+                throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+            }
+            
+            const contentType = res.headers.get('content-type');
+            if (contentType && contentType.includes('application/json')) {
+                const actionResponse: ActionModalState = await res.json();
+                setShowActionModal(actionResponse);
+                setLoading(false);
+                return;
             } else {
-                if (controller.signal.aborted) {
-                    if (currentText.length > 0) {
-                        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
-                    } else {
-                        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
+                const reader = res.body!.getReader();
+                const decoder = new TextDecoder();
+                const readStream = async () => {
+                    try {
+                        while (true) {
+                            const { done, value } = await reader.read();
+                            if (done) break;
+                            const chunk = decoder.decode(value, { stream: true });
+                            accumulatedContent += chunk;
+                            setStreamingAssistantText(accumulatedContent);
+                        }
+                    } catch (readError: any) {
+                        if (readError.name !== 'AbortError') throw readError;
                     }
-                } else {
-                    if (currentText.length > 0) {
-                        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: currentText, originalContent: contentToStream }]);
-                    }
-                }
+                };
+                await readStream();
+                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
                 setStreamingAssistantText(null);
                 setLoading(false);
-                setRegeneratingMessage(null);
-                abortControllerRef.current = null;
             }
-        };
-        streamWord();
+        } catch (error: any) {
+            if (error.name === 'AbortError') {
+                if (accumulatedContent.trim().length > 0) {
+                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
+                } else {
+                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
+                }
+            } else {
+                console.error('❌ Error fetching stream:', error);
+                setMessages(prev => {
+                    const newMessages = [...prev];
+                    const errorKey = accumulatedContent.trim() ? 'sofiaPage.processErrorPartial' : 'sofiaPage.contactError';
+                    const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
+                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
+                    return newMessages;
+                });
+            }
+            setStreamingAssistantText(null);
+            setLoading(false);
+        } finally {
+            abortControllerRef.current = null;
+        }
     };
-
+    
     const handleNewChat = () => {
         setMessages([]);
         setHistoryItems([]);
@@ -833,6 +903,15 @@ export default function SofiaPage() {
             if (!loading && !streamingAssistantText && !regeneratingMessage) {
                 handleSubmit(e as unknown as React.FormEvent);
             }
+        }
+    };
+
+    // Función que decide si enviar o cancelar la respuesta
+    const handleSendOrCancel = (e: React.FormEvent) => {
+        if (loading || streamingAssistantText !== null || regeneratingMessage) {
+            handleCancelResponse();
+        } else {
+            handleSubmit(e);
         }
     };
 
@@ -1062,14 +1141,43 @@ export default function SofiaPage() {
                                         <div style={{
                                             width: '2.25rem',
                                             height: '2.25rem',
-                                            borderRadius: '50%',
-                                            background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)',
+                                            flexShrink: 0,
                                             display: 'flex',
                                             alignItems: 'center',
                                             justifyContent: 'center',
-                                            flexShrink: 0,
+                                            alignSelf: 'flex-start',
+                                            position: 'relative'
                                         }}>
-                                            <Bot size={24} color={darkMode ? '#fff' : '#000'} />
+                                            <AnimatePresence>
+                                                {loading && streamingAssistantText === null && i === messages.length && (
+                                                    <motion.div
+                                                        initial={{ opacity: 0, scale: 0.5 }}
+                                                        animate={{ opacity: 1, scale: 1 }}
+                                                        exit={{ opacity: 0, scale: 0.5 }}
+                                                        transition={{ duration: 0.3 }}
+                                                        style={{
+                                                            position: 'absolute',
+                                                            zIndex: 2,
+                                                            display: 'flex',
+                                                            justifyContent: 'center',
+                                                            alignItems: 'center'
+                                                        }}
+                                                    >
+                                                        <FidgetSpinner size={42} color={darkMode ? '#FB923C' : '#F97316'} />
+                                                    </motion.div>
+                                                )}
+                                            </AnimatePresence>
+                                            <motion.div
+                                                initial={{ scale: 1 }}
+                                                animate={{ scale: (loading && streamingAssistantText === null && i === messages.length) ? 0.75 : 1 }}
+                                                transition={{ duration: 0.3, type: "spring", stiffness: 200, damping: 20 }}
+                                                style={{
+                                                    position: 'absolute',
+                                                    zIndex: 3
+                                                }}
+                                            >
+                                                <ImageNext src={SofiaImage} alt="Sofia Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+                                            </motion.div>
                                         </div>
                                     )}
 
@@ -1168,7 +1276,7 @@ export default function SofiaPage() {
                                                             alert(t('chatActions.noOriginalContentToRegenerate') || "No hay contenido original para regenerar.");
                                                         }
                                                     }}
-                                                    onShare={(contentToShare) => { if (navigator.share) { navigator.share({ title: t('chatActions.shareTitle') || 'Mensaje de Sofia', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error)); } else { navigator.clipboard.writeText(contentToShare); } }}
+                                                    onShare={(contentToShare) => { if (navigator.share) { navigator.share({ title: t('sofiaPage.shareTitle') || 'Mensaje de Sofia', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error)); } else { navigator.clipboard.writeText(contentToShare); } }}
                                                     currentUserFeedback={msg.userFeedback}
                                                     onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback para mensaje ${id}: ${feedback}`); }}
                                                     onSaveToBrain={saveToBrain}
@@ -1201,14 +1309,43 @@ export default function SofiaPage() {
                                     <div style={{
                                         width: '2.25rem',
                                         height: '2.25rem',
-                                        borderRadius: '50%',
-                                        background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)',
+                                        flexShrink: 0,
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',
-                                        flexShrink: 0,
+                                        alignSelf: 'flex-start',
+                                        position: 'relative'
                                     }}>
-                                        <Bot size={24} color={darkMode ? '#fff' : '#000'} />
+                                        <AnimatePresence>
+                                            {loading && (
+                                                <motion.div
+                                                    initial={{ opacity: 0, scale: 0.5 }}
+                                                    animate={{ opacity: 1, scale: 1 }}
+                                                    exit={{ opacity: 0, scale: 0.5 }}
+                                                    transition={{ duration: 0.3 }}
+                                                    style={{
+                                                        position: 'absolute',
+                                                        zIndex: 2,
+                                                        display: 'flex',
+                                                        justifyContent: 'center',
+                                                        alignItems: 'center'
+                                                    }}
+                                                >
+                                                    <FidgetSpinner size={42} color={darkMode ? '#FB923C' : '#F97316'} />
+                                                </motion.div>
+                                            )}
+                                        </AnimatePresence>
+                                        <motion.div
+                                            initial={{ scale: 1 }}
+                                            animate={{ scale: (loading && streamingAssistantText === null && messages.length > 0) ? 0.75 : 1 }}
+                                            transition={{ duration: 0.3, type: "spring", stiffness: 200, damping: 20 }}
+                                            style={{
+                                                position: 'absolute',
+                                                zIndex: 3
+                                            }}
+                                        >
+                                            <ImageNext src={SofiaImage} alt="Sofia Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+                                        </motion.div>
                                     </div>
                                     {/* Contenido del streaming o la animación de carga */}
                                     <div style={{
@@ -1223,11 +1360,7 @@ export default function SofiaPage() {
                                         {streamingAssistantText ? (
                                             <MarkdownMessage text={streamingAssistantText} />
                                         ) : (
-                                            <LoadingAnimator
-                                                isDarkMode={darkMode}
-                                                lightColor="#F69150"
-                                                darkColor="#9A4222"
-                                            />
+                                            <div style={{ width: '100%', height: '2.4rem' }} />
                                         )}
                                     </div>
                                 </div>
@@ -1345,13 +1478,7 @@ export default function SofiaPage() {
                                     </div>
                                     <button
                                         type="button"
-                                        onClick={() => {
-                                            if (loading || streamingAssistantText !== null || regeneratingMessage) {
-                                                handleCancelResponse();
-                                            } else {
-                                                handleSubmit({ preventDefault: () => { } } as React.FormEvent);
-                                            }
-                                        }}
+                                        onClick={handleSendOrCancel}
                                         disabled={!!showActionModal || !!regeneratingMessage}
                                         style={{
                                             background: sofiaGradient,
@@ -1387,33 +1514,33 @@ export default function SofiaPage() {
                                     <Image size={20} /> Imágenes
                                 </button>
                                 <button
-    onClick={() => handleAttachFile('drive')}
-    style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: '0.75rem',
-        padding: '0.6rem 0.8rem',
-        borderRadius: '1rem',
-        border: 'none',
-        background: 'none',
-        color: textColor,
-        fontSize: '0.95rem',
-        cursor: 'pointer',
-        transition: 'background-color 0.2s ease'
-    }}
-    onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-    onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
->
-    <ImageNext 
-        src={DriveLogo} 
-        alt="Google Drive Logo" 
-        style={{
-            display: 'block',
-            maxWidth: '20px',
-            height: 'auto',
-        }} 
-    /> Añadir desde Drive
-</button>
+                                    onClick={() => handleAttachFile('drive')}
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '0.75rem',
+                                        padding: '0.6rem 0.8rem',
+                                        borderRadius: '1rem',
+                                        border: 'none',
+                                        background: 'none',
+                                        color: textColor,
+                                        fontSize: '0.95rem',
+                                        cursor: 'pointer',
+                                        transition: 'background-color 0.2s ease'
+                                    }}
+                                    onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+                                    onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                                >
+                                    <ImageNext 
+                                        src={DriveLogo} 
+                                        alt="Google Drive Logo" 
+                                        style={{
+                                            display: 'block',
+                                            maxWidth: '20px',
+                                            height: 'auto',
+                                        }} 
+                                    /> Añadir desde Drive
+                                </button>
                                 <button onClick={() => handleAttachFile('web')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                                     <Sparkles size={20} /> Búsqueda por internet
                                 </button>
@@ -1425,7 +1552,7 @@ export default function SofiaPage() {
                     </motion.div>
                 </section>
 
-                <ActionModalManager modalState={showActionModal} onModalAction={handleModalCloseAndAssistantResponse} t={t} />
+                <ActionModalManager modalState={showActionModal} onModalAction={handleModalCloseAndAssistantResponse} t={t} modalBg={modalBg} />
 
                 {selectedImage && (
                     <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.85)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 200, backdropFilter: 'blur(5px)', animation: 'fadeIn 0.3s forwards' }} onClick={() => setSelectedImage(null)}>
