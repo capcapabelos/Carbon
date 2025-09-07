@@ -1136,16 +1136,22 @@ export default function TariqPage() {
                                             )}
                                         </AnimatePresence>
                                         <motion.div
-                                            initial={{ scale: 1 }}
-                                            animate={{ scale: (loading && streamingAssistantText === null && i === messages.length) ? 0.75 : 1 }}
-                                            transition={{ duration: 0.3, type: "spring", stiffness: 200, damping: 20 }}
-                                            style={{
-                                                position: 'absolute',
-                                                zIndex: 3
-                                            }}
-                                        >
-                                            <ImageNext src={TariqImage} alt="Tariq Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
-                                        </motion.div>
+    initial={{ scale: 1 }}
+    animate={{ scale: (loading || streamingAssistantText) ? 0.75 : 1 }}
+    transition={{ 
+        duration: 0.8, 
+        type: "spring", 
+        stiffness: 80, 
+        damping: 15 
+    }}
+    style={{
+        position: 'absolute',
+        zIndex: 3
+    }}
+>
+    <ImageNext src={TariqImage} alt="Tariq Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+</motion.div>
+
                                     </div>
                                 )}
 
@@ -1313,16 +1319,22 @@ export default function TariqPage() {
                                         )}
                                     </AnimatePresence>
                                     <motion.div
-                                        initial={{ scale: 1 }}
-                                        animate={{ scale: loading ? 0.75 : 1 }}
-                                        transition={{ duration: 0.3, type: "spring", stiffness: 200, damping: 20 }}
-                                        style={{
-                                            position: 'absolute',
-                                            zIndex: 3
-                                        }}
-                                    >
-                                        <ImageNext src={TariqImage} alt="Tariq Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
-                                    </motion.div>
+    initial={{ scale: 1 }}
+    animate={{ scale: (loading || streamingAssistantText) ? 0.75 : 1 }}
+    transition={{ 
+        duration: 0.8, 
+        type: "spring", 
+        stiffness: 80, 
+        damping: 15 
+    }}
+    style={{
+        position: 'absolute',
+        zIndex: 3
+    }}
+>
+    <ImageNext src={TariqImage} alt="Tariq Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+</motion.div>
+
                                 </div>
                                 {/* Contenido del streaming del asistente */}
                                 <div style={{

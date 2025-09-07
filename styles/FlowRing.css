@@ -1,0 +1,43 @@
+/* src/styles/FlowRing.css */
+
+/*
+  Estilos para el contenedor principal del anillo de flujo.
+  Posicionamiento relativo para que los elementos hijos se puedan posicionar de forma absoluta.
+*/
+.flow-ring-container {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+/*
+  Estilos para la imagen de perfil en el centro del anillo.
+  Se posiciona de forma absoluta y centrada.
+*/
+.flow-ring-profile-img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%; /* La hace redonda */
+  object-fit: cover;
+  z-index: 10; /* Asegura que la imagen esté por encima de los anillos */
+  box-shadow: var(--shadow-default); /* Usa tu variable de sombra */
+}
+
+/*
+  Estilos base para cada uno de los anillos.
+  Se posicionan de forma absoluta en el centro del contenedor.
+*/
+.flow-ring {
+  position: absolute;
+  border-radius: 50%;
+  border-width: 3px;
+  border-style: solid;
+  border-color: var(--primary); /* Color principal del anillo */
+  border-right-color: transparent; /* Da el efecto de una forma incompleta */
+  border-bottom-color: transparent;
+  opacity: 0; /* Inicialmente oculto para la animación de entrada */
+  will-change: transform, opacity; /* Optimización de rendimiento */
+}
