@@ -18,7 +18,7 @@ import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import DriveLogo from '@/public/logos/drive.png';
-import ThaliaSidebar from '@/components/dashboard/ThaliaSidebar';
+import ThaliaSidebar from '@/components/dashboard/sidebar/ThaliaSidebar';
 
 // Componentes de Modales
 import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';

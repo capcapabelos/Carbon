@@ -18,7 +18,7 @@ import FidgetSpinner from '@/components/dashboard/FidgetSpinner'; // Asegúrate 
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
 import DriveLogo from '@/public/logos/drive.png';
-import MaraSidebar from '@/components/dashboard/MaraSidebar';
+import MaraSidebar from '@/components/dashboard/sidebar/MaraSidebar';
 
 // Componentes de Modales
 import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
