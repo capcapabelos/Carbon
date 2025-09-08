@@ -4,10 +4,10 @@ import { useState, useRef, useEffect } from 'react';
 import { Send, Sparkles, Plus, Square, XCircle, Paperclip, Image as ImageIcon } from 'lucide-react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import ImageNext from 'next/image';
 import DriveLogo from '@/public/logos/drive.png';
-import type { ActionModalState, ChatMessage, Role, ContentPart } from '@/lib/ai/types';
+import type { ActionModalState, ChatMessage, Role } from '@/lib/ai/types';
 
 interface ChatMessageWithFile extends ChatMessage {
     fileAttachments?: {
@@ -23,12 +23,10 @@ interface ChatMessageWithFile extends ChatMessage {
 interface CiroBarchatProps {
     isInputCentered: boolean;
     isMobile: boolean;
-    showActionModal: ActionModalState | null; // El padre todavía gestiona este modal
-    setShowActionModal: React.Dispatch<React.SetStateAction<ActionModalState | null>>; // Y su setter
+    showActionModal: ActionModalState | null;
+    setShowActionModal: React.Dispatch<React.SetStateAction<ActionModalState | null>>;
     setMessages: React.Dispatch<React.SetStateAction<ChatMessageWithFile[]>>;
-    messages: ChatMessageWithFile[]; // Necesario para la lógica de regeneración y últimos mensajes
-    inputRef: React.RefObject<HTMLTextAreaElement>; // Referencia para el input (opcional, se puede manejar internamente si no se necesita acceso desde el padre)
-    handleModalCloseAndAssistantResponse: (status: 'confirmed' | 'cancelled', modifiedArgs?: any, originalModalState?: ActionModalState) => Promise<void>;
+    messages: ChatMessageWithFile[];
 }
 
 export default function CiroBarchat({
@@ -37,14 +35,12 @@ export default function CiroBarchat({
     showActionModal,
     setShowActionModal,
     setMessages,
-    messages, // Recibimos messages del padre para la funcionalidad de cancelar/regenerar
-    inputRef: propInputRef, // Usamos un nombre diferente para evitar conflictos si usamos un ref interno
-    handleModalCloseAndAssistantResponse,
+    messages,
 }: CiroBarchatProps) {
     const { darkMode } = useDarkMode();
     const { t } = useLanguage();
 
-    // -- ESTADOS INTERNOS DEL COMPONENTE DE LA BARRA DE CHAT --
+    // -- ESTADOS INTERNOS DEL COMPONENTE --
     const [loading, setLoading] = useState(false);
     const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
     const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
@@ -53,12 +49,9 @@ export default function CiroBarchat({
     const [inputValue, setInputValue] = useState('');
 
     // -- REFERENCIAS INTERNAS --
+    const inputRef = useRef<HTMLTextAreaElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const abortControllerRef = useRef<AbortController | null>(null);
-    const internalInputRef = useRef<HTMLTextAreaElement>(null); // Referencia interna para el textarea
-
-    // Usar la ref pasada por props si existe, de lo contrario, usar la interna.
-    const effectiveInputRef = propInputRef || internalInputRef;
 
     // -- ESTILOS --
     const borderColor = darkMode ? '#333333' : '#D1D5DB';
@@ -68,11 +61,10 @@ export default function CiroBarchat({
     const textColor = darkMode ? '#E0E0E0' : '#374151';
 
     // -- FUNCIONES DE LÓGICA DE LA BARRA DE CHAT --
-
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        setShowActionModal(null); // Es importante resetear el modal de acciones
-        const value = effectiveInputRef.current?.value.trim();
+        setShowActionModal(null);
+        const value = inputRef.current?.value.trim();
         const trimmedValue = value || '';
         if (!trimmedValue && attachedFiles.length === 0) return;
 
@@ -128,14 +120,14 @@ export default function CiroBarchat({
             content: trimmedValue,
             fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
         };
-        setMessages(prev => [...prev, userMessage]); // Actualiza el estado de mensajes en el padre
+        setMessages(prev => [...prev, userMessage]);
 
-        if (effectiveInputRef.current) {
-            effectiveInputRef.current.value = '';
-            effectiveInputRef.current.style.height = 'auto';
-            effectiveInputRef.current.rows = 1;
+        if (inputRef.current) {
+            inputRef.current.value = '';
+            inputRef.current.style.height = 'auto';
+            inputRef.current.rows = 1;
         }
-        setInputValue(''); // Limpiar también el estado de inputValue
+        setInputValue('');
         setAttachedFiles([]);
         setAttachedFilePreviews([]);
 
@@ -143,7 +135,7 @@ export default function CiroBarchat({
             const res = await fetch('/api/ciro', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ prompt: trimmedValue, files: filesToSendProcessed, history: messages.slice(-10) }), // Pasar historial para contexto
+                body: JSON.stringify({ prompt: trimmedValue, files: filesToSendProcessed, history: messages.slice(-10) }),
                 signal: controller.signal,
             });
 
@@ -156,7 +148,7 @@ export default function CiroBarchat({
             const contentType = res.headers.get('content-type');
             if (contentType && contentType.includes('application/json')) {
                 const actionResponse: ActionModalState = await res.json();
-                setShowActionModal(actionResponse); // Activa el modal en el padre
+                setShowActionModal(actionResponse);
                 setLoading(false);
                 return;
             } else {
@@ -211,15 +203,15 @@ export default function CiroBarchat({
             setStreamingAssistantText(null);
         }
         const lastUserMessage = messages.findLast(m => m.role === 'user');
-        if (lastUserMessage && effectiveInputRef.current) {
+        if (lastUserMessage && inputRef.current) {
             const userQueryText = typeof lastUserMessage.content === 'string'
                 ? lastUserMessage.content
                 : lastUserMessage.content.map(part => (part as { text: string }).text).join(' ');
             setInputValue(userQueryText);
-            effectiveInputRef.current.value = userQueryText;
-            effectiveInputRef.current.style.height = 'auto';
-            effectiveInputRef.current.style.height = `${effectiveInputRef.current.scrollHeight}px`;
-            effectiveInputRef.current.focus();
+            inputRef.current.value = userQueryText;
+            inputRef.current.style.height = 'auto';
+            inputRef.current.style.height = `${inputRef.current.scrollHeight}px`;
+            inputRef.current.focus();
         }
     };
 
@@ -278,7 +270,6 @@ export default function CiroBarchat({
         }
     };
 
-    // -- RENDERIZADO DEL COMPONENTE --
     return (
         <motion.div
             initial={{ y: 0 }}
@@ -287,7 +278,13 @@ export default function CiroBarchat({
             }}
             transition={{ type: "spring", stiffness: 100, damping: 20 }}
             style={{
-                flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', position: 'relative',
+                flexShrink: 0,
+                padding: '1rem 0',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                width: '100%',
+                position: 'relative',
                 marginTop: 'auto',
                 zIndex: 10,
             }}
@@ -345,7 +342,7 @@ export default function CiroBarchat({
                                 </span>
                             )}
                             <textarea
-                                ref={effectiveInputRef}
+                                ref={inputRef}
                                 name="msg"
                                 placeholder=""
                                 disabled={loading || !!showActionModal}
@@ -378,7 +375,7 @@ export default function CiroBarchat({
                             />
                         </div>
                         <button
-                            type="button" // Cambiado a type="button" para evitar el envío doble
+                            type="button"
                             onClick={() => {
                                 if (loading || streamingAssistantText !== null) {
                                     handleCancelResponse();
@@ -436,26 +433,4 @@ export default function CiroBarchat({
                             transition: 'background-color 0.2s ease'
                         }}
                         onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-                        onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-                    >
-                        <ImageNext
-                            src={DriveLogo}
-                            alt="Google Drive Logo"
-                            style={{
-                                display: 'block',
-                                maxWidth: '20px',
-                                height: 'auto',
-                            }}
-                        /> Añadir desde Drive
-                    </button>
-                    <button onClick={() => handleAttachFile('web')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-                        <Sparkles size={20} /> Búsqueda por internet
-                    </button>
-                    <button onClick={() => handleAttachFile('generate')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-                        <ImageIcon size={20} /> Generar Imagen
-                    </button>
-                </div>
-            )}
-        </motion.div>
-    );
-}
+                        onMouseLeave={e => e
