@@ -5,6 +5,7 @@ import { Send, Plus, Paperclip, XCircle, Image as ImageIcon, Sparkles, Square } 
 import Image from 'next/image';
 import DriveLogo from '@/public/logos/drive.png';
 import { useDarkMode } from '@/context/DarkModeContext';
+import { motion, AnimatePresence } from 'framer-motion';
 
 interface CiroBarProps {
     onSendMessage: (inputValue: string, attachedFiles: File[]) => Promise<void>;
@@ -54,13 +55,16 @@ const CiroBar: React.FC<CiroBarProps> = ({
         setInputValue('');
         setAttachedFiles([]);
         setAttachedFilePreviews([]);
+        if (inputRef.current) {
+            inputRef.current.style.height = 'auto';
+        }
     };
     
     const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             if (!loading && !streamingAssistantText && !regeneratingMessage) {
-                handleFormSubmit(e as any); // Pasamos un evento simulado para que la función sea compatible
+                handleFormSubmit(e as any);
             }
         }
     };
@@ -68,7 +72,6 @@ const CiroBar: React.FC<CiroBarProps> = ({
     const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = Array.from(e.target.files || []);
         let newFiles = [...attachedFiles];
-        let newPreviews = [...attachedFilePreviews];
         
         for (const file of files) {
             if (newFiles.length >= 3) {
@@ -76,19 +79,10 @@ const CiroBar: React.FC<CiroBarProps> = ({
                 break;
             }
             newFiles.push(file);
-            if (file.type.startsWith('image/')) {
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                    setAttachedFilePreviews(prev => [...prev, reader.result as string]);
-                };
-                reader.readAsDataURL(file);
-            } else {
-                setAttachedFilePreviews(prev => [...prev, '']);
-            }
         }
         setAttachedFiles(newFiles);
+        setAttachedFilePreviews(newFiles.map(file => file.type.startsWith('image/') ? URL.createObjectURL(file) : ''));
         
-        // Clear the file input value so that the same file can be selected again
         if (fileInputRef.current) {
             fileInputRef.current.value = '';
         }
@@ -164,23 +158,50 @@ const CiroBar: React.FC<CiroBarProps> = ({
                 <input type="file" ref={fileInputRef} onChange={onFileChange} style={{ display: 'none' }} multiple />
                 
                 <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, width: '100%' }}>
-                    {attachedFiles.length > 0 && (
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', paddingLeft: '0.5rem' }}>
-                            {attachedFiles.map((file, index) => (
-                                <div key={`preview-${index}`} style={{ display: 'flex', alignItems: 'center', padding: '0.4rem 0.6rem', gap: '0.5rem', backgroundColor: darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)', border: `1px solid ${modalBorder}`, borderRadius: '0.5rem', maxWidth: '100%', boxShadow: '0 2px 8px rgba(0,0,0,0.1)' }}>
-                                    {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
-                                        <img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />
-                                    ) : (
-                                        <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
-                                    )}
-                                    <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
-                                    <button type="button" onClick={() => handleRemoveFile(index)} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }} title={t('ciroPage.removeAttachment')}>
-                                        <XCircle size={14} />
-                                    </button>
-                                </div>
-                            ))}
-                        </div>
-                    )}
+                    {/* Contenedor con animación para los archivos adjuntos */}
+                    <AnimatePresence>
+                        {attachedFiles.length > 0 && (
+                            <motion.div
+                                initial={{ opacity: 0, height: 0, paddingBottom: 0 }}
+                                animate={{ opacity: 1, height: 'auto', paddingBottom: '0.5rem' }}
+                                exit={{ opacity: 0, height: 0, paddingBottom: 0 }}
+                                transition={{ duration: 0.3 }}
+                                style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', paddingLeft: '0.5rem', overflow: 'hidden' }}
+                            >
+                                {attachedFiles.map((file, index) => (
+                                    <motion.div 
+                                        key={file.name + index}
+                                        initial={{ opacity: 0, scale: 0.8 }}
+                                        animate={{ opacity: 1, scale: 1 }}
+                                        exit={{ opacity: 0, scale: 0.8 }}
+                                        transition={{ duration: 0.2 }}
+                                        style={{ 
+                                            display: 'flex', 
+                                            alignItems: 'center', 
+                                            padding: '0.4rem 0.6rem', 
+                                            gap: '0.5rem', 
+                                            backgroundColor: darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)', 
+                                            border: `1px solid ${modalBorder}`, 
+                                            borderRadius: '0.5rem', 
+                                            maxWidth: '100%', 
+                                            boxShadow: '0 2px 8px rgba(0,0,0,0.1)', 
+                                            position: 'relative'
+                                        }}
+                                    >
+                                        {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
+                                            <img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />
+                                        ) : (
+                                            <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
+                                        )}
+                                        <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
+                                        <button type="button" onClick={() => handleRemoveFile(index)} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }} title={t('ciroPage.removeAttachment')}>
+                                            <XCircle size={14} />
+                                        </button>
+                                    </motion.div>
+                                ))}
+                            </motion.div>
+                        )}
+                    </AnimatePresence>
                     <div style={{ display: 'flex', alignItems: 'flex-end', width: '100%', padding: '0 0.5rem' }}>
                         <button type="button" onClick={() => setShowAttachModal(!showAttachModal)} style={{
                             background: 'none',
@@ -239,7 +260,7 @@ const CiroBar: React.FC<CiroBarProps> = ({
                             disabled={loading || !!showActionModal || !!regeneratingMessage || (!inputValue.trim() && attachedFiles.length === 0)}
                             onClick={e => {
                                 if (loading || streamingAssistantText !== null || regeneratingMessage) {
-                                    e.preventDefault(); // Prevents form submission
+                                    e.preventDefault();
                                     onCancelResponse();
                                 }
                             }}
@@ -255,7 +276,7 @@ const CiroBar: React.FC<CiroBarProps> = ({
                                 alignItems: 'center',
                                 justifyContent: 'center',
                                 cursor: (loading || !!showActionModal || !!regeneratingMessage || (!inputValue.trim() && attachedFiles.length === 0)) ? 'not-allowed' : 'pointer',
-                                boxShadow: '0 44px 10px rgba(0,0,0,0.2)',
+                                boxShadow: '0 4px 15px rgba(0,0,0,0.2)',
                                 transition: 'all 0.2s ease',
                                 flexShrink: 0,
                                 marginBottom: '0.2rem'
