@@ -1273,39 +1273,39 @@ export default function MaraPage() {
                                             position: 'relative'
                                         }}>
                                             <AnimatePresence>
-                                                {loading && streamingAssistantText === null && i === messages.length && (
-                                                    <motion.div
-                                                        initial={{ opacity: 0, scale: 0.5 }}
-                                                        animate={{ opacity: 1, scale: 1 }}
-                                                        exit={{ opacity: 0, scale: 0.5 }}
-                                                        transition={{ duration: 0.3 }}
-                                                        style={{
-                                                            position: 'absolute',
-                                                            zIndex: 2,
-                                                            display: 'flex',
-                                                            justifyContent: 'center',
-                                                            alignItems: 'center'
-                                                        }}
-                                                    >
-                                                        <FidgetSpinner size={42} color={darkMode ? '#00A3D9' : '#00AFB2'} />
-                                                    </motion.div>
-                                                )}
-                                            </AnimatePresence>
-                                            <motion.div
-    initial={{ scale: 1 }}
-    animate={{ scale: (loading || streamingAssistantText) ? 0.75 : 1 }}
-    transition={{ 
-        duration: 0.8, 
-        type: "spring", 
-        stiffness: 80, 
-        damping: 15 
-    }}
-    style={{
+  {loading && streamingAssistantText === null && i === messages.length && (
+    <motion.div
+      initial={{ opacity: 0, scale: 0.5 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.5 }}
+      transition={{ duration: 0.3 }}
+      style={{
         position: 'absolute',
-        zIndex: 3
-    }}
+        zIndex: 2,
+        display: 'flex',
+        justifyContent: 'center',
+        alignItems: 'center'
+      }}
+    >
+      <FidgetSpinner size={42} color={darkMode ? '#00A3D9' : '#00AFB2'} />
+    </motion.div>
+  )}
+</AnimatePresence>
+<motion.div
+  initial={{ scale: 1 }}
+  animate={{ scale: (loading || streamingAssistantText) && i === messages.length ? 0.75 : 1 }}
+  transition={{ 
+    duration: 0.8, 
+    type: "spring", 
+    stiffness: 80, 
+    damping: 15 
+  }}
+  style={{
+    position: 'absolute',
+    zIndex: 3
+  }}
 >
-    <ImageNext src={MaraImage} alt="Mara Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+  <ImageNext src={MaraImage} alt="Mara Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
 </motion.div>
                                         </div>
                                     )}
