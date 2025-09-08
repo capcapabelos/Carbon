@@ -1043,7 +1043,7 @@ export default function MaraPage() {
                         </div>
                         <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem', color: textColor }}>{assistantName}</h2>
                         <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5, color: textColor }}>
-                            {t('maraPage.assistantRole')}
+                            {t('Consultora Estratégica y Conversiones')}
                         </p>
                         <button
                             onClick={handleNewChat}
@@ -1066,7 +1066,7 @@ export default function MaraPage() {
                                 e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)';
                             }}
                         >
-                            <Sparkles size={18} /> {t('maraPage.newChatButton')}
+                             {t('New chat')}
                         </button>
                     </div>
 

@@ -1006,9 +1006,9 @@ export default function ThaliaPage() {
                             [ Thalia Image Placeholder ]
                         </div>
                         <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem' }}>{assistantName}</h2>
-                        <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5 }}>{t('thaliaPage.assistantRole')}</p>
+                        <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5 }}>{t('Arquitecta de Tienda y Experiencia Web')}</p>
                         <button onClick={handleNewChat} style={{ marginTop: '2rem', marginBottom: '1rem', padding: '0.8rem 1.25rem', background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff', color: darkMode ? '#fff' : primaryColor, borderRadius: '0.75rem', border: `1px solid ${darkMode ? '#4a5568' : '#800080'}`, fontWeight: 600, cursor: 'pointer', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', transition: 'all 0.2s ease', boxShadow: '0 2px 8px rgba(0,0,0,0.05)' }} onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)'; }} onMouseLeave={e => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)'; }}>
-                            <Sparkles size={18} /> {t('thaliaPage.newChatButton')}
+                             {t('New chat')}
                         </button>
                     </div>
                     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', marginTop: '2rem' }}>
