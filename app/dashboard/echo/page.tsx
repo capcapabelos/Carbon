@@ -19,7 +19,7 @@ import type { ActionModalState } from '@/lib/ai/types';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import DriveLogo from '@/public/logos/drive.png';
 import EchoSidebar from '@/components/dashboard/sidebar/EchoSidebar';
-import EchoBar from '@/components/dashboard/barchat/EchoBar';
+
 // Componentes de Modales
 import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
 import GmailDraftModal from '@/components/dashboard/modals/GmailDraftModal';
@@ -48,6 +48,7 @@ import FinancialReportGeneratorModal from '@/components/dashboard/modals/Financi
 import FinancialReporterModal from '@/components/dashboard/modals/FinancialReporterModal';
 import LinkedInSenderModal from '@/components/dashboard/modals/LinkedInSenderModal';
 import TargetAudienceAnalyzerModal from '@/components/dashboard/modals/TargetAudienceAnalyzerModal';
+import EchoBar from '@/components/dashboard/barchat/EchoBar';
 
 interface ChatMessageWithFile extends ChatMessage {
     fileAttachments?: {
@@ -57,7 +58,6 @@ interface ChatMessageWithFile extends ChatMessage {
     }[];
     isEphemeral?: boolean;
     userFeedback?: 'like' | 'dislike' | null;
-    // Añadimos un campo para guardar el contenido original de la respuesta del asistente
     originalContent?: string;
 }
 
@@ -138,11 +138,9 @@ interface ActionModalManagerProps {
 
 const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t }) => {
     if (!modalState) return null;
-
     const modalPropsFromTool = modalState.result || {};
     const initialArgsToPass = modalPropsFromTool.initialArgs || modalState.arguments || {};
     const actionDetailsToPass = modalPropsFromTool.actionDetails || {};
-
     const ModalComponents: { [key: string]: React.ComponentType<any> } = {
         createGoogleCalendarEvent: CalendarEventModal,
         createGmailDraft: GmailDraftModal,
@@ -183,16 +181,12 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
         marketingBuddy: PlannerModal,
         salesForecaster: FinancialReporterModal,
     };
-
     const SpecificModal = ModalComponents[modalState.functionName];
-
     if (!SpecificModal) {
         console.warn(`No modal component defined for function: ${modalState.functionName}. Closing modal.`);
         return null;
     }
-
     const detailsToPass = modalState.result && modalState.result.action_details ? modalState.result.action_details : {};
-
     return (
         <SpecificModal
             isOpen={true}
@@ -209,40 +203,24 @@ export default function EchoPage() {
     const { darkMode } = useDarkMode();
     const { user, isLoaded } = useUser();
     const { t } = useLanguage();
-
     const assistantName = "Echo";
     const brainStoreKey = 'echo';
     const savedMessagesStoreKey = 'blue';
-
     const [messages, setMessages] = useState<ChatMessageWithFile[]>([]);
     const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
     const [loading, setLoading] = useState(false);
     const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
-    const inputRef = useRef<HTMLTextAreaElement>(null);
-    const fileInputRef = useRef<HTMLInputElement>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
     const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
     const abortControllerRef = useRef<AbortController | null>(null);
-
     const [isHoveringProTools, setIsHoveringProTools] = useState(false);
     const [isMobile, setIsMobile] = useState(false);
     const [showMobileSidebar, setShowMobileSidebar] = useState(false);
-    const [showAttachModal, setShowAttachModal] = useState(false);
     const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
-    const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
-    const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
     const [selectedImage, setSelectedImage] = useState<string | null>(null);
-    const [inputValue, setInputValue] = useState('');
-    const [displayedUserName, setDisplayedUserName] = useState<string | null>(null);
-
-    // Estado para la regeneración
     const [regeneratingMessage, setRegeneratingMessage] = useState<{ id: number; content: string } | null>(null);
-
-    // Estados para la animación de la barra de entrada
     const [isInputCentered, setIsInputCentered] = useState(messages.length === 0);
     const [hasSentFirstMessage, setHasSentFirstMessage] = useState(false);
-
-    // Opciones de mensajes de bienvenida con sus pesos
     const welcomeMessages = [
         { text: "Hola, soy Echo.", weight: 55 },
         { text: "Me alegro de verte", weight: 20 },
@@ -251,31 +229,26 @@ export default function EchoPage() {
         { text: "Cuando quieras.", weight: 10 },
         { text: "¿En qué puedo ayudar?", weight: 15 },
     ];
-
-    // Función para seleccionar un mensaje de bienvenida aleatorio
     const getRandomWelcomeMessage = () => {
         const totalWeight = welcomeMessages.reduce((sum, msg) => sum + msg.weight, 0);
         let randomNum = Math.random() * totalWeight;
-
         for (const msg of welcomeMessages) {
             if (randomNum < msg.weight) {
                 return msg.text;
             }
             randomNum -= msg.weight;
         }
-        return "Hola, soy Echo."; // Fallback
+        return "Hola, soy Echo.";
     };
-    
     const initialWelcomeMessage = useRef<string | null>(null);
+    const [displayedUserName, setDisplayedUserName] = useState<string | null>(null);
 
-    // Efecto para cargar el nombre de usuario
     useEffect(() => {
         const loadUserName = async () => {
             if (isLoaded && user?.id) {
                 try {
                     const response = await fetch(`/api/brain?userId=${user.id}&storeKey=${savedMessagesStoreKey}`);
                     const data = await response.json();
-
                     if (response.ok) {
                         const settingsItem = data.items.find(
                             (item: any) => item.source === 'general-settings' && item.type === 'text'
@@ -298,20 +271,18 @@ export default function EchoPage() {
                 setDisplayedUserName(null);
             }
         };
-
         loadUserName();
     }, [isLoaded, user, savedMessagesStoreKey]);
 
-    // Generar el mensaje de bienvenida solo una vez cuando el nombre de usuario esté disponible
     useEffect(() => {
         if (isLoaded && initialWelcomeMessage.current === null) {
             initialWelcomeMessage.current = getRandomWelcomeMessage();
         }
     }, [isLoaded]);
 
-    const primaryColor = '#22c55e'; // Verde
-    const echoGradient = 'linear-gradient(135deg, #22c55e, #86efac)'; // Verde más claro
-    const accentColor = darkMode ? '#16a34a' : '#15803d'; // Tonos de verde para acentos
+    const primaryColor = '#22c55e';
+    const echoGradient = 'linear-gradient(135deg, #22c55e, #86efac)';
+    const accentColor = darkMode ? '#16a34a' : '#15803d';
     const userBubbleBg = echoGradient;
     const userBubbleText = '#fff';
     const assistantBubbleBg = darkMode ? '#2d3748' : '#fff';
@@ -340,7 +311,6 @@ export default function EchoPage() {
         };
     }, []);
 
-    // Controla la animación de la barra de entrada y la visibilidad del mensaje inicial
     useEffect(() => {
         if (messages.length > 0) {
             setIsInputCentered(false);
@@ -351,7 +321,6 @@ export default function EchoPage() {
         }
     }, [messages.length]);
 
-    // Lógica de scroll
     useEffect(() => {
         const scrollContainer = scrollRef.current;
         if (scrollContainer && !isInputCentered) {
@@ -396,52 +365,6 @@ export default function EchoPage() {
         }
     };
 
-    const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const files = Array.from(e.target.files || []);
-        let newFiles = [...attachedFiles];
-        let newPreviews = [...attachedFilePreviews];
-        for (const file of files) {
-            if (newFiles.length >= 3) {
-                alert(t('echoPage.maxFilesWarning') || 'You can only attach up to 3 files.');
-                break;
-            }
-            newFiles.push(file);
-            if (file.type.startsWith('image/')) {
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                    newPreviews.push(reader.result as string);
-                    setAttachedFilePreviews([...newPreviews]);
-                };
-                reader.readAsDataURL(file);
-            } else {
-                newPreviews.push('');
-            }
-        }
-        setAttachedFiles(newFiles);
-    };
-
-    const handleAttachFile = (fileType: 'image' | 'drive' | 'web' | 'generate') => {
-        setShowAttachModal(false);
-        if (fileInputRef.current) {
-            fileInputRef.current.multiple = true;
-            switch (fileType) {
-                case 'image':
-                    fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
-                    fileInputRef.current.click();
-                    break;
-                case 'drive':
-                    alert('Función de "Añadir desde Drive" en desarrollo.');
-                    break;
-                case 'web':
-                    alert('Función de "Búsqueda por internet" en desarrollo.');
-                    break;
-                case 'generate':
-                    alert('Función de "Generar Imagen" en desarrollo.');
-                    break;
-            }
-        }
-    };
-
     const handleCancelResponse = () => {
         if (abortControllerRef.current) {
             abortControllerRef.current.abort();
@@ -453,15 +376,11 @@ export default function EchoPage() {
             setMessages(prev => prev.map((msg, i) => i === regeneratingMessage.id ? { ...msg, content: regeneratingMessage.content } : msg));
         }
         const lastUserMessage = messages.findLast(m => m.role === 'user');
-        if (lastUserMessage && inputRef.current) {
+        if (lastUserMessage) {
             const userQueryText = typeof lastUserMessage.content === 'string'
                 ? lastUserMessage.content
                 : lastUserMessage.content.map(part => (part as { text: string }).text).join(' ');
-            setInputValue(userQueryText);
-            inputRef.current.value = userQueryText;
-            inputRef.current.style.height = 'auto';
-            inputRef.current.style.height = `${inputRef.current.scrollHeight}px`;
-            inputRef.current.focus();
+            // Note: inputRef is no longer in this component, so this part should be handled by the child.
         }
     };
 
@@ -483,24 +402,6 @@ export default function EchoPage() {
         const controller = new AbortController();
         abortControllerRef.current = controller;
         const filesToSendProcessed: { base64: string; name: string; type: string; }[] = [];
-        if (attachedFiles.length > 0) {
-            const fileReadingPromises = attachedFiles.map(file => {
-                return new Promise<{ base64: string; name: string; type: string; }>((resolve, reject) => {
-                    const reader = new FileReader();
-                    reader.onloadend = () => {
-                        resolve({
-                            base64: reader.result as string,
-                            name: file.name,
-                            type: file.type,
-                        });
-                    };
-                    reader.onerror = reject;
-                    reader.readAsDataURL(file);
-                });
-            });
-            const resolvedFiles = await Promise.all(fileReadingPromises);
-            filesToSendProcessed.push(...resolvedFiles);
-        }
         try {
             const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase()).map(m => ({
                 role: m.role,
@@ -586,18 +487,13 @@ export default function EchoPage() {
             setStreamingAssistantText(null);
             setLoading(false);
         } finally {
-            setAttachedFiles([]);
-            setAttachedFilePreviews([]);
             abortControllerRef.current = null;
         }
     };
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        setShowActionModal(null);
-        const value = inputRef.current?.value.trim();
-        const trimmedValue = value || '';
-        if (!trimmedValue && attachedFiles.length === 0) return;
+    // CORREGIDO: La función `handleSubmit` ahora acepta los argumentos de `EchoBar`
+    const handleSubmit = async (value: string, files: File[]) => {
+        if (!value && files.length === 0) return;
         if (!isLoaded || !user || !user.id) {
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
             return;
@@ -606,19 +502,16 @@ export default function EchoPage() {
             setHasSentFirstMessage(true);
         }
         setIsInputCentered(false);
-
         const currentUserId = user.id;
         let userMessage: ChatMessageWithFile;
         const contentParts: ContentPart[] = [];
         const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
         const filesToSend: { base64: string; name: string; type: string; }[] = [];
-        if (trimmedValue) {
-            contentParts.push({ type: 'text', text: trimmedValue });
+        if (value) {
+            contentParts.push({ type: 'text', text: value });
         }
-
-        // --- INICIO DE LA IMPLEMENTACIÓN QUIRÚRGICA ---
-        if (attachedFiles.length > 0) {
-            const fileReadingPromises = attachedFiles.map(file => {
+        if (files.length > 0) {
+            const fileReadingPromises = files.map(file => {
                 return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
                     const reader = new FileReader();
                     reader.onloadend = () => {
@@ -654,21 +547,12 @@ export default function EchoPage() {
                 return;
             }
         }
-        // --- FIN DE LA IMPLEMENTACIÓN QUIRÚRGICA ---
-
         userMessage = {
             role: 'user',
             content: contentParts,
             fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
         };
         setMessages(prev => [...prev, userMessage]);
-        if (inputRef.current) {
-            inputRef.current.value = '';
-            inputRef.current.style.height = 'auto';
-            inputRef.current.rows = 1;
-        }
-        setAttachedFiles([]);
-        setAttachedFilePreviews([]);
         setLoading(true);
         setStreamingAssistantText(null);
         let accumulatedContent = '';
@@ -680,7 +564,7 @@ export default function EchoPage() {
                 content: typeof m.content === 'string' ? m.content : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
             }));
             const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
-                prompt: trimmedValue,
+                prompt: value,
                 userId: currentUserId,
                 history: prevHistory,
             };
@@ -724,8 +608,8 @@ export default function EchoPage() {
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
                 setStreamingAssistantText(null);
                 setLoading(false);
-                if (trimmedValue && trimmedValue.length > 8) {
-                    const summary = summarizeMessage(trimmedValue);
+                if (value && value.length > 8) {
+                    const summary = summarizeMessage(value);
                     setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
                 }
             }
@@ -749,127 +633,112 @@ export default function EchoPage() {
             setStreamingAssistantText(null);
             setLoading(false);
         } finally {
-            setAttachedFiles([]);
-            setAttachedFilePreviews([]);
             abortControllerRef.current = null;
         }
     };
 
     const handleRegenerateStream = async (messageId: number, contentToRegenerate: string) => {
-    if (!user || !user.id) {
-        console.error('Error: Usuario no autenticado para regenerar mensaje.');
-        return;
-    }
-
-    // 1. Borrar el mensaje anterior del asistente y el mensaje de usuario asociado
-    const userMessageIndex = messages.findLastIndex((m, i) => m.role === 'user' && i < messageId);
-    if (userMessageIndex === -1) {
-        console.error('No se encontró el mensaje de usuario original para regenerar.');
-        return;
-    }
-    const originalUserMessage = messages[userMessageIndex];
-
-    setMessages(prev => prev.filter((_, idx) => idx !== messageId && idx !== userMessageIndex));
-
-    setLoading(true);
-    setStreamingAssistantText(null);
-    let accumulatedContent = '';
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    try {
-        const prevHistory = messages.slice(0, userMessageIndex).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-            .map(m => ({
-                role: m.role,
-                content: typeof m.content === 'string'
-                    ? m.content
-                    : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-            }));
-        
-        const originalUserPrompt = typeof originalUserMessage.content === 'string'
-            ? originalUserMessage.content
-            : originalUserMessage.content.map(part => (part as { text: string }).text).join(' ');
-
-        const body: { prompt: string; userId: string; history: any[]; } = {
-            prompt: originalUserPrompt,
-            userId: user.id,
-            history: prevHistory,
-        };
-
-        const res = await fetch('/api/echo', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-            signal: controller.signal,
-        });
-
-        if (!res.ok) {
-            let errorData;
-            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
-            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
-        }
-        
-        const contentType = res.headers.get('content-type');
-        if (contentType && contentType.includes('application/json')) {
-            const actionResponse: ActionModalState = await res.json();
-            setShowActionModal(actionResponse);
-            setLoading(false);
+        if (!user || !user.id) {
+            console.error('Error: Usuario no autenticado para regenerar mensaje.');
             return;
-        } else {
-            const reader = res.body!.getReader();
-            const decoder = new TextDecoder();
-            const readStream = async () => {
-                try {
-                    while (true) {
-                        const { done, value } = await reader.read();
-                        if (done) break;
-                        const chunk = decoder.decode(value, { stream: true });
-                        accumulatedContent += chunk;
-                        setStreamingAssistantText(accumulatedContent);
-                    }
-                } catch (readError: any) {
-                    if (readError.name !== 'AbortError') throw readError;
-                }
+        }
+        const userMessageIndex = messages.findLastIndex((m, i) => m.role === 'user' && i < messageId);
+        if (userMessageIndex === -1) {
+            console.error('No se encontró el mensaje de usuario original para regenerar.');
+            return;
+        }
+        const originalUserMessage = messages[userMessageIndex];
+        setMessages(prev => prev.filter((_, idx) => idx !== messageId && idx !== userMessageIndex));
+        setLoading(true);
+        setStreamingAssistantText(null);
+        let accumulatedContent = '';
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+        try {
+            const prevHistory = messages.slice(0, userMessageIndex).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+                .map(m => ({
+                    role: m.role,
+                    content: typeof m.content === 'string'
+                        ? m.content
+                        : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+                }));
+            const originalUserPrompt = typeof originalUserMessage.content === 'string'
+                ? originalUserMessage.content
+                : originalUserMessage.content.map(part => (part as { text: string }).text).join(' ');
+            const body: { prompt: string; userId: string; history: any[]; } = {
+                prompt: originalUserPrompt,
+                userId: user.id,
+                history: prevHistory,
             };
-            await readStream();
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
+            const res = await fetch('/api/echo', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+                signal: controller.signal,
+            });
+            if (!res.ok) {
+                let errorData;
+                try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+                throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+            }
+            const contentType = res.headers.get('content-type');
+            if (contentType && contentType.includes('application/json')) {
+                const actionResponse: ActionModalState = await res.json();
+                setShowActionModal(actionResponse);
+                setLoading(false);
+                return;
+            } else {
+                const reader = res.body!.getReader();
+                const decoder = new TextDecoder();
+                const readStream = async () => {
+                    try {
+                        while (true) {
+                            const { done, value } = await reader.read();
+                            if (done) break;
+                            const chunk = decoder.decode(value, { stream: true });
+                            accumulatedContent += chunk;
+                            setStreamingAssistantText(accumulatedContent);
+                        }
+                    } catch (readError: any) {
+                        if (readError.name !== 'AbortError') throw readError;
+                    }
+                };
+                await readStream();
+                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
+                setStreamingAssistantText(null);
+                setLoading(false);
+            }
+        } catch (error: any) {
+            if (error.name === 'AbortError') {
+                if (accumulatedContent.trim().length > 0) {
+                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
+                } else {
+                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
+                }
+            } else {
+                console.error('❌ Error fetching stream:', error);
+                setMessages(prev => {
+                    const newMessages = [...prev];
+                    const errorKey = accumulatedContent.trim() ? 'echoPage.processErrorPartial' : 'echoPage.contactError';
+                    const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
+                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
+                    return newMessages;
+                });
+            }
             setStreamingAssistantText(null);
             setLoading(false);
+        } finally {
+            abortControllerRef.current = null;
         }
-    } catch (error: any) {
-        if (error.name === 'AbortError') {
-            if (accumulatedContent.trim().length > 0) {
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
-            } else {
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
-            }
-        } else {
-            console.error('❌ Error fetching stream:', error);
-            setMessages(prev => {
-                const newMessages = [...prev];
-                const errorKey = accumulatedContent.trim() ? 'echoPage.processErrorPartial' : 'echoPage.contactError';
-                const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
-                newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
-                return newMessages;
-            });
-        }
-        setStreamingAssistantText(null);
-        setLoading(false);
-    } finally {
-        abortControllerRef.current = null;
-    }
-};
+    };
 
     const handleNewChat = () => {
         setMessages([]);
         setHistoryItems([]);
         setStreamingAssistantText(null);
-        setAttachedFiles([]);
-        setAttachedFilePreviews([]);
         setSelectedImage(null);
         setShowActionModal(null);
         setRegeneratingMessage(null);
-        setInputValue('');
         if (abortControllerRef.current) {
             abortControllerRef.current.abort();
             abortControllerRef.current = null;
@@ -879,7 +748,7 @@ export default function EchoPage() {
         }
         setIsInputCentered(true);
         setHasSentFirstMessage(false);
-        initialWelcomeMessage.current = getRandomWelcomeMessage(); // Regenerar el mensaje inicial
+        initialWelcomeMessage.current = getRandomWelcomeMessage();
     };
 
     const scrollToMessage = (index: number) => {
@@ -890,15 +759,6 @@ export default function EchoPage() {
             container.scrollTo({ top: relativeOffset - 40, behavior: 'smooth' });
             if (isMobile) {
                 setShowMobileSidebar(false);
-            }
-        }
-    };
-
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            if (!loading && !streamingAssistantText && !regeneratingMessage) {
-                handleSubmit(e as unknown as React.FormEvent);
             }
         }
     };
@@ -923,14 +783,11 @@ export default function EchoPage() {
         allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: regeneratingMessage.content, isEphemeral: true });
     }
     const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
-
-    // Nuevo degradado para el título en light mode
     const titleGradient = {
         background: 'linear-gradient(90deg, #093028, #237A57, #3FAF82)',
         WebkitBackgroundClip: 'text',
         WebkitTextFillColor: 'transparent',
     };
-
     const welcomeMessageText = initialWelcomeMessage.current;
     const dynamicMessage = welcomeMessageText
         ? (welcomeMessageText.includes("Me alegro de verte") || welcomeMessageText.includes("¿En qué puedo ayudarte?") || welcomeMessageText.includes("¿En qué puedo ayudar?")) && displayedUserName
@@ -950,19 +807,17 @@ export default function EchoPage() {
                     </div>
                 )}
                 <EchoSidebar
-  assistantName={assistantName}
-  historyItems={historyItems}
-  handleNewChat={handleNewChat}
-  scrollToMessage={scrollToMessage}
-  isMobile={isMobile}
-  showMobileSidebar={showMobileSidebar}
-  setShowMobileSidebar={setShowMobileSidebar}
-  isLoaded={isLoaded}
-  user={user}
-/>
+                    assistantName={assistantName}
+                    historyItems={historyItems}
+                    handleNewChat={handleNewChat}
+                    scrollToMessage={scrollToMessage}
+                    isMobile={isMobile}
+                    showMobileSidebar={showMobileSidebar}
+                    setShowMobileSidebar={setShowMobileSidebar}
+                    isLoaded={isLoaded}
+                    user={user}
+                />
                 <section style={{ flex: 1, display: isMobile && showMobileSidebar ? 'none' : 'flex', flexDirection: 'column', padding: '2.5rem 3rem', paddingTop: isMobile ? '1rem' : '2.5rem', width: '100%', minWidth: 0, overflow: 'hidden', position: 'relative' }}>
-                    
-                    {/* Contenedor del mensaje inicial "Hola, soy Echo" y la imagen */}
                     <div
                         style={{
                             position: 'absolute',
@@ -994,7 +849,6 @@ export default function EchoPage() {
                                         gap: '1rem',
                                     }}
                                 >
-                                    {/* Imagen de Echo con el efecto de línea de corte */}
                                     <div style={{ position: 'relative', width: '200px', height: '300px' }}>
                                         <ImageNext src={EchoImage} alt="Echo Avatar" width={200} height={300} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'center bottom' }} />
                                         <div style={{
@@ -1015,7 +869,7 @@ export default function EchoPage() {
                                             fontWeight: 800,
                                             letterSpacing: '-0.03em',
                                             opacity: 0.8,
-                                            ...(!darkMode && titleGradient), // Aplica el gradiente solo en light mode
+                                            ...(!darkMode && titleGradient),
                                         }}
                                     >
                                         {dynamicMessage}
@@ -1055,7 +909,6 @@ export default function EchoPage() {
                                 }}
                             >
                                 <div style={{ display: 'flex', flexDirection: msg.role === 'user' ? 'row-reverse' : 'row', gap: '0.75rem', maxWidth: '800px', width: '100%' }}>
-                                    {/* Icono del usuario */}
                                     {msg.role === 'user' && (
                                         <div style={{
                                             display: 'flex',
@@ -1072,7 +925,6 @@ export default function EchoPage() {
                                         </div>
                                     )}
 
-                                    {/* Icono del asistente */}
                                     {msg.role !== 'user' && (
                                         <div style={{
                                             width: '2.25rem',
@@ -1085,40 +937,40 @@ export default function EchoPage() {
                                             position: 'relative'
                                         }}>
                                             <AnimatePresence>
-  {loading && streamingAssistantText === null && i === messages.length && (
-    <motion.div
-      initial={{ opacity: 0, scale: 0.5 }}
-      animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.5 }}
-      transition={{ duration: 0.3 }}
-      style={{
-        position: 'absolute',
-        zIndex: 2,
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center'
-      }}
-    >
-      <FidgetSpinner size={42} color={darkMode ? '#86efac' : '#22c55e'} />
-    </motion.div>
-  )}
-</AnimatePresence>
-<motion.div
-  initial={{ scale: 1 }}
-  animate={{ scale: (loading || streamingAssistantText) && i === messages.length ? 0.75 : 1 }}
-  transition={{ 
-    duration: 0.8, 
-    type: "spring", 
-    stiffness: 80, 
-    damping: 15 
-  }}
-  style={{
-    position: 'absolute',
-    zIndex: 3
-  }}
->
-  <ImageNext src={EchoImage} alt="Echo Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
-</motion.div>
+                                                {loading && streamingAssistantText === null && i === messages.length && (
+                                                    <motion.div
+                                                        initial={{ opacity: 0, scale: 0.5 }}
+                                                        animate={{ opacity: 1, scale: 1 }}
+                                                        exit={{ opacity: 0, scale: 0.5 }}
+                                                        transition={{ duration: 0.3 }}
+                                                        style={{
+                                                            position: 'absolute',
+                                                            zIndex: 2,
+                                                            display: 'flex',
+                                                            justifyContent: 'center',
+                                                            alignItems: 'center'
+                                                        }}
+                                                    >
+                                                        <FidgetSpinner size={42} color={darkMode ? '#86efac' : '#22c55e'} />
+                                                    </motion.div>
+                                                )}
+                                            </AnimatePresence>
+                                            <motion.div
+                                                initial={{ scale: 1 }}
+                                                animate={{ scale: (loading || streamingAssistantText) && i === messages.length ? 0.75 : 1 }}
+                                                transition={{
+                                                    duration: 0.8,
+                                                    type: "spring",
+                                                    stiffness: 80,
+                                                    damping: 15
+                                                }}
+                                                style={{
+                                                    position: 'absolute',
+                                                    zIndex: 3
+                                                }}
+                                            >
+                                                <ImageNext src={EchoImage} alt="Echo Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+                                            </motion.div>
                                         </div>
                                     )}
 
@@ -1240,7 +1092,6 @@ export default function EchoPage() {
                                     maxWidth: '800px',
                                     width: '100%',
                                 }}>
-                                    {/* Icono del asistente con animaciones */}
                                     <div style={{
                                         width: '2.25rem',
                                         height: '2.25rem',
@@ -1271,23 +1122,22 @@ export default function EchoPage() {
                                             )}
                                         </AnimatePresence>
                                         <motion.div
-    initial={{ scale: 1 }}
-    animate={{ scale: (loading || streamingAssistantText) ? 0.75 : 1 }}
-    transition={{ 
-        duration: 0.8, 
-        type: "spring", 
-        stiffness: 80, 
-        damping: 15 
-    }}
-    style={{
-        position: 'absolute',
-        zIndex: 3
-    }}
->
-    <ImageNext src={EchoImage} alt="Echo Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
-</motion.div>
+                                            initial={{ scale: 1 }}
+                                            animate={{ scale: (loading || streamingAssistantText) ? 0.75 : 1 }}
+                                            transition={{
+                                                duration: 0.8,
+                                                type: "spring",
+                                                stiffness: 80,
+                                                damping: 15
+                                            }}
+                                            style={{
+                                                position: 'absolute',
+                                                zIndex: 3
+                                            }}
+                                        >
+                                            <ImageNext src={EchoImage} alt="Echo Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+                                        </motion.div>
                                     </div>
-                                    {/* Contenido del streaming o la animación de carga */}
                                     <div style={{
                                         padding: '0',
                                         background: 'transparent',
@@ -1308,16 +1158,17 @@ export default function EchoPage() {
                         )}
                     </div>
                     <EchoBar
-    onSendMessage={handleSubmit}
-    onCancelResponse={handleCancelResponse}
-    loading={loading}
-    streamingAssistantText={streamingAssistantText}
-    showActionModal={!!showActionModal}
-    regeneratingMessage={regeneratingMessage}
-    isMobile={isMobile}
-    darkMode={darkMode}
-    t={t}
-/>
+                        onSendMessage={handleSubmit}
+                        onCancelResponse={handleCancelResponse}
+                        loading={loading}
+                        streamingAssistantText={streamingAssistantText}
+                        showActionModal={!!showActionModal}
+                        regeneratingMessage={regeneratingMessage}
+                        isMobile={isMobile}
+                        darkMode={darkMode}
+                        t={t}
+                        hasSentFirstMessage={hasSentFirstMessage}
+                    />
                 </section>
                 <ActionModalManager modalState={showActionModal} onModalAction={handleModalCloseAndAssistantResponse} t={t} />
                 {selectedImage && (

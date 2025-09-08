@@ -19,6 +19,7 @@ import type { ActionModalState } from '@/lib/ai/types';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import DriveLogo from '@/public/logos/drive.png';
 import CiroSidebar from '@/components/dashboard/sidebar/CiroSidebar';
+import CiroBar from '@/components/dashboard/barchat/CiroBar'; // Importar CiroBar
 
 // Componentes de Modales
 import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
@@ -57,7 +58,6 @@ interface ChatMessageWithFile extends ChatMessage {
     }[];
     isEphemeral?: boolean;
     userFeedback?: 'like' | 'dislike' | null;
-    // Añadimos un campo para guardar el contenido original de la respuesta del asistente
     originalContent?: string;
 }
 
@@ -595,11 +595,9 @@ export default function CiroPage() {
         }
     };
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
+    const handleSubmit = async (inputValue: string, attachedFiles: File[]) => {
         setShowActionModal(null);
-        const value = inputRef.current?.value.trim();
-        const trimmedValue = value || '';
+        const trimmedValue = inputValue.trim();
         if (!trimmedValue && attachedFiles.length === 0) return;
         if (!isLoaded || !user || !user.id) {
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
@@ -620,7 +618,6 @@ export default function CiroPage() {
             contentParts.push({ type: 'text', text: trimmedValue });
         }
 
-        // --- INICIO DE LA IMPLEMENTACIÓN QUIRÚRGICA ---
         if (attachedFiles.length > 0) {
             const fileReadingPromises = attachedFiles.map(file => {
                 return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
@@ -658,7 +655,6 @@ export default function CiroPage() {
                 return;
             }
         }
-        // --- FIN DE LA IMPLEMENTACIÓN QUIRÚRGICA ---
 
         userMessage = {
             role: 'user',
@@ -666,11 +662,7 @@ export default function CiroPage() {
             fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
         };
         setMessages(prev => [...prev, userMessage]);
-        if (inputRef.current) {
-            inputRef.current.value = '';
-            inputRef.current.style.height = 'auto';
-            inputRef.current.rows = 1;
-        }
+        
         setAttachedFiles([]);
         setAttachedFilePreviews([]);
         setLoading(true);
@@ -759,7 +751,6 @@ export default function CiroPage() {
         }
     };
 
-    // FUNCIÓN CORREGIDA
     const handleRegenerateStream = async (messageId: number, contentToRegenerate: string) => {
         if (!user || !user.id) {
             console.error('Error: Usuario no autenticado para regenerar mensaje.');
@@ -772,15 +763,15 @@ export default function CiroPage() {
             return;
         }
         const originalUserMessage = messages[userMessageIndex];
-    
+        
         setMessages(prev => prev.filter((_, idx) => idx !== messageId && idx !== userMessageIndex));
-    
+        
         setLoading(true);
         setStreamingAssistantText(null);
         let accumulatedContent = '';
         const controller = new AbortController();
         abortControllerRef.current = controller;
-    
+        
         try {
             const prevHistory = messages.slice(0, userMessageIndex).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
                 .map(m => ({
@@ -793,20 +784,20 @@ export default function CiroPage() {
             const originalUserPrompt = typeof originalUserMessage.content === 'string'
                 ? originalUserMessage.content
                 : originalUserMessage.content.map(part => (part as { text: string }).text).join(' ');
-    
+        
             const body: { prompt: string; userId: string; history: any[]; } = {
                 prompt: originalUserPrompt,
                 userId: user.id,
                 history: prevHistory,
             };
-    
+        
             const res = await fetch('/api/ciro', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
                 signal: controller.signal,
             });
-    
+        
             if (!res.ok) {
                 let errorData;
                 try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
@@ -864,8 +855,6 @@ export default function CiroPage() {
         }
     };
     
-    // FIN DE LA FUNCIÓN CORREGIDA
-
     const handleNewChat = () => {
         setMessages([]);
         setHistoryItems([]);
@@ -885,7 +874,7 @@ export default function CiroPage() {
         }
         setIsInputCentered(true);
         setHasSentFirstMessage(false);
-        initialWelcomeMessage.current = getRandomWelcomeMessage(); // Regenerar el mensaje inicial
+        initialWelcomeMessage.current = getRandomWelcomeMessage();
     };
 
     const scrollToMessage = (index: number) => {
@@ -896,15 +885,6 @@ export default function CiroPage() {
             container.scrollTo({ top: relativeOffset - 40, behavior: 'smooth' });
             if (isMobile) {
                 setShowMobileSidebar(false);
-            }
-        }
-    };
-
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            if (!loading && !streamingAssistantText && !regeneratingMessage) {
-                handleSubmit(e as unknown as React.FormEvent);
             }
         }
     };
@@ -931,14 +911,12 @@ export default function CiroPage() {
     }
     const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
 
-    // Nuevo gradiente para el título en light mode
     const titleGradient = {
         background: 'linear-gradient(90deg, #001F54, #004AAD, #2E8BFF)',
         WebkitBackgroundClip: 'text',
         WebkitTextFillColor: 'transparent',
     };
     
-    // Frase de bienvenida dinámica
     const welcomeMessageText = initialWelcomeMessage.current;
     const dynamicMessage = welcomeMessageText
         ? (welcomeMessageText.includes("Me alegro de verte") || welcomeMessageText.includes("¿En qué puedo ayudar?")) && displayedUserName
@@ -959,16 +937,16 @@ export default function CiroPage() {
                     </div>
                 )}
                 <CiroSidebar
-  assistantName={assistantName}
-  historyItems={historyItems}
-  handleNewChat={handleNewChat}
-  scrollToMessage={scrollToMessage}
-  isMobile={isMobile}
-  showMobileSidebar={showMobileSidebar}
-  setShowMobileSidebar={setShowMobileSidebar}
-  isLoaded={isLoaded}
-  user={user}
-/>
+                    assistantName={assistantName}
+                    historyItems={historyItems}
+                    handleNewChat={handleNewChat}
+                    scrollToMessage={scrollToMessage}
+                    isMobile={isMobile}
+                    showMobileSidebar={showMobileSidebar}
+                    setShowMobileSidebar={setShowMobileSidebar}
+                    isLoaded={isLoaded}
+                    user={user}
+                />
                 <section style={{ flex: 1, display: isMobile && showMobileSidebar ? 'none' : 'flex', flexDirection: 'column', padding: '2.5rem 3rem', paddingTop: isMobile ? '1rem' : '2.5rem', width: '100%', minWidth: 0, overflow: 'hidden', position: 'relative' }}>
                     
                     {/* Contenedor del mensaje inicial "Hola, soy Ciro" */}
@@ -1094,40 +1072,40 @@ export default function CiroPage() {
                                             position: 'relative'
                                         }}>
                                             <AnimatePresence>
-  {loading && streamingAssistantText === null && i === messages.length && (
-    <motion.div
-      initial={{ opacity: 0, scale: 0.5 }}
-      animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.5 }}
-      transition={{ duration: 0.3 }}
-      style={{
-        position: 'absolute',
-        zIndex: 2,
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center'
-      }}
-    >
-      <FidgetSpinner size={42} color={darkMode ? '#60A5FA' : '#3B82F6'} />
-    </motion.div>
-  )}
-</AnimatePresence>
-<motion.div
-  initial={{ scale: 1 }}
-  animate={{ scale: (loading || streamingAssistantText) && i === messages.length ? 0.75 : 1 }}
-  transition={{ 
-    duration: 0.8, 
-    type: "spring", 
-    stiffness: 80, 
-    damping: 15 
-  }}
-  style={{
-    position: 'absolute',
-    zIndex: 3
-  }}
->
-  <ImageNext src={CiroImage} alt="Ciro Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
-</motion.div>
+                                                {loading && streamingAssistantText === null && i === messages.length && (
+                                                    <motion.div
+                                                        initial={{ opacity: 0, scale: 0.5 }}
+                                                        animate={{ opacity: 1, scale: 1 }}
+                                                        exit={{ opacity: 0, scale: 0.5 }}
+                                                        transition={{ duration: 0.3 }}
+                                                        style={{
+                                                            position: 'absolute',
+                                                            zIndex: 2,
+                                                            display: 'flex',
+                                                            justifyContent: 'center',
+                                                            alignItems: 'center'
+                                                        }}
+                                                    >
+                                                        <FidgetSpinner size={42} color={darkMode ? '#60A5FA' : '#3B82F6'} />
+                                                    </motion.div>
+                                                )}
+                                            </AnimatePresence>
+                                            <motion.div
+                                                initial={{ scale: 1 }}
+                                                animate={{ scale: (loading || streamingAssistantText) && i === messages.length ? 0.75 : 1 }}
+                                                transition={{ 
+                                                    duration: 0.8, 
+                                                    type: "spring", 
+                                                    stiffness: 80, 
+                                                    damping: 15 
+                                                }}
+                                                style={{
+                                                    position: 'absolute',
+                                                    zIndex: 3
+                                                }}
+                                            >
+                                                <ImageNext src={CiroImage} alt="Ciro Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+                                            </motion.div>
                                         </div>
                                     )}
 
@@ -1280,21 +1258,21 @@ export default function CiroPage() {
                                             )}
                                         </AnimatePresence>
                                         <motion.div
-    initial={{ scale: 1 }}
-    animate={{ scale: (loading || streamingAssistantText) ? 0.75 : 1 }}
-    transition={{ 
-        duration: 0.8, 
-        type: "spring", 
-        stiffness: 80, 
-        damping: 15 
-    }}
-    style={{
-        position: 'absolute',
-        zIndex: 3
-    }}
->
-    <ImageNext src={CiroImage} alt="Ciro Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
-</motion.div>
+                                            initial={{ scale: 1 }}
+                                            animate={{ scale: (loading || streamingAssistantText) ? 0.75 : 1 }}
+                                            transition={{ 
+                                                duration: 0.8, 
+                                                type: "spring", 
+                                                stiffness: 80, 
+                                                damping: 15 
+                                            }}
+                                            style={{
+                                                position: 'absolute',
+                                                zIndex: 3
+                                            }}
+                                        >
+                                            <ImageNext src={CiroImage} alt="Ciro Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+                                        </motion.div>
                                     </div>
                                     {/* Contenido del streaming o la animación de carga */}
                                     <div style={{
@@ -1316,185 +1294,22 @@ export default function CiroPage() {
                             </div>
                         )}
                     </div>
-                    <motion.div
-                        initial={{ y: 0 }}
-                        animate={{
-                            y: isInputCentered ? (isMobile ? -250 : -200) : 0,
-                        }}
-                        transition={{ type: "spring", stiffness: 100, damping: 20 }}
-                        style={{
-                            flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', position: 'relative',
-                            marginTop: 'auto',
-                            zIndex: 10,
-                        }}
-                    >
-                        <form onSubmit={handleSubmit} style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            width: isMobile ? '95%' : '60%',
-                            maxWidth: '800px',
-                            borderRadius: '2rem',
-                            border: `1px solid ${borderColor}`,
-                            boxShadow: '0 4px 15px rgba(0,0,0,0.1)',
-                            padding: '0.25rem',
-                            background: darkMode ? '#2d3748' : '#fff',
-                            justifyContent: 'space-between',
-                            gap: '0.5rem',
-                            boxSizing: 'border-box'
-                        }}>
-                            <input type="file" ref={fileInputRef} onChange={onFileChange} style={{ display: 'none' }} multiple />
-                            <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, width: '100%' }}>
-                                {attachedFiles.length > 0 && (
-                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', paddingLeft: '0.5rem' }}>
-                                        {attachedFiles.map((file, index) => (
-                                            <div key={`preview-${index}`} style={{ display: 'flex', alignItems: 'center', padding: '0.4rem 0.6rem', gap: '0.5rem', backgroundColor: darkMode ? '#2d3748' : '#fff', border: `1px solid ${modalBorder}`, borderRadius: '0.5rem', maxWidth: '100%', boxShadow: '0 2px 8px rgba(0,0,0,0.1)' }}>
-                                                {file.type.startsWith('image/') && attachedFilePreviews[index] ? (<img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />) : (<Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />)}
-                                                <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
-                                                <button type="button" onClick={() => { setAttachedFiles(prev => prev.filter((_, i) => i !== index)); setAttachedFilePreviews(prev => prev.filter((_, i) => i !== index)); }} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }} title="Remove attachment">
-                                                    <XCircle size={14} />
-                                                </button>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                                <div style={{ display: 'flex', alignItems: 'flex-end', width: '100%', padding: '0 0.5rem' }}>
-                                    <button type="button" onClick={() => setShowAttachModal(!showAttachModal)} style={{
-                                        background: 'none',
-                                        border: 'none',
-                                        color: textColor,
-                                        padding: '0.6rem',
-                                        borderRadius: '50%',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        cursor: 'pointer',
-                                        transition: 'background-color 0.2s ease',
-                                        flexShrink: 0,
-                                        marginBottom: '0.4rem'
-                                    }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-                                        <Plus size={24} />
-                                    </button>
-                                    <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0.5rem' }}>
-                                        {inputValue.trim().length === 0 && (
-                                            <span style={{ fontSize: '1rem', color: textColor, opacity: 0.7, position: 'absolute', left: '0', pointerEvents: 'none', paddingLeft: '0.5rem', transition: 'opacity 0.2s ease' }}>
-                                                {t('Pregunta a Ciro')}
-                                            </span>
-                                        )}
-                                        <textarea
-                                            ref={inputRef}
-                                            name="msg"
-                                            placeholder=""
-                                            disabled={loading || !!showActionModal || !!regeneratingMessage}
-                                            rows={1}
-                                            style={{
-                                                width: '100%',
-                                                flex: 1,
-                                                padding: '0.8rem 0',
-                                                borderRadius: '1.5rem',
-                                                border: 'none',
-                                                fontSize: '1rem',
-                                                backgroundColor: 'transparent',
-                                                color: textColor,
-                                                outline: 'none',
-                                                resize: 'none',
-                                                minHeight: '2.4rem',
-                                                maxHeight: '150px',
-                                                overflowY: 'auto',
-                                                scrollbarWidth: 'thin',
-                                                scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
-                                                textAlign: 'left'
-                                            }}
-                                            onInput={(e) => {
-                                                const target = e.target as HTMLTextAreaElement;
-                                                setInputValue(target.value);
-                                                target.style.height = 'auto';
-                                                target.style.height = `${target.scrollHeight}px`;
-                                            }}
-                                            onKeyDown={handleKeyDown}
-                                        />
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            if (loading || streamingAssistantText !== null || regeneratingMessage) {
-                                                handleCancelResponse();
-                                            } else {
-                                                handleSubmit({ preventDefault: () => { } } as React.FormEvent);
-                                            }
-                                        }}
-                                        disabled={!!showActionModal || !!regeneratingMessage}
-                                        style={{
-                                            background: ciroGradient,
-                                            color: '#fff',
-                                            border: 'none',
-                                            padding: '0.8rem',
-                                            borderRadius: '50%',
-                                            width: '48px',
-                                            height: '48px',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            cursor: !!showActionModal || !!regeneratingMessage ? 'not-allowed' : 'pointer',
-                                            boxShadow: '0 44px 10px rgba(0,0,0,0.2)',
-                                            transition: 'all 0.2s ease',
-                                            flexShrink: 0,
-                                            marginBottom: '0.2rem'
-                                        }}
-                                        onMouseEnter={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
-                                        onMouseLeave={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1)'; }}
-                                        onMouseDown={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)'; }}
-                                        onMouseUp={e => { if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
-                                    >
-                                        {loading || streamingAssistantText !== null || regeneratingMessage ? (<Square size={22} fill="white" strokeWidth={0} />) : (<Send size={22} />)}
-                                    </button>
-                                </div>
-                            </div>
-                        </form>
-                        {showAttachModal && (
-                            <div style={{ position: 'absolute', bottom: 'calc(100% - 10px)', left: isMobile ? '2.5%' : '15%', transform: isMobile ? 'none' : 'translateX(0)', backgroundColor: modalBg, border: `1px solid ${modalBorder}`, borderRadius: '1.5rem', boxShadow: '0 4px 15px rgba(0,0,0,0.2)', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', zIndex: 101, minWidth: '160px', animation: 'fadeInUp 0.3s forwards' }}>
-                                <style>{`@keyframes fadeInUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }`}</style>
-                                <button onClick={() => handleAttachFile('image')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-                                    <Image size={20} /> Insertar imagen
-                                </button>
-                                <button
-                                    onClick={() => handleAttachFile('drive')}
-                                    style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '0.75rem',
-                                        padding: '0.6rem 0.8rem',
-                                        borderRadius: '1rem',
-                                        border: 'none',
-                                        background: 'none',
-                                        color: textColor,
-                                        fontSize: '0.95rem',
-                                        cursor: 'pointer',
-                                        transition: 'background-color 0.2s ease'
-                                    }}
-                                    onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-                                    onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-                                >
-                                    <ImageNext 
-                                        src={DriveLogo} 
-                                        alt="Google Drive Logo" 
-                                        style={{
-                                            display: 'block',
-                                            maxWidth: '20px',
-                                            height: 'auto',
-                                        }} 
-                                    /> Añadir desde Drive
-                                </button>
-                                <button onClick={() => handleAttachFile('web')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-                                    <Sparkles size={20} /> Búsqueda por internet
-                                </button>
-                                <button onClick={() => handleAttachFile('generate')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-                                    <Image size={20} /> Generar Imagen
-                                </button>
-                            </div>
-                        )}
-                    </motion.div>
+                    
+                    {/* Reemplazamos el 'form' manual con el componente CiroBar */}
+                    <CiroBar
+                        onSendMessage={handleSubmit}
+                        onCancelResponse={handleCancelResponse}
+                        loading={loading}
+                        streamingAssistantText={streamingAssistantText}
+                        showActionModal={!!showActionModal}
+                        regeneratingMessage={regeneratingMessage}
+                        isMobile={isMobile}
+                        darkMode={darkMode}
+                        t={t}
+                        hasSentFirstMessage={hasSentFirstMessage}
+                    />
+
                 </section>
-                {/* Corrección: Pasamos la prop `modalBg` al componente `ActionModalManager` */}
                 <ActionModalManager modalState={showActionModal} onModalAction={handleModalCloseAndAssistantResponse} t={t} modalBg={modalBg} />
                 {selectedImage && (
                     <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.85)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 200, backdropFilter: 'blur(5px)', animation: 'fadeIn 0.3s forwards' }} onClick={() => setSelectedImage(null)}>

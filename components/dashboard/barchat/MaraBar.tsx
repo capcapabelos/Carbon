@@ -1,0 +1,353 @@
+'use client';
+
+import React, { useState, useRef } from 'react';
+import { Send, Sparkles, Image, Plus, Square, Paperclip, XCircle } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
+import ImageNext from 'next/image';
+import DriveLogo from '@/public/logos/drive.png';
+
+interface MaraBarProps {
+    loading: boolean;
+    streamingAssistantText: string | null;
+    showActionModal: boolean;
+    regeneratingMessage: { id: number; content: string } | null;
+    isMobile: boolean;
+    darkMode: boolean;
+    onSendMessage: (inputValue: string, attachedFiles: File[]) => Promise<void>;
+    onCancelResponse: () => void;
+    t: (key: string) => string;
+    hasSentFirstMessage: boolean;
+}
+
+const MaraBar: React.FC<MaraBarProps> = ({
+    loading,
+    streamingAssistantText,
+    showActionModal,
+    regeneratingMessage,
+    isMobile,
+    darkMode,
+    onSendMessage,
+    onCancelResponse,
+    t,
+    hasSentFirstMessage
+}) => {
+    const [inputValue, setInputValue] = useState('');
+    const [showAttachModal, setShowAttachModal] = useState(false);
+    const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
+    const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
+
+    const inputRef = useRef<HTMLTextAreaElement>(null);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+
+    const isInputCentered = !hasSentFirstMessage;
+
+    // Colores específicos de Mara
+    const primaryColor = '#00CED1';
+    const maraGradient = 'linear-gradient(135deg, #00BFFF, #00CED1)';
+    const textColor = darkMode ? '#E0E0E0' : '#374151';
+    const borderColor = darkMode ? '#333333' : '#D1D5DB';
+    const modalBg = darkMode ? '#2d3748' : '#fff';
+    const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
+
+    const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const files = Array.from(e.target.files || []);
+        let newFiles = [...attachedFiles];
+        let newPreviews = [...attachedFilePreviews];
+
+        for (const file of files) {
+            if (newFiles.length >= 3) {
+                alert(t('maraPage.maxFilesWarning') || 'You can only attach up to 3 files.');
+                break;
+            }
+            newFiles.push(file);
+            if (file.type.startsWith('image/')) {
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                    newPreviews.push(reader.result as string);
+                    setAttachedFilePreviews([...newPreviews]);
+                };
+                reader.readAsDataURL(file);
+            } else {
+                newPreviews.push('');
+            }
+        }
+        setAttachedFiles(newFiles);
+    };
+
+    const handleAttachFile = (fileType: 'image' | 'drive' | 'web' | 'generate') => {
+        setShowAttachModal(false);
+        if (fileInputRef.current) {
+            fileInputRef.current.multiple = true;
+            switch (fileType) {
+                case 'image':
+                    fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
+                    fileInputRef.current.click();
+                    break;
+                case 'drive':
+                    alert('Función de "Añadir desde Drive" en desarrollo.');
+                    break;
+                case 'web':
+                    alert('Función de "Búsqueda por internet" en desarrollo.');
+                    break;
+                case 'generate':
+                    alert('Función de "Generar Imagen" en desarrollo.');
+                    break;
+            }
+        }
+    };
+    
+    // Función centralizada para manejar el envío o la cancelación
+    const handleSubmission = async () => {
+        if (loading || streamingAssistantText !== null || regeneratingMessage) {
+            onCancelResponse();
+            return;
+        }
+
+        const value = inputValue.trim();
+        if (!value && attachedFiles.length === 0) return;
+        
+        await onSendMessage(value, attachedFiles);
+        
+        setInputValue('');
+        setAttachedFiles([]);
+        setAttachedFilePreviews([]);
+
+        if (inputRef.current) {
+            inputRef.current.style.height = 'auto';
+            inputRef.current.rows = 1;
+        }
+    };
+
+    const handleFormSubmit = (e: React.FormEvent) => {
+        e.preventDefault();
+        handleSubmission();
+    };
+
+    const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            handleSubmission();
+        }
+    };
+
+    return (
+        <motion.div
+            initial={{ y: 0 }}
+            animate={{ 
+                y: isInputCentered ? (isMobile ? -250 : -200) : 0,
+            }}
+            transition={{ type: "spring", stiffness: 100, damping: 20 }}
+            style={{
+                flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', position: 'relative',
+                marginTop: 'auto',
+                zIndex: 10,
+            }}
+        >
+            <form onSubmit={handleFormSubmit} style={{
+                display: 'flex',
+                alignItems: 'center',
+                width: isMobile ? '95%' : '60%',
+                maxWidth: '800px',
+                borderRadius: '2rem',
+                border: `1px solid ${borderColor}`,
+                boxShadow: '0 4px 15px rgba(0,0,0,0.1)',
+                padding: '0.25rem',
+                background: darkMode ? '#2d3748' : '#fff',
+                justifyContent: 'space-between',
+                gap: '0.5rem',
+                boxSizing: 'border-box'
+            }}>
+                <input type="file" ref={fileInputRef} onChange={onFileChange} style={{ display: 'none' }} multiple />
+                <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, width: '100%' }}>
+                    <AnimatePresence>
+                        {attachedFiles.length > 0 && (
+                            <motion.div
+                                initial={{ opacity: 0, height: 0 }}
+                                animate={{ opacity: 1, height: 'auto' }}
+                                exit={{ opacity: 0, height: 0 }}
+                                transition={{ duration: 0.2 }}
+                                style={{
+                                    display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', paddingLeft: '0.5rem'
+                                }}
+                            >
+                                {attachedFiles.map((file, index) => (
+                                    <div key={`preview-${index}`} style={{ display: 'flex', alignItems: 'center', padding: '0.4rem 0.6rem', gap: '0.5rem', backgroundColor: darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)', border: `1px solid ${modalBorder}`, borderRadius: '0.5rem', maxWidth: '100%', boxShadow: '0 2px 8px rgba(0,0,0,0.1)' }}>
+                                        {file.type.startsWith('image/') && attachedFilePreviews[index] ? (<img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />) : (<Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />)}
+                                        <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
+                                        <button type="button" onClick={() => { setAttachedFiles(prev => prev.filter((_, i) => i !== index)); setAttachedFilePreviews(prev => prev.filter((_, i) => i !== index)); }} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }} title="Remove attachment">
+                                            <XCircle size={14} />
+                                        </button>
+                                    </div>
+                                ))}
+                            </motion.div>
+                        )}
+                    </AnimatePresence>
+                    <div style={{ display: 'flex', alignItems: 'flex-end', width: '100%', padding: '0 0.5rem' }}>
+                        <button type="button" onClick={() => setShowAttachModal(!showAttachModal)} style={{
+                            background: 'none',
+                            border: 'none',
+                            color: textColor,
+                            padding: '0.6rem',
+                            borderRadius: '50%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
+                            transition: 'background-color 0.2s ease',
+                            flexShrink: 0,
+                            marginBottom: '0.4rem'
+                        }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                            <Plus size={24} />
+                        </button>
+                        <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0.5rem' }}>
+                            {inputValue.trim().length === 0 && attachedFiles.length === 0 && (
+                                <span style={{ fontSize: '1rem', color: textColor, opacity: 0.7, position: 'absolute', left: '0', pointerEvents: 'none', paddingLeft: '0.5rem', transition: 'opacity 0.2s ease' }}>
+                                    {t('Pregunta a Mara')}
+                                </span>
+                            )}
+                            <textarea
+                                ref={inputRef}
+                                name="msg"
+                                placeholder=""
+                                disabled={loading || showActionModal || !!regeneratingMessage}
+                                rows={1}
+                                style={{
+                                    width: '100%',
+                                    flex: 1,
+                                    padding: '0.8rem 0',
+                                    borderRadius: '1.5rem',
+                                    border: 'none',
+                                    fontSize: '1rem',
+                                    backgroundColor: 'transparent',
+                                    color: textColor,
+                                    outline: 'none',
+                                    resize: 'none',
+                                    minHeight: '2.4rem',
+                                    maxHeight: '150px',
+                                    overflowY: 'auto',
+                                    scrollbarWidth: 'thin',
+                                    scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
+                                    textAlign: 'left'
+                                }}
+                                value={inputValue}
+                                onInput={(e) => {
+                                    const target = e.target as HTMLTextAreaElement;
+                                    setInputValue(target.value);
+                                    target.style.height = 'auto';
+                                    target.style.height = `${target.scrollHeight}px`;
+                                }}
+                                onKeyDown={handleKeyDown}
+                            />
+                        </div>
+                        <button
+                            type="submit"
+                            disabled={showActionModal || !!regeneratingMessage}
+                            style={{
+                                background: maraGradient,
+                                color: '#fff',
+                                border: 'none',
+                                padding: '0.8rem',
+                                borderRadius: '50%',
+                                width: '48px',
+                                height: '48px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                cursor: showActionModal || !!regeneratingMessage ? 'not-allowed' : 'pointer',
+                                boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+                                transition: 'all 0.2s ease',
+                                flexShrink: 0,
+                                marginBottom: '0.2rem'
+                            }}
+                            onMouseEnter={e => {
+                                if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)';
+                            }}
+                            onMouseLeave={e => {
+                                if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1)';
+                            }}
+                            onMouseDown={e => {
+                                if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)';
+                            }}
+                            onMouseUp={e => {
+                                if (!showActionModal && !regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)';
+                            }}
+                        >
+                            {loading || streamingAssistantText !== null || regeneratingMessage ? (
+                                <Square size={22} fill="white" strokeWidth={0} />
+                            ) : (
+                                <Send size={22} />
+                            )}
+                        </button>
+                    </div>
+                </div>
+            </form>
+            <AnimatePresence>
+                {showAttachModal && (
+                    <motion.div
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: 10 }}
+                        transition={{ duration: 0.3 }}
+                        style={{
+                            position: 'absolute',
+                            bottom: 'calc(100% - 10px)',
+                            left: isMobile ? '2.5%' : '15%',
+                            transform: isMobile ? 'none' : 'translateX(0)',
+                            backgroundColor: modalBg,
+                            border: `1px solid ${modalBorder}`,
+                            borderRadius: '1.5rem',
+                            boxShadow: '0 4px 15px rgba(0,0,0,0.2)',
+                            padding: '0.75rem',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '0.5rem',
+                            zIndex: 101,
+                            minWidth: '160px',
+                            animation: 'fadeInUp 0.3s forwards'
+                        }}
+                    >
+                        <button onClick={() => handleAttachFile('image')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                            <Image size={20} /> Insertar imagen
+                        </button>
+                        <button
+                            onClick={() => handleAttachFile('drive')}
+                            style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '0.75rem',
+                                padding: '0.6rem 0.8rem',
+                                borderRadius: '1rem',
+                                border: 'none',
+                                background: 'none',
+                                color: textColor,
+                                fontSize: '0.95rem',
+                                cursor: 'pointer',
+                                transition: 'background-color 0.2s ease'
+                            }}
+                            onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+                            onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                        >
+                            <ImageNext
+                                src={DriveLogo}
+                                alt="Google Drive Logo"
+                                style={{
+                                    display: 'block',
+                                    maxWidth: '20px',
+                                    height: 'auto',
+                                }}
+                            /> Añadir desde Drive
+                        </button>
+                        <button onClick={() => handleAttachFile('web')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                            <Sparkles size={20} /> Búsqueda por internet
+                        </button>
+                        <button onClick={() => handleAttachFile('generate')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                            <Image size={20} /> Generar Imagen
+                        </button>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </motion.div>
+    );
+};
+
+export default MaraBar;
