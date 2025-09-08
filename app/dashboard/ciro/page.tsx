@@ -596,169 +596,159 @@
         }
     };
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        setShowActionModal(null);
-        const value = inputRef.current?.value.trim();
-        const trimmedValue = value || '';
-        if (!trimmedValue && attachedFiles.length === 0) return;
-        if (!isLoaded || !user || !user.id) {
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
+   const handleSubmit = async (value: string, files: File[]) => {
+    const trimmedValue = value || '';
+    if (!trimmedValue && files.length === 0) return;
+    if (!isLoaded || !user || !user.id) {
+        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
+        return;
+    }
+
+    if (!hasSentFirstMessage) {
+        setHasSentFirstMessage(true);
+    }
+    setIsInputCentered(false);
+
+    const currentUserId = user.id;
+    let userMessage: ChatMessageWithFile;
+    const contentParts: ContentPart[] = [];
+    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
+    const filesToSend: { base64: string; name: string; type: string; }[] = [];
+    if (trimmedValue) {
+        contentParts.push({ type: 'text', text: trimmedValue });
+    }
+
+    if (files.length > 0) {
+        const fileReadingPromises = files.map(file => {
+            return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                    const base64Content = reader.result as string;
+                    resolve({
+                        base64: base64Content,
+                        name: file.name,
+                        type: file.type,
+                        previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
+                    });
+                };
+                reader.onerror = reject;
+                reader.readAsDataURL(file);
+            });
+        });
+        try {
+            const resolvedFiles = await Promise.all(fileReadingPromises);
+            resolvedFiles.forEach(fileData => {
+                filesToSend.push({
+                    base64: fileData.base64,
+                    name: fileData.name,
+                    type: fileData.type,
+                });
+                messageFileAttachments.push({
+                    name: fileData.name,
+                    type: fileData.type,
+                    previewUrl: fileData.previewUrl,
+                });
+            });
+        } catch (err) {
+            console.error("❌ Error leyendo los archivos adjuntos:", err);
+            setLoading(false);
             return;
         }
+    }
 
-        if (!hasSentFirstMessage) {
-            setHasSentFirstMessage(true);
-        }
-        setIsInputCentered(false);
-
-        const currentUserId = user.id;
-        let userMessage: ChatMessageWithFile;
-        const contentParts: ContentPart[] = [];
-        const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
-        const filesToSend: { base64: string; name: string; type: string; }[] = [];
-        if (trimmedValue) {
-            contentParts.push({ type: 'text', text: trimmedValue });
-        }
-
-        // --- INICIO DE LA IMPLEMENTACIÓN QUIRÚRGICA ---
-        if (attachedFiles.length > 0) {
-            const fileReadingPromises = attachedFiles.map(file => {
-                return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
-                    const reader = new FileReader();
-                    reader.onloadend = () => {
-                        const base64Content = reader.result as string;
-                        resolve({
-                            base64: base64Content,
-                            name: file.name,
-                            type: file.type,
-                            previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
-                        });
-                    };
-                    reader.onerror = reject;
-                    reader.readAsDataURL(file);
-                });
-            });
-            try {
-                const resolvedFiles = await Promise.all(fileReadingPromises);
-                resolvedFiles.forEach(fileData => {
-                    filesToSend.push({
-                        base64: fileData.base64,
-                        name: fileData.name,
-                        type: fileData.type,
-                    });
-                    messageFileAttachments.push({
-                        name: fileData.name,
-                        type: fileData.type,
-                        previewUrl: fileData.previewUrl,
-                    });
-                });
-            } catch (err) {
-                console.error("❌ Error leyendo los archivos adjuntos:", err);
-                setLoading(false);
-                return;
-            }
-        }
-        // --- FIN DE LA IMPLEMENTACIÓN QUIRÚRGICA ---
-
-        userMessage = {
-            role: 'user',
-            content: contentParts,
-            fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
+    userMessage = {
+        role: 'user',
+        content: contentParts,
+        fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
+    };
+    setMessages(prev => [...prev, userMessage]);
+    setAttachedFiles([]);
+    setAttachedFilePreviews([]);
+    setLoading(true);
+    setStreamingAssistantText(null);
+    let accumulatedContent = '';
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    try {
+        const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase()).map(m => ({
+            role: m.role,
+            content: typeof m.content === 'string' ? m.content : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+        }));
+        const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
+            prompt: trimmedValue,
+            userId: currentUserId,
+            history: prevHistory,
         };
-        setMessages(prev => [...prev, userMessage]);
-        if (inputRef.current) {
-            inputRef.current.value = '';
-            inputRef.current.style.height = 'auto';
-            inputRef.current.rows = 1;
+        if (filesToSend.length > 0) {
+            body.files = filesToSend;
         }
-        setAttachedFiles([]);
-        setAttachedFilePreviews([]);
-        setLoading(true);
-        setStreamingAssistantText(null);
-        let accumulatedContent = '';
-        const controller = new AbortController();
-        abortControllerRef.current = controller;
-        try {
-            const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase()).map(m => ({
-                role: m.role,
-                content: typeof m.content === 'string' ? m.content : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-            }));
-            const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
-                prompt: trimmedValue,
-                userId: currentUserId,
-                history: prevHistory,
-            };
-            if (filesToSend.length > 0) {
-                body.files = filesToSend;
-            }
-            const res = await fetch('/api/ciro', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-                signal: controller.signal,
-            });
-            if (!res.ok) {
-                let errorData;
-                try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
-                throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
-            }
-            const contentType = res.headers.get('content-type');
-            if (contentType && contentType.includes('application/json')) {
-                const actionResponse: ActionModalState = await res.json();
-                setShowActionModal(actionResponse);
-                setLoading(false);
-                return;
-            } else {
-                const reader = res.body!.getReader();
-                const decoder = new TextDecoder();
-                const readStream = async () => {
-                    try {
-                        while (true) {
-                            const { done, value } = await reader.read();
-                            if (done) break;
-                            const chunk = decoder.decode(value, { stream: true });
-                            accumulatedContent += chunk;
-                            setStreamingAssistantText(accumulatedContent);
-                        }
-                    } catch (readError: any) {
-                        if (readError.name !== 'AbortError') throw readError;
+        const res = await fetch('/api/ciro', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal: controller.signal,
+        });
+        if (!res.ok) {
+            let errorData;
+            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+        }
+        const contentType = res.headers.get('content-type');
+        if (contentType && contentType.includes('application/json')) {
+            const actionResponse: ActionModalState = await res.json();
+            setShowActionModal(actionResponse);
+            setLoading(false);
+            return;
+        } else {
+            const reader = res.body!.getReader();
+            const decoder = new TextDecoder();
+            const readStream = async () => {
+                try {
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        const chunk = decoder.decode(value, { stream: true });
+                        accumulatedContent += chunk;
+                        setStreamingAssistantText(accumulatedContent);
                     }
-                };
-                await readStream();
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
-                setStreamingAssistantText(null);
-                setLoading(false);
-                if (trimmedValue && trimmedValue.length > 8) {
-                    const summary = summarizeMessage(trimmedValue);
-                    setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+                } catch (readError: any) {
+                    if (readError.name !== 'AbortError') throw readError;
                 }
-            }
-        } catch (error: any) {
-            if (error.name === 'AbortError') {
-                if (accumulatedContent.trim().length > 0) {
-                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
-                } else {
-                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
-                }
-            } else {
-                console.error('❌ Error fetching stream:', error);
-                setMessages(prev => {
-                    const newMessages = [...prev];
-                    const errorKey = accumulatedContent.trim() ? 'ciroPage.processErrorPartial' : 'ciroPage.contactError';
-                    const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
-                    return newMessages;
-                });
-            }
+            };
+            await readStream();
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
             setStreamingAssistantText(null);
             setLoading(false);
-        } finally {
-            setAttachedFiles([]);
-            setAttachedFilePreviews([]);
-            abortControllerRef.current = null;
+            if (trimmedValue && trimmedValue.length > 8) {
+                const summary = summarizeMessage(trimmedValue);
+                setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+            }
         }
-    };
+    } catch (error: any) {
+        if (error.name === 'AbortError') {
+            if (accumulatedContent.trim().length > 0) {
+                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
+            } else {
+                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
+            }
+        } else {
+            console.error('❌ Error fetching stream:', error);
+            setMessages(prev => {
+                const newMessages = [...prev];
+                const errorKey = accumulatedContent.trim() ? 'ciroPage.processErrorPartial' : 'ciroPage.contactError';
+                const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
+                newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
+                return newMessages;
+            });
+        }
+        setStreamingAssistantText(null);
+        setLoading(false);
+    } finally {
+        setAttachedFiles([]);
+        setAttachedFilePreviews([]);
+        abortControllerRef.current = null;
+    }
+};
 
     // FUNCIÓN CORREGIDA
     const handleRegenerateStream = async (messageId: number, contentToRegenerate: string) => {
