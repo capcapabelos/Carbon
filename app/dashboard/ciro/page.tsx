@@ -18,36 +18,9 @@ import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import CiroSidebar from '@/components/dashboard/sidebar/CiroSidebar';
-import CiroBar from '@/components/dashboard/barchat/CiroBar'; // Importación del nuevo componente
-
-// Componentes de Modales
-import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
-import GmailDraftModal from '@/components/dashboard/modals/GmailDraftModal';
-import ShopifyProductModal from '@/components/dashboard/modals/ShopifyProductModal';
-import GoogleDriveUploadModal from '@/components/dashboard/modals/GoogleDriveUploadModal';
-import InstagramPostModal from '@/components/dashboard/modals/InstagramPostModal';
-import FacebookPagePostModal from '@/components/dashboard/modals/FacebookPagePostModal';
-import LinkedInPostModal from '@/components/dashboard/modals/LinkedInPostModal';
-import NotionPageModal from '@/components/dashboard/modals/NotionPageModal';
-import SendGmailEmailModal from '@/components/dashboard/modals/SendGmailEmailModal';
-import ShopifyProductStockModal from '@/components/dashboard/modals/ShopifyProductStockModal';
-import ShopifyProductPriceModal from '@/components/dashboard/modals/ShopifyProductPriceModal';
-import GoogleDriveShareFileModal from '@/components/dashboard/modals/GoogleDriveShareFileModal';
-import GoogleDriveCreateFolderModal from '@/components/dashboard/modals/GoogleDriveCreateFolderModal';
-import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdateModal';
-import ViralTrendFinderModal from '@/components/dashboard/modals/ViralTrendFinderModal';
-import ImageGenerationModal from '@/components/dashboard/modals/ImageGenerationModal';
-import SendEmailCampaignModal from '@/components/dashboard/modals/SendEmailCampaignModal';
-import SocialMediaPostModal from '@/components/dashboard/modals/SocialMediaPostModal';
-import ContentGeneratorModal from '@/components/dashboard/modals/ContentGeneratorModal';
-import PlannerModal from '@/components/dashboard/modals/PlannerModal';
-import MarketingStrategyModal from '@/components/dashboard/modals/MarketingStrategyModal';
-import BusinessDocumentGeneratorModal from '@/components/dashboard/modals/BusinessDocumentGeneratorModal';
-import HRProcessCreatorModal from '@/components/dashboard/modals/HRProcessCreatorModal';
-import FinancialReportGeneratorModal from '@/components/dashboard/modals/FinancialReportGeneratorModal';
-import FinancialReporterModal from '@/components/dashboard/modals/FinancialReporterModal';
-import LinkedInSenderModal from '@/components/dashboard/modals/LinkedInSenderModal';
-import TargetAudienceAnalyzerModal from '@/components/dashboard/modals/TargetAudienceAnalyzerModal';
+import CiroBar from '@/components/dashboard/barchat/CiroBar';
+import ActionModalManager from '@/components/dashboard/modals/ActionModalManager'; // Importación correcta del componente
+import type { ModifiedToolArgs } from '@/components/dashboard/modals/ActionModalManager'; // Importación correcta del tipo
 
 interface ChatMessageWithFile extends ChatMessage {
     fileAttachments?: {
@@ -60,147 +33,12 @@ interface ChatMessageWithFile extends ChatMessage {
     originalContent?: string;
 }
 
-interface ModifiedToolArgs {
-    summary?: string;
-    start_time?: string;
-    end_time?: string;
-    description?: string;
-    location?: string;
-    attendees?: string[];
-    to?: string | string[];
-    subject?: string;
-    body?: string;
-    cc?: string | string[];
-    bcc?: string | string[];
-    attachments?: Array<{ filename: string; content: string }>;
-    name?: string;
-    price?: number;
-    productId?: string;
-    newStock?: number;
-    newPrice?: number;
-    file_id?: string;
-    recipient_email?: string;
-    role?: string;
-    folder_name?: string;
-    parent_folder_id?: string;
-    page_id?: string;
-    new_content?: string;
-    properties_to_update?: any;
-    platform?: string;
-    category?: string;
-    limit?: number;
-    prompt?: string;
-    style?: string;
-    count?: number;
-    campaignType?: string;
-    mediaUrl?: string;
-    postType?: string;
-    contentType?: string;
-    topic?: string;
-    length?: string;
-    keywords?: string;
-    tone?: string;
-    planType?: string;
-    duration?: string;
-    specifics?: string;
-    scriptType?: string;
-    productService?: string;
-    customerProfile?: string;
-    objective?: string;
-    documentType?: string;
-    clientName?: string;
-    projectName?: string;
-    amount?: number;
-    specificTerms?: string;
-    processType?: string;
-    department?: string;
-    period?: string;
-    includeDetails?: string;
-    destination?: string;
-    duration_days?: number;
-    interests?: string[];
-    budget_level?: string;
-    assets_data?: { name: string; value: number }[];
-    liabilities_data?: { name: string; value: number }[];
-    report_date?: string;
-}
-
-const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t, modalBg }) => {
-    if (!modalState) return null;
-
-    const modalPropsFromTool = modalState.result || {};
-    const initialArgsToPass = modalPropsFromTool.initialArgs || modalState.arguments || {};
-    const actionDetailsToPass = modalPropsFromTool.actionDetails || {};
-
-    const ModalComponents: { [key: string]: React.ComponentType<any> } = {
-        createGoogleCalendarEvent: CalendarEventModal,
-        createGmailDraft: GmailDraftModal,
-        createShopifyProduct: ShopifyProductModal,
-        uploadGoogleDriveFile: GoogleDriveUploadModal,
-        createInstagramPost: InstagramPostModal,
-        createFacebookPagePost: FacebookPagePostModal,
-        createLinkedInPost: LinkedInPostModal,
-        createNotionPage: NotionPageModal,
-        sendGmailEmail: SendGmailEmailModal,
-        updateShopifyProductStock: ShopifyProductStockModal,
-        updateShopifyProductPrice: ShopifyProductPriceModal,
-        shareGoogleDriveFile: GoogleDriveShareFileModal,
-        createGoogleDriveFolder: GoogleDriveCreateFolderModal,
-        updateNotionPage: NotionPageUpdateModal,
-        viralTrendFinder: ViralTrendFinderModal,
-        imageGeneration: ImageGenerationModal,
-        campaignEmailGenerator: SendEmailCampaignModal,
-        abandonedCartEmailGenerator: SendEmailCampaignModal,
-        winBackFlowEmailGenerator: SendEmailCampaignModal,
-        postPurchaseFlowEmailGenerator: SendEmailCampaignModal,
-        facebookAdsWriter: SocialMediaPostModal,
-        xPostGenerator: SocialMediaPostModal,
-        faqGenerator: ContentGeneratorModal,
-        productManualGenerator: ContentGeneratorModal,
-        blogPostWriter: ContentGeneratorModal,
-        seoBlogWriter: ContentGeneratorModal,
-        youtubeScriptWriter: ContentGeneratorModal,
-        productDescriptionWriter: ContentGeneratorModal,
-        scheduleCreator: PlannerModal,
-        marketingStrategyGenerator: MarketingStrategyModal,
-        socialMediaStrategy: MarketingStrategyModal,
-        salesContractGenerator: BusinessDocumentGeneratorModal,
-        financialReporter: FinancialReporterModal,
-        linkedInSender: LinkedInSenderModal,
-        reelsScriptWriter: SocialMediaPostModal,
-        tikTokWriter: SocialMediaPostModal,
-        marketingBuddy: PlannerModal,
-        salesForecaster: FinancialReporterModal,
-    };
-
-    const SpecificModal = ModalComponents[modalState.functionName];
-
-    if (!SpecificModal) {
-        console.warn(`No modal component defined for function: ${modalState.functionName}. Closing modal.`);
-        return null;
-    }
-
-    const detailsToPass = modalState.result && modalState.result.action_details ? modalState.result.action_details : {};
-
-    return (
-        <SpecificModal
-            isOpen={true}
-            onConfirm={(modifiedArgs: ModifiedToolArgs) => onModalAction('confirmed', modifiedArgs, modalState)}
-            onCancel={() => onModalAction('cancelled', undefined, modalState)}
-            actionDetails={detailsToPass}
-            initialArgs={initialArgsToPass}
-            t={t}
-        />
-    );
-};
-
 export default function CiroPage() {
     const { darkMode } = useDarkMode();
     const { user, isLoaded } = useUser();
     const { t } = useLanguage();
 
     const assistantName = "Ciro";
-    const brainStoreKey = 'ciro';
     const savedMessagesStoreKey = 'blue';
 
     const [messages, setMessages] = useState<ChatMessageWithFile[]>([]);
@@ -216,15 +54,12 @@ export default function CiroPage() {
     const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
     const [selectedImage, setSelectedImage] = useState<string | null>(null);
 
-    // Estado para la regeneración
     const [regeneratingMessage, setRegeneratingMessage] = useState<{ id: number; content: string } | null>(null);
 
-    // Estados para la animación de la barra de entrada
     const [isInputCentered, setIsInputCentered] = useState(messages.length === 0);
     const [hasSentFirstMessage, setHasSentFirstMessage] = useState(false);
     const [displayedUserName, setDisplayedUserName] = useState<string | null>(null);
 
-    // Opciones de mensajes de bienvenida con sus pesos
     const welcomeMessages = [
         { text: "Hola, soy Ciro.", weight: 55 },
         { text: "Me alegro de verte", weight: 20 },
@@ -234,7 +69,6 @@ export default function CiroPage() {
         { text: "¿En qué puedo ayudar?", weight: 15 },
     ];
 
-    // Función para seleccionar un mensaje de bienvenida aleatorio
     const getRandomWelcomeMessage = () => {
         const totalWeight = welcomeMessages.reduce((sum, msg) => sum + msg.weight, 0);
         let randomNum = Math.random() * totalWeight;
@@ -245,7 +79,7 @@ export default function CiroPage() {
             }
             randomNum -= msg.weight;
         }
-        return "Hola, soy Ciro."; // Fallback
+        return "Hola, soy Ciro.";
     };
 
     const initialWelcomeMessage = useRef<string | null>(null);
@@ -280,7 +114,6 @@ export default function CiroPage() {
                 setDisplayedUserName(null);
             }
         };
-
         loadUserName();
     }, [isLoaded, user]);
 
@@ -370,7 +203,6 @@ export default function CiroPage() {
         }
     };
     
-    // Función de envío de mensajes, ahora recibe los datos limpios del hijo
     const handleSubmit = async (value: string, files: File[]) => {
         const trimmedValue = value || '';
         if (!trimmedValue && files.length === 0) return;
@@ -537,14 +369,6 @@ export default function CiroPage() {
             setRegeneratingMessage(null);
             setMessages(prev => prev.map((msg, i) => i === regeneratingMessage.id ? { ...msg, content: regeneratingMessage.content } : msg));
         }
-        const lastUserMessage = messages.findLast(m => m.role === 'user');
-        // Aquí no se usa inputRef, ya que la lógica de la barra ahora está en CiroBar
-        if (lastUserMessage) {
-            const userQueryText = typeof lastUserMessage.content === 'string'
-                ? lastUserMessage.content
-                : lastUserMessage.content.map(part => (part as { text: string }).text).join(' ');
-            // No establecemos el inputValue aquí, ya que CiroBar lo gestiona internamente
-        }
     };
 
     const handleModalCloseAndAssistantResponse = async (
@@ -565,10 +389,6 @@ export default function CiroPage() {
         const controller = new AbortController();
         abortControllerRef.current = controller;
         const filesToSendProcessed: { base64: string; name: string; type: string; }[] = [];
-
-        // No hay acceso a attachedFiles aquí, ya que se movió a CiroBar.
-        // Si la lógica de adjuntos para modals es necesaria, habría que pasarla como prop.
-        // Por ahora, asumimos que no se adjuntan archivos en la respuesta del modal.
 
         try {
             const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase()).map(m => ({
@@ -793,11 +613,6 @@ export default function CiroPage() {
             }
         }
     };
-    
-    // Las funciones onFileChange, handleAttachFile, y los estados de archivos adjuntos
-    // ya no están en este componente. Han sido movidos a CiroBar.
-
-    // Las referencias inputRef y fileInputRef ya no son necesarias aquí.
 
     if (!isLoaded) {
         return (
@@ -833,7 +648,6 @@ export default function CiroPage() {
             ? `${welcomeMessageText}, ${displayedUserName}`
             : welcomeMessageText
         : 'Cargando...';
-
 
     return (
         <>
