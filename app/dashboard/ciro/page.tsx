@@ -1,56 +1,55 @@
 'use client';
 
- import { useState, useRef, useEffect } from 'react';
- import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle, User2, Bot, Plus, Square } from 'lucide-react';
- import { summarizeMessage } from '@/lib/ai/utils/summarize';
- import { useMessageRefs } from '@/hooks/useMessageRefs';
- import { useDarkMode } from '@/context/DarkModeContext';
- import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
- import { useUser } from '@clerk/nextjs';
- import { useLanguage } from '@/context/LanguageContext';
- import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
- import Link from 'next/link';
- import { motion, AnimatePresence } from 'framer-motion';
- import ImageNext from 'next/image';
- import CiroImage from '@/public/avatars/azulcortado.png';
+import { useState, useRef, useEffect } from 'react';
+import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle, User2, Bot, Plus, Square } from 'lucide-react';
+import { summarizeMessage } from '@/lib/ai/utils/summarize';
+import { useMessageRefs } from '@/hooks/useMessageRefs';
+import { useDarkMode } from '@/context/DarkModeContext';
+import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
+import { useUser } from '@clerk/nextjs';
+import { useLanguage } from '@/context/LanguageContext';
+import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
+import Link from 'next/link';
+import { motion, AnimatePresence } from 'framer-motion';
+import ImageNext from 'next/image';
+import CiroImage from '@/public/avatars/azulcortado.png';
 
- import MessageActions from '@/components/dashboard/MessageActions';
- import type { ActionModalState } from '@/lib/ai/types';
- import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
- import DriveLogo from '@/public/logos/drive.png';
- import CiroSidebar from '@/components/dashboard/sidebar/CiroSidebar';
- import CiroBar from '@/components/dashboard/barchat/CiroBar';
+import MessageActions from '@/components/dashboard/MessageActions';
+import type { ActionModalState } from '@/lib/ai/types';
+import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
+import CiroSidebar from '@/components/dashboard/sidebar/CiroSidebar';
+import CiroBar from '@/components/dashboard/barchat/CiroBar'; // Importación del nuevo componente
 
- // Componentes de Modales
- import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
- import GmailDraftModal from '@/components/dashboard/modals/GmailDraftModal';
- import ShopifyProductModal from '@/components/dashboard/modals/ShopifyProductModal';
- import GoogleDriveUploadModal from '@/components/dashboard/modals/GoogleDriveUploadModal';
- import InstagramPostModal from '@/components/dashboard/modals/InstagramPostModal';
- import FacebookPagePostModal from '@/components/dashboard/modals/FacebookPagePostModal';
- import LinkedInPostModal from '@/components/dashboard/modals/LinkedInPostModal';
- import NotionPageModal from '@/components/dashboard/modals/NotionPageModal';
- import SendGmailEmailModal from '@/components/dashboard/modals/SendGmailEmailModal';
- import ShopifyProductStockModal from '@/components/dashboard/modals/ShopifyProductStockModal';
- import ShopifyProductPriceModal from '@/components/dashboard/modals/ShopifyProductPriceModal';
- import GoogleDriveShareFileModal from '@/components/dashboard/modals/GoogleDriveShareFileModal';
- import GoogleDriveCreateFolderModal from '@/components/dashboard/modals/GoogleDriveCreateFolderModal';
- import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdateModal';
- import ViralTrendFinderModal from '@/components/dashboard/modals/ViralTrendFinderModal';
- import ImageGenerationModal from '@/components/dashboard/modals/ImageGenerationModal';
- import SendEmailCampaignModal from '@/components/dashboard/modals/SendEmailCampaignModal';
- import SocialMediaPostModal from '@/components/dashboard/modals/SocialMediaPostModal';
- import ContentGeneratorModal from '@/components/dashboard/modals/ContentGeneratorModal';
- import PlannerModal from '@/components/dashboard/modals/PlannerModal';
- import MarketingStrategyModal from '@/components/dashboard/modals/MarketingStrategyModal';
- import BusinessDocumentGeneratorModal from '@/components/dashboard/modals/BusinessDocumentGeneratorModal';
- import HRProcessCreatorModal from '@/components/dashboard/modals/HRProcessCreatorModal';
- import FinancialReportGeneratorModal from '@/components/dashboard/modals/FinancialReportGeneratorModal';
- import FinancialReporterModal from '@/components/dashboard/modals/FinancialReporterModal';
- import LinkedInSenderModal from '@/components/dashboard/modals/LinkedInSenderModal';
- import TargetAudienceAnalyzerModal from '@/components/dashboard/modals/TargetAudienceAnalyzerModal';
+// Componentes de Modales
+import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
+import GmailDraftModal from '@/components/dashboard/modals/GmailDraftModal';
+import ShopifyProductModal from '@/components/dashboard/modals/ShopifyProductModal';
+import GoogleDriveUploadModal from '@/components/dashboard/modals/GoogleDriveUploadModal';
+import InstagramPostModal from '@/components/dashboard/modals/InstagramPostModal';
+import FacebookPagePostModal from '@/components/dashboard/modals/FacebookPagePostModal';
+import LinkedInPostModal from '@/components/dashboard/modals/LinkedInPostModal';
+import NotionPageModal from '@/components/dashboard/modals/NotionPageModal';
+import SendGmailEmailModal from '@/components/dashboard/modals/SendGmailEmailModal';
+import ShopifyProductStockModal from '@/components/dashboard/modals/ShopifyProductStockModal';
+import ShopifyProductPriceModal from '@/components/dashboard/modals/ShopifyProductPriceModal';
+import GoogleDriveShareFileModal from '@/components/dashboard/modals/GoogleDriveShareFileModal';
+import GoogleDriveCreateFolderModal from '@/components/dashboard/modals/GoogleDriveCreateFolderModal';
+import NotionPageUpdateModal from '@/components/dashboard/modals/NotionPageUpdateModal';
+import ViralTrendFinderModal from '@/components/dashboard/modals/ViralTrendFinderModal';
+import ImageGenerationModal from '@/components/dashboard/modals/ImageGenerationModal';
+import SendEmailCampaignModal from '@/components/dashboard/modals/SendEmailCampaignModal';
+import SocialMediaPostModal from '@/components/dashboard/modals/SocialMediaPostModal';
+import ContentGeneratorModal from '@/components/dashboard/modals/ContentGeneratorModal';
+import PlannerModal from '@/components/dashboard/modals/PlannerModal';
+import MarketingStrategyModal from '@/components/dashboard/modals/MarketingStrategyModal';
+import BusinessDocumentGeneratorModal from '@/components/dashboard/modals/BusinessDocumentGeneratorModal';
+import HRProcessCreatorModal from '@/components/dashboard/modals/HRProcessCreatorModal';
+import FinancialReportGeneratorModal from '@/components/dashboard/modals/FinancialReportGeneratorModal';
+import FinancialReporterModal from '@/components/dashboard/modals/FinancialReporterModal';
+import LinkedInSenderModal from '@/components/dashboard/modals/LinkedInSenderModal';
+import TargetAudienceAnalyzerModal from '@/components/dashboard/modals/TargetAudienceAnalyzerModal';
 
- interface ChatMessageWithFile extends ChatMessage {
+interface ChatMessageWithFile extends ChatMessage {
     fileAttachments?: {
         name: string;
         type: string;
@@ -58,11 +57,10 @@
     }[];
     isEphemeral?: boolean;
     userFeedback?: 'like' | 'dislike' | null;
-    // Añadimos un campo para guardar el contenido original de la respuesta del asistente
     originalContent?: string;
- }
+}
 
- interface ModifiedToolArgs {
+interface ModifiedToolArgs {
     summary?: string;
     start_time?: string;
     end_time?: string;
@@ -125,20 +123,9 @@
     assets_data?: { name: string; value: number }[];
     liabilities_data?: { name: string; value: number }[];
     report_date?: string;
- }
+}
 
- interface ActionModalManagerProps {
-    modalState: ActionModalState | null;
-    onModalAction: (
-        status: 'confirmed' | 'cancelled',
-        modifiedArgs?: ModifiedToolArgs,
-        originalModalState?: ActionModalState
-    ) => void;
-    t: (key: string, options?: Record<string, any>) => string;
-    modalBg: string;
- }
-
- const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t, modalBg }) => {
+const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onModalAction, t, modalBg }) => {
     if (!modalState) return null;
 
     const modalPropsFromTool = modalState.result || {};
@@ -205,9 +192,9 @@
             t={t}
         />
     );
- };
+};
 
- export default function CiroPage() {
+export default function CiroPage() {
     const { darkMode } = useDarkMode();
     const { user, isLoaded } = useUser();
     const { t } = useLanguage();
@@ -220,21 +207,14 @@
     const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
     const [loading, setLoading] = useState(false);
     const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
-    const inputRef = useRef<HTMLTextAreaElement>(null);
-    const fileInputRef = useRef<HTMLInputElement>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
     const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
     const abortControllerRef = useRef<AbortController | null>(null);
 
-    const [isHoveringProTools, setIsHoveringProTools] = useState(false);
     const [isMobile, setIsMobile] = useState(false);
     const [showMobileSidebar, setShowMobileSidebar] = useState(false);
-    const [showAttachModal, setShowAttachModal] = useState(false);
     const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
-    const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
-    const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
     const [selectedImage, setSelectedImage] = useState<string | null>(null);
-    const [inputValue, setInputValue] = useState('');
 
     // Estado para la regeneración
     const [regeneratingMessage, setRegeneratingMessage] = useState<{ id: number; content: string } | null>(null);
@@ -243,7 +223,6 @@
     const [isInputCentered, setIsInputCentered] = useState(messages.length === 0);
     const [hasSentFirstMessage, setHasSentFirstMessage] = useState(false);
     const [displayedUserName, setDisplayedUserName] = useState<string | null>(null);
-
 
     // Opciones de mensajes de bienvenida con sus pesos
     const welcomeMessages = [
@@ -271,7 +250,6 @@
 
     const initialWelcomeMessage = useRef<string | null>(null);
 
-    // Efecto para cargar el nombre de usuario
     useEffect(() => {
         const loadUserName = async () => {
             if (isLoaded && user?.id) {
@@ -306,7 +284,6 @@
         loadUserName();
     }, [isLoaded, user]);
 
-    // Generar el mensaje de bienvenida solo una vez cuando el nombre de usuario esté disponible
     useEffect(() => {
         if (isLoaded && initialWelcomeMessage.current === null) {
             initialWelcomeMessage.current = getRandomWelcomeMessage();
@@ -315,18 +292,13 @@
 
     const primaryColor = '#3B82F6';
     const ciroGradient = 'linear-gradient(135deg, #3B82F6, #60A5FA)';
-    const accentColor = darkMode ? '#2563EB' : '#1D4ED8';
     const userBubbleBg = ciroGradient;
     const userBubbleText = '#fff';
-    const assistantBubbleBg = 'transparent';
     const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
-    const assistantBubbleShadow = 'none';
     const pageBg = darkMode ? '#171717' : '#F9FAFB';
-    const sidebarBg = darkMode ? '#1F1F1F' : '#F3F4F6';
     const textColor = darkMode ? '#E0E0E0' : '#374151';
     const borderColor = darkMode ? '#333333' : '#D1D5DB';
     const modalBg = darkMode ? '#2d3748' : '#fff';
-    const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
     const userIconColor = darkMode ? '#888888' : '#777777';
 
     useEffect(() => {
@@ -344,7 +316,6 @@
         };
     }, []);
 
-    // Controla la animación de la barra de entrada y la visibilidad del mensaje inicial
     useEffect(() => {
         if (messages.length > 0) {
             setIsInputCentered(false);
@@ -355,7 +326,6 @@
         }
     }, [messages.length]);
 
-    // Lógica de scroll
     useEffect(() => {
         const scrollContainer = scrollRef.current;
         if (scrollContainer && !isInputCentered) {
@@ -399,52 +369,163 @@
             console.error('❌ Error de red o al procesar la respuesta al guardar en Brain:', err);
         }
     };
+    
+    // Función de envío de mensajes, ahora recibe los datos limpios del hijo
+    const handleSubmit = async (value: string, files: File[]) => {
+        const trimmedValue = value || '';
+        if (!trimmedValue && files.length === 0) return;
+        if (!isLoaded || !user || !user.id) {
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
+            return;
+        }
 
-    const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const files = Array.from(e.target.files || []);
-        let newFiles = [...attachedFiles];
-        let newPreviews = [...attachedFilePreviews];
-        for (const file of files) {
-            if (newFiles.length >= 3) {
-                alert(t('ciroPage.maxFilesWarning') || 'You can only attach up to 3 files.');
-                break;
+        if (!hasSentFirstMessage) {
+            setHasSentFirstMessage(true);
+        }
+        setIsInputCentered(false);
+
+        const currentUserId = user.id;
+        let userMessage: ChatMessageWithFile;
+        const contentParts: ContentPart[] = [];
+        const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
+        const filesToSend: { base64: string; name: string; type: string; }[] = [];
+
+        if (trimmedValue) {
+            contentParts.push({ type: 'text', text: trimmedValue });
+        }
+        
+        if (files.length > 0) {
+            const fileReadingPromises = files.map(file => {
+                return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onloadend = () => {
+                        const base64Content = reader.result as string;
+                        resolve({
+                            base64: base64Content,
+                            name: file.name,
+                            type: file.type,
+                            previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
+                        });
+                    };
+                    reader.onerror = reject;
+                    reader.readAsDataURL(file);
+                });
+            });
+            try {
+                const resolvedFiles = await Promise.all(fileReadingPromises);
+                resolvedFiles.forEach(fileData => {
+                    filesToSend.push({
+                        base64: fileData.base64,
+                        name: fileData.name,
+                        type: fileData.type,
+                    });
+                    messageFileAttachments.push({
+                        name: fileData.name,
+                        type: fileData.type,
+                        previewUrl: fileData.previewUrl,
+                    });
+                });
+            } catch (err) {
+                console.error("❌ Error leyendo los archivos adjuntos:", err);
+                setLoading(false);
+                return;
             }
-            newFiles.push(file);
-            if (file.type.startsWith('image/')) {
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                    newPreviews.push(reader.result as string);
-                    setAttachedFilePreviews([...newPreviews]);
-                };
-                reader.readAsDataURL(file);
+        }
+
+        userMessage = {
+            role: 'user',
+            content: contentParts,
+            fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
+        };
+
+        setMessages(prev => [...prev, userMessage]);
+        setLoading(true);
+        setStreamingAssistantText(null);
+        let accumulatedContent = '';
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+
+        try {
+            const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase()).map(m => ({
+                role: m.role,
+                content: typeof m.content === 'string' ? m.content : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+            }));
+            const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
+                prompt: trimmedValue,
+                userId: currentUserId,
+                history: prevHistory,
+            };
+            if (filesToSend.length > 0) {
+                body.files = filesToSend;
+            }
+            const res = await fetch('/api/ciro', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+                signal: controller.signal,
+            });
+
+            if (!res.ok) {
+                let errorData;
+                try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+                throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+            }
+            
+            const contentType = res.headers.get('content-type');
+            if (contentType && contentType.includes('application/json')) {
+                const actionResponse: ActionModalState = await res.json();
+                setShowActionModal(actionResponse);
+                setLoading(false);
+                return;
             } else {
-                newPreviews.push('');
+                const reader = res.body!.getReader();
+                const decoder = new TextDecoder();
+                const readStream = async () => {
+                    try {
+                        while (true) {
+                            const { done, value } = await reader.read();
+                            if (done) break;
+                            const chunk = decoder.decode(value, { stream: true });
+                            accumulatedContent += chunk;
+                            setStreamingAssistantText(accumulatedContent);
+                        }
+                    } catch (readError: any) {
+                        if (readError.name !== 'AbortError') throw readError;
+                    }
+                };
+                await readStream();
+                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
+                setStreamingAssistantText(null);
+                setLoading(false);
+                if (trimmedValue && trimmedValue.length > 8) {
+                    const summary = summarizeMessage(trimmedValue);
+                    setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+                }
             }
+        } catch (error: any) {
+            if (error.name === 'AbortError') {
+                if (accumulatedContent.trim().length > 0) {
+                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
+                } else {
+                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
+                }
+            } else {
+                console.error('❌ Error fetching stream:', error);
+                setMessages(prev => {
+                    const newMessages = [...prev];
+                    const errorKey = accumulatedContent.trim() ? 'ciroPage.processErrorPartial' : 'ciroPage.contactError';
+                    const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
+                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
+                    return newMessages;
+                });
+            }
+            setStreamingAssistantText(null);
+            setLoading(false);
+        } finally {
+            abortControllerRef.current = null;
         }
-        setAttachedFiles(newFiles);
     };
 
-    const handleAttachFile = (fileType: 'image' | 'drive' | 'web' | 'generate') => {
-        setShowAttachModal(false);
-        if (fileInputRef.current) {
-            fileInputRef.current.multiple = true;
-            switch (fileType) {
-                case 'image':
-                    fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
-                    fileInputRef.current.click();
-                    break;
-                case 'drive':
-                    alert('Función de "Añadir desde Drive" en desarrollo.');
-                    break;
-                case 'web':
-                    alert('Función de "Búsqueda por internet" en desarrollo.');
-                    break;
-                case 'generate':
-                    alert('Función de "Generar Imagen" en desarrollo.');
-                    break;
-            }
-        }
-    };
 
     const handleCancelResponse = () => {
         if (abortControllerRef.current) {
@@ -457,15 +538,12 @@
             setMessages(prev => prev.map((msg, i) => i === regeneratingMessage.id ? { ...msg, content: regeneratingMessage.content } : msg));
         }
         const lastUserMessage = messages.findLast(m => m.role === 'user');
-        if (lastUserMessage && inputRef.current) {
+        // Aquí no se usa inputRef, ya que la lógica de la barra ahora está en CiroBar
+        if (lastUserMessage) {
             const userQueryText = typeof lastUserMessage.content === 'string'
                 ? lastUserMessage.content
                 : lastUserMessage.content.map(part => (part as { text: string }).text).join(' ');
-            setInputValue(userQueryText);
-            inputRef.current.value = userQueryText;
-            inputRef.current.style.height = 'auto';
-            inputRef.current.style.height = `${inputRef.current.scrollHeight}px`;
-            inputRef.current.focus();
+            // No establecemos el inputValue aquí, ya que CiroBar lo gestiona internamente
         }
     };
 
@@ -487,24 +565,11 @@
         const controller = new AbortController();
         abortControllerRef.current = controller;
         const filesToSendProcessed: { base64: string; name: string; type: string; }[] = [];
-        if (attachedFiles.length > 0) {
-            const fileReadingPromises = attachedFiles.map(file => {
-                return new Promise<{ base64: string; name: string; type: string; }>((resolve, reject) => {
-                    const reader = new FileReader();
-                    reader.onloadend = () => {
-                        resolve({
-                            base64: reader.result as string,
-                            name: file.name,
-                            type: file.type,
-                        });
-                    };
-                    reader.onerror = reject;
-                    reader.readAsDataURL(file);
-                });
-            });
-            const resolvedFiles = await Promise.all(fileReadingPromises);
-            filesToSendProcessed.push(...resolvedFiles);
-        }
+
+        // No hay acceso a attachedFiles aquí, ya que se movió a CiroBar.
+        // Si la lógica de adjuntos para modals es necesaria, habría que pasarla como prop.
+        // Por ahora, asumimos que no se adjuntan archivos en la respuesta del modal.
+
         try {
             const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase()).map(m => ({
                 role: m.role,
@@ -590,167 +655,10 @@
             setStreamingAssistantText(null);
             setLoading(false);
         } finally {
-            setAttachedFiles([]);
-            setAttachedFilePreviews([]);
             abortControllerRef.current = null;
         }
     };
 
-   const handleSubmit = async (value: string, files: File[]) => {
-    const trimmedValue = value || '';
-    if (!trimmedValue && files.length === 0) return;
-    if (!isLoaded || !user || !user.id) {
-        setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
-        return;
-    }
-
-    if (!hasSentFirstMessage) {
-        setHasSentFirstMessage(true);
-    }
-    setIsInputCentered(false);
-
-    const currentUserId = user.id;
-    let userMessage: ChatMessageWithFile;
-    const contentParts: ContentPart[] = [];
-    const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
-    const filesToSend: { base64: string; name: string; type: string; }[] = [];
-    if (trimmedValue) {
-        contentParts.push({ type: 'text', text: trimmedValue });
-    }
-
-    if (files.length > 0) {
-        const fileReadingPromises = files.map(file => {
-            return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                    const base64Content = reader.result as string;
-                    resolve({
-                        base64: base64Content,
-                        name: file.name,
-                        type: file.type,
-                        previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
-                    });
-                };
-                reader.onerror = reject;
-                reader.readAsDataURL(file);
-            });
-        });
-        try {
-            const resolvedFiles = await Promise.all(fileReadingPromises);
-            resolvedFiles.forEach(fileData => {
-                filesToSend.push({
-                    base64: fileData.base64,
-                    name: fileData.name,
-                    type: fileData.type,
-                });
-                messageFileAttachments.push({
-                    name: fileData.name,
-                    type: fileData.type,
-                    previewUrl: fileData.previewUrl,
-                });
-            });
-        } catch (err) {
-            console.error("❌ Error leyendo los archivos adjuntos:", err);
-            setLoading(false);
-            return;
-        }
-    }
-
-    userMessage = {
-        role: 'user',
-        content: contentParts,
-        fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
-    };
-    setMessages(prev => [...prev, userMessage]);
-    setAttachedFiles([]);
-    setAttachedFilePreviews([]);
-    setLoading(true);
-    setStreamingAssistantText(null);
-    let accumulatedContent = '';
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-    try {
-        const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase()).map(m => ({
-            role: m.role,
-            content: typeof m.content === 'string' ? m.content : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-        }));
-        const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
-            prompt: trimmedValue,
-            userId: currentUserId,
-            history: prevHistory,
-        };
-        if (filesToSend.length > 0) {
-            body.files = filesToSend;
-        }
-        const res = await fetch('/api/ciro', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-            signal: controller.signal,
-        });
-        if (!res.ok) {
-            let errorData;
-            try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
-            throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
-        }
-        const contentType = res.headers.get('content-type');
-        if (contentType && contentType.includes('application/json')) {
-            const actionResponse: ActionModalState = await res.json();
-            setShowActionModal(actionResponse);
-            setLoading(false);
-            return;
-        } else {
-            const reader = res.body!.getReader();
-            const decoder = new TextDecoder();
-            const readStream = async () => {
-                try {
-                    while (true) {
-                        const { done, value } = await reader.read();
-                        if (done) break;
-                        const chunk = decoder.decode(value, { stream: true });
-                        accumulatedContent += chunk;
-                        setStreamingAssistantText(accumulatedContent);
-                    }
-                } catch (readError: any) {
-                    if (readError.name !== 'AbortError') throw readError;
-                }
-            };
-            await readStream();
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
-            setStreamingAssistantText(null);
-            setLoading(false);
-            if (trimmedValue && trimmedValue.length > 8) {
-                const summary = summarizeMessage(trimmedValue);
-                setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
-            }
-        }
-    } catch (error: any) {
-        if (error.name === 'AbortError') {
-            if (accumulatedContent.trim().length > 0) {
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
-            } else {
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
-            }
-        } else {
-            console.error('❌ Error fetching stream:', error);
-            setMessages(prev => {
-                const newMessages = [...prev];
-                const errorKey = accumulatedContent.trim() ? 'ciroPage.processErrorPartial' : 'ciroPage.contactError';
-                const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
-                newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
-                return newMessages;
-            });
-        }
-        setStreamingAssistantText(null);
-        setLoading(false);
-    } finally {
-        setAttachedFiles([]);
-        setAttachedFilePreviews([]);
-        abortControllerRef.current = null;
-    }
-};
-
-    // FUNCIÓN CORREGIDA
     const handleRegenerateStream = async (messageId: number, contentToRegenerate: string) => {
         if (!user || !user.id) {
             console.error('Error: Usuario no autenticado para regenerar mensaje.');
@@ -784,20 +692,20 @@
             const originalUserPrompt = typeof originalUserMessage.content === 'string'
                 ? originalUserMessage.content
                 : originalUserMessage.content.map(part => (part as { text: string }).text).join(' ');
-    
+        
             const body: { prompt: string; userId: string; history: any[]; } = {
                 prompt: originalUserPrompt,
                 userId: user.id,
                 history: prevHistory,
             };
-    
+        
             const res = await fetch('/api/ciro', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
                 signal: controller.signal,
             });
-    
+        
             if (!res.ok) {
                 let errorData;
                 try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
@@ -855,18 +763,13 @@
         }
     };
     
-    // FIN DE LA FUNCIÓN CORREGIDA
-
     const handleNewChat = () => {
         setMessages([]);
         setHistoryItems([]);
         setStreamingAssistantText(null);
-        setAttachedFiles([]);
-        setAttachedFilePreviews([]);
         setSelectedImage(null);
         setShowActionModal(null);
         setRegeneratingMessage(null);
-        setInputValue('');
         if (abortControllerRef.current) {
             abortControllerRef.current.abort();
             abortControllerRef.current = null;
@@ -876,7 +779,7 @@
         }
         setIsInputCentered(true);
         setHasSentFirstMessage(false);
-        initialWelcomeMessage.current = getRandomWelcomeMessage(); // Regenerar el mensaje inicial
+        initialWelcomeMessage.current = getRandomWelcomeMessage();
     };
 
     const scrollToMessage = (index: number) => {
@@ -890,15 +793,11 @@
             }
         }
     };
+    
+    // Las funciones onFileChange, handleAttachFile, y los estados de archivos adjuntos
+    // ya no están en este componente. Han sido movidos a CiroBar.
 
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            if (!loading && !streamingAssistantText && !regeneratingMessage) {
-                handleSubmit(e as unknown as React.FormEvent);
-            }
-        }
-    };
+    // Las referencias inputRef y fileInputRef ya no son necesarias aquí.
 
     if (!isLoaded) {
         return (
@@ -922,14 +821,12 @@
     }
     const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
 
-    // Nuevo gradiente para el título en light mode
     const titleGradient = {
         background: 'linear-gradient(90deg, #001F54, #004AAD, #2E8BFF)',
         WebkitBackgroundClip: 'text',
         WebkitTextFillColor: 'transparent',
     };
     
-    // Frase de bienvenida dinámica
     const welcomeMessageText = initialWelcomeMessage.current;
     const dynamicMessage = welcomeMessageText
         ? (welcomeMessageText.includes("Me alegro de verte") || welcomeMessageText.includes("¿En qué puedo ayudar?")) && displayedUserName
@@ -950,16 +847,16 @@
                     </div>
                 )}
                 <CiroSidebar
-  assistantName={assistantName}
-  historyItems={historyItems}
-  handleNewChat={handleNewChat}
-  scrollToMessage={scrollToMessage}
-  isMobile={isMobile}
-  showMobileSidebar={showMobileSidebar}
-  setShowMobileSidebar={setShowMobileSidebar}
-  isLoaded={isLoaded}
-  user={user}
-/>
+                    assistantName={assistantName}
+                    historyItems={historyItems}
+                    handleNewChat={handleNewChat}
+                    scrollToMessage={scrollToMessage}
+                    isMobile={isMobile}
+                    showMobileSidebar={showMobileSidebar}
+                    setShowMobileSidebar={setShowMobileSidebar}
+                    isLoaded={isLoaded}
+                    user={user}
+                />
                 <section style={{ flex: 1, display: isMobile && showMobileSidebar ? 'none' : 'flex', flexDirection: 'column', padding: '2.5rem 3rem', paddingTop: isMobile ? '1rem' : '2.5rem', width: '100%', minWidth: 0, overflow: 'hidden', position: 'relative' }}>
                     
                     {/* Contenedor del mensaje inicial "Hola, soy Ciro" */}
@@ -1085,40 +982,40 @@
                                             position: 'relative'
                                         }}>
                                             <AnimatePresence>
-  {loading && streamingAssistantText === null && i === messages.length && (
-    <motion.div
-      initial={{ opacity: 0, scale: 0.5 }}
-      animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.5 }}
-      transition={{ duration: 0.3 }}
-      style={{
-        position: 'absolute',
-        zIndex: 2,
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center'
-      }}
-    >
-      <FidgetSpinner size={42} color={darkMode ? '#60A5FA' : '#3B82F6'} />
-    </motion.div>
-  )}
-</AnimatePresence>
-<motion.div
-  initial={{ scale: 1 }}
-  animate={{ scale: (loading || streamingAssistantText) && i === messages.length ? 0.75 : 1 }}
-  transition={{ 
-    duration: 0.8, 
-    type: "spring", 
-    stiffness: 80, 
-    damping: 15 
-  }}
-  style={{
-    position: 'absolute',
-    zIndex: 3
-  }}
->
-  <ImageNext src={CiroImage} alt="Ciro Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
-</motion.div>
+                                                {loading && streamingAssistantText === null && i === messages.length && (
+                                                    <motion.div
+                                                        initial={{ opacity: 0, scale: 0.5 }}
+                                                        animate={{ opacity: 1, scale: 1 }}
+                                                        exit={{ opacity: 0, scale: 0.5 }}
+                                                        transition={{ duration: 0.3 }}
+                                                        style={{
+                                                            position: 'absolute',
+                                                            zIndex: 2,
+                                                            display: 'flex',
+                                                            justifyContent: 'center',
+                                                            alignItems: 'center'
+                                                        }}
+                                                    >
+                                                        <FidgetSpinner size={42} color={darkMode ? '#60A5FA' : '#3B82F6'} />
+                                                    </motion.div>
+                                                )}
+                                            </AnimatePresence>
+                                            <motion.div
+                                                initial={{ scale: 1 }}
+                                                animate={{ scale: (loading || streamingAssistantText) && i === messages.length ? 0.75 : 1 }}
+                                                transition={{
+                                                    duration: 0.8,
+                                                    type: "spring",
+                                                    stiffness: 80,
+                                                    damping: 15
+                                                }}
+                                                style={{
+                                                    position: 'absolute',
+                                                    zIndex: 3
+                                                }}
+                                            >
+                                                <ImageNext src={CiroImage} alt="Ciro Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+                                            </motion.div>
                                         </div>
                                     )}
 
@@ -1271,21 +1168,21 @@
                                             )}
                                         </AnimatePresence>
                                         <motion.div
-  initial={{ scale: 1 }}
-  animate={{ scale: (loading || streamingAssistantText) ? 0.75 : 1 }}
-  transition={{ 
-      duration: 0.8, 
-      type: "spring", 
-      stiffness: 80, 
-      damping: 15 
-  }}
-  style={{
-      position: 'absolute',
-      zIndex: 3
-  }}
->
-  <ImageNext src={CiroImage} alt="Ciro Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
-</motion.div>
+                                            initial={{ scale: 1 }}
+                                            animate={{ scale: (loading || streamingAssistantText) ? 0.75 : 1 }}
+                                            transition={{
+                                                duration: 0.8,
+                                                type: "spring",
+                                                stiffness: 80,
+                                                damping: 15
+                                            }}
+                                            style={{
+                                                position: 'absolute',
+                                                zIndex: 3
+                                            }}
+                                        >
+                                            <ImageNext src={CiroImage} alt="Ciro Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+                                        </motion.div>
                                     </div>
                                     {/* Contenido del streaming o la animación de carga */}
                                     <div style={{
@@ -1307,21 +1204,24 @@
                             </div>
                         )}
                     </div>
+                    
+                    {/* El nuevo componente CiroBar reemplaza la barra de chat anterior */}
                     <CiroBar
-    darkMode={darkMode}
-    loading={loading}
-    streamingAssistantText={streamingAssistantText}
-    regeneratingMessage={regeneratingMessage}
-    isInputCentered={isInputCentered}
-    hasSentFirstMessage={hasSentFirstMessage}
-    isMobile={isMobile}
-    t={t}
-    onSendMessage={handleSubmit}
-    onCancelResponse={handleCancelResponse}
-/>
+                        loading={loading}
+                        streamingAssistantText={streamingAssistantText}
+                        regeneratingMessage={regeneratingMessage}
+                        isInputCentered={isInputCentered}
+                        hasSentFirstMessage={hasSentFirstMessage}
+                        isMobile={isMobile}
+                        t={t}
+                        onSendMessage={handleSubmit}
+                        onCancelResponse={handleCancelResponse}
+                    />
+
                 </section>
-                {/* Corrección: Pasamos la prop `modalBg` al componente `ActionModalManager` */}
+                
                 <ActionModalManager modalState={showActionModal} onModalAction={handleModalCloseAndAssistantResponse} t={t} modalBg={modalBg} />
+                
                 {selectedImage && (
                     <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.85)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 200, backdropFilter: 'blur(5px)', animation: 'fadeIn 0.3s forwards' }} onClick={() => setSelectedImage(null)}>
                         <style>{`@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } } @keyframes zoomIn { from { transform: scale(0.9); opacity: 0.8; } to { transform: scale(1); opacity: 1; } }`}</style>
@@ -1334,4 +1234,4 @@
             </div>
         </>
     );
- }
+}
