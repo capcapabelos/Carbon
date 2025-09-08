@@ -82,6 +82,7 @@ const SingleRingSpinner: React.FC<SingleRingSpinnerProps> = ({
         transition={{
           repeat: Infinity,
           times: timesArray,
+          //@ts-ignore
           ease: easeFunctions,
           duration: duration,
         }}
@@ -105,6 +106,7 @@ const SingleRingSpinner: React.FC<SingleRingSpinnerProps> = ({
           transition={{
             repeat: Infinity,
             times: timesArray,
+            //@ts-ignore
             ease: easeFunctions,
             duration: duration,
           }}
