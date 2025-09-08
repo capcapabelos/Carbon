@@ -18,6 +18,7 @@ import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import DriveLogo from '@/public/logos/drive.png';
+import EchoSidebar from '@/components/dashboard/EchoSidebar';
 
 // Componentes de Modales
 import CalendarEventModal from '@/components/dashboard/modals/CalendarEventModal';
@@ -948,46 +949,17 @@ export default function EchoPage() {
                         </button>
                     </div>
                 )}
-                <aside style={{ width: isMobile ? '100%' : '300px', minWidth: isMobile ? '100%' : '280px', height: '100%', position: isMobile ? 'fixed' : 'relative', top: 0, left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0', background: sidebarBg, padding: '2rem 1.5rem', display: 'flex', flexDirection: 'column', borderRight: isMobile ? 'none' : `1px solid ${borderColor}`, transition: 'left 0.3s ease', zIndex: 100, boxShadow: '0 0 20px rgba(0,0,0,0.3)', flexShrink: 0, overflowY: 'auto' }}>
-                    {isMobile && (
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
-                            <button onClick={() => setShowMobileSidebar(false)} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                                <ArrowLeft size={24} />
-                                <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{t('echoPage.historyTitle')}</span>
-                            </button>
-                        </div>
-                    )}
-                    <div>
-                        <div style={{ width: '100%', height: '160px', backgroundColor: darkMode ? '#262626' : '#FFFFFF', borderRadius: '1.25rem', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 600, fontSize: '1.1rem', color: darkMode ? '#A0A0A0' : '#6B7280', boxShadow: '0 4px 10px rgba(0,0,0,0.1)' }}>
-                            [ Echo Image Placeholder ]
-                        </div>
-                        <h2 style={{ fontSize: '1.75rem', fontWeight: 800, marginBottom: '0.5rem' }}>{assistantName}</h2>
-                        <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5 }}>{t('Asistente de Comunicación y Soporte')}</p>
-                        <button onClick={handleNewChat} style={{ marginTop: '2rem', marginBottom: '1rem', padding: '0.8rem 1.25rem', background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff', color: darkMode ? '#fff' : primaryColor, borderRadius: '0.75rem', border: `1px solid ${darkMode ? '#4a5568' : accentColor}`, fontWeight: 600, cursor: 'pointer', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', transition: 'all 0.2s ease', boxShadow: '0 2px 8px rgba(0,0,0,0.05)' }} onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)'; }} onMouseLeave={e => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)'; }}>
-                             {t('New chat')}
-                        </button>
-                    </div>
-                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', marginTop: '2rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-                            <h4 style={{ fontSize: '1rem', fontWeight: 700 }}>Echo Pro Tools</h4>
-                            <Link href="/dashboard/echo/protools" style={{ fontSize: '0.875rem', textDecoration: isHoveringProTools ? 'underline' : 'none', cursor: 'pointer', opacity: isHoveringProTools ? 1 : 0.8, transition: 'opacity 0.2s ease' }} onMouseEnter={() => setIsHoveringProTools(true)} onMouseLeave={() => setIsHoveringProTools(false)}>
-                                Ver Todo
-                            </Link>
-                        </div>
-                        <div style={{ flex: 1, overflowY: 'auto', paddingRight: '0.5rem', scrollbarWidth: 'thin', scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent` }}>
-                            <ul style={{ listStyle: 'none', padding: 0 }}>
-                                {historyItems.map((item, idx) => (
-                                    <li key={idx} style={{ marginBottom: '0.75rem' }}>
-                                        <button onClick={() => scrollToMessage(item.index)} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '0.6rem 0.75rem', background: 'none', border: 'none', borderRadius: '0.5rem', fontSize: '0.875rem', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', transition: 'background-color 0.2s ease' }} onMouseEnter={e => { e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }} onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; }}>
-                                            {item.summary}
-                                        </button>
-                                    </li>
-                                ))}
-                                {historyItems.length === 0 && (<p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>No hay historial de chat.</p>)}
-                            </ul>
-                        </div>
-                    </div>
-                </aside>
+                <EchoSidebar
+  assistantName={assistantName}
+  historyItems={historyItems}
+  handleNewChat={handleNewChat}
+  scrollToMessage={scrollToMessage}
+  isMobile={isMobile}
+  showMobileSidebar={showMobileSidebar}
+  setShowMobileSidebar={setShowMobileSidebar}
+  isLoaded={isLoaded}
+  user={user}
+/>
                 <section style={{ flex: 1, display: isMobile && showMobileSidebar ? 'none' : 'flex', flexDirection: 'column', padding: '2.5rem 3rem', paddingTop: isMobile ? '1rem' : '2.5rem', width: '100%', minWidth: 0, overflow: 'hidden', position: 'relative' }}>
                     
                     {/* Contenedor del mensaje inicial "Hola, soy Echo" y la imagen */}
