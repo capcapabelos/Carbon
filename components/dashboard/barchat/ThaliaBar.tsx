@@ -1,6 +1,6 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
-import { Send, Sparkles, Image, XCircle, Plus, Square, Paperclip, Globe } from 'lucide-react';
+import { Send, Square, Plus, Paperclip, Globe, Mic } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ImageNext from 'next/image';
 import DriveLogo from '@/public/logos/drive.png';
@@ -38,7 +38,7 @@ export default function ThaliaBar({
     const [showAttachModal, setShowAttachModal] = useState(false);
     const [inputValue, setInputValue] = useState('');
     const [isGeneratingImage, setIsGeneratingImage] = useState(false);
-    const [isSearchingWeb, setIsSearchingWeb] = useState(false); // Nuevo estado para "Búsqueda por internet"
+    const [isSearchingWeb, setIsSearchingWeb] = useState(false);
 
     const thaliaGradient = 'linear-gradient(135deg, #8B5CF6, #A78BFA)';
     const primaryColor = '#8B5CF6';
@@ -80,7 +80,7 @@ export default function ThaliaBar({
             switch (fileType) {
                 case 'image':
                     setIsGeneratingImage(false);
-                    setIsSearchingWeb(false); // Asegurarse de que no estamos en modo "Buscar"
+                    setIsSearchingWeb(false);
                     fileInputRef.current.accept = 'image/png, image/jpeg, image/gif, image/webp';
                     fileInputRef.current.click();
                     break;
@@ -93,13 +93,13 @@ export default function ThaliaBar({
                     setIsGeneratingImage(false);
                     setAttachedFiles([]);
                     setAttachedFilePreviews([]);
-                    setIsSearchingWeb(true); // Activar el modo "Buscar"
+                    setIsSearchingWeb(true);
                     break;
                 case 'generate':
                     setAttachedFiles([]);
                     setAttachedFilePreviews([]);
                     setIsGeneratingImage(true);
-                    setIsSearchingWeb(false); // Asegurarse de que no estamos en modo "Buscar"
+                    setIsSearchingWeb(false);
                     break;
             }
         }
@@ -117,11 +117,11 @@ export default function ThaliaBar({
             promptToSend = t('Generar imagen');
         }
         if (isSearchingWeb && !trimmedValue) {
-            promptToSend = t('Busca en internet'); // Prompt por defecto para búsqueda
+            promptToSend = t('Busca en internet');
         }
 
         onSendMessage(promptToSend, attachedFiles);
-        
+
         if (inputRef.current) {
             inputRef.current.value = '';
             inputRef.current.style.height = 'auto';
@@ -131,7 +131,7 @@ export default function ThaliaBar({
         setAttachedFilePreviews([]);
         setInputValue('');
         setIsGeneratingImage(false);
-        setIsSearchingWeb(false); // Restablecer el estado de búsqueda
+        setIsSearchingWeb(false);
     };
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -142,14 +142,12 @@ export default function ThaliaBar({
             }
         }
     };
-    
-    // Función para manejar la eliminación de un archivo
+
     const removeFile = (indexToRemove: number) => {
         setAttachedFiles(prev => prev.filter((_, index) => index !== indexToRemove));
         setAttachedFilePreviews(prev => prev.filter((_, index) => index !== indexToRemove));
     };
 
-    // Efecto para limpiar el estado cuando se cancela o finaliza la respuesta
     useEffect(() => {
         if (!loading && !streamingAssistantText && !regeneratingMessage) {
             setAttachedFiles([]);
@@ -165,6 +163,11 @@ export default function ThaliaBar({
         }
     }, [loading, streamingAssistantText, regeneratingMessage]);
 
+    const showSendButton = (inputValue.trim().length > 0 || attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb);
+    const showMicButton = !showSendButton;
+
+    const showPauseButton = loading || streamingAssistantText !== null || regeneratingMessage;
+    const showMicAfterStream = (!loading && streamingAssistantText === null && !regeneratingMessage);
 
     return (
         <motion.div
@@ -179,8 +182,8 @@ export default function ThaliaBar({
                 zIndex: 10,
             }}
         >
-            <motion.form 
-                onSubmit={handleSubmit} 
+            <motion.form
+                onSubmit={handleSubmit}
                 style={{
                     display: 'flex',
                     flexDirection: 'column',
@@ -208,12 +211,12 @@ export default function ThaliaBar({
                 <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, width: '100%' }}>
                     <AnimatePresence>
                         {(attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb) && (
-                            <motion.div 
+                            <motion.div
                                 style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', paddingLeft: '0.5rem', overflow: 'hidden' }}
                                 initial={{ height: 0, opacity: 0 }}
-                                animate={{ 
-                                    height: 'auto', 
-                                    opacity: 1, 
+                                animate={{
+                                    height: 'auto',
+                                    opacity: 1,
                                     marginTop: '0.25rem',
                                     marginBottom: '0.5rem'
                                 }}
@@ -221,22 +224,22 @@ export default function ThaliaBar({
                                 transition={{ duration: 0.3 }}
                             >
                                 {attachedFiles.map((file, index) => (
-                                    <motion.div 
-                                        key={`preview-${index}`} 
+                                    <motion.div
+                                        key={`preview-${index}`}
                                         initial={{ opacity: 0, scale: 0.8 }}
                                         animate={{ opacity: 1, scale: 1 }}
                                         exit={{ opacity: 0, scale: 0.8 }}
                                         transition={{ duration: 0.2 }}
-                                        style={{ 
-                                            display: 'flex', 
-                                            alignItems: 'center', 
-                                            padding: '0.4rem 0.6rem', 
-                                            gap: '0.5rem', 
-                                            backgroundColor: darkMode ? '#2d3748' : '#fff', 
-                                            border: `1px solid ${modalBorder}`, 
-                                            borderRadius: '0.5rem', 
-                                            maxWidth: '100%', 
-                                            boxShadow: '0 2px 8px rgba(0,0,0,0.1)' 
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            padding: '0.4rem 0.6rem',
+                                            gap: '0.5rem',
+                                            backgroundColor: darkMode ? '#2d3748' : '#fff',
+                                            border: `1px solid ${modalBorder}`,
+                                            borderRadius: '0.5rem',
+                                            maxWidth: '100%',
+                                            boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
                                         }}
                                     >
                                         {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
@@ -245,10 +248,10 @@ export default function ThaliaBar({
                                             <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
                                         )}
                                         <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
-                                        <button 
-                                            type="button" 
-                                            onClick={() => removeFile(index)} 
-                                            style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }} 
+                                        <button
+                                            type="button"
+                                            onClick={() => removeFile(index)}
+                                            style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
                                             title="Remove attachment"
                                         >
                                             <XCircle size={14} />
@@ -388,40 +391,99 @@ export default function ThaliaBar({
                                 onKeyDown={handleKeyDown}
                             />
                         </div>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                if (loading || streamingAssistantText !== null || regeneratingMessage) {
-                                    onCancelResponse();
-                                } else {
-                                    handleSubmit({ preventDefault: () => { } } as React.FormEvent);
-                                }
-                            }}
-                            disabled={!!regeneratingMessage}
-                            style={{
-                                background: thaliaGradient,
-                                color: '#fff',
-                                border: 'none',
-                                padding: '0.8rem',
-                                borderRadius: '50%',
-                                width: '48px',
-                                height: '48px',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                cursor: !!regeneratingMessage ? 'not-allowed' : 'pointer',
-                                boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
-                                transition: 'all 0.2s ease',
-                                flexShrink: 0,
-                                marginBottom: '0.2rem'
-                            }}
-                            onMouseEnter={e => { if (!regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
-                            onMouseLeave={e => { if (!regeneratingMessage) e.currentTarget.style.transform = 'scale(1)'; }}
-                            onMouseDown={e => { if (!regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)'; }}
-                            onMouseUp={e => { if (!regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
-                        >
-                            {loading || streamingAssistantText !== null || regeneratingMessage ? (<Square size={22} fill="white" strokeWidth={0} />) : (<Send size={22} />)}
-                        </button>
+                        <AnimatePresence mode="wait">
+                            {showPauseButton ? (
+                                <motion.button
+                                    key="pause"
+                                    initial={{ opacity: 0, scale: 0.8 }}
+                                    animate={{ opacity: 1, scale: 1 }}
+                                    exit={{ opacity: 0, scale: 0.8 }}
+                                    transition={{ duration: 0.2 }}
+                                    type="button"
+                                    onClick={onCancelResponse}
+                                    disabled={!!regeneratingMessage}
+                                    style={{
+                                        background: thaliaGradient,
+                                        color: '#fff',
+                                        border: 'none',
+                                        padding: '0.8rem',
+                                        borderRadius: '50%',
+                                        width: '48px',
+                                        height: '48px',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        cursor: 'pointer',
+                                        boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+                                        transition: 'all 0.2s ease',
+                                        flexShrink: 0,
+                                        marginBottom: '0.2rem'
+                                    }}
+                                >
+                                    <Square size={22} fill="white" strokeWidth={0} />
+                                </motion.button>
+                            ) : showSendButton ? (
+                                <motion.button
+                                    key="send"
+                                    initial={{ opacity: 0, scale: 0.8 }}
+                                    animate={{ opacity: 1, scale: 1 }}
+                                    exit={{ opacity: 0, scale: 0.8 }}
+                                    transition={{ duration: 0.2 }}
+                                    type="submit"
+                                    style={{
+                                        background: thaliaGradient,
+                                        color: '#fff',
+                                        border: 'none',
+                                        padding: '0.8rem',
+                                        borderRadius: '50%',
+                                        width: '48px',
+                                        height: '48px',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        cursor: 'pointer',
+                                        boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+                                        transition: 'all 0.2s ease',
+                                        flexShrink: 0,
+                                        marginBottom: '0.2rem'
+                                    }}
+                                    onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.05)'}
+                                    onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
+                                    onMouseDown={e => e.currentTarget.style.transform = 'scale(0.95)'}
+                                    onMouseUp={e => e.currentTarget.style.transform = 'scale(1.05)'}
+                                >
+                                    <Send size={22} />
+                                </motion.button>
+                            ) : (
+                                <motion.button
+                                    key="mic"
+                                    initial={{ opacity: 0, scale: 0.8 }}
+                                    animate={{ opacity: 1, scale: 1 }}
+                                    exit={{ opacity: 0, scale: 0.8 }}
+                                    transition={{ duration: 0.2 }}
+                                    type="button"
+                                    style={{
+                                        background: 'none',
+                                        color: textColor,
+                                        border: 'none',
+                                        padding: '0.6rem',
+                                        borderRadius: '50%',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        cursor: 'pointer',
+                                        transition: 'background-color 0.2s ease',
+                                        flexShrink: 0,
+                                        marginBottom: '0.4rem'
+                                    }}
+                                    onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+                                    onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                                    title="Voice input"
+                                >
+                                    <Mic size={24} />
+                                </motion.button>
+                            )}
+                        </AnimatePresence>
                     </div>
                 </div>
             </motion.form>
@@ -459,43 +521,43 @@ export default function ThaliaBar({
                             }}
                         /> Añadir desde Drive
                     </button>
-                    <button 
-                        onClick={() => handleAttachFile('web')} 
-                        style={{ 
-                            display: 'flex', 
-                            alignItems: 'center', 
-                            gap: '0.75rem', 
-                            padding: '0.6rem 0.8rem', 
-                            borderRadius: '1rem', 
-                            border: 'none', 
-                            background: 'none', 
-                            color: textColor, 
-                            fontSize: '0.95rem', 
-                            cursor: 'pointer', 
-                            transition: 'background-color 0.2s ease' 
-                        }} 
-                        onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} 
+                    <button
+                        onClick={() => handleAttachFile('web')}
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.75rem',
+                            padding: '0.6rem 0.8rem',
+                            borderRadius: '1rem',
+                            border: 'none',
+                            background: 'none',
+                            color: textColor,
+                            fontSize: '0.95rem',
+                            cursor: 'pointer',
+                            transition: 'background-color 0.2s ease'
+                        }}
+                        onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
                         onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
                     >
                         <Globe size={20} /> Búsqueda por internet
                     </button>
-                    <button 
-                        onClick={() => handleAttachFile('generate')} 
+                    <button
+                        onClick={() => handleAttachFile('generate')}
                         disabled={attachedFiles.length > 0 || isGeneratingImage}
-                        style={{ 
-                            display: 'flex', 
-                            alignItems: 'center', 
-                            gap: '0.75rem', 
-                            padding: '0.6rem 0.8rem', 
-                            borderRadius: '1rem', 
-                            border: 'none', 
-                            background: 'none', 
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.75rem',
+                            padding: '0.6rem 0.8rem',
+                            borderRadius: '1rem',
+                            border: 'none',
+                            background: 'none',
                             color: attachedFiles.length > 0 || isGeneratingImage ? (darkMode ? '#6b7280' : '#d1d5db') : textColor,
-                            fontSize: '0.95rem', 
-                            cursor: attachedFiles.length > 0 || isGeneratingImage ? 'not-allowed' : 'pointer', 
-                            transition: 'background-color 0.2s ease' 
-                        }} 
-                        onMouseEnter={e => { if (!(attachedFiles.length > 0 || isGeneratingImage)) e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }} 
+                            fontSize: '0.95rem',
+                            cursor: attachedFiles.length > 0 || isGeneratingImage ? 'not-allowed' : 'pointer',
+                            transition: 'background-color 0.2s ease'
+                        }}
+                        onMouseEnter={e => { if (!(attachedFiles.length > 0 || isGeneratingImage)) e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }}
                         onMouseLeave={e => { if (!(attachedFiles.length > 0 || isGeneratingImage)) e.currentTarget.style.backgroundColor = 'transparent'; }}
                     >
                         <Image size={20} /> Generar Imagen
