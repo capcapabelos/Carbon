@@ -1,6 +1,6 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
-import { Send, Sparkles, Image, XCircle, Plus, Square, Paperclip, Globe } from 'lucide-react';
+import { Send, Sparkles, Plus, Paperclip, Globe, Mic, XCircle, Image as ImageIcon, Square } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ImageNext from 'next/image';
 import DriveLogo from '@/public/logos/drive.png';
@@ -44,6 +44,7 @@ export default function TariqBar({
     const primaryColor = '#C5B358';
     const borderColor = darkMode ? '#333333' : '#D1D5DB';
     const textColor = darkMode ? '#E0E0E0' : '#374151';
+    const darkGreyAccent = '#A0AEC0';
     const modalBg = darkMode ? '#2d3748' : '#fff';
     const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
     const imageTagBg = darkMode ? '#4a5568' : '#e0f2fe';
@@ -123,7 +124,7 @@ export default function TariqBar({
         }
 
         onSendMessage(promptToSend, attachedFiles);
-        
+
         if (inputRef.current) {
             inputRef.current.value = '';
             inputRef.current.style.height = 'auto';
@@ -144,14 +145,12 @@ export default function TariqBar({
             }
         }
     };
-    
-    // Función para manejar la eliminación de un archivo
+
     const removeFile = (indexToRemove: number) => {
         setAttachedFiles(prev => prev.filter((_, index) => index !== indexToRemove));
         setAttachedFilePreviews(prev => prev.filter((_, index) => index !== indexToRemove));
     };
 
-    // Sincroniza el input con el mensaje de usuario después de una cancelación o al regenerar
     useEffect(() => {
         if (!loading && !streamingAssistantText && !regeneratingMessage) {
             setAttachedFiles([]);
@@ -167,346 +166,409 @@ export default function TariqBar({
         }
     }, [loading, streamingAssistantText, regeneratingMessage]);
 
+    const showSendButton = (inputValue.trim().length > 0 || attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb);
+    const showPauseButton = loading || streamingAssistantText !== null || regeneratingMessage;
 
     return (
-        <>
-            <motion.div
-                initial={{ y: 0 }}
-                animate={{
-                    y: isInputCentered ? (isMobile ? -250 : -200) : 0,
-                }}
-                transition={{ type: "spring", stiffness: 100, damping: 20 }}
+        <motion.div
+            initial={{ y: 0 }}
+            animate={{
+                y: isInputCentered ? (isMobile ? -250 : -200) : 0,
+            }}
+            transition={{ type: "spring", stiffness: 100, damping: 20 }}
+            style={{
+                flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', position: 'relative',
+                marginTop: 'auto',
+                zIndex: 10,
+            }}
+        >
+            <motion.form
+                onSubmit={handleSubmit}
                 style={{
-                    flexShrink: 0, padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', position: 'relative',
-                    marginTop: 'auto',
-                    zIndex: 10,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    width: isMobile ? '95%' : '60%',
+                    maxWidth: '800px',
+                    borderRadius: '2rem',
+                    border: `1px solid ${borderColor}`,
+                    boxShadow: '0 4px 15px rgba(0,0,0,0.1)',
+                    padding: '0.25rem',
+                    background: darkMode ? '#2d3748' : '#fff',
+                    justifyContent: 'space-between',
+                    boxSizing: 'border-box'
+                }}
+                animate={{
+                    paddingTop: (attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb) ? '0.75rem' : '0.25rem',
+                }}
+                transition={{
+                    type: "spring",
+                    stiffness: 200,
+                    damping: 25,
                 }}
             >
-                <motion.form 
-                    onSubmit={handleSubmit} 
-                    style={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                        width: isMobile ? '95%' : '60%',
-                        maxWidth: '800px',
-                        borderRadius: '2rem',
-                        border: `1px solid ${borderColor}`,
-                        boxShadow: '0 4px 15px rgba(0,0,0,0.1)',
-                        padding: '0.25rem',
-                        background: darkMode ? '#2d3748' : '#fff',
-                        justifyContent: 'space-between',
-                        boxSizing: 'border-box'
-                    }}
-                    animate={{
-                        paddingTop: (attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb) ? '0.75rem' : '0.25rem',
-                    }}
-                    transition={{
-                        type: "spring",
-                        stiffness: 200,
-                        damping: 25,
-                    }}
-                >
-                    <input type="file" ref={fileInputRef} onChange={onFileChange} style={{ display: 'none' }} multiple />
-                    <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, width: '100%' }}>
-                        <AnimatePresence>
-                            {(attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb) && (
-                                <motion.div 
-                                    style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', paddingLeft: '0.5rem', overflow: 'hidden' }}
-                                    initial={{ height: 0, opacity: 0 }}
-                                    animate={{ 
-                                        height: 'auto', 
-                                        opacity: 1, 
-                                        marginTop: '0.25rem',
-                                        marginBottom: '0.5rem'
-                                    }}
-                                    exit={{ height: 0, opacity: 0 }}
-                                    transition={{ duration: 0.3 }}
-                                >
-                                    {attachedFiles.map((file, index) => (
-                                        <motion.div 
-                                            key={`preview-${index}`} 
-                                            initial={{ opacity: 0, scale: 0.8 }}
-                                            animate={{ opacity: 1, scale: 1 }}
-                                            exit={{ opacity: 0, scale: 0.8 }}
-                                            transition={{ duration: 0.2 }}
-                                            style={{ 
-                                                display: 'flex', 
-                                                alignItems: 'center', 
-                                                padding: '0.4rem 0.6rem', 
-                                                gap: '0.5rem', 
-                                                backgroundColor: darkMode ? '#2d3748' : '#fff', 
-                                                border: `1px solid ${modalBorder}`, 
-                                                borderRadius: '0.5rem', 
-                                                maxWidth: '100%', 
-                                                boxShadow: '0 2px 8px rgba(0,0,0,0.1)' 
-                                            }}
-                                        >
-                                            {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
-                                                <img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />
-                                            ) : (
-                                                <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
-                                            )}
-                                            <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
-                                            <button 
-                                                type="button" 
-                                                onClick={() => removeFile(index)} 
-                                                style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }} 
-                                                title="Remove attachment"
-                                            >
-                                                <XCircle size={14} />
-                                            </button>
-                                        </motion.div>
-                                    ))}
-                                    {isGeneratingImage && (
-                                        <motion.div
-                                            key="generate-image-tag"
-                                            initial={{ opacity: 0, scale: 0.8 }}
-                                            animate={{ opacity: 1, scale: 1 }}
-                                            exit={{ opacity: 0, scale: 0.8 }}
-                                            transition={{ duration: 0.2 }}
-                                            style={{
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                padding: '0.4rem 0.6rem',
-                                                gap: '0.5rem',
-                                                backgroundColor: imageTagBg,
-                                                border: `1px solid ${darkMode ? '#6366f1' : '#93c5fd'}`,
-                                                borderRadius: '0.5rem',
-                                                maxWidth: '100%',
-                                                boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
-                                            }}
-                                        >
-                                            <Image size={18} style={{ flexShrink: 0, color: imageTagColor }} />
-                                            <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem', color: imageTagColor }}>
-                                                {t('Imagen')}
-                                            </span>
-                                            <button
-                                                type="button"
-                                                onClick={() => setIsGeneratingImage(false)}
-                                                style={{ background: 'none', border: 'none', color: imageTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
-                                                title="Remove image generation"
-                                            >
-                                                <XCircle size={14} />
-                                            </button>
-                                        </motion.div>
-                                    )}
-                                    {isSearchingWeb && (
-                                        <motion.div
-                                            key="search-web-tag"
-                                            initial={{ opacity: 0, scale: 0.8 }}
-                                            animate={{ opacity: 1, scale: 1 }}
-                                            exit={{ opacity: 0, scale: 0.8 }}
-                                            transition={{ duration: 0.2 }}
-                                            style={{
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                padding: '0.4rem 0.6rem',
-                                                gap: '0.5rem',
-                                                backgroundColor: searchTagBg,
-                                                border: `1px solid ${darkMode ? '#6366f1' : '#93c5fd'}`,
-                                                borderRadius: '0.5rem',
-                                                maxWidth: '100%',
-                                                boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
-                                            }}
-                                        >
-                                            <Globe size={18} style={{ flexShrink: 0, color: searchTagColor }} />
-                                            <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem', color: searchTagColor }}>
-                                                {t('Busca')}
-                                            </span>
-                                            <button
-                                                type="button"
-                                                onClick={() => setIsSearchingWeb(false)}
-                                                style={{ background: 'none', border: 'none', color: searchTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
-                                                title="Remove web search"
-                                            >
-                                                <XCircle size={14} />
-                                            </button>
-                                        </motion.div>
-                                    )}
-                                </motion.div>
-                            )}
-                        </AnimatePresence>
-                        <div style={{ display: 'flex', alignItems: 'flex-end', width: '100%', padding: '0 0.5rem' }}>
-                            <button
-                                type="button"
-                                onClick={() => setShowAttachModal(!showAttachModal)}
-                                style={{
-                                    background: 'none',
-                                    border: 'none',
-                                    color: textColor,
-                                    padding: '0.6rem',
-                                    borderRadius: '50%',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    cursor: 'pointer',
-                                    transition: 'background-color 0.2s ease',
-                                    flexShrink: 0,
-                                    marginBottom: '0.4rem'
+                <input type="file" ref={fileInputRef} onChange={onFileChange} style={{ display: 'none' }} multiple />
+                <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, width: '100%' }}>
+                    <AnimatePresence>
+                        {(attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb) && (
+                            <motion.div
+                                style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', paddingLeft: '0.5rem', overflow: 'hidden' }}
+                                initial={{ height: 0, opacity: 0 }}
+                                animate={{
+                                    height: 'auto',
+                                    opacity: 1,
+                                    marginTop: '0.25rem',
+                                    marginBottom: '0.5rem'
                                 }}
-                                onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-                                onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-                                title="Attach file"
+                                exit={{ height: 0, opacity: 0 }}
+                                transition={{ duration: 0.3 }}
                             >
-                                <Plus size={24} />
-                            </button>
-                            <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0.5rem' }}>
-                                {inputValue.trim().length === 0 && !isGeneratingImage && !isSearchingWeb && (
-                                    <span style={{ fontSize: '1rem', color: textColor, opacity: 0.7, position: 'absolute', left: '0', pointerEvents: 'none', paddingLeft: '0.5rem', transition: 'opacity 0.2s ease' }}>
-                                        {t('Pregunta a Tariq')}
-                                    </span>
+                                {attachedFiles.map((file, index) => (
+                                    <motion.div
+                                        key={`preview-${index}`}
+                                        initial={{ opacity: 0, scale: 0.8 }}
+                                        animate={{ opacity: 1, scale: 1 }}
+                                        exit={{ opacity: 0, scale: 0.8 }}
+                                        transition={{ duration: 0.2 }}
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            padding: '0.4rem 0.6rem',
+                                            gap: '0.5rem',
+                                            backgroundColor: darkMode ? '#2d3748' : '#fff',
+                                            border: `1px solid ${modalBorder}`,
+                                            borderRadius: '0.5rem',
+                                            maxWidth: '100%',
+                                            boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
+                                        }}
+                                    >
+                                        {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
+                                            <img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />
+                                        ) : (
+                                            <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
+                                        )}
+                                        <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => removeFile(index)}
+                                            style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
+                                            title="Remove attachment"
+                                        >
+                                            <XCircle size={14} />
+                                        </button>
+                                    </motion.div>
+                                ))}
+                                {isGeneratingImage && (
+                                    <motion.div
+                                        key="generate-image-tag"
+                                        initial={{ opacity: 0, scale: 0.8 }}
+                                        animate={{ opacity: 1, scale: 1 }}
+                                        exit={{ opacity: 0, scale: 0.8 }}
+                                        transition={{ duration: 0.2 }}
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            padding: '0.4rem 0.6rem',
+                                            gap: '0.5rem',
+                                            backgroundColor: imageTagBg,
+                                            border: `1px solid ${darkMode ? '#6366f1' : '#93c5fd'}`,
+                                            borderRadius: '0.5rem',
+                                            maxWidth: '100%',
+                                            boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
+                                        }}
+                                    >
+                                        <ImageIcon size={18} style={{ flexShrink: 0, color: imageTagColor }} />
+                                        <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem', color: imageTagColor }}>
+                                            {t('Imagen')}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsGeneratingImage(false)}
+                                            style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : imageTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
+                                            title="Remove image generation"
+                                        >
+                                            <XCircle size={14} />
+                                        </button>
+                                    </motion.div>
                                 )}
-                                <textarea
-                                    ref={inputRef}
-                                    name="msg"
-                                    placeholder=""
-                                    value={inputValue}
-                                    disabled={loading || !!regeneratingMessage}
-                                    rows={1}
-                                    style={{
-                                        width: '100%',
-                                        flex: 1,
-                                        padding: '0.8rem 0',
-                                        borderRadius: '1.5rem',
-                                        border: 'none',
-                                        fontSize: '1rem',
-                                        backgroundColor: 'transparent',
-                                        color: textColor,
-                                        outline: 'none',
-                                        resize: 'none',
-                                        minHeight: '2.4rem',
-                                        maxHeight: '150px',
-                                        overflowY: 'auto',
-                                        scrollbarWidth: 'thin',
-                                        scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
-                                        textAlign: 'left'
-                                    }}
-                                    onInput={(e) => {
-                                        const target = e.target as HTMLTextAreaElement;
-                                        setInputValue(target.value);
-                                        target.style.height = 'auto';
-                                        target.style.height = `${target.scrollHeight}px`;
-                                    }}
-                                    onKeyDown={handleKeyDown}
-                                />
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    if (loading || streamingAssistantText !== null || regeneratingMessage) {
-                                        onCancelResponse();
-                                    } else {
-                                        handleSubmit({ preventDefault: () => { } } as React.FormEvent);
-                                    }
-                                }}
-                                disabled={!!regeneratingMessage}
-                                style={{
-                                    background: tariqGradient,
-                                    color: '#fff',
-                                    border: 'none',
-                                    padding: '0.8rem',
-                                    borderRadius: '50%',
-                                    width: '48px',
-                                    height: '48px',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    cursor: !!regeneratingMessage ? 'not-allowed' : 'pointer',
-                                    boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
-                                    transition: 'all 0.2s ease',
-                                    flexShrink: 0,
-                                    marginBottom: '0.2rem'
-                                }}
-                                onMouseEnter={e => { if (!regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
-                                onMouseLeave={e => { if (!regeneratingMessage) e.currentTarget.style.transform = 'scale(1)'; }}
-                                onMouseDown={e => { if (!regeneratingMessage) e.currentTarget.style.transform = 'scale(0.95)'; }}
-                                onMouseUp={e => { if (!regeneratingMessage) e.currentTarget.style.transform = 'scale(1.05)'; }}
-                            >
-                                {loading || streamingAssistantText !== null || regeneratingMessage ? (<Square size={22} fill="white" strokeWidth={0} />) : (<Send size={22} />)}
-                            </button>
-                        </div>
-                    </div>
-                </motion.form>
-                {showAttachModal && (
-                    <div style={{ position: 'absolute', bottom: 'calc(100% - 10px)', left: isMobile ? '2.5%' : '15%', transform: isMobile ? 'none' : 'translateX(0)', backgroundColor: modalBg, border: `1px solid ${modalBorder}`, borderRadius: '1.5rem', boxShadow: '0 4px 15px rgba(0,0,0,0.2)', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', zIndex: 101, minWidth: '160px', animation: 'fadeInUp 0.3s forwards' }}>
-                        <style>{`@keyframes fadeInUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }`}</style>
-                        <button onClick={() => handleAttachFile('image')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-                            <Image size={20} /> Insertar imagen
-                        </button>
+                                {isSearchingWeb && (
+                                    <motion.div
+                                        key="search-web-tag"
+                                        initial={{ opacity: 0, scale: 0.8 }}
+                                        animate={{ opacity: 1, scale: 1 }}
+                                        exit={{ opacity: 0, scale: 0.8 }}
+                                        transition={{ duration: 0.2 }}
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            padding: '0.4rem 0.6rem',
+                                            gap: '0.5rem',
+                                            backgroundColor: searchTagBg,
+                                            border: `1px solid ${darkMode ? '#6366f1' : '#93c5fd'}`,
+                                            borderRadius: '0.5rem',
+                                            maxWidth: '100%',
+                                            boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
+                                        }}
+                                    >
+                                        <Globe size={18} style={{ flexShrink: 0, color: searchTagColor }} />
+                                        <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem', color: searchTagColor }}>
+                                            {t('Busca')}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsSearchingWeb(false)}
+                                            style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : searchTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
+                                            title="Remove web search"
+                                        >
+                                            <XCircle size={14} />
+                                        </button>
+                                    </motion.div>
+                                )}
+                            </motion.div>
+                        )}
+                    </AnimatePresence>
+                    <div style={{ display: 'flex', alignItems: 'flex-end', width: '100%', padding: '0 0.5rem' }}>
                         <button
-                            onClick={() => handleAttachFile('drive')}
+                            type="button"
+                            onClick={() => setShowAttachModal(!showAttachModal)}
                             style={{
+                                background: 'none',
+                                border: 'none',
+                                color: darkMode ? darkGreyAccent : textColor,
+                                padding: '0.5rem',
+                                borderRadius: '50%',
                                 display: 'flex',
                                 alignItems: 'center',
-                                gap: '0.75rem',
-                                padding: '0.6rem 0.8rem',
-                                borderRadius: '1rem',
-                                border: 'none',
-                                background: 'none',
-                                color: textColor,
-                                fontSize: '0.95rem',
+                                justifyContent: 'center',
                                 cursor: 'pointer',
-                                transition: 'background-color 0.2s ease'
+                                transition: 'background-color 0.2s ease',
+                                flexShrink: 0,
+                                marginBottom: '0.2rem'
                             }}
                             onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
                             onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                            title="Attach file"
                         >
-                            <ImageNext
-                                src={DriveLogo}
-                                alt="Google Drive Logo"
+                            <Plus size={22} />
+                        </button>
+                        <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0.5rem' }}>
+                            {inputValue.trim().length === 0 && attachedFiles.length === 0 && !isGeneratingImage && !isSearchingWeb && (
+                                <span style={{ fontSize: '1rem', color: textColor, opacity: 0.7, position: 'absolute', left: '0', pointerEvents: 'none', paddingLeft: '0.5rem', transition: 'opacity 0.2s ease' }}>
+                                    {t('Pregunta a Tariq')}
+                                </span>
+                            )}
+                            <textarea
+                                ref={inputRef}
+                                name="msg"
+                                placeholder=""
+                                value={inputValue}
+                                disabled={loading || !!regeneratingMessage}
+                                rows={1}
                                 style={{
-                                    display: 'block',
-                                    maxWidth: '20px',
-                                    height: 'auto',
+                                    width: '100%',
+                                    flex: 1,
+                                    padding: '0.7rem 0',
+                                    borderRadius: '1.5rem',
+                                    border: 'none',
+                                    fontSize: '1rem',
+                                    backgroundColor: 'transparent',
+                                    color: textColor,
+                                    outline: 'none',
+                                    resize: 'none',
+                                    minHeight: '2.4rem',
+                                    maxHeight: '150px',
+                                    overflowY: 'auto',
+                                    scrollbarWidth: 'thin',
+                                    scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
+                                    textAlign: 'left'
                                 }}
-                            /> Añadir desde Drive
-                        </button>
-                        <button 
-                            onClick={() => handleAttachFile('web')} 
-                            disabled={attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb}
-                            style={{ 
-                                display: 'flex', 
-                                alignItems: 'center', 
-                                gap: '0.75rem', 
-                                padding: '0.6rem 0.8rem', 
-                                borderRadius: '1rem', 
-                                border: 'none', 
-                                background: 'none', 
-                                color: attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb ? (darkMode ? '#6b7280' : '#d1d5db') : textColor,
-                                fontSize: '0.95rem', 
-                                cursor: attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb ? 'not-allowed' : 'pointer', 
-                                transition: 'background-color 0.2s ease' 
-                            }} 
-                            onMouseEnter={e => { if (!(attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb)) e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }} 
-                            onMouseLeave={e => { if (!(attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb)) e.currentTarget.style.backgroundColor = 'transparent'; }}
-                        >
-                            <Globe size={20} /> Búsqueda por internet
-                        </button>
-                        <button 
-                            onClick={() => handleAttachFile('generate')} 
-                            disabled={attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb}
-                            style={{ 
-                                display: 'flex', 
-                                alignItems: 'center', 
-                                gap: '0.75rem', 
-                                padding: '0.6rem 0.8rem', 
-                                borderRadius: '1rem', 
-                                border: 'none', 
-                                background: 'none', 
-                                color: attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb ? (darkMode ? '#6b7280' : '#d1d5db') : textColor,
-                                fontSize: '0.95rem', 
-                                cursor: attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb ? 'not-allowed' : 'pointer', 
-                                transition: 'background-color 0.2s ease' 
-                            }} 
-                            onMouseEnter={e => { if (!(attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb)) e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }} 
-                            onMouseLeave={e => { if (!(attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb)) e.currentTarget.style.backgroundColor = 'transparent'; }}
-                        >
-                            <Image size={20} /> Generar Imagen
-                        </button>
+                                onInput={(e) => {
+                                    const target = e.target as HTMLTextAreaElement;
+                                    setInputValue(target.value);
+                                    target.style.height = 'auto';
+                                    target.style.height = `${target.scrollHeight}px`;
+                                }}
+                                onKeyDown={handleKeyDown}
+                            />
+                        </div>
+                        <AnimatePresence mode="wait">
+                            {showPauseButton ? (
+                                <motion.button
+                                    key="pause"
+                                    initial={{ opacity: 0, scale: 0.8 }}
+                                    animate={{ opacity: 1, scale: 1 }}
+                                    exit={{ opacity: 0, scale: 0.8 }}
+                                    transition={{ type: "tween", ease: "easeInOut", duration: 0.15 }}
+                                    type="button"
+                                    onClick={onCancelResponse}
+                                    disabled={!!regeneratingMessage}
+                                    style={{
+                                        background: tariqGradient,
+                                        color: '#fff',
+                                        border: 'none',
+                                        // Ajuste de tamaño
+                                        width: '40px',
+                                        height: '40px',
+                                        padding: '0.6rem',
+                                        borderRadius: '50%',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        cursor: 'pointer',
+                                        boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+                                        transition: 'all 0.2s ease',
+                                        flexShrink: 0,
+                                        marginBottom: '0.2rem',
+                                    }}
+                                >
+                                    <Square size={20} fill="white" strokeWidth={0} />
+                                </motion.button>
+                            ) : showSendButton ? (
+                                <motion.button
+                                    key="send"
+                                    initial={{ opacity: 0, scale: 0.8 }}
+                                    animate={{ opacity: 1, scale: 1 }}
+                                    exit={{ opacity: 0, scale: 0.8 }}
+                                    transition={{ type: "tween", ease: "easeInOut", duration: 0.15 }}
+                                    type="submit"
+                                    style={{
+                                        background: tariqGradient,
+                                        color: '#fff',
+                                        border: 'none',
+                                        // Ajuste de tamaño
+                                        width: '40px',
+                                        height: '40px',
+                                        padding: '0.6rem',
+                                        borderRadius: '50%',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        cursor: 'pointer',
+                                        boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+                                        transition: 'all 0.2s ease',
+                                        flexShrink: 0,
+                                        marginBottom: '0.2rem',
+                                    }}
+                                    onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.05)'}
+                                    onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
+                                    onMouseDown={e => e.currentTarget.style.transform = 'scale(0.95)'}
+                                    onMouseUp={e => e.currentTarget.style.transform = 'scale(1.05)'}
+                                >
+                                    <Send size={20} />
+                                </motion.button>
+                            ) : (
+                                <motion.button
+                                    key="mic"
+                                    initial={{ opacity: 0, scale: 0.8 }}
+                                    animate={{ opacity: 1, scale: 1 }}
+                                    exit={{ opacity: 0, scale: 0.8 }}
+                                    transition={{ type: "tween", ease: "easeInOut", duration: 0.15 }}
+                                    type="button"
+                                    style={{
+                                        background: 'none',
+                                        color: darkMode ? darkGreyAccent : textColor,
+                                        border: 'none',
+                                        // Ajuste de tamaño para ser consistente
+                                        width: '40px',
+                                        height: '40px',
+                                        padding: '0.5rem',
+                                        borderRadius: '50%',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        cursor: 'pointer',
+                                        transition: 'background-color 0.2s ease',
+                                        flexShrink: 0,
+                                        marginBottom: '0.2rem',
+                                    }}
+                                    onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+                                    onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                                    title="Voice input"
+                                >
+                                    <Mic size={22} />
+                                </motion.button>
+                            )}
+                        </AnimatePresence>
                     </div>
-                )}
-            </motion.div>
-        </>
+                </div>
+            </motion.form>
+            {showAttachModal && (
+                <div style={{ position: 'absolute', bottom: 'calc(100% - 10px)', left: isMobile ? '2.5%' : '15%', transform: isMobile ? 'none' : 'translateX(0)', backgroundColor: modalBg, border: `1px solid ${modalBorder}`, borderRadius: '1.5rem', boxShadow: '0 4px 15px rgba(0,0,0,0.2)', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', zIndex: 101, minWidth: '160px', animation: 'fadeInUp 0.3s forwards' }}>
+                    <style>{`@keyframes fadeInUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }`}</style>
+                    <button onClick={() => handleAttachFile('image')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                        <ImageIcon size={20} /> Insertar imagen
+                    </button>
+                    <button
+                        onClick={() => handleAttachFile('drive')}
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.75rem',
+                            padding: '0.6rem 0.8rem',
+                            borderRadius: '1rem',
+                            border: 'none',
+                            background: 'none',
+                            color: textColor,
+                            fontSize: '0.95rem',
+                            cursor: 'pointer',
+                            transition: 'background-color 0.2s ease'
+                        }}
+                        onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+                        onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                    >
+                        <ImageNext
+                            src={DriveLogo}
+                            alt="Google Drive Logo"
+                            style={{
+                                display: 'block',
+                                maxWidth: '20px',
+                                height: 'auto',
+                            }}
+                        /> Añadir desde Drive
+                    </button>
+                    <button
+                        onClick={() => handleAttachFile('web')}
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.75rem',
+                            padding: '0.6rem 0.8rem',
+                            borderRadius: '1rem',
+                            border: 'none',
+                            background: 'none',
+                            color: textColor,
+                            fontSize: '0.95rem',
+                            cursor: 'pointer',
+                            transition: 'background-color 0.2s ease'
+                        }}
+                        onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+                        onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                    >
+                        <Globe size={20} /> Búsqueda por internet
+                    </button>
+                    <button
+                        onClick={() => handleAttachFile('generate')}
+                        disabled={attachedFiles.length > 0 || isGeneratingImage}
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.75rem',
+                            padding: '0.6rem 0.8rem',
+                            borderRadius: '1rem',
+                            border: 'none',
+                            background: 'none',
+                            color: attachedFiles.length > 0 || isGeneratingImage ? (darkMode ? '#6b7280' : '#d1d5db') : textColor,
+                            fontSize: '0.95rem',
+                            cursor: attachedFiles.length > 0 || isGeneratingImage ? 'not-allowed' : 'pointer',
+                            transition: 'background-color 0.2s ease'
+                        }}
+                        onMouseEnter={e => { if (!(attachedFiles.length > 0 || isGeneratingImage)) e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }}
+                        onMouseLeave={e => { if (!(attachedFiles.length > 0 || isGeneratingImage)) e.currentTarget.style.backgroundColor = 'transparent'; }}
+                    >
+                        <ImageIcon size={20} /> Generar Imagen
+                    </button>
+                </div>
+            )}
+        </motion.div>
     );
 }

@@ -1,6 +1,6 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
-import { Send, Square, Plus, Paperclip, Globe, Mic, XCircle } from 'lucide-react';
+import { Send, Sparkles, Plus, Paperclip, Globe, Mic, XCircle, Image as ImageIcon, Square } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ImageNext from 'next/image';
 import DriveLogo from '@/public/logos/drive.png';
@@ -41,13 +41,16 @@ export default function ThaliaBar({
     const [isSearchingWeb, setIsSearchingWeb] = useState(false);
 
     const thaliaGradient = 'linear-gradient(135deg, #8B5CF6, #A78BFA)';
-    const primaryColor = '#8B5CF6';
+    const primaryColor = '#C5B358';
     const borderColor = darkMode ? '#333333' : '#D1D5DB';
     const textColor = darkMode ? '#E0E0E0' : '#374151';
+    const darkGreyAccent = '#A0AEC0';
     const modalBg = darkMode ? '#2d3748' : '#fff';
     const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
     const imageTagBg = darkMode ? '#4a5568' : '#e0f2fe';
     const imageTagColor = darkMode ? '#90cdf4' : '#2563eb';
+    const searchTagBg = darkMode ? '#4a5568' : '#f0f9ff';
+    const searchTagColor = darkMode ? '#90cdf4' : '#0ea5e9';
 
     const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = Array.from(e.target.files || []);
@@ -55,7 +58,7 @@ export default function ThaliaBar({
         let newPreviews = [...attachedFilePreviews];
         for (const file of files) {
             if (newFiles.length >= 3) {
-                alert(t('thaliaPage.maxFilesWarning') || 'Solo puedes adjuntar un máximo de 3 archivos.');
+                alert(t('tariqPage.maxFilesWarning') || 'Solo puedes adjuntar un máximo de 3 archivos.');
                 break;
             }
             newFiles.push(file);
@@ -248,7 +251,7 @@ export default function ThaliaBar({
                                         <button
                                             type="button"
                                             onClick={() => removeFile(index)}
-                                            style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
+                                            style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
                                             title="Remove attachment"
                                         >
                                             <XCircle size={14} />
@@ -274,14 +277,14 @@ export default function ThaliaBar({
                                             boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
                                         }}
                                     >
-                                        <Image size={18} style={{ flexShrink: 0, color: imageTagColor }} />
+                                        <ImageIcon size={18} style={{ flexShrink: 0, color: imageTagColor }} />
                                         <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem', color: imageTagColor }}>
                                             {t('Imagen')}
                                         </span>
                                         <button
                                             type="button"
                                             onClick={() => setIsGeneratingImage(false)}
-                                            style={{ background: 'none', border: 'none', color: imageTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
+                                            style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : imageTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
                                             title="Remove image generation"
                                         >
                                             <XCircle size={14} />
@@ -300,21 +303,21 @@ export default function ThaliaBar({
                                             alignItems: 'center',
                                             padding: '0.4rem 0.6rem',
                                             gap: '0.5rem',
-                                            backgroundColor: imageTagBg,
+                                            backgroundColor: searchTagBg,
                                             border: `1px solid ${darkMode ? '#6366f1' : '#93c5fd'}`,
                                             borderRadius: '0.5rem',
                                             maxWidth: '100%',
                                             boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
                                         }}
                                     >
-                                        <Globe size={18} style={{ flexShrink: 0, color: imageTagColor }} />
-                                        <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem', color: imageTagColor }}>
+                                        <Globe size={18} style={{ flexShrink: 0, color: searchTagColor }} />
+                                        <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem', color: searchTagColor }}>
                                             {t('Busca')}
                                         </span>
                                         <button
                                             type="button"
                                             onClick={() => setIsSearchingWeb(false)}
-                                            style={{ background: 'none', border: 'none', color: imageTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
+                                            style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : searchTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
                                             title="Remove web search"
                                         >
                                             <XCircle size={14} />
@@ -331,8 +334,8 @@ export default function ThaliaBar({
                             style={{
                                 background: 'none',
                                 border: 'none',
-                                color: textColor,
-                                padding: '0.6rem',
+                                color: darkMode ? darkGreyAccent : textColor,
+                                padding: '0.5rem',
                                 borderRadius: '50%',
                                 display: 'flex',
                                 alignItems: 'center',
@@ -340,13 +343,13 @@ export default function ThaliaBar({
                                 cursor: 'pointer',
                                 transition: 'background-color 0.2s ease',
                                 flexShrink: 0,
-                                marginBottom: '0.4rem'
+                                marginBottom: '0.2rem'
                             }}
                             onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
                             onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
                             title="Attach file"
                         >
-                            <Plus size={24} />
+                            <Plus size={22} />
                         </button>
                         <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0.5rem' }}>
                             {inputValue.trim().length === 0 && attachedFiles.length === 0 && !isGeneratingImage && !isSearchingWeb && (
@@ -364,7 +367,7 @@ export default function ThaliaBar({
                                 style={{
                                     width: '100%',
                                     flex: 1,
-                                    padding: '0.8rem 0',
+                                    padding: '0.7rem 0',
                                     borderRadius: '1.5rem',
                                     border: 'none',
                                     fontSize: '1rem',
@@ -395,7 +398,7 @@ export default function ThaliaBar({
                                     initial={{ opacity: 0, scale: 0.8 }}
                                     animate={{ opacity: 1, scale: 1 }}
                                     exit={{ opacity: 0, scale: 0.8 }}
-                                    transition={{ duration: 0.2 }}
+                                    transition={{ type: "tween", ease: "easeInOut", duration: 0.15 }}
                                     type="button"
                                     onClick={onCancelResponse}
                                     disabled={!!regeneratingMessage}
@@ -403,10 +406,11 @@ export default function ThaliaBar({
                                         background: thaliaGradient,
                                         color: '#fff',
                                         border: 'none',
-                                        padding: '0.8rem',
+                                        // Ajuste de tamaño
+                                        width: '40px',
+                                        height: '40px',
+                                        padding: '0.6rem',
                                         borderRadius: '50%',
-                                        width: '48px',
-                                        height: '48px',
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',
@@ -414,10 +418,10 @@ export default function ThaliaBar({
                                         boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                                         transition: 'all 0.2s ease',
                                         flexShrink: 0,
-                                        marginBottom: '0.2rem'
+                                        marginBottom: '0.2rem',
                                     }}
                                 >
-                                    <Square size={22} fill="white" strokeWidth={0} />
+                                    <Square size={20} fill="white" strokeWidth={0} />
                                 </motion.button>
                             ) : showSendButton ? (
                                 <motion.button
@@ -425,16 +429,17 @@ export default function ThaliaBar({
                                     initial={{ opacity: 0, scale: 0.8 }}
                                     animate={{ opacity: 1, scale: 1 }}
                                     exit={{ opacity: 0, scale: 0.8 }}
-                                    transition={{ duration: 0.2 }}
+                                    transition={{ type: "tween", ease: "easeInOut", duration: 0.15 }}
                                     type="submit"
                                     style={{
                                         background: thaliaGradient,
                                         color: '#fff',
                                         border: 'none',
-                                        padding: '0.8rem',
+                                        // Ajuste de tamaño
+                                        width: '40px',
+                                        height: '40px',
+                                        padding: '0.6rem',
                                         borderRadius: '50%',
-                                        width: '48px',
-                                        height: '48px',
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',
@@ -442,14 +447,14 @@ export default function ThaliaBar({
                                         boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
                                         transition: 'all 0.2s ease',
                                         flexShrink: 0,
-                                        marginBottom: '0.2rem'
+                                        marginBottom: '0.2rem',
                                     }}
                                     onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.05)'}
                                     onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
                                     onMouseDown={e => e.currentTarget.style.transform = 'scale(0.95)'}
                                     onMouseUp={e => e.currentTarget.style.transform = 'scale(1.05)'}
                                 >
-                                    <Send size={22} />
+                                    <Send size={20} />
                                 </motion.button>
                             ) : (
                                 <motion.button
@@ -457,13 +462,16 @@ export default function ThaliaBar({
                                     initial={{ opacity: 0, scale: 0.8 }}
                                     animate={{ opacity: 1, scale: 1 }}
                                     exit={{ opacity: 0, scale: 0.8 }}
-                                    transition={{ duration: 0.2 }}
+                                    transition={{ type: "tween", ease: "easeInOut", duration: 0.15 }}
                                     type="button"
                                     style={{
                                         background: 'none',
-                                        color: textColor,
+                                        color: darkMode ? darkGreyAccent : textColor,
                                         border: 'none',
-                                        padding: '0.6rem',
+                                        // Ajuste de tamaño para ser consistente
+                                        width: '40px',
+                                        height: '40px',
+                                        padding: '0.5rem',
                                         borderRadius: '50%',
                                         display: 'flex',
                                         alignItems: 'center',
@@ -471,13 +479,13 @@ export default function ThaliaBar({
                                         cursor: 'pointer',
                                         transition: 'background-color 0.2s ease',
                                         flexShrink: 0,
-                                        marginBottom: '0.4rem'
+                                        marginBottom: '0.2rem',
                                     }}
                                     onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
                                     onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
                                     title="Voice input"
                                 >
-                                    <Mic size={24} />
+                                    <Mic size={22} />
                                 </motion.button>
                             )}
                         </AnimatePresence>
@@ -488,7 +496,7 @@ export default function ThaliaBar({
                 <div style={{ position: 'absolute', bottom: 'calc(100% - 10px)', left: isMobile ? '2.5%' : '15%', transform: isMobile ? 'none' : 'translateX(0)', backgroundColor: modalBg, border: `1px solid ${modalBorder}`, borderRadius: '1.5rem', boxShadow: '0 4px 15px rgba(0,0,0,0.2)', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', zIndex: 101, minWidth: '160px', animation: 'fadeInUp 0.3s forwards' }}>
                     <style>{`@keyframes fadeInUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }`}</style>
                     <button onClick={() => handleAttachFile('image')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-                        <Image size={20} /> Insertar imagen
+                        <ImageIcon size={20} /> Insertar imagen
                     </button>
                     <button
                         onClick={() => handleAttachFile('drive')}
@@ -557,7 +565,7 @@ export default function ThaliaBar({
                         onMouseEnter={e => { if (!(attachedFiles.length > 0 || isGeneratingImage)) e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }}
                         onMouseLeave={e => { if (!(attachedFiles.length > 0 || isGeneratingImage)) e.currentTarget.style.backgroundColor = 'transparent'; }}
                     >
-                        <Image size={20} /> Generar Imagen
+                        <ImageIcon size={20} /> Generar Imagen
                     </button>
                 </div>
             )}
