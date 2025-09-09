@@ -18,9 +18,9 @@ import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import ThaliaSidebar from '@/components/dashboard/sidebar/ThaliaSidebar';
-import ThaliaBar from '@/components/dashboard/barchat/ThaliaBar'; // Importación del componente de la barra de chat
-import ActionModalManager from '@/components/dashboard/modals/ActionModalManager'; // Importación del componente del gestor de modales
-import type { ModifiedToolArgs } from '@/components/dashboard/modals/ActionModalManager'; // Importación del tipo necesario
+import ThaliaBar from '@/components/dashboard/barchat/ThaliaBar';
+import ActionModalManager from '@/components/dashboard/modals/ActionModalManager';
+import type { ModifiedToolArgs } from '@/components/dashboard/modals/ActionModalManager';
 
 interface ChatMessageWithFile extends ChatMessage {
     fileAttachments?: {
@@ -634,18 +634,168 @@ export default function ThaliaPage() {
             }
         }
     };
-
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            const value = e.currentTarget.value.trim();
-            if (!loading && !streamingAssistantText && !regeneratingMessage) {
-                if (value || attachedFiles.length > 0) {
-                    handleSubmit({ preventDefault: () => {} } as React.FormEvent, value, attachedFiles);
-                }
+    
+    // Aquí está la función centralizada que maneja el envío de mensajes, ahora es un callback
+    // que se pasará a ThaliaBar. Se ha modificado para aceptar un valor y archivos.
+    const handleSendMessage = async (value: string, files: File[]) => {
+        const trimmedValue = value || '';
+        if (!trimmedValue && files.length === 0) return;
+        if (!isLoaded || !user || !user.id) {
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
+            return;
+        }
+        if (!hasSentFirstMessage) {
+            setHasSentFirstMessage(true);
+        }
+        setIsInputCentered(false);
+        const currentUserId = user.id;
+        let userMessage: ChatMessageWithFile;
+        const contentParts: ContentPart[] = [];
+        const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
+        const filesToSend: { base64: string; name: string; type: string; }[] = [];
+        if (trimmedValue) {
+            contentParts.push({ type: 'text', text: trimmedValue });
+        }
+        if (files.length > 0) {
+            const fileReadingPromises = files.map(file => {
+                return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onloadend = () => {
+                        const base64Content = reader.result as string;
+                        resolve({
+                            base64: base64Content,
+                            name: file.name,
+                            type: file.type,
+                            previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
+                        });
+                    };
+                    reader.onerror = reject;
+                    reader.readAsDataURL(file);
+                });
+            });
+            try {
+                const resolvedFiles = await Promise.all(fileReadingPromises);
+                resolvedFiles.forEach(fileData => {
+                    filesToSend.push({
+                        base64: fileData.base64,
+                        name: fileData.name,
+                        type: fileData.type,
+                    });
+                    messageFileAttachments.push({
+                        name: fileData.name,
+                        type: fileData.type,
+                        previewUrl: fileData.previewUrl,
+                    });
+                });
+            } catch (err) {
+                console.error("❌ Error leyendo los archivos adjuntos:", err);
+                setLoading(false);
+                return;
             }
         }
+        userMessage = {
+            role: 'user',
+            content: contentParts,
+            fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
+        };
+        setMessages(prev => [...prev, userMessage]);
+        setLoading(true);
+        setStreamingAssistantText(null);
+        let accumulatedContent = '';
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+        try {
+            const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
+                .map(m => ({
+                    role: m.role,
+                    content: typeof m.content === 'string' ? m.content : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+                }));
+            const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
+                prompt: trimmedValue,
+                userId: currentUserId,
+                history: prevHistory,
+            };
+            if (filesToSend.length > 0) {
+                body.files = filesToSend;
+            }
+            const res = await fetch('/api/thalia', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+                signal: controller.signal,
+            });
+            if (!res.ok) {
+                let errorData;
+                try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
+                throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
+            }
+            const contentType = res.headers.get('content-type');
+            if (contentType && contentType.includes('application/json')) {
+                const actionResponse: ActionModalState = await res.json();
+                setShowActionModal(actionResponse);
+                setLoading(false);
+                return;
+            } else {
+                const reader = res.body!.getReader();
+                const decoder = new TextDecoder();
+                const readStream = async () => {
+                    try {
+                        while (true) {
+                            const { done, value } = await reader.read();
+                            if (done) break;
+                            const chunk = decoder.decode(value, { stream: true });
+                            accumulatedContent += chunk;
+                            setStreamingAssistantText(accumulatedContent);
+                        }
+                    } catch (readError: any) {
+                        if (readError.name !== 'AbortError') throw readError;
+                    }
+                };
+                await readStream();
+                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
+                setStreamingAssistantText(null);
+                setLoading(false);
+                if (trimmedValue && trimmedValue.length > 8) {
+                    const summary = summarizeMessage(trimmedValue);
+                    setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
+                }
+            }
+        } catch (error: any) {
+            if (error.name === 'AbortError') {
+                if (accumulatedContent.trim().length > 0) {
+                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
+                } else {
+                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
+                }
+            } else {
+                console.error('❌ Error fetching stream:', error);
+                setMessages(prev => {
+                    const newMessages = [...prev];
+                    const errorKey = accumulatedContent.trim() ? 'thaliaPage.processErrorPartial' : 'thaliaPage.contactError';
+                    const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
+                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
+                    return newMessages;
+                });
+            }
+            setStreamingAssistantText(null);
+            setLoading(false);
+        } finally {
+            abortControllerRef.current = null;
+        }
     };
+    
+    // Eliminar esta función ya que su lógica se maneja ahora dentro del componente hijo ThaliaBar.
+    // const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    //     if (e.key === 'Enter' && !e.shiftKey) {
+    //         e.preventDefault();
+    //         const value = e.currentTarget.value.trim();
+    //         if (!loading && !streamingAssistantText && !regeneratingMessage) {
+    //             if (value || attachedFiles.length > 0) {
+    //                 handleSubmit({ preventDefault: () => {} } as React.FormEvent, value, attachedFiles);
+    //             }
+    //         }
+    //     }
+    // };
 
     if (!isLoaded) {
         return (
@@ -681,7 +831,6 @@ export default function ThaliaPage() {
             ? `${welcomeMessageText}, ${displayedUserName}`
             : welcomeMessageText
         : 'Cargando...';
-
 
     return (
         <>
@@ -1061,89 +1210,7 @@ export default function ThaliaPage() {
                         hasSentFirstMessage={hasSentFirstMessage}
                         isMobile={isMobile}
                         t={t}
-                        onSendMessage={(value, files) => {
-                            // Esta es la función de callback que ahora se llama desde ThaliaBar
-                            const trimmedValue = value || '';
-                            if (!trimmedValue && files.length === 0) return;
-                            if (!isLoaded || !user || !user.id) {
-                                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
-                                return;
-                            }
-                            if (!hasSentFirstMessage) {
-                                setHasSentFirstMessage(true);
-                            }
-                            setIsInputCentered(false);
-                            // ... el resto de la lógica de envío de mensajes se mantiene aquí
-                            // para simular la operación original, pero se debería refactorizar si es posible.
-                            // Para esta refactorización, asumimos que los archivos y el texto se manejan aquí.
-                            // Sin embargo, si quieres mantener la lógica de archivos en el componente padre, necesitas pasar
-                            // los archivos como parte del estado o como argumento a handleSubmit.
-                            // Aquí se ha optado por pasar la lógica del formulario al componente hijo, así que la función de callback
-                            // aquí solo necesita la lógica de la API, no los estados de `attachedFiles` o `inputValue`.
-                            // Dado que la lógica de archivos está en el hijo, esta función debería ser más sencilla.
-                            
-                            const currentUserId = user.id;
-                            let userMessage: ChatMessageWithFile;
-                            const contentParts: ContentPart[] = [];
-                            const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
-                            const filesToSend: { base64: string; name: string; type: string; }[] = [];
-
-                            if (trimmedValue) {
-                                contentParts.push({ type: 'text', text: trimmedValue });
-                            }
-                            
-                            if (files.length > 0) {
-                                const fileReadingPromises = files.map(file => {
-                                    return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
-                                        const reader = new FileReader();
-                                        reader.onloadend = () => {
-                                            const base64Content = reader.result as string;
-                                            resolve({
-                                                base64: base64Content,
-                                                name: file.name,
-                                                type: file.type,
-                                                previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
-                                            });
-                                        };
-                                        reader.onerror = reject;
-                                        reader.readAsDataURL(file);
-                                    });
-                                });
-                                Promise.all(fileReadingPromises).then(resolvedFiles => {
-                                    resolvedFiles.forEach(fileData => {
-                                        filesToSend.push({
-                                            base64: fileData.base64,
-                                            name: fileData.name,
-                                            type: fileData.type,
-                                        });
-                                        messageFileAttachments.push({
-                                            name: fileData.name,
-                                            type: fileData.type,
-                                            previewUrl: fileData.previewUrl,
-                                        });
-                                    });
-                                }).catch(err => {
-                                    console.error("❌ Error leyendo los archivos adjuntos:", err);
-                                    setLoading(false);
-                                    return;
-                                });
-                            }
-
-                            userMessage = {
-                                role: 'user',
-                                content: contentParts,
-                                fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
-                            };
-                            setMessages(prev => [...prev, userMessage]);
-                            setLoading(true);
-                            setStreamingAssistantText(null);
-                            let accumulatedContent = '';
-                            const controller = new AbortController();
-                            abortControllerRef.current = controller;
-                            // ... el resto de la lógica de llamada a la API
-                            // Se asume que esto ya fue refactorizado para funcionar con los archivos
-                            // pasados como argumento desde ThaliaBar
-                        }}
+                        onSendMessage={handleSubmit}
                         onCancelResponse={handleCancelResponse}
                     />
 
