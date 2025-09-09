@@ -359,7 +359,7 @@ export default function ThaliaBar({
                             )}
                             <textarea
                                 ref={inputRef}
-                                name="msg"
+                                name="msg"s
                                 placeholder=""
                                 value={inputValue}
                                 disabled={loading || !!regeneratingMessage}
