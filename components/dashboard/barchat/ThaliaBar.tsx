@@ -1,6 +1,6 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
-import { Send, Square, Plus, Paperclip, Globe, Mic, XCircle } from 'lucide-react';
+import { Send, Square, Plus, Paperclip, Globe, Mic } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ImageNext from 'next/image';
 import DriveLogo from '@/public/logos/drive.png';
@@ -164,7 +164,10 @@ export default function ThaliaBar({
     }, [loading, streamingAssistantText, regeneratingMessage]);
 
     const showSendButton = (inputValue.trim().length > 0 || attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb);
+    const showMicButton = !showSendButton;
+
     const showPauseButton = loading || streamingAssistantText !== null || regeneratingMessage;
+    const showMicAfterStream = (!loading && streamingAssistantText === null && !regeneratingMessage);
 
     return (
         <motion.div
@@ -349,7 +352,7 @@ export default function ThaliaBar({
                             <Plus size={24} />
                         </button>
                         <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0.5rem' }}>
-                            {inputValue.trim().length === 0 && attachedFiles.length === 0 && !isGeneratingImage && !isSearchingWeb && (
+                            {inputValue.trim().length === 0 && !isGeneratingImage && !isSearchingWeb && (
                                 <span style={{ fontSize: '1rem', color: textColor, opacity: 0.7, position: 'absolute', left: '0', pointerEvents: 'none', paddingLeft: '0.5rem', transition: 'opacity 0.2s ease' }}>
                                     {t('Pregunta a Thalia')}
                                 </span>
