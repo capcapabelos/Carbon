@@ -24,7 +24,6 @@ export default function TariqBar({
     streamingAssistantText,
     regeneratingMessage,
     isInputCentered,
-    hasSentFirstMessage,
     isMobile,
     t,
     onSendMessage,
@@ -117,6 +116,12 @@ export default function TariqBar({
         }
     };
     
+    // Función para manejar la eliminación de un archivo y activar la animación de salida
+    const removeFile = (indexToRemove: number) => {
+        setAttachedFiles(prev => prev.filter((_, index) => index !== indexToRemove));
+        setAttachedFilePreviews(prev => prev.filter((_, index) => index !== indexToRemove));
+    };
+
     // Sincroniza el input con el mensaje de usuario después de una cancelación o al regenerar
     useEffect(() => {
         if (!loading && !streamingAssistantText && !regeneratingMessage) {
@@ -146,39 +151,85 @@ export default function TariqBar({
                     zIndex: 10,
                 }}
             >
-                <form onSubmit={handleSubmit} style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    width: isMobile ? '95%' : '60%',
-                    maxWidth: '800px',
-                    borderRadius: '2rem',
-                    border: `1px solid ${borderColor}`,
-                    boxShadow: '0 4px 15px rgba(0,0,0,0.1)',
-                    padding: '0.25rem',
-                    background: darkMode ? '#2d3748' : '#fff',
-                    justifyContent: 'space-between',
-                    gap: '0.5rem',
-                    boxSizing: 'border-box'
-                }}>
+                <motion.form 
+                    onSubmit={handleSubmit} 
+                    style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        width: isMobile ? '95%' : '60%',
+                        maxWidth: '800px',
+                        borderRadius: '2rem',
+                        border: `1px solid ${borderColor}`,
+                        boxShadow: '0 4px 15px rgba(0,0,0,0.1)',
+                        padding: '0.25rem',
+                        background: darkMode ? '#2d3748' : '#fff',
+                        justifyContent: 'space-between',
+                        boxSizing: 'border-box'
+                    }}
+                    animate={{
+                        paddingTop: attachedFiles.length > 0 ? '0.75rem' : '0.25rem', // Animación de expansión
+                    }}
+                    transition={{
+                        type: "spring",
+                        stiffness: 200,
+                        damping: 25,
+                    }}
+                >
                     <input type="file" ref={fileInputRef} onChange={onFileChange} style={{ display: 'none' }} multiple />
                     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, width: '100%' }}>
-                        {attachedFiles.length > 0 && (
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', paddingLeft: '0.5rem' }}>
-                                {attachedFiles.map((file, index) => (
-                                    <div key={`preview-${index}`} style={{ display: 'flex', alignItems: 'center', padding: '0.4rem 0.6rem', gap: '0.5rem', backgroundColor: darkMode ? '#2d3748' : '#fff', border: `1px solid ${modalBorder}`, borderRadius: '0.5rem', maxWidth: '100%', boxShadow: '0 2px 8px rgba(0,0,0,0.1)' }}>
-                                        {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
-                                            <img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />
-                                        ) : (
-                                            <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
-                                        )}
-                                        <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
-                                        <button type="button" onClick={() => { setAttachedFiles(prev => prev.filter((_, i) => i !== index)); setAttachedFilePreviews(prev => prev.filter((_, i) => i !== index)); }} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }} title="Remove attachment">
-                                            <XCircle size={14} />
-                                        </button>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
+                        <AnimatePresence>
+                            {attachedFiles.length > 0 && (
+                                <motion.div 
+                                    style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', paddingLeft: '0.5rem', overflow: 'hidden' }}
+                                    initial={{ height: 0, opacity: 0 }}
+                                    animate={{ 
+                                        height: 'auto', 
+                                        opacity: 1, 
+                                        marginTop: '0.25rem',
+                                        marginBottom: '0.5rem'
+                                    }}
+                                    exit={{ height: 0, opacity: 0 }}
+                                    transition={{ duration: 0.3 }}
+                                >
+                                    {attachedFiles.map((file, index) => (
+                                        <motion.div 
+                                            key={`preview-${index}`} 
+                                            initial={{ opacity: 0, scale: 0.8 }}
+                                            animate={{ opacity: 1, scale: 1 }}
+                                            exit={{ opacity: 0, scale: 0.8 }}
+                                            transition={{ duration: 0.2 }}
+                                            style={{ 
+                                                display: 'flex', 
+                                                alignItems: 'center', 
+                                                padding: '0.4rem 0.6rem', 
+                                                gap: '0.5rem', 
+                                                backgroundColor: darkMode ? '#2d3748' : '#fff', 
+                                                border: `1px solid ${modalBorder}`, 
+                                                borderRadius: '0.5rem', 
+                                                maxWidth: '100%', 
+                                                boxShadow: '0 2px 8px rgba(0,0,0,0.1)' 
+                                            }}
+                                        >
+                                            {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
+                                                <img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />
+                                            ) : (
+                                                <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
+                                            )}
+                                            <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
+                                            <button 
+                                                type="button" 
+                                                onClick={() => removeFile(index)} 
+                                                style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }} 
+                                                title="Remove attachment"
+                                            >
+                                                <XCircle size={14} />
+                                            </button>
+                                        </motion.div>
+                                    ))}
+                                </motion.div>
+                            )}
+                        </AnimatePresence>
                         <div style={{ display: 'flex', alignItems: 'flex-end', width: '100%', padding: '0 0.5rem' }}>
                             <button
                                 type="button"
@@ -279,7 +330,7 @@ export default function TariqBar({
                             </button>
                         </div>
                     </div>
-                </form>
+                </motion.form>
                 {showAttachModal && (
                     <div style={{ position: 'absolute', bottom: 'calc(100% - 10px)', left: isMobile ? '2.5%' : '15%', transform: isMobile ? 'none' : 'translateX(0)', backgroundColor: modalBg, border: `1px solid ${modalBorder}`, borderRadius: '1.5rem', boxShadow: '0 4px 15px rgba(0,0,0,0.2)', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', zIndex: 101, minWidth: '160px', animation: 'fadeInUp 0.3s forwards' }}>
                         <style>{`@keyframes fadeInUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }`}</style>
