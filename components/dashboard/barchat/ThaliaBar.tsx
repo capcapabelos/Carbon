@@ -17,8 +17,6 @@ interface ThaliaBarProps {
     t: (key: string) => string;
     onSendMessage: (prompt: string, files: File[]) => void;
     onCancelResponse: () => void;
-    onShowAttachModal: (show: boolean) => void;
-    onShowActionModal: (state: any) => void;
 }
 
 export default function ThaliaBar({
