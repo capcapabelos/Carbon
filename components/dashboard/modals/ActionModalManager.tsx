@@ -30,8 +30,8 @@ import FinancialReporterModal from '@/components/dashboard/modals/FinancialRepor
 import LinkedInSenderModal from '@/components/dashboard/modals/LinkedInSenderModal';
 import TargetAudienceAnalyzerModal from '@/components/dashboard/modals/TargetAudienceAnalyzerModal';
 
-// Interfaces movidas a este archivo
-interface ModifiedToolArgs {
+// Se agrega 'export' para que pueda ser importada.
+export interface ModifiedToolArgs {
     summary?: string;
     start_time?: string;
     end_time?: string;
