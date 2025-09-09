@@ -361,7 +361,7 @@ export default function ThaliaBar({
                                 ref={inputRef}
                                 name="msg"
                                 placeholder=""
-                                value={inputValue}d
+                                value={inputValue}
                                 disabled={loading || !!regeneratingMessage}
                                 rows={1}
                                 style={{
