@@ -41,8 +41,8 @@ interface ChatThaliaProps {
     onSendFeedback: (id: number, feedback: 'like' | 'dislike' | null) => void;
     onSaveToBrain: (text: string, messageIndex?: number) => Promise<void>;
     setSelectedImage: (url: string | null) => void;
-    messageRefs: React.RefObject<HTMLDivElement>[];
-    scrollRef: React.RefObject<HTMLDivElement>;
+   messageRefs: React.RefObject<HTMLDivElement>[];
+    scrollRef: React.RefObject<HTMLDivElement | null>;
 }
 
 export default function ChatThalia({
