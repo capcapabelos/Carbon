@@ -1,6 +1,6 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
-import { Send, Sparkles, Plus, Paperclip, Globe, Mic, XCircle, Image as ImageIcon, Square } from 'lucide-react';
+import { Send, Plus, Paperclip, Globe, Mic, XCircle, Image as ImageIcon, Square } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ImageNext from 'next/image';
 import DriveLogo from '@/public/logos/drive.png';
@@ -15,8 +15,7 @@ declare global {
     }
 }
 
-// Declara la interfaz para el evento de reconocimiento de voz.
-// Ahora se ajusta correctamente a la estructura anidada de la API.
+// Declara las interfaces para el evento de reconocimiento de voz.
 interface SpeechRecognitionResult {
     transcript: string;
     confidence: number;
@@ -63,7 +62,11 @@ export default function ThaliaBar({
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     const [isRecording, setIsRecording] = useState(false);
+    const [audioLevel, setAudioLevel] = useState(0);
     const recognitionRef = useRef<any | null>(null);
+    const silenceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const analyserRef = useRef<AnalyserNode | null>(null);
+    const animationFrameRef = useRef<number | null>(null);
 
     const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
     const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
@@ -85,9 +88,24 @@ export default function ThaliaBar({
     const searchTagBg = darkMode ? '#4a5568' : '#f0f9ff';
     const searchTagColor = darkMode ? '#90cdf4' : '#0ea5e9';
 
+    const updateAudioLevel = (analyser: AnalyserNode) => {
+        const dataArray = new Uint8Array(analyser.fftSize);
+        analyser.getByteFrequencyData(dataArray);
+        const average = dataArray.reduce((acc, val) => acc + val, 0) / dataArray.length;
+        const mappedLevel = average / 100;
+        setAudioLevel(mappedLevel);
+        animationFrameRef.current = requestAnimationFrame(() => updateAudioLevel(analyser));
+    };
+
     const toggleRecording = async () => {
         if (isRecording) {
             recognitionRef.current?.stop();
+            if (silenceTimeoutRef.current) {
+                clearTimeout(silenceTimeoutRef.current);
+            }
+            if (animationFrameRef.current) {
+                cancelAnimationFrame(animationFrameRef.current);
+            }
             return;
         }
 
@@ -105,40 +123,59 @@ export default function ThaliaBar({
         recognition.onstart = () => {
             setIsRecording(true);
             setInputValue('');
+            navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+                const audioContext = new AudioContext();
+                const analyser = audioContext.createAnalyser();
+                const source = audioContext.createMediaStreamSource(stream);
+                source.connect(analyser);
+                analyser.fftSize = 256;
+                analyserRef.current = analyser;
+                updateAudioLevel(analyser);
+            });
         };
 
-        // Usa la interfaz definida para el parámetro 'event'
         recognition.onresult = (event: SpeechRecognitionEvent) => {
-            let transcript = '';
+            let finalTranscript = '';
+            let interimTranscript = '';
             for (let i = event.resultIndex; i < event.results.length; ++i) {
-                // Aquí el código se mantiene igual, pero la interfaz de arriba es lo que lo hace funcionar.
-                transcript += event.results[i][0].transcript;
+                const result = event.results[i][0];
+                if (event.results[i].isFinal) {
+                    finalTranscript += result.transcript;
+                } else {
+                    interimTranscript += result.transcript;
+                }
             }
-            setInputValue(transcript);
+            
+            setInputValue(finalTranscript || interimTranscript);
             if (inputRef.current) {
                 inputRef.current.style.height = 'auto';
                 inputRef.current.style.height = `${inputRef.current.scrollHeight}px`;
             }
+
+            if (silenceTimeoutRef.current) {
+                clearTimeout(silenceTimeoutRef.current);
+            }
+            silenceTimeoutRef.current = setTimeout(() => {
+                recognition.stop();
+            }, 2000);
         };
 
         recognition.onend = () => {
             setIsRecording(false);
-            if (inputRef.current?.value.trim() !== '') {
-                onSendMessage(inputRef.current.value.trim(), attachedFiles);
-                setAttachedFiles([]);
-                setAttachedFilePreviews([]);
-                setInputValue('');
-                setIsGeneratingImage(false);
-                setIsSearchingWeb(false);
+            if (animationFrameRef.current) {
+                cancelAnimationFrame(animationFrameRef.current);
             }
         };
 
         recognition.onerror = (event: any) => {
             setIsRecording(false);
-            console.error('Speech recognition error:', event.error);
-            if (event.error === 'no-speech') {
-                console.log('No se detectó voz. Por favor, inténtalo de nuevo.');
-            } else if (event.error === 'not-allowed') {
+            if (animationFrameRef.current) {
+                cancelAnimationFrame(animationFrameRef.current);
+            }
+            if (event.error !== 'no-speech') {
+                console.error('Speech recognition error:', event.error);
+            }
+            if (event.error === 'not-allowed') {
                 alert(t('micPermissionDenied') || 'Acceso al micrófono denegado. Por favor, habilítalo en la configuración de tu navegador para usar esta función.');
             }
         };
@@ -153,7 +190,6 @@ export default function ThaliaBar({
         }
     };
     
-    // ... (resto de funciones sin cambios)
     const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = Array.from(e.target.files || []);
         let newFiles = [...attachedFiles];
@@ -273,6 +309,12 @@ export default function ThaliaBar({
             if (recognitionRef.current) {
                 recognitionRef.current.stop();
             }
+            if (silenceTimeoutRef.current) {
+                clearTimeout(silenceTimeoutRef.current);
+            }
+            if (animationFrameRef.current) {
+                cancelAnimationFrame(animationFrameRef.current);
+            }
         };
     }, []);
 
@@ -318,291 +360,285 @@ export default function ThaliaBar({
                 }}
             >
                 <input type="file" ref={fileInputRef} onChange={onFileChange} style={{ display: 'none' }} multiple />
-                <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, width: '100%' }}>
-                    <AnimatePresence>
-                        {(attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb) && (
-                            <motion.div
-                                style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', paddingLeft: '0.5rem', overflow: 'hidden' }}
-                                initial={{ height: 0, opacity: 0 }}
-                                animate={{
-                                    height: 'auto',
-                                    opacity: 1,
-                                    marginTop: '0.25rem',
-                                    marginBottom: '0.5rem'
-                                }}
-                                exit={{ height: 0, opacity: 0 }}
-                                transition={{ duration: 0.3 }}
-                            >
-                                {attachedFiles.map((file, index) => (
-                                    <motion.div
-                                        key={`preview-${index}`}
-                                        initial={{ opacity: 0, scale: 0.8 }}
-                                        animate={{ opacity: 1, scale: 1 }}
-                                        exit={{ opacity: 0, scale: 0.8 }}
-                                        transition={{ duration: 0.2 }}
-                                        style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            padding: '0.4rem 0.6rem',
-                                            gap: '0.5rem',
-                                            backgroundColor: darkMode ? '#2d3748' : '#fff',
-                                            border: `1px solid ${modalBorder}`,
-                                            borderRadius: '0.5rem',
-                                            maxWidth: '100%',
-                                            boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
-                                        }}
-                                    >
-                                        {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
-                                            <img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />
-                                        ) : (
-                                            <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
-                                        )}
-                                        <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
-                                        <button
-                                            type="button"
-                                            onClick={() => removeFile(index)}
-                                            style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
-                                            title="Remove attachment"
-                                        >
-                                            <XCircle size={14} />
-                                        </button>
-                                    </motion.div>
-                                ))}
-                                {isGeneratingImage && (
-                                    <motion.div
-                                        key="generate-image-tag"
-                                        initial={{ opacity: 0, scale: 0.8 }}
-                                        animate={{ opacity: 1, scale: 1 }}
-                                        exit={{ opacity: 0, scale: 0.8 }}
-                                        transition={{ duration: 0.2 }}
-                                        style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            padding: '0.4rem 0.6rem',
-                                            gap: '0.5rem',
-                                            backgroundColor: imageTagBg,
-                                            border: `1px solid ${darkMode ? '#6366f1' : '#93c5fd'}`,
-                                            borderRadius: '0.5rem',
-                                            maxWidth: '100%',
-                                            boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
-                                        }}
-                                    >
-                                        <ImageIcon size={18} style={{ flexShrink: 0, color: imageTagColor }} />
-                                        <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem', color: imageTagColor }}>
-                                            {t('Imagen')}
-                                        </span>
-                                        <button
-                                            type="button"
-                                            onClick={() => setIsGeneratingImage(false)}
-                                            style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : imageTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
-                                            title="Remove image generation"
-                                        >
-                                            <XCircle size={14} />
-                                        </button>
-                                    </motion.div>
-                                )}
-                                {isSearchingWeb && (
-                                    <motion.div
-                                        key="search-web-tag"
-                                        initial={{ opacity: 0, scale: 0.8 }}
-                                        animate={{ opacity: 1, scale: 1 }}
-                                        exit={{ opacity: 0, scale: 0.8 }}
-                                        transition={{ duration: 0.2 }}
-                                        style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            padding: '0.4rem 0.6rem',
-                                            gap: '0.5rem',
-                                            backgroundColor: searchTagBg,
-                                            border: `1px solid ${darkMode ? '#6366f1' : '#93c5fd'}`,
-                                            borderRadius: '0.5rem',
-                                            maxWidth: '100%',
-                                            boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
-                                        }}
-                                    >
-                                        <Globe size={18} style={{ flexShrink: 0, color: searchTagColor }} />
-                                        <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem', color: searchTagColor }}>
-                                            {t('Busca')}
-                                        </span>
-                                        <button
-                                            type="button"
-                                            onClick={() => setIsSearchingWeb(false)}
-                                            style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : searchTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
-                                            title="Remove web search"
-                                        >
-                                            <XCircle size={14} />
-                                        </button>
-                                    </motion.div>
-                                )}
-                            </motion.div>
-                        )}
-                    </AnimatePresence>
-                    <div style={{ display: 'flex', alignItems: 'flex-end', width: '100%', padding: '0 0.5rem' }}>
-                        <button
-                            type="button"
-                            onClick={() => setShowAttachModal(!showAttachModal)}
-                            style={{
-                                background: 'none',
-                                border: 'none',
-                                color: darkMode ? darkGreyAccent : lightGreyElegant,
-                                padding: '0.5rem',
-                                borderRadius: '50%',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                cursor: 'pointer',
-                                transition: 'background-color 0.2s ease',
-                                flexShrink: 0,
-                                marginBottom: '0.2rem'
-                            }}
-                            onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-                            onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-                            title="Attach file"
-                        >
-                            <Plus size={22} />
-                        </button>
-                        <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0.5rem' }}>
-                            {inputValue.trim().length === 0 && attachedFiles.length === 0 && !isGeneratingImage && !isSearchingWeb && !isRecording && (
-                                <span style={{ fontSize: '1rem', color: textColor, opacity: 0.7, position: 'absolute', left: '0', pointerEvents: 'none', paddingLeft: '0.5rem', transition: 'opacity 0.2s ease' }}>
-                                    {t('Pregunta a Thalia')}
-                                </span>
-                            )}
-                            <textarea
-                                ref={inputRef}
-                                name="msg"
-                                placeholder=""
-                                value={inputValue}
-                                disabled={loading || !!regeneratingMessage}
-                                rows={1}
-                                style={{
-                                    width: '100%',
-                                    flex: 1,
-                                    padding: '0.7rem 0',
-                                    borderRadius: '1.5rem',
-                                    border: 'none',
-                                    fontSize: '1rem',
-                                    backgroundColor: 'transparent',
-                                    color: textColor,
-                                    outline: 'none',
-                                    resize: 'none',
-                                    minHeight: '2.4rem',
-                                    maxHeight: '150px',
-                                    overflowY: 'auto',
-                                    scrollbarWidth: 'thin',
-                                    scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
-                                    textAlign: 'left'
-                                }}
-                                onInput={(e) => {
-                                    const target = e.target as HTMLTextAreaElement;
-                                    setInputValue(target.value);
-                                    target.style.height = 'auto';
-                                    target.style.height = `${target.scrollHeight}px`;
-                                }}
-                                onKeyDown={handleKeyDown}
-                            />
-                        </div>
-                        <AnimatePresence mode="wait">
-                            {showPauseButton ? (
-                                <motion.button
-                                    key="pause"
-                                    initial={{ opacity: 0, scale: 0.8 }}
-                                    animate={{ opacity: 1, scale: 1 }}
-                                    exit={{ opacity: 0, scale: 0.8 }}
-                                    transition={{ type: "tween", ease: "easeInOut", duration: 0.15 }}
-                                    type="button"
-                                    onClick={onCancelResponse}
-                                    disabled={!!regeneratingMessage}
-                                    style={{
-                                        background: thaliaGradient,
-                                        color: '#fff',
-                                        border: 'none',
-                                        width: '40px',
-                                        height: '40px',
-                                        padding: '0.6rem',
-                                        borderRadius: '50%',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        cursor: 'pointer',
-                                        boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
-                                        transition: 'all 0.2s ease',
-                                        flexShrink: 0,
-                                        marginBottom: '0.2rem',
-                                    }}
+                <div style={{ display: 'flex', alignItems: 'flex-end', width: '100%', padding: '0 0.5rem' }}>
+                    <button
+                        type="button"
+                        onClick={() => setShowAttachModal(!showAttachModal)}
+                        style={{
+                            background: 'none',
+                            border: 'none',
+                            color: darkMode ? darkGreyAccent : lightGreyElegant,
+                            padding: '0.5rem',
+                            borderRadius: '50%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
+                            transition: 'background-color 0.2s ease',
+                            flexShrink: 0,
+                            marginBottom: '0.2rem'
+                        }}
+                        onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+                        onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                        title="Attach file"
+                    >
+                        <Plus size={22} />
+                    </button>
+                    <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0.5rem' }}>
+                        <AnimatePresence>
+                            {(attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb) && (
+                                <motion.div
+                                    style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', paddingLeft: '0.5rem', overflow: 'hidden', position: 'absolute', top: '-20px', left: 0, width: '100%' }}
+                                    initial={{ height: 0, opacity: 0 }}
+                                    animate={{ height: 'auto', opacity: 1, marginTop: '0.25rem', marginBottom: '0.5rem' }}
+                                    exit={{ height: 0, opacity: 0 }}
+                                    transition={{ duration: 0.3 }}
                                 >
-                                    <Square size={20} fill="white" strokeWidth={0} />
-                                </motion.button>
-                            ) : showSendButton ? (
-                                <motion.button
-                                    key="send"
-                                    initial={{ opacity: 0, scale: 0.8 }}
-                                    animate={{ opacity: 1, scale: 1 }}
-                                    exit={{ opacity: 0, scale: 0.8 }}
-                                    transition={{ type: "tween", ease: "easeInOut", duration: 0.15 }}
-                                    type="submit"
-                                    style={{
-                                        background: thaliaGradient,
-                                        color: '#fff',
-                                        border: 'none',
-                                        width: '40px',
-                                        height: '40px',
-                                        padding: '0.6rem',
-                                        borderRadius: '50%',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        cursor: 'pointer',
-                                        boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
-                                        transition: 'all 0.2s ease',
-                                        flexShrink: 0,
-                                        marginBottom: '0.2rem',
-                                    }}
-                                    onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.05)'}
-                                    onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
-                                    onMouseDown={e => e.currentTarget.style.transform = 'scale(0.95)'}
-                                    onMouseUp={e => e.currentTarget.style.transform = 'scale(1.05)'}
-                                >
-                                    <Send size={20} />
-                                </motion.button>
-                            ) : (
-                                <motion.button
-                                    key="mic"
-                                    initial={{ opacity: 0, scale: 0.8 }}
-                                    animate={{ opacity: 1, scale: 1 }}
-                                    exit={{ opacity: 0, scale: 0.8 }}
-                                    transition={{ type: "tween", ease: "easeInOut", duration: 0.15 }}
-                                    type="button"
-                                    onClick={toggleRecording}
-                                    style={{
-                                        background: 'none',
-                                        color: isRecording ? '#8B5CF6' : (darkMode ? darkGreyAccent : lightGreyElegant),
-                                        border: isRecording ? `1px solid ${darkMode ? '#A78BFA' : '#8B5CF6'}` : 'none',
-                                        width: '40px',
-                                        height: '40px',
-                                        padding: '0.5rem',
-                                        borderRadius: '50%',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        cursor: 'pointer',
-                                        transition: 'background-color 0.2s ease, transform 0.2s ease, color 0.2s ease, border 0.2s ease',
-                                        flexShrink: 0,
-                                        marginBottom: '0.2rem',
-                                        animation: isRecording ? 'pulse 1.2s infinite ease-out' : 'none',
-                                    }}
-                                    onMouseEnter={e => {
-                                        if (!isRecording) e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
-                                    }}
-                                    onMouseLeave={e => {
-                                        if (!isRecording) e.currentTarget.style.backgroundColor = 'transparent';
-                                    }}
-                                    title="Voice input"
-                                >
-                                    <Mic size={22} />
-                                </motion.button>
+                                    {attachedFiles.map((file, index) => (
+                                        <motion.div
+                                            key={`preview-${index}`}
+                                            initial={{ opacity: 0, scale: 0.8 }}
+                                            animate={{ opacity: 1, scale: 1 }}
+                                            exit={{ opacity: 0, scale: 0.8 }}
+                                            transition={{ duration: 0.2 }}
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                padding: '0.4rem 0.6rem',
+                                                gap: '0.5rem',
+                                                backgroundColor: darkMode ? '#2d3748' : '#fff',
+                                                border: `1px solid ${modalBorder}`,
+                                                borderRadius: '0.5rem',
+                                                maxWidth: '100%',
+                                                boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
+                                            }}
+                                        >
+                                            {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
+                                                <img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />
+                                            ) : (
+                                                <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
+                                            )}
+                                            <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => removeFile(index)}
+                                                style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : textColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
+                                                title="Remove attachment"
+                                            >
+                                                <XCircle size={14} />
+                                            </button>
+                                        </motion.div>
+                                    ))}
+                                    {isGeneratingImage && (
+                                        <motion.div
+                                            key="generate-image-tag"
+                                            initial={{ opacity: 0, scale: 0.8 }}
+                                            animate={{ opacity: 1, scale: 1 }}
+                                            exit={{ opacity: 0, scale: 0.8 }}
+                                            transition={{ duration: 0.2 }}
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                padding: '0.4rem 0.6rem',
+                                                gap: '0.5rem',
+                                                backgroundColor: imageTagBg,
+                                                border: `1px solid ${darkMode ? '#6366f1' : '#93c5fd'}`,
+                                                borderRadius: '0.5rem',
+                                                maxWidth: '100%',
+                                                boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
+                                            }}
+                                        >
+                                            <ImageIcon size={18} style={{ flexShrink: 0, color: imageTagColor }} />
+                                            <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem', color: imageTagColor }}>
+                                                {t('Imagen')}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => setIsGeneratingImage(false)}
+                                                style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : imageTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
+                                                title="Remove image generation"
+                                            >
+                                                <XCircle size={14} />
+                                            </button>
+                                        </motion.div>
+                                    )}
+                                    {isSearchingWeb && (
+                                        <motion.div
+                                            key="search-web-tag"
+                                            initial={{ opacity: 0, scale: 0.8 }}
+                                            animate={{ opacity: 1, scale: 1 }}
+                                            exit={{ opacity: 0, scale: 0.8 }}
+                                            transition={{ duration: 0.2 }}
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                padding: '0.4rem 0.6rem',
+                                                gap: '0.5rem',
+                                                backgroundColor: searchTagBg,
+                                                border: `1px solid ${darkMode ? '#6366f1' : '#93c5fd'}`,
+                                                borderRadius: '0.5rem',
+                                                maxWidth: '100%',
+                                                boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
+                                            }}
+                                        >
+                                            <Globe size={18} style={{ flexShrink: 0, color: searchTagColor }} />
+                                            <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem', color: searchTagColor }}>
+                                                {t('Busca')}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => setIsSearchingWeb(false)}
+                                                style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : searchTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
+                                                title="Remove web search"
+                                            >
+                                                <XCircle size={14} />
+                                            </button>
+                                        </motion.div>
+                                    )}
+                                </motion.div>
                             )}
                         </AnimatePresence>
+                        {inputValue.trim().length === 0 && attachedFiles.length === 0 && !isGeneratingImage && !isSearchingWeb && !isRecording && (
+                            <span style={{ fontSize: '1rem', color: textColor, opacity: 0.7, position: 'absolute', left: '0', pointerEvents: 'none', paddingLeft: '0.5rem', transition: 'opacity 0.2s ease' }}>
+                                {t('Pregunta a Thalia')}
+                            </span>
+                        )}
+                        <textarea
+                            ref={inputRef}
+                            name="msg"
+                            placeholder=""
+                            value={inputValue}
+                            disabled={loading || !!regeneratingMessage || isRecording}
+                            rows={1}
+                            style={{
+                                width: '100%',
+                                flex: 1,
+                                padding: '0.7rem 0',
+                                borderRadius: '1.5rem',
+                                border: 'none',
+                                fontSize: '1rem',
+                                backgroundColor: 'transparent',
+                                color: textColor,
+                                outline: 'none',
+                                resize: 'none',
+                                minHeight: '2.4rem',
+                                maxHeight: '150px',
+                                overflowY: 'auto',
+                                scrollbarWidth: 'thin',
+                                scrollbarColor: `${darkMode ? '#4a5568' : '#cbd5e0'} transparent`,
+                                textAlign: 'left'
+                            }}
+                            onInput={(e) => {
+                                const target = e.target as HTMLTextAreaElement;
+                                setInputValue(target.value);
+                                target.style.height = 'auto';
+                                target.style.height = `${target.scrollHeight}px`;
+                            }}
+                            onKeyDown={handleKeyDown}
+                        />
                     </div>
+                    <AnimatePresence mode="wait">
+                        {showPauseButton ? (
+                            <motion.button
+                                key="pause"
+                                initial={{ opacity: 0, scale: 0.8 }}
+                                animate={{ opacity: 1, scale: 1 }}
+                                exit={{ opacity: 0, scale: 0.8 }}
+                                transition={{ type: "tween", ease: "easeInOut", duration: 0.15 }}
+                                type="button"
+                                onClick={onCancelResponse}
+                                disabled={!!regeneratingMessage}
+                                style={{
+                                    background: thaliaGradient,
+                                    color: '#fff',
+                                    border: 'none',
+                                    width: '40px',
+                                    height: '40px',
+                                    padding: '0.6rem',
+                                    borderRadius: '50%',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    cursor: 'pointer',
+                                    boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+                                    transition: 'all 0.2s ease',
+                                    flexShrink: 0,
+                                    marginBottom: '0.2rem',
+                                }}
+                            >
+                                <Square size={20} fill="white" strokeWidth={0} />
+                            </motion.button>
+                        ) : showSendButton ? (
+                            <motion.button
+                                key="send"
+                                initial={{ opacity: 0, scale: 0.8 }}
+                                animate={{ opacity: 1, scale: 1 }}
+                                exit={{ opacity: 0, scale: 0.8 }}
+                                transition={{ type: "tween", ease: "easeInOut", duration: 0.15 }}
+                                type="submit"
+                                style={{
+                                    background: thaliaGradient,
+                                    color: '#fff',
+                                    border: 'none',
+                                    width: '40px',
+                                    height: '40px',
+                                    padding: '0.6rem',
+                                    borderRadius: '50%',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    cursor: 'pointer',
+                                    boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+                                    transition: 'all 0.2s ease',
+                                    flexShrink: 0,
+                                    marginBottom: '0.2rem',
+                                }}
+                                onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.05)'}
+                                onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
+                                onMouseDown={e => e.currentTarget.style.transform = 'scale(0.95)'}
+                                onMouseUp={e => e.currentTarget.style.transform = 'scale(1.05)'}
+                            >
+                                <Send size={20} />
+                            </motion.button>
+                        ) : (
+                            <motion.button
+                                key="mic"
+                                initial={{ opacity: 0, scale: 0.8 }}
+                                animate={{ opacity: 1, scale: 1 }}
+                                exit={{ opacity: 0, scale: 0.8 }}
+                                transition={{ type: "tween", ease: "easeInOut", duration: 0.15 }}
+                                type="button"
+                                onClick={toggleRecording}
+                                style={{
+                                    background: 'none',
+                                    color: isRecording ? '#8B5CF6' : (darkMode ? darkGreyAccent : lightGreyElegant),
+                                    border: isRecording ? `1px solid ${darkMode ? '#A78BFA' : '#8B5CF6'}` : 'none',
+                                    width: '40px',
+                                    height: '40px',
+                                    padding: '0.5rem',
+                                    borderRadius: '50%',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    cursor: 'pointer',
+                                    transition: 'background-color 0.2s ease, transform 0.2s ease, color 0.2s ease, border 0.2s ease',
+                                    flexShrink: 0,
+                                    marginBottom: '0.2rem',
+                                    scale: isRecording ? 1 + audioLevel * 0.1 : 1, 
+                                    boxShadow: isRecording ? `0 0 10px rgba(139, 92, 246, ${audioLevel + 0.5})` : 'none',
+                                }}
+                                onMouseEnter={e => {
+                                    if (!isRecording) e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
+                                }}
+                                onMouseLeave={e => {
+                                    if (!isRecording) e.currentTarget.style.backgroundColor = 'transparent';
+                                }}
+                                title="Voice input"
+                            >
+                                <Mic size={22} />
+                            </motion.button>
+                        )}
+                    </AnimatePresence>
                 </div>
             </motion.form>
             {showAttachModal && (
