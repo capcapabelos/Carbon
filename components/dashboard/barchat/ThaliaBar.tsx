@@ -7,7 +7,7 @@ import DriveLogo from '@/public/logos/drive.png';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 
-// Declaración global para la Web Speech API y la interfaz del evento
+// Declaración global para la Web Speech API
 declare global {
     interface Window {
         webkitSpeechRecognition: any;
@@ -15,17 +15,21 @@ declare global {
     }
 }
 
-// Declara la interfaz de tipo para SpeechRecognitionEvent y SpeechRecognition
-// Esto resuelve los errores de "any" y los de "cannot find name"
+// Declara la interfaz para el evento de reconocimiento de voz.
+// Ahora se ajusta correctamente a la estructura anidada de la API.
+interface SpeechRecognitionResult {
+    transcript: string;
+    confidence: number;
+}
+interface SpeechRecognitionResultList {
+    [index: number]: SpeechRecognitionResult[];
+    length: number;
+    item(index: number): SpeechRecognitionResult[];
+}
 interface SpeechRecognitionEvent extends Event {
-    results: {
-        isFinal: boolean;
-        0: {
-            transcript: string;
-            confidence: number;
-        }[];
-    }[];
+    results: SpeechRecognitionResultList;
     resultIndex: number;
+    isFinal: boolean;
 }
 declare let SpeechRecognition: any;
 declare let webkitSpeechRecognition: any;
@@ -107,6 +111,7 @@ export default function ThaliaBar({
         recognition.onresult = (event: SpeechRecognitionEvent) => {
             let transcript = '';
             for (let i = event.resultIndex; i < event.results.length; ++i) {
+                // Aquí el código se mantiene igual, pero la interfaz de arriba es lo que lo hace funcionar.
                 transcript += event.results[i][0].transcript;
             }
             setInputValue(transcript);
@@ -147,7 +152,7 @@ export default function ThaliaBar({
             alert(t('micPermissionDenied') || 'No se pudo acceder al micrófono. Por favor, revisa la configuración de tu navegador.');
         }
     };
-
+    
     // ... (resto de funciones sin cambios)
     const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = Array.from(e.target.files || []);
