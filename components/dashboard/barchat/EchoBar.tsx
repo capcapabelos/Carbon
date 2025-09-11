@@ -1,11 +1,24 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
-import { Send, Plus, Paperclip, Globe, Mic, XCircle, Image as ImageIcon, Square } from 'lucide-react';
+import { Send, Plus, ImageIcon, Globe, Mic, XCircle, Square } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ImageNext from 'next/image';
 import DriveLogo from '@/public/logos/drive.png';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
+
+declare global {
+    interface Window {
+        webkitSpeechRecognition: any;
+    }
+    interface SpeechRecognitionEvent extends Event {
+        results: SpeechRecognitionResultList;
+        resultIndex: number;
+    }
+    interface SpeechRecognitionErrorEvent extends Event {
+        error: string;
+    }
+}
 
 // Se exporta el tipo de dato para que el componente padre lo pueda usar
 export interface ModifiedToolArgs {
@@ -98,6 +111,9 @@ export default function EchoBar({
     const { darkMode } = useDarkMode();
     const inputRef = useRef<HTMLTextAreaElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const recognitionRef = useRef<any | null>(null);
+    const silenceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const transcriptRef = useRef('');
 
     const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
     const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
@@ -105,13 +121,15 @@ export default function EchoBar({
     const [inputValue, setInputValue] = useState('');
     const [isGeneratingImage, setIsGeneratingImage] = useState(false);
     const [isSearchingWeb, setIsSearchingWeb] = useState(false);
+    const [isTranscribing, setIsTranscribing] = useState(false);
+    const [isRecording, setIsRecording] = useState(false);
 
-    const primaryColor = '#22c55e'; // Verde
-    const echoGradient = 'linear-gradient(135deg, #22c55e, #86efac)'; // Verde más claro
+    const primaryColor = '#22c55e';
+    const echoGradient = 'linear-gradient(135deg, #22c55e, #86efac)';
     const borderColor = darkMode ? '#333333' : '#D1D5DB';
     const textColor = darkMode ? '#E0E0E0' : '#374151';
     const darkGreyAccent = '#A0AEC0';
-    const lightGreyElegant = '#6B7280'; // Tono de gris ligeramente más oscuro para light mode
+    const lightGreyElegant = '#6B7280';
     const modalBg = darkMode ? '#2d3748' : '#fff';
     const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
     const imageTagBg = darkMode ? '#4a5568' : '#e0f2fe';
@@ -233,7 +251,101 @@ export default function EchoBar({
         }
     }, [loading, streamingAssistantText, regeneratingMessage]);
 
-    const showSendButton = (inputValue.trim().length > 0 || attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb);
+    // Lógica para la transcripción de voz
+    const startTranscription = async () => {
+        if (typeof window === 'undefined' || !('webkitSpeechRecognition' in window)) {
+            alert('El reconocimiento de voz no es compatible con este navegador.');
+            return;
+        }
+
+        try {
+            await navigator.mediaDevices.getUserMedia({ audio: true });
+
+            const SpeechRecognition = window.webkitSpeechRecognition;
+            recognitionRef.current = new SpeechRecognition();
+
+            recognitionRef.current.continuous = true;
+            recognitionRef.current.interimResults = true;
+            recognitionRef.current.lang = 'es-ES';
+            
+            setIsRecording(true);
+            transcriptRef.current = '';
+
+            recognitionRef.current.onstart = () => {
+                setIsTranscribing(true);
+            };
+
+            recognitionRef.current.onresult = (event: SpeechRecognitionEvent) => {
+                let interimTranscript = '';
+                let finalTranscript = '';
+                for (let i = event.resultIndex; i < event.results.length; ++i) {
+                    if (event.results[i].isFinal) {
+                        finalTranscript += event.results[i][0].transcript;
+                    } else {
+                        interimTranscript += event.results[i][0].transcript;
+                    }
+                }
+                const newInputValue = transcriptRef.current + finalTranscript + interimTranscript;
+                setInputValue(newInputValue);
+                if (inputRef.current) {
+                    inputRef.current.value = newInputValue;
+                    inputRef.current.style.height = 'auto';
+                    inputRef.current.style.height = `${inputRef.current.scrollHeight}px`;
+                }
+                
+                if (finalTranscript) {
+                    transcriptRef.current += finalTranscript;
+                }
+
+                if (silenceTimeoutRef.current) {
+                    clearTimeout(silenceTimeoutRef.current);
+                }
+                silenceTimeoutRef.current = setTimeout(() => {
+                    stopTranscription();
+                }, 2000);
+            };
+
+            recognitionRef.current.onend = () => {
+                setIsTranscribing(false);
+                setIsRecording(false);
+                if (silenceTimeoutRef.current) {
+                    clearTimeout(silenceTimeoutRef.current);
+                }
+            };
+            
+            recognitionRef.current.onerror = (event: SpeechRecognitionErrorEvent) => {
+                console.error('Error en el reconocimiento de voz:', event.error);
+                setIsTranscribing(false);
+                setIsRecording(false);
+                if (silenceTimeoutRef.current) {
+                    clearTimeout(silenceTimeoutRef.current);
+                }
+            };
+
+            recognitionRef.current.start();
+        } catch (error) {
+            console.error('Error al solicitar permiso para el micrófono:', error);
+            alert('No se pudo acceder al micrófono. Por favor, concede los permisos necesarios.');
+            setIsTranscribing(false);
+            setIsRecording(false);
+        }
+    };
+
+    const stopTranscription = () => {
+        if (recognitionRef.current) {
+            recognitionRef.current.stop();
+        }
+    };
+
+    const handleMicClick = () => {
+        if (isRecording) {
+            stopTranscription();
+        } else {
+            startTranscription();
+        }
+    };
+
+    const showSendButton = inputValue.trim().length > 0 || attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb;
     const showPauseButton = loading || streamingAssistantText !== null || regeneratingMessage;
 
     return (
@@ -312,7 +424,7 @@ export default function EchoBar({
                                         {file.type.startsWith('image/') && attachedFilePreviews[index] ? (
                                             <img src={attachedFilePreviews[index]} alt="Preview" style={{ width: '24px', height: '24px', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />
                                         ) : (
-                                            <Paperclip size={18} style={{ flexShrink: 0, color: primaryColor }} />
+                                            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={primaryColor} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
                                         )}
                                         <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.8rem' }}>{file.name}</span>
                                         <button 
@@ -384,7 +496,6 @@ export default function EchoBar({
                                         <button
                                             type="button"
                                             onClick={() => setIsSearchingWeb(false)}
-                                            disabled={attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb}
                                             style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : searchTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
                                             title="Remove web search"
                                         >
@@ -402,7 +513,7 @@ export default function EchoBar({
                             style={{
                                 background: 'none',
                                 border: 'none',
-                                color: darkMode ? darkGreyAccent : lightGreyElegant, // **Mejora aplicada aquí**
+                                color: darkMode ? darkGreyAccent : lightGreyElegant,
                                 padding: '0.5rem',
                                 borderRadius: '50%',
                                 display: 'flex',
@@ -420,7 +531,7 @@ export default function EchoBar({
                             <Plus size={22} />
                         </button>
                         <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0.5rem' }}>
-                            {inputValue.trim().length === 0 && attachedFiles.length === 0 && !isGeneratingImage && !isSearchingWeb && (
+                            {inputValue.trim().length === 0 && !isRecording && attachedFiles.length === 0 && !isGeneratingImage && !isSearchingWeb && (
                                 <span style={{ fontSize: '1rem', color: textColor, opacity: 0.7, position: 'absolute', left: '0', pointerEvents: 'none', paddingLeft: '0.5rem', transition: 'opacity 0.2s ease' }}>
                                     {t('Pregunta a Echo')}
                                 </span>
@@ -430,7 +541,7 @@ export default function EchoBar({
                                 name="msg"
                                 placeholder=""
                                 value={inputValue}
-                                disabled={loading || !!regeneratingMessage}
+                                disabled={loading || !!regeneratingMessage || isTranscribing}
                                 rows={1}
                                 style={{
                                     width: '100%',
@@ -474,7 +585,35 @@ export default function EchoBar({
                                         background: echoGradient,
                                         color: '#fff',
                                         border: 'none',
-                                        // Ajuste de tamaño
+                                        width: '40px',
+                                        height: '40px',
+                                        padding: '0.6rem',
+                                        borderRadius: '50%',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        cursor: 'pointer',
+                                        boxShadow: '0 4px 10px rgba(0,0,0,0.2)',
+                                        transition: 'all 0.2s ease',
+                                        flexShrink: 0,
+                                        marginBottom: '0.2rem',
+                                    }}
+                                >
+                                    <Square size={20} fill="white" strokeWidth={0} />
+                                </motion.button>
+                            ) : isRecording ? (
+                                <motion.button
+                                    key="stop"
+                                    initial={{ opacity: 0, scale: 0.8 }}
+                                    animate={{ opacity: 1, scale: 1 }}
+                                    exit={{ opacity: 0, scale: 0.8 }}
+                                    transition={{ type: "tween", ease: "easeInOut", duration: 0.15 }}
+                                    type="button"
+                                    onClick={handleMicClick}
+                                    style={{
+                                        background: echoGradient,
+                                        color: '#fff',
+                                        border: 'none',
                                         width: '40px',
                                         height: '40px',
                                         padding: '0.6rem',
@@ -503,7 +642,6 @@ export default function EchoBar({
                                         background: echoGradient,
                                         color: '#fff',
                                         border: 'none',
-                                        // Ajuste de tamaño
                                         width: '40px',
                                         height: '40px',
                                         padding: '0.6rem',
@@ -532,11 +670,11 @@ export default function EchoBar({
                                     exit={{ opacity: 0, scale: 0.8 }}
                                     transition={{ type: "tween", ease: "easeInOut", duration: 0.15 }}
                                     type="button"
+                                    onClick={handleMicClick}
                                     style={{
                                         background: 'none',
                                         border: 'none',
-                                        color: darkMode ? darkGreyAccent : lightGreyElegant, // **Mejora aplicada aquí**
-                                        // Ajuste de tamaño para ser consistente
+                                        color: darkMode ? darkGreyAccent : lightGreyElegant,
                                         width: '40px',
                                         height: '40px',
                                         padding: '0.5rem',
@@ -612,6 +750,7 @@ export default function EchoBar({
                     </button>
                     <button
                         onClick={() => handleAttachFile('web')}
+                        disabled={attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb}
                         style={{
                             display: 'flex',
                             alignItems: 'center',
@@ -620,13 +759,13 @@ export default function EchoBar({
                             borderRadius: '1rem',
                             border: 'none',
                             background: 'none',
-                            color: textColor,
+                            color: attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb ? (darkMode ? '#6b7280' : '#d1d5db') : textColor,
                             fontSize: '0.95rem',
-                            cursor: 'pointer',
+                            cursor: attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb ? 'not-allowed' : 'pointer',
                             transition: 'background-color 0.2s ease'
                         }}
-                        onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-                        onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                        onMouseEnter={e => { if (!(attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb)) e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }}
+                        onMouseLeave={e => { if (!(attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb)) e.currentTarget.style.backgroundColor = 'transparent'; }}
                     >
                         <Globe size={20} /> Búsqueda por internet
                     </button>

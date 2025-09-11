@@ -11,6 +11,13 @@ declare global {
   interface Window {
     webkitSpeechRecognition: any;
   }
+  interface SpeechRecognitionEvent extends Event {
+    results: SpeechRecognitionResultList;
+    resultIndex: number;
+  }
+  interface SpeechRecognitionErrorEvent extends Event {
+    error: string;
+  }
 }
 
 interface ThaliaBarProps {
