@@ -7,7 +7,7 @@ import DriveLogo from '@/public/logos/drive.png';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 
-// Declaración global para la Web Speech API
+// Declaración global para la Web Speech API y la interfaz del evento
 declare global {
     interface Window {
         webkitSpeechRecognition: any;
@@ -15,9 +15,21 @@ declare global {
     }
 }
 
-// Mueve esta declaración fuera de la función del componente
+// Declara la interfaz de tipo para SpeechRecognitionEvent y SpeechRecognition
+// Esto resuelve los errores de "any" y los de "cannot find name"
+interface SpeechRecognitionEvent extends Event {
+    results: {
+        isFinal: boolean;
+        0: {
+            transcript: string;
+            confidence: number;
+        }[];
+    }[];
+    resultIndex: number;
+}
 declare let SpeechRecognition: any;
 declare let webkitSpeechRecognition: any;
+
 
 interface ThaliaBarProps {
     loading: boolean;
@@ -47,7 +59,7 @@ export default function ThaliaBar({
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     const [isRecording, setIsRecording] = useState(false);
-    const recognitionRef = useRef<any | null>(null); // Cambiar el tipo de useRef a 'any' para evitar conflictos
+    const recognitionRef = useRef<any | null>(null);
 
     const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
     const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
@@ -91,7 +103,8 @@ export default function ThaliaBar({
             setInputValue('');
         };
 
-        recognition.onresult = (event) => {
+        // Usa la interfaz definida para el parámetro 'event'
+        recognition.onresult = (event: SpeechRecognitionEvent) => {
             let transcript = '';
             for (let i = event.resultIndex; i < event.results.length; ++i) {
                 transcript += event.results[i][0].transcript;
@@ -115,7 +128,7 @@ export default function ThaliaBar({
             }
         };
 
-        recognition.onerror = (event) => {
+        recognition.onerror = (event: any) => {
             setIsRecording(false);
             console.error('Speech recognition error:', event.error);
             if (event.error === 'no-speech') {
@@ -134,8 +147,8 @@ export default function ThaliaBar({
             alert(t('micPermissionDenied') || 'No se pudo acceder al micrófono. Por favor, revisa la configuración de tu navegador.');
         }
     };
-    
-    // El resto de tus funciones
+
+    // ... (resto de funciones sin cambios)
     const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = Array.from(e.target.files || []);
         let newFiles = [...attachedFiles];
