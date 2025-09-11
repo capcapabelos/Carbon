@@ -7,6 +7,18 @@ import DriveLogo from '@/public/logos/drive.png';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 
+// Declaración global para la Web Speech API
+declare global {
+    interface Window {
+        webkitSpeechRecognition: any;
+        SpeechRecognition: any;
+    }
+}
+
+// Mueve esta declaración fuera de la función del componente
+declare let SpeechRecognition: any;
+declare let webkitSpeechRecognition: any;
+
 interface ThaliaBarProps {
     loading: boolean;
     streamingAssistantText: string | null;
@@ -17,14 +29,6 @@ interface ThaliaBarProps {
     t: (key: string) => string;
     onSendMessage: (prompt: string, files: File[]) => void;
     onCancelResponse: () => void;
-}
-
-// Declaración global para la Web Speech API
-declare global {
-    interface Window {
-        webkitSpeechRecognition: any;
-        SpeechRecognition: any;
-    }
 }
 
 export default function ThaliaBar({
@@ -43,7 +47,7 @@ export default function ThaliaBar({
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     const [isRecording, setIsRecording] = useState(false);
-    const recognitionRef = useRef<SpeechRecognition | null>(null);
+    const recognitionRef = useRef<any | null>(null); // Cambiar el tipo de useRef a 'any' para evitar conflictos
 
     const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
     const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
@@ -114,10 +118,8 @@ export default function ThaliaBar({
         recognition.onerror = (event) => {
             setIsRecording(false);
             console.error('Speech recognition error:', event.error);
-            // Manejador específico para el error "no-speech"
             if (event.error === 'no-speech') {
                 console.log('No se detectó voz. Por favor, inténtalo de nuevo.');
-                // No mostramos un alert, solo se limpia el estado para un nuevo intento
             } else if (event.error === 'not-allowed') {
                 alert(t('micPermissionDenied') || 'Acceso al micrófono denegado. Por favor, habilítalo en la configuración de tu navegador para usar esta función.');
             }
@@ -133,7 +135,7 @@ export default function ThaliaBar({
         }
     };
     
-    // ... (resto de funciones sin cambios)
+    // El resto de tus funciones
     const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = Array.from(e.target.files || []);
         let newFiles = [...attachedFiles];
@@ -554,7 +556,6 @@ export default function ThaliaBar({
                                     type="button"
                                     onClick={toggleRecording}
                                     style={{
-                                        // Estilos para el estado normal y de grabación
                                         background: 'none',
                                         color: isRecording ? '#8B5CF6' : (darkMode ? darkGreyAccent : lightGreyElegant),
                                         border: isRecording ? `1px solid ${darkMode ? '#A78BFA' : '#8B5CF6'}` : 'none',
@@ -569,7 +570,6 @@ export default function ThaliaBar({
                                         transition: 'background-color 0.2s ease, transform 0.2s ease, color 0.2s ease, border 0.2s ease',
                                         flexShrink: 0,
                                         marginBottom: '0.2rem',
-                                        // Animación de pulso solo si está grabando
                                         animation: isRecording ? 'pulse 1.2s infinite ease-out' : 'none',
                                     }}
                                     onMouseEnter={e => {
