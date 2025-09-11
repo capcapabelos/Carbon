@@ -7,6 +7,12 @@ import DriveLogo from '@/public/logos/drive.png';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 
+declare global {
+  interface Window {
+    webkitSpeechRecognition: any;
+  }
+}
+
 interface ThaliaBarProps {
     loading: boolean;
     streamingAssistantText: string | null;
@@ -32,7 +38,7 @@ export default function ThaliaBar({
     const { darkMode } = useDarkMode();
     const inputRef = useRef<HTMLTextAreaElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
-    const recognitionRef = useRef<SpeechRecognition | null>(null);
+    const recognitionRef = useRef<any | null>(null);
     const silenceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const transcriptRef = useRef('');
 
@@ -174,7 +180,7 @@ export default function ThaliaBar({
 
     // Lógica para la transcripción de voz
     const startTranscription = async () => {
-        if (!('webkitSpeechRecognition' in window)) {
+        if (typeof window === 'undefined' || !('webkitSpeechRecognition' in window)) {
             alert('El reconocimiento de voz no es compatible con este navegador.');
             return;
         }
@@ -187,7 +193,7 @@ export default function ThaliaBar({
 
             recognitionRef.current.continuous = true;
             recognitionRef.current.interimResults = true;
-            recognitionRef.current.lang = 'es-ES'; // O el idioma que prefieras
+            recognitionRef.current.lang = 'es-ES';
             
             setIsRecording(true);
             transcriptRef.current = '';
@@ -196,7 +202,7 @@ export default function ThaliaBar({
                 setIsTranscribing(true);
             };
 
-            recognitionRef.current.onresult = (event) => {
+            recognitionRef.current.onresult = (event: SpeechRecognitionEvent) => {
                 let interimTranscript = '';
                 let finalTranscript = '';
                 for (let i = event.resultIndex; i < event.results.length; ++i) {
@@ -218,13 +224,12 @@ export default function ThaliaBar({
                     transcriptRef.current += finalTranscript;
                 }
 
-                // Reiniciar el temporizador de silencio con cada resultado
                 if (silenceTimeoutRef.current) {
                     clearTimeout(silenceTimeoutRef.current);
                 }
                 silenceTimeoutRef.current = setTimeout(() => {
                     stopTranscription();
-                }, 2000); // 2 segundos de silencio
+                }, 2000);
             };
 
             recognitionRef.current.onend = () => {
@@ -233,17 +238,15 @@ export default function ThaliaBar({
                 if (silenceTimeoutRef.current) {
                     clearTimeout(silenceTimeoutRef.current);
                 }
-                // El mensaje se queda en el input para que el usuario decida qué hacer
             };
             
-            recognitionRef.current.onerror = (event) => {
+            recognitionRef.current.onerror = (event: SpeechRecognitionErrorEvent) => {
                 console.error('Error en el reconocimiento de voz:', event.error);
                 setIsTranscribing(false);
                 setIsRecording(false);
                 if (silenceTimeoutRef.current) {
                     clearTimeout(silenceTimeoutRef.current);
                 }
-                // Si hay un error, se mantiene el texto actual
             };
 
             recognitionRef.current.start();
@@ -465,7 +468,7 @@ export default function ThaliaBar({
                                 name="msg"
                                 placeholder=""
                                 value={inputValue}
-                                disabled={loading || !!regeneratingMessage}
+                                disabled={loading || !!regeneratingMessage || isTranscribing}
                                 rows={1}
                                 style={{
                                     width: '100%',
