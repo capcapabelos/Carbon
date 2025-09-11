@@ -45,6 +45,7 @@ export default function ThaliaBar({
     const borderColor = darkMode ? '#333333' : '#D1D5DB';
     const textColor = darkMode ? '#E0E0E0' : '#374151';
     const darkGreyAccent = '#A0AEC0';
+    const lightGreyElegant = '#6B7280'; // **Tono de gris ligeramente más oscuro para light mode**
     const modalBg = darkMode ? '#2d3748' : '#fff';
     const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
     const imageTagBg = darkMode ? '#4a5568' : '#e0f2fe';
@@ -334,7 +335,7 @@ export default function ThaliaBar({
                             style={{
                                 background: 'none',
                                 border: 'none',
-                                color: darkMode ? darkGreyAccent : textColor,
+                                color: darkMode ? darkGreyAccent : lightGreyElegant, // **Modificación aplicada aquí**
                                 padding: '0.5rem',
                                 borderRadius: '50%',
                                 display: 'flex',
@@ -466,7 +467,7 @@ export default function ThaliaBar({
                                     type="button"
                                     style={{
                                         background: 'none',
-                                        color: darkMode ? darkGreyAccent : textColor,
+                                        color: darkMode ? darkGreyAccent : lightGreyElegant, // **Modificación aplicada aquí**
                                         border: 'none',
                                         // Ajuste de tamaño para ser consistente
                                         width: '40px',

@@ -111,6 +111,7 @@ export default function EchoBar({
     const borderColor = darkMode ? '#333333' : '#D1D5DB';
     const textColor = darkMode ? '#E0E0E0' : '#374151';
     const darkGreyAccent = '#A0AEC0';
+    const lightGreyElegant = '#6B7280'; // Tono de gris ligeramente más oscuro para light mode
     const modalBg = darkMode ? '#2d3748' : '#fff';
     const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
     const imageTagBg = darkMode ? '#4a5568' : '#e0f2fe';
@@ -401,7 +402,7 @@ export default function EchoBar({
                             style={{
                                 background: 'none',
                                 border: 'none',
-                                color: darkMode ? darkGreyAccent : textColor,
+                                color: darkMode ? darkGreyAccent : lightGreyElegant, // **Mejora aplicada aquí**
                                 padding: '0.5rem',
                                 borderRadius: '50%',
                                 display: 'flex',
@@ -533,8 +534,8 @@ export default function EchoBar({
                                     type="button"
                                     style={{
                                         background: 'none',
-                                        color: darkMode ? darkGreyAccent : textColor,
                                         border: 'none',
+                                        color: darkMode ? darkGreyAccent : lightGreyElegant, // **Mejora aplicada aquí**
                                         // Ajuste de tamaño para ser consistente
                                         width: '40px',
                                         height: '40px',
@@ -562,7 +563,23 @@ export default function EchoBar({
             {showAttachModal && (
                 <div style={{ position: 'absolute', bottom: 'calc(100% - 10px)', left: isMobile ? '2.5%' : '15%', transform: isMobile ? 'none' : 'translateX(0)', backgroundColor: modalBg, border: `1px solid ${modalBorder}`, borderRadius: '1.5rem', boxShadow: '0 4px 15px rgba(0,0,0,0.2)', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', zIndex: 101, minWidth: '160px', animation: 'fadeInUp 0.3s forwards' }}>
                     <style>{`@keyframes fadeInUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }`}</style>
-                    <button onClick={() => handleAttachFile('image')} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '1rem', border: 'none', background: 'none', color: textColor, fontSize: '0.95rem', cursor: 'pointer', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                    <button
+                        onClick={() => handleAttachFile('image')}
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.75rem',
+                            padding: '0.6rem 0.8rem',
+                            borderRadius: '1rem',
+                            border: 'none',
+                            background: 'none',
+                            color: textColor,
+                            fontSize: '0.95rem',
+                            cursor: 'pointer',
+                            transition: 'background-color 0.2s ease'
+                        }}
+                        onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
+                        onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                         <ImageIcon size={20} /> Insertar imagen
                     </button>
                     <button

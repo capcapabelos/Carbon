@@ -112,6 +112,7 @@ export default function MaraBar({
     const borderColor = darkMode ? '#333333' : '#D1D5DB';
     const textColor = darkMode ? '#E0E0E0' : '#374151';
     const darkGreyAccent = '#A0AEC0'; // Color para los iconos en dark mode
+    const lightGreyElegant = '#6B7280'; // Tono de gris ligeramente más oscuro para light mode
     const modalBg = darkMode ? '#2d3748' : '#fff';
     const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
     const imageTagBg = darkMode ? '#4a5568' : '#e0f2fe';
@@ -180,7 +181,7 @@ export default function MaraBar({
         e.preventDefault();
         const value = inputRef.current?.value.trim();
         const trimmedValue = value || '';
-        
+
         if (!trimmedValue && attachedFiles.length === 0 && !isGeneratingImage && !isSearchingWeb) return;
 
         let promptToSend = trimmedValue;
@@ -403,7 +404,7 @@ export default function MaraBar({
                             style={{
                                 background: 'none',
                                 border: 'none',
-                                color: darkMode ? darkGreyAccent : textColor,
+                                color: darkMode ? darkGreyAccent : lightGreyElegant, // **Mejora aplicada aquí**
                                 // Ajuste de tamaño
                                 width: '40px',
                                 height: '40px',
@@ -538,7 +539,7 @@ export default function MaraBar({
                                     type="button"
                                     style={{
                                         background: 'none',
-                                        color: darkMode ? darkGreyAccent : textColor,
+                                        color: darkMode ? darkGreyAccent : lightGreyElegant, // **Mejora aplicada aquí**
                                         border: 'none',
                                         // Ajuste de tamaño para ser consistente
                                         width: '40px',
