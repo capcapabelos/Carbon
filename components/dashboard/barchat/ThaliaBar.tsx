@@ -19,6 +19,14 @@ interface ThaliaBarProps {
     onCancelResponse: () => void;
 }
 
+// Declaración global para la Web Speech API
+declare global {
+    interface Window {
+        webkitSpeechRecognition: any;
+        SpeechRecognition: any;
+    }
+}
+
 export default function ThaliaBar({
     loading,
     streamingAssistantText,
@@ -30,8 +38,12 @@ export default function ThaliaBar({
     onCancelResponse,
 }: ThaliaBarProps) {
     const { darkMode } = useDarkMode();
+    const { language } = useLanguage();
     const inputRef = useRef<HTMLTextAreaElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
+
+    const [isRecording, setIsRecording] = useState(false);
+    const recognitionRef = useRef<SpeechRecognition | null>(null);
 
     const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
     const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>([]);
@@ -45,7 +57,7 @@ export default function ThaliaBar({
     const borderColor = darkMode ? '#333333' : '#D1D5DB';
     const textColor = darkMode ? '#E0E0E0' : '#374151';
     const darkGreyAccent = '#A0AEC0';
-    const lightGreyElegant = '#6B7280'; // **Tono de gris ligeramente más oscuro para light mode**
+    const lightGreyElegant = '#6B7280';
     const modalBg = darkMode ? '#2d3748' : '#fff';
     const modalBorder = darkMode ? '#4a5568' : '#e2e8f0';
     const imageTagBg = darkMode ? '#4a5568' : '#e0f2fe';
@@ -53,6 +65,75 @@ export default function ThaliaBar({
     const searchTagBg = darkMode ? '#4a5568' : '#f0f9ff';
     const searchTagColor = darkMode ? '#90cdf4' : '#0ea5e9';
 
+    const toggleRecording = async () => {
+        if (isRecording) {
+            recognitionRef.current?.stop();
+            return;
+        }
+
+        if (!('webkitSpeechRecognition' in window)) {
+            alert(t('browserNotSupported') || 'Tu navegador no soporta el reconocimiento de voz. Por favor, usa Google Chrome o Microsoft Edge.');
+            return;
+        }
+
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        const recognition = new SpeechRecognition();
+        recognition.interimResults = true;
+        recognition.lang = language;
+        recognitionRef.current = recognition;
+
+        recognition.onstart = () => {
+            setIsRecording(true);
+            setInputValue('');
+        };
+
+        recognition.onresult = (event) => {
+            let transcript = '';
+            for (let i = event.resultIndex; i < event.results.length; ++i) {
+                transcript += event.results[i][0].transcript;
+            }
+            setInputValue(transcript);
+            if (inputRef.current) {
+                inputRef.current.style.height = 'auto';
+                inputRef.current.style.height = `${inputRef.current.scrollHeight}px`;
+            }
+        };
+
+        recognition.onend = () => {
+            setIsRecording(false);
+            if (inputRef.current?.value.trim() !== '') {
+                onSendMessage(inputRef.current.value.trim(), attachedFiles);
+                setAttachedFiles([]);
+                setAttachedFilePreviews([]);
+                setInputValue('');
+                setIsGeneratingImage(false);
+                setIsSearchingWeb(false);
+            }
+        };
+
+        recognition.onerror = (event) => {
+            setIsRecording(false);
+            console.error('Speech recognition error:', event.error);
+            // Manejador específico para el error "no-speech"
+            if (event.error === 'no-speech') {
+                console.log('No se detectó voz. Por favor, inténtalo de nuevo.');
+                // No mostramos un alert, solo se limpia el estado para un nuevo intento
+            } else if (event.error === 'not-allowed') {
+                alert(t('micPermissionDenied') || 'Acceso al micrófono denegado. Por favor, habilítalo en la configuración de tu navegador para usar esta función.');
+            }
+        };
+
+        try {
+            await navigator.mediaDevices.getUserMedia({ audio: true });
+            recognition.start();
+        } catch (err) {
+            console.error('Error getting microphone permission:', err);
+            setIsRecording(false);
+            alert(t('micPermissionDenied') || 'No se pudo acceder al micrófono. Por favor, revisa la configuración de tu navegador.');
+        }
+    };
+    
+    // ... (resto de funciones sin cambios)
     const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = Array.from(e.target.files || []);
         let newFiles = [...attachedFiles];
@@ -166,6 +247,14 @@ export default function ThaliaBar({
             }
         }
     }, [loading, streamingAssistantText, regeneratingMessage]);
+
+    useEffect(() => {
+        return () => {
+            if (recognitionRef.current) {
+                recognitionRef.current.stop();
+            }
+        };
+    }, []);
 
     const showSendButton = (inputValue.trim().length > 0 || attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb);
     const showPauseButton = loading || streamingAssistantText !== null || regeneratingMessage;
@@ -335,7 +424,7 @@ export default function ThaliaBar({
                             style={{
                                 background: 'none',
                                 border: 'none',
-                                color: darkMode ? darkGreyAccent : lightGreyElegant, // **Modificación aplicada aquí**
+                                color: darkMode ? darkGreyAccent : lightGreyElegant,
                                 padding: '0.5rem',
                                 borderRadius: '50%',
                                 display: 'flex',
@@ -353,7 +442,7 @@ export default function ThaliaBar({
                             <Plus size={22} />
                         </button>
                         <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0.5rem' }}>
-                            {inputValue.trim().length === 0 && attachedFiles.length === 0 && !isGeneratingImage && !isSearchingWeb && (
+                            {inputValue.trim().length === 0 && attachedFiles.length === 0 && !isGeneratingImage && !isSearchingWeb && !isRecording && (
                                 <span style={{ fontSize: '1rem', color: textColor, opacity: 0.7, position: 'absolute', left: '0', pointerEvents: 'none', paddingLeft: '0.5rem', transition: 'opacity 0.2s ease' }}>
                                     {t('Pregunta a Thalia')}
                                 </span>
@@ -407,7 +496,6 @@ export default function ThaliaBar({
                                         background: thaliaGradient,
                                         color: '#fff',
                                         border: 'none',
-                                        // Ajuste de tamaño
                                         width: '40px',
                                         height: '40px',
                                         padding: '0.6rem',
@@ -436,7 +524,6 @@ export default function ThaliaBar({
                                         background: thaliaGradient,
                                         color: '#fff',
                                         border: 'none',
-                                        // Ajuste de tamaño
                                         width: '40px',
                                         height: '40px',
                                         padding: '0.6rem',
@@ -465,11 +552,12 @@ export default function ThaliaBar({
                                     exit={{ opacity: 0, scale: 0.8 }}
                                     transition={{ type: "tween", ease: "easeInOut", duration: 0.15 }}
                                     type="button"
+                                    onClick={toggleRecording}
                                     style={{
+                                        // Estilos para el estado normal y de grabación
                                         background: 'none',
-                                        color: darkMode ? darkGreyAccent : lightGreyElegant, // **Modificación aplicada aquí**
-                                        border: 'none',
-                                        // Ajuste de tamaño para ser consistente
+                                        color: isRecording ? '#8B5CF6' : (darkMode ? darkGreyAccent : lightGreyElegant),
+                                        border: isRecording ? `1px solid ${darkMode ? '#A78BFA' : '#8B5CF6'}` : 'none',
                                         width: '40px',
                                         height: '40px',
                                         padding: '0.5rem',
@@ -478,12 +566,18 @@ export default function ThaliaBar({
                                         alignItems: 'center',
                                         justifyContent: 'center',
                                         cursor: 'pointer',
-                                        transition: 'background-color 0.2s ease',
+                                        transition: 'background-color 0.2s ease, transform 0.2s ease, color 0.2s ease, border 0.2s ease',
                                         flexShrink: 0,
                                         marginBottom: '0.2rem',
+                                        // Animación de pulso solo si está grabando
+                                        animation: isRecording ? 'pulse 1.2s infinite ease-out' : 'none',
                                     }}
-                                    onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-                                    onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                                    onMouseEnter={e => {
+                                        if (!isRecording) e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
+                                    }}
+                                    onMouseLeave={e => {
+                                        if (!isRecording) e.currentTarget.style.backgroundColor = 'transparent';
+                                    }}
                                     title="Voice input"
                                 >
                                     <Mic size={22} />
