@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import ImageNext from 'next/image';
 import { Menu, Sparkles, X, ArrowLeft } from 'lucide-react';
@@ -10,16 +10,23 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import ThaliaImage from '@/public/avatars/moradocortado.png';
 
-interface HistoryItem {
-  summary: string;
-  index: number;
+interface Message {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+interface Conversation {
+  id: string;
+  date: string;
+  title: string;
+  messages: Message[];
 }
 
 interface ThaliaSidebarProps {
   assistantName: string;
-  historyItems: HistoryItem[];
+  historyConversations?: Conversation[];
   handleNewChat: () => void;
-  scrollToMessage: (index: number) => void;
+  handleLoadConversation: (conversationId: string) => void;
   isMobile: boolean;
   showMobileSidebar: boolean;
   setShowMobileSidebar: (show: boolean) => void;
@@ -29,9 +36,9 @@ interface ThaliaSidebarProps {
 
 const ThaliaSidebar: React.FC<ThaliaSidebarProps> = ({
   assistantName,
-  historyItems,
+  historyConversations = [],
   handleNewChat,
-  scrollToMessage,
+  handleLoadConversation,
   isMobile,
   showMobileSidebar,
   setShowMobileSidebar,
@@ -43,11 +50,29 @@ const ThaliaSidebar: React.FC<ThaliaSidebarProps> = ({
 
   const [isHoveringProTools, setIsHoveringProTools] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
+  const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
 
   const primaryColor = '#8B5CF6';
   const sidebarBg = darkMode ? '#171717' : '#F9FAFB';
   const textColor = darkMode ? '#E0E0E0' : '#374151';
   const borderColor = darkMode ? '#333333' : '#D1D5DB';
+
+  // **Cálculo de estado derivado directamente en el cuerpo del componente.**
+  // Esta es la corrección clave.
+  const groupedHistory: Record<string, Conversation[]> = {};
+  historyConversations.forEach(conv => {
+    if (!groupedHistory[conv.date]) {
+      groupedHistory[conv.date] = [];
+    }
+    groupedHistory[conv.date].push(conv);
+  });
+
+  const toggleDateDropdown = (date: string) => {
+    setExpandedDates(prev => ({
+      ...prev,
+      [date]: !prev[date],
+    }));
+  };
 
   if (!isLoaded || !user) {
     return null;
@@ -102,10 +127,8 @@ const ThaliaSidebar: React.FC<ThaliaSidebarProps> = ({
         </div>
       )}
 
-      {/* Contenido principal, solo visible si está expandido */}
       {isExpanded && (
         <>
-          {/* Imagen de Thalia y el efecto de línea de corte */}
           <div
             style={{
               position: 'relative',
@@ -142,7 +165,6 @@ const ThaliaSidebar: React.FC<ThaliaSidebarProps> = ({
           <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem' }}>{assistantName}</h2>
           <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5 }}>{t('Arquitecta de Tienda y Experiencia Web')}</p>
 
-          {/* Botón de "Nuevo chat", ahora solo visible en estado expandido */}
           <button
             onClick={handleNewChat}
             style={{
@@ -186,13 +208,14 @@ const ThaliaSidebar: React.FC<ThaliaSidebarProps> = ({
                 }}
                 onMouseEnter={() => setIsHoveringProTools(true)}
                 onMouseLeave={(e) => {
-                    e.currentTarget.style.textDecoration = 'none';
-                    setIsHoveringProTools(false);
+                  e.currentTarget.style.textDecoration = 'none';
+                  setIsHoveringProTools(false);
                 }}
               >
                 Ver Todo
               </Link>
             </div>
+            
             <div
               style={{
                 flex: 1,
@@ -203,33 +226,80 @@ const ThaliaSidebar: React.FC<ThaliaSidebarProps> = ({
               }}
             >
               <ul style={{ listStyle: 'none', padding: 0 }}>
-                {historyItems.map((item, idx) => (
-                  <li key={idx} style={{ marginBottom: '0.75rem' }}>
+                {Object.keys(groupedHistory).sort((a, b) => b.localeCompare(a)).map(date => (
+                  <li key={date} style={{ marginBottom: '1rem' }}>
                     <button
-                      onClick={() => scrollToMessage(item.index)}
+                      onClick={() => toggleDateDropdown(date)}
                       style={{
-                        display: 'block',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
                         width: '100%',
-                        textAlign: 'left',
                         padding: '0.6rem 0.75rem',
                         background: 'none',
                         border: 'none',
                         borderRadius: '0.5rem',
-                        fontSize: '0.875rem',
+                        fontSize: '0.9rem',
+                        fontWeight: 600,
                         cursor: 'pointer',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
+                        color: textColor,
                         transition: 'background-color 0.2s ease',
                       }}
                       onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }}
                       onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
                     >
-                      {item.summary}
+                      <span>{date}</span>
+                      <ArrowLeft
+                        size={18}
+                        style={{
+                          transform: expandedDates[date] ? 'rotate(-90deg)' : 'rotate(0deg)',
+                          transition: 'transform 0.2s ease',
+                        }}
+                      />
                     </button>
+                    <AnimatePresence>
+                      {expandedDates[date] && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.2 }}
+                          style={{ overflow: 'hidden' }}
+                        >
+                          <ul style={{ listStyle: 'none', paddingLeft: '1.5rem', marginTop: '0.5rem' }}>
+                            {groupedHistory[date].map(conv => (
+                              <li key={conv.id} style={{ marginBottom: '0.5rem' }}>
+                                <button
+                                  onClick={() => handleLoadConversation(conv.id)}
+                                  style={{
+                                    display: 'block',
+                                    width: '100%',
+                                    textAlign: 'left',
+                                    padding: '0.6rem 0.75rem',
+                                    background: 'none',
+                                    border: 'none',
+                                    borderRadius: '0.5rem',
+                                    fontSize: '0.875rem',
+                                    cursor: 'pointer',
+                                    whiteSpace: 'nowrap',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    transition: 'background-color 0.2s ease',
+                                  }}
+                                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }}
+                                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+                                >
+                                  {conv.title}
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </li>
                 ))}
-                {historyItems.length === 0 && (
+                {historyConversations.length === 0 && (
                   <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
                     {t('No hay historial de chat.') || 'No chat history.'}
                   </p>

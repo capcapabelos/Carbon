@@ -13,6 +13,7 @@ import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
 import ImageNext from 'next/image';
 import ThaliaImage from '@/public/avatars/moradocortado.png';
+import { v4 as uuidv4 } from 'uuid'; // Importamos la librería para generar IDs únicos
 
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
@@ -34,6 +35,13 @@ interface ChatMessageWithFile extends ChatMessage {
     originalContent?: string;
 }
 
+interface Conversation {
+  id: string;
+  date: string;
+  title: string;
+  messages: ChatMessageWithFile[];
+}
+
 export default function ThaliaPage() {
     const { darkMode } = useDarkMode();
     const { user, isLoaded } = useUser();
@@ -43,7 +51,8 @@ export default function ThaliaPage() {
     const savedMessagesStoreKey = 'blue';
 
     const [messages, setMessages] = useState<ChatMessageWithFile[]>([]);
-    const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
+    const [historyConversations, setHistoryConversations] = useState<Conversation[]>([]);
+    const [currentConversationId, setCurrentConversationId] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -68,7 +77,7 @@ export default function ThaliaPage() {
         { text: "Cuando quieras.", weight: 10 },
         { text: "¿En qué puedo ayudar?", weight: 15 },
     ];
-
+    
     const getRandomWelcomeMessage = () => {
         const totalWeight = welcomeMessages.reduce((sum, msg) => sum + msg.weight, 0);
         let randomNum = Math.random() * totalWeight;
@@ -84,13 +93,24 @@ export default function ThaliaPage() {
     
     const initialWelcomeMessage = useRef<string | null>(null);
 
+    // Carga el historial de conversaciones y el nombre de usuario al iniciar
     useEffect(() => {
-        const loadUserName = async () => {
+        const loadInitialData = async () => {
+            // Cargar el historial desde localStorage
+            const savedHistory = localStorage.getItem('thalia_history');
+            if (savedHistory) {
+                setHistoryConversations(JSON.parse(savedHistory));
+            }
+            // Inicializa un nuevo ID para la conversación actual si no existe
+            if (!currentConversationId) {
+                setCurrentConversationId(uuidv4());
+            }
+
+            // Cargar el nombre de usuario
             if (isLoaded && user?.id) {
                 try {
                     const response = await fetch(`/api/brain?userId=${user.id}&storeKey=${savedMessagesStoreKey}`);
                     const data = await response.json();
-
                     if (response.ok) {
                         const settingsItem = data.items.find(
                             (item: any) => item.source === 'general-settings' && item.type === 'text'
@@ -113,8 +133,15 @@ export default function ThaliaPage() {
                 setDisplayedUserName(null);
             }
         };
-        loadUserName();
+        loadInitialData();
     }, [isLoaded, user]);
+
+    // Guarda el historial en localStorage cada vez que cambia
+    useEffect(() => {
+        if (historyConversations.length > 0) {
+            localStorage.setItem('thalia_history', JSON.stringify(historyConversations));
+        }
+    }, [historyConversations]);
 
     useEffect(() => {
         if (isLoaded && initialWelcomeMessage.current === null) {
@@ -189,7 +216,70 @@ export default function ThaliaPage() {
             console.error('❌ Error de red o al procesar la respuesta al guardar en Brain:', err);
         }
     };
+
+    const getConversationSummary = async (messagesToSummarize: ChatMessageWithFile[]): Promise<string> => {
+        if (messagesToSummarize.length === 0) {
+            return t('New chat') || "Nueva conversación";
+        }
+        const firstUserMessage = messagesToSummarize.find(m => m.role === 'user');
+        if (firstUserMessage) {
+            const textContent = typeof firstUserMessage.content === 'string'
+                ? firstUserMessage.content
+                : firstUserMessage.content.find(p => p.type === 'text')?.text || '';
+            
+            const summary = await summarizeMessage(textContent);
+            return summary;
+        }
+        return t('Untitled') || 'Sin título';
+    };
+
+    const handleNewChat = async () => {
+        // Guarda la conversación actual en el historial antes de limpiar
+        if (messages.length > 0 && currentConversationId) {
+            const summary = await getConversationSummary(messages);
+            const updatedConversation = {
+                id: currentConversationId,
+                date: new Date().toISOString().split('T')[0], // Formato 'YYYY-MM-DD'
+                title: summary,
+                messages: messages,
+            };
+            setHistoryConversations(prev => {
+                // Filtra para evitar duplicados si ya se guardó antes
+                const filteredHistory = prev.filter(c => c.id !== currentConversationId);
+                return [updatedConversation, ...filteredHistory];
+            });
+        }
     
+        // Inicia una nueva conversación
+        setMessages([]);
+        setCurrentConversationId(uuidv4());
+        setStreamingAssistantText(null);
+        setSelectedImage(null);
+        setShowActionModal(null);
+        setRegeneratingMessage(null);
+        if (abortControllerRef.current) {
+            abortControllerRef.current.abort();
+            abortControllerRef.current = null;
+        }
+        if (isMobile) {
+            setShowMobileSidebar(false);
+        }
+        setIsInputCentered(true);
+        setHasSentFirstMessage(false);
+        initialWelcomeMessage.current = getRandomWelcomeMessage();
+    };
+
+    const handleLoadConversation = (conversationId: string) => {
+        const conversationToLoad = historyConversations.find(conv => conv.id === conversationId);
+        if (conversationToLoad) {
+            setMessages(conversationToLoad.messages);
+            setCurrentConversationId(conversationToLoad.id);
+            if (isMobile) {
+                setShowMobileSidebar(false);
+            }
+        }
+    };
+
     const handleSubmit = async (value: string, files: File[]) => {
         const trimmedValue = value || '';
         if (!trimmedValue && files.length === 0) return;
@@ -316,10 +406,6 @@ export default function ThaliaPage() {
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
                 setStreamingAssistantText(null);
                 setLoading(false);
-                if (trimmedValue && trimmedValue.length > 8) {
-                    const summary = summarizeMessage(trimmedValue);
-                    setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
-                }
             }
         } catch (error: any) {
             if (error.name === 'AbortError') {
@@ -593,25 +679,6 @@ export default function ThaliaPage() {
         }
     };
 
-    const handleNewChat = () => {
-        setMessages([]);
-        setHistoryItems([]);
-        setStreamingAssistantText(null);
-        setSelectedImage(null);
-        setShowActionModal(null);
-        setRegeneratingMessage(null);
-        if (abortControllerRef.current) {
-            abortControllerRef.current.abort();
-            abortControllerRef.current = null;
-        }
-        if (isMobile) {
-            setShowMobileSidebar(false);
-        }
-        setIsInputCentered(true);
-        setHasSentFirstMessage(false);
-        initialWelcomeMessage.current = getRandomWelcomeMessage();
-    };
-
     const scrollToMessage = (index: number) => {
         const messageElement = messageRefs[index]?.current;
         const container = scrollRef.current;
@@ -624,8 +691,6 @@ export default function ThaliaPage() {
         }
     };
     
-    // Aquí está la función centralizada que maneja el envío de mensajes, ahora es un callback
-    // que se pasará a ThaliaBar. Se ha modificado para aceptar un valor y archivos.
     const handleSendMessage = async (value: string, files: File[]) => {
         const trimmedValue = value || '';
         if (!trimmedValue && files.length === 0) return;
@@ -744,10 +809,6 @@ export default function ThaliaPage() {
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
                 setStreamingAssistantText(null);
                 setLoading(false);
-                if (trimmedValue && trimmedValue.length > 8) {
-                    const summary = summarizeMessage(trimmedValue);
-                    setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
-                }
             }
         } catch (error: any) {
             if (error.name === 'AbortError') {
@@ -821,9 +882,9 @@ export default function ThaliaPage() {
                 )}
                 <ThaliaSidebar
                     assistantName={assistantName}
-                    historyItems={historyItems}
+                    historyConversations={historyConversations}
                     handleNewChat={handleNewChat}
-                    scrollToMessage={scrollToMessage}
+                    handleLoadConversation={handleLoadConversation}
                     isMobile={isMobile}
                     showMobileSidebar={showMobileSidebar}
                     setShowMobileSidebar={setShowMobileSidebar}
