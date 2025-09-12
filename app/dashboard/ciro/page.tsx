@@ -771,7 +771,6 @@ export default function CiroPage() {
     };
     
     const handleNewChat = async () => {
-        // CORRECCIÓN: Guardamos la sesión actual antes de iniciar una nueva
         if (messages.length > 0) {
             await saveChatSession();
         }
@@ -791,7 +790,6 @@ export default function CiroPage() {
         setHasSentFirstMessage(false);
         initialWelcomeMessage.current = getRandomWelcomeMessage();
         setCurrentSessionId(null);
-        // CORRECCIÓN: Volvemos a cargar las sesiones para reflejar el historial actualizado
         await fetchChatSessions();
     };
 
@@ -855,11 +853,11 @@ export default function CiroPage() {
                 )}
                 <CiroSidebar
                     assistantName={assistantName}
-                    chatSessions={chatSessions} // Cambiamos la prop de historyItems a chatSessions
-                    isSessionLoading={isSessionLoading} // Pasamos el estado de carga
+                    chatSessions={chatSessions} // Cambiado para usar el nuevo estado
+                    isSessionLoading={isSessionLoading} // Prop de carga
                     handleNewChat={handleNewChat}
-                    loadChatSession={loadChatSession} // Pasamos la función para cargar
-                    onDeleteSession={handleDeleteSession} // Pasamos la función para eliminar
+                    loadChatSession={loadChatSession}
+                    onDeleteSession={handleDeleteSession}
                     isMobile={isMobile}
                     showMobileSidebar={showMobileSidebar}
                     setShowMobileSidebar={setShowMobileSidebar}
@@ -953,6 +951,9 @@ export default function CiroPage() {
                         setSelectedImage={setSelectedImage}
                         messageRefs={messageRefs}
                         scrollRef={scrollRef}
+                        // Añadidas las props que faltaban para evitar el error de tipado
+                        primaryColor={primaryColor}
+                        t={t}
                     />
                     
                     <CiroBar

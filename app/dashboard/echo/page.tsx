@@ -1,14 +1,14 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
-import { Menu, User2, Bot, Paperclip, XCircle } from 'lucide-react';
-import { summarizeMessage } from '@/lib/ai/utils/summarize';
+import { useState, useRef, useEffect, useCallback } from 'react';
+import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle, User2, Bot, Plus, Square } from 'lucide-react';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
+import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
 import ImageNext from 'next/image';
 import EchoImage from '@/public/avatars/verdecortado.png';
@@ -17,9 +17,10 @@ import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import EchoSidebar from '@/components/dashboard/sidebar/EchoSidebar';
-import EchoBar from '@/components/dashboard/barchat/EchoBar'; // Importación del nuevo componente de barra
-import ActionModalManager from '@/components/dashboard/modals/ActionModalManager'; // Componente de modales refactorizado
-import type { ModifiedToolArgs } from '@/components/dashboard/modals/ActionModalManager'; // Tipo importado correctamente
+import EchoBar from '@/components/dashboard/barchat/EchoBar';
+import ActionModalManager from '@/components/dashboard/modals/ActionModalManager';
+import type { ModifiedToolArgs } from '@/components/dashboard/modals/ActionModalManager';
+import ChatEcho from '@/components/dashboard/chat/ChatEcho'; // Renombrado de ChatCiro a ChatEcho para reflejar el asistente
 
 interface ChatMessageWithFile extends ChatMessage {
     fileAttachments?: {
@@ -38,10 +39,10 @@ export default function EchoPage() {
     const { t } = useLanguage();
 
     const assistantName = "Echo";
-    const savedMessagesStoreKey = 'blue';
+    const savedMessagesStoreKey = 'echo'; // Cambiado a 'echo' para ser único
 
     const [messages, setMessages] = useState<ChatMessageWithFile[]>([]);
-    const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
+    const [chatSessions, setChatSessions] = useState<any[]>([]); // Nuevo estado para las sesiones
     const [loading, setLoading] = useState(false);
     const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -52,11 +53,13 @@ export default function EchoPage() {
     const [showMobileSidebar, setShowMobileSidebar] = useState(false);
     const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
     const [selectedImage, setSelectedImage] = useState<string | null>(null);
-
     const [regeneratingMessage, setRegeneratingMessage] = useState<{ id: number; content: string } | null>(null);
+
     const [isInputCentered, setIsInputCentered] = useState(messages.length === 0);
     const [hasSentFirstMessage, setHasSentFirstMessage] = useState(false);
     const [displayedUserName, setDisplayedUserName] = useState<string | null>(null);
+    const [isSessionLoading, setIsSessionLoading] = useState(false); // Nuevo estado para la carga
+    const [currentSessionId, setCurrentSessionId] = useState<string | null>(null); // Nuevo estado para el ID de la sesión actual
 
     const welcomeMessages = [
         { text: "Hola, soy Echo.", weight: 55 },
@@ -79,23 +82,157 @@ export default function EchoPage() {
         }
         return "Hola, soy Echo.";
     };
-    
+
     const initialWelcomeMessage = useRef<string | null>(null);
+    const messagesRef = useRef(messages);
+    const hasUnsavedMessages = useRef(false);
 
     useEffect(() => {
-        const mediaQuery = window.matchMedia('(max-width: 767px)');
-        const handleMediaQueryChange = (event: MediaQueryListEvent) => {
-            setIsMobile(event.matches);
-            if (!event.matches) {
-                setShowMobileSidebar(false);
+        messagesRef.current = messages;
+        hasUnsavedMessages.current = true;
+    }, [messages]);
+
+    const fetchChatSessions = useCallback(async () => {
+        if (!user || !user.id) {
+            setIsSessionLoading(false);
+            return;
+        }
+        setIsSessionLoading(true);
+        try {
+            const res = await fetch(`/api/chat-sessions?userId=${user.id}&assistantName=${assistantName}`);
+            const result = await res.json();
+            
+            if (!res.ok) {
+                console.error('Error al obtener sesiones:', result.error);
+            } else {
+                setChatSessions(result.data || []);
             }
-        };
-        setIsMobile(mediaQuery.matches);
-        mediaQuery.addEventListener('change', handleMediaQueryChange);
-        return () => {
-            mediaQuery.removeEventListener('change', handleMediaQueryChange);
-        };
-    }, []);
+        } catch (err) {
+            console.error('Error de red al obtener sesiones:', err);
+        } finally {
+            setIsSessionLoading(false);
+        }
+    }, [user, assistantName]);
+
+    const saveChatSession = useCallback(async () => {
+        if (!messagesRef.current || messagesRef.current.length === 0 || !user?.id || !hasUnsavedMessages.current) {
+            return;
+        }
+    
+        let summaryPayload = {};
+        if (!currentSessionId) {
+            const firstUserMessage = messagesRef.current.find(m => m.role === 'user');
+            const userPrompt = firstUserMessage ? (typeof firstUserMessage.content === 'string' ? firstUserMessage.content : firstUserMessage.content.find(p => p.type === 'text')?.text || 'Conversación sin título') : 'Conversación sin título';
+            
+            try {
+                const res = await fetch('/api/echo-summary', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ prompt: userPrompt }),
+                });
+
+                if (!res.ok) {
+                    const errorData = await res.json();
+                    console.error('Error al generar el resumen:', errorData.error);
+                    return;
+                }
+
+                const summaryData = await res.json();
+                summaryPayload = { summary: summaryData.summary };
+            } catch (err) {
+                console.error('Error al generar el resumen:', err);
+                return;
+            }
+        }
+    
+        try {
+            const saveRes = await fetch('/api/chat-sessions', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    sessionId: currentSessionId,
+                    userId: user.id,
+                    assistantName: assistantName,
+                    messages: messagesRef.current,
+                    ...summaryPayload,
+                }),
+            });
+    
+            if (!saveRes.ok) {
+                const errorData = await saveRes.json();
+                console.error('Error al guardar la sesión de chat:', errorData.error);
+                return;
+            }
+            
+            const newSession = await saveRes.json();
+            
+            if (newSession.data && newSession.data.id) {
+                if (!currentSessionId) {
+                    setCurrentSessionId(newSession.data.id);
+                }
+            } else {
+                console.error('La respuesta del servidor no contenía un ID de sesión válido:', newSession);
+            }
+            hasUnsavedMessages.current = false;
+    
+        } catch (err) {
+            console.error('Error de red al guardar la sesión:', err);
+        }
+    }, [user, currentSessionId, assistantName]);
+
+    const loadChatSession = async (sessionId: string) => {
+        setLoading(true);
+        setMessages([]);
+
+        if (!user || !user.id) {
+            console.error('Error: Usuario no autenticado o ID no disponible para cargar la sesión.');
+            setLoading(false);
+            return;
+        }
+
+        try {
+            const res = await fetch(`/api/chat-sessions/${sessionId}?userId=${user.id}`);
+            const { data: loadedData, error } = await res.json();
+            
+            if (error) {
+                console.error('Error al cargar sesión:', error);
+            } else {
+                setMessages(loadedData.messages);
+                setCurrentSessionId(sessionId);
+                setShowMobileSidebar(false);
+                setIsInputCentered(false);
+                setHasSentFirstMessage(true);
+            }
+        } catch (err) {
+            console.error('Error de red al cargar sesión:', err);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleDeleteSession = async (sessionId: string) => {
+        if (!user || !user.id) return;
+
+        try {
+            const res = await fetch(`/api/chat-sessions/${sessionId}?userId=${user.id}`, {
+                method: 'DELETE',
+            });
+
+            if (!res.ok) {
+                const errorData = await res.json();
+                console.error('Error al eliminar la sesión de chat:', errorData.error);
+                return;
+            }
+
+            setChatSessions(prevSessions => prevSessions.filter(session => session.id !== sessionId));
+            
+            if (sessionId === currentSessionId) {
+                handleNewChat();
+            }
+        } catch (err) {
+            console.error('Error de red al eliminar la sesión:', err);
+        }
+    };
 
     useEffect(() => {
         const loadUserName = async () => {
@@ -130,10 +267,77 @@ export default function EchoPage() {
     }, [isLoaded, user, savedMessagesStoreKey]);
 
     useEffect(() => {
+        if (isLoaded && user?.id) {
+            fetchChatSessions();
+        }
+    }, [isLoaded, user?.id, fetchChatSessions]);
+    
+    useEffect(() => {
+        return () => {
+             saveChatSession();
+        };
+    }, [saveChatSession]);
+
+    useEffect(() => {
+        const handleBeforeUnload = async () => {
+            if (messagesRef.current.length > 0) {
+                 await saveChatSession();
+            }
+        };
+        
+        window.addEventListener('beforeunload', handleBeforeUnload);
+
+        return () => {
+            window.removeEventListener('beforeunload', handleBeforeUnload);
+        };
+    }, [saveChatSession]);
+
+    useEffect(() => {
+        const saveAndFetch = async () => {
+            await saveChatSession();
+            await fetchChatSessions();
+        };
+
+        const delaySave = setTimeout(() => {
+            if (messages.length > 0 && hasUnsavedMessages.current) {
+                saveAndFetch();
+            }
+        }, 3000);
+
+        return () => clearTimeout(delaySave);
+    }, [messages, currentSessionId, saveChatSession, fetchChatSessions]);
+
+    useEffect(() => {
         if (isLoaded && initialWelcomeMessage.current === null) {
             initialWelcomeMessage.current = getRandomWelcomeMessage();
         }
     }, [isLoaded]);
+
+    const primaryColor = '#22c55e';
+    const echoGradient = 'linear-gradient(135deg, #22c55e, #86efac)';
+    const userBubbleBg = echoGradient;
+    const userBubbleText = '#fff';
+    const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
+    const pageBg = darkMode ? '#171717' : '#F9FAFB';
+    const textColor = darkMode ? '#E0E0E0' : '#374151';
+    const borderColor = darkMode ? '#333333' : '#D1D5DB';
+    const modalBg = darkMode ? '#2d3748' : '#fff';
+    const userIconColor = darkMode ? '#888888' : '#777777';
+
+    useEffect(() => {
+        const mediaQuery = window.matchMedia('(max-width: 767px)');
+        const handleMediaQueryChange = (event: MediaQueryListEvent) => {
+            setIsMobile(event.matches);
+            if (!event.matches) {
+                setShowMobileSidebar(false);
+            }
+        };
+        setIsMobile(mediaQuery.matches);
+        mediaQuery.addEventListener('change', handleMediaQueryChange);
+        return () => {
+            mediaQuery.removeEventListener('change', handleMediaQueryChange);
+        };
+    }, []);
 
     useEffect(() => {
         if (messages.length > 0) {
@@ -144,29 +348,6 @@ export default function EchoPage() {
             setHasSentFirstMessage(false);
         }
     }, [messages.length]);
-
-    useEffect(() => {
-        const scrollContainer = scrollRef.current;
-        if (scrollContainer && !isInputCentered) {
-            setTimeout(() => {
-                scrollContainer.scrollTo({
-                    top: scrollContainer.scrollHeight,
-                    behavior: 'smooth',
-                });
-            }, 100);
-        }
-    }, [messages, isInputCentered]);
-
-    const primaryColor = '#22c55e'; // Verde
-    const echoGradient = 'linear-gradient(135deg, #22c55e, #86efac)'; // Verde más claro
-    const userBubbleBg = echoGradient;
-    const userBubbleText = '#fff';
-    const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
-    const pageBg = darkMode ? '#171717' : '#F9FAFB';
-    const textColor = darkMode ? '#E0E0E0' : '#374151';
-    const borderColor = darkMode ? '#333333' : '#D1D5DB';
-    const modalBg = darkMode ? '#2d3748' : '#fff';
-    const userIconColor = darkMode ? '#888888' : '#777777';
 
     const saveToBrain = async (text: string, messageIndex?: number) => {
         if (!user || !user.id) {
@@ -200,12 +381,11 @@ export default function EchoPage() {
         }
     };
     
-    // Función de envío de mensajes, ahora recibe los datos limpios del hijo
     const handleSubmit = async (value: string, files: File[]) => {
         const trimmedValue = value || '';
         if (!trimmedValue && files.length === 0) return;
         if (!isLoaded || !user || !user.id) {
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('echoPage.authError') }]);
+            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
             return;
         }
 
@@ -327,10 +507,6 @@ export default function EchoPage() {
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
                 setStreamingAssistantText(null);
                 setLoading(false);
-                if (trimmedValue && trimmedValue.length > 8) {
-                    const summary = summarizeMessage(trimmedValue);
-                    setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
-                }
             }
         } catch (error: any) {
             if (error.name === 'AbortError') {
@@ -444,7 +620,11 @@ export default function EchoPage() {
                             setStreamingAssistantText(accumulatedContent);
                         }
                     } catch (readError: any) {
-                        if (readError.name !== 'AbortError') throw readError;
+                        if (readError.name === 'AbortError') {
+                            console.log("ℹ️ Lectura del stream abortada durante handleModalCloseAndAssistantResponse.");
+                        } else {
+                            throw readError;
+                        }
                     }
                 };
                 await readStream();
@@ -463,9 +643,13 @@ export default function EchoPage() {
                 console.error('❌ Error generating assistant response after modal:', error);
                 setMessages(prev => {
                     const newMessages = [...prev];
-                    const errorKey = accumulatedContent.trim() ? 'echoPage.processErrorPartial' : 'echoPage.contactError';
-                    const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
+                    const errorKey = assistantName.toLowerCase() + 'Page.contactError';
+                    const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
+                    if (!accumulatedContent.trim()) {
+                        newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey), originalContent: t(errorContactKey) });
+                    } else {
+                        newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey), originalContent: accumulatedContent + "\n\n" + t(errorPartialKey) });
+                    }
                     return newMessages;
                 });
             }
@@ -580,9 +764,12 @@ export default function EchoPage() {
         }
     };
     
-    const handleNewChat = () => {
+    const handleNewChat = async () => {
+        // CORRECCIÓN: Guardamos la sesión actual antes de iniciar una nueva
+        if (messages.length > 0) {
+            await saveChatSession();
+        }
         setMessages([]);
-        setHistoryItems([]);
         setStreamingAssistantText(null);
         setSelectedImage(null);
         setShowActionModal(null);
@@ -597,6 +784,9 @@ export default function EchoPage() {
         setIsInputCentered(true);
         setHasSentFirstMessage(false);
         initialWelcomeMessage.current = getRandomWelcomeMessage();
+        setCurrentSessionId(null);
+        // CORRECCIÓN: Volvemos a cargar las sesiones para reflejar el historial actualizado
+        await fetchChatSessions();
     };
 
     const scrollToMessage = (index: number) => {
@@ -658,9 +848,11 @@ export default function EchoPage() {
                 )}
                 <EchoSidebar
                     assistantName={assistantName}
-                    historyItems={historyItems}
+                    chatSessions={chatSessions} // Cambiado para usar el nuevo estado
+                    isSessionLoading={isSessionLoading} // Prop de carga
                     handleNewChat={handleNewChat}
-                    scrollToMessage={scrollToMessage}
+                    loadChatSession={loadChatSession} // Pasamos la función para cargar
+                    onDeleteSession={handleDeleteSession} // Pasamos la función para eliminar
                     isMobile={isMobile}
                     showMobileSidebar={showMobileSidebar}
                     setShowMobileSidebar={setShowMobileSidebar}
@@ -953,7 +1145,13 @@ export default function EchoPage() {
                                     alignItems: 'flex-start',
                                 }}
                             >
-                                <div style={{ display: 'flex', flexDirection: 'row', gap: '0.75rem', maxWidth: '800px', width: '100%' }}>
+                                <div style={{
+                                    display: 'flex',
+                                    flexDirection: 'row',
+                                    gap: '0.75rem',
+                                    maxWidth: '800px',
+                                    width: '100%',
+                                }}>
                                     {/* Icono del asistente con animaciones */}
                                     <div style={{
                                         width: '2.25rem',
