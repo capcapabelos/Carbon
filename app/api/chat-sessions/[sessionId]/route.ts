@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 
-export async function GET(req: NextRequest, { params }: { params: { sessionId: string } }) {
-  const { sessionId } = params;
+export async function GET(req: NextRequest, context: { params: { sessionId: string } }) {
+  const { sessionId } = context.params;
   const { searchParams } = new URL(req.url);
   const userId = searchParams.get('userId');
 
@@ -11,7 +11,6 @@ export async function GET(req: NextRequest, { params }: { params: { sessionId: s
   }
 
   try {
-    // CORRECCIÓN: Se eliminó 'updated_at' de la selección
     const { data, error } = await supabaseAdmin
       .from('chat_sessions')
       .select('id, user_id, messages, summary, created_at')
@@ -38,8 +37,8 @@ export async function GET(req: NextRequest, { params }: { params: { sessionId: s
   }
 }
 
-export async function DELETE(req: NextRequest, { params }: { params: { sessionId: string } }) {
-    const { sessionId } = params;
+export async function DELETE(req: NextRequest, context: { params: { sessionId: string } }) {
+    const { sessionId } = context.params;
     const { searchParams } = new URL(req.url);
     const userId = searchParams.get('userId');
 
