@@ -1,11 +1,9 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { Menu, User2, XCircle, Paperclip } from 'lucide-react';
-import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
-import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
@@ -16,12 +14,11 @@ import TariqImage from '@/public/avatars/amarillocortado.png';
 
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
-import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import TariqSidebar from '@/components/dashboard/sidebar/TariqSidebar';
 import TariqBar from '@/components/dashboard/barchat/TariqBar';
 import ActionModalManager from '@/components/dashboard/modals/ActionModalManager';
 import type { ModifiedToolArgs } from '@/components/dashboard/modals/ActionModalManager';
-import ChatTariq from '@/components/dashboard/chat/ChatTariq'; // Importación del componente hijo
+import ChatTariq from '@/components/dashboard/chat/ChatTariq';
 
 interface ChatMessageWithFile extends ChatMessage {
     fileAttachments?: {
@@ -40,10 +37,10 @@ export default function TariqPage() {
     const { t } = useLanguage();
 
     const assistantName = "Tariq";
-    const savedMessagesStoreKey = 'blue';
+    const savedMessagesStoreKey = 'tariq';
 
     const [messages, setMessages] = useState<ChatMessageWithFile[]>([]);
-    const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
+    const [chatSessions, setChatSessions] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
     const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
     const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -54,12 +51,13 @@ export default function TariqPage() {
     const [showMobileSidebar, setShowMobileSidebar] = useState(false);
     const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
     const [selectedImage, setSelectedImage] = useState<string | null>(null);
-
     const [regeneratingMessage, setRegeneratingMessage] = useState<{ id: number; content: string } | null>(null);
 
     const [isInputCentered, setIsInputCentered] = useState(messages.length === 0);
     const [hasSentFirstMessage, setHasSentFirstMessage] = useState(false);
     const [displayedUserName, setDisplayedUserName] = useState<string | null>(null);
+    const [isSessionLoading, setIsSessionLoading] = useState(false);
+    const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
 
     const welcomeMessages = [
         { text: "Hola, soy Tariq.", weight: 55 },
@@ -84,9 +82,160 @@ export default function TariqPage() {
     };
     
     const initialWelcomeMessage = useRef<string | null>(null);
+    const messagesRef = useRef(messages);
+    const hasUnsavedMessages = useRef(false);
 
     useEffect(() => {
-        const loadUserName = async () => {
+        messagesRef.current = messages;
+        hasUnsavedMessages.current = true;
+    }, [messages]);
+
+    const fetchChatSessions = useCallback(async () => {
+        if (!user || !user.id) {
+            setIsSessionLoading(false);
+            return;
+        }
+        setIsSessionLoading(true);
+        try {
+            const res = await fetch(`/api/chat-sessions?userId=${user.id}&assistantName=${assistantName}`);
+            const result = await res.json();
+            
+            if (!res.ok) {
+                console.error('Error al obtener sesiones:', result.error);
+            } else {
+                setChatSessions(result.data || []);
+            }
+        } catch (err) {
+            console.error('Error de red al obtener sesiones:', err);
+        } finally {
+            setIsSessionLoading(false);
+        }
+    }, [user, assistantName]);
+
+    const saveChatSession = useCallback(async () => {
+        if (!messagesRef.current || messagesRef.current.length === 0 || !user?.id || !hasUnsavedMessages.current) {
+            return;
+        }
+    
+        let summaryPayload = {};
+        if (!currentSessionId) {
+            const firstUserMessage = messagesRef.current.find(m => m.role === 'user');
+            const userPrompt = firstUserMessage ? (typeof firstUserMessage.content === 'string' ? firstUserMessage.content : firstUserMessage.content.find(p => p.type === 'text')?.text || 'Conversación sin título') : 'Conversación sin título';
+            
+            try {
+                const res = await fetch('/api/tariq-summary', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ prompt: userPrompt }),
+                });
+
+                if (!res.ok) {
+                    const errorData = await res.json();
+                    console.error('Error al generar el resumen:', errorData.error);
+                    return;
+                }
+
+                const summaryData = await res.json();
+                summaryPayload = { summary: summaryData.summary };
+            } catch (err) {
+                console.error('Error al generar el resumen:', err);
+                return;
+            }
+        }
+    
+        try {
+            const saveRes = await fetch('/api/chat-sessions', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    sessionId: currentSessionId,
+                    userId: user.id,
+                    assistantName: assistantName,
+                    messages: messagesRef.current,
+                    ...summaryPayload,
+                }),
+            });
+    
+            if (!saveRes.ok) {
+                const errorData = await saveRes.json();
+                console.error('Error al guardar la sesión de chat:', errorData.error);
+                return;
+            }
+            
+            const newSession = await saveRes.json();
+            
+            if (newSession.data && newSession.data.id) {
+                if (!currentSessionId) {
+                    setCurrentSessionId(newSession.data.id);
+                }
+            } else {
+                console.error('La respuesta del servidor no contenía un ID de sesión válido:', newSession);
+            }
+            hasUnsavedMessages.current = false;
+    
+        } catch (err) {
+            console.error('Error de red al guardar la sesión:', err);
+        }
+    }, [user, currentSessionId, assistantName]);
+
+    const loadChatSession = async (sessionId: string) => {
+        setLoading(true);
+        setMessages([]);
+
+        if (!user || !user.id) {
+            console.error('Error: Usuario no autenticado o ID no disponible para cargar la sesión.');
+            setLoading(false);
+            return;
+        }
+
+        try {
+            const res = await fetch(`/api/chat-sessions/${sessionId}?userId=${user.id}`);
+            const { data: loadedData, error } = await res.json();
+            
+            if (error) {
+                console.error('Error al cargar sesión:', error);
+            } else {
+                setMessages(loadedData.messages);
+                setCurrentSessionId(sessionId);
+                setShowMobileSidebar(false);
+                setIsInputCentered(false);
+                setHasSentFirstMessage(true);
+            }
+        } catch (err) {
+            console.error('Error de red al cargar sesión:', err);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleDeleteSession = async (sessionId: string) => {
+        if (!user || !user.id) return;
+
+        try {
+            const res = await fetch(`/api/chat-sessions/${sessionId}?userId=${user.id}`, {
+                method: 'DELETE',
+            });
+
+            if (!res.ok) {
+                const errorData = await res.json();
+                console.error('Error al eliminar la sesión de chat:', errorData.error);
+                return;
+            }
+
+            setChatSessions(prevSessions => prevSessions.filter(session => session.id !== sessionId));
+            
+            if (sessionId === currentSessionId) {
+                handleNewChat();
+            }
+        } catch (err) {
+            console.error('Error de red al eliminar la sesión:', err);
+        }
+    };
+
+    // **CORRECCIÓN:** Se eliminó `fetchChatSessions` del array de dependencias
+    // y se movió la lógica a un `useEffect` separado para evitar el error.
+    useEffect(() => {
+        const loadUserNameAndSessions = async () => {
             if (isLoaded && user?.id) {
                 try {
                     const response = await fetch(`/api/brain?userId=${user.id}&storeKey=${savedMessagesStoreKey}`);
@@ -114,8 +263,52 @@ export default function TariqPage() {
                 setDisplayedUserName(null);
             }
         };
-        loadUserName();
-    }, [isLoaded, user]);
+        
+        loadUserNameAndSessions();
+        // La llamada a fetchChatSessions se ha movido a un useEffect separado
+    }, [isLoaded, user?.id, savedMessagesStoreKey]);
+
+    // **NUEVO useEffect** dedicado a cargar las sesiones, con dependencias estables.
+    useEffect(() => {
+        if (isLoaded && user?.id) {
+            fetchChatSessions();
+        }
+    }, [isLoaded, user?.id, fetchChatSessions]);
+    
+    useEffect(() => {
+        return () => {
+             saveChatSession();
+        };
+    }, [saveChatSession]);
+
+    useEffect(() => {
+        const handleBeforeUnload = async () => {
+            if (messagesRef.current.length > 0) {
+                 await saveChatSession();
+            }
+        };
+        
+        window.addEventListener('beforeunload', handleBeforeUnload);
+
+        return () => {
+            window.removeEventListener('beforeunload', handleBeforeUnload);
+        };
+    }, [saveChatSession]);
+
+    useEffect(() => {
+        const saveAndFetch = async () => {
+            await saveChatSession();
+            await fetchChatSessions();
+        };
+
+        const delaySave = setTimeout(() => {
+            if (messages.length > 0 && hasUnsavedMessages.current) {
+                saveAndFetch();
+            }
+        }, 3000);
+
+        return () => clearTimeout(delaySave);
+    }, [messages, currentSessionId, saveChatSession, fetchChatSessions]);
 
     useEffect(() => {
         if (isLoaded && initialWelcomeMessage.current === null) {
@@ -317,10 +510,6 @@ export default function TariqPage() {
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
                 setStreamingAssistantText(null);
                 setLoading(false);
-                if (trimmedValue && trimmedValue.length > 8) {
-                    const summary = summarizeMessage(trimmedValue);
-                    setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
-                }
             }
         } catch (error: any) {
             if (error.name === 'AbortError') {
@@ -435,7 +624,11 @@ export default function TariqPage() {
                             setStreamingAssistantText(accumulatedContent);
                         }
                     } catch (readError: any) {
-                        if (readError.name !== 'AbortError') throw readError;
+                        if (readError.name === 'AbortError') {
+                            console.log("ℹ️ Lectura del stream abortada durante handleModalCloseAndAssistantResponse.");
+                        } else {
+                            throw readError;
+                        }
                     }
                 };
                 await readStream();
@@ -451,12 +644,16 @@ export default function TariqPage() {
                     setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
                 }
             } else {
-                console.error('❌ Error fetching stream:', error);
+                console.error('❌ Error generating assistant response after modal:', error);
                 setMessages(prev => {
                     const newMessages = [...prev];
-                    const errorKey = accumulatedContent.trim() ? 'tariqPage.processErrorPartial' : 'tariqPage.contactError';
-                    const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
+                    const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
+                    const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
+                    if (!accumulatedContent.trim()) {
+                        newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey), originalContent: t(errorContactKey) });
+                    } else {
+                        newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey), originalContent: accumulatedContent + "\n\n" + t(errorPartialKey) });
+                    }
                     return newMessages;
                 });
             }
@@ -571,9 +768,11 @@ export default function TariqPage() {
         }
     };
     
-    const handleNewChat = () => {
+    const handleNewChat = async () => {
+        if (messages.length > 0) {
+            await saveChatSession();
+        }
         setMessages([]);
-        setHistoryItems([]);
         setStreamingAssistantText(null);
         setSelectedImage(null);
         setShowActionModal(null);
@@ -588,6 +787,8 @@ export default function TariqPage() {
         setIsInputCentered(true);
         setHasSentFirstMessage(false);
         initialWelcomeMessage.current = getRandomWelcomeMessage();
+        setCurrentSessionId(null);
+        await fetchChatSessions();
     };
 
     const scrollToMessage = (index: number) => {
@@ -649,9 +850,11 @@ export default function TariqPage() {
             )}
             <TariqSidebar
                 assistantName={assistantName}
-                historyItems={historyItems}
+                chatSessions={chatSessions}
+                isSessionLoading={isSessionLoading}
                 handleNewChat={handleNewChat}
-                scrollToMessage={scrollToMessage}
+                loadChatSession={loadChatSession}
+                onDeleteSession={handleDeleteSession}
                 isMobile={isMobile}
                 showMobileSidebar={showMobileSidebar}
                 setShowMobileSidebar={setShowMobileSidebar}

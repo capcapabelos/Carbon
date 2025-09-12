@@ -4,9 +4,12 @@ import supabaseAdmin from '@/lib/db/client';
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const userId = searchParams.get('userId');
+  // Se obtiene el nombre del asistente de los parámetros de búsqueda de la URL
+  const assistantName = searchParams.get('assistantName');
 
-  if (!userId) {
-    return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
+  // Ahora se requiere el userId Y el assistantName para obtener el historial
+  if (!userId || !assistantName) {
+    return NextResponse.json({ error: 'User ID and Assistant Name are required.' }, { status: 400 });
   }
 
   try {
@@ -14,6 +17,7 @@ export async function GET(req: NextRequest) {
       .from('chat_sessions')
       .select('id, summary, created_at')
       .eq('user_id', userId)
+      .eq('assistant_name', assistantName) // CLAVE: Filtrar las sesiones por el nombre del asistente
       .order('created_at', { ascending: false });
 
     if (error) {
@@ -34,8 +38,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const { userId, assistantName, messages, summary, sessionId } = await req.json();
 
-  if (!userId) {
-    return NextResponse.json({ error: 'User ID is missing.' }, { status: 400 });
+  if (!userId || !assistantName) {
+    return NextResponse.json({ error: 'User ID and Assistant Name are required.' }, { status: 400 });
   }
 
   try {
@@ -43,9 +47,10 @@ export async function POST(req: NextRequest) {
       // Si el sessionId existe, actualiza la sesión
       const { data, error } = await supabaseAdmin
         .from('chat_sessions')
-        .update({ messages, summary }) // CORRECCIÓN: Se eliminó 'updated_at' del payload
+        .update({ messages, summary })
         .eq('id', sessionId)
         .eq('user_id', userId)
+        .eq('assistant_name', assistantName) // CLAVE: Asegurar que solo se actualice la sesión del asistente correcto
         .select();
 
       if (error) {
@@ -59,7 +64,7 @@ export async function POST(req: NextRequest) {
         .from('chat_sessions')
         .insert({
           user_id: userId,
-          assistant_name: assistantName,
+          assistant_name: assistantName, // Incluir el nombre del asistente en la inserción
           messages: messages,
           summary: summary,
         })

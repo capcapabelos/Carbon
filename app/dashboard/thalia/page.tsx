@@ -37,7 +37,7 @@ export default function ThaliaPage() {
     const { t } = useLanguage();
 
     const assistantName = "Thalia";
-    const savedMessagesStoreKey = 'blue';
+    const savedMessagesStoreKey = 'thalia'; // Cambiado a 'thalia' para ser único
 
     const [messages, setMessages] = useState<ChatMessageWithFile[]>([]);
     const [chatSessions, setChatSessions] = useState<any[]>([]);
@@ -97,7 +97,8 @@ export default function ThaliaPage() {
         }
         setIsSessionLoading(true);
         try {
-            const res = await fetch(`/api/chat-sessions?userId=${user.id}`);
+            // Se envía el nombre del asistente en la llamada para filtrar las sesiones
+            const res = await fetch(`/api/chat-sessions?userId=${user.id}&assistantName=${assistantName}`);
             const result = await res.json();
             
             if (!res.ok) {
@@ -110,7 +111,7 @@ export default function ThaliaPage() {
         } finally {
             setIsSessionLoading(false);
         }
-    }, [user]);
+    }, [user, assistantName]);
 
     const saveChatSession = useCallback(async () => {
         if (!messagesRef.current || messagesRef.current.length === 0 || !user?.id || !hasUnsavedMessages.current) {
@@ -143,7 +144,7 @@ export default function ThaliaPage() {
                 body: JSON.stringify({
                     sessionId: currentSessionId,
                     userId: user.id,
-                    assistantName: "Thalia",
+                    assistantName: assistantName, // Se envía el nombre del asistente para el guardado
                     messages: messagesRef.current,
                     ...summaryPayload,
                 }),
@@ -169,7 +170,8 @@ export default function ThaliaPage() {
         } catch (err) {
             console.error('Error de red al guardar la sesión:', err);
         }
-    }, [user, currentSessionId]);
+    }, [user, currentSessionId, assistantName]);
+    
 
     const loadChatSession = async (sessionId: string) => {
     setLoading(true);
@@ -226,6 +228,8 @@ export default function ThaliaPage() {
         }
     };
 
+    // **CORRECCIÓN:** Se ha eliminado `fetchChatSessions` del array de dependencias
+    // y se ha movido la lógica a un `useEffect` separado.
     useEffect(() => {
         const loadUserNameAndSessions = async () => {
             if (isLoaded && user?.id) {
@@ -257,7 +261,14 @@ export default function ThaliaPage() {
         };
         
         loadUserNameAndSessions();
-        fetchChatSessions();
+        // La llamada a fetchChatSessions se ha movido a un useEffect separado
+    }, [isLoaded, user?.id, savedMessagesStoreKey]);
+
+    // **NUEVO useEffect** dedicado a cargar las sesiones, con dependencias estables.
+    useEffect(() => {
+        if (isLoaded && user?.id) {
+            fetchChatSessions();
+        }
     }, [isLoaded, user?.id, fetchChatSessions]);
     
     useEffect(() => {
@@ -280,9 +291,7 @@ export default function ThaliaPage() {
         };
     }, [saveChatSession]);
 
-    // **CORRECCIÓN**
-    // El useEffect para el auto-guardado ahora carga las sesiones después de un breve retraso.
-    // Esto asegura que la base de datos se actualice antes de que se vuelva a leer.
+    // CORRECCIÓN: El useEffect para el auto-guardado solo depende de los mensajes y del ID
     useEffect(() => {
         const saveAndFetch = async () => {
             await saveChatSession();
