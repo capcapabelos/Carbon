@@ -2,10 +2,8 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { Menu, User2, XCircle, Paperclip } from 'lucide-react';
-import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
-import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
@@ -13,16 +11,14 @@ import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
 import ImageNext from 'next/image';
 import ThaliaImage from '@/public/avatars/moradocortado.png';
-import { v4 as uuidv4 } from 'uuid'; // Importamos la librería para generar IDs únicos
 
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
-import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import ThaliaSidebar from '@/components/dashboard/sidebar/ThaliaSidebar';
 import ThaliaBar from '@/components/dashboard/barchat/ThaliaBar';
 import ActionModalManager from '@/components/dashboard/modals/ActionModalManager';
 import type { ModifiedToolArgs } from '@/components/dashboard/modals/ActionModalManager';
-import ChatThalia from '@/components/dashboard/chat/ChatThalia'; // Importamos el componente hijo
+import ChatThalia from '@/components/dashboard/chat/ChatThalia';
 
 interface ChatMessageWithFile extends ChatMessage {
     fileAttachments?: {
@@ -35,13 +31,6 @@ interface ChatMessageWithFile extends ChatMessage {
     originalContent?: string;
 }
 
-interface Conversation {
-  id: string;
-  date: string;
-  title: string;
-  messages: ChatMessageWithFile[];
-}
-
 export default function ThaliaPage() {
     const { darkMode } = useDarkMode();
     const { user, isLoaded } = useUser();
@@ -51,12 +40,11 @@ export default function ThaliaPage() {
     const savedMessagesStoreKey = 'blue';
 
     const [messages, setMessages] = useState<ChatMessageWithFile[]>([]);
-    const [historyConversations, setHistoryConversations] = useState<Conversation[]>([]);
-    const [currentConversationId, setCurrentConversationId] = useState<string | null>(null);
+    const [chatSessions, setChatSessions] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
     const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
-    const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
+    const messageRefs = useMessageRefs((messages || []).length + (streamingAssistantText ? 1 : 0) + ((messages || []).filter(m => m.role === 'user' && m.fileAttachments).length));
     const abortControllerRef = useRef<AbortController | null>(null);
 
     const [isMobile, setIsMobile] = useState(false);
@@ -68,6 +56,8 @@ export default function ThaliaPage() {
     const [isInputCentered, setIsInputCentered] = useState(messages.length === 0);
     const [hasSentFirstMessage, setHasSentFirstMessage] = useState(false);
     const [displayedUserName, setDisplayedUserName] = useState<string | null>(null);
+    const [isSessionLoading, setIsSessionLoading] = useState(false);
+    const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
 
     const welcomeMessages = [
         { text: "Hola, soy Thalia.", weight: 55 },
@@ -77,7 +67,7 @@ export default function ThaliaPage() {
         { text: "Cuando quieras.", weight: 10 },
         { text: "¿En qué puedo ayudar?", weight: 15 },
     ];
-    
+
     const getRandomWelcomeMessage = () => {
         const totalWeight = welcomeMessages.reduce((sum, msg) => sum + msg.weight, 0);
         let randomNum = Math.random() * totalWeight;
@@ -92,25 +82,148 @@ export default function ThaliaPage() {
     };
     
     const initialWelcomeMessage = useRef<string | null>(null);
+    const messagesRef = useRef(messages);
 
-    // Carga el historial de conversaciones y el nombre de usuario al iniciar
     useEffect(() => {
-        const loadInitialData = async () => {
-            // Cargar el historial desde localStorage
-            const savedHistory = localStorage.getItem('thalia_history');
-            if (savedHistory) {
-                setHistoryConversations(JSON.parse(savedHistory));
+        messagesRef.current = messages;
+    }, [messages]);
+
+    const saveChatSession = async () => {
+        if (!messagesRef.current || messagesRef.current.length === 0 || !user?.id) {
+            return;
+        }
+    
+        let summaryPayload = {};
+        if (!currentSessionId) {
+            const firstUserMessage = messagesRef.current.find(m => m.role === 'user');
+            const userPrompt = firstUserMessage ? (typeof firstUserMessage.content === 'string' ? firstUserMessage.content : firstUserMessage.content.find(p => p.type === 'text')?.text || 'Conversación sin título') : 'Conversación sin título';
+            
+            try {
+                const res = await fetch('/api/thalia-summary', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ prompt: userPrompt }),
+                });
+                const summaryData = await res.json();
+                summaryPayload = { summary: summaryData.summary };
+            } catch (err) {
+                console.error('Error al generar el resumen:', err);
+                return;
             }
-            // Inicializa un nuevo ID para la conversación actual si no existe
-            if (!currentConversationId) {
-                setCurrentConversationId(uuidv4());
+        }
+    
+        try {
+            const saveRes = await fetch('/api/chat-sessions', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    sessionId: currentSessionId,
+                    userId: user.id,
+                    assistantName: "Thalia",
+                    messages: messagesRef.current,
+                    ...summaryPayload,
+                }),
+            });
+    
+            if (!saveRes.ok) {
+                const errorData = await saveRes.json();
+                console.error('Error al guardar la sesión de chat:', errorData.error);
+                return;
+            }
+            
+            const newSession = await saveRes.json();
+            
+            if (newSession.data && newSession.data.id) {
+                if (!currentSessionId) {
+                    setCurrentSessionId(newSession.data.id);
+                }
+                await fetchChatSessions();
+            } else {
+                console.error('La respuesta del servidor no contenía un ID de sesión válido:', newSession);
+            }
+    
+        } catch (err) {
+            console.error('Error de red al guardar la sesión:', err);
+        }
+    };
+    
+
+    const fetchChatSessions = async () => {
+        if (!user || !user.id) {
+            setIsSessionLoading(false);
+            return;
+        }
+        setIsSessionLoading(true);
+        try {
+            const res = await fetch(`/api/chat-sessions?userId=${user.id}`);
+            const result = await res.json();
+            
+            if (!res.ok) {
+                console.error('Error al obtener sesiones:', result.error);
+            } else {
+                setChatSessions(result.data || []);
+            }
+        } catch (err) {
+            console.error('Error de red al obtener sesiones:', err);
+        } finally {
+            setIsSessionLoading(false);
+        }
+    };
+
+    const loadChatSession = async (sessionId: string) => {
+        setLoading(true);
+        setMessages([]);
+        try {
+            const res = await fetch(`/api/chat-sessions/${sessionId}?userId=${user.id}`);
+            const { data: loadedData, error } = await res.json();
+            
+            if (error) {
+                console.error('Error al cargar sesión:', error);
+            } else {
+                setMessages(loadedData.messages);
+                setCurrentSessionId(sessionId);
+                setShowMobileSidebar(false);
+                setIsInputCentered(false);
+                setHasSentFirstMessage(true);
+            }
+        } catch (err) {
+            console.error('Error de red al cargar sesión:', err);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleDeleteSession = async (sessionId: string) => {
+        if (!user || !user.id) return;
+
+        try {
+            const res = await fetch(`/api/chat-sessions/${sessionId}?userId=${user.id}`, {
+                method: 'DELETE',
+            });
+
+            if (!res.ok) {
+                const errorData = await res.json();
+                console.error('Error al eliminar la sesión de chat:', errorData.error);
+                return;
             }
 
-            // Cargar el nombre de usuario
+            setChatSessions(prevSessions => prevSessions.filter(session => session.id !== sessionId));
+            
+            if (sessionId === currentSessionId) {
+                handleNewChat();
+            }
+        } catch (err) {
+            console.error('Error de red al eliminar la sesión:', err);
+        }
+    };
+
+    useEffect(() => {
+        const loadUserNameAndSessions = async () => {
             if (isLoaded && user?.id) {
                 try {
                     const response = await fetch(`/api/brain?userId=${user.id}&storeKey=${savedMessagesStoreKey}`);
                     const data = await response.json();
+
                     if (response.ok) {
                         const settingsItem = data.items.find(
                             (item: any) => item.source === 'general-settings' && item.type === 'text'
@@ -133,15 +246,42 @@ export default function ThaliaPage() {
                 setDisplayedUserName(null);
             }
         };
-        loadInitialData();
-    }, [isLoaded, user]);
-
-    // Guarda el historial en localStorage cada vez que cambia
+        
+        loadUserNameAndSessions();
+        fetchChatSessions();
+    }, [isLoaded, user?.id]);
+    
     useEffect(() => {
-        if (historyConversations.length > 0) {
-            localStorage.setItem('thalia_history', JSON.stringify(historyConversations));
-        }
-    }, [historyConversations]);
+        return () => {
+            saveChatSession();
+        };
+    }, []);
+
+    useEffect(() => {
+        const handleBeforeUnload = async () => {
+            if (messagesRef.current.length > 0) {
+                 await saveChatSession();
+            }
+        };
+        
+        window.addEventListener('beforeunload', handleBeforeUnload);
+
+        return () => {
+            window.removeEventListener('beforeunload', handleBeforeUnload);
+        };
+    }, [user, currentSessionId]);
+
+    // CORRECCIÓN: El useEffect para el auto-guardado solo depende de los mensajes y del ID
+    useEffect(() => {
+        const delaySave = setTimeout(() => {
+            if (messages.length > 0) {
+                saveChatSession();
+            }
+        }, 3000);
+
+        return () => clearTimeout(delaySave);
+    }, [messages, currentSessionId]);
+
 
     useEffect(() => {
         if (isLoaded && initialWelcomeMessage.current === null) {
@@ -216,70 +356,7 @@ export default function ThaliaPage() {
             console.error('❌ Error de red o al procesar la respuesta al guardar en Brain:', err);
         }
     };
-
-    const getConversationSummary = async (messagesToSummarize: ChatMessageWithFile[]): Promise<string> => {
-        if (messagesToSummarize.length === 0) {
-            return t('New chat') || "Nueva conversación";
-        }
-        const firstUserMessage = messagesToSummarize.find(m => m.role === 'user');
-        if (firstUserMessage) {
-            const textContent = typeof firstUserMessage.content === 'string'
-                ? firstUserMessage.content
-                : firstUserMessage.content.find(p => p.type === 'text')?.text || '';
-            
-            const summary = await summarizeMessage(textContent);
-            return summary;
-        }
-        return t('Untitled') || 'Sin título';
-    };
-
-    const handleNewChat = async () => {
-        // Guarda la conversación actual en el historial antes de limpiar
-        if (messages.length > 0 && currentConversationId) {
-            const summary = await getConversationSummary(messages);
-            const updatedConversation = {
-                id: currentConversationId,
-                date: new Date().toISOString().split('T')[0], // Formato 'YYYY-MM-DD'
-                title: summary,
-                messages: messages,
-            };
-            setHistoryConversations(prev => {
-                // Filtra para evitar duplicados si ya se guardó antes
-                const filteredHistory = prev.filter(c => c.id !== currentConversationId);
-                return [updatedConversation, ...filteredHistory];
-            });
-        }
     
-        // Inicia una nueva conversación
-        setMessages([]);
-        setCurrentConversationId(uuidv4());
-        setStreamingAssistantText(null);
-        setSelectedImage(null);
-        setShowActionModal(null);
-        setRegeneratingMessage(null);
-        if (abortControllerRef.current) {
-            abortControllerRef.current.abort();
-            abortControllerRef.current = null;
-        }
-        if (isMobile) {
-            setShowMobileSidebar(false);
-        }
-        setIsInputCentered(true);
-        setHasSentFirstMessage(false);
-        initialWelcomeMessage.current = getRandomWelcomeMessage();
-    };
-
-    const handleLoadConversation = (conversationId: string) => {
-        const conversationToLoad = historyConversations.find(conv => conv.id === conversationId);
-        if (conversationToLoad) {
-            setMessages(conversationToLoad.messages);
-            setCurrentConversationId(conversationToLoad.id);
-            if (isMobile) {
-                setShowMobileSidebar(false);
-            }
-        }
-    };
-
     const handleSubmit = async (value: string, files: File[]) => {
         const trimmedValue = value || '';
         if (!trimmedValue && files.length === 0) return;
@@ -587,15 +664,15 @@ export default function ThaliaPage() {
             return;
         }
         const originalUserMessage = messages[userMessageIndex];
-    
+        
         setMessages(prev => prev.filter((_, idx) => idx !== messageId && idx !== userMessageIndex));
-    
+        
         setLoading(true);
         setStreamingAssistantText(null);
         let accumulatedContent = '';
         const controller = new AbortController();
         abortControllerRef.current = controller;
-    
+        
         try {
             const prevHistory = messages.slice(0, userMessageIndex).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
                 .map(m => ({
@@ -679,159 +756,27 @@ export default function ThaliaPage() {
         }
     };
 
-    const scrollToMessage = (index: number) => {
-        const messageElement = messageRefs[index]?.current;
-        const container = scrollRef.current;
-        if (messageElement && container) {
-            const relativeOffset = messageElement.offsetTop - container.offsetTop;
-            container.scrollTo({ top: relativeOffset - 40, behavior: 'smooth' });
-            if (isMobile) {
-                setShowMobileSidebar(false);
-            }
+    const handleNewChat = async () => {
+        if (messages.length > 0) {
+            await saveChatSession();
         }
-    };
-    
-    const handleSendMessage = async (value: string, files: File[]) => {
-        const trimmedValue = value || '';
-        if (!trimmedValue && files.length === 0) return;
-        if (!isLoaded || !user || !user.id) {
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
-            return;
-        }
-        if (!hasSentFirstMessage) {
-            setHasSentFirstMessage(true);
-        }
-        setIsInputCentered(false);
-        const currentUserId = user.id;
-        let userMessage: ChatMessageWithFile;
-        const contentParts: ContentPart[] = [];
-        const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
-        const filesToSend: { base64: string; name: string; type: string; }[] = [];
-        if (trimmedValue) {
-            contentParts.push({ type: 'text', text: trimmedValue });
-        }
-        if (files.length > 0) {
-            const fileReadingPromises = files.map(file => {
-                return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
-                    const reader = new FileReader();
-                    reader.onloadend = () => {
-                        const base64Content = reader.result as string;
-                        resolve({
-                            base64: base64Content,
-                            name: file.name,
-                            type: file.type,
-                            previewUrl: file.type.startsWith('image/') ? base64Content : undefined,
-                        });
-                    };
-                    reader.onerror = reject;
-                    reader.readAsDataURL(file);
-                });
-            });
-            try {
-                const resolvedFiles = await Promise.all(fileReadingPromises);
-                resolvedFiles.forEach(fileData => {
-                    filesToSend.push({
-                        base64: fileData.base64,
-                        name: fileData.name,
-                        type: fileData.type,
-                    });
-                    messageFileAttachments.push({
-                        name: fileData.name,
-                        type: fileData.type,
-                        previewUrl: fileData.previewUrl,
-                    });
-                });
-            } catch (err) {
-                console.error("❌ Error leyendo los archivos adjuntos:", err);
-                setLoading(false);
-                return;
-            }
-        }
-        userMessage = {
-            role: 'user',
-            content: contentParts,
-            fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
-        };
-        setMessages(prev => [...prev, userMessage]);
-        setLoading(true);
+        setMessages([]);
         setStreamingAssistantText(null);
-        let accumulatedContent = '';
-        const controller = new AbortController();
-        abortControllerRef.current = controller;
-        try {
-            const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-                .map(m => ({
-                    role: m.role,
-                    content: typeof m.content === 'string' ? m.content : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-                }));
-            const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
-                prompt: trimmedValue,
-                userId: currentUserId,
-                history: prevHistory,
-            };
-            if (filesToSend.length > 0) {
-                body.files = filesToSend;
-            }
-            const res = await fetch('/api/thalia', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-                signal: controller.signal,
-            });
-            if (!res.ok) {
-                let errorData;
-                try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
-                throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
-            }
-            const contentType = res.headers.get('content-type');
-            if (contentType && contentType.includes('application/json')) {
-                const actionResponse: ActionModalState = await res.json();
-                setShowActionModal(actionResponse);
-                setLoading(false);
-                return;
-            } else {
-                const reader = res.body!.getReader();
-                const decoder = new TextDecoder();
-                const readStream = async () => {
-                    try {
-                        while (true) {
-                            const { done, value } = await reader.read();
-                            if (done) break;
-                            const chunk = decoder.decode(value, { stream: true });
-                            accumulatedContent += chunk;
-                            setStreamingAssistantText(accumulatedContent);
-                        }
-                    } catch (readError: any) {
-                        if (readError.name !== 'AbortError') throw readError;
-                    }
-                };
-                await readStream();
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
-                setStreamingAssistantText(null);
-                setLoading(false);
-            }
-        } catch (error: any) {
-            if (error.name === 'AbortError') {
-                if (accumulatedContent.trim().length > 0) {
-                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
-                } else {
-                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
-                }
-            } else {
-                console.error('❌ Error fetching stream:', error);
-                setMessages(prev => {
-                    const newMessages = [...prev];
-                    const errorKey = accumulatedContent.trim() ? 'thaliaPage.processErrorPartial' : 'thaliaPage.contactError';
-                    const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
-                    return newMessages;
-                });
-            }
-            setStreamingAssistantText(null);
-            setLoading(false);
-        } finally {
+        setSelectedImage(null);
+        setShowActionModal(null);
+        setRegeneratingMessage(null);
+        if (abortControllerRef.current) {
+            abortControllerRef.current.abort();
             abortControllerRef.current = null;
         }
+        if (isMobile) {
+            setShowMobileSidebar(false);
+        }
+        setIsInputCentered(true);
+        setHasSentFirstMessage(false);
+        initialWelcomeMessage.current = getRandomWelcomeMessage();
+        setCurrentSessionId(null);
+        await fetchChatSessions();
     };
     
     if (!isLoaded) {
@@ -882,14 +827,16 @@ export default function ThaliaPage() {
                 )}
                 <ThaliaSidebar
                     assistantName={assistantName}
-                    historyConversations={historyConversations}
                     handleNewChat={handleNewChat}
-                    handleLoadConversation={handleLoadConversation}
                     isMobile={isMobile}
                     showMobileSidebar={showMobileSidebar}
                     setShowMobileSidebar={setShowMobileSidebar}
                     isLoaded={isLoaded}
                     user={user}
+                    chatSessions={chatSessions}
+                    loadChatSession={loadChatSession}
+                    isSessionLoading={isSessionLoading}
+                    onDeleteSession={handleDeleteSession}
                 />
                 <section style={{ flex: 1, display: isMobile && showMobileSidebar ? 'none' : 'flex', flexDirection: 'column', padding: '2.5rem 3rem', paddingTop: isMobile ? '1rem' : '2.5rem', width: '100%', minWidth: 0, overflow: 'hidden', position: 'relative' }}>
                     
@@ -935,7 +882,7 @@ export default function ThaliaPage() {
                                             left: 0,
                                             width: '100%',
                                             height: '1px',
-                                            background: darkMode ? `linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,0.6) 25%, rgba(255,255,255,0.9) 50%, rgba(255,255,255,0.6) 75%, rgba(255,255,255,0) 100%)` : `linear-gradient(to right, rgba(139,0,206,0) 0%, rgba(128,0,128,0.6) 25%, rgba(186,85,211,0.9) 50%, rgba(128,0,128,0.6) 75%, rgba(139,0,206,0) 100%)`,
+                                            background: darkMode ? `linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,0.6) 25%, rgba(255,255,255,0.9) 50%, rgba(255,255,255,0) 100%)` : `linear-gradient(to right, rgba(139,0,206,0) 0%, rgba(128,0,128,0.6) 25%, rgba(186,85,211,0.9) 50%, rgba(128,0,128,0.6) 75%, rgba(139,0,206,0) 100%)`,
                                             filter: 'blur(0.5px)',
                                             pointerEvents: 'none',
                                         }} />
@@ -957,27 +904,27 @@ export default function ThaliaPage() {
                     </div>
 
                     <ChatThalia
-                      messages={messages}
-                      streamingAssistantText={streamingAssistantText}
-                      regeneratingMessage={regeneratingMessage}
-                      loading={loading}
-                      assistantName={assistantName}
-                      isInputCentered={isInputCentered}
-                      hasSentFirstMessage={hasSentFirstMessage}
-                      isMobile={isMobile}
-                      darkMode={darkMode}
-                      ephemeralMessageColor={ephemeralMessageColor}
-                      userBubbleBg={userBubbleBg}
-                      userBubbleText={userBubbleText}
-                      assistantBubbleText={assistantBubbleText}
-                      userIconColor={userIconColor}
-                      onRegenerate={handleRegenerateStream}
-                      onShare={(contentToShare) => { if (navigator.share) { navigator.share({ title: t('thaliaPage.shareTitle') || 'Message from Thalia', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error)); } else { navigator.clipboard.writeText(contentToShare); } }}
-                      onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback for message ${id}: ${feedback}`); }}
-                      onSaveToBrain={saveToBrain}
-                      setSelectedImage={setSelectedImage}
-                      messageRefs={messageRefs}
-                      scrollRef={scrollRef}
+                        messages={messages}
+                        streamingAssistantText={streamingAssistantText}
+                        regeneratingMessage={regeneratingMessage}
+                        loading={loading}
+                        assistantName={assistantName}
+                        isInputCentered={isInputCentered}
+                        hasSentFirstMessage={hasSentFirstMessage}
+                        isMobile={isMobile}
+                        darkMode={darkMode}
+                        ephemeralMessageColor={ephemeralMessageColor}
+                        userBubbleBg={userBubbleBg}
+                        userBubbleText={userBubbleText}
+                        assistantBubbleText={assistantBubbleText}
+                        userIconColor={userIconColor}
+                        onRegenerate={handleRegenerateStream}
+                        onShare={(contentToShare) => { if (navigator.share) { navigator.share({ title: t('thaliaPage.shareTitle') || 'Message from Thalia', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error)); } else { navigator.clipboard.writeText(contentToShare); } }}
+                        onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback for message ${id}: ${feedback}`); }}
+                        onSaveToBrain={saveToBrain}
+                        setSelectedImage={setSelectedImage}
+                        messageRefs={messageRefs}
+                        scrollRef={scrollRef}
                     />
                     
                     <ThaliaBar
