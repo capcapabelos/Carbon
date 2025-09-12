@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { Menu, User2, XCircle, Paperclip } from 'lucide-react';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -83,13 +83,37 @@ export default function ThaliaPage() {
     
     const initialWelcomeMessage = useRef<string | null>(null);
     const messagesRef = useRef(messages);
+    const hasUnsavedMessages = useRef(false);
 
     useEffect(() => {
         messagesRef.current = messages;
+        hasUnsavedMessages.current = true;
     }, [messages]);
 
-    const saveChatSession = async () => {
-        if (!messagesRef.current || messagesRef.current.length === 0 || !user?.id) {
+    const fetchChatSessions = useCallback(async () => {
+        if (!user || !user.id) {
+            setIsSessionLoading(false);
+            return;
+        }
+        setIsSessionLoading(true);
+        try {
+            const res = await fetch(`/api/chat-sessions?userId=${user.id}`);
+            const result = await res.json();
+            
+            if (!res.ok) {
+                console.error('Error al obtener sesiones:', result.error);
+            } else {
+                setChatSessions(result.data || []);
+            }
+        } catch (err) {
+            console.error('Error de red al obtener sesiones:', err);
+        } finally {
+            setIsSessionLoading(false);
+        }
+    }, [user]);
+
+    const saveChatSession = useCallback(async () => {
+        if (!messagesRef.current || messagesRef.current.length === 0 || !user?.id || !hasUnsavedMessages.current) {
             return;
         }
     
@@ -137,38 +161,15 @@ export default function ThaliaPage() {
                 if (!currentSessionId) {
                     setCurrentSessionId(newSession.data.id);
                 }
-                await fetchChatSessions();
             } else {
                 console.error('La respuesta del servidor no contenía un ID de sesión válido:', newSession);
             }
+            hasUnsavedMessages.current = false;
     
         } catch (err) {
             console.error('Error de red al guardar la sesión:', err);
         }
-    };
-    
-
-    const fetchChatSessions = async () => {
-        if (!user || !user.id) {
-            setIsSessionLoading(false);
-            return;
-        }
-        setIsSessionLoading(true);
-        try {
-            const res = await fetch(`/api/chat-sessions?userId=${user.id}`);
-            const result = await res.json();
-            
-            if (!res.ok) {
-                console.error('Error al obtener sesiones:', result.error);
-            } else {
-                setChatSessions(result.data || []);
-            }
-        } catch (err) {
-            console.error('Error de red al obtener sesiones:', err);
-        } finally {
-            setIsSessionLoading(false);
-        }
-    };
+    }, [user, currentSessionId]);
 
     const loadChatSession = async (sessionId: string) => {
     setLoading(true);
@@ -257,13 +258,13 @@ export default function ThaliaPage() {
         
         loadUserNameAndSessions();
         fetchChatSessions();
-    }, [isLoaded, user?.id]);
+    }, [isLoaded, user?.id, fetchChatSessions]);
     
     useEffect(() => {
         return () => {
             saveChatSession();
         };
-    }, []);
+    }, [saveChatSession]);
 
     useEffect(() => {
         const handleBeforeUnload = async () => {
@@ -277,18 +278,25 @@ export default function ThaliaPage() {
         return () => {
             window.removeEventListener('beforeunload', handleBeforeUnload);
         };
-    }, [user, currentSessionId]);
+    }, [saveChatSession]);
 
-    // CORRECCIÓN: El useEffect para el auto-guardado solo depende de los mensajes y del ID
+    // **CORRECCIÓN**
+    // El useEffect para el auto-guardado ahora carga las sesiones después de un breve retraso.
+    // Esto asegura que la base de datos se actualice antes de que se vuelva a leer.
     useEffect(() => {
+        const saveAndFetch = async () => {
+            await saveChatSession();
+            await fetchChatSessions();
+        };
+
         const delaySave = setTimeout(() => {
-            if (messages.length > 0) {
-                saveChatSession();
+            if (messages.length > 0 && hasUnsavedMessages.current) {
+                saveAndFetch();
             }
         }, 3000);
 
         return () => clearTimeout(delaySave);
-    }, [messages, currentSessionId]);
+    }, [messages, currentSessionId, saveChatSession, fetchChatSessions]);
 
 
     useEffect(() => {
