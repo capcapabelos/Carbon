@@ -171,27 +171,35 @@ export default function ThaliaPage() {
     };
 
     const loadChatSession = async (sessionId: string) => {
-        setLoading(true);
-        setMessages([]);
-        try {
-            const res = await fetch(`/api/chat-sessions/${sessionId}?userId=${user.id}`);
-            const { data: loadedData, error } = await res.json();
-            
-            if (error) {
-                console.error('Error al cargar sesión:', error);
-            } else {
-                setMessages(loadedData.messages);
-                setCurrentSessionId(sessionId);
-                setShowMobileSidebar(false);
-                setIsInputCentered(false);
-                setHasSentFirstMessage(true);
-            }
-        } catch (err) {
-            console.error('Error de red al cargar sesión:', err);
-        } finally {
-            setLoading(false);
+    setLoading(true);
+    setMessages([]);
+
+    // CORRECCIÓN: Añadir una verificación de usuario para evitar el error de TypeScript
+    if (!user || !user.id) {
+        console.error('Error: Usuario no autenticado o ID no disponible para cargar la sesión.');
+        setLoading(false);
+        return;
+    }
+
+    try {
+        const res = await fetch(`/api/chat-sessions/${sessionId}?userId=${user.id}`);
+        const { data: loadedData, error } = await res.json();
+        
+        if (error) {
+            console.error('Error al cargar sesión:', error);
+        } else {
+            setMessages(loadedData.messages);
+            setCurrentSessionId(sessionId);
+            setShowMobileSidebar(false);
+            setIsInputCentered(false);
+            setHasSentFirstMessage(true);
         }
-    };
+    } catch (err) {
+        console.error('Error de red al cargar sesión:', err);
+    } finally {
+        setLoading(false);
+    }
+};
 
     const handleDeleteSession = async (sessionId: string) => {
         if (!user || !user.id) return;
@@ -955,4 +963,4 @@ export default function ThaliaPage() {
             </div>
         </>
     );
-}//d
+}
