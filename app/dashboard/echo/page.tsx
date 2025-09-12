@@ -646,7 +646,7 @@ export default function EchoPage() {
                     const errorKey = assistantName.toLowerCase() + 'Page.contactError';
                     const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
                     if (!accumulatedContent.trim()) {
-                        newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey), originalContent: t(errorContactKey) });
+                        newMessages.push({ role: assistantName.toLowerCase() as Role, content: t('echoPage.contactError'), originalContent: t('echoPage.contactError') });
                     } else {
                         newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey), originalContent: accumulatedContent + "\n\n" + t(errorPartialKey) });
                     }
