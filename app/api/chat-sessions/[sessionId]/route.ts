@@ -3,7 +3,7 @@ import supabaseAdmin from '@/lib/db/client';
 
 export async function GET(
   req: NextRequest, 
-  context: { params: { sessionId: string } }
+  context: { params: any }
 ) {
   const { sessionId } = context.params;
   const { searchParams } = new URL(req.url);
@@ -42,7 +42,7 @@ export async function GET(
 
 export async function DELETE(
   req: NextRequest,
-  context: { params: { sessionId: string } }
+  context: { params: any }
 ) {
   const { sessionId } = context.params;
   const { searchParams } = new URL(req.url);
