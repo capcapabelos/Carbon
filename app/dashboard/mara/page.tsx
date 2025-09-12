@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { Send, Sparkles, Menu, ArrowLeft, Paperclip, Image, XCircle, User2, Bot, Plus, Square } from 'lucide-react';
 import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
@@ -44,26 +44,27 @@ export default function MaraPage() {
     const { t } = useLanguage();
 
     const assistantName = "Mara";
-    const storeKey = 'blue';
+    const savedMessagesStoreKey = 'mara'; // Cambiado de 'blue' para ser único y coincidir con la lógica del historial
 
     const [messages, setMessages] = useState<ChatMessageWithFile[]>([]);
-    const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
+    const [chatSessions, setChatSessions] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
     const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
-    const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
+    const messageRefs = useMessageRefs((messages || []).length + (streamingAssistantText ? 1 : 0) + ((messages || []).filter(m => m.role === 'user' && m.fileAttachments).length));
     const abortControllerRef = useRef<AbortController | null>(null);
 
-    const [saveAnimationStatus, setSaveAnimationStatus] = useState<{ [key: number]: boolean }>({});
     const [isMobile, setIsMobile] = useState(false);
     const [showMobileSidebar, setShowMobileSidebar] = useState(false);
     const [showActionModal, setShowActionModal] = useState<ActionModalState | null>(null);
     const [selectedImage, setSelectedImage] = useState<string | null>(null);
-
     const [regeneratingMessage, setRegeneratingMessage] = useState<{ id: number; content: string } | null>(null);
+
     const [isInputCentered, setIsInputCentered] = useState(messages.length === 0);
     const [hasSentFirstMessage, setHasSentFirstMessage] = useState(false);
     const [displayedUserName, setDisplayedUserName] = useState<string | null>(null);
+    const [isSessionLoading, setIsSessionLoading] = useState(false);
+    const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
 
     const welcomeMessages = [
         { text: "Hola, soy Mara.", weight: 55 },
@@ -86,30 +87,158 @@ export default function MaraPage() {
         }
         return "Hola, soy Mara.";
     };
-
+    
     const initialWelcomeMessage = useRef<string | null>(null);
+    const messagesRef = useRef(messages);
+    const hasUnsavedMessages = useRef(false);
 
     useEffect(() => {
-        const mediaQuery = window.matchMedia('(max-width: 767px)');
-        const handleMediaQueryChange = (event: MediaQueryListEvent) => {
-            setIsMobile(event.matches);
-            if (!event.matches) {
-                setShowMobileSidebar(false);
+        messagesRef.current = messages;
+        hasUnsavedMessages.current = true;
+    }, [messages]);
+
+    const fetchChatSessions = useCallback(async () => {
+        if (!user || !user.id) {
+            setIsSessionLoading(false);
+            return;
+        }
+        setIsSessionLoading(true);
+        try {
+            const res = await fetch(`/api/chat-sessions?userId=${user.id}&assistantName=${assistantName}`);
+            const result = await res.json();
+            
+            if (!res.ok) {
+                console.error('Error al obtener sesiones:', result.error);
+            } else {
+                setChatSessions(result.data || []);
             }
-        };
-        setIsMobile(mediaQuery.matches);
-        mediaQuery.addEventListener('change', handleMediaQueryChange);
-        return () => {
-            mediaQuery.removeEventListener('change', handleMediaQueryChange);
-        };
-    }, []);
+        } catch (err) {
+            console.error('Error de red al obtener sesiones:', err);
+        } finally {
+            setIsSessionLoading(false);
+        }
+    }, [user, assistantName]);
+
+    const saveChatSession = useCallback(async () => {
+        if (!messagesRef.current || messagesRef.current.length === 0 || !user?.id || !hasUnsavedMessages.current) {
+            return;
+        }
+    
+        let summaryPayload = {};
+        if (!currentSessionId) {
+            const firstUserMessage = messagesRef.current.find(m => m.role === 'user');
+            const userPrompt = firstUserMessage ? (typeof firstUserMessage.content === 'string' ? firstUserMessage.content : firstUserMessage.content.find(p => p.type === 'text')?.text || 'Conversación sin título') : 'Conversación sin título';
+            
+            try {
+                const res = await fetch('/api/mara-summary', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ prompt: userPrompt }),
+                });
+                const summaryData = await res.json();
+                summaryPayload = { summary: summaryData.summary };
+            } catch (err) {
+                console.error('Error al generar el resumen:', err);
+                return;
+            }
+        }
+    
+        try {
+            const saveRes = await fetch('/api/chat-sessions', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    sessionId: currentSessionId,
+                    userId: user.id,
+                    assistantName: assistantName,
+                    messages: messagesRef.current,
+                    ...summaryPayload,
+                }),
+            });
+    
+            if (!saveRes.ok) {
+                const errorData = await saveRes.json();
+                console.error('Error al guardar la sesión de chat:', errorData.error);
+                return;
+            }
+            
+            const newSession = await saveRes.json();
+            
+            if (newSession.data && newSession.data.id) {
+                if (!currentSessionId) {
+                    setCurrentSessionId(newSession.data.id);
+                }
+            } else {
+                console.error('La respuesta del servidor no contenía un ID de sesión válido:', newSession);
+            }
+            hasUnsavedMessages.current = false;
+    
+        } catch (err) {
+            console.error('Error de red al guardar la sesión:', err);
+        }
+    }, [user, currentSessionId, assistantName]);
+    
+    const loadChatSession = async (sessionId: string) => {
+        setLoading(true);
+        setMessages([]);
+
+        if (!user || !user.id) {
+            console.error('Error: Usuario no autenticado o ID no disponible para cargar la sesión.');
+            setLoading(false);
+            return;
+        }
+
+        try {
+            const res = await fetch(`/api/chat-sessions/${sessionId}?userId=${user.id}`);
+            const { data: loadedData, error } = await res.json();
+            
+            if (error) {
+                console.error('Error al cargar sesión:', error);
+            } else {
+                setMessages(loadedData.messages);
+                setCurrentSessionId(sessionId);
+                setShowMobileSidebar(false);
+                setIsInputCentered(false);
+                setHasSentFirstMessage(true);
+            }
+        } catch (err) {
+            console.error('Error de red al cargar sesión:', err);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleDeleteSession = async (sessionId: string) => {
+        if (!user || !user.id) return;
+
+        try {
+            const res = await fetch(`/api/chat-sessions/${sessionId}?userId=${user.id}`, {
+                method: 'DELETE',
+            });
+
+            if (!res.ok) {
+                const errorData = await res.json();
+                console.error('Error al eliminar la sesión de chat:', errorData.error);
+                return;
+            }
+
+            setChatSessions(prevSessions => prevSessions.filter(session => session.id !== sessionId));
+            
+            if (sessionId === currentSessionId) {
+                handleNewChat();
+            }
+        } catch (err) {
+            console.error('Error de red al eliminar la sesión:', err);
+        }
+    };
 
     useEffect(() => {
-        const loadUserName = async () => {
+        const loadUserNameAndSessions = async () => {
             if (isLoaded && user?.id) {
                 try {
-                    const response = await fetch(`/api/brain?userId=${user.id}&storeKey=${storeKey}`);
+                    const response = await fetch(`/api/brain?userId=${user.id}&storeKey=${savedMessagesStoreKey}`);
                     const data = await response.json();
+
                     if (response.ok) {
                         const settingsItem = data.items.find(
                             (item: any) => item.source === 'general-settings' && item.type === 'text'
@@ -132,15 +261,66 @@ export default function MaraPage() {
                 setDisplayedUserName(null);
             }
         };
-
-        loadUserName();
-    }, [isLoaded, user, storeKey]);
+        
+        loadUserNameAndSessions();
+    }, [isLoaded, user?.id, savedMessagesStoreKey]);
 
     useEffect(() => {
-        if (isLoaded && initialWelcomeMessage.current === null) {
-            initialWelcomeMessage.current = getRandomWelcomeMessage();
+        if (isLoaded && user?.id) {
+            fetchChatSessions();
         }
-    }, [isLoaded]);
+    }, [isLoaded, user?.id, fetchChatSessions]);
+    
+    useEffect(() => {
+        return () => {
+            saveChatSession();
+        };
+    }, [saveChatSession]);
+
+    useEffect(() => {
+        const handleBeforeUnload = async () => {
+            if (messagesRef.current.length > 0) {
+                await saveChatSession();
+            }
+        };
+        
+        window.addEventListener('beforeunload', handleBeforeUnload);
+
+        return () => {
+            window.removeEventListener('beforeunload', handleBeforeUnload);
+        };
+    }, [saveChatSession]);
+
+    useEffect(() => {
+        const saveAndFetch = async () => {
+            await saveChatSession();
+            await fetchChatSessions();
+        };
+
+        const delaySave = setTimeout(() => {
+            if (messages.length > 0 && hasUnsavedMessages.current) {
+                saveAndFetch();
+            }
+        }, 3000);
+
+        return () => clearTimeout(delaySave);
+    }, [messages, currentSessionId, saveChatSession, fetchChatSessions]);
+
+
+    useEffect(() => {
+        const mediaQuery = window.matchMedia('(max-width: 767px)');
+        const handleMediaQueryChange = (event: MediaQueryListEvent) => {
+            setIsMobile(event.matches);
+            if (!event.matches) {
+                setShowMobileSidebar(false);
+            }
+        };
+        setIsMobile(mediaQuery.matches);
+        mediaQuery.addEventListener('change', handleMediaQueryChange);
+        return () => {
+            mediaQuery.removeEventListener('change', handleMediaQueryChange);
+        };
+    }, []);
 
     useEffect(() => {
         if (messages.length > 0) {
@@ -151,18 +331,12 @@ export default function MaraPage() {
             setHasSentFirstMessage(false);
         }
     }, [messages.length]);
-
+    
     useEffect(() => {
-        const scrollContainer = scrollRef.current;
-        if (scrollContainer && !isInputCentered) {
-            setTimeout(() => {
-                scrollContainer.scrollTo({
-                    top: scrollContainer.scrollHeight,
-                    behavior: 'smooth',
-                });
-            }, 100);
+        if (isLoaded && initialWelcomeMessage.current === null) {
+            initialWelcomeMessage.current = getRandomWelcomeMessage();
         }
-    }, [messages, isInputCentered]);
+    }, [isLoaded]);
 
     const primaryColor = '#00CED1';
     const maraGradient = 'linear-gradient(135deg, #00BFFF, #00CED1)';
@@ -175,15 +349,14 @@ export default function MaraPage() {
     const modalBg = darkMode ? '#2d3748' : '#fff';
     const userIconColor = darkMode ? '#888888' : '#777777';
 
-    const saveToBrain = async (text: string, messageIndex: number) => {
+    const saveToBrain = async (text: string, messageIndex?: number) => {
         if (!user || !user.id) {
             console.error('Error: Usuario no autenticado o ID no disponible para guardar en Brain.');
             return;
         }
-        setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: true }));
         const body = {
             userId: user.id,
-            storeKey: storeKey,
+            storeKey: savedMessagesStoreKey,
             type: 'text',
             title: `Mensaje de ${assistantName} - ${new Date().toLocaleTimeString()}`,
             content: text,
@@ -200,17 +373,11 @@ export default function MaraPage() {
                 body: JSON.stringify(body),
             });
             const data = await res.json();
-            if (data.success) {
-                console.log('✅ Guardado en Brain:', text);
-            } else {
+            if (!data.success) {
                 console.error('❌ Error guardando en Brain:', data.error);
             }
         } catch (err) {
             console.error('❌ Error de red o al procesar la respuesta al guardar en Brain:', err);
-        } finally {
-            setTimeout(() => {
-                setSaveAnimationStatus(prev => ({ ...prev, [messageIndex]: false }));
-            }, 800);
         }
     };
     
@@ -341,10 +508,6 @@ export default function MaraPage() {
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
                 setStreamingAssistantText(null);
                 setLoading(false);
-                if (trimmedValue && trimmedValue.length > 8) {
-                    const summary = summarizeMessage(trimmedValue);
-                    setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
-                }
             }
         } catch (error: any) {
             if (error.name === 'AbortError') {
@@ -595,10 +758,11 @@ export default function MaraPage() {
         }
     };
     
-    const handleNewChat = () => {
+    const handleNewChat = async () => {
+        if (messages.length > 0) {
+            await saveChatSession();
+        }
         setMessages([]);
-        setHistoryItems([]);
-        setSaveAnimationStatus({});
         setStreamingAssistantText(null);
         setSelectedImage(null);
         setShowActionModal(null);
@@ -613,6 +777,8 @@ export default function MaraPage() {
         setIsInputCentered(true);
         setHasSentFirstMessage(false);
         initialWelcomeMessage.current = getRandomWelcomeMessage();
+        setCurrentSessionId(null);
+        await fetchChatSessions();
     };
 
     const scrollToMessage = (index: number) => {
@@ -626,6 +792,25 @@ export default function MaraPage() {
             }
         }
     };
+    const allMessagesToRender = [...messages];
+    if (regeneratingMessage) {
+        allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: regeneratingMessage.content, isEphemeral: true });
+    }
+    const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
+
+    const titleGradient = {
+        background: 'linear-gradient(90deg, #006D77, #00B5AD, #40E0D0)',
+        WebkitBackgroundClip: 'text',
+        WebkitTextFillColor: 'transparent',
+    };
+
+    const welcomeMessageText = initialWelcomeMessage.current;
+    const dynamicMessage = welcomeMessageText
+        ? (welcomeMessageText.includes("Me alegro de verte") || welcomeMessageText.includes("¿En qué puedo ayudarte?") || welcomeMessageText.includes("¿En qué puedo ayudar?")) && displayedUserName
+            ? `${welcomeMessageText}, ${displayedUserName}`
+            : welcomeMessageText
+        : 'Cargando...';
+
 
     if (!isLoaded) {
         return (
@@ -650,26 +835,6 @@ export default function MaraPage() {
             </div>
         );
     }
-
-    const allMessagesToRender = [...messages];
-    if (regeneratingMessage) {
-        allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: regeneratingMessage.content, isEphemeral: true });
-    }
-    const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
-
-    const titleGradient = {
-        background: 'linear-gradient(90deg, #006D77, #00B5AD, #40E0D0)',
-        WebkitBackgroundClip: 'text',
-        WebkitTextFillColor: 'transparent',
-    };
-
-    const welcomeMessageText = initialWelcomeMessage.current;
-    const dynamicMessage = welcomeMessageText
-        ? (welcomeMessageText.includes("Me alegro de verte") || welcomeMessageText.includes("¿En qué puedo ayudarte?") || welcomeMessageText.includes("¿En qué puedo ayudar?")) && displayedUserName
-            ? `${welcomeMessageText}, ${displayedUserName}`
-            : welcomeMessageText
-        : 'Cargando...';
-
 
     return (
         <>
@@ -711,9 +876,11 @@ export default function MaraPage() {
 
                 <MaraSidebar
                     assistantName={assistantName}
-                    historyItems={historyItems}
+                    chatSessions={chatSessions}
+                    loadChatSession={loadChatSession}
                     handleNewChat={handleNewChat}
-                    scrollToMessage={scrollToMessage}
+                    onDeleteSession={handleDeleteSession}
+                    isSessionLoading={isSessionLoading}
                     isMobile={isMobile}
                     showMobileSidebar={showMobileSidebar}
                     setShowMobileSidebar={setShowMobileSidebar}

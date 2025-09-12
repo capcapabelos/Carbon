@@ -1,8 +1,7 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { Menu, User2, XCircle, Paperclip } from 'lucide-react';
-import { summarizeMessage } from '@/lib/ai/utils/summarize';
 import { useMessageRefs } from '@/hooks/useMessageRefs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
@@ -17,9 +16,9 @@ import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import SofiaSidebar from '@/components/dashboard/sidebar/SofiaSidebar';
-import SofiaBar from '@/components/dashboard/barchat/SofiaBar'; // Importación del nuevo componente de barra de chat
-import ActionModalManager from '@/components/dashboard/modals/ActionModalManager'; // Importación del gestor de modales
-import type { ModifiedToolArgs } from '@/components/dashboard/modals/ActionModalManager'; // Importación del tipo
+import SofiaBar from '@/components/dashboard/barchat/SofiaBar';
+import ActionModalManager from '@/components/dashboard/modals/ActionModalManager';
+import type { ModifiedToolArgs } from '@/components/dashboard/modals/ActionModalManager';
 
 interface ChatMessageWithFile extends ChatMessage {
     fileAttachments?: {
@@ -38,14 +37,14 @@ export default function SofiaPage() {
     const { t } = useLanguage();
 
     const assistantName = "Sofia";
-    const savedMessagesStoreKey = 'blue';
+    const savedMessagesStoreKey = 'sofia';
 
     const [messages, setMessages] = useState<ChatMessageWithFile[]>([]);
-    const [historyItems, setHistoryItems] = useState<{ summary: string; index: number }[]>([]);
+    const [chatSessions, setChatSessions] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
     const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
-    const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
+    const messageRefs = useMessageRefs((messages || []).length + (streamingAssistantText ? 1 : 0) + ((messages || []).filter(m => m.role === 'user' && m.fileAttachments).length));
     const abortControllerRef = useRef<AbortController | null>(null);
 
     const [isMobile, setIsMobile] = useState(false);
@@ -57,6 +56,8 @@ export default function SofiaPage() {
     const [isInputCentered, setIsInputCentered] = useState(messages.length === 0);
     const [hasSentFirstMessage, setHasSentFirstMessage] = useState(false);
     const [displayedUserName, setDisplayedUserName] = useState<string | null>(null);
+    const [isSessionLoading, setIsSessionLoading] = useState(false);
+    const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
 
     const welcomeMessages = [
         { text: "Hola, soy Sofia.", weight: 55 },
@@ -80,14 +81,158 @@ export default function SofiaPage() {
         return "Hola, soy Sofia.";
     };
     
-    const initialWelcomeMessage = useRef<string | null>(null);
+    // CORRECCIÓN: Usamos useState para que la UI se actualice
+    const [initialWelcomeMessage, setInitialWelcomeMessage] = useState<string | null>(null);
+    const messagesRef = useRef(messages);
+    const hasUnsavedMessages = useRef(false);
 
     useEffect(() => {
-        const loadUserName = async () => {
+        messagesRef.current = messages;
+        hasUnsavedMessages.current = true;
+    }, [messages]);
+
+    const fetchChatSessions = useCallback(async () => {
+        if (!user || !user.id) {
+            setIsSessionLoading(false);
+            return;
+        }
+        setIsSessionLoading(true);
+        try {
+            const res = await fetch(`/api/chat-sessions?userId=${user.id}&assistantName=${assistantName}`);
+            const result = await res.json();
+            
+            if (!res.ok) {
+                console.error('Error al obtener sesiones:', result.error);
+            } else {
+                setChatSessions(result.data || []);
+            }
+        } catch (err) {
+            console.error('Error de red al obtener sesiones:', err);
+        } finally {
+            setIsSessionLoading(false);
+        }
+    }, [user, assistantName]);
+
+    const saveChatSession = useCallback(async () => {
+        if (!messagesRef.current || messagesRef.current.length === 0 || !user?.id || !hasUnsavedMessages.current) {
+            return;
+        }
+    
+        let summaryPayload = {};
+        if (!currentSessionId) {
+            const firstUserMessage = messagesRef.current.find(m => m.role === 'user');
+            const userPrompt = firstUserMessage ? (typeof firstUserMessage.content === 'string' ? firstUserMessage.content : firstUserMessage.content.find(p => p.type === 'text')?.text || 'Conversación sin título') : 'Conversación sin título';
+            
+            try {
+                const res = await fetch('/api/sofia-summary', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ prompt: userPrompt }),
+                });
+                const summaryData = await res.json();
+                summaryPayload = { summary: summaryData.summary };
+            } catch (err) {
+                console.error('Error al generar el resumen:', err);
+                return;
+            }
+        }
+    
+        try {
+            const saveRes = await fetch('/api/chat-sessions', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    sessionId: currentSessionId,
+                    userId: user.id,
+                    assistantName: assistantName,
+                    messages: messagesRef.current,
+                    ...summaryPayload,
+                }),
+            });
+    
+            if (!saveRes.ok) {
+                const errorData = await saveRes.json();
+                console.error('Error al guardar la sesión de chat:', errorData.error);
+                return;
+            }
+            
+            const newSession = await saveRes.json();
+            
+            if (newSession.data && newSession.data.id) {
+                if (!currentSessionId) {
+                    setCurrentSessionId(newSession.data.id);
+                }
+            } else {
+                console.error('La respuesta del servidor no contenía un ID de sesión válido:', newSession);
+            }
+            hasUnsavedMessages.current = false;
+    
+        } catch (err) {
+            console.error('Error de red al guardar la sesión:', err);
+        }
+    }, [user, currentSessionId, assistantName]);
+    
+    const loadChatSession = async (sessionId: string) => {
+        setLoading(true);
+        setMessages([]);
+
+        if (!user || !user.id) {
+            console.error('Error: Usuario no autenticado o ID no disponible para cargar la sesión.');
+            setLoading(false);
+            return;
+        }
+
+        try {
+            const res = await fetch(`/api/chat-sessions/${sessionId}?userId=${user.id}`);
+            const { data: loadedData, error } = await res.json();
+            
+            if (error) {
+                console.error('Error al cargar sesión:', error);
+            } else {
+                setMessages(loadedData.messages);
+                setCurrentSessionId(sessionId);
+                setShowMobileSidebar(false);
+                setIsInputCentered(false);
+                setHasSentFirstMessage(true);
+            }
+        } catch (err) {
+            console.error('Error de red al cargar sesión:', err);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleDeleteSession = async (sessionId: string) => {
+        if (!user || !user.id) return;
+
+        try {
+            const res = await fetch(`/api/chat-sessions/${sessionId}?userId=${user.id}`, {
+                method: 'DELETE',
+            });
+
+            if (!res.ok) {
+                const errorData = await res.json();
+                console.error('Error al eliminar la sesión de chat:', errorData.error);
+                return;
+            }
+
+            setChatSessions(prevSessions => prevSessions.filter(session => session.id !== sessionId));
+            
+            if (sessionId === currentSessionId) {
+                handleNewChat();
+            }
+        } catch (err) {
+            console.error('Error de red al eliminar la sesión:', err);
+        }
+    };
+
+    useEffect(() => {
+        const loadUserNameAndSessions = async () => {
             if (isLoaded && user?.id) {
                 try {
                     const response = await fetch(`/api/brain?userId=${user.id}&storeKey=${savedMessagesStoreKey}`);
                     const data = await response.json();
+
                     if (response.ok) {
                         const settingsItem = data.items.find(
                             (item: any) => item.source === 'general-settings' && item.type === 'text'
@@ -110,25 +255,50 @@ export default function SofiaPage() {
                 setDisplayedUserName(null);
             }
         };
-        loadUserName();
-    }, [isLoaded, user]);
+        
+        loadUserNameAndSessions();
+    }, [isLoaded, user?.id, savedMessagesStoreKey]);
 
     useEffect(() => {
-        if (isLoaded && initialWelcomeMessage.current === null) {
-            initialWelcomeMessage.current = getRandomWelcomeMessage();
+        if (isLoaded && user?.id) {
+            fetchChatSessions();
         }
-    }, [isLoaded]);
+    }, [isLoaded, user?.id, fetchChatSessions]);
+    
+    useEffect(() => {
+        return () => {
+            saveChatSession();
+        };
+    }, [saveChatSession]);
 
-    const primaryColor = '#F97316';
-    const sofiaGradient = 'linear-gradient(135deg, #F97316, #FB923C)';
-    const userBubbleBg = sofiaGradient;
-    const userBubbleText = '#fff';
-    const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
-    const pageBg = darkMode ? '#171717' : '#F9FAFB';
-    const textColor = darkMode ? '#E0E0E0' : '#374151';
-    const borderColor = darkMode ? '#333333' : '#D1D5DB';
-    const modalBg = darkMode ? '#2d3748' : '#fff';
-    const userIconColor = darkMode ? '#888888' : '#777777';
+    useEffect(() => {
+        const handleBeforeUnload = async () => {
+            if (messagesRef.current.length > 0) {
+                await saveChatSession();
+            }
+        };
+        
+        window.addEventListener('beforeunload', handleBeforeUnload);
+
+        return () => {
+            window.removeEventListener('beforeunload', handleBeforeUnload);
+        };
+    }, [saveChatSession]);
+
+    useEffect(() => {
+        const saveAndFetch = async () => {
+            await saveChatSession();
+            await fetchChatSessions();
+        };
+
+        const delaySave = setTimeout(() => {
+            if (messages.length > 0 && hasUnsavedMessages.current) {
+                saveAndFetch();
+            }
+        }, 3000);
+
+        return () => clearTimeout(delaySave);
+    }, [messages, currentSessionId, saveChatSession, fetchChatSessions]);
 
     useEffect(() => {
         const mediaQuery = window.matchMedia('(max-width: 767px)');
@@ -154,6 +324,13 @@ export default function SofiaPage() {
             setHasSentFirstMessage(false);
         }
     }, [messages.length]);
+    
+    // CORRECCIÓN: Se usa useState y se actualiza en el useEffect para que la UI se renderice
+    useEffect(() => {
+        if (isLoaded && initialWelcomeMessage === null) {
+            setInitialWelcomeMessage(getRandomWelcomeMessage());
+        }
+    }, [isLoaded, initialWelcomeMessage]);
 
     useEffect(() => {
         const scrollContainer = scrollRef.current;
@@ -166,6 +343,17 @@ export default function SofiaPage() {
             }, 100);
         }
     }, [messages, isInputCentered]);
+
+    const primaryColor = '#F97316';
+    const sofiaGradient = 'linear-gradient(135deg, #F97316, #FB923C)';
+    const userBubbleBg = sofiaGradient;
+    const userBubbleText = '#fff';
+    const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
+    const pageBg = darkMode ? '#171717' : '#F9FAFB';
+    const textColor = darkMode ? '#E0E0E0' : '#374151';
+    const borderColor = darkMode ? '#333333' : '#D1D5DB';
+    const modalBg = darkMode ? '#2d3748' : '#fff';
+    const userIconColor = darkMode ? '#888888' : '#777777';
 
     const saveToBrain = async (text: string, messageIndex?: number) => {
         if (!user || !user.id) {
@@ -325,10 +513,6 @@ export default function SofiaPage() {
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
                 setStreamingAssistantText(null);
                 setLoading(false);
-                if (trimmedValue && trimmedValue.length > 8) {
-                    const summary = summarizeMessage(trimmedValue);
-                    setHistoryItems(prev => [...prev, { summary, index: messages.length }]);
-                }
             }
         } catch (error: any) {
             if (error.name === 'AbortError') {
@@ -353,7 +537,6 @@ export default function SofiaPage() {
             abortControllerRef.current = null;
         }
     };
-
 
     const handleCancelResponse = () => {
         if (abortControllerRef.current) {
@@ -459,7 +642,7 @@ export default function SofiaPage() {
                     setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
                 }
             } else {
-                console.error('❌ Error fetching stream:', error);
+                console.error('❌ Error generating assistant response after modal:', error);
                 setMessages(prev => {
                     const newMessages = [...prev];
                     const errorKey = accumulatedContent.trim() ? 'sofiaPage.processErrorPartial' : 'sofiaPage.contactError';
@@ -474,7 +657,7 @@ export default function SofiaPage() {
             abortControllerRef.current = null;
         }
     };
-
+    
     const handleRegenerateStream = async (messageId: number, contentToRegenerate: string) => {
         if (!user || !user.id) {
             console.error('Error: Usuario no autenticado para regenerar mensaje.');
@@ -579,9 +762,11 @@ export default function SofiaPage() {
         }
     };
     
-    const handleNewChat = () => {
+    const handleNewChat = async () => {
+        if (messages.length > 0) {
+            await saveChatSession();
+        }
         setMessages([]);
-        setHistoryItems([]);
         setStreamingAssistantText(null);
         setSelectedImage(null);
         setShowActionModal(null);
@@ -595,20 +780,29 @@ export default function SofiaPage() {
         }
         setIsInputCentered(true);
         setHasSentFirstMessage(false);
-        initialWelcomeMessage.current = getRandomWelcomeMessage();
+        setInitialWelcomeMessage(getRandomWelcomeMessage()); // CORRECCIÓN: Se actualiza el estado aquí
+        setCurrentSessionId(null);
+        await fetchChatSessions();
     };
 
-    const scrollToMessage = (index: number) => {
-        const messageElement = messageRefs[index]?.current;
-        const container = scrollRef.current;
-        if (messageElement && container) {
-            const relativeOffset = messageElement.offsetTop - container.offsetTop;
-            container.scrollTo({ top: relativeOffset - 40, behavior: 'smooth' });
-            if (isMobile) {
-                setShowMobileSidebar(false);
-            }
-        }
+    const allMessagesToRender = [...messages];
+    if (regeneratingMessage) {
+        allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: regeneratingMessage.content, isEphemeral: true });
+    }
+    const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
+
+    const titleGradient = {
+        background: 'linear-gradient(90deg, #7B3000, #FF6F00, #FFA500)',
+        WebkitBackgroundClip: 'text',
+        WebkitTextFillColor: 'transparent',
     };
+    
+    const dynamicMessage = initialWelcomeMessage
+        ? (initialWelcomeMessage.includes("Me alegro de verte") || initialWelcomeMessage.includes("¿En qué puedo ayudarte?") || initialWelcomeMessage.includes("¿En qué puedo ayudar?")) && displayedUserName
+            ? `${initialWelcomeMessage}, ${displayedUserName}`
+            : initialWelcomeMessage
+        : 'Cargando...';
+
 
     if (!isLoaded) {
         return (
@@ -625,26 +819,6 @@ export default function SofiaPage() {
             </div>
         );
     }
-
-    const allMessagesToRender = [...messages];
-    if (regeneratingMessage) {
-        allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: regeneratingMessage.content, isEphemeral: true });
-    }
-    const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
-
-    const titleGradient = {
-        background: 'linear-gradient(90deg, #7B3000, #FF6F00, #FFA500)',
-        WebkitBackgroundClip: 'text',
-        WebkitTextFillColor: 'transparent',
-    };
-    
-    const welcomeMessageText = initialWelcomeMessage.current;
-    const dynamicMessage = welcomeMessageText
-        ? (welcomeMessageText.includes("Me alegro de verte") || welcomeMessageText.includes("¿En qué puedo ayudarte?") || welcomeMessageText.includes("¿En qué puedo ayudar?")) && displayedUserName
-            ? `${welcomeMessageText}, ${displayedUserName}`
-            : welcomeMessageText
-        : 'Cargando...';
-
 
     return (
         <>
@@ -672,9 +846,11 @@ export default function SofiaPage() {
 
                 <SofiaSidebar
                     assistantName={assistantName}
-                    historyItems={historyItems}
+                    chatSessions={chatSessions}
+                    loadChatSession={loadChatSession}
                     handleNewChat={handleNewChat}
-                    scrollToMessage={scrollToMessage}
+                    onDeleteSession={handleDeleteSession}
+                    isSessionLoading={isSessionLoading}
                     isMobile={isMobile}
                     showMobileSidebar={showMobileSidebar}
                     setShowMobileSidebar={setShowMobileSidebar}
@@ -796,6 +972,7 @@ export default function SofiaPage() {
                                             <User2 size={24} color={userIconColor} />
                                         </div>
                                     )}
+
                                     {/* Icono del asistente */}
                                     {msg.role !== 'user' && (
                                         <div style={{
@@ -855,7 +1032,7 @@ export default function SofiaPage() {
                                         width: 'auto',
                                     }}>
                                         {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
-                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignItems: 'center' }}>
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end', maxWidth: '250px', width: '100%' }}>
                                                 {msg.fileAttachments.map((attachment, idx) => (
                                                     <div key={`attachment-${i}-${idx}`} style={{
                                                         borderRadius: '0.75rem',
@@ -865,10 +1042,9 @@ export default function SofiaPage() {
                                                         boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
                                                         border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
                                                         cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
-                                                        maxWidth: '250px',
                                                         width: '100%',
                                                         display: 'flex',
-                                                        justifyContent: 'center',
+                                                        justifyContent: 'flex-end',
                                                         alignItems: 'center',
                                                     }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
                                                         {attachment.previewUrl && attachment.type.startsWith('image/') ? (
@@ -902,28 +1078,30 @@ export default function SofiaPage() {
                                             </div>
                                         ) : (
                                             (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
-                                                <div style={msg.role === 'user' ? {
-                                                    background: userBubbleBg,
-                                                    color: userBubbleText,
-                                                    padding: '0.75rem 1rem', borderRadius: '1.25rem',
-                                                    borderTopLeftRadius: '1.25rem',
-                                                    borderTopRightRadius: '0.5rem',
-                                                    maxWidth: '100%',
-                                                    boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
-                                                    position: 'relative', transition: 'all 0.2s ease',
-                                                    fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
-                                                    alignSelf: 'flex-end',
-                                                } : {
-                                                    background: 'none',
-                                                    color: assistantBubbleText,
-                                                    padding: '0',
-                                                    borderRadius: '0',
-                                                    maxWidth: '100%',
-                                                    boxShadow: 'none',
-                                                    transition: 'all 0.2s ease',
-                                                    fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
-                                                    alignSelf: 'flex-start',
-                                                }}>
+                                                <div
+                                                    style={msg.role === 'user' ? {
+                                                        background: userBubbleBg,
+                                                        color: userBubbleText,
+                                                        padding: '0.75rem 1rem', borderRadius: '1.25rem',
+                                                        borderTopLeftRadius: '1.25rem',
+                                                        borderTopRightRadius: '0.5rem',
+                                                        maxWidth: '100%',
+                                                        boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
+                                                        position: 'relative', transition: 'all 0.2s ease',
+                                                        fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
+                                                        alignSelf: 'flex-end',
+                                                    } : {
+                                                        background: 'none',
+                                                        color: assistantBubbleText,
+                                                        padding: '0',
+                                                        borderRadius: '0',
+                                                        maxWidth: '100%',
+                                                        boxShadow: 'none',
+                                                        transition: 'all 0.2s ease',
+                                                        fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
+                                                        alignSelf: 'flex-start',
+                                                    }}
+                                                >
                                                     <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
                                                 </div>
                                             )
