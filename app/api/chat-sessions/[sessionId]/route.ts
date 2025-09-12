@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 
-export async function GET(req: NextRequest, context: { params: { sessionId: string } }) {
-  const { sessionId } = context.params;
+export async function GET(req: NextRequest, { params }: { params: { sessionId: string } }) {
+  const { sessionId } = params;
   const { searchParams } = new URL(req.url);
   const userId = searchParams.get('userId');
 
@@ -25,9 +25,9 @@ export async function GET(req: NextRequest, context: { params: { sessionId: stri
       console.error('Error fetching single chat session from Supabase:', error);
       return NextResponse.json({ error: 'Failed to fetch chat session.', details: error.message }, { status: 500 });
     }
-    
+
     if (!data) {
-        return NextResponse.json({ error: 'Chat session not found.' }, { status: 404 });
+      return NextResponse.json({ error: 'Chat session not found.' }, { status: 404 });
     }
 
     return NextResponse.json({ data });
@@ -37,8 +37,8 @@ export async function GET(req: NextRequest, context: { params: { sessionId: stri
   }
 }
 
-export async function DELETE(req: NextRequest, context: { params: { sessionId: string } }) {
-    const { sessionId } = context.params;
+export async function DELETE(req: NextRequest, { params }: { params: { sessionId: string } }) {
+    const { sessionId } = params;
     const { searchParams } = new URL(req.url);
     const userId = searchParams.get('userId');
 
