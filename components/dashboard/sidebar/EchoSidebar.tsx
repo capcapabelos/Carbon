@@ -41,7 +41,7 @@ const EchoSidebar: React.FC<EchoSidebarProps> = ({
     const { t } = useLanguage();
 
     const [isHoveringProTools, setIsHoveringProTools] = useState(false);
-    const [isExpanded, setIsExpanded] = useState(true);
+    const [isExpanded, setIsExpanded] = useState(false); // CORRECCIÓN: Cambiado de 'true' a 'false' para que el sidebar se inicie cerrado por defecto
 
     const primaryColor = '#22c55e';
     const sidebarBg = darkMode ? '#171717' : '#F9FAFB';
@@ -113,7 +113,7 @@ const EchoSidebar: React.FC<EchoSidebarProps> = ({
                             display: 'flex',
                             justifyContent: 'center',
                             alignItems: 'flex-end',
-                            marginBottom: '1.5rem', // Espaciado ajustado
+                            marginBottom: '1.5rem',
                         }}
                     >
                         <ImageNext
@@ -155,7 +155,7 @@ const EchoSidebar: React.FC<EchoSidebarProps> = ({
                             background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)',
                             color: darkMode ? '#fff' : textColor,
                             borderRadius: '0.75rem',
-                            border: 'none', // Sin borde
+                            border: 'none',
                             fontWeight: 600,
                             cursor: 'pointer',
                             width: '100%',
@@ -183,6 +183,7 @@ const EchoSidebar: React.FC<EchoSidebarProps> = ({
                         {t('New chat') || 'New chat'}
                     </button>
                     
+                    {/* Contenedor de Pro Tools */}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2rem', marginBottom: '1rem' }}>
                         <h4 style={{ fontSize: '1rem', fontWeight: 700 }}>Echo Pro Tools</h4>
                         <Link
