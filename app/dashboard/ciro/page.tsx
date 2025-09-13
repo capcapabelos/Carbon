@@ -807,7 +807,7 @@ export default function CiroPage() {
 
     if (!isLoaded) {
         return (
-            <div style={{ display: 'flex', height: '100vh', background: pageBg, justifyContent: 'center', alignItems: 'center' }}>
+            <div style={{ display: 'flex', height: 'calc(100dvh - 4rem)', background: pageBg, justifyContent: 'center', alignItems: 'center' }}>
                 Cargando asistente...
             </div>
         );
@@ -815,7 +815,7 @@ export default function CiroPage() {
 
     if (!user) {
         return (
-            <div style={{ display: 'flex', height: '100vh', background: pageBg, justifyContent: 'center', alignItems: 'center' }}>
+            <div style={{ display: 'flex', height: 'calc(100dvh - 4rem)', background: pageBg, justifyContent: 'center', alignItems: 'center' }}>
                 {t('ciroPage.notAuthenticated')}
             </div>
         );
@@ -842,7 +842,7 @@ export default function CiroPage() {
 
     return (
         <>
-            <div style={{ display: 'flex', height: '100vh', background: pageBg, color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`, borderRadius: isMobile ? '0' : '1rem', overflow: 'hidden', boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', flexDirection: isMobile ? 'column' : 'row' }}>
+            <div style={{ display: 'flex', height: 'calc(100dvh - 4rem)', background: pageBg, color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`, borderRadius: isMobile ? '0' : '1rem', overflow: 'hidden', boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', flexDirection: isMobile ? 'column' : 'row' }}>
                 {isMobile && !showMobileSidebar && (
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1rem', borderBottom: `1px solid ${borderColor}`, flexShrink: 0 }}>
                         <button onClick={() => setShowMobileSidebar(true)} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -864,7 +864,7 @@ export default function CiroPage() {
                     isLoaded={isLoaded}
                     user={user}
                 />
-                <section style={{ flex: 1, display: isMobile && showMobileSidebar ? 'none' : 'flex', flexDirection: 'column', padding: '2.5rem 3rem', paddingTop: isMobile ? '1rem' : '2.5rem', width: '100%', minWidth: 0, overflow: 'hidden', position: 'relative' }}>
+                <section style={{ flex: 1, display: isMobile && showMobileSidebar ? 'none' : 'flex', flexDirection: 'column', paddingTop: isMobile ? '1rem' : '2.5rem', width: '100%', minWidth: 0, overflow: 'hidden', position: 'relative' }}>
                     
                     {/* Contenedor del mensaje inicial "Hola, soy Ciro" */}
                     <div

@@ -334,7 +334,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           paddingTop: isMobile ? '1rem' : '2rem',
           paddingRight: isMobile ? '1rem' : '2rem',
           paddingLeft: isMobile ? '1rem' : '2rem',
-          paddingBottom: '4rem',
+          paddingBottom: '2rem',
           minHeight: '100vh',
           position: 'relative',
           overflow: 'hidden',

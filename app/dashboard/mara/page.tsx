@@ -815,7 +815,7 @@ export default function MaraPage() {
     if (!isLoaded) {
         return (
             <div style={{
-                display: 'flex', height: '100vh', background: pageBg, fontFamily: `'Inter', 'Segoe UI', sans-serif`,
+                display: 'flex', height: 'calc(100dvh - 4rem)', background: pageBg, fontFamily: `'Inter', 'Segoe UI', sans-serif`,
                 color: textColor, borderRadius: '1rem', overflow: 'hidden', justifyContent: 'center',
                 alignItems: 'center', transition: 'background 0.3s ease, color 0.3s ease',
             }}>
@@ -827,7 +827,7 @@ export default function MaraPage() {
     if (!user) {
         return (
             <div style={{
-                display: 'flex', height: '100vh', background: pageBg, fontFamily: `'Inter', 'Segoe UI', sans-serif`,
+                display: 'flex', height: 'calc(100dvh - 4rem)', background: pageBg, fontFamily: `'Inter', 'Segoe UI', sans-serif`,
                 color: textColor, borderRadius: '1rem', overflow: 'hidden', justifyContent: 'center',
                 alignItems: 'center', transition: 'background 0.3s ease, color 0.3s ease',
             }}>
@@ -841,7 +841,7 @@ export default function MaraPage() {
             <div
                 style={{
                     display: 'flex',
-                    height: '100vh',
+                    height: 'calc(100dvh - 4rem)',
                     background: pageBg,
                     color: textColor,
                     fontFamily: `'Inter', 'Segoe UI', sans-serif`,
@@ -893,7 +893,7 @@ export default function MaraPage() {
                         flex: 1,
                         display: isMobile && showMobileSidebar ? 'none' : 'flex',
                         flexDirection: 'column',
-                        padding: isMobile ? '1rem' : '2.5rem 3rem',
+                        padding: isMobile ? '1rem' : '',
                         paddingTop: isMobile ? '1rem' : '2.5rem',
                         background: pageBg,
                         transition: 'background 0.3s ease',
