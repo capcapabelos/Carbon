@@ -12,16 +12,16 @@ export async function POST(req: NextRequest) {
     }
 
     const summaryPrompt = `
-      Eres un resumidor de intenciones experto. Tu única tarea es examinar la siguiente consulta del usuario y generar un resumen extremadamente conciso de lo que el usuario está pidiendo o intentando hacer. No añadas preámbulos, no te refieras a ti mismo, y no incluyas el texto literal. El resumen debe ser muy corto y directo, sin mencionar el pasado.
+      Eres un creador de títulos de conversaciones. Tu tarea es generar un título corto, de no más de cinco palabras, que capture el tema principal o las palabras clave de la conversación. El título debe ser reconocible para el usuario. No añadas preámbulos.
 
-      Ejemplo: "Quiero vender mis productos en mi tienda web. ¿Cómo puedo optimizar la experiencia de usuario para maximizar las ventas?"
-      Resumen: "Optimización de ventas en e-commerce."
-      
-      Ejemplo: "Analizar las tendencias de compras para mejorar el inventario."
-      Resumen: "Análisis de tendencias de inventario."
+Ejemplo 1: "Quiero vender mis productos en mi tienda web. ¿Cómo puedo optimizar la experiencia de usuario para maximizar las ventas?"
+Título: "Optimización de ventas en e-commerce"
 
-      Consulta actual: "${prompt}"
-      Resumen:
+Ejemplo 2: "Quiero saber la diferencia entre un 'array' y un 'objeto' en JavaScript. Podrías darme ejemplos de su uso?"
+Título: "Arrays y objetos en JavaScript"
+
+Conversación: "${prompt}"
+Título:
     `;
 
     const response = await openai.chat.completions.create({

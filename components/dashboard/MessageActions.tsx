@@ -57,7 +57,9 @@ const MessageActions: React.FC<MessageActionsProps> = ({
     background: 'none',
     border: 'none',
     cursor: 'pointer',
-    padding: '0.4rem',
+    width: '32px',
+    height: '32px',
+    padding: '0',
     borderRadius: '50%',
     display: 'flex',
     alignItems: 'center',
@@ -72,9 +74,9 @@ const MessageActions: React.FC<MessageActionsProps> = ({
     ...buttonBaseStyle,
     color: isActive ? '#8B5CF6' : (darkMode ? '#A0A0A0' : '#6B7280'),
     backgroundColor: isActive ? (darkMode ? 'rgba(139, 92, 246, 0.2)' : 'rgba(139, 92, 246, 0.1)') : 'transparent',
+    borderRadius: '50%',
   });
 
-  // Variantes para la animación de entrada en cascada
   const containerVariants = {
     hidden: { opacity: 0 },
     visible: {
@@ -92,7 +94,6 @@ const MessageActions: React.FC<MessageActionsProps> = ({
       y: 0,
       opacity: 1,
       transition: {
-        type: "spring",
         stiffness: 260,
         damping: 20,
       },
@@ -112,7 +113,6 @@ const MessageActions: React.FC<MessageActionsProps> = ({
       backgroundColor: '#4CAF50',
       color: '#fff',
       transition: {
-        type: "spring",
         stiffness: 400,
         damping: 17
       }

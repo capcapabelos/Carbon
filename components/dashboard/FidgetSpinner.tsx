@@ -21,7 +21,7 @@ const SingleRingSpinner: React.FC<SingleRingSpinnerProps> = ({
   const radius = size / 2 - strokeWidth / 2;
   const circumference = 2 * Math.PI * radius;
 
-  // Keyframes para la longitud de la banda (strokeDasharray)
+  // Añadimos el keyframe inicial al final para un bucle perfecto
   const dashArrayKeyframes = [
     `${circumference * 0.2} ${circumference * 0.8}`,
     `${circumference * 0.7} ${circumference * 0.3}`,
@@ -29,9 +29,11 @@ const SingleRingSpinner: React.FC<SingleRingSpinnerProps> = ({
     `${circumference * 0.95} ${circumference * 0.05}`,
     `${circumference * 0.15} ${circumference * 0.85}`,
     `${circumference * 0.8} ${circumference * 0.2}`,
+    // ¡Clave para la fluidez! Repetimos el primer valor al final
+    `${circumference * 0.2} ${circumference * 0.8}`
   ];
 
-  // Keyframes para el desplazamiento de la banda (strokeDashoffset)
+  // Añadimos el keyframe inicial al final para un bucle perfecto
   const dashOffsetKeyframes = [
     0,
     -circumference * 0.4,
@@ -39,23 +41,20 @@ const SingleRingSpinner: React.FC<SingleRingSpinnerProps> = ({
     -circumference * 1.8,
     -circumference * 2.5,
     -circumference * 3.2,
+    // ¡Clave para la fluidez! Añadimos un valor final que asegura la continuidad
+    // El último valor debe ser coherente con la rotación para un bucle sin saltos.
+    // Aquí usamos un valor que representa una vuelta completa del spinner.
+    -circumference * 3.6
   ];
 
-  // Keyframes para la rotación del SVG completo
-  const rotateKeyframes = [0, 180, 360, 540, 720, 900, 1080];
+  // Keyframes de rotación: de 0 a una vuelta completa (360 grados) para un bucle perfecto
+  const rotateKeyframes = [0, 360];
 
-  // Tiempos para sincronizar todas las animaciones
-  const timesArray = [0, 0.2, 0.4, 0.6, 0.8, 1];
+  // Tiempos ajustados para el nuevo número de keyframes
+  const timesArray = [0, 0.2, 0.4, 0.6, 0.8, 1, 1];
 
-  // Funciones de easing para un efecto de péndulo ultra fluido.
-  const easeFunctions = [
-    'easeOut',
-    'linear',
-    'easeIn',
-    'easeOut',
-    'linear',
-    'easeIn',
-  ];
+  // Easing constante para una animación ultra fluida y sin saltos
+  const easeFunction = 'easeInOut';
 
   return (
     <motion.div
@@ -81,9 +80,7 @@ const SingleRingSpinner: React.FC<SingleRingSpinnerProps> = ({
         }}
         transition={{
           repeat: Infinity,
-          times: timesArray,
-          //@ts-ignore
-          ease: easeFunctions,
+          ease: 'linear',
           duration: duration,
         }}
       >
@@ -106,14 +103,13 @@ const SingleRingSpinner: React.FC<SingleRingSpinnerProps> = ({
           transition={{
             repeat: Infinity,
             times: timesArray,
-            //@ts-ignore
-            ease: easeFunctions,
+            ease: easeFunction,
             duration: duration,
           }}
         />
       </motion.svg>
 
-      {/* La imagen de perfil de Tariq */}
+      {/* La imagen de perfil */}
       <img
         src={profileImageUrl}
         alt="Perfil de Tariq"
