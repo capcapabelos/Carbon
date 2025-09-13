@@ -1,10 +1,9 @@
-// src/components/dashboard/MessageActions.tsx
 import React, { useState, useEffect } from 'react';
-import { ThumbsUp, ThumbsDown, RefreshCcw, Copy, Plus, Check } from 'lucide-react';
+import { ThumbsUp, ThumbsDown, Copy, Plus, Check } from 'lucide-react';
 import { useDarkMode } from '@/context/DarkModeContext';
-import { useLanguage } from '@/context/LanguageContext'; // Ajusta esta ruta si es diferente en tu proyecto
+import { useLanguage } from '@/context/LanguageContext';
+import { motion, AnimatePresence } from 'framer-motion';
 import type { CSSProperties } from 'react';
-
 
 interface MessageActionsProps {
   messageContent: string;
@@ -18,8 +17,6 @@ interface MessageActionsProps {
 
 const MessageActions: React.FC<MessageActionsProps> = ({
   messageContent,
-  onRegenerate,
-  onShare,
   messageId,
   currentUserFeedback,
   onSendFeedback,
@@ -28,50 +25,18 @@ const MessageActions: React.FC<MessageActionsProps> = ({
   const { darkMode } = useDarkMode();
   const { t } = useLanguage();
 
-  const [copyAnimated, setCopyAnimated] = useState(false);
-  const [likeAnimated, setLikeAnimated] = useState(false);
-  const [dislikeAnimated, setDislikeAnimated] = useState(false);
   const [saveAnimated, setSaveAnimated] = useState(false);
-
-  const ANIMATION_DURATION = 300; // ms para like/dislike/copy
-
-  // ⭐ MODIFICACIÓN AQUÍ: Duración más larga para la animación de "Guardar" ⭐
-  const SAVE_ANIMATION_DURATION = 2000; // 2000ms = 2 segundos para el tick -> +
-
-  useEffect(() => {
-    if (copyAnimated) {
-      const timer = setTimeout(() => setCopyAnimated(false), ANIMATION_DURATION);
-      return () => clearTimeout(timer);
-    }
-  }, [copyAnimated]);
-
-  useEffect(() => {
-    if (likeAnimated) {
-      const timer = setTimeout(() => setLikeAnimated(false), ANIMATION_DURATION);
-      return () => clearTimeout(timer);
-    }
-  }, [likeAnimated]);
-
-  useEffect(() => {
-    if (dislikeAnimated) {
-      const timer = setTimeout(() => setDislikeAnimated(false), ANIMATION_DURATION);
-      return () => clearTimeout(timer);
-    }
-  }, [dislikeAnimated]);
+  const SAVE_ANIMATION_DURATION = 2000;
 
   useEffect(() => {
     if (saveAnimated) {
-      // ⭐ MODIFICACIÓN AQUÍ: Usar la nueva duración para Guardar ⭐
       const timer = setTimeout(() => setSaveAnimated(false), SAVE_ANIMATION_DURATION);
       return () => clearTimeout(timer);
     }
   }, [saveAnimated]);
 
-
   const handleCopy = () => {
-    navigator.clipboard.writeText(messageContent).then(() => {
-      setCopyAnimated(true);
-    }).catch(err => {
+    navigator.clipboard.writeText(messageContent).catch(err => {
       console.error('Error al copiar el texto:', err);
     });
   };
@@ -80,13 +45,6 @@ const MessageActions: React.FC<MessageActionsProps> = ({
     if (onSendFeedback) {
       const newFeedback = currentUserFeedback === feedback ? null : feedback;
       onSendFeedback(messageId, newFeedback);
-    }
-    if (feedback === 'like' && currentUserFeedback !== 'like') {
-      setLikeAnimated(true);
-      setDislikeAnimated(false);
-    } else if (feedback === 'dislike' && currentUserFeedback !== 'dislike') {
-      setDislikeAnimated(true);
-      setLikeAnimated(false);
     }
   };
 
@@ -104,17 +62,11 @@ const MessageActions: React.FC<MessageActionsProps> = ({
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    transition: `background-color ${ANIMATION_DURATION / 1000}s ease, color ${ANIMATION_DURATION / 1000}s ease, transform ${ANIMATION_DURATION / 1000}s cubic-bezier(0.68, -0.55, 0.27, 1.55)`,
+    transition: 'background-color 0.2s ease, color 0.2s ease',
     userSelect: 'none',
     flexShrink: 0,
     color: darkMode ? '#A0A0A0' : '#6B7280',
   };
-
-  // ⭐ MODIFICACIÓN AQUÍ: Estilo de transición específico para el botón de Guardar ⭐
-  const saveButtonStyle: CSSProperties = {
-    ...buttonBaseStyle,
-    transition: `background-color ${ANIMATION_DURATION / 1000}s ease, color ${ANIMATION_DURATION / 1000}s ease, transform ${ANIMATION_DURATION / 1000}s cubic-bezier(0.68, -0.55, 0.27, 1.55), background-color ${SAVE_ANIMATION_DURATION / 1000}s ease-out`, // Transición de color de fondo más suave al volver
-  }
 
   const getActiveStyle = (isActive: boolean): CSSProperties => ({
     ...buttonBaseStyle,
@@ -122,8 +74,56 @@ const MessageActions: React.FC<MessageActionsProps> = ({
     backgroundColor: isActive ? (darkMode ? 'rgba(139, 92, 246, 0.2)' : 'rgba(139, 92, 246, 0.1)') : 'transparent',
   });
 
+  // Variantes para la animación de entrada en cascada
+  const containerVariants = {
+    hidden: { opacity: 0 },
+    visible: {
+      opacity: 1,
+      transition: {
+        delayChildren: 0.1,
+        staggerChildren: 0.08,
+      },
+    },
+  };
+
+  const itemVariants = {
+    hidden: { y: 20, opacity: 0 },
+    visible: {
+      y: 0,
+      opacity: 1,
+      transition: {
+        type: "spring",
+        stiffness: 260,
+        damping: 20,
+      },
+    },
+    hover: { scale: 1.2 },
+    tap: { scale: 0.95 },
+  };
+
+  const saveVariants = {
+    initial: {
+      scale: 1,
+      backgroundColor: 'transparent',
+      color: darkMode ? '#A0A0A0' : '#6B7280'
+    },
+    saved: {
+      scale: 1.2,
+      backgroundColor: '#4CAF50',
+      color: '#fff',
+      transition: {
+        type: "spring",
+        stiffness: 400,
+        damping: 17
+      }
+    }
+  };
+
   return (
-    <div
+    <motion.div
+      variants={containerVariants}
+      initial="hidden"
+      animate="visible"
       style={{
         display: 'flex',
         gap: '0.3rem',
@@ -135,45 +135,52 @@ const MessageActions: React.FC<MessageActionsProps> = ({
       {/* Botones Like/Dislike */}
       {onSendFeedback && (
         <>
-          <button
+          <motion.button
             type="button"
             title={t('chatActions.likeButton') || "Me gusta"}
             onClick={() => handleSendFeedback('like')}
+            variants={itemVariants}
+            whileHover="hover"
+            whileTap="tap"
+            animate={currentUserFeedback === 'like' ? 'hover' : 'visible'}
             style={{
               ...getActiveStyle(currentUserFeedback === 'like'),
-              transform: likeAnimated ? 'scale(1.2)' : 'scale(1)',
             }}
             onMouseEnter={e => { (e.currentTarget.style as any).backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }}
             onMouseLeave={e => { (e.currentTarget.style as any).backgroundColor = getActiveStyle(currentUserFeedback === 'like').backgroundColor; }}
           >
             <ThumbsUp size={16} />
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             type="button"
             title={t('chatActions.dislikeButton') || "No me gusta"}
             onClick={() => handleSendFeedback('dislike')}
+            variants={itemVariants}
+            whileHover="hover"
+            whileTap="tap"
+            animate={currentUserFeedback === 'dislike' ? 'hover' : 'visible'}
             style={{
               ...getActiveStyle(currentUserFeedback === 'dislike'),
-              transform: dislikeAnimated ? 'scale(1.2)' : 'scale(1)',
             }}
             onMouseEnter={e => { (e.currentTarget.style as any).backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }}
             onMouseLeave={e => { (e.currentTarget.style as any).backgroundColor = getActiveStyle(currentUserFeedback === 'dislike').backgroundColor; }}
           >
             <ThumbsDown size={16} />
-          </button>
+          </motion.button>
         </>
       )}
 
       {/* Botón Guardar en Brain (Plus/Check) */}
-      <button
+      <motion.button
         type="button"
         title={t('chatActions.saveToBrainButton') || "Guardar en Brain"}
         onClick={handleSave}
+        variants={itemVariants}
+        whileHover="hover"
+        whileTap="tap"
+        animate={saveAnimated ? "saved" : "visible"}
         style={{
-          ...saveButtonStyle, // ⭐ MODIFICACIÓN AQUÍ: Usar saveButtonStyle ⭐
-          backgroundColor: saveAnimated ? '#4CAF50' : 'transparent',
-          color: saveAnimated ? '#fff' : (darkMode ? '#A0A0A0' : '#6B7280'),
-          transform: saveAnimated ? 'scale(1.2)' : 'scale(1)',
+          ...buttonBaseStyle,
         }}
         onMouseEnter={e => {
           if (!saveAnimated) (e.currentTarget.style as any).backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)';
@@ -182,36 +189,36 @@ const MessageActions: React.FC<MessageActionsProps> = ({
           if (!saveAnimated) (e.currentTarget.style as any).backgroundColor = 'transparent';
         }}
       >
-        {saveAnimated ? <Check size={16} /> : <Plus size={16} />}
-      </button>
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={saveAnimated ? "check" : "plus"}
+            initial={{ opacity: 0, scale: 0.5, rotate: 180 }}
+            animate={{ opacity: 1, scale: 1, rotate: 0 }}
+            exit={{ opacity: 0, scale: 0.5, rotate: -180 }}
+            transition={{ duration: 0.3 }}
+          >
+            {saveAnimated ? <Check size={16} /> : <Plus size={16} />}
+          </motion.div>
+        </AnimatePresence>
+      </motion.button>
 
       {/* Botón Copiar */}
-      <button
+      <motion.button
         type="button"
         title={t('chatActions.copyButton') || "Copiar mensaje"}
         onClick={handleCopy}
+        variants={itemVariants}
+        whileHover="hover"
+        whileTap="tap"
         style={{
           ...buttonBaseStyle,
-          transform: copyAnimated ? 'scale(1.2)' : 'scale(1)',
         }}
         onMouseEnter={e => { (e.currentTarget.style as any).backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }}
         onMouseLeave={e => { (e.currentTarget.style as any).backgroundColor = 'transparent'; }}
       >
         <Copy size={16} />
-      </button>
-
-      {/* Botón Rehacer (Regenerar) */}
-      <button
-        type="button"
-        title={t('chatActions.regenerateButton') || "Regenerar respuesta"}
-        onClick={() => onRegenerate(messageContent)}
-        style={buttonBaseStyle}
-        onMouseEnter={e => { (e.currentTarget.style as any).backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }}
-        onMouseLeave={e => { (e.currentTarget.style as any).backgroundColor = 'transparent'; }}
-      >
-        <RefreshCcw size={16} />
-      </button>
-    </div>
+      </motion.button>
+    </motion.div>
   );
 };
 
