@@ -12,11 +12,11 @@ import TariqImage from '@/public/avatars/amarillocortado.png';
 
 interface TariqSidebarProps {
     assistantName: string;
-    chatSessions: any[]; // Modificado: Ahora recibe 'chatSessions'
+    chatSessions: any[];
     handleNewChat: () => void;
-    loadChatSession: (sessionId: string) => void; // Nueva prop para cargar sesiones
-    onDeleteSession: (sessionId: string) => void; // Nueva prop para eliminar sesiones
-    isSessionLoading: boolean; // Nueva prop para el estado de carga
+    loadChatSession: (sessionId: string) => void;
+    onDeleteSession: (sessionId: string) => void;
+    isSessionLoading: boolean;
     isMobile: boolean;
     showMobileSidebar: boolean;
     setShowMobileSidebar: (show: boolean) => void;
@@ -26,11 +26,11 @@ interface TariqSidebarProps {
 
 const TariqSidebar: React.FC<TariqSidebarProps> = ({
     assistantName,
-    chatSessions, // Modificado: Usamos 'chatSessions' en lugar de 'historyItems'
+    chatSessions,
     handleNewChat,
-    loadChatSession, // Nueva prop
-    onDeleteSession, // Nueva prop
-    isSessionLoading, // Nueva prop
+    loadChatSession,
+    onDeleteSession,
+    isSessionLoading,
     isMobile,
     showMobileSidebar,
     setShowMobileSidebar,
@@ -43,26 +43,26 @@ const TariqSidebar: React.FC<TariqSidebarProps> = ({
     const [isHoveringProTools, setIsHoveringProTools] = useState(false);
     const [isExpanded, setIsExpanded] = useState(false);
 
-    // Colores y gradientes para Tariq
     const primaryColor = '#C5B358';
     const sidebarBg = darkMode ? '#171717' : '#F9FAFB';
     const textColor = darkMode ? '#E0E0E0' : '#374151';
     const borderColor = darkMode ? '#333333' : '#D1D5DB';
-    const highlightColor = darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)'; // Nuevo: Color de resaltado al hacer hover
+    const highlightColor = darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)';
+    const newChatBtnHoverBg = darkMode ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.05)';
+
+    const sidebarWidth = isExpanded ? '300px' : '64px';
+    const sidebarPadding = isExpanded ? '2rem 1.5rem' : '1.5rem 1rem';
 
     if (!isLoaded || !user) {
         return null;
     }
-
-    const sidebarWidth = isExpanded ? '300px' : '64px';
-    const sidebarPadding = isExpanded ? '2rem 1.5rem' : '1.5rem 1rem';
 
     return (
         <aside
             style={{
                 width: sidebarWidth,
                 minWidth: sidebarWidth,
-                height: '100vh',
+                height: '100dvh',
                 position: isMobile ? 'fixed' : 'relative',
                 top: 0,
                 left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
@@ -73,9 +73,8 @@ const TariqSidebar: React.FC<TariqSidebarProps> = ({
                 borderRight: isMobile ? 'none' : `1px solid ${borderColor}`,
                 transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
                 zIndex: 100,
-                boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none', // Mejorado: Box shadow solo en móvil
+                boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none',
                 flexShrink: 0,
-                overflowY: isExpanded ? 'auto' : 'hidden',
             }}
         >
             {/* Botón de menú para abrir/cerrar */}
@@ -103,7 +102,6 @@ const TariqSidebar: React.FC<TariqSidebarProps> = ({
                 </div>
             )}
 
-            {/* Contenido principal, solo visible si está expandido */}
             {isExpanded && (
                 <>
                     {/* Imagen de Tariq y el efecto de línea de corte */}
@@ -115,7 +113,7 @@ const TariqSidebar: React.FC<TariqSidebarProps> = ({
                             display: 'flex',
                             justifyContent: 'center',
                             alignItems: 'flex-end',
-                            marginBottom: '1rem',
+                            marginBottom: '1.5rem',
                         }}
                     >
                         <ImageNext
@@ -146,20 +144,18 @@ const TariqSidebar: React.FC<TariqSidebarProps> = ({
                         />
                     </div>
                     
-                    <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem' }}>{assistantName}</h2>
-                    <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5 }}>{t('Asistente de Marketing y Publicidad')}</p>
+                    <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.25rem' }}>{assistantName}</h2>
+                    <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5, marginBottom: '2rem' }}>{t('Asistente de Marketing y Publicidad')}</p>
 
-                    {/* Botón de "Nuevo chat" */}
+                    {/* Botón de "New chat" con estilo más elegante */}
                     <button
                         onClick={handleNewChat}
                         style={{
-                            marginTop: '2rem',
-                            marginBottom: '1rem',
                             padding: '0.8rem 1.25rem',
-                            background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff',
-                            color: darkMode ? '#fff' : primaryColor,
+                            background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)',
+                            color: darkMode ? '#fff' : textColor,
                             borderRadius: '0.75rem',
-                            border: `1px solid ${darkMode ? '#4a5568' : primaryColor}`,
+                            border: 'none',
                             fontWeight: 600,
                             cursor: 'pointer',
                             width: '100%',
@@ -168,17 +164,49 @@ const TariqSidebar: React.FC<TariqSidebarProps> = ({
                             justifyContent: 'center',
                             gap: '0.5rem',
                             transition: 'all 0.2s ease',
-                            boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
+                            boxShadow: '0 2px 5px rgba(0,0,0,0.05)',
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                         }}
-                        onMouseEnter={(e) => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)'; }}
-                        onMouseLeave={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)'; }}
+                        onMouseEnter={(e) => { 
+                            e.currentTarget.style.backgroundColor = newChatBtnHoverBg;
+                            e.currentTarget.style.transform = 'translateY(-2px)'; 
+                            e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)'; 
+                        }}
+                        onMouseLeave={(e) => { 
+                            e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)';
+                            e.currentTarget.style.transform = 'translateY(0)'; 
+                            e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)'; 
+                        }}
                     >
                         <Sparkles size={18} />
                         {t('New chat') || 'New chat'}
                     </button>
                     
+                    {/* Contenedor de Pro Tools */}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2rem', marginBottom: '1rem' }}>
+                        <h4 style={{ fontSize: '1rem', fontWeight: 700 }}>Tariq Pro Tools</h4>
+                        <Link
+                            href="/dashboard/tariq/protools"
+                            style={{
+                                fontSize: '0.875rem',
+                                textDecoration: isHoveringProTools ? 'underline' : 'none',
+                                cursor: 'pointer',
+                                opacity: isHoveringProTools ? 1 : 0.8,
+                                transition: 'opacity 0.2s ease',
+                                color: textColor,
+                            }}
+                            onMouseEnter={() => setIsHoveringProTools(true)}
+                            onMouseLeave={(e) => {
+                                e.currentTarget.style.textDecoration = 'none';
+                                setIsHoveringProTools(false);
+                            }}
+                        >
+                            Ver Todo
+                        </Link>
+                    </div>
+
+                    {/* Contenedor de conversaciones desplazable */}
                     <div
                         style={{
                             flex: 1,

@@ -10,7 +10,6 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import EchoImage from '@/public/avatars/verdecortado.png';
 
-// Se actualizan las props para coincidir con la lógica del componente padre
 interface EchoSidebarProps {
     assistantName: string;
     chatSessions: any[];
@@ -27,7 +26,7 @@ interface EchoSidebarProps {
 
 const EchoSidebar: React.FC<EchoSidebarProps> = ({
     assistantName,
-    chatSessions, // Usamos la nueva prop para las sesiones
+    chatSessions,
     handleNewChat,
     loadChatSession,
     onDeleteSession,
@@ -42,14 +41,14 @@ const EchoSidebar: React.FC<EchoSidebarProps> = ({
     const { t } = useLanguage();
 
     const [isHoveringProTools, setIsHoveringProTools] = useState(false);
-    const [isExpanded, setIsExpanded] = useState(false);
+    const [isExpanded, setIsExpanded] = useState(true);
 
-    // Colores y gradientes para Echo
-    const primaryColor = '#22c55e'; // Verde
+    const primaryColor = '#22c55e';
     const sidebarBg = darkMode ? '#171717' : '#F9FAFB';
     const textColor = darkMode ? '#E0E0E0' : '#374151';
     const borderColor = darkMode ? '#333333' : '#D1D5DB';
     const highlightColor = darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)';
+    const newChatBtnHoverBg = darkMode ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.05)';
 
     if (!isLoaded || !user) {
         return null;
@@ -63,7 +62,7 @@ const EchoSidebar: React.FC<EchoSidebarProps> = ({
             style={{
                 width: sidebarWidth,
                 minWidth: sidebarWidth,
-                height: '100vh',
+                height: '100dvh',
                 position: isMobile ? 'fixed' : 'relative',
                 top: 0,
                 left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
@@ -74,9 +73,8 @@ const EchoSidebar: React.FC<EchoSidebarProps> = ({
                 borderRight: isMobile ? 'none' : `1px solid ${borderColor}`,
                 transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
                 zIndex: 100,
-                boxShadow: '0 0 20px rgba(0,0,0,0.3)',
+                boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none',
                 flexShrink: 0,
-                overflowY: isExpanded ? 'auto' : 'hidden',
             }}
         >
             {/* Botón de menú para abrir/cerrar */}
@@ -96,7 +94,7 @@ const EchoSidebar: React.FC<EchoSidebarProps> = ({
                             borderRadius: '50%',
                             transition: 'background-color 0.2s ease',
                         }}
-                        onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }}
+                        onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = highlightColor; }}
                         onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
                     >
                         {isExpanded ? <X size={24} /> : <Menu size={24} />}
@@ -104,7 +102,6 @@ const EchoSidebar: React.FC<EchoSidebarProps> = ({
                 </div>
             )}
 
-            {/* Contenido principal, solo visible si está expandido */}
             {isExpanded && (
                 <>
                     {/* Imagen de Echo y el efecto de línea de corte */}
@@ -116,7 +113,7 @@ const EchoSidebar: React.FC<EchoSidebarProps> = ({
                             display: 'flex',
                             justifyContent: 'center',
                             alignItems: 'flex-end',
-                            marginBottom: '1rem',
+                            marginBottom: '1.5rem', // Espaciado ajustado
                         }}
                     >
                         <ImageNext
@@ -147,20 +144,18 @@ const EchoSidebar: React.FC<EchoSidebarProps> = ({
                         />
                     </div>
                     
-                    <h2 style={{ fontSize: '1.75rem', fontWeight: 800, marginBottom: '0.5rem' }}>{assistantName}</h2>
-                    <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5 }}>{t('Asistente de Comunicación y Soporte')}</p>
+                    <h2 style={{ fontSize: '1.75rem', fontWeight: 800, marginBottom: '0.25rem' }}>{assistantName}</h2>
+                    <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5, marginBottom: '2rem' }}>{t('Asistente de Comunicación y Soporte')}</p>
 
-                    {/* Botón de "Nuevo chat" */}
+                    {/* Botón de "New chat" con estilo más elegante */}
                     <button
                         onClick={handleNewChat}
                         style={{
-                            marginTop: '2rem',
-                            marginBottom: '1rem',
                             padding: '0.8rem 1.25rem',
-                            background: darkMode ? 'rgba(255,255,255,0.1)' : '#fff',
-                            color: darkMode ? '#fff' : primaryColor,
+                            background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)',
+                            color: darkMode ? '#fff' : textColor,
                             borderRadius: '0.75rem',
-                            border: `1px solid ${darkMode ? '#4a5568' : primaryColor}`,
+                            border: 'none', // Sin borde
                             fontWeight: 600,
                             cursor: 'pointer',
                             width: '100%',
@@ -169,113 +164,122 @@ const EchoSidebar: React.FC<EchoSidebarProps> = ({
                             justifyContent: 'center',
                             gap: '0.5rem',
                             transition: 'all 0.2s ease',
-                            boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
+                            boxShadow: '0 2px 5px rgba(0,0,0,0.05)',
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                         }}
-                        onMouseEnter={(e) => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)'; }}
-                        onMouseLeave={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)'; }}
+                        onMouseEnter={(e) => { 
+                            e.currentTarget.style.backgroundColor = newChatBtnHoverBg;
+                            e.currentTarget.style.transform = 'translateY(-2px)'; 
+                            e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)'; 
+                        }}
+                        onMouseLeave={(e) => { 
+                            e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)';
+                            e.currentTarget.style.transform = 'translateY(0)'; 
+                            e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)'; 
+                        }}
                     >
                         <Sparkles size={18} />
                         {t('New chat') || 'New chat'}
                     </button>
                     
-                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', marginTop: '2rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-                            <h4 style={{ fontSize: '1rem', fontWeight: 700 }}>Echo Pro Tools</h4>
-                            <Link
-                                href="/dashboard/echo/protools"
-                                style={{
-                                    fontSize: '0.875rem',
-                                    textDecoration: isHoveringProTools ? 'underline' : 'none',
-                                    cursor: 'pointer',
-                                    opacity: isHoveringProTools ? 1 : 0.8,
-                                    transition: 'opacity 0.2s ease',
-                                }}
-                                onMouseEnter={() => setIsHoveringProTools(true)}
-                                onMouseLeave={(e) => {
-                                    e.currentTarget.style.textDecoration = 'none';
-                                    setIsHoveringProTools(false);
-                                }}
-                            >
-                                Ver Todo
-                            </Link>
-                        </div>
-                        <div
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2rem', marginBottom: '1rem' }}>
+                        <h4 style={{ fontSize: '1rem', fontWeight: 700 }}>Echo Pro Tools</h4>
+                        <Link
+                            href="/dashboard/echo/protools"
                             style={{
-                                flex: 1,
-                                overflowY: 'auto',
-                                paddingRight: '0.5rem',
-                                scrollbarWidth: 'thin',
-                                scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+                                fontSize: '0.875rem',
+                                textDecoration: isHoveringProTools ? 'underline' : 'none',
+                                cursor: 'pointer',
+                                opacity: isHoveringProTools ? 1 : 0.8,
+                                transition: 'opacity 0.2s ease',
+                                color: textColor,
+                            }}
+                            onMouseEnter={() => setIsHoveringProTools(true)}
+                            onMouseLeave={(e) => {
+                                e.currentTarget.style.textDecoration = 'none';
+                                setIsHoveringProTools(false);
                             }}
                         >
-                            <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '0.75rem' }}>{t('Conversaciones guardadas')}</h4>
-                            <ul style={{ listStyle: 'none', padding: 0 }}>
-                                {isSessionLoading ? (
-                                    <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
-                                        Cargando historial...
-                                    </p>
+                            Ver Todo
+                        </Link>
+                    </div>
+
+                    {/* Contenedor de conversaciones desplazable */}
+                    <div
+                        style={{
+                            flex: 1,
+                            overflowY: 'auto',
+                            paddingRight: '0.5rem',
+                            scrollbarWidth: 'thin',
+                            scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+                        }}
+                    >
+                        <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '0.75rem' }}>{t('Conversaciones guardadas')}</h4>
+                        <ul style={{ listStyle: 'none', padding: 0 }}>
+                            {isSessionLoading ? (
+                                <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
+                                    Cargando historial...
+                                </p>
+                            ) : (
+                                chatSessions.length > 0 ? (
+                                    chatSessions.map((item) => (
+                                        <li key={item.id} style={{ marginBottom: '0.75rem', position: 'relative' }}>
+                                            <button
+                                                onClick={() => loadChatSession(item.id)}
+                                                style={{
+                                                    display: 'block',
+                                                    width: '100%',
+                                                    textAlign: 'left',
+                                                    padding: '0.6rem 0.75rem',
+                                                    paddingRight: '3rem',
+                                                    background: 'none',
+                                                    border: 'none',
+                                                    borderRadius: '0.5rem',
+                                                    fontSize: '0.875rem',
+                                                    cursor: 'pointer',
+                                                    whiteSpace: 'nowrap',
+                                                    overflow: 'hidden',
+                                                    textOverflow: 'ellipsis',
+                                                    transition: 'background-color 0.2s ease',
+                                                    color: textColor,
+                                                }}
+                                                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = highlightColor; }}
+                                                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+                                            >
+                                                {item.summary}
+                                            </button>
+                                            <button
+                                                onClick={() => onDeleteSession(item.id)}
+                                                style={{
+                                                    position: 'absolute',
+                                                    right: '1rem',
+                                                    top: '50%',
+                                                    transform: 'translateY(-50%)',
+                                                    background: 'none',
+                                                    border: 'none',
+                                                    cursor: 'pointer',
+                                                    color: darkMode ? '#A0A0A0' : '#6B7280',
+                                                    transition: 'color 0.2s ease',
+                                                    zIndex: 10,
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'center',
+                                                }}
+                                                onMouseEnter={(e) => { e.currentTarget.style.color = '#ff6b6b'; }}
+                                                onMouseLeave={(e) => { e.currentTarget.style.color = darkMode ? '#A0A0A0' : '#6B7280'; }}
+                                            >
+                                                <Trash2 size={16} />
+                                            </button>
+                                        </li>
+                                    ))
                                 ) : (
-                                    chatSessions.length > 0 ? (
-                                        chatSessions.map((item) => (
-                                            <li key={item.id} style={{ marginBottom: '0.75rem', position: 'relative' }}>
-                                                <button
-                                                    onClick={() => loadChatSession(item.id)}
-                                                    style={{
-                                                        display: 'block',
-                                                        width: '100%',
-                                                        textAlign: 'left',
-                                                        padding: '0.6rem 0.75rem',
-                                                        paddingRight: '3rem',
-                                                        background: 'none',
-                                                        border: 'none',
-                                                        borderRadius: '0.5rem',
-                                                        fontSize: '0.875rem',
-                                                        cursor: 'pointer',
-                                                        whiteSpace: 'nowrap',
-                                                        overflow: 'hidden',
-                                                        textOverflow: 'ellipsis',
-                                                        transition: 'background-color 0.2s ease',
-                                                        color: textColor,
-                                                    }}
-                                                    onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = highlightColor; }}
-                                                    onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
-                                                >
-                                                    {item.summary}
-                                                </button>
-                                                <button
-                                                    onClick={() => onDeleteSession(item.id)}
-                                                    style={{
-                                                        position: 'absolute',
-                                                        right: '1rem',
-                                                        top: '50%',
-                                                        transform: 'translateY(-50%)',
-                                                        background: 'none',
-                                                        border: 'none',
-                                                        cursor: 'pointer',
-                                                        color: darkMode ? '#A0A0A0' : '#6B7280',
-                                                        transition: 'color 0.2s ease',
-                                                        zIndex: 10,
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'center',
-                                                    }}
-                                                    onMouseEnter={(e) => { e.currentTarget.style.color = '#ff6b6b'; }}
-                                                    onMouseLeave={(e) => { e.currentTarget.style.color = darkMode ? '#A0A0A0' : '#6B7280'; }}
-                                                >
-                                                    <Trash2 size={16} />
-                                                </button>
-                                            </li>
-                                        ))
-                                    ) : (
-                                        <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
-                                            {t('No hay conversaciones guardadas.') || 'No chat history.'}
-                                        </p>
-                                    )
-                                )}
-                            </ul>
-                        </div>
+                                    <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
+                                        {t('No hay conversaciones guardadas.') || 'No chat history.'}
+                                    </p>
+                                )
+                            )}
+                        </ul>
                     </div>
                 </>
             )}
