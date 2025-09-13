@@ -803,14 +803,14 @@ export default function EchoPage() {
     
     if (!isLoaded) {
         return (
-            <div style={{ display: 'flex', height: '100vh', background: pageBg, justifyContent: 'center', alignItems: 'center' }}>
+            <div style={{ display: 'flex', height: 'calc(100vh - 68px)', background: pageBg, justifyContent: 'center', alignItems: 'center' }}>
                 Cargando asistente...
             </div>
         );
     }
     if (!user) {
         return (
-            <div style={{ display: 'flex', height: '100vh', background: pageBg, justifyContent: 'center', alignItems: 'center' }}>
+            <div style={{ display: 'flex', height: 'calc(100vh - 68px)', background: pageBg, justifyContent: 'center', alignItems: 'center' }}>
                 {t('echoPage.notAuthenticated')}
             </div>
         );
@@ -837,7 +837,7 @@ export default function EchoPage() {
 
     return (
         <>
-            <div style={{ display: 'flex', height: '100vh', background: pageBg, color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`, borderRadius: isMobile ? '0' : '1rem', overflow: 'hidden', boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', flexDirection: isMobile ? 'column' : 'row' }}>
+            <div style={{ display: 'flex', height: 'calc(100vh - 68px)', background: pageBg, color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`, borderRadius: isMobile ? '0' : '1rem', overflow: 'hidden', boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', flexDirection: isMobile ? 'column' : 'row' }}>
                 {isMobile && !showMobileSidebar && (
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1rem', borderBottom: `1px solid ${borderColor}`, flexShrink: 0 }}>
                         <button onClick={() => setShowMobileSidebar(true)} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
