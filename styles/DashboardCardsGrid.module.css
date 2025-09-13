@@ -1,6 +1,6 @@
 /* Estilos del contenedor principal de la cuadrícula */
 .gridSection {
-    padding: 4rem 1rem;
+    padding: 0rem 1rem;
     overflow: hidden; /* Esto es importante para el carrusel cuando está activado */
     position: relative;
     max-width: 1200px;
@@ -18,7 +18,7 @@
     background: linear-gradient(45deg, var(--gradient-start), var(--gradient-end));
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
-    margin-bottom: 3rem;
+    margin-bottom: 2rem;
     padding: 0 1rem;
     text-shadow: none;
 }
@@ -42,7 +42,28 @@
     padding: 0 0;
     /* Por defecto, es una cuadrícula. Las propiedades de carrusel se aplicarán condicionalmente. */
 }
-
+.cardStyled {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 280px;
+    height: 300px;
+    width: 100%;
+    max-width: 360px;
+    padding: 1.3rem;
+    border-radius: 1.5rem;
+    overflow: hidden;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1), 0 0 15px rgba(0, 0, 0, 0.05);
+    transition: transform 0.3s ease, box-shadow 0.3s ease, background-color 0.3s ease;
+    text-decoration: none;
+    color: inherit;
+    will-change: transform, box-shadow;
+    cursor: pointer;
+    box-sizing: border-box;
+    margin: 0;
+    flex-shrink: 0;
+    scroll-snap-align: center;
+}
 /* Estilos para las cards individuales */
 .card {
     position: relative;
@@ -85,7 +106,7 @@
 }
 
 .cardHeader h3 {
-    font-size: clamp(1.8rem, 3vw, 2.5rem);
+    font-size: clamp(1.4rem, 2vw, 1rem);
     font-weight: 700;
     margin-bottom: 0.5rem;
     line-height: 1.2;

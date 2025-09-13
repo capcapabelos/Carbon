@@ -244,7 +244,7 @@ export default function DashboardHome() {
             return (
               <Link href={`/dashboard/${card.name}`} passHref key={card.name}>
                 <div
-                  className={cardGridStyles.card}
+                  className={cardGridStyles.cardStyled}
                   style={{
                     background: `linear-gradient(135deg, ${card.gradientStart}, ${card.gradientEnd})`,
                   }}
