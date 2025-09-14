@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useState, useEffect } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import styles from '@/styles/modals/GenericModal.module.css';
+import { useUser } from '@clerk/nextjs';
 import Card1 from './Card1';
 import Card2 from './Card2';
 import Card3 from './Card3';
@@ -17,20 +18,28 @@ const DAILY_QUESTION_LIMIT = 4;
 
 export default function FloatingButtom() {
   const { darkMode } = useDarkMode();
+  const { user, isLoaded } = useUser(); // ✅ Obtenemos el usuario de Clerk
   const [questionsQueue, setQuestionsQueue] = useState<string[]>([]);
   const [currentQuestion, setCurrentQuestion] = useState<string | null>(null);
   const [isCardVisible, setIsCardVisible] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
+  // Colores y estilos
   const primaryPurple = '#5C2D91';
   const textColorLight = '#ffffff';
 
   const loadQuestions = async () => {
+    // Si el usuario no ha cargado, salimos
+    if (!isLoaded || !user) {
+        return;
+    }
+
     setIsLoading(true);
     try {
       const newQuestions = [];
       for (let i = 0; i < DAILY_QUESTION_LIMIT; i++) {
-        const response = await fetch('/api/daily-question');
+        // ✅ Pasamos el ID de usuario en la llamada a la API
+        const response = await fetch(`/api/daily-question?userId=${user.id}`);
         if (!response.ok) throw new Error('Error al cargar la pregunta.');
         const data = await response.json();
         newQuestions.push(data.question);
@@ -46,16 +55,19 @@ export default function FloatingButtom() {
   };
 
   useEffect(() => {
-    const lastGeneratedDate = localStorage.getItem('lastGeneratedDate');
-    const today = new Date().toISOString().slice(0, 10);
-    const storedQuestions = JSON.parse(localStorage.getItem('questionsQueue') || '[]');
-    
-    if (lastGeneratedDate !== today || storedQuestions.length === 0) {
-      loadQuestions();
-    } else {
-      setQuestionsQueue(storedQuestions);
+    // ✅ Solo cargamos las preguntas si el usuario ya está cargado
+    if (isLoaded && user) {
+        const lastGeneratedDate = localStorage.getItem('lastGeneratedDate');
+        const today = new Date().toISOString().slice(0, 10);
+        const storedQuestions = JSON.parse(localStorage.getItem('questionsQueue') || '[]');
+        
+        if (lastGeneratedDate !== today || storedQuestions.length === 0) {
+            loadQuestions();
+        } else {
+            setQuestionsQueue(storedQuestions);
+        }
     }
-  }, []);
+  }, [isLoaded, user]); // ✅ El efecto se ejecuta cuando el usuario se carga
 
   const handleClose = () => {
     setIsCardVisible(false);

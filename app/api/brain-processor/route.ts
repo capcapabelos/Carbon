@@ -1,22 +1,60 @@
 import { NextRequest, NextResponse } from 'next/server';
 import OpenAI from 'openai';
-import { v4 as uuidv4 } from 'uuid';
 import supabaseAdmin from '@/lib/db/client';
-import { saveBrainEmbedding } from '@/lib/brain/saveEmbedding'; // Importamos la función de guardar embeddings
 
-// Inicializa el cliente de OpenAI.
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
-// Este nuevo endpoint intermedio recibirá la pregunta y la respuesta.
+// Lista de preguntas de onboarding de Nivel 1 (debe ser la misma que en el otro endpoint)
+const initialOnboardingQuestions = [
+  '¿Cuál es tu nicho de mercado y a qué tipo de clientes te diriges?',
+  '¿Qué productos o servicios ofreces principalmente en tu tienda online?',
+  'Describe tu principal desafío actual en el negocio. ¿Es marketing, logística o algo más?',
+];
+
+// Etiquetas de nivel para el sistema de conocimiento progresivo
+const knowledgeCategories = [
+  'onboarding-general',
+  'onboarding-nivel-2',
+  'onboarding-nivel-3',
+  'onboarding-nivel-4',
+];
+
 export async function POST(req: NextRequest) {
   try {
     const { userId, storeKey, question, answer } = await req.json();
 
     if (!userId || !storeKey || !question || !answer) {
-      return NextResponse.json({ success: false, error: 'Missing required fields: userId, storeKey, question, answer' }, { status: 400 });
+      return NextResponse.json({ success: false, error: 'Missing required fields' }, { status: 400 });
     }
 
-    // 1. Llama al LLM para procesar y contextualizar la respuesta
+    // Paso 1: Determinar la categoría de la respuesta de forma dinámica
+    let categoryToAssign = 'knowledge'; // Categoría por defecto para preguntas no marcadas
+    
+    // Verificamos si la pregunta es de onboarding inicial
+    const isInitialOnboarding = initialOnboardingQuestions.includes(question);
+
+    if (isInitialOnboarding) {
+        categoryToAssign = 'onboarding-general';
+    } else {
+        // Si no es una pregunta inicial, buscamos el nivel de conocimiento actual del usuario
+        for (let i = knowledgeCategories.length - 1; i >= 0; i--) {
+            const { data: responses } = await supabaseAdmin
+                .from('brain_items')
+                .select('id')
+                .eq('user_id', userId)
+                .eq('store_key', 'blue')
+                .eq('category', knowledgeCategories[i]);
+            
+            if (responses && responses.length > 0) {
+                // Encontramos la categoría más alta, asignamos la siguiente
+                if (i + 1 < knowledgeCategories.length) {
+                    categoryToAssign = knowledgeCategories[i + 1];
+                }
+                break;
+            }
+        }
+    }
+
     const processingPrompt = `
       Eres un extractor de conocimiento experto para un asistente de inteligencia artificial. Tu tarea es analizar una pregunta que un usuario respondió sobre su negocio de e-commerce y reescribir la respuesta de forma concisa y en tercera persona. La nueva versión debe ser una frase narrativa que se centre en la información clave que el usuario proporcionó.
 
@@ -34,48 +72,30 @@ export async function POST(req: NextRequest) {
       Salida esperada: "El usuario menciona que uno de sus mayores desafíos al expandir su tienda en línea fue organizar el inventario y conseguir nuevos clientes."
 
       ---
-      Ejemplo 2:
-      Pregunta: "¿Qué tipo de clientes son los más valiosos para tu negocio?"
-      Respuesta del usuario: "Los clientes que compran productos de alta gama y que vuelven cada dos meses."
-      Salida esperada: "El usuario describe a sus clientes más valiosos como aquellos que compran productos de alta gama y que realizan compras recurrentes cada dos meses."
-
-      ---
       Pregunta: "${question}"
       Respuesta del usuario: "${answer}"
       Salida:
     `;
 
-    console.log(`🧠 [Brain Processor] Procesando pregunta y respuesta con LLM.`)
-
     const response = await openai.chat.completions.create({
       model: 'gpt-3.5-turbo',
       messages: [{ role: 'user', content: processingPrompt }],
-      temperature: 0.2, // Baja la temperatura para respuestas concisas y directas.
+      temperature: 0.2,
       max_tokens: 150,
     });
 
     const processedContent = response.choices[0]?.message?.content?.trim() || 'No se pudo procesar la respuesta del usuario.';
 
-    // 2. Llama al endpoint /api/brain para guardar la información procesada
-    // Simula una llamada a tu endpoint /api/brain.
-    // NOTA: En un entorno de producción, sería más eficiente mover la lógica de
-    // guardar el brain (la función `POST`) a una función de utilidad y llamarla
-    // directamente aquí para evitar una llamada de red interna.
     const payload = {
       userId: userId,
       storeKey: storeKey,
       type: 'text',
-      title: question, // Usamos la pregunta original como título
-      content: processedContent, // Guardamos la respuesta procesada aquí
+      title: question,
+      content: processedContent,
       source: 'daily-question',
-      category: 'knowledge'
+      category: categoryToAssign, // ✅ Asignamos la categoría de forma dinámica
     };
 
-    console.log(`✅ [Brain Processor] Contenido procesado, listo para guardar: "${processedContent}"`)
-
-    // Aquí, en lugar de hacer un `fetch`, llamamos directamente a la lógica de tu `api/brain/route.ts`
-    // que se encarga de guardar en Supabase. Dado que no puedo modificar tus archivos,
-    // voy a simular la llamada HTTP, pero el método de llamada directa es el preferido.
     const brainResponse = await fetch(`${req.nextUrl.origin}/api/brain`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -85,13 +105,11 @@ export async function POST(req: NextRequest) {
     const brainResult = await brainResponse.json();
 
     if (!brainResult.success) {
-        console.error('❌ Error al guardar en el brain:', brainResult.error);
-        return NextResponse.json({ success: false, error: brainResult.error }, { status: 500 });
+      console.error('❌ Error al guardar en el brain:', brainResult.error);
+      return NextResponse.json({ success: false, error: brainResult.error }, { status: 500 });
     }
 
-    console.log(`🧠 [Brain Processor] Respuesta procesada guardada con éxito.`)
     return NextResponse.json({ success: true, message: 'Answer processed and saved successfully.' });
-
   } catch (error) {
     console.error('❌ Error general en el endpoint de procesamiento del brain:', error);
     return NextResponse.json({ success: false, error: 'Failed to process and save the answer.' }, { status: 500 });
