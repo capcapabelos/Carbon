@@ -1,7 +1,8 @@
 'use client';
 
 import { motion, AnimatePresence } from 'framer-motion';
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
+import ImageNext from 'next/image';
 import styles from '@/styles/modals/GenericModal.module.css';
 import { useUser } from '@clerk/nextjs';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -15,19 +16,30 @@ interface CardProps {
   questionsLeft: number;
 }
 
-export default function Card1({ onClose, onSkip, question, questionsLeft }: CardProps) {
+const randomMaraPhrase = () => {
+  const phrases = [
+    'Mara is analyzing...',
+    'Mara is wondering...',
+    'Mara is questioning...',
+    'Mara is curious about...',
+  ];
+  return phrases[Math.floor(Math.random() * phrases.length)];
+};
+
+export default function Card3({ onClose, onSkip, question, questionsLeft }: CardProps) {
   const { user } = useUser();
   const { darkMode } = useDarkMode();
   const [answer, setAnswer] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
 
+  const maraPhrase = useMemo(randomMaraPhrase, []);
+
   const backgroundColor = darkMode ? '#1A1A1A' : '#ffffff';
   const textColor = darkMode ? '#ffffff' : '#222222';
   const inputBackground = darkMode ? '#222222' : '#f0f0f0';
   const inputBorder = darkMode ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(0,0,0,0.1)';
-  const buttonBackground = darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)';
-  const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5';
+  const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5'; // Colors adjusted for turquoise theme
 
   const handleSave = async () => {
     if (!user || !user.id) {
@@ -45,7 +57,7 @@ export default function Card1({ onClose, onSkip, question, questionsLeft }: Card
     try {
       const payload = {
         userId: user.id,
-        storeKey: 'blue',
+        storeKey: 'turquoise', // Updated storeKey for Mara
         question: question,
         answer: answer.trim(),
       };
@@ -115,8 +127,11 @@ export default function Card1({ onClose, onSkip, question, questionsLeft }: Card
       </div>
 
       <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '1rem' }}>
-          <h3 style={{ fontSize: '1.5rem', fontWeight: 600 }}>Pregunta del Día</h3>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '1rem', gap: '0.75rem' }}>
+          <div style={{ width: '2rem', height: '2rem' }}>
+            <ImageNext src="/avatars/turquesacortado.png" alt="Mara Icon" width={32} height={32} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+          </div>
+          <h3 style={{ fontSize: '1.5rem', fontWeight: 600 }}>{maraPhrase}</h3>
         </div>
         <p style={{ fontStyle: 'italic', fontSize: '1.1rem' }}>
           {question}
