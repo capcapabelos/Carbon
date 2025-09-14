@@ -12,7 +12,7 @@ import Card4 from './Card4';
 import Card5 from './Card5';
 import Card6 from './Card6';
 
-// Array de componentes de tarjetas para seleccionar aleatoriamente
+// Array de componentes de tarjetas para seleccionar
 const cards = [Card1, Card2, Card3, Card4, Card5, Card6];
 const DAILY_QUESTION_LIMIT = 4;
 
@@ -23,6 +23,9 @@ export default function FloatingButtom() {
   const [currentQuestion, setCurrentQuestion] = useState<string | null>(null);
   const [isCardVisible, setIsCardVisible] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  
+  // ✅ Estado para almacenar el componente de la tarjeta seleccionado
+  const [currentCardComponent, setCurrentCardComponent] = useState<any>(null);
 
   const primaryPurple = '#5C2D91';
   const textColorLight = '#ffffff';
@@ -44,6 +47,7 @@ export default function FloatingButtom() {
       setQuestionsQueue(newQuestions);
       localStorage.setItem('lastGeneratedDate', new Date().toISOString().slice(0, 10));
       localStorage.setItem('questionsQueue', JSON.stringify(newQuestions));
+      
     } catch (error) {
       console.error('Failed to generate daily questions:', error);
     } finally {
@@ -76,9 +80,13 @@ export default function FloatingButtom() {
 
     if (remainingQuestions.length > 0) {
       setCurrentQuestion(remainingQuestions[0]);
+      // ✅ NUEVO: Selecciona una nueva tarjeta al pasar a la siguiente pregunta
+      const cardToRender = cards[Math.floor(Math.random() * cards.length)];
+      setCurrentCardComponent(() => cardToRender);
     } else {
       setIsCardVisible(false);
       setCurrentQuestion(null);
+      setCurrentCardComponent(null);
     }
   };
 
@@ -93,16 +101,21 @@ export default function FloatingButtom() {
       
       const [firstQuestion] = questionsQueue;
       setCurrentQuestion(firstQuestion);
+      
+      // ✅ Solución: Revisa si ya hay una tarjeta asignada. Si no, selecciona una nueva.
+      if (!currentCardComponent) {
+        const cardToRender = cards[Math.floor(Math.random() * cards.length)];
+        setCurrentCardComponent(() => cardToRender);
+      }
+      
       setIsCardVisible(true);
     }
   };
 
-  const cardToRender = cards[Math.floor(Math.random() * cards.length)];
-  const CardComponent = cardToRender || (() => null);
+  // ✅ Usa la tarjeta almacenada en el estado, no una nueva aleatoria en cada renderizado
+  const CardComponent = currentCardComponent || (() => null);
 
   const allQuestionsAnswered = questionsQueue.length === 0 && !currentQuestion && !isCardVisible;
-
-  // ✅ Nueva variable para pasar el contador a la tarjeta
   const questionsLeft = questionsQueue.length;
 
   return (

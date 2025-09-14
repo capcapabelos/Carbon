@@ -16,9 +16,9 @@ interface CardProps {
   questionsLeft: number;
 }
 
-const randomCiroPhrase = () => {
+const randomThaliaPhrase = () => {
   const phrases = [
-    'Ciro is analyzing...',
+  'Ciro is analyzing...',
     'Ciro is wondering...',
     'Ciro is questioning...',
     'Ciro is curious about...',
@@ -26,65 +26,75 @@ const randomCiroPhrase = () => {
   return phrases[Math.floor(Math.random() * phrases.length)];
 };
 
-export default function Card1({ onClose, onSkip, question, questionsLeft }: CardProps) {
+export default function Card5({ onClose, onSkip, question, questionsLeft }: CardProps) {
   const { user } = useUser();
   const { darkMode } = useDarkMode();
   const [answer, setAnswer] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
 
-  const ciroPhrase = useMemo(randomCiroPhrase, []);
+  const thaliaPhrase = useMemo(randomThaliaPhrase, []);
 
-  const backgroundColor = darkMode ? '#1A1A1A' : '#ffffff';
+  // Define los colores para el gradiente interno
+  const startGradientColor = '#A5C1F0'; // Un azul muy claro y suave
+  const midGradientColor = '#C1D8F5'; // Un azul aún más suave para la transición
+  const endCardColor = darkMode ? '#1A1A1A' : '#ffffff'; // Color del fondo del card (blanco o negro)
+
+  // Lógica condicional para aplicar el estilo de fondo
+  const backgroundStyle = darkMode 
+    ? { background: endCardColor } 
+    : { background: `linear-gradient(to bottom, ${startGradientColor} 0%, ${midGradientColor} 10%, ${endCardColor} 30%)` };
+
   const textColor = darkMode ? '#ffffff' : '#222222';
   const inputBackground = darkMode ? '#222222' : '#f0f0f0';
   const inputBorder = darkMode ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(0,0,0,0.1)';
   const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5';
 
   const handleSave = async () => {
+    // ... (rest of your existing code for handleSave)
     if (!user || !user.id) {
-      alert('Error: No se encontró el usuario. No se puede guardar.');
-      return;
-    }
-    if (!answer.trim()) {
-      onSkip();
-      return;
-    }
-
-    setIsLoading(true);
-    setIsSuccess(false);
-
-    try {
-      const payload = {
-        userId: user.id,
-        storeKey: 'blue',
-        question: question,
-        answer: answer.trim(),
-      };
-
-      const response = await fetch('/api/brain-processor', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+        alert('Error: No se encontró el usuario. No se puede guardar.');
+        return;
       }
-
-      setIsLoading(false);
-      setIsSuccess(true);
-      
-      setTimeout(() => {
+      if (!answer.trim()) {
         onSkip();
-      }, 1000);
-
-    } catch (error) {
-      console.error('Error al guardar la respuesta:', error);
-      setIsLoading(false);
-      alert('Hubo un error al guardar la respuesta. Inténtalo de nuevo.');
-      onSkip();
-    }
+        return;
+      }
+  
+      setIsLoading(true);
+      setIsSuccess(false);
+  
+      try {
+        const payload = {
+          userId: user.id,
+          storeKey: 'purple', // Updated storeKey for Thalía
+          question: question,
+          answer: answer.trim(),
+        };
+  
+        const response = await fetch('/api/brain-processor', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+  
+        if (!response.ok) {
+          throw new Error(`HTTP error! status: ${response.status}`);
+        }
+  
+        setIsLoading(false);
+        setIsSuccess(true);
+        
+        setTimeout(() => {
+          onSkip();
+        }, 1000);
+  
+      } catch (error) {
+        console.error('Error al guardar la respuesta:', error);
+        setIsLoading(false);
+        alert('Hubo un error al guardar la respuesta. Inténtalo de nuevo.');
+        onSkip();
+      }
   };
 
   return (
@@ -95,9 +105,10 @@ export default function Card1({ onClose, onSkip, question, questionsLeft }: Card
       transition={{ duration: 0.3 }}
       className={styles.modalContent}
       style={{
-        background: backgroundColor,
+        ...backgroundStyle,
         color: textColor,
         padding: '2rem',
+        paddingTop: '6rem', // Espacio suficiente para el gradiente
         borderRadius: '1rem',
         boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
         width: '90%',
@@ -126,13 +137,16 @@ export default function Card1({ onClose, onSkip, question, questionsLeft }: Card
         <span style={{ color: textColor, opacity: 0.7, fontSize: '0.9rem' }}>{questionsLeft} left</span>
       </div>
 
-      <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '1rem', gap: '0.75rem' }}>
-          <div style={{ width: '2rem', height: '2rem' }}>
-            <ImageNext src="/avatars/azulcortado.png" alt="Ciro Icon" width={32} height={32} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
-          </div>
-          <h3 style={{ fontSize: '1.5rem', fontWeight: 600 }}>{ciroPhrase}</h3>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.25rem' }}>
+        <div style={{ width: '2rem', height: '2rem' }}>
+          <ImageNext src="/avatars/azulcortado.png" alt="Thalía Icon" width={32} height={32} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
         </div>
+        <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'inherit', opacity: 0.9 }}>
+          {thaliaPhrase}
+        </div>
+      </div>
+      
+      <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
         <p style={{ fontStyle: 'italic', fontSize: '1.1rem' }}>
           {question}
         </p>
