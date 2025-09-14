@@ -1,6 +1,6 @@
 /* Base Add Info Button */
 .add-info-btn {
-  background-color: #371866; /* Your purple color */
+  background-color: #1E88E5; /* Your purple color */
   color: white;
   font-weight: 600;
   padding: 0.75rem 1.5rem;
@@ -12,7 +12,7 @@
 }
 
 .add-info-btn:hover {
-  background-color: #4e228c; /* Slightly darker purple on hover */
+  background-color: #1E88E5; /* Slightly darker purple on hover */
   transform: translateY(-2px); /* Slight lift effect */
   box-shadow: 0 6px 12px rgba(55, 24, 102, 0.3);
 }

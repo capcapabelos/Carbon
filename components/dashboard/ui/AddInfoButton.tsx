@@ -171,7 +171,7 @@ export default function AddInfoButton({
         className={`add-info-btn ${darkMode ? 'dark-mode' : ''}`}
         onClick={() => setIsOpen(true)}
       >
-        + {t('Add Knowledge')}
+         {t('Add Knowledge')}
       </button>
 
       {isOpen && (

@@ -11,15 +11,6 @@ const initialOnboardingQuestions = [
   'Describe tu principal desafío actual en el negocio. ¿Es marketing, logística o algo más?',
 ];
 
-// Etiquetas de nivel para el sistema de conocimiento progresivo
-const knowledgeCategories = [
-  'onboarding-general',
-  'onboarding-nivel-2',
-  'onboarding-nivel-3',
-  'onboarding-nivel-4',
-  // Puedes añadir más niveles según sea necesario
-];
-
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
@@ -29,10 +20,10 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
     }
 
-    // ✅ Paso 1: Recuperar TODAS las respuestas de conocimiento del usuario
+    // ✅ Paso 1: Filtramos estrictamente por user_id y store_key 'blue'
     const { data: userKnowledgeResponses, error: knowledgeError } = await supabaseAdmin
       .from('brain_items')
-      .select('content, category') // También necesitamos la categoría
+      .select('content, title, category')
       .eq('user_id', userId)
       .eq('store_key', 'blue')
       .order('created_at', { ascending: false });
@@ -40,21 +31,22 @@ export async function GET(req: NextRequest) {
     if (knowledgeError) {
       console.error('Error fetching user knowledge data:', knowledgeError);
     }
+    
+    // ✅ Paso 2: Construimos un contexto acumulado solo con los datos del usuario actual
+    const hasOnboardingData = userKnowledgeResponses?.some(item => item.category === 'onboarding-general');
 
     let question = '';
-    const onboardingResponses = userKnowledgeResponses?.filter(item => item.category === 'onboarding-general');
-    const hasOnboardingData = onboardingResponses && onboardingResponses.length > 0;
-    const hasKnowledgeData = userKnowledgeResponses && userKnowledgeResponses.length > 0;
 
     if (!hasOnboardingData) {
-      // ✅ Si no hay preguntas de onboarding, devolvemos una de las preguntas iniciales
+      // Si el onboarding no está completo, devolvemos una de las preguntas iniciales
       const randomIndex = Math.floor(Math.random() * initialOnboardingQuestions.length);
       question = initialOnboardingQuestions[randomIndex];
     } else {
-      // ✅ Si ya hay respuestas de onboarding, usamos TODO el conocimiento como contexto
+      // Si ya hay respuestas, usamos TODO el conocimiento del usuario actual como contexto
       const userContext = userKnowledgeResponses
-        .map(item => `- ${item.content}`)
-        .join('\n');
+        ?.filter(item => item.content && item.content.trim().length > 0) // Filtramos cualquier contenido vacío
+        .map(item => `Pregunta: "${item.title}"\nRespuesta del usuario: "${item.content}"`)
+        .join('\n\n');
 
       const personalizedPrompt = `
         Eres un asistente experto en e-commerce. Tu tarea es generar una pregunta corta y concisa, de no más de 20 palabras. La pregunta debe ser altamente personalizada y basarse en TODO el historial de conocimiento del negocio del usuario que te proporcionaré.
@@ -63,7 +55,7 @@ export async function GET(req: NextRequest) {
 
         ---
         Conocimiento acumulado sobre el negocio del usuario:
-        ${userContext}
+        ${userContext || 'No hay conocimiento previo disponible.'}
         ---
 
         Genera una pregunta original, sin preámbulos, para entender mejor el negocio del usuario.

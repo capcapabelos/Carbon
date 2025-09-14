@@ -12,9 +12,10 @@ interface CardProps {
   onClose: () => void;
   onSkip: () => void;
   question: string;
+  questionsLeft: number;
 }
 
-export default function Card3({ onClose, onSkip, question }: CardProps) {
+export default function Card1({ onClose, onSkip, question, questionsLeft }: CardProps) {
   const { user } = useUser();
   const { darkMode } = useDarkMode();
   const [answer, setAnswer] = useState('');
@@ -26,6 +27,7 @@ export default function Card3({ onClose, onSkip, question }: CardProps) {
   const inputBackground = darkMode ? '#222222' : '#f0f0f0';
   const inputBorder = darkMode ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(0,0,0,0.1)';
   const buttonBackground = darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)';
+  const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5';
 
   const handleSave = async () => {
     if (!user || !user.id) {
@@ -74,7 +76,11 @@ export default function Card3({ onClose, onSkip, question }: CardProps) {
   };
 
   return (
-    <div
+    <motion.div
+      initial={{ opacity: 0, scale: 0.8 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.8 }}
+      transition={{ duration: 0.3 }}
       className={styles.modalContent}
       style={{
         background: backgroundColor,
@@ -92,24 +98,26 @@ export default function Card3({ onClose, onSkip, question }: CardProps) {
         position: 'relative',
       }}
     >
-      <button
-        onClick={onClose}
-        style={{
-          position: 'absolute',
-          top: '1rem',
-          right: '1rem',
-          background: 'transparent',
-          border: 'none',
-          cursor: 'pointer',
-          color: textColor,
-          padding: '0.5rem',
-        }}
-      >
-        <XCircle size={24} />
-      </button>
+      <div style={{ position: 'absolute', top: '1rem', left: '1rem', right: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <button
+          onClick={onClose}
+          style={{
+            background: 'transparent',
+            border: 'none',
+            cursor: 'pointer',
+            color: textColor,
+            padding: '0.5rem',
+          }}
+        >
+          <XCircle size={24} />
+        </button>
+        <span style={{ color: textColor, opacity: 0.7, fontSize: '0.9rem' }}>{questionsLeft} left</span>
+      </div>
 
       <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-        <h3 style={{ fontSize: '1.5rem', fontWeight: 600, marginBottom: '1rem' }}>Pregunta del Día</h3>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '1rem' }}>
+          <h3 style={{ fontSize: '1.5rem', fontWeight: 600 }}>Pregunta del Día</h3>
+        </div>
         <p style={{ fontStyle: 'italic', fontSize: '1.1rem' }}>
           {question}
         </p>
@@ -118,7 +126,7 @@ export default function Card3({ onClose, onSkip, question }: CardProps) {
       <textarea
         value={answer}
         onChange={(e) => setAnswer(e.target.value)}
-        placeholder="Escribe tu respuesta aquí..."
+        placeholder="Answer here"
         rows={6}
         disabled={isLoading || isSuccess}
         style={{
@@ -133,7 +141,7 @@ export default function Card3({ onClose, onSkip, question }: CardProps) {
         }}
       />
 
-      <div style={{ display: 'flex', justifyContent: 'space-around', gap: '1rem', marginTop: '1rem', minHeight: '46px' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '1rem', marginTop: '1rem', minHeight: '46px' }}>
         <AnimatePresence mode="wait" initial={false}>
           {isLoading && (
             <motion.div
@@ -150,7 +158,6 @@ export default function Card3({ onClose, onSkip, question }: CardProps) {
                 height: '46px',
               }}
             >
-              {/* ✅ Se ha eliminado la prop 'duration', ahora usa el valor por defecto del componente */}
               <FidgetSpinner size={24} color={darkMode ? '#ffffff' : '#222222'} />
             </motion.div>
           )}
@@ -182,7 +189,7 @@ export default function Card3({ onClose, onSkip, question }: CardProps) {
               transition={{ duration: 0.15 }}
               style={{
                 padding: '0.75rem 1.5rem',
-                background: darkMode ? '#5C2D91' : '#1E88E5',
+                background: saveButtonColor,
                 color: '#ffffff',
                 border: 'none',
                 borderRadius: '0.5rem',
@@ -194,7 +201,7 @@ export default function Card3({ onClose, onSkip, question }: CardProps) {
                 justifyContent: 'center',
               }}
             >
-              Guardar
+              Save
             </motion.button>
           )}
         </AnimatePresence>
@@ -203,7 +210,7 @@ export default function Card3({ onClose, onSkip, question }: CardProps) {
           disabled={isLoading || isSuccess}
           style={{
             padding: '0.75rem 1.5rem',
-            background: buttonBackground,
+            background: 'transparent',
             color: textColor,
             border: 'none',
             borderRadius: '0.5rem',
@@ -211,9 +218,9 @@ export default function Card3({ onClose, onSkip, question }: CardProps) {
             transition: 'background 0.2s',
           }}
         >
-          Saltar
+          Skip question
         </button>
       </div>
-    </div>
+    </motion.div>
   );
 }

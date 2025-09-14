@@ -18,27 +18,24 @@ const DAILY_QUESTION_LIMIT = 4;
 
 export default function FloatingButtom() {
   const { darkMode } = useDarkMode();
-  const { user, isLoaded } = useUser(); // ✅ Obtenemos el usuario de Clerk
+  const { user, isLoaded } = useUser();
   const [questionsQueue, setQuestionsQueue] = useState<string[]>([]);
   const [currentQuestion, setCurrentQuestion] = useState<string | null>(null);
   const [isCardVisible, setIsCardVisible] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
-  // Colores y estilos
   const primaryPurple = '#5C2D91';
   const textColorLight = '#ffffff';
 
   const loadQuestions = async () => {
-    // Si el usuario no ha cargado, salimos
     if (!isLoaded || !user) {
-        return;
+      return;
     }
 
     setIsLoading(true);
     try {
       const newQuestions = [];
       for (let i = 0; i < DAILY_QUESTION_LIMIT; i++) {
-        // ✅ Pasamos el ID de usuario en la llamada a la API
         const response = await fetch(`/api/daily-question?userId=${user.id}`);
         if (!response.ok) throw new Error('Error al cargar la pregunta.');
         const data = await response.json();
@@ -55,19 +52,18 @@ export default function FloatingButtom() {
   };
 
   useEffect(() => {
-    // ✅ Solo cargamos las preguntas si el usuario ya está cargado
     if (isLoaded && user) {
-        const lastGeneratedDate = localStorage.getItem('lastGeneratedDate');
-        const today = new Date().toISOString().slice(0, 10);
-        const storedQuestions = JSON.parse(localStorage.getItem('questionsQueue') || '[]');
-        
-        if (lastGeneratedDate !== today || storedQuestions.length === 0) {
-            loadQuestions();
-        } else {
-            setQuestionsQueue(storedQuestions);
-        }
+      const lastGeneratedDate = localStorage.getItem('lastGeneratedDate');
+      const today = new Date().toISOString().slice(0, 10);
+      const storedQuestions = JSON.parse(localStorage.getItem('questionsQueue') || '[]');
+      
+      if (lastGeneratedDate !== today || storedQuestions.length === 0) {
+        loadQuestions();
+      } else {
+        setQuestionsQueue(storedQuestions);
+      }
     }
-  }, [isLoaded, user]); // ✅ El efecto se ejecuta cuando el usuario se carga
+  }, [isLoaded, user]);
 
   const handleClose = () => {
     setIsCardVisible(false);
@@ -105,6 +101,9 @@ export default function FloatingButtom() {
   const CardComponent = cardToRender || (() => null);
 
   const allQuestionsAnswered = questionsQueue.length === 0 && !currentQuestion && !isCardVisible;
+
+  // ✅ Nueva variable para pasar el contador a la tarjeta
+  const questionsLeft = questionsQueue.length;
 
   return (
     <>
@@ -171,7 +170,7 @@ export default function FloatingButtom() {
               boxShadow: '0 2px 10px rgba(0,0,0,0.2)',
             }}
           >
-            {questionsQueue.length}
+            {questionsLeft}
           </motion.div>
         )}
       </motion.button>
@@ -214,7 +213,7 @@ export default function FloatingButtom() {
                 exit={{ opacity: 0, scale: 0.8 }}
                 transition={{ duration: 0.3 }}
               >
-                <CardComponent onClose={handleClose} onSkip={handleNextQuestion} question={currentQuestion} />
+                <CardComponent onClose={handleClose} onSkip={handleNextQuestion} question={currentQuestion} questionsLeft={questionsLeft} />
               </motion.div>
             )}
           </AnimatePresence>
