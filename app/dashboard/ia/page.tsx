@@ -10,6 +10,7 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useKnowledgeStats } from '@/hooks/useKnowledgeStats';
 import { useUser } from '@clerk/nextjs';
 import { useWindowWidth } from '@/hooks/useWindowWidth'; // Import the new hook
+import FloatingButtom from '@/components/dashboard/answers/buttom'; // Importamos el nuevo componente del botón flotante
 
 export default function StorelyBrainPage() {
   const { darkMode } = useDarkMode();
@@ -99,6 +100,7 @@ export default function StorelyBrainPage() {
       display: 'flex',
       flexDirection: 'column',
       gap: isTabletOrLarger ? '2.5rem' : '2rem', // Responsive spacing between sections
+      position: 'relative', // Added to contain the floating button
     }}>
       {/* Title and subtitle for Cerbero */}
       <motion.div
@@ -188,10 +190,6 @@ export default function StorelyBrainPage() {
                       borderRadius: '0.5rem',
                       margin: '0 0.5rem',
                       transition: 'background 0.2s ease',
-                      // Using a function for hover pseudo-class (only works if you use a CSS-in-JS lib or global CSS)
-                      // For pure inline style, this won't work. This is a common limitation of inline styles.
-                      // Consider using CSS Modules or styled-components for hover effects.
-                      // '&:hover': { background: darkMode ? '#444' : '#ddd', }
                     }}
                   >
                     Estado del Conocimiento (Activo)
@@ -393,6 +391,10 @@ export default function StorelyBrainPage() {
           />
         </div>
       </div>
+      
+      {/* Usamos el nuevo componente flotante en su lugar */}
+      <FloatingButtom />
+      
     </div>
   );
 }

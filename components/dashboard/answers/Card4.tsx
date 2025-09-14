@@ -1,0 +1,219 @@
+'use client';
+
+import { motion, AnimatePresence } from 'framer-motion';
+import { useState } from 'react';
+import styles from '@/styles/modals/GenericModal.module.css';
+import { useUser } from '@clerk/nextjs';
+import { useDarkMode } from '@/context/DarkModeContext';
+import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
+import { XCircle, CheckCircle2 } from 'lucide-react';
+
+interface CardProps {
+  onClose: () => void;
+  onSkip: () => void;
+  question: string;
+}
+
+export default function Card4({ onClose, onSkip, question }: CardProps) {
+  const { user } = useUser();
+  const { darkMode } = useDarkMode();
+  const [answer, setAnswer] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [isSuccess, setIsSuccess] = useState(false);
+
+  const backgroundColor = darkMode ? '#1A1A1A' : '#ffffff';
+  const textColor = darkMode ? '#ffffff' : '#222222';
+  const inputBackground = darkMode ? '#222222' : '#f0f0f0';
+  const inputBorder = darkMode ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(0,0,0,0.1)';
+  const buttonBackground = darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)';
+
+  const handleSave = async () => {
+    if (!user || !user.id) {
+      alert('Error: No se encontró el usuario. No se puede guardar.');
+      return;
+    }
+    if (!answer.trim()) {
+      onSkip();
+      return;
+    }
+
+    setIsLoading(true);
+    setIsSuccess(false);
+
+    try {
+      const payload = {
+        userId: user.id,
+        storeKey: 'blue',
+        question: question,
+        answer: answer.trim(),
+      };
+
+      const response = await fetch('/api/brain-processor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      setIsLoading(false);
+      setIsSuccess(true);
+      
+      setTimeout(() => {
+        onSkip();
+      }, 1000);
+
+    } catch (error) {
+      console.error('Error al guardar la respuesta:', error);
+      setIsLoading(false);
+      alert('Hubo un error al guardar la respuesta. Inténtalo de nuevo.');
+      onSkip();
+    }
+  };
+
+  return (
+    <div
+      className={styles.modalContent}
+      style={{
+        background: backgroundColor,
+        color: textColor,
+        padding: '2rem',
+        borderRadius: '1rem',
+        boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
+        width: '90%',
+        maxWidth: '600px',
+        textAlign: 'center',
+        border: darkMode ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(0,0,0,0.1)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '1.5rem',
+        position: 'relative',
+      }}
+    >
+      <button
+        onClick={onClose}
+        style={{
+          position: 'absolute',
+          top: '1rem',
+          right: '1rem',
+          background: 'transparent',
+          border: 'none',
+          cursor: 'pointer',
+          color: textColor,
+          padding: '0.5rem',
+        }}
+      >
+        <XCircle size={24} />
+      </button>
+
+      <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+        <h3 style={{ fontSize: '1.5rem', fontWeight: 600, marginBottom: '1rem' }}>Pregunta del Día</h3>
+        <p style={{ fontStyle: 'italic', fontSize: '1.1rem' }}>
+          {question}
+        </p>
+      </div>
+
+      <textarea
+        value={answer}
+        onChange={(e) => setAnswer(e.target.value)}
+        placeholder="Escribe tu respuesta aquí..."
+        rows={6}
+        disabled={isLoading || isSuccess}
+        style={{
+          width: '100%',
+          padding: '1rem',
+          borderRadius: '0.5rem',
+          border: inputBorder,
+          background: inputBackground,
+          color: textColor,
+          resize: 'vertical',
+          fontSize: '1rem',
+        }}
+      />
+
+      <div style={{ display: 'flex', justifyContent: 'space-around', gap: '1rem', marginTop: '1rem', minHeight: '46px' }}>
+        <AnimatePresence mode="wait" initial={false}>
+          {isLoading && (
+            <motion.div
+              key="spinner"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                minWidth: '120px',
+                height: '46px',
+              }}
+            >
+              {/* ✅ Se ha eliminado la prop 'duration', ahora usa el valor por defecto del componente */}
+              <FidgetSpinner size={24} color={darkMode ? '#ffffff' : '#222222'} />
+            </motion.div>
+          )}
+          {!isLoading && isSuccess && (
+            <motion.div
+              key="checkmark"
+              initial={{ opacity: 0, scale: 0.8 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                minWidth: '120px',
+                height: '46px',
+              }}
+            >
+              <CheckCircle2 size={24} color="#4CAF50" />
+            </motion.div>
+          )}
+          {!isLoading && !isSuccess && (
+            <motion.button
+              key="button"
+              onClick={handleSave}
+              initial={{ opacity: 0, scale: 0.8 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.8 }}
+              transition={{ duration: 0.15 }}
+              style={{
+                padding: '0.75rem 1.5rem',
+                background: darkMode ? '#5C2D91' : '#1E88E5',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '0.5rem',
+                cursor: 'pointer',
+                transition: 'background 0.2s',
+                minWidth: '120px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              Guardar
+            </motion.button>
+          )}
+        </AnimatePresence>
+        <button
+          onClick={onSkip}
+          disabled={isLoading || isSuccess}
+          style={{
+            padding: '0.75rem 1.5rem',
+            background: buttonBackground,
+            color: textColor,
+            border: 'none',
+            borderRadius: '0.5rem',
+            cursor: (isLoading || isSuccess) ? 'not-allowed' : 'pointer',
+            transition: 'background 0.2s',
+          }}
+        >
+          Saltar
+        </button>
+      </div>
+    </div>
+  );
+}
