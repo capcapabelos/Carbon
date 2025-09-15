@@ -175,6 +175,7 @@ const GeneralSettings = () => {
     };
     loadUserSettings();
   }, [isLoaded, user?.id, storeKey, setLanguage]);
+//@ts-ignore
 
   const handleLanguageChange = (e) => {
     setLanguage(e.target.value);
