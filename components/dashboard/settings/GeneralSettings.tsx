@@ -9,7 +9,7 @@ import { motion, useAnimationControls } from 'framer-motion';
 import { useInView } from 'react-intersection-observer';
 
 const GeneralSettings = () => {
-  const { darkMode } = useDarkMode(); // toggleDarkMode ya no es necesario aquí si no se manipula el tema desde este componente.
+  const { darkMode } = useDarkMode();
   const { language, setLanguage, t, translationsLoaded } = useLanguage();
   const { user, isLoaded } = useUser();
 
@@ -25,32 +25,123 @@ const GeneralSettings = () => {
     }
   }, [controls, inView]);
 
-  const [storeKey, setStoreKey] = useState('blue');
+  const [storeKey] = useState('blue');
 
-  const [userName, setUserName] = useState(user?.fullName || user?.firstName || '');
-  const [userRole, setUserRole] = useState('owner');
+  const [userName, setUserName] = useState('');
+  const [userRole, setUserRole] = useState('');
   const [userIndustry, setUserIndustry] = useState('');
 
-  const [workspaceName, setWorkspaceName] = useState('Tu tienda');
+  const [workspaceName, setWorkspaceName] = useState('');
   const [timezone, setTimezone] = useState('Europe/London (GMT+01:00)');
-  // interfaceTheme y setInterfaceTheme ya no son necesarios si no hay un selector de tema aquí.
-  // const [interfaceTheme, setInterfaceTheme] = useState(darkMode ? 'Dark' : 'Light'); 
-
   const [message, setMessage] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
-  // El useEffect que sincronizaba interfaceTheme con darkMode ya no es necesario.
-  // useEffect(() => {
-  //   setInterfaceTheme(darkMode ? 'Dark' : 'Light');
-  // }, [darkMode]);
+  // --- Lógica de los Placeholders Animados ---
+  const nameExamples = ['William', 'Jeff', 'Maria'];
+  const roleExamples = ['Owner', 'CEO', 'Marketing Manager'];
+  const industryExamples = ['Moda', 'Tecnología', 'Restaurante'];
+  const businessExamples = ['La Dolce Vita', 'Pizzeria Bellagio', 'Coffee & Canvas', 'Boutique Le Rêve'];
 
-  // Actualiza userName si el usuario de Clerk cambia o se carga
+  const [animatedName, setAnimatedName] = useState('');
+  const [animatedRole, setAnimatedRole] = useState('');
+  const [animatedIndustry, setAnimatedIndustry] = useState('');
+  const [animatedBusinessName, setAnimatedBusinessName] = useState('');
+  
+  const [nameIndex, setNameIndex] = useState(0);
+  const [roleIndex, setRoleIndex] = useState(0);
+  const [industryIndex, setIndustryIndex] = useState(0);
+  const [businessNameIndex, setBusinessNameIndex] = useState(0);
+
+  // UseEffect para el placeholder de 'What's your name?'
   useEffect(() => {
-    if (isLoaded && user) {
-      setUserName(user.fullName || user.firstName || '');
+    if (!userName) {
+      const currentText = nameExamples[nameIndex];
+      let charIndex = 0;
+      const typingInterval = setInterval(() => {
+        if (charIndex <= currentText.length) {
+          setAnimatedName(currentText.substring(0, charIndex));
+          charIndex += 1;
+        } else {
+          clearInterval(typingInterval);
+          const timeout = setTimeout(() => {
+            setAnimatedName('');
+            setNameIndex((prevIndex) => (prevIndex + 1) % nameExamples.length);
+          }, 2000);
+          return () => clearTimeout(timeout);
+        }
+      }, 100);
+      return () => clearInterval(typingInterval);
     }
-  }, [isLoaded, user]);
+  }, [userName, nameIndex]);
 
+  // UseEffect para el placeholder de 'What's your role?'
+  useEffect(() => {
+    if (!userRole) {
+      const currentText = roleExamples[roleIndex];
+      let charIndex = 0;
+      const typingInterval = setInterval(() => {
+        if (charIndex <= currentText.length) {
+          setAnimatedRole(currentText.substring(0, charIndex));
+          charIndex += 1;
+        } else {
+          clearInterval(typingInterval);
+          const timeout = setTimeout(() => {
+            setAnimatedRole('');
+            setRoleIndex((prevIndex) => (prevIndex + 1) % roleExamples.length);
+          }, 2000);
+          return () => clearTimeout(timeout);
+        }
+      }, 100);
+      return () => clearInterval(typingInterval);
+    }
+  }, [userRole, roleIndex]);
+
+  // UseEffect para el placeholder de 'Industry'
+  useEffect(() => {
+    if (!userIndustry) {
+      const currentText = industryExamples[industryIndex];
+      let charIndex = 0;
+      const typingInterval = setInterval(() => {
+        if (charIndex <= currentText.length) {
+          setAnimatedIndustry(currentText.substring(0, charIndex));
+          charIndex += 1;
+        } else {
+          clearInterval(typingInterval);
+          const timeout = setTimeout(() => {
+            setAnimatedIndustry('');
+            setIndustryIndex((prevIndex) => (prevIndex + 1) % industryExamples.length);
+          }, 2000);
+          return () => clearTimeout(timeout);
+        }
+      }, 100);
+      return () => clearInterval(typingInterval);
+    }
+  }, [userIndustry, industryIndex]);
+
+  // UseEffect para el placeholder de 'Business Name'
+  useEffect(() => {
+    if (!workspaceName) {
+      const currentText = businessExamples[businessNameIndex];
+      let charIndex = 0;
+      const typingInterval = setInterval(() => {
+        if (charIndex <= currentText.length) {
+          setAnimatedBusinessName(currentText.substring(0, charIndex));
+          charIndex += 1;
+        } else {
+          clearInterval(typingInterval);
+          const timeout = setTimeout(() => {
+            setAnimatedBusinessName('');
+            setBusinessNameIndex((prevIndex) => (prevIndex + 1) % businessExamples.length);
+          }, 2000);
+          return () => clearTimeout(timeout);
+        }
+      }, 100);
+      return () => clearInterval(typingInterval);
+    }
+  }, [workspaceName, businessNameIndex]);
+
+  // --- Fin de la Lógica de Placeholders ---
+  
   // Lógica para cargar ajustes del usuario desde la API.
   useEffect(() => {
     const loadUserSettings = async () => {
@@ -61,24 +152,16 @@ const GeneralSettings = () => {
 
           if (response.ok) {
             const settingsItem = data.items.find(
-              (item: any) => item.source === 'general-settings' && item.type === 'text'
+              (item) => item.source === 'general-settings' && item.type === 'text'
             );
             if (settingsItem && settingsItem.content) {
               const parsedContent = JSON.parse(settingsItem.content);
-              setWorkspaceName(parsedContent.workspaceName || 'Tu tienda');
-              setUserName(parsedContent.userName || user?.fullName || user?.firstName || '');
-              setUserRole(parsedContent.userRole || 'owner');
+              setWorkspaceName(parsedContent.workspaceName || '');
+              setUserName(parsedContent.userName || '');
+              setUserRole(parsedContent.userRole || '');
               setUserIndustry(parsedContent.userIndustry || '');
               setTimezone(parsedContent.timezone || 'Europe/London (GMT+01:00)');
               setLanguage(parsedContent.language || 'es');
-
-              // La lógica para cargar y sincronizar el tema de interfaz ya no es necesaria aquí.
-              // const loadedTheme = parsedContent.interfaceTheme;
-              // if (loadedTheme) {
-              //   if ((loadedTheme === 'Dark' && !darkMode) || (loadedTheme === 'Light' && darkMode)) {
-              //     toggleDarkMode();
-              //   }
-              // }
             }
           } else {
             console.error('Error loading user settings:', data?.error || 'Unknown error');
@@ -88,23 +171,12 @@ const GeneralSettings = () => {
         }
       }
     };
-    // Las dependencias 'darkMode' y 'toggleDarkMode' ya no son necesarias.
-    // Esto previene re-ejecuciones de la carga de ajustes cuando el modo oscuro cambia.
     loadUserSettings();
-  }, [isLoaded, user?.id, storeKey, setLanguage]); 
+  }, [isLoaded, user?.id, storeKey, setLanguage]);
 
-  const handleLanguageChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+  const handleLanguageChange = (e) => {
     setLanguage(e.target.value);
   };
-
-  // handleInterfaceThemeChange y su lógica ya no son necesarios.
-  // const handleInterfaceThemeChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-  //   const newTheme = e.target.value;
-  //   setInterfaceTheme(newTheme);
-  //   if ((newTheme === 'Dark' && !darkMode) || (newTheme === 'Light' && darkMode)) {
-  //     toggleDarkMode();
-  //   }
-  // };
 
   const handleSaveChanges = async () => {
     setIsSaving(true);
@@ -124,11 +196,6 @@ const GeneralSettings = () => {
       userIndustry,
       language,
       timezone,
-      // interfaceTheme ya no se guarda desde aquí si no se selecciona en el UI.
-      // Si el tema debe guardarse, debería obtenerse directamente de `darkMode`
-      // o desde el contexto de DarkModeContext si es que hay un lugar para cambiarlo
-      // en otra parte de la aplicación.
-      // interfaceTheme: darkMode ? 'Dark' : 'Light', // Opcional: guardar el estado actual del darkMode global
     };
 
     try {
@@ -198,59 +265,112 @@ const GeneralSettings = () => {
       </p>
 
       <div className="space-y-6">
+        {/* Input de Nombre con placeholder animado */}
         <div className={styles.formGroup}>
           <label htmlFor="userName" className={`${styles.label} ${darkMode ? styles.dark : styles.light}`}>
-            {t('generalSettings.userNameLabel') || 'Tu Nombre Completo'}
+            {t("What's your name?") || 'Tu Nombre Completo'}
           </label>
-          <input
-            type="text"
-            id="userName"
-            className={`${styles.input} ${darkMode ? styles.dark : styles.light}`}
-            value={userName}
-            onChange={(e) => setUserName(e.target.value)}
-            placeholder={user?.fullName || ''}
-          />
+          <div className={styles.inputContainer}>
+            {!userName && (
+              <motion.div
+                className={`${styles.animatedPlaceholder} ${darkMode ? styles.dark : styles.light}`}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.5 }}
+              >
+                {animatedName}
+              </motion.div>
+            )}
+            <input
+              type="text"
+              id="userName"
+              className={`${styles.input} ${darkMode ? styles.dark : styles.light}`}
+              value={userName}
+              onChange={(e) => setUserName(e.target.value)}
+              placeholder=""
+            />
+          </div>
         </div>
 
+        {/* Input de Rol con placeholder animado */}
         <div className={styles.formGroup}>
           <label htmlFor="userRole" className={`${styles.label} ${darkMode ? styles.dark : styles.light}`}>
-            {t('generalSettings.userRoleLabel') || 'Tu Rol en la Empresa'}
+            {t("What's your role?") || 'Tu Rol en la Empresa'}
           </label>
-          <input
-            type="text"
-            id="userRole"
-            className={`${styles.input} ${darkMode ? styles.dark : styles.light}`}
-            value={userRole}
-            onChange={(e) => setUserRole(e.target.value)}
-            placeholder="Ej: Owner, Marketing Manager, Developer"
-          />
+          <div className={styles.inputContainer}>
+            {!userRole && (
+              <motion.div
+                className={`${styles.animatedPlaceholder} ${darkMode ? styles.dark : styles.light}`}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.5 }}
+              >
+                {animatedRole}
+              </motion.div>
+            )}
+            <input
+              type="text"
+              id="userRole"
+              className={`${styles.input} ${darkMode ? styles.dark : styles.light}`}
+              value={userRole}
+              onChange={(e) => setUserRole(e.target.value)}
+              placeholder=""
+            />
+          </div>
         </div>
 
+        {/* Input de Industria con placeholder animado */}
         <div className={styles.formGroup}>
           <label htmlFor="userIndustry" className={`${styles.label} ${darkMode ? styles.dark : styles.light}`}>
-            {t('generalSettings.userIndustryLabel') || 'Industria de tu Negocio'}
+            {t('Industry') || 'Industria de tu Negocio'}
           </label>
-          <input
-            type="text"
-            id="userIndustry"
-            className={`${styles.input} ${darkMode ? styles.dark : styles.light}`}
-            value={userIndustry}
-            onChange={(e) => setUserIndustry(e.target.value)}
-            placeholder="Ej: Moda, Tecnología, Alimentación"
-          />
+          <div className={styles.inputContainer}>
+            {!userIndustry && (
+              <motion.div
+                className={`${styles.animatedPlaceholder} ${darkMode ? styles.dark : styles.light}`}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.5 }}
+              >
+                {animatedIndustry}
+              </motion.div>
+            )}
+            <input
+              type="text"
+              id="userIndustry"
+              className={`${styles.input} ${darkMode ? styles.dark : styles.light}`}
+              value={userIndustry}
+              onChange={(e) => setUserIndustry(e.target.value)}
+              placeholder=""
+            />
+          </div>
         </div>
 
+        {/* Input de Business Name con placeholder animado */}
         <div className={styles.formGroup}>
           <label htmlFor="workspaceName" className={`${styles.label} ${darkMode ? styles.dark : styles.light}`}>
-            {t('generalSettings.workspaceNameLabel')}
+            {t('Business Name')}
           </label>
-          <input
-            type="text"
-            id="workspaceName"
-            className={`${styles.input} ${darkMode ? styles.dark : styles.light}`}
-            value={workspaceName}
-            onChange={(e) => setWorkspaceName(e.target.value)}
-          />
+          <div className={styles.inputContainer}>
+            {!workspaceName && (
+              <motion.div
+                className={`${styles.animatedPlaceholder} ${darkMode ? styles.dark : styles.light}`}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.5 }}
+              >
+                {animatedBusinessName}
+              </motion.div>
+            )}
+            <input
+              type="text"
+              id="workspaceName"
+              className={`${styles.input} ${darkMode ? styles.dark : styles.light}`}
+              value={workspaceName}
+              onChange={(e) => setWorkspaceName(e.target.value)}
+              placeholder=""
+            />
+          </div>
         </div>
 
         <div className={styles.formGroup}>
@@ -282,9 +402,6 @@ const GeneralSettings = () => {
             <option>America/New_York (GMT-04:00)</option>
           </select>
         </div>
-
-        {/* La sección de Tema de Interfaz ha sido eliminada */}
-        
       </div>
 
       {message && (
@@ -309,7 +426,6 @@ const GeneralSettings = () => {
             if (storedLanguage) {
               setLanguage(storedLanguage);
             }
-            // setInterfaceTheme(darkMode ? 'Dark' : 'Light'); // Ya no es necesario
           }}
         >
           {t('generalSettings.cancel')}

@@ -70,13 +70,18 @@
   color: #e0e0e0;
 }
 
+/* Contenedor Flex para la alineación */
+.inputContainer {
+  position: relative;
+}
+
 .input,
 .select {
   width: 100%;
   padding: 0.75rem;
   border-radius: 4px;
   font-size: 1rem;
-  box-sizing: border-box; /* Asegura que el padding no aumente el ancho total */
+  box-sizing: border-box;
   transition: border-color 0.3s ease, background-color 0.3s ease, color 0.3s ease;
 }
 
@@ -84,21 +89,59 @@
 .select.light {
   border: 1px solid #ccc;
   background-color: #ffffff;
-  color: #111;
 }
 
 .input.dark,
 .select.dark {
   border: 1px solid #444;
   background-color: #2c2c2c;
+}
+
+/* Hacemos el texto del input visible cuando el usuario escribe */
+.input.light:not(:placeholder-shown) {
+  color: #111;
+}
+
+.input.dark:not(:placeholder-shown) {
   color: #f4f4f5;
 }
 
-/* Estilo específico para el select para quitar el estilo por defecto del navegador y añadir icono */
+/* Placeholder animado superpuesto */
+.animatedPlaceholder {
+  position: absolute;
+  top: 50%;
+  left: 0.75rem;
+  transform: translateY(-50%);
+  pointer-events: none;
+  font-size: 1rem;
+  font-family: inherit;
+  transition: color 0.3s ease;
+  z-index: 1;
+}
+
+.animatedPlaceholder::after {
+  content: '|';
+  display: inline-block;
+  animation: blink 1s step-end infinite;
+}
+
+@keyframes blink {
+  50% { opacity: 0; }
+}
+
+.animatedPlaceholder.light {
+  color: #aaa;
+}
+
+.animatedPlaceholder.dark {
+  color: #555;
+}
+
+/* Estilos de los select y botones */
 .select {
-  -webkit-appearance: none; /* Chrome, Safari, Opera */
-  -moz-appearance: none;    /* Firefox */
-  appearance: none;         /* Standard */
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
   background-repeat: no-repeat;
   background-position: right 0.75rem center;
   background-size: 1.2em auto;
@@ -106,12 +149,13 @@
 
 .select.light {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23111'%3E%3Cpath d='M7 10l5 5 5-5z'/%3E%3C/svg%3E");
+  color: #111;
 }
 
 .select.dark {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23f4f4f5'%3E%3Cpath d='M7 10l5 5 5-5z'/%3E%3C/svg%3E");
+  color: #f4f4f5;
 }
-
 
 .buttonContainer {
   margin-top: 2.5rem;
@@ -128,11 +172,11 @@
   border: none;
   font-weight: 600;
   transition: background-color 0.2s ease, transform 0.1s ease;
-  user-select: none; /* Evita que el texto del botón se seleccione */
+  user-select: none;
 }
 
 .primaryButton {
-  background-color: #6366f1; /* Un azul/púrpura atractivo */
+  background-color: #6366f1;
   color: #ffffff;
 }
 
