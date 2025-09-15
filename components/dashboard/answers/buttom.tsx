@@ -23,7 +23,7 @@ export default function FloatingButtom() {
   const [currentQuestion, setCurrentQuestion] = useState<string | null>(null);
   const [isCardVisible, setIsCardVisible] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
- 
+
   // ✅ Estado para almacenar el componente de la tarjeta seleccionado
   const [currentCardComponent, setCurrentCardComponent] = useState<any>(null);
 
@@ -47,7 +47,7 @@ export default function FloatingButtom() {
       setQuestionsQueue(newQuestions);
       localStorage.setItem('lastGeneratedDate', new Date().toISOString().slice(0, 10));
       localStorage.setItem('questionsQueue', JSON.stringify(newQuestions));
-     
+
     } catch (error) {
       console.error('Failed to generate daily questions:', error);
     } finally {
@@ -60,16 +60,30 @@ export default function FloatingButtom() {
       const lastGeneratedDate = localStorage.getItem('lastGeneratedDate');
       const today = new Date().toISOString().slice(0, 10);
       const storedQuestions = JSON.parse(localStorage.getItem('questionsQueue') || '[]');
-     
+
       if (lastGeneratedDate !== today || storedQuestions.length === 0) {
         loadQuestions();
       } else {
         setQuestionsQueue(storedQuestions);
       }
+
+      // ✅ Lógica de recuperación al refrescar la página.
+      const storedCurrentQuestion = localStorage.getItem('currentQuestion');
+      const storedCardIndex = localStorage.getItem('currentCardIndex');
+
+      if (storedCurrentQuestion && storedCardIndex !== null) {
+        const parsedCardIndex = parseInt(storedCardIndex);
+        if (!isNaN(parsedCardIndex) && parsedCardIndex >= 0 && parsedCardIndex < cards.length) {
+          setCurrentQuestion(storedCurrentQuestion);
+          setCurrentCardComponent(() => cards[parsedCardIndex]);
+          // setIsCardVisible(true); // Se elimina para que no se abra automáticamente.
+        }
+      }
     }
   }, [isLoaded, user]);
 
-  const handleClose = () => {
+  // ✅ Nueva función para solo ocultar la tarjeta sin borrar la persistencia
+  const handleHideCard = () => {
     setIsCardVisible(false);
   };
 
@@ -78,11 +92,21 @@ export default function FloatingButtom() {
     setQuestionsQueue(remainingQuestions);
     localStorage.setItem('questionsQueue', JSON.stringify(remainingQuestions));
 
+    // ✅ Limpiar el estado anterior en localStorage antes de la siguiente pregunta
+    localStorage.removeItem('currentQuestion');
+    localStorage.removeItem('currentCardIndex');
+
     if (remainingQuestions.length > 0) {
-      setCurrentQuestion(remainingQuestions[0]);
-      // ✅ NUEVO: Selecciona una nueva tarjeta al pasar a la siguiente pregunta
-      const cardToRender = cards[Math.floor(Math.random() * cards.length)];
+      const newCurrentQuestion = remainingQuestions[0];
+      setCurrentQuestion(newCurrentQuestion);
+      // ✅ Selecciona una nueva tarjeta y guárdala
+      const newCardIndex = Math.floor(Math.random() * cards.length);
+      const cardToRender = cards[newCardIndex];
       setCurrentCardComponent(() => cardToRender);
+
+      // ✅ Almacena la nueva pregunta y el índice de la tarjeta
+      localStorage.setItem('currentQuestion', newCurrentQuestion);
+      localStorage.setItem('currentCardIndex', newCardIndex.toString());
     } else {
       setIsCardVisible(false);
       setCurrentQuestion(null);
@@ -92,22 +116,25 @@ export default function FloatingButtom() {
 
   const handleButtonClick = () => {
     if (isCardVisible) {
-      handleClose();
+      handleHideCard(); // ✅ Usar la nueva función para ocultar
     } else {
       if (questionsQueue.length === 0) {
         alert('¡Has completado todas las preguntas de hoy! Vuelve mañana para más.');
         return;
       }
-     
-      const [firstQuestion] = questionsQueue;
-      setCurrentQuestion(firstQuestion);
-     
-      // ✅ Solución: Revisa si ya hay una tarjeta asignada. Si no, selecciona una nueva.
-      if (!currentCardComponent) {
+
+      // ✅ Aquí está la clave: Si no hay una pregunta actual en el estado (significa que es la primera vez que se abre),
+      // se toma la primera de la cola. Si el estado ya está poblado (por el useEffect), se mantiene.
+      if (!currentQuestion) {
+        const [firstQuestion] = questionsQueue;
+        setCurrentQuestion(firstQuestion);
         const cardToRender = cards[Math.floor(Math.random() * cards.length)];
+        const cardIndex = cards.indexOf(cardToRender);
         setCurrentCardComponent(() => cardToRender);
+        localStorage.setItem('currentCardIndex', cardIndex.toString());
+        localStorage.setItem('currentQuestion', firstQuestion);
       }
-     
+
       setIsCardVisible(true);
     }
   };
@@ -160,7 +187,7 @@ export default function FloatingButtom() {
             {isCardVisible ? '×' : '+'}
           </motion.span>
         </AnimatePresence>
-       
+
         {questionsQueue.length > 0 && !isCardVisible && (
           <motion.div
             initial={{ scale: 0 }}
@@ -226,7 +253,7 @@ export default function FloatingButtom() {
                 exit={{ opacity: 0, scale: 0.8 }}
                 transition={{ duration: 0.3 }}
               >
-                <CardComponent onClose={handleClose} onSkip={handleNextQuestion} question={currentQuestion} questionsLeft={questionsLeft} />
+                <CardComponent onClose={handleHideCard} onSkip={handleNextQuestion} question={currentQuestion} questionsLeft={questionsLeft} />
               </motion.div>
             )}
           </AnimatePresence>
