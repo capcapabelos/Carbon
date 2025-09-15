@@ -151,9 +151,11 @@ const GeneralSettings = () => {
           const data = await response.json();
 
           if (response.ok) {
-            const settingsItem = data.items.find(
-              (item) => item.source === 'general-settings' && item.type === 'text'
+            // Corrección del error de tipo de TypeScript
+            const settingsItem = data.items.find((item: { source: string; type: string; content?: string }) =>
+              item.source === 'general-settings' && item.type === 'text'
             );
+
             if (settingsItem && settingsItem.content) {
               const parsedContent = JSON.parse(settingsItem.content);
               setWorkspaceName(parsedContent.workspaceName || '');
