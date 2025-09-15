@@ -31,38 +31,38 @@ export default function FloatingButtom() {
   const textColorLight = '#ffffff';
 
   // ✅ Función para cargar preguntas, ahora con la lógica de exclusión
-  const loadQuestions = async () => {
+ const loadQuestions = async () => {
     if (!isLoaded || !user) {
-      return;
+        return;
     }
 
     setIsLoading(true);
     try {
-      const newQuestions = [];
-      const excludedQuestions = [];
+        const newQuestions = [];
+        const excludedQuestions = [];
 
-      for (let i = 0; i < DAILY_QUESTION_LIMIT; i++) {
-        const response = await fetch(`/api/daily-question?userId=${user.id}&exclude=${encodeURIComponent(JSON.stringify(excludedQuestions))}`);
-        if (!response.ok) throw new Error('Error al cargar la pregunta.');
-        const data = await response.json();
-        
-        // Evita agregar preguntas vacías si el límite de preguntas es mayor que las disponibles
-        if (data.question) {
-          newQuestions.push(data.question);
-          excludedQuestions.push(data.question);
+        for (let i = 0; i < DAILY_QUESTION_LIMIT; i++) {
+            const response: Response = await fetch(`/api/daily-question?userId=${user.id}&exclude=${encodeURIComponent(JSON.stringify(excludedQuestions))}`);
+            if (!response.ok) throw new Error('Error al cargar la pregunta.');
+            const data = await response.json();
+
+            // Evita agregar preguntas vacías si el límite de preguntas es mayor que las disponibles
+            if (data.question) {
+                newQuestions.push(data.question);
+                excludedQuestions.push(data.question);
+            }
         }
-      }
 
-      setQuestionsQueue(newQuestions);
-      localStorage.setItem('lastGeneratedDate', new Date().toISOString().slice(0, 10));
-      localStorage.setItem('questionsQueue', JSON.stringify(newQuestions));
+        setQuestionsQueue(newQuestions);
+        localStorage.setItem('lastGeneratedDate', new Date().toISOString().slice(0, 10));
+        localStorage.setItem('questionsQueue', JSON.stringify(newQuestions));
 
     } catch (error) {
-      console.error('Failed to generate daily questions:', error);
+        console.error('Failed to generate daily questions:', error);
     } finally {
-      setIsLoading(false);
+        setIsLoading(false);
     }
-  };
+};
 
   useEffect(() => {
     if (isLoaded && user) {
