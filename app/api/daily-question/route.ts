@@ -4,23 +4,37 @@ import supabaseAdmin from '@/lib/db/client';
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
-// Preguntas de onboarding de Nivel 1 (predefinidas para los nuevos usuarios)
 const initialOnboardingQuestions = [
   '¿Cuál es tu nicho de mercado y a qué tipo de clientes te diriges?',
   '¿Qué productos o servicios ofreces principalmente en tu tienda online?',
   'Describe tu principal desafío actual en el negocio. ¿Es marketing, logística o algo más?',
 ];
 
+// ✅ Lista de temas amplios para guiar a la IA
+const businessTopics = [
+    'Estrategias de Marketing y Adquisición de Clientes',
+    'Optimización de la Tasa de Conversión y UX',
+    'Retención y Fidelización de Clientes',
+    'Gestión de Inventario y Cadena de Suministro',
+    'Servicio al Cliente y Procesos de Devolución',
+    'Análisis de Datos y Métricas Clave (KPIs)',
+    'Finanzas y Flujo de Caja',
+    'Expansión de Mercado y Crecimiento',
+    'Personalización y Experiencia de Compra',
+    'Gestión de Equipo y Operaciones Internas'
+];
+
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const userId = searchParams.get('userId');
+    const excludedQuestionsRaw = searchParams.get('exclude');
+    const excludedQuestions = excludedQuestionsRaw ? JSON.parse(decodeURIComponent(excludedQuestionsRaw)) : [];
 
     if (!userId) {
       return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
     }
 
-    // ✅ Paso 1: Filtramos estrictamente por user_id y store_key 'blue'
     const { data: userKnowledgeResponses, error: knowledgeError } = await supabaseAdmin
       .from('brain_items')
       .select('content, title, category')
@@ -32,33 +46,40 @@ export async function GET(req: NextRequest) {
       console.error('Error fetching user knowledge data:', knowledgeError);
     }
     
-    // ✅ Paso 2: Construimos un contexto acumulado solo con los datos del usuario actual
     const hasOnboardingData = userKnowledgeResponses?.some(item => item.category === 'onboarding-general');
 
     let question = '';
 
     if (!hasOnboardingData) {
-      // Si el onboarding no está completo, devolvemos una de las preguntas iniciales
-      const randomIndex = Math.floor(Math.random() * initialOnboardingQuestions.length);
-      question = initialOnboardingQuestions[randomIndex];
+      const availableOnboarding = initialOnboardingQuestions.filter(q => !excludedQuestions.includes(q));
+      if (availableOnboarding.length > 0) {
+        const randomIndex = Math.floor(Math.random() * availableOnboarding.length);
+        question = availableOnboarding[randomIndex];
+      } else {
+        question = '¡Has respondido todas las preguntas de onboarding! Continúa mañana.';
+      }
     } else {
-      // Si ya hay respuestas, usamos TODO el conocimiento del usuario actual como contexto
       const userContext = userKnowledgeResponses
-        ?.filter(item => item.content && item.content.trim().length > 0) // Filtramos cualquier contenido vacío
+        ?.filter(item => item.content && item.content.trim().length > 0)
         .map(item => `Pregunta: "${item.title}"\nRespuesta del usuario: "${item.content}"`)
         .join('\n\n');
 
       const personalizedPrompt = `
-        Eres un asistente experto en e-commerce. Tu tarea es generar una pregunta corta y concisa, de no más de 20 palabras. La pregunta debe ser altamente personalizada y basarse en TODO el historial de conocimiento del negocio del usuario que te proporcionaré.
+        Eres un asistente experto en e-commerce. Tu tarea es generar una pregunta corta y concisa, de no más de 20 palabras. La pregunta debe ser altamente personalizada y basarse en el historial de conocimiento del negocio del usuario.
 
-        INSTRUCCIÓN CLAVE: Usa el conocimiento previo para generar una pregunta de seguimiento que añada más valor y detalle al perfil del negocio. Identifica áreas donde falte información y pregunta por ellas. No te limites a preguntar por lo mismo.
+        INSTRUCCIÓN CLAVE: El objetivo es generar preguntas que ayuden a la IA a entender el negocio de forma profunda. No te limites a preguntar "qué haces", en lugar de eso, indaga sobre **"por qué lo haces"**, **"qué desafíos enfrentas"** y **"qué métricas usas o te gustaría usar"**.
+
+        Temas a considerar:
+        - El usuario ya ha mencionado algo sobre: ${userKnowledgeResponses?.map(item => item.title).join(', ') || 'ningún tema.'}
+        - Temas proactivos que necesitamos explorar:
+        ${businessTopics.map(topic => `- ${topic}`).join('\n')}
 
         ---
         Conocimiento acumulado sobre el negocio del usuario:
         ${userContext || 'No hay conocimiento previo disponible.'}
         ---
 
-        Genera una pregunta original, sin preámbulos, para entender mejor el negocio del usuario.
+        Genera una pregunta original, sin preámbulos, para entender mejor el negocio del usuario. La pregunta debe ser específica, orientada a la acción y evitar los temas que ya se han tocado.
 
         Pregunta:
       `;

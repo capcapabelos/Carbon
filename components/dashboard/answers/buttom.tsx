@@ -19,17 +19,18 @@ const DAILY_QUESTION_LIMIT = 4;
 export default function FloatingButtom() {
   const { darkMode } = useDarkMode();
   const { user, isLoaded } = useUser();
-  const [questionsQueue, setQuestionsQueue] = useState<string[]>([]);
-  const [currentQuestion, setCurrentQuestion] = useState<string | null>(null);
+  const [questionsQueue, setQuestionsQueue] = useState([]);
+  const [currentQuestion, setCurrentQuestion] = useState(null);
   const [isCardVisible, setIsCardVisible] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   // ✅ Estado para almacenar el componente de la tarjeta seleccionado
-  const [currentCardComponent, setCurrentCardComponent] = useState<any>(null);
+  const [currentCardComponent, setCurrentCardComponent] = useState(null);
 
   const primaryPurple = '#5C2D91';
   const textColorLight = '#ffffff';
 
+  // ✅ Función para cargar preguntas, ahora con la lógica de exclusión
   const loadQuestions = async () => {
     if (!isLoaded || !user) {
       return;
@@ -38,12 +39,20 @@ export default function FloatingButtom() {
     setIsLoading(true);
     try {
       const newQuestions = [];
+      const excludedQuestions = [];
+
       for (let i = 0; i < DAILY_QUESTION_LIMIT; i++) {
-        const response = await fetch(`/api/daily-question?userId=${user.id}`);
+        const response = await fetch(`/api/daily-question?userId=${user.id}&exclude=${encodeURIComponent(JSON.stringify(excludedQuestions))}`);
         if (!response.ok) throw new Error('Error al cargar la pregunta.');
         const data = await response.json();
-        newQuestions.push(data.question);
+        
+        // Evita agregar preguntas vacías si el límite de preguntas es mayor que las disponibles
+        if (data.question) {
+          newQuestions.push(data.question);
+          excludedQuestions.push(data.question);
+        }
       }
+
       setQuestionsQueue(newQuestions);
       localStorage.setItem('lastGeneratedDate', new Date().toISOString().slice(0, 10));
       localStorage.setItem('questionsQueue', JSON.stringify(newQuestions));
