@@ -4,6 +4,7 @@ import supabaseAdmin from '@/lib/db/client';
 import OpenAI from 'openai';
 
 const DAILY_QUESTION_LIMIT = 4;
+const MIN_ITEMS_FOR_PROACTIVE_MODE = 10; // Número de items necesarios para activar el modo proactivo
 const openai = new OpenAI();
 
 export async function GET(req: NextRequest) {
@@ -13,55 +14,67 @@ export async function GET(req: NextRequest) {
             return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
         }
 
-        // 1. Obtener el perfil del usuario a partir del contenido de su "brain"
         const { data: brainItems, error: brainError } = await supabaseAdmin
             .from('brain_items')
             .select('content, created_at')
             .eq('user_id', userId)
-            .order('created_at', { ascending: false })
-            .limit(10); // Analiza solo los 10 items más recientes para ser más reactivo.
+            .order('created_at', { ascending: false });
 
         if (brainError) {
             console.error('Error fetching brain items:', brainError);
             return NextResponse.json({ error: 'Error al acceder a la información del usuario' }, { status: 500 });
         }
 
+        const questionsAnsweredToday = brainItems.filter(item => item.source === 'daily_questions').length || 0;
+        const questionsLeft = Math.max(0, DAILY_QUESTION_LIMIT - questionsAnsweredToday - 1);
+
+        if (questionsLeft < 0) {
+            return NextResponse.json({ question: null, questionsLeft: 0 });
+        }
+
         const contentString = brainItems.map(item => item.content).join(' ');
 
-        // 2. Usar OpenAI para identificar el tono, brechas y posibles necesidades
-        const prompt = `Analiza el siguiente contenido del usuario para un negocio de e-commerce y detecta su tono, el nicho de mercado, los posibles problemas o cuellos de botella, y las brechas de información. Luego, formula una pregunta muy específica y proactiva que complete esta información para ayudar al usuario a mejorar su negocio. La pregunta debe sonar natural, como si fuera de un asistente de confianza.
+        let prompt;
+        // 🚀 Lógica de cambio de modo: ¿Estamos en modo de aprendizaje o proactivo?
+        if (brainItems.length < MIN_ITEMS_FOR_PROACTIVE_MODE) {
+            // ✅ MODO APRENDIZAJE: El sistema es "hambriento" de información.
+            prompt = `Analiza el siguiente contenido del usuario y formula una pregunta muy específica para completar el mapa de conocimiento de su negocio. Céntrate en identificar y preguntar por las brechas de información más obvias (ej. público objetivo, canales de marketing, desafíos logísticos, etc.).
 
 Contenido del usuario:
 """
 ${contentString}
 """
 
-Respuesta esperada (solo la pregunta):`;
+Pregunta para el usuario (solo la pregunta, sin saludos ni introducciones):`;
+        } else {
+            // 💡 MODO PROACTIVO: El sistema aporta ideas basadas en lo que ya sabe.
+            prompt = `Basándote en el siguiente contenido, identifica una brecha o un punto de dolor no resuelto del negocio. Luego, formula una sugerencia o idea proactiva y accionable para resolverlo. La sugerencia debe ser muy específica y útil.
 
-        const response = await openai.chat.completions.create({
-            model: 'gpt-4o', 
-            messages: [{ role: 'user', content: prompt }],
-            max_tokens: 100,
-        });
+Contenido del usuario:
+"""
+${contentString}
+"""
 
-        const questionToAsk = response.choices[0].message.content?.trim() || '¿Hay algo específico en lo que te gustaría que te ayudara hoy?';
-
-        // 3. Contar las preguntas ya respondidas para el día
-        const { data: answeredQuestions } = await supabaseAdmin
-            .from('brain_items')
-            .select('title')
-            .eq('user_id', userId)
-            .eq('source', 'daily_questions')
-            .order('created_at', { ascending: false });
-
-        const questionsAnsweredToday = answeredQuestions?.length || 0;
-        const questionsLeft = Math.max(0, DAILY_QUESTION_LIMIT - questionsAnsweredToday - 1); // -1 porque estamos sirviendo una nueva pregunta
-
-        if (questionsLeft < 0) {
-            return NextResponse.json({ question: null, questionsLeft: 0 });
+Sugerencia proactiva para el usuario (solo la sugerencia):`;
         }
 
-        return NextResponse.json({ question: questionToAsk, questionsLeft: questionsLeft });
+        const response = await openai.chat.completions.create({
+            model: 'gpt-4o',
+            messages: [{ role: 'user', content: prompt }],
+            max_tokens: 200, // Se aumenta para dar espacio a una sugerencia más larga
+        });
+
+        const output = response.choices[0].message.content?.trim() || null;
+        let finalOutput;
+
+        if (brainItems.length < MIN_ITEMS_FOR_PROACTIVE_MODE) {
+            finalOutput = output; // Es una pregunta
+        } else {
+            // Formatear la sugerencia como una pregunta o afirmación proactiva
+            finalOutput = `💡 Idea proactiva: ${output}`;
+        }
+
+        return NextResponse.json({ question: finalOutput, questionsLeft: questionsLeft });
 
     } catch (error) {
         console.error('❌ Error en el endpoint de la pregunta diaria:', error);
