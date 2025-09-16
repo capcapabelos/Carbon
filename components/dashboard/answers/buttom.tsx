@@ -13,12 +13,12 @@ import Card5 from './Card5';
 import Card6 from './Card6';
 
 const cards = [Card1, Card2, Card3, Card4, Card5, Card6];
-const DAILY_QUESTION_LIMIT = 4;
+const API_URL = '/api/daily-question';
 
 export default function FloatingButtom() {
   const { darkMode } = useDarkMode();
   const { user, isLoaded } = useUser();
-  const [questionsQueue, setQuestionsQueue] = useState<string[]>([]);
+  const [questionsLeft, setQuestionsLeft] = useState(0);
   const [currentQuestion, setCurrentQuestion] = useState<string | null>(null);
   const [isCardVisible, setIsCardVisible] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -27,32 +27,28 @@ export default function FloatingButtom() {
   const primaryPurple = '#5C2D91';
   const textColorLight = '#ffffff';
 
-  const loadQuestions = useCallback(async () => {
+  const fetchQuestion = useCallback(async () => {
     if (!isLoaded || !user) {
       return;
     }
 
     setIsLoading(true);
     try {
-      const newQuestions: string[] = [];
-      const excludedQuestions: string[] = [];
+      const response = await fetch(`${API_URL}?userId=${user.id}`);
+      if (!response.ok) throw new Error('Error al cargar la pregunta.');
+      const data = await response.json();
 
-      for (let i = 0; i < DAILY_QUESTION_LIMIT; i++) {
-        const response: Response = await fetch(`/api/daily-question?userId=${user.id}&exclude=${encodeURIComponent(JSON.stringify(excludedQuestions))}`);
-        if (!response.ok) throw new Error('Error al cargar la pregunta.');
-        const data = await response.json();
-
-        if (data.question) {
-          newQuestions.push(data.question);
-          excludedQuestions.push(data.question);
-        }
+      if (data.question) {
+        setCurrentQuestion(data.question);
+        setQuestionsLeft(data.questionsLeft);
+        const newCardIndex = Math.floor(Math.random() * cards.length);
+        setCurrentCardComponent(() => cards[newCardIndex]);
+      } else {
+        setCurrentQuestion(null);
+        setQuestionsLeft(0);
       }
-
-      setQuestionsQueue(newQuestions);
-      localStorage.setItem('lastGeneratedDate', new Date().toISOString().slice(0, 10));
-      localStorage.setItem('questionsQueue', JSON.stringify(newQuestions));
     } catch (error) {
-      console.error('Failed to generate daily questions:', error);
+      console.error('Failed to fetch daily question:', error);
     } finally {
       setIsLoading(false);
     }
@@ -60,85 +56,35 @@ export default function FloatingButtom() {
 
   useEffect(() => {
     if (isLoaded && user) {
-      const lastGeneratedDate = localStorage.getItem('lastGeneratedDate');
-      const today = new Date().toISOString().slice(0, 10);
-      const storedQuestions = JSON.parse(localStorage.getItem('questionsQueue') || '[]');
-
-      // ✅ Lógica mejorada: Solo carga preguntas si es un nuevo día.
-      // Si el día ya existe, usa las preguntas almacenadas.
-      if (lastGeneratedDate !== today) {
-        loadQuestions();
-      } else {
-        setQuestionsQueue(storedQuestions);
-      }
-      
-      const storedCurrentQuestion = localStorage.getItem('currentQuestion');
-      const storedCardIndex = localStorage.getItem('currentCardIndex');
-
-      if (storedCurrentQuestion && storedCardIndex !== null) {
-        const parsedCardIndex = parseInt(storedCardIndex);
-        if (!isNaN(parsedCardIndex) && parsedCardIndex >= 0 && parsedCardIndex < cards.length) {
-          setCurrentQuestion(storedCurrentQuestion);
-          setCurrentCardComponent(() => cards[parsedCardIndex]);
-        }
-      }
+      fetchQuestion();
     }
-  }, [isLoaded, user, loadQuestions]);
+  }, [isLoaded, user, fetchQuestion]);
 
   const handleHideCard = () => {
     setIsCardVisible(false);
   };
 
-  const handleNextQuestion = () => {
-    const [, ...remainingQuestions] = questionsQueue;
-    setQuestionsQueue(remainingQuestions);
-    localStorage.setItem('questionsQueue', JSON.stringify(remainingQuestions));
-
-    localStorage.removeItem('currentQuestion');
-    localStorage.removeItem('currentCardIndex');
-
-    if (remainingQuestions.length > 0) {
-      const newCurrentQuestion = remainingQuestions[0];
-      setCurrentQuestion(newCurrentQuestion);
-      const newCardIndex = Math.floor(Math.random() * cards.length);
-      const cardToRender = cards[newCardIndex];
-      setCurrentCardComponent(() => cardToRender);
-
-      localStorage.setItem('currentQuestion', newCurrentQuestion);
-      localStorage.setItem('currentCardIndex', newCardIndex.toString());
-    } else {
-      setIsCardVisible(false);
-      setCurrentQuestion(null);
-      setCurrentCardComponent(null);
-    }
+  const handleNextQuestion = async () => {
+    // Aquí, en un escenario real, enviarías la respuesta del usuario al backend antes de buscar la siguiente pregunta.
+    // fetch('/api/process-answer', { method: 'POST', body: JSON.stringify({ userId: user.id, answer: '...' }) });
+    setIsCardVisible(false);
+    await fetchQuestion();
   };
 
   const handleButtonClick = () => {
     if (isCardVisible) {
       handleHideCard();
     } else {
-      if (questionsQueue.length === 0) {
+      if (questionsLeft === 0 && !currentQuestion) {
         alert('¡Has completado todas las preguntas de hoy! Vuelve mañana para más.');
         return;
       }
-
-      if (!currentQuestion) {
-        const [firstQuestion] = questionsQueue;
-        setCurrentQuestion(firstQuestion);
-        const cardToRender = cards[Math.floor(Math.random() * cards.length)];
-        const cardIndex = cards.indexOf(cardToRender);
-        setCurrentCardComponent(() => cardToRender);
-        localStorage.setItem('currentCardIndex', cardIndex.toString());
-        localStorage.setItem('currentQuestion', firstQuestion);
-      }
-
       setIsCardVisible(true);
     }
   };
 
   const CardComponent = currentCardComponent || (() => null);
-  const allQuestionsAnswered = questionsQueue.length === 0 && !currentQuestion && !isCardVisible;
-  const questionsLeft = questionsQueue.length;
+  const allQuestionsAnswered = questionsLeft === 0 && !currentQuestion;
 
   return (
     <>
@@ -183,7 +129,7 @@ export default function FloatingButtom() {
           </motion.span>
         </AnimatePresence>
 
-        {questionsQueue.length > 0 && !isCardVisible && (
+        {questionsLeft > 0 && !isCardVisible && (
           <motion.div
             initial={{ scale: 0 }}
             animate={{ scale: 1 }}
@@ -230,7 +176,7 @@ export default function FloatingButtom() {
             boxShadow: '0 4px 15px rgba(0,0,0,0.2)',
             zIndex: 100,
           }}
-          onClick={loadQuestions}
+          onClick={fetchQuestion}
           disabled={isLoading}
         >
           {isLoading ? 'Generando...' : 'Restablecer preguntas'}
