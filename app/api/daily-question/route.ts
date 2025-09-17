@@ -6,7 +6,7 @@ const DAILY_QUESTION_LIMIT = 4;
 const MIN_ITEMS_FOR_PROACTIVE_MODE = 10;
 const openai = new OpenAI();
 
-export async function GET(req) {
+export async function GET(req: NextRequest) {
     try {
         const userId = req.nextUrl.searchParams.get('userId');
         const resetFlag = req.nextUrl.searchParams.get('reset');
@@ -61,9 +61,9 @@ export async function GET(req) {
                 const today = new Date();
                 const itemDate = new Date(item.created_at);
                 return item.source === 'daily_questions' && 
-                       itemDate.getFullYear() === today.getFullYear() &&
-                       itemDate.getMonth() === today.getMonth() &&
-                       itemDate.getDate() === today.getDate();
+                        itemDate.getFullYear() === today.getFullYear() &&
+                        itemDate.getMonth() === today.getMonth() &&
+                        itemDate.getDate() === today.getDate();
             }).length;
             
             questionsToGenerate = Math.max(0, DAILY_QUESTION_LIMIT - questionsAnsweredToday);
