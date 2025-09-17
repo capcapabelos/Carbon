@@ -44,6 +44,7 @@ export default function FloatingButtom() {
                 setCurrentQuestion(data.questions[0]);
                 setQuestionsLeft(data.questions.length - 1);
                 const newCardIndex = Math.floor(Math.random() * cards.length);
+                //@ts-ignore
                 setCurrentCardComponent(() => cards[newCardIndex]);
             } else {
                 setQuestionsStack([]);
@@ -74,6 +75,7 @@ export default function FloatingButtom() {
         if (remainingQuestions.length > 0) {
             setCurrentQuestion(remainingQuestions[0]);
             const newCardIndex = Math.floor(Math.random() * cards.length);
+            //@ts-ignore
             setCurrentCardComponent(() => cards[newCardIndex]);
         } else {
             setCurrentQuestion(null);
@@ -177,8 +179,8 @@ export default function FloatingButtom() {
                                 animate={{ opacity: 1, scale: 1 }}
                                 exit={{ opacity: 0, scale: 0.8 }}
                                 transition={{ duration: 0.3 }}
-                            >
-                                <CardComponent onClose={handleHideCard} onSkip={handleNextQuestion} question={currentQuestion} questionsLeft={questionsLeft} />
+                          >
+                             <CardComponent onClose={handleHideCard} onSkip={handleNextQuestion} question={currentQuestion} questionsLeft={questionsLeft} />
                             </motion.div>
                         )}
                     </AnimatePresence>
