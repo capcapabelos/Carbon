@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 
-export async function POST(req) {
+export async function POST(req: NextRequest) {
     try {
         const { userId, question, answer } = await req.json();
 
