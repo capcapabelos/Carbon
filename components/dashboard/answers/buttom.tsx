@@ -19,6 +19,7 @@ export default function FloatingButtom() {
     const { darkMode } = useDarkMode();
     const { user, isLoaded } = useUser();
     const [questionsLeft, setQuestionsLeft] = useState(0);
+    const [questionsStack, setQuestionsStack] = useState<string[]>([]); // ✅ Nuevo estado para el array de preguntas
     const [currentQuestion, setCurrentQuestion] = useState<string | null>(null);
     const [isCardVisible, setIsCardVisible] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
@@ -36,7 +37,7 @@ export default function FloatingButtom() {
         let url = `${API_URL}?userId=${user.id}`;
         
         if (reset) {
-            const newQuestionsCount = Math.floor(Math.random() * (4 - 2 + 1)) + 2;
+            const newQuestionsCount = Math.floor(Math.random() * (5 - 2 + 1)) + 2;
             url += `&reset=true&count=${newQuestionsCount}`;
         }
 
@@ -45,17 +46,15 @@ export default function FloatingButtom() {
             if (!response.ok) throw new Error('Error al cargar la pregunta.');
             const data = await response.json();
 
-            if (data.question) {
-                setCurrentQuestion(data.question);
-                setQuestionsLeft(data.questionsLeft);
+            if (data.questions && data.questions.length > 0) {
+                setQuestionsStack(data.questions);
+                setCurrentQuestion(data.questions[0]);
+                setQuestionsLeft(data.questions.length - 1); // ✅ Restamos 1 porque la primera se muestra al instante
                 const newCardIndex = Math.floor(Math.random() * cards.length);
                 setCurrentCardComponent(() => cards[newCardIndex]);
-                
-                // ✅ Aseguramos que la tarjeta se muestre solo si hay una pregunta
-                if (isCardVisible === false) {
-                    setIsCardVisible(true);
-                }
+                setIsCardVisible(true);
             } else {
+                setQuestionsStack([]);
                 setCurrentQuestion(null);
                 setQuestionsLeft(0);
                 setIsCardVisible(false);
@@ -78,15 +77,25 @@ export default function FloatingButtom() {
     };
 
     const handleNextQuestion = async () => {
-        setIsCardVisible(false);
-        await fetchQuestion();
+        const remainingQuestions = questionsStack.slice(1);
+        setQuestionsStack(remainingQuestions);
+        setQuestionsLeft(remainingQuestions.length);
+        
+        if (remainingQuestions.length > 0) {
+            setCurrentQuestion(remainingQuestions[0]);
+            const newCardIndex = Math.floor(Math.random() * cards.length);
+            setCurrentCardComponent(() => cards[newCardIndex]);
+            setIsCardVisible(true);
+        } else {
+            setCurrentQuestion(null);
+            setIsCardVisible(false);
+        }
     };
 
     const handleButtonClick = () => {
         if (isCardVisible) {
             handleHideCard();
         } else {
-            // ✅ Actualizamos el mensaje para el usuario
             if (questionsLeft === 0 && !currentQuestion) {
                 alert('¡Has completado todas las preguntas de hoy! Presiona el botón "Restablecer preguntas" para generar más.');
                 return;
@@ -95,20 +104,15 @@ export default function FloatingButtom() {
         }
     };
     
-    // ✅ Función para manejar el reseteo
     const handleResetQuestions = async () => {
         setIsLoading(true);
-        // Llamamos a fetchQuestion para obtener la nueva pregunta
         await fetchQuestion(true);
-        // El estado se actualiza dentro de fetchQuestion, por lo que no es necesario setIsCardVisible(true) aquí.
         setIsLoading(false);
     };
 
     const CardComponent = currentCardComponent || (() => null);
     
-    // ✅ Lógica de visibilidad del botón de restablecer preguntas
-    // Ahora dependemos de questionsLeft para la visibilidad
-    const allQuestionsAnswered = questionsLeft === 0 && !currentQuestion;
+    const allQuestionsAnswered = questionsLeft === 0 && !currentQuestion && questionsStack.length === 0;
     
     return (
         <>
@@ -180,8 +184,7 @@ export default function FloatingButtom() {
                 )}
             </motion.button>
 
-            {/* ✅ Condición de visibilidad: ahora se basa en questionsLeft */}
-            {questionsLeft <= 0 && (
+            {allQuestionsAnswered && (
                 <motion.button
                     initial={{ opacity: 0, scale: 0.8 }}
                     animate={{ opacity: 1, scale: 1 }}
