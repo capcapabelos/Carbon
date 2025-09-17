@@ -242,7 +242,7 @@ export async function POST(req: NextRequest) {
         // Fallback robusto en caso de fallo del brain
         finalUserPrompt = effectivePrompt;
     }
-
+//@ts-ignore
     if (toolsToSend.length === 0 && intent.intent !== 'conversational' && intent.intent !== 'fast_question') {
         console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
     }

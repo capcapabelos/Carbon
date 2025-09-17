@@ -106,7 +106,49 @@ export async function POST(req: NextRequest) {
     }
 
     const intent = await detectSofiaIntent(effectivePrompt, true);
+    
+    // --- LÓGICA DE FAST-PATH E INTENCIONES SIMPLES ---
+    if (intent.intent === 'conversational' || intent.intent === 'fast_question' || isModalConfirmation || isModalCancelled) {
+        console.log(`ℹ️ Intención detectada como '${intent.intent}'. Respondiendo de forma rápida.`);
+        
+        // No hay necesidad de buscar en el brain ni de seleccionar herramientas
+        try {
+            const responseFromSofia = await askSofia(
+                effectivePrompt,
+                intent,
+                userId,
+                [],
+                "",
+                files,
+                [],
+                isModalConfirmation,
+                isModalCancelled,
+                confirmedAction
+            );
+            
+            if (typeof responseFromSofia === 'object' && responseFromSofia !== null && 'type' in responseFromSofia && responseFromSofia.type === 'modal_action') {
+                return NextResponse.json(responseFromSofia, { status: 200 });
+            } else {
+                return new NextResponse(responseFromSofia as ReadableStream, {
+                    headers: { 'Content-Type': 'text/plain' },
+                });
+            }
 
+        } catch (err) {
+            console.error('❌ Sofia API error en Fast-Path:', err);
+            const errorStream = new ReadableStream({
+                start(controller) {
+                    controller.enqueue(new TextEncoder().encode(`Lo siento, ocurrió un error al procesar tu solicitud: ${err instanceof Error ? err.message : String(err)}`));
+                    controller.close();
+                }
+            });
+            return new NextResponse(errorStream, { status: 500 });
+        }
+    }
+    
+    // --- LÓGICA COMPLEJA CON EJECUCIÓN PARALELA ---
+    console.log(`🧠 Intención detectada como '${intent.intent}'. Iniciando flujo complejo.`);
+    
     const assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
     try {
         const { data, error } = await supabaseAdmin
@@ -124,7 +166,7 @@ export async function POST(req: NextRequest) {
     } catch (err) {
         console.error('❌ Error general al intentar obtener assistant_settings para Sofia:', err);
     }
-
+    
     const processedClientHistory: SummarizeMessage[] = history
         ? history
             .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
@@ -142,7 +184,7 @@ export async function POST(req: NextRequest) {
                 };
             })
         : [];
-
+    
     let finalHistoryForLLM: ChatMessage[] = [];
     let conversationSummary = '';
 
@@ -155,16 +197,20 @@ export async function POST(req: NextRequest) {
     } else {
         console.log('✅ API: El historial es de un solo mensaje. No se requiere resumen para el historial.');
     }
-
+    
     const currentQuerySummary = await generateCurrentQuerySummary(effectivePrompt);
     console.log('✅ API: Resumen de la consulta actual generado:', currentQuerySummary);
 
     const chatHistoryLength = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
-    
+
+    let toolsToSend: Tool[] = [];
     let situationSummary = '';
     let finalUserPrompt = effectivePrompt;
-    if (history.length > 0) {
-        situationSummary = await getSystemPromptWithBrain({
+    
+    // Ejecución de tareas pesadas en paralelo
+    const [toolsPromiseResult, brainPromiseResult] = await Promise.allSettled([
+        intelligentToolSelector(effectivePrompt, userId),
+        getSystemPromptWithBrain({
             assistantId: 'sofia',
             roleDescription: 'a forensic data analyst and visionary architect, specialized in providing exhaustive and multi-layered strategic blueprints for business profitability.',
             tone: assistantSettings.tone,
@@ -175,23 +221,31 @@ export async function POST(req: NextRequest) {
             chatHistoryLength: chatHistoryLength,
             accountStoreKey: 'blue',
             history: processedClientHistory,
-        });
+        })
+    ]);
+
+    if (toolsPromiseResult.status === 'fulfilled') {
+        toolsToSend = toolsPromiseResult.value;
+        console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
+    } else {
+        console.warn('⚠️ Fallo en la selección de herramientas:', toolsPromiseResult.reason);
+        toolsToSend = [];
+    }
+
+    if (brainPromiseResult.status === 'fulfilled') {
+        situationSummary = brainPromiseResult.value;
         finalUserPrompt = situationSummary;
         console.log(`✅ API: El prompt literal del usuario "${effectivePrompt}" ha sido reemplazado por un resumen situacional.`);
-    }
-
-    let toolsToSend: Tool[] = [];
-    if (!isModalConfirmation && !isModalCancelled && intent.intent !== 'conversational' && intent.intent !== 'general_question') {
-        // ⭐ Corregido: Ahora se usa effectivePrompt para la selección de herramientas.
-        toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
-        console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
-        if (toolsToSend.length === 0) {
-            console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
-        }
     } else {
-        console.log(`ℹ️ La intención es conversacional, de modal, o cancelación. No se seleccionarán nuevas herramientas para el LLM.`);
+        console.warn('⚠️ Fallo al obtener el prompt del brain:', brainPromiseResult.reason);
+        // Fallback robusto en caso de fallo del brain
+        finalUserPrompt = effectivePrompt;
     }
-
+//@ts-ignore
+    if (toolsToSend.length === 0 && intent.intent !== 'conversational' && intent.intent !== 'fast_question') {
+        console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
+    }
+    
     try {
         const responseFromSofia = await askSofia(
             finalUserPrompt,

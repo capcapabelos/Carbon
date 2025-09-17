@@ -1,9 +1,9 @@
-import type { AiIntent } from '@/lib/ai/types';
+// lib/ai/intent/sofia.ts
 import { askCoreAI } from '@/lib/ai/clients/askCore';
-import type { ChatMessage } from '@/lib/ai/types';
+import type { AiIntent } from '@/lib/ai/types';
 
-// Definimos los tipos de intenciones más claras para Sofía
-type SofiaIntent = 'conversational' | 'tool_call' | 'data_analysis' | 'content_generation' | 'general_question';
+// Se añade el nuevo tipo 'fast_question'
+type SofiaIntent = 'conversational' | 'tool_call' | 'data_analysis' | 'content_generation' | 'general_question' | 'fast_question';
 
 interface SofiaIntentResult {
     intent: SofiaIntent;
@@ -11,20 +11,14 @@ interface SofiaIntentResult {
     tool: string;
 }
 
-/**
- * Función avanzada para detectar la intención de la consulta del usuario.
- * Usa un modelo de IA para una clasificación más precisa y robusta.
- * @param prompt La consulta del usuario.
- * @returns Un objeto con la intención y el modelo recomendado.
- */
 async function classifyIntentWithAI(prompt: string): Promise<SofiaIntent> {
     const classificationPrompt = `
         Analiza la siguiente consulta del usuario y clasifica su intención en una de estas categorías:
-        1. 'tool_call': El usuario quiere que se realice una acción específica (ej. "crea un producto en Shopify", "actualiza el stock de un producto").
-        2. 'data_analysis': El usuario busca un análisis de datos relacionado con la gestión de productos (ej. "analiza la descripción de este producto", "dame una auditoría SEO").
-        3. 'content_generation': El usuario quiere que se cree contenido para su catálogo (ej. "escribe una descripción de producto", "genera un manual de producto").
-        4. 'general_question': El usuario tiene una pregunta general que no requiere una herramienta o análisis profundo.
-        5. 'conversational': El usuario está respondiendo a una pregunta o simplemente saludando (ej. "gracias", "perfecto", "hola").
+        1. 'tool_call': El usuario quiere que se realice una acción específica (ej. "enviar un email", "crear una página en Notion", "subir un archivo a Drive").
+        2. 'data_analysis': El usuario busca un análisis complejo de datos o una predicción (ej. "analiza la rentabilidad", "haz un pronóstico de ventas").
+        3. 'content_generation': El usuario quiere que se cree contenido (ej. "escribe un post", "genera un email", "crea un manual").
+        4. 'fast_question': El usuario tiene una pregunta simple y directa que no requiere un análisis complejo. Esto incluye saludos y preguntas generales.
+        5. 'general_question': Cualquier otra pregunta que no encaje en las categorías anteriores.
         
         Responde **ÚNICAMENTE** con el nombre de la categoría, sin explicaciones ni texto adicional.
 
@@ -44,63 +38,62 @@ async function classifyIntentWithAI(prompt: string): Promise<SofiaIntent> {
 
         const classification = (response as string).trim().toLowerCase().replace(/['"`]/g, '');
 
-        if (classification.includes('tool_call')) {
-            return 'tool_call';
+        switch (classification) {
+            case 'tool_call':
+                return 'tool_call';
+            case 'data_analysis':
+                return 'data_analysis';
+            case 'content_generation':
+                return 'content_generation';
+            case 'fast_question':
+                return 'fast_question';
+            case 'general_question':
+                return 'general_question';
+            case 'conversational':
+                return 'fast_question';
+            default:
+                console.warn(`⚠️ Clasificación de intención desconocida del LLM: ${classification}. Se usará la categoría por defecto.`);
+                return 'general_question';
         }
-        if (classification.includes('data_analysis')) {
-            return 'data_analysis';
-        }
-        if (classification.includes('content_generation')) {
-            return 'content_generation';
-        }
-        if (classification.includes('general_question')) {
-            return 'general_question';
-        }
-        if (classification.includes('conversational')) {
-            return 'conversational';
-        }
-
-        console.warn(`⚠️ Clasificación de intención desconocida del LLM: ${classification}`);
-        return 'general_question';
     } catch (error) {
         console.error('❌ Error en la clasificación de intención con IA:', error);
         return 'general_question';
     }
 }
 
-// Handler de intención para Sofía, ahora más inteligente
 export async function detectSofiaIntent(prompt: string, fromUser: boolean): Promise<SofiaIntentResult> {
     if (!fromUser) {
         return {
             intent: 'general_question',
             model: 'gpt-3.5-turbo',
-            tool: 'product-helper'
+            tool: 'data-helper'
+        };
+    }
+
+    const intent = await classifyIntentWithAI(prompt);
+
+    const intentMap: Record<SofiaIntent, { model: SofiaIntentResult['model']; tool: string }> = {
+        'tool_call': { model: 'gpt-4o', tool: 'tool_call' },
+        'data_analysis': { model: 'gpt-4o', tool: 'data_analysis' },
+        'content_generation': { model: 'gpt-4o', tool: 'content_generation' },
+        'general_question': { model: 'gpt-3.5-turbo', tool: 'general_question' },
+        'conversational': { model: 'gpt-3.5-turbo', tool: 'conversational' },
+        'fast_question': { model: 'gpt-3.5-turbo', tool: 'fast_question' },
+    };
+
+    const result = intentMap[intent];
+
+    if (!result) {
+        return {
+            intent: 'general_question',
+            model: 'gpt-3.5-turbo',
+            tool: 'general_question'
         };
     }
     
-    const intent = await classifyIntentWithAI(prompt);
-
-    switch (intent) {
-        case 'tool_call':
-        case 'data_analysis':
-        case 'content_generation':
-            return {
-                intent: intent,
-                model: 'gpt-4o',
-                tool: intent
-            };
-        case 'general_question':
-            return {
-                intent: 'general_question',
-                model: 'gpt-3.5-turbo',
-                tool: 'general_question'
-            };
-        case 'conversational':
-        default:
-            return {
-                intent: 'conversational',
-                model: 'gpt-3.5-turbo',
-                tool: 'conversational'
-            };
-    }
+    return {
+        intent: intent,
+        model: result.model,
+        tool: result.tool
+    };
 }

@@ -1,23 +1,23 @@
-// lib/ai/intent/ciro.ts
 import { askCoreAI } from '@/lib/ai/clients/askCore';
 import type { AiIntent } from '@/lib/ai/types';
 
-type CiroIntent = 'conversational' | 'tool_call' | 'data_analysis' | 'content_generation' | 'general_question';
+// Se añade el nuevo tipo 'fast_question'
+type ThaliaIntent = 'conversational' | 'tool_call' | 'data_analysis' | 'content_generation' | 'general_question' | 'fast_question';
 
-interface CiroIntentResult {
-    intent: CiroIntent;
+interface ThaliaIntentResult {
+    intent: ThaliaIntent;
     model: 'gpt-4o' | 'gpt-4' | 'gpt-3.5-turbo';
-    tool: string; 
+    tool: string;
 }
 
-async function classifyIntentWithAI(prompt: string): Promise<CiroIntent> {
+async function classifyIntentWithAI(prompt: string): Promise<ThaliaIntent> {
     const classificationPrompt = `
         Analiza la siguiente consulta del usuario y clasifica su intención en una de estas categorías:
         1. 'tool_call': El usuario quiere que se realice una acción específica (ej. "enviar un email", "crear una página en Notion", "subir un archivo a Drive").
         2. 'data_analysis': El usuario busca un análisis complejo de datos o una predicción (ej. "analiza la rentabilidad", "haz un pronóstico de ventas").
         3. 'content_generation': El usuario quiere que se cree contenido (ej. "escribe un post", "genera un email", "crea un manual").
-        4. 'general_question': El usuario tiene una pregunta general que no requiere una herramienta o análisis profundo.
-        5. 'conversational': El usuario está respondiendo a una pregunta o simplemente saludando (ej. "gracias", "perfecto", "hola").
+        4. 'fast_question': El usuario tiene una pregunta simple y directa que no requiere un análisis complejo. Esto incluye saludos y preguntas generales.
+        5. 'general_question': Cualquier otra pregunta que no encaje en las categorías anteriores.
         
         Responde **ÚNICAMENTE** con el nombre de la categoría, sin explicaciones ni texto adicional.
 
@@ -37,31 +37,30 @@ async function classifyIntentWithAI(prompt: string): Promise<CiroIntent> {
 
         const classification = (response as string).trim().toLowerCase().replace(/['"`]/g, '');
 
-        if (classification.includes('tool_call')) {
-            return 'tool_call';
+        switch (classification) {
+            case 'tool_call':
+                return 'tool_call';
+            case 'data_analysis':
+                return 'data_analysis';
+            case 'content_generation':
+                return 'content_generation';
+            case 'fast_question':
+                return 'fast_question';
+            case 'general_question':
+                return 'general_question';
+            case 'conversational':
+                return 'fast_question';
+            default:
+                console.warn(`⚠️ Clasificación de intención desconocida del LLM: ${classification}. Se usará la categoría por defecto.`);
+                return 'general_question';
         }
-        if (classification.includes('data_analysis')) {
-            return 'data_analysis';
-        }
-        if (classification.includes('content_generation')) {
-            return 'content_generation';
-        }
-        if (classification.includes('general_question')) {
-            return 'general_question';
-        }
-        if (classification.includes('conversational')) {
-            return 'conversational';
-        }
-
-        console.warn(`⚠️ Clasificación de intención desconocida del LLM: ${classification}`);
-        return 'general_question';
     } catch (error) {
         console.error('❌ Error en la clasificación de intención con IA:', error);
         return 'general_question';
     }
 }
 
-export async function detectThaliaIntent(prompt: string, fromUser: boolean): Promise<CiroIntentResult> {
+export async function detectThaliaIntent(prompt: string, fromUser: boolean): Promise<ThaliaIntentResult> {
     if (!fromUser) {
         return {
             intent: 'general_question',
@@ -69,30 +68,31 @@ export async function detectThaliaIntent(prompt: string, fromUser: boolean): Pro
             tool: 'data-helper'
         };
     }
-    
+
     const intent = await classifyIntentWithAI(prompt);
 
-    switch (intent) {
-        case 'tool_call':
-        case 'data_analysis':
-        case 'content_generation':
-            return {
-                intent: intent,
-                model: 'gpt-4o',
-                tool: intent
-            };
-        case 'general_question':
-            return {
-                intent: 'general_question',
-                model: 'gpt-3.5-turbo',
-                tool: 'general_question'
-            };
-        case 'conversational':
-        default:
-            return {
-                intent: 'conversational',
-                model: 'gpt-3.5-turbo',
-                tool: 'conversational'
-            };
+    const intentMap: Record<ThaliaIntent, { model: ThaliaIntentResult['model']; tool: string }> = {
+        'tool_call': { model: 'gpt-4o', tool: 'tool_call' },
+        'data_analysis': { model: 'gpt-4o', tool: 'data_analysis' },
+        'content_generation': { model: 'gpt-4o', tool: 'content_generation' },
+        'general_question': { model: 'gpt-3.5-turbo', tool: 'general_question' },
+        'conversational': { model: 'gpt-3.5-turbo', tool: 'conversational' },
+        'fast_question': { model: 'gpt-3.5-turbo', tool: 'fast_question' },
+    };
+
+    const result = intentMap[intent];
+
+    if (!result) {
+        return {
+            intent: 'general_question',
+            model: 'gpt-3.5-turbo',
+            tool: 'general_question'
+        };
     }
+    
+    return {
+        intent: intent,
+        model: result.model,
+        tool: result.tool
+    };
 }
