@@ -19,28 +19,21 @@ export default function FloatingButtom() {
     const { darkMode } = useDarkMode();
     const { user, isLoaded } = useUser();
     const [questionsLeft, setQuestionsLeft] = useState(0);
-    const [questionsStack, setQuestionsStack] = useState<string[]>([]); // ✅ Nuevo estado para el array de preguntas
-    const [currentQuestion, setCurrentQuestion] = useState<string | null>(null);
+    const [questionsStack, setQuestionsStack] = useState([]);
+    const [currentQuestion, setCurrentQuestion] = useState(null);
     const [isCardVisible, setIsCardVisible] = useState(false);
-    const [isLoading, setIsLoading] = useState(false);
-    const [currentCardComponent, setCurrentCardComponent] = useState<any>(null);
+    const [currentCardComponent, setCurrentCardComponent] = useState(null);
 
     const primaryPurple = '#5C2D91';
     const textColorLight = '#ffffff';
 
-    const fetchQuestion = useCallback(async (reset: boolean = false) => {
+    const fetchQuestion = useCallback(async () => {
         if (!isLoaded || !user) {
             return;
         }
 
-        setIsLoading(true);
         let url = `${API_URL}?userId=${user.id}`;
         
-        if (reset) {
-            const newQuestionsCount = Math.floor(Math.random() * (5 - 2 + 1)) + 2;
-            url += `&reset=true&count=${newQuestionsCount}`;
-        }
-
         try {
             const response = await fetch(url);
             if (!response.ok) throw new Error('Error al cargar la pregunta.');
@@ -49,10 +42,9 @@ export default function FloatingButtom() {
             if (data.questions && data.questions.length > 0) {
                 setQuestionsStack(data.questions);
                 setCurrentQuestion(data.questions[0]);
-                setQuestionsLeft(data.questions.length - 1); // ✅ Restamos 1 porque la primera se muestra al instante
+                setQuestionsLeft(data.questions.length - 1);
                 const newCardIndex = Math.floor(Math.random() * cards.length);
                 setCurrentCardComponent(() => cards[newCardIndex]);
-                setIsCardVisible(true);
             } else {
                 setQuestionsStack([]);
                 setCurrentQuestion(null);
@@ -61,8 +53,6 @@ export default function FloatingButtom() {
             }
         } catch (error) {
             console.error('Failed to fetch daily question:', error);
-        } finally {
-            setIsLoading(false);
         }
     }, [isLoaded, user]);
 
@@ -85,7 +75,6 @@ export default function FloatingButtom() {
             setCurrentQuestion(remainingQuestions[0]);
             const newCardIndex = Math.floor(Math.random() * cards.length);
             setCurrentCardComponent(() => cards[newCardIndex]);
-            setIsCardVisible(true);
         } else {
             setCurrentQuestion(null);
             setIsCardVisible(false);
@@ -96,20 +85,14 @@ export default function FloatingButtom() {
         if (isCardVisible) {
             handleHideCard();
         } else {
-            if (questionsLeft === 0 && !currentQuestion) {
-                alert('¡Has completado todas las preguntas de hoy! Presiona el botón "Restablecer preguntas" para generar más.');
+            if (questionsLeft === 0 && !currentQuestion && questionsStack.length === 0) {
+                alert('¡Has completado todas las preguntas de hoy!');
                 return;
             }
-            setIsCardVisible(true);
+            setIsCardVisible(true); 
         }
     };
     
-    const handleResetQuestions = async () => {
-        setIsLoading(true);
-        await fetchQuestion(true);
-        setIsLoading(false);
-    };
-
     const CardComponent = currentCardComponent || (() => null);
     
     const allQuestionsAnswered = questionsLeft === 0 && !currentQuestion && questionsStack.length === 0;
@@ -131,7 +114,7 @@ export default function FloatingButtom() {
                     border: 'none',
                     fontSize: '1.5rem',
                     fontWeight: 600,
-                    cursor: isLoading || allQuestionsAnswered ? 'not-allowed' : 'pointer',
+                    cursor: allQuestionsAnswered ? 'not-allowed' : 'pointer',
                     boxShadow: '0 8px 25px rgba(0,0,0,0.4)',
                     transition: 'transform 0.2s ease, box-shadow 0.2s ease',
                     zIndex: 100,
@@ -142,7 +125,7 @@ export default function FloatingButtom() {
                     height: '60px',
                 }}
                 onClick={handleButtonClick}
-                disabled={isLoading || allQuestionsAnswered}
+                disabled={allQuestionsAnswered}
             >
                 <AnimatePresence mode="wait">
                     <motion.span
@@ -183,34 +166,7 @@ export default function FloatingButtom() {
                     </motion.div>
                 )}
             </motion.button>
-
-            {allQuestionsAnswered && (
-                <motion.button
-                    initial={{ opacity: 0, scale: 0.8 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.8 }}
-                    transition={{ duration: 0.3 }}
-                    style={{
-                        position: 'fixed',
-                        bottom: '2rem',
-                        right: '90px',
-                        background: '#4CAF50',
-                        color: '#ffffff',
-                        padding: '1rem 1.5rem',
-                        borderRadius: '1rem',
-                        border: 'none',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        boxShadow: '0 4px 15px rgba(0,0,0,0.2)',
-                        zIndex: 100,
-                    }}
-                    onClick={handleResetQuestions}
-                    disabled={isLoading}
-                >
-                    {isLoading ? 'Generando...' : 'Restablecer preguntas'}
-                </motion.button>
-            )}
-
+            
             {isCardVisible && (
                 <div className={styles.modalOverlay}>
                     <AnimatePresence mode="wait">
