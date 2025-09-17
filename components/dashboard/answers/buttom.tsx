@@ -12,7 +12,19 @@ import Card4 from './Card4';
 import Card5 from './Card5';
 import Card6 from './Card6';
 
-const cards = [Card1, Card2, Card3, Card4, Card5, Card6];
+// Define a type for the props that each card component should accept.
+// This is the key to fixing the type error.
+type CardComponentProps = {
+    onClose: () => void;
+    onSkip: () => Promise<void>;
+    question: any; // Use a more specific type if possible, e.g., 'QuestionType'
+    questionsLeft: number;
+};
+
+// Define a type for the card components themselves.
+type CardComponentType = React.ComponentType<CardComponentProps>;
+
+const cards: CardComponentType[] = [Card1, Card2, Card3, Card4, Card5, Card6];
 const API_URL = '/api/daily-question';
 
 export default function FloatingButtom() {
@@ -22,40 +34,43 @@ export default function FloatingButtom() {
     const [questionsStack, setQuestionsStack] = useState([]);
     const [currentQuestion, setCurrentQuestion] = useState(null);
     const [isCardVisible, setIsCardVisible] = useState(false);
-    const [currentCardComponent, setCurrentCardComponent] = useState(null);
+    
+    // Explicitly type the state variable to ensure it's a component that accepts our props.
+    const [currentCardComponent, setCurrentCardComponent] = useState<CardComponentType | null>(null);
 
     const primaryPurple = '#5C2D91';
     const textColorLight = '#ffffff';
 
     const fetchQuestion = useCallback(async () => {
-        if (!isLoaded || !user) {
-            return;
-        }
+    if (!isLoaded || !user) {
+        return;
+    }
 
-        let url = `${API_URL}?userId=${user.id}`;
+    let url = `${API_URL}?userId=${user.id}`;
+    
+    try {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('Error al cargar la pregunta.');
         
-        try {
-            const response = await fetch(url);
-            if (!response.ok) throw new Error('Error al cargar la pregunta.');
-            const data = await response.json();
+        // This is the corrected line:
+        const data = await response.json();
 
-            if (data.questions && data.questions.length > 0) {
-                setQuestionsStack(data.questions);
-                setCurrentQuestion(data.questions[0]);
-                setQuestionsLeft(data.questions.length - 1);
-                const newCardIndex = Math.floor(Math.random() * cards.length);
-                //@ts-ignore
-                setCurrentCardComponent(() => cards[newCardIndex]);
-            } else {
-                setQuestionsStack([]);
-                setCurrentQuestion(null);
-                setQuestionsLeft(0);
-                setIsCardVisible(false);
-            }
-        } catch (error) {
-            console.error('Failed to fetch daily question:', error);
+        if (data.questions && data.questions.length > 0) {
+            setQuestionsStack(data.questions);
+            setCurrentQuestion(data.questions[0]);
+            setQuestionsLeft(data.questions.length - 1);
+            const newCardIndex = Math.floor(Math.random() * cards.length);
+            setCurrentCardComponent(() => cards[newCardIndex]);
+        } else {
+            setQuestionsStack([]);
+            setCurrentQuestion(null);
+            setQuestionsLeft(0);
+            setIsCardVisible(false);
         }
-    }, [isLoaded, user]);
+    } catch (error) {
+        console.error('Failed to fetch daily question:', error);
+    }
+}, [isLoaded, user]);
 
     useEffect(() => {
         if (isLoaded && user) {
@@ -75,7 +90,8 @@ export default function FloatingButtom() {
         if (remainingQuestions.length > 0) {
             setCurrentQuestion(remainingQuestions[0]);
             const newCardIndex = Math.floor(Math.random() * cards.length);
-            //@ts-ignore
+            
+            // The type is now correctly handled.
             setCurrentCardComponent(() => cards[newCardIndex]);
         } else {
             setCurrentQuestion(null);
@@ -179,8 +195,13 @@ export default function FloatingButtom() {
                                 animate={{ opacity: 1, scale: 1 }}
                                 exit={{ opacity: 0, scale: 0.8 }}
                                 transition={{ duration: 0.3 }}
-                          >
-                             <CardComponent onClose={handleHideCard} onSkip={handleNextQuestion} question={currentQuestion} questionsLeft={questionsLeft} />
+                            >
+                               <CardComponent 
+                                   onClose={handleHideCard} 
+                                   onSkip={handleNextQuestion} 
+                                   question={currentQuestion} 
+                                   questionsLeft={questionsLeft} 
+                               />
                             </motion.div>
                         )}
                     </AnimatePresence>
