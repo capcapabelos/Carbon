@@ -18,7 +18,7 @@ interface CardProps {
 
 const randomThaliaPhrase = () => {
   const phrases = [
-  'Ciro is analyzing...',
+    'Ciro is analyzing...',
     'Ciro is wondering...',
     'Ciro is questioning...',
     'Ciro is curious about...',
@@ -35,15 +35,9 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
 
   const thaliaPhrase = useMemo(randomThaliaPhrase, []);
 
-  // Define los colores para el gradiente interno
-  const startGradientColor = '#A5C1F0'; // Un azul muy claro y suave
-  const midGradientColor = '#C1D8F5'; // Un azul aún más suave para la transición
-  const endCardColor = darkMode ? '#1A1A1A' : '#ffffff'; // Color del fondo del card (blanco o negro)
-
-  // Lógica condicional para aplicar el estilo de fondo
-  const backgroundStyle = darkMode 
-    ? { background: endCardColor } 
-    : { background: `linear-gradient(to bottom, ${startGradientColor} 0%, ${midGradientColor} 10%, ${endCardColor} 30%)` };
+  const startGradientColor = '#A5C1F0';
+  const midGradientColor = '#C1D8F5';
+  const endCardColor = darkMode ? '#1A1A1A' : '#ffffff';
 
   const textColor = darkMode ? '#ffffff' : '#222222';
   const inputBackground = darkMode ? '#222222' : '#f0f0f0';
@@ -53,48 +47,48 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
   const handleSave = async () => {
     // ... (rest of your existing code for handleSave)
     if (!user || !user.id) {
-        alert('Error: No se encontró el usuario. No se puede guardar.');
-        return;
+      alert('Error: No se encontró el usuario. No se puede guardar.');
+      return;
+    }
+    if (!answer.trim()) {
+      onSkip();
+      return;
+    }
+  
+    setIsLoading(true);
+    setIsSuccess(false);
+  
+    try {
+      const payload = {
+        userId: user.id,
+        storeKey: 'purple',
+        question: question,
+        answer: answer.trim(),
+      };
+  
+      const response = await fetch('/api/brain-processor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+  
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
       }
-      if (!answer.trim()) {
+  
+      setIsLoading(false);
+      setIsSuccess(true);
+      
+      setTimeout(() => {
         onSkip();
-        return;
-      }
+      }, 1000);
   
-      setIsLoading(true);
-      setIsSuccess(false);
-  
-      try {
-        const payload = {
-          userId: user.id,
-          storeKey: 'purple', // Updated storeKey for Thalía
-          question: question,
-          answer: answer.trim(),
-        };
-  
-        const response = await fetch('/api/brain-processor', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-  
-        if (!response.ok) {
-          throw new Error(`HTTP error! status: ${response.status}`);
-        }
-  
-        setIsLoading(false);
-        setIsSuccess(true);
-        
-        setTimeout(() => {
-          onSkip();
-        }, 1000);
-  
-      } catch (error) {
-        console.error('Error al guardar la respuesta:', error);
-        setIsLoading(false);
-        alert('Hubo un error al guardar la respuesta. Inténtalo de nuevo.');
-        onSkip();
-      }
+    } catch (error) {
+      console.error('Error al guardar la respuesta:', error);
+      setIsLoading(false);
+      alert('Hubo un error al guardar la respuesta. Inténtalo de nuevo.');
+      onSkip();
+    }
   };
 
   return (
@@ -105,10 +99,10 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
       transition={{ duration: 0.3 }}
       className={styles.modalContent}
       style={{
-        ...backgroundStyle,
+        background: endCardColor, // ¡Importante! El fondo base ahora es un color sólido
         color: textColor,
         padding: '2rem',
-        paddingTop: '6rem', // Espacio suficiente para el gradiente
+        paddingTop: '6rem',
         borderRadius: '1rem',
         boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
         width: '90%',
@@ -119,8 +113,31 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
         flexDirection: 'column',
         gap: '1.5rem',
         position: 'relative',
+        overflow: 'hidden' // Previene que el gradiente animado se desborde
       }}
     >
+      {/* Nuevo motion.div para el gradiente animado
+        Solo se renderiza si no es modo oscuro
+      */}
+      {!darkMode && (
+        <motion.div
+          initial={{ opacity: 0, y: '-100%' }} // Comienza invisible y fuera de la vista
+          animate={{ opacity: 1, y: '0%' }} // Se vuelve visible y se desliza a su posición
+          transition={{ duration: 0.8, ease: "easeOut" }} // Animación suave
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            width: '100%',
+            height: '100%',
+            background: `linear-gradient(to bottom, ${startGradientColor} 0%, ${midGradientColor} 10%, ${endCardColor} 30%)`,
+            zIndex: -1, // Se coloca detrás del contenido del card
+            borderRadius: '1rem',
+          }}
+        />
+      )}
+      
+      {/* Resto del contenido del card sin cambios */}
       <div style={{ position: 'absolute', top: '1rem', left: '1rem', right: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <button
           onClick={onClose}

@@ -13,7 +13,6 @@ import Card5 from './Card5';
 import Card6 from './Card6';
 
 // Define a type for the props that each card component should accept.
-// This is the key to fixing the type error.
 type CardComponentProps = {
     onClose: () => void;
     onSkip: () => Promise<void>;
@@ -31,8 +30,8 @@ export default function FloatingButtom() {
     const { darkMode } = useDarkMode();
     const { user, isLoaded } = useUser();
     const [questionsLeft, setQuestionsLeft] = useState(0);
-    const [questionsStack, setQuestionsStack] = useState([]);
-    const [currentQuestion, setCurrentQuestion] = useState(null);
+    const [questionsStack, setQuestionsStack] = useState<string[]>([]);
+    const [currentQuestion, setCurrentQuestion] = useState<string | null>(null);
     const [isCardVisible, setIsCardVisible] = useState(false);
     
     // Explicitly type the state variable to ensure it's a component that accepts our props.
@@ -42,35 +41,59 @@ export default function FloatingButtom() {
     const textColorLight = '#ffffff';
 
     const fetchQuestion = useCallback(async () => {
-    if (!isLoaded || !user) {
-        return;
-    }
-
-    let url = `${API_URL}?userId=${user.id}`;
-    
-    try {
-        const response = await fetch(url);
-        if (!response.ok) throw new Error('Error al cargar la pregunta.');
-        
-        // This is the corrected line:
-        const data = await response.json();
-
-        if (data.questions && data.questions.length > 0) {
-            setQuestionsStack(data.questions);
-            setCurrentQuestion(data.questions[0]);
-            setQuestionsLeft(data.questions.length - 1);
-            const newCardIndex = Math.floor(Math.random() * cards.length);
-            setCurrentCardComponent(() => cards[newCardIndex]);
-        } else {
-            setQuestionsStack([]);
-            setCurrentQuestion(null);
-            setQuestionsLeft(0);
-            setIsCardVisible(false);
+        if (!isLoaded || !user) {
+            return;
         }
-    } catch (error) {
-        console.error('Failed to fetch daily question:', error);
-    }
-}, [isLoaded, user]);
+
+        let url = `${API_URL}?userId=${user.id}`;
+        
+        try {
+            const response = await fetch(url);
+            if (!response.ok) throw new Error('Error al cargar la pregunta.');
+            
+            const data = await response.json();
+
+            if (data.questions && data.questions.length > 0) {
+                // Lógica de persistencia con localStorage
+                const savedQuestion = localStorage.getItem('currentQuestion');
+                const savedCardIndex = localStorage.getItem('currentCardIndex');
+                
+                let questionToSet = data.questions[0];
+                let cardIndexToSet = Math.floor(Math.random() * cards.length);
+                let remainingCount = data.questions.length - 1;
+
+                if (savedQuestion && data.questions.includes(savedQuestion) && savedCardIndex !== null) {
+                    // Si la pregunta guardada existe en la pila, la usamos y recuperamos el índice de la tarjeta
+                    questionToSet = savedQuestion;
+                    cardIndexToSet = parseInt(savedCardIndex, 10);
+                    const questionIndex = data.questions.indexOf(savedQuestion);
+                    // Asegurarse de que el stack comience desde la pregunta guardada
+                    setQuestionsStack(data.questions.slice(questionIndex));
+                    remainingCount = data.questions.length - 1 - questionIndex;
+                } else {
+                    // Si no hay datos guardados o la pregunta ya no está, usamos la primera de la pila y generamos un nuevo índice
+                    localStorage.setItem('currentQuestion', questionToSet);
+                    localStorage.setItem('currentCardIndex', cardIndexToSet.toString());
+                    setQuestionsStack(data.questions);
+                }
+
+                setCurrentQuestion(questionToSet);
+                setCurrentCardComponent(() => cards[cardIndexToSet]);
+                setQuestionsLeft(remainingCount);
+
+            } else {
+                setQuestionsStack([]);
+                setCurrentQuestion(null);
+                setQuestionsLeft(0);
+                setIsCardVisible(false);
+                // Limpiar localStorage si no hay preguntas pendientes
+                localStorage.removeItem('currentQuestion');
+                localStorage.removeItem('currentCardIndex');
+            }
+        } catch (error) {
+            console.error('Failed to fetch daily question:', error);
+        }
+    }, [isLoaded, user]);
 
     useEffect(() => {
         if (isLoaded && user) {
@@ -83,6 +106,10 @@ export default function FloatingButtom() {
     };
 
     const handleNextQuestion = async () => {
+        // Al pasar a la siguiente pregunta, eliminamos los datos de la pregunta actual del localStorage
+        localStorage.removeItem('currentQuestion');
+        localStorage.removeItem('currentCardIndex');
+
         const remainingQuestions = questionsStack.slice(1);
         setQuestionsStack(remainingQuestions);
         setQuestionsLeft(remainingQuestions.length);
@@ -90,9 +117,11 @@ export default function FloatingButtom() {
         if (remainingQuestions.length > 0) {
             setCurrentQuestion(remainingQuestions[0]);
             const newCardIndex = Math.floor(Math.random() * cards.length);
-            
-            // The type is now correctly handled.
             setCurrentCardComponent(() => cards[newCardIndex]);
+            
+            // Guardamos la nueva pregunta y el nuevo índice en localStorage
+            localStorage.setItem('currentQuestion', remainingQuestions[0]);
+            localStorage.setItem('currentCardIndex', newCardIndex.toString());
         } else {
             setCurrentQuestion(null);
             setIsCardVisible(false);
@@ -197,11 +226,11 @@ export default function FloatingButtom() {
                                 transition={{ duration: 0.3 }}
                             >
                                <CardComponent 
-                                   onClose={handleHideCard} 
-                                   onSkip={handleNextQuestion} 
-                                   question={currentQuestion} 
-                                   questionsLeft={questionsLeft} 
-                               />
+                                    onClose={handleHideCard} 
+                                    onSkip={handleNextQuestion} 
+                                    question={currentQuestion} 
+                                    questionsLeft={questionsLeft} 
+                                />
                             </motion.div>
                         )}
                     </AnimatePresence>

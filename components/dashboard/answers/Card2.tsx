@@ -40,11 +40,6 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
   const midGradientColor = '#F2E8D5'; // Un naranja más suave para la transición
   const endCardColor = darkMode ? '#1A1A1A' : '#ffffff'; // Color del fondo del card (blanco o negro)
   
-  // Lógica condicional para aplicar el estilo de fondo
-  const backgroundStyle = darkMode 
-    ? { background: endCardColor } 
-    : { background: `linear-gradient(to bottom, ${startGradientColor} 0%, ${midGradientColor} 10%, ${endCardColor} 30%)` };
-
   const textColor = darkMode ? '#ffffff' : '#222222';
   const inputBackground = darkMode ? '#222222' : '#f0f0f0';
   const inputBorder = darkMode ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(0,0,0,0.1)';
@@ -105,10 +100,10 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
       transition={{ duration: 0.3 }}
       className={styles.modalContent}
       style={{
-        ...backgroundStyle,
+        background: endCardColor, // Fondo sólido para el card
         color: textColor,
         padding: '2rem',
-        paddingTop: '6rem', // Espacio suficiente para el gradiente
+        paddingTop: '6rem',
         borderRadius: '1rem',
         boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
         width: '90%',
@@ -119,8 +114,29 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
         flexDirection: 'column',
         gap: '1.5rem',
         position: 'relative',
+        overflow: 'hidden' // Oculta el desbordamiento del gradiente al animar
       }}
     >
+      {/* Nuevo motion.div para el gradiente animado */}
+      {!darkMode && (
+        <motion.div
+          initial={{ opacity: 0, y: '-100%' }} // Comienza invisible y por encima del card
+          animate={{ opacity: 1, y: '0%' }} // Se desliza hacia abajo y se hace visible
+          transition={{ duration: 0.8, ease: "easeOut" }} // Animación suave
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            width: '100%',
+            height: '100%',
+            background: `linear-gradient(to bottom, ${startGradientColor} 0%, ${midGradientColor} 10%, ${endCardColor} 30%)`,
+            zIndex: -1, // Coloca el gradiente detrás del contenido
+            borderRadius: '1rem',
+          }}
+        />
+      )}
+      
+      {/* Contenido del card */}
       <div style={{ position: 'absolute', top: '1rem', left: '1rem', right: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <button
           onClick={onClose}

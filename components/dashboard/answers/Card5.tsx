@@ -40,11 +40,6 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
   const midGradientColor = '#D4C4F0'; // Un morado más suave para la transición
   const endCardColor = darkMode ? '#1A1A1A' : '#ffffff'; // Color del fondo del card (blanco o negro)
   
-  // Lógica condicional para aplicar el estilo de fondo
-  const backgroundStyle = darkMode 
-    ? { background: endCardColor } 
-    : { background: `linear-gradient(to bottom, ${startGradientColor} 0%, ${midGradientColor} 10%, ${endCardColor} 30%)` };
-
   const textColor = darkMode ? '#ffffff' : '#222222';
   const inputBackground = darkMode ? '#222222' : '#f0f0f0';
   const inputBorder = darkMode ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(0,0,0,0.1)';
@@ -67,7 +62,7 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
       try {
         const payload = {
           userId: user.id,
-          storeKey: 'purple', // Updated storeKey for Thalía
+          storeKey: 'purple',
           question: question,
           answer: answer.trim(),
         };
@@ -105,10 +100,10 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
       transition={{ duration: 0.3 }}
       className={styles.modalContent}
       style={{
-        ...backgroundStyle,
+        background: endCardColor, // Fondo base sólido para el card
         color: textColor,
         padding: '2rem',
-        paddingTop: '6rem', // Espacio suficiente para el gradiente
+        paddingTop: '6rem',
         borderRadius: '1rem',
         boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
         width: '90%',
@@ -119,8 +114,29 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
         flexDirection: 'column',
         gap: '1.5rem',
         position: 'relative',
+        overflow: 'hidden' // Oculta cualquier desbordamiento de la animación
       }}
     >
+      {/* Nueva capa de gradiente con animación */}
+      {!darkMode && (
+        <motion.div
+          initial={{ opacity: 0, y: '-100%' }} // Comienza invisible y fuera de la vista
+          animate={{ opacity: 1, y: '0%' }} // Se desliza hacia abajo y se hace visible
+          transition={{ duration: 0.8, ease: "easeOut" }} // Animación suave
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            width: '100%',
+            height: '100%',
+            background: `linear-gradient(to bottom, ${startGradientColor} 0%, ${midGradientColor} 10%, ${endCardColor} 30%)`,
+            zIndex: -1, // Se coloca detrás del contenido
+            borderRadius: '1rem',
+          }}
+        />
+      )}
+      
+      {/* Contenido del card */}
       <div style={{ position: 'absolute', top: '1rem', left: '1rem', right: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <button
           onClick={onClose}
