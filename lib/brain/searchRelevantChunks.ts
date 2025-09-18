@@ -1,39 +1,31 @@
 import OpenAI from 'openai';
-import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que esta ruta sea correcta para tu supabaseAdmin
-
-// Importa ChunkWithVector y SearchResult desde lib/ai/types.ts
-import type { ChunkWithVector, SearchResult } from '@/lib/ai/types'; 
-
-// Importa la función generateEmbeddings desde saveEmbedding.ts
-// para usarla si no se proporciona un embedding de query directamente.
-import { generateEmbeddings } from './saveEmbedding'; 
+import supabaseAdmin from '@/lib/db/client';
+import type { ChunkWithVector, SearchResult } from '@/lib/ai/types';
+import { generateEmbeddings } from './saveEmbedding';
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY!,
 });
 
-// ⭐⭐⭐ MODIFICACIÓN QUIRÚRGICA ⭐⭐⭐
 type SearchInput = {
   userId: string;
   assistantId: string;
   query: string;
-  queryEmbedding?: number[]; // Campo opcional para el embedding pre-calculado
+  queryEmbedding?: number[];
   topK?: number;
   similarityThreshold?: number;
-  allowedTypes?: ('text' | 'link' | 'file' | 'tool_definition' | string)[]; // ✅ Añadido 'tool_definition' y `string` para flexibilidad
+  allowedTypes?: ('text' | 'link' | 'file' | 'tool_definition' | string)[];
 };
 
 export async function searchRelevantChunks({
   userId,
   assistantId,
   query,
-  queryEmbedding: providedQueryEmbedding, // Renombra para evitar conflicto con el parámetro
+  queryEmbedding: providedQueryEmbedding,
   topK = 2,
-  similarityThreshold = 0.10, // Valor por defecto
-  // `allowedTypes` por defecto incluye 'tool_definition' para búsquedas generales
-  allowedTypes = ['text', 'link', 'file', 'tool_definition'], 
+  similarityThreshold = 0.10,
+  allowedTypes = ['text', 'link', 'file', 'tool_definition'],
 }: SearchInput): Promise<SearchResult> {
-  // --- Validación de la consulta (mínimo de 3 caracteres) ---
   if (!query || query.length < 3) {
     console.log('🔍 Consulta demasiado corta para búsqueda de embeddings.');
     return { chunks: [], queryEmbedding: [] };
@@ -41,14 +33,13 @@ export async function searchRelevantChunks({
 
   let queryEmbedding: number[];
 
-  // --- Lógica para usar el embedding proporcionado o generarlo ---
   if (providedQueryEmbedding && providedQueryEmbedding.length > 0) {
     queryEmbedding = providedQueryEmbedding;
     console.log('🔍 Usando embedding de consulta proporcionado.');
   } else {
     console.log('🔍 Generando embedding para la consulta del usuario...');
     const embeddingRes = await openai.embeddings.create({
-      model: 'text-embedding-3-small', // Asegúrate de usar el mismo modelo que para guardar los embeddings
+      model: 'text-embedding-3-small',
       input: query,
     });
     queryEmbedding = embeddingRes.data[0].embedding;
@@ -57,36 +48,50 @@ export async function searchRelevantChunks({
   console.log('🔍 Iniciando búsqueda en brain_embeddings con parámetros:', {
     userId,
     assistantId,
-    query: query.slice(0, 50) + '...', // Preview de la query
+    query: query.slice(0, 50) + '...',
     topK,
     similarityThreshold,
     allowedTypes,
   });
 
-  const limitForSearch = topK * 3 + 2; // Recuperar más de lo necesario para un filtrado robusto
+  const limitForSearch = topK * 3 + 2;
 
-  // --- Llamada a la función RPC de Supabase ---
-  const { data: rows, error } = await supabaseAdmin.rpc(
-    'match_brain_embeddings',
-    {
-      query_embedding: queryEmbedding,
-      match_user_id: userId,
-      match_assistant_id: assistantId,
-      match_limit: limitForSearch
-      // No necesitamos pasar 'allowedTypes' a RPC si no está en la definición de la función SQL
-      // El filtrado por tipo se hará en el código JS después de la llamada RPC.
+  // --- LÓGICA DE REINTENTO IMPLEMENTADA ---
+  const MAX_RETRIES = 3;
+  const BASE_DELAY_MS = 100;
+  let rows: any[] | null = null;
+  let error: any = null;
+
+  for (let i = 0; i < MAX_RETRIES; i++) {
+    ({ data: rows, error } = await supabaseAdmin.rpc(
+      'match_brain_embeddings',
+      {
+        query_embedding: queryEmbedding,
+        match_user_id: userId,
+        match_assistant_id: assistantId,
+        match_limit: limitForSearch,
+      }
+    ));
+
+    if (!error) {
+      break; // Éxito, sal del bucle.
     }
-  );
+
+    console.warn(`⚠️ Intento ${i + 1} fallido: ${error.message}. Reintentando...`);
+    if (i < MAX_RETRIES - 1) {
+      const delay = BASE_DELAY_MS * Math.pow(2, i);
+      await new Promise(res => setTimeout(res, delay));
+    }
+  }
 
   if (error) {
     console.error('❌ Error al buscar chunks relevantes en Supabase DB (RPC):', error);
-    throw new Error(`Failed to search relevant chunks: ${error.message}`);
+    throw new Error(`Failed to search relevant chunks after ${MAX_RETRIES} retries: ${error.message}`);
   }
 
-  // ⭐⭐⭐ MODIFICACIÓN QUIRÚRGICA ⭐⭐⭐
   // --- Mapear datos de la fila a ChunkWithVector (incluyendo metadata) ---
   const rawChunks: ChunkWithVector[] = (rows || []).map((row: any) => ({
-    document_id: row.document_id, // Esto seguirá siendo un UUID
+    document_id: row.document_id,
     content: row.content,
     similarity: row.similarity,
     embedding: row.embedding,
@@ -94,7 +99,7 @@ export async function searchRelevantChunks({
     category: row.category,
     source: row.source,
     estimated_tokens: row.estimated_tokens,
-    metadata: row.metadata, // ✅ CRÍTICO: Mapea el campo metadata
+    metadata: row.metadata,
   }));
 
   console.log(`✅ Recuperados ${rawChunks.length} chunks brutos de la DB.`);
@@ -102,7 +107,7 @@ export async function searchRelevantChunks({
   // --- Filtrado por similitud y tipos permitidos ---
   let filteredChunks = rawChunks.filter((chunk: ChunkWithVector) => {
     const passesSimilarity = chunk.similarity >= similarityThreshold;
-    const passesType = allowedTypes.includes(chunk.type); // Ahora `chunk.type` ya es compatible con `allowedTypes` sin `as any` si los types están bien.
+    const passesType = allowedTypes.includes(chunk.type);
 
     if (!passesSimilarity) {
       console.log(`DEBUG: Filtrando chunk (similitud baja): ID=${chunk.document_id}, Sim=${chunk.similarity.toFixed(2)} < Umbral=${similarityThreshold.toFixed(2)}`);
@@ -127,11 +132,11 @@ export async function searchRelevantChunks({
 
   // --- Selección de los topK chunks únicos ---
   const finalChunks: ChunkWithVector[] = [];
-  const seenContent = new Set<string>(); // Para asegurar unicidad basada en el contenido
+  const seenContent = new Set<string>();
 
   for (const chunk of filteredChunks) {
     if (finalChunks.length >= topK) {
-      break; 
+      break;
     }
 
     if (!seenContent.has(chunk.content)) {
@@ -147,6 +152,6 @@ export async function searchRelevantChunks({
 
   return {
     chunks: finalChunks,
-    queryEmbedding: queryEmbedding // Devuelve el embedding usado
+    queryEmbedding: queryEmbedding
   };
 }

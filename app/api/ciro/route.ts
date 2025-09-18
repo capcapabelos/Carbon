@@ -1,4 +1,3 @@
-// app/api/ciro/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { askCiro } from '@/lib/ai/clients/askCiro';
 import { detectCiroIntent } from '@/lib/ai/intent/ciro';
@@ -6,7 +5,7 @@ import supabaseAdmin from '@/lib/db/client';
 
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
 import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
-import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
+import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools'; // <-- ¡Esta es la línea que falta!
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
 import type { ActionModalState } from '@/lib/ai/types';
@@ -41,25 +40,51 @@ interface AssistantSettings {
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
-// Función para resumir la intención del prompt actual
-async function generateCurrentQuerySummary(query: string): Promise<string> {
+/**
+ * Función centralizada para generar resúmenes del historial y la consulta actual.
+ * Esto evita la fragmentación de la lógica y asegura la coherencia.
+ */
+async function generateContextualSummary(history: ChatMessage[], currentPrompt: string): Promise<{ historical: string; current: string }> {
+    const messagesToSummarize = history.map(msg => `${msg.role}: ${
+        typeof msg.content === 'string' ? msg.content : msg.content.map(p => p.type === 'text' ? p.text : `[${p.type}]`).join(' ')
+    }`).join('\n');
+
     const summaryPrompt = `
-        Eres un resumidor de intenciones experto. Tu única tarea es examinar la siguiente consulta del usuario y generar un resumen extremadamente conciso de lo que el usuario está pidiendo o intentando hacer. No añadas preámbulos, no te refieras a ti mismo, y no incluyas el texto literal. El resumen debe ser muy corto y directo, sin mencionar el pasado.
+        Eres un resumidor de conversaciones experto. Analiza el historial de la conversación que se te ha proporcionado, y luego la última consulta del usuario.
+        Tu tarea es generar un resumen separado para ambos: un "Resumen Histórico" y un "Resumen de la Intención Actual".
 
-        Ejemplo 1:
-        Consulta: "Hola"
-        Resumen: "El usuario ha saludado."
+        **Resumen Histórico:** Debe ser una descripción narrativa de lo que ha sucedido hasta ahora. Usa frases como "El usuario saludó" o "El usuario preguntó cómo estaba". No incluyas la consulta más reciente. Si el historial es corto, simplemente indica lo que ha sucedido.
+        
+        **Resumen de la Intención Actual:** Debe ser una descripción muy concisa de la intención del último mensaje del usuario, sin mencionar el pasado. Usa frases como "El usuario pregunta por mi edad".
 
-        Ejemplo 2:
-        Consulta: "¿Cómo estás?"
-        Resumen: "El usuario pregunta cómo estoy."
+        ---
+        Ejemplo:
+        Historial:
+        user: hola
+        assistant: Hola. ¿Cómo puedo ayudarte?
+        user: como estas
 
-        Ejemplo 3:
-        Consulta: "¿Cuál es tu edad?"
-        Resumen: "El usuario pregunta por mi edad."
+        Respuesta esperada:
+        Resumen Histórico: El usuario ya ha saludado y me ha preguntado cómo estoy.
+        Resumen de la Intención Actual: El usuario me pregunta por mi nombre.
 
-        Consulta actual: "${query}"
-        Resumen:
+        ---
+        Historial:
+        user: ¿cuantos años tienes?
+        
+        Respuesta esperada:
+        Resumen Histórico: El usuario me ha preguntado mi edad.
+        Resumen de la Intención Actual: El usuario me pregunta mi edad.
+
+        ---
+        A continuación, el historial actual:
+        ${messagesToSummarize}
+
+        Y la última consulta del usuario: "${currentPrompt}"
+
+        Responde en el siguiente formato, sin preámbulos:
+        Resumen Histórico:
+        Resumen de la Intención Actual:
     `;
 
     try {
@@ -67,13 +92,21 @@ async function generateCurrentQuerySummary(query: string): Promise<string> {
             model: 'gpt-3.5-turbo',
             messages: [{ role: 'user', content: summaryPrompt }],
             temperature: 0.3,
-            max_tokens: 150,
+            max_tokens: 250,
             stream: false,
         });
-        return response.choices[0]?.message?.content?.trim() || '';
+
+        const fullSummary = response.choices[0]?.message?.content?.trim() || '';
+        const historicalMatch = fullSummary.match(/Resumen Histórico: (.+)/);
+        const currentMatch = fullSummary.match(/Resumen de la Intención Actual: (.+)/);
+
+        return {
+            historical: historicalMatch ? historicalMatch[1].trim() : '',
+            current: currentMatch ? currentMatch[1].trim() : '',
+        };
     } catch (error) {
-        console.error('❌ Error al generar el resumen de la consulta actual:', error);
-        return '';
+        console.error('❌ Error al generar el resumen contextual:', error);
+        return { historical: '', current: '' };
     }
 }
 
@@ -106,20 +139,52 @@ export async function POST(req: NextRequest) {
         }
     }
 
+    // --- LÓGICA DE PREPARACIÓN DE CONTEXTO ---
+    const processedClientHistory: SummarizeMessage[] = history
+        ? history
+            .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
+            .map((msg: ChatMessage) => {
+                let textContent: string;
+                if (Array.isArray(msg.content)) {
+                    const textPart = msg.content.find((part): part is { type: 'text', text: string } => part.type === 'text');
+                    textContent = textPart ? textPart.text : '';
+                } else {
+                    textContent = msg.content;
+                }
+                return {
+                    role: msg.role === 'user' ? 'user' : 'assistant',
+                    content: textContent,
+                };
+            })
+        : [];
+    
+    // Llamar a la nueva función de resumen combinada.
+    const { historical: conversationSummary, current: currentQuerySummary } = await generateContextualSummary(processedClientHistory, effectivePrompt);
+    console.log('✅ Resumen contextual generado - Histórico:', conversationSummary);
+    console.log('✅ Resumen contextual generado - Actual:', currentQuerySummary);
+
+    // Mapear el historial resumido a un formato compatible con ChatMessage
+    const finalHistoryForLLM: ChatMessage[] = [];
+    if (conversationSummary.length > 0) {
+        finalHistoryForLLM.push({
+            role: 'assistant',
+            content: `Conciencia Interna: Resumen del historial de la conversación: ${conversationSummary}.`
+        });
+    }
+
     const intent = await detectCiroIntent(effectivePrompt, true);
     
     // --- LÓGICA DE FAST-PATH E INTENCIONES SIMPLES ---
     if (intent.intent === 'conversational' || intent.intent === 'fast_question' || isModalConfirmation || isModalCancelled) {
         console.log(`ℹ️ Intención detectada como '${intent.intent}'. Respondiendo de forma rápida.`);
         
-        // No hay necesidad de buscar en el brain ni de seleccionar herramientas
         try {
             const responseFromCiro = await askCiro(
                 effectivePrompt,
                 intent,
                 userId,
-                [],
-                "",
+                finalHistoryForLLM,
+                currentQuerySummary,
                 files,
                 [],
                 isModalConfirmation,
@@ -168,40 +233,6 @@ export async function POST(req: NextRequest) {
         console.error('❌ Error general al intentar obtener assistant_settings para Ciro:', err);
     }
     
-    const processedClientHistory: SummarizeMessage[] = history
-        ? history
-            .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
-            .map((msg: ChatMessage) => {
-                let textContent: string;
-                if (Array.isArray(msg.content)) {
-                    const textPart = msg.content.find((part): part is { type: 'text', text: string } => part.type === 'text');
-                    textContent = textPart ? textPart.text : '';
-                } else {
-                    textContent = msg.content;
-                }
-                return {
-                    role: msg.role === 'user' ? 'user' : 'assistant',
-                    content: textContent,
-                };
-            })
-        : [];
-    
-    let finalHistoryForLLM: ChatMessage[] = [];
-    let conversationSummary = '';
-
-    const olderHistoryToSummarize = processedClientHistory.slice(0, -1);
-    if (olderHistoryToSummarize.length > 0) {
-        const summarizedOlderHistory = await summarizeChatHistory(olderHistoryToSummarize);
-        console.log('✅ API: Historial ANTIGUO resumido para Ciro:', summarizedOlderHistory);
-        conversationSummary = summarizedOlderHistory[0]?.content || '';
-        finalHistoryForLLM = summarizedOlderHistory;
-    } else {
-        console.log('✅ API: El historial es de un solo mensaje. No se requiere resumen para el historial.');
-    }
-    
-    const currentQuerySummary = await generateCurrentQuerySummary(effectivePrompt);
-    console.log('✅ API: Resumen de la consulta actual generado:', currentQuerySummary);
-
     const chatHistoryLength = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
 
     let toolsToSend: Tool[] = [];
@@ -239,10 +270,9 @@ export async function POST(req: NextRequest) {
         console.log(`✅ API: El prompt literal del usuario "${effectivePrompt}" ha sido reemplazado por un resumen situacional.`);
     } else {
         console.warn('⚠️ Fallo al obtener el prompt del brain:', brainPromiseResult.reason);
-        // Fallback robusto en caso de fallo del brain
         finalUserPrompt = effectivePrompt;
     }
-//@ts-ignore
+    //@ts-ignore
     if (toolsToSend.length === 0 && intent.intent !== 'conversational' && intent.intent !== 'fast_question') {
         console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
     }
@@ -253,7 +283,7 @@ export async function POST(req: NextRequest) {
             intent,
             userId,
             finalHistoryForLLM,
-            "",
+            currentQuerySummary,
             files,
             toolsToSend,
             isModalConfirmation,
