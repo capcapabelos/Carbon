@@ -3,13 +3,11 @@ import { refineContext } from './refineContext';
 import supabaseAdmin from '@/lib/db/client';
 import { ContentPart, ChatMessage } from '@/lib/ai/types';
 import OpenAI from 'openai';
-
-// Inicializar el cliente de OpenAI si no está ya en askCore
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+import { generateContextualSummary } from '@/lib/ai/utils/summary'; // ⭐ IMPORTACIÓN DE LA FUNCIÓN CENTRALIZADA
 
 type ToneType = 'friendly' | 'professional' | 'playful' | 'direct';
 
-// ⭐ Mapeo de instrucciones de tono por defecto
+// Mapeo de instrucciones de tono por defecto
 const defaultToneInstructions: Record<ToneType, string> = {
     friendly: 'Utiliza un tono cálido y amigable. Responde de manera útil y empática. Solo ofrece o usa herramientas cuando la intención del usuario sea clara y directa para una acción específica. Prioriza la conversación natural y el entendimiento del contexto.',
     professional: 'Use a formal, concise and business-like tone.',
@@ -17,79 +15,9 @@ const defaultToneInstructions: Record<ToneType, string> = {
     direct: 'Be short, clear and to the point.',
 };
 
-// ⭐ Caché en memoria para los chunks del brain
+// Caché en memoria para los chunks del brain
 const brainCache = new Map<string, { chunks: any[]; timestamp: number }>();
 const CACHE_EXPIRY_SECONDS = 300; // 5 minutos de validez para el caché
-
-/**
- * Función centralizada para generar resúmenes del historial y la consulta actual.
- * Esto evita la fragmentación de la lógica y asegura la coherencia.
- */
-async function generateContextualSummary(history: ChatMessage[], currentPrompt: string): Promise<{ historical: string; current: string }> {
-    const messagesToSummarize = history.map(msg => `${msg.role}: ${
-        typeof msg.content === 'string' ? msg.content : msg.content.map(p => p.type === 'text' ? p.text : `[${p.type}]`).join(' ')
-    }`).join('\n');
-
-    const summaryPrompt = `
-        Eres un resumidor de conversaciones experto. Analiza el historial de la conversación que se te ha proporcionado, y luego la última consulta del usuario.
-        Tu tarea es generar un resumen separado para ambos: un "Resumen Histórico" y un "Resumen de la Intención Actual".
-
-        **Resumen Histórico:** Debe ser una descripción narrativa de lo que ha sucedido hasta ahora. Usa frases como "El usuario saludó" o "El usuario preguntó cómo estaba". No incluyas la consulta más reciente. Si el historial es corto, simplemente indica lo que ha sucedido.
-        
-        **Resumen de la Intención Actual:** Debe ser una descripción muy concisa de la intención del último mensaje del usuario, sin mencionar el pasado. Usa frases como "El usuario pregunta por mi edad".
-
-        ---
-        Ejemplo:
-        Historial:
-        user: hola
-        assistant: Hola. ¿Cómo puedo ayudarte?
-        user: como estas
-
-        Respuesta esperada:
-        Resumen Histórico: El usuario ya ha saludado y me ha preguntado cómo estoy.
-        Resumen de la Intención Actual: El usuario me pregunta por mi nombre.
-
-        ---
-        Historial:
-        user: ¿cuantos años tienes?
-        
-        Respuesta esperada:
-        Resumen Histórico: El usuario me ha preguntado mi edad.
-        Resumen de la Intención Actual: El usuario me pregunta mi edad.
-
-        ---
-        A continuación, el historial actual:
-        ${messagesToSummarize}
-
-        Y la última consulta del usuario: "${currentPrompt}"
-
-        Responde en el siguiente formato, sin preámbulos:
-        Resumen Histórico:
-        Resumen de la Intención Actual:
-    `;
-
-    try {
-        const response = await openai.chat.completions.create({
-            model: 'gpt-3.5-turbo',
-            messages: [{ role: 'user', content: summaryPrompt }],
-            temperature: 0.3,
-            max_tokens: 250,
-            stream: false,
-        });
-
-        const fullSummary = response.choices[0]?.message?.content?.trim() || '';
-        const historicalMatch = fullSummary.match(/Resumen Histórico: (.+)/);
-        const currentMatch = fullSummary.match(/Resumen de la Intención Actual: (.+)/);
-
-        return {
-            historical: historicalMatch ? historicalMatch[1].trim() : '',
-            current: currentMatch ? currentMatch[1].trim() : '',
-        };
-    } catch (error) {
-        console.error('❌ Error al generar el resumen contextual:', error);
-        return { historical: '', current: '' };
-    }
-}
 
 export async function getSystemPromptWithBrain({
     assistantId,

@@ -1,15 +1,15 @@
+// api/thalia/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { askThalia } from '@/lib/ai/clients/askThalia';
 import { detectThaliaIntent } from '@/lib/ai/intent/thalia';
 import supabaseAdmin from '@/lib/db/client';
 
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
-import { summarizeChatHistory } from '@/lib/ai/utils/summarizeChatHistory';
-import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools'; // <-- ¡Esta es la línea que falta!
+import { generateContextualSummary } from '@/lib/ai/utils/summary'; // ⭐ IMPORTACIÓN DE LA FUNCIÓN CENTRALIZADA
+import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
 import type { ActionModalState } from '@/lib/ai/types';
-import OpenAI from 'openai';
 
 interface SummarizeMessage {
     role: 'user' | 'assistant';
@@ -38,78 +38,6 @@ interface AssistantSettings {
     detailed: boolean;
 }
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-
-/**
- * Función centralizada para generar resúmenes del historial y la consulta actual.
- * Esto evita la fragmentación de la lógica y asegura la coherencia.
- */
-async function generateContextualSummary(history: ChatMessage[], currentPrompt: string): Promise<{ historical: string; current: string }> {
-    const messagesToSummarize = history.map(msg => `${msg.role}: ${
-        typeof msg.content === 'string' ? msg.content : msg.content.map(p => p.type === 'text' ? p.text : `[${p.type}]`).join(' ')
-    }`).join('\n');
-
-    const summaryPrompt = `
-        Eres un resumidor de conversaciones experto. Analiza el historial de la conversación que se te ha proporcionado, y luego la última consulta del usuario.
-        Tu tarea es generar un resumen separado para ambos: un "Resumen Histórico" y un "Resumen de la Intención Actual".
-
-        **Resumen Histórico:** Debe ser una descripción narrativa de lo que ha sucedido hasta ahora. Usa frases como "El usuario saludó" o "El usuario preguntó cómo estaba". No incluyas la consulta más reciente. Si el historial es corto, simplemente indica lo que ha sucedido.
-        
-        **Resumen de la Intención Actual:** Debe ser una descripción muy concisa de la intención del último mensaje del usuario, sin mencionar el pasado. Usa frases como "El usuario pregunta por mi edad".
-
-        ---
-        Ejemplo:
-        Historial:
-        user: hola
-        assistant: Hola. ¿Cómo puedo ayudarte?
-        user: como estas
-
-        Respuesta esperada:
-        Resumen Histórico: El usuario ya ha saludado y me ha preguntado cómo estoy.
-        Resumen de la Intención Actual: El usuario me pregunta por mi nombre.
-
-        ---
-        Historial:
-        user: ¿cuantos años tienes?
-        
-        Respuesta esperada:
-        Resumen Histórico: El usuario me ha preguntado mi edad.
-        Resumen de la Intención Actual: El usuario me pregunta mi edad.
-
-        ---
-        A continuación, el historial actual:
-        ${messagesToSummarize}
-
-        Y la última consulta del usuario: "${currentPrompt}"
-
-        Responde en el siguiente formato, sin preámbulos:
-        Resumen Histórico:
-        Resumen de la Intención Actual:
-    `;
-
-    try {
-        const response = await openai.chat.completions.create({
-            model: 'gpt-3.5-turbo',
-            messages: [{ role: 'user', content: summaryPrompt }],
-            temperature: 0.3,
-            max_tokens: 250,
-            stream: false,
-        });
-
-        const fullSummary = response.choices[0]?.message?.content?.trim() || '';
-        const historicalMatch = fullSummary.match(/Resumen Histórico: (.+)/);
-        const currentMatch = fullSummary.match(/Resumen de la Intención Actual: (.+)/);
-
-        return {
-            historical: historicalMatch ? historicalMatch[1].trim() : '',
-            current: currentMatch ? currentMatch[1].trim() : '',
-        };
-    } catch (error) {
-        console.error('❌ Error al generar el resumen contextual:', error);
-        return { historical: '', current: '' };
-    }
-}
-
 export async function POST(req: NextRequest) {
     const { prompt, userId, history, files, isModalConfirmation, isModalCancelled, confirmedAction } = await req.json() as ThaliaRequest;
 
@@ -117,7 +45,26 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
     }
 
-    if (!prompt && (!files || files.length === 0) && !isModalConfirmation && !isModalCancelled) {
+    // --- INICIO DE LA MEJORA ---
+    // Manejar la cancelación de forma rápida y concisa, sin embeddings ni búsqueda de tools.
+    if (isModalCancelled) {
+        console.log('✅ Modal cancelado por el usuario. Respondiendo de forma simple y práctica.');
+        
+        const responseText = "Entendido. He cancelado la acción. Estoy aquí para lo que necesites.";
+        const responseStream = new ReadableStream({
+            start(controller) {
+                controller.enqueue(new TextEncoder().encode(responseText));
+                controller.close();
+            }
+        });
+        
+        return new NextResponse(responseStream, {
+            headers: { 'Content-Type': 'text/plain' },
+        });
+    }
+    // --- FIN DE LA MEJORA ---
+
+    if (!prompt && (!files || files.length === 0) && !isModalConfirmation) {
         return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
     }
 
@@ -129,13 +76,6 @@ export async function POST(req: NextRequest) {
             effectivePrompt = `El usuario ha **confirmado** la acción de herramienta que propusiste anteriormente: "${lastAssistantMessage || 'una acción previa'}". La confirmación se realizó con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Tu respuesta debe ser una confirmación ambiciosa, celebrando el éxito de la operación y explicando de forma detallada cómo esta acción contribuirá a los objetivos de análisis de datos y rentabilidad del usuario.`;
         } else {
             effectivePrompt = `El usuario ha confirmado una acción de herramienta con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Genera una confirmación de éxito detallada.`;
-        }
-    } else if (isModalCancelled) {
-        if (history.length >= 2) {
-            const lastAssistantMessage = history[history.length - 2]?.content;
-            effectivePrompt = `El usuario ha **cancelado** la acción de herramienta que propusiste: "${lastAssistantMessage || 'una acción previa'}". Genera una respuesta empática y proactiva reconociendo la cancelación. Ofrece asistencia adicional de manera exhaustiva.`;
-        } else {
-            effectivePrompt = "El usuario ha cancelado la acción de herramienta propuesta. Por favor, genera una respuesta empática y ambiciosa reconociendo la cancelación. No uses la palabra 'problema' ni 'inconveniente'. Ofrece asistencia adicional de forma proactiva y detallada, enfocada en la optimización de las operaciones y la gestión del negocio.";
         }
     }
 
@@ -158,12 +98,11 @@ export async function POST(req: NextRequest) {
             })
         : [];
     
-    // Llamar a la nueva función de resumen combinada.
+    // El resumen contextual se mantiene como primer paso, ahora llamando a la función centralizada.
     const { historical: conversationSummary, current: currentQuerySummary } = await generateContextualSummary(processedClientHistory, effectivePrompt);
     console.log('✅ Resumen contextual generado - Histórico:', conversationSummary);
     console.log('✅ Resumen contextual generado - Actual:', currentQuerySummary);
 
-    // Mapear el historial resumido a un formato compatible con ChatMessage
     const finalHistoryForLLM: ChatMessage[] = [];
     if (conversationSummary.length > 0) {
         finalHistoryForLLM.push({
@@ -175,9 +114,15 @@ export async function POST(req: NextRequest) {
     const intent = await detectThaliaIntent(effectivePrompt, true);
     
     // --- LÓGICA DE FAST-PATH E INTENCIONES SIMPLES ---
-    if (intent.intent === 'conversational' || intent.intent === 'fast_question' || isModalConfirmation || isModalCancelled) {
+    // Las intenciones de acción y las preguntas rápidas usan el fast-path.
+    if (intent.intent === 'fast_question' || intent.intent === 'tool_call' || intent.intent === 'content_generation' || isModalConfirmation) {
         console.log(`ℹ️ Intención detectada como '${intent.intent}'. Respondiendo de forma rápida.`);
         
+        let toolsToSend: Tool[] = [];
+        if (intent.intent === 'tool_call' || intent.intent === 'content_generation') {
+            toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
+        }
+
         try {
             const responseFromThalia = await askThalia(
                 effectivePrompt,
@@ -186,7 +131,7 @@ export async function POST(req: NextRequest) {
                 finalHistoryForLLM,
                 currentQuerySummary,
                 files,
-                [],
+                toolsToSend,
                 isModalConfirmation,
                 isModalCancelled,
                 confirmedAction
@@ -199,7 +144,6 @@ export async function POST(req: NextRequest) {
                     headers: { 'Content-Type': 'text/plain' },
                 });
             }
-
         } catch (err) {
             console.error('❌ Thalia API error en Fast-Path:', err);
             const errorStream = new ReadableStream({
@@ -212,8 +156,9 @@ export async function POST(req: NextRequest) {
         }
     }
     
-    // --- LÓGICA COMPLEJA CON EJECUCIÓN PARALELA ---
-    console.log(`🧠 Intención detectada como '${intent.intent}'. Iniciando flujo complejo.`);
+    // --- NUEVA LÓGICA DE FLUJO "CONTEXTO RÁPIDO" PARA context_question ---
+    // Esta es la parte que has solicitado. Se activa para cualquier intención que no sea del fast-path.
+    console.log(`🧠 Intención detectada como '${intent.intent}'. Iniciando flujo de contexto.`)
     
     const assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
     try {
@@ -234,48 +179,27 @@ export async function POST(req: NextRequest) {
     }
     
     const chatHistoryLength = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
-
-    let toolsToSend: Tool[] = [];
-    let situationSummary = '';
-    let finalUserPrompt = effectivePrompt;
     
-    // Ejecución de tareas pesadas en paralelo
-    const [toolsPromiseResult, brainPromiseResult] = await Promise.allSettled([
-        intelligentToolSelector(effectivePrompt, userId),
-        getSystemPromptWithBrain({
-            assistantId: 'thalia',
-            roleDescription: 'a forensic data analyst and visionary architect, specialized in providing exhaustive and multi-layered strategic blueprints for business profitability.',
-            tone: assistantSettings.tone,
-            detailed: true,
-            userId,
-            prompt: effectivePrompt,
-            isFirstMessage: chatHistoryLength === 0,
-            chatHistoryLength: chatHistoryLength,
-            accountStoreKey: 'blue',
-            history: processedClientHistory,
-        })
-    ]);
+    // ⭐ Implementación del flujo de "contexto rápido"
+    // Solo se llama a getSystemPromptWithBrain. No se ejecuta el selector de herramientas en paralelo aquí.
+    const brainPromiseResult = await getSystemPromptWithBrain({
+        assistantId: 'thalia',
+        roleDescription: 'a forensic data analyst and visionary architect, specialized in providing exhaustive and multi-layered strategic blueprints for business profitability.',
+        tone: assistantSettings.tone,
+        detailed: true,
+        userId,
+        prompt: effectivePrompt,
+        isFirstMessage: chatHistoryLength === 0,
+        chatHistoryLength: chatHistoryLength,
+        accountStoreKey: 'blue',
+        history: processedClientHistory,
+    });
+    
+    const toolsToSend: Tool[] = [];
+    const situationSummary = brainPromiseResult;
+    const finalUserPrompt = situationSummary;
 
-    if (toolsPromiseResult.status === 'fulfilled') {
-        toolsToSend = toolsPromiseResult.value;
-        console.log(`⚙️ Se han seleccionado ${toolsToSend.length} herramientas relevantes para el LLM principal.`);
-    } else {
-        console.warn('⚠️ Fallo en la selección de herramientas:', toolsPromiseResult.reason);
-        toolsToSend = [];
-    }
-
-    if (brainPromiseResult.status === 'fulfilled') {
-        situationSummary = brainPromiseResult.value;
-        finalUserPrompt = situationSummary;
-        console.log(`✅ API: El prompt literal del usuario "${effectivePrompt}" ha sido reemplazado por un resumen situacional.`);
-    } else {
-        console.warn('⚠️ Fallo al obtener el prompt del brain:', brainPromiseResult.reason);
-        finalUserPrompt = effectivePrompt;
-    }
-    //@ts-ignore
-    if (toolsToSend.length === 0 && intent.intent !== 'conversational' && intent.intent !== 'fast_question') {
-        console.warn("⚠️ No se seleccionaron herramientas relevantes. El LLM principal responderá sin herramientas.");
-    }
+    console.log(`✅ API: El prompt literal del usuario "${effectivePrompt}" ha sido reemplazado por un resumen situacional.`);
     
     try {
         const responseFromThalia = await askThalia(
@@ -285,7 +209,7 @@ export async function POST(req: NextRequest) {
             finalHistoryForLLM,
             currentQuerySummary,
             files,
-            toolsToSend,
+            toolsToSend, // No se envían herramientas en este flujo
             isModalConfirmation,
             isModalCancelled,
             confirmedAction

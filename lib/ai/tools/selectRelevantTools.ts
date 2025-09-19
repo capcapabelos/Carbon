@@ -12,19 +12,20 @@ const queryEmbeddingCache = new Map<string, { embedding: number[]; timestamp: nu
 const CACHE_EXPIRY_SECONDS = 300; // 5 minutos de validez
 
 // --- CAPA 2: REGLAS DE PRIORIDAD (VÍA RÁPIDA) ---
+// Reglas para identificar intenciones claras de uso de herramientas sin ambigüedad.
 const fastTrackRules = [
     { regex: /envi.*correo a .*/i, toolName: 'sendGmailEmail' },
     { regex: /mand.* un email a/i, toolName: 'sendGmailEmail' },
     { regex: /crea.*evento en el calendario/i, toolName: 'createGoogleCalendarEvent' },
     { regex: /agenda una reunión/i, toolName: 'createGoogleCalendarEvent' },
     { regex: /sube este archivo a drive/i, toolName: 'uploadGoogleDriveFile' },
-    // ⭐ AÑADIR NUEVAS REGLAS CLARAS
     { regex: /lista.*mis ultimos.*correos/i, toolName: 'listGmailEmails' },
     { regex: /ahora los ultimos \d+/i, toolName: 'listGmailEmails' },
 ];
 
 /**
  * Función para encontrar las mejores herramientas candidatas usando búsqueda semántica.
+ * Esta función solo se ejecutará si el prompt no coincide con una regla de vía rápida.
  */
 async function findBestTools(userQuery: string, userId: string): Promise<Tool[]> {
     try {
@@ -66,6 +67,10 @@ async function findBestTools(userQuery: string, userId: string): Promise<Tool[]>
 }
 
 // --- EL NUEVO ORQUESTADOR INTELIGENTE (FUNCIÓN PRINCIPAL) ---
+/**
+ * Selecciona de forma inteligente la herramienta más relevante para una consulta del usuario,
+ * priorizando las reglas de vía rápida para reducir la latencia.
+ */
 export async function intelligentToolSelector(userQuery: string, userId: string): Promise<Tool[]> {
     console.log(`🚀 Iniciando selección inteligente para: "${userQuery}"`);
 
