@@ -57,39 +57,47 @@ export async function POST(req: NextRequest) {
     let effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
 
     // --- CORRECCIÓN QUIRÚRGICA: Lógica para manejar la confirmación del modal ---
-    if (isModalConfirmation && confirmedAction) {
-        console.log('ℹ️ Es una confirmación de modal. Saltando la selección de herramientas e yendo directo a la ejecución.');
-        const { functionName, arguments: actionArgs } = confirmedAction;
+   if (isModalConfirmation && confirmedAction) {
+    console.log('ℹ️ Es una confirmación de modal. Saltando la selección de herramientas e yendo directo a la ejecución.');
+    const { functionName, arguments: actionArgs } = confirmedAction;
 
-        try {
-            console.log(`➡️ Intentando ejecutar la función: ${functionName} con argumentos:`, actionArgs);
-            const responseFromCiro = await askCiro(
-                effectivePrompt, // El prompt se mantiene para generar el mensaje de éxito
-                { intent: 'tool_call' }, // Forzamos la intención a tool_call para que askCiro sepa que debe ejecutar una herramienta
-                userId,
-                [], // No se necesita historial extra aquí
-                'Confirmación de acción de herramienta',
-                files,
-                [], // La lista de herramientas ahora está vacía para evitar la re-selección
-                true, // Se mantiene la bandera para la lógica interna de askCiro
-                isModalCancelled,
-                confirmedAction // Pasamos la acción confirmada
-            );
+    try {
+        console.log(`➡️ Intentando ejecutar la función: ${functionName} con argumentos:`, actionArgs);
+        
+        // Define el objeto de intención completo esperado por askCiro
+        const confirmedIntent = {
+            intent: 'tool_call', // La intención correcta
+            model: 'gpt-4o', // El modelo que estás usando para esta lógica
+            tool: functionName // El nombre de la herramienta a ejecutar
+        };
 
-            if (typeof responseFromCiro === 'object' && responseFromCiro !== null && 'type' in responseFromCiro && responseFromCiro.type === 'modal_action') {
-                return NextResponse.json(responseFromCiro, { status: 200 });
-            } else {
-                return new NextResponse(responseFromCiro as ReadableStream, {
-                    headers: { 'Content-Type': 'text/plain' },
-                });
-            }
-        } catch (err) {
-            console.error('❌ Ciro API error al ejecutar la acción confirmada:', err);
-            return new NextResponse(`Lo siento, ocurrió un error al procesar la acción confirmada: ${err instanceof Error ? err.message : String(err)}`, {
-                status: 500
+        const responseFromCiro = await askCiro(
+            effectivePrompt,
+            confirmedIntent, // Pasa el objeto de intención completo
+            userId,
+            [],
+            'Confirmación de acción de herramienta',
+            files,
+            [],
+            true,
+            isModalCancelled,
+            confirmedAction
+        );
+
+        if (typeof responseFromCiro === 'object' && responseFromCiro !== null && 'type' in responseFromCiro && responseFromCiro.type === 'modal_action') {
+            return NextResponse.json(responseFromCiro, { status: 200 });
+        } else {
+            return new NextResponse(responseFromCiro as ReadableStream, {
+                headers: { 'Content-Type': 'text/plain' },
             });
         }
+    } catch (err) {
+        console.error('❌ Ciro API error al ejecutar la acción confirmada:', err);
+        return new NextResponse(`Lo siento, ocurrió un error al procesar la acción confirmada: ${err instanceof Error ? err.message : String(err)}`, {
+            status: 500
+        });
     }
+}
     // --- FIN DE LA CORRECCIÓN ---
 
     // --- El resto del código se mantiene para el flujo normal de peticiones ---
