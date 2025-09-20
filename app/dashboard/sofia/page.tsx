@@ -81,7 +81,6 @@ export default function SofiaPage() {
         return "Hola, soy Sofia.";
     };
     
-    // CORRECCIÓN: Usamos useState para que la UI se actualice
     const [initialWelcomeMessage, setInitialWelcomeMessage] = useState<string | null>(null);
     const messagesRef = useRef(messages);
     const hasUnsavedMessages = useRef(false);
@@ -325,7 +324,6 @@ export default function SofiaPage() {
         }
     }, [messages.length]);
     
-    // CORRECCIÓN: Se usa useState y se actualiza en el useEffect para que la UI se renderice
     useEffect(() => {
         if (isLoaded && initialWelcomeMessage === null) {
             setInitialWelcomeMessage(getRandomWelcomeMessage());
@@ -780,7 +778,7 @@ export default function SofiaPage() {
         }
         setIsInputCentered(true);
         setHasSentFirstMessage(false);
-        setInitialWelcomeMessage(getRandomWelcomeMessage()); // CORRECCIÓN: Se actualiza el estado aquí
+        setInitialWelcomeMessage(getRandomWelcomeMessage());
         setCurrentSessionId(null);
         await fetchChatSessions();
     };
@@ -803,6 +801,46 @@ export default function SofiaPage() {
             : initialWelcomeMessage
         : 'Cargando...';
 
+    // Lógica para determinar si se está generando una imagen o buscando en internet
+    const lastUserMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+    let isGeneratingImage = false;
+    let isSearching = false;
+
+    if (loading && lastUserMessage && lastUserMessage.role === 'user') {
+        const content = lastUserMessage.content;
+        let textContent = '';
+
+        if (typeof content === 'string') {
+            textContent = content;
+        } else if (Array.isArray(content)) {
+            const textPart = content.find(part => part.type === 'text');
+            if (textPart && typeof textPart.text === 'string') {
+                textContent = textPart.text;
+            }
+        }
+        
+        const lowerCaseContent = textContent.toLowerCase();
+        isGeneratingImage = lowerCaseContent.includes('genera una imagen');
+        isSearching = lowerCaseContent.startsWith('busca en internet');
+    }
+
+    // Estilos para el efecto cromado animado
+    const chromeTextStyle = {
+        background: 'linear-gradient(90deg, #555 0%, #aaa 20%, #555 40%, #888 60%, #555 80%, #aaa 100%)',
+        backgroundSize: '200% auto',
+        WebkitBackgroundClip: 'text',
+        WebkitTextFillColor: 'transparent',
+        animation: 'shine 2s linear infinite',
+        display: 'inline-block',
+    };
+
+    const animationStyleTag = `
+        @keyframes shine {
+            to {
+                background-position: -200% center;
+            }
+        }
+    `;
 
     if (!isLoaded) {
         return (
@@ -835,6 +873,9 @@ export default function SofiaPage() {
                     flexDirection: isMobile ? 'column' : 'row',
                 }}
             >
+                {/* Estilo para la animación */}
+                <style dangerouslySetInnerHTML={{ __html: animationStyleTag }} />
+
                 {isMobile && !showMobileSidebar && (
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1rem', borderBottom: `1px solid ${borderColor}`, flexShrink: 0 }}>
                         <button onClick={() => setShowMobileSidebar(true)} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -1195,7 +1236,6 @@ export default function SofiaPage() {
                                             <ImageNext src={SofiaImage} alt="Sofia Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
                                         </motion.div>
                                     </div>
-                                    {/* Contenido del streaming o la animación de carga */}
                                     <div style={{
                                         padding: '0',
                                         background: 'transparent',
@@ -1204,8 +1244,18 @@ export default function SofiaPage() {
                                         maxWidth: '100%',
                                         boxShadow: 'none',
                                         wordBreak: 'break-word',
+                                        display: 'flex',
+                                        alignItems: 'center',
                                     }}>
-                                        {streamingAssistantText ? (
+                                         {isGeneratingImage ? (
+                                            <span style={{ ...chromeTextStyle, marginLeft: '0.5rem', fontSize: isMobile ? '0.95rem' : 'inherit' }}>
+                                                Generando imagen...
+                                            </span>
+                                        ) : isSearching ? (
+                                            <span style={{ ...chromeTextStyle, marginLeft: '0.5rem', fontSize: isMobile ? '0.95rem' : 'inherit' }}>
+                                                Buscando en Internet...
+                                            </span>
+                                        ) : streamingAssistantText ? (
                                             <MarkdownMessage text={streamingAssistantText} />
                                         ) : (
                                             <div style={{ width: '100%', height: '2.4rem' }} />
@@ -1233,7 +1283,7 @@ export default function SofiaPage() {
                 
                 {selectedImage && (
                     <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.85)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 200, backdropFilter: 'blur(5px)', animation: 'fadeIn 0.3s forwards' }} onClick={() => setSelectedImage(null)}>
-                        <style>{`@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } } @keyframes zoomIn { from { transform: scale(0.9); opacity: 0.8; } to { transform: scale(1); opacity: 1; } }`}</style>
+                        <style>{`@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } } @keyframes zoomIn { from { transform: scale(0.9); opacity: 0.8; } to { transform: scale(1); opacity: 1; }`}</style>
                         <img src={selectedImage} alt="Vista previa de la imagen" style={{ maxWidth: '90%', maxHeight: '90%', objectFit: 'contain', borderRadius: '0.75rem', boxShadow: '0 8px 30px rgba(0,0,0,0.5)', animation: 'zoomIn 0.3s forwards' }} onClick={(e) => e.stopPropagation()} />
                         <button onClick={() => setSelectedImage(null)} style={{ position: 'absolute', top: isMobile ? '10px' : '20px', right: isMobile ? '10px' : '20px', background: 'rgba(255, 255, 255, 0.2)', border: 'none', borderRadius: '50%', padding: '10px', cursor: 'pointer', color: '#fff', fontSize: '1.5rem', display: 'flex', justifyContent: 'center', alignItems: 'center', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.4)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.2)'}>
                             <XCircle size={30} />

@@ -1,15 +1,12 @@
-// api/echo/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { askEcho } from '@/lib/ai/clients/askEcho';
 import { detectEchoIntent } from '@/lib/ai/intent/echo';
 import supabaseAdmin from '@/lib/db/client';
-
 import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
-import { generateContextualSummary } from '@/lib/ai/utils/summary'; // ⭐ IMPORTACIÓN DE LA FUNCIÓN CENTRALIZADA
+import { generateContextualSummary } from '@/lib/ai/utils/summary';
 import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
-import type { ChatMessage, ContentPart, Role } from '@/lib/ai/types';
+import type { ChatMessage } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
-import type { ActionModalState } from '@/lib/ai/types';
 
 interface SummarizeMessage {
     role: 'user' | 'assistant';
@@ -45,24 +42,13 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
     }
 
-    // --- INICIO DE LA MEJORA ---
-    // Manejar la cancelación de forma rápida y concisa, sin embeddings ni búsqueda de tools.
     if (isModalCancelled) {
         console.log('✅ Modal cancelado por el usuario. Respondiendo de forma simple y práctica.');
-        
         const responseText = "Entendido. He cancelado la acción. Estoy aquí para lo que necesites.";
-        const responseStream = new ReadableStream({
-            start(controller) {
-                controller.enqueue(new TextEncoder().encode(responseText));
-                controller.close();
-            }
-        });
-        
-        return new NextResponse(responseStream, {
+        return new NextResponse(responseText, {
             headers: { 'Content-Type': 'text/plain' },
         });
     }
-    // --- FIN DE LA MEJORA ---
 
     if (!prompt && (!files || files.length === 0) && !isModalConfirmation) {
         return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
@@ -70,16 +56,51 @@ export async function POST(req: NextRequest) {
 
     let effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
 
-    if (isModalConfirmation) {
-        if (history.length >= 2) {
-            const lastAssistantMessage = history[history.length - 2]?.content;
-            effectivePrompt = `El usuario ha **confirmado** la acción de herramienta que propusiste anteriormente: "${lastAssistantMessage || 'una acción previa'}". La confirmación se realizó con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Tu respuesta debe ser una confirmación ambiciosa, celebrando el éxito de la operación y explicando de forma detallada cómo esta acción contribuirá a los objetivos de análisis de datos y rentabilidad del usuario.`;
-        } else {
-            effectivePrompt = `El usuario ha confirmado una acción de herramienta con los detalles: ${JSON.stringify(confirmedAction?.arguments || {})}. Genera una confirmación de éxito detallada.`;
-        }
-    }
+    // --- CORRECCIÓN QUIRÚRGICA: Lógica para manejar la confirmación del modal ---
+   if (isModalConfirmation && confirmedAction) {
+    console.log('ℹ️ Es una confirmación de modal. Saltando la selección de herramientas e yendo directo a la ejecución.');
+    const { functionName, arguments: actionArgs } = confirmedAction;
 
-    // --- LÓGICA DE PREPARACIÓN DE CONTEXTO ---
+    try {
+        console.log(`➡️ Intentando ejecutar la función: ${functionName} con argumentos:`, actionArgs);
+
+        // Corrected: Define el objeto de intención con tipos de modelo específicos
+        const confirmedIntent = {
+            intent: 'tool_call',
+            model: 'gpt-4o' as const, // Use 'as const' to assert the specific literal type
+            tool: functionName
+        };
+
+        const responseFromEcho = await askEcho(
+            effectivePrompt,
+            confirmedIntent,
+            userId,
+            [],
+            'Confirmación de acción de herramienta',
+            files,
+            [],
+            true,
+            isModalCancelled,
+            confirmedAction
+        );
+
+        if (typeof responseFromEcho === 'object' && responseFromEcho !== null && 'type' in responseFromEcho && responseFromEcho.type === 'modal_action') {
+            return NextResponse.json(responseFromEcho, { status: 200 });
+        } else {
+            return new NextResponse(responseFromEcho as ReadableStream, {
+                headers: { 'Content-Type': 'text/plain' },
+            });
+        }
+    } catch (err) {
+        console.error('❌ Echo API error al ejecutar la acción confirmada:', err);
+        return new NextResponse(`Lo siento, ocurrió un error al procesar la acción confirmada: ${err instanceof Error ? err.message : String(err)}`, {
+            status: 500
+        });
+    }
+}
+    // --- FIN DE LA CORRECCIÓN ---
+
+    // --- El resto del código se mantiene para el flujo normal de peticiones ---
     const processedClientHistory: SummarizeMessage[] = history
         ? history
             .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
@@ -97,8 +118,7 @@ export async function POST(req: NextRequest) {
                 };
             })
         : [];
-    
-    // El resumen contextual se mantiene como primer paso, ahora llamando a la función centralizada.
+
     const { historical: conversationSummary, current: currentQuerySummary } = await generateContextualSummary(processedClientHistory, effectivePrompt);
     console.log('✅ Resumen contextual generado - Histórico:', conversationSummary);
     console.log('✅ Resumen contextual generado - Actual:', currentQuerySummary);
@@ -112,12 +132,10 @@ export async function POST(req: NextRequest) {
     }
 
     const intent = await detectEchoIntent(effectivePrompt, true);
-    
-    // --- LÓGICA DE FAST-PATH E INTENCIONES SIMPLES ---
-    // Las intenciones de acción y las preguntas rápidas usan el fast-path.
-    if (intent.intent === 'fast_question' || intent.intent === 'tool_call' || intent.intent === 'content_generation' || isModalConfirmation) {
+
+    if (intent.intent === 'fast_question' || intent.intent === 'tool_call' || intent.intent === 'content_generation' || intent.intent === 'context_question') {
         console.log(`ℹ️ Intención detectada como '${intent.intent}'. Respondiendo de forma rápida.`);
-        
+
         let toolsToSend: Tool[] = [];
         if (intent.intent === 'tool_call' || intent.intent === 'content_generation') {
             toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
@@ -136,7 +154,7 @@ export async function POST(req: NextRequest) {
                 isModalCancelled,
                 confirmedAction
             );
-            
+
             if (typeof responseFromEcho === 'object' && responseFromEcho !== null && 'type' in responseFromEcho && responseFromEcho.type === 'modal_action') {
                 return NextResponse.json(responseFromEcho, { status: 200 });
             } else {
@@ -155,11 +173,9 @@ export async function POST(req: NextRequest) {
             return new NextResponse(errorStream, { status: 500 });
         }
     }
-    
-    // --- NUEVA LÓGICA DE FLUJO "CONTEXTO RÁPIDO" PARA context_question ---
-    // Esta es la parte que has solicitado. Se activa para cualquier intención que no sea del fast-path.
+
     console.log(`🧠 Intención detectada como '${intent.intent}'. Iniciando flujo de contexto.`)
-    
+
     const assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
     try {
         const { data, error } = await supabaseAdmin
@@ -177,11 +193,9 @@ export async function POST(req: NextRequest) {
     } catch (err) {
         console.error('❌ Error general al intentar obtener assistant_settings para Echo:', err);
     }
-    
+
     const chatHistoryLength = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
-    
-    // ⭐ Implementación del flujo de "contexto rápido"
-    // Solo se llama a getSystemPromptWithBrain. No se ejecuta el selector de herramientas en paralelo aquí.
+
     const brainPromiseResult = await getSystemPromptWithBrain({
         assistantId: 'echo',
         roleDescription: 'a forensic data analyst and visionary architect, specialized in providing exhaustive and multi-layered strategic blueprints for business profitability.',
@@ -194,13 +208,13 @@ export async function POST(req: NextRequest) {
         accountStoreKey: 'blue',
         history: processedClientHistory,
     });
-    
+
     const toolsToSend: Tool[] = [];
     const situationSummary = brainPromiseResult;
     const finalUserPrompt = situationSummary;
 
     console.log(`✅ API: El prompt literal del usuario "${effectivePrompt}" ha sido reemplazado por un resumen situacional.`);
-    
+
     try {
         const responseFromEcho = await askEcho(
             finalUserPrompt,
@@ -209,7 +223,7 @@ export async function POST(req: NextRequest) {
             finalHistoryForLLM,
             currentQuerySummary,
             files,
-            toolsToSend, // No se envían herramientas en este flujo
+            toolsToSend,
             isModalConfirmation,
             isModalCancelled,
             confirmedAction

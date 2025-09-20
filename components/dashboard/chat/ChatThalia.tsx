@@ -41,8 +41,10 @@ interface ChatThaliaProps {
     onSendFeedback: (id: number, feedback: 'like' | 'dislike' | null) => void;
     onSaveToBrain: (text: string, messageIndex?: number) => Promise<void>;
     setSelectedImage: (url: string | null) => void;
-   messageRefs: React.RefObject<HTMLDivElement>[];
+    messageRefs: React.RefObject<HTMLDivElement>[];
     scrollRef: React.RefObject<HTMLDivElement | null>;
+    primaryColor: string;
+    t: (key: string) => string;
 }
 
 export default function ChatThalia({
@@ -67,6 +69,8 @@ export default function ChatThalia({
     setSelectedImage,
     messageRefs,
     scrollRef,
+    primaryColor,
+    t,
 }: ChatThaliaProps) {
 
     useEffect(() => {
@@ -86,6 +90,47 @@ export default function ChatThalia({
         allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: regeneratingMessage.content, isEphemeral: true });
     }
 
+    // Identificar si el último mensaje del usuario solicita una imagen o una búsqueda
+    const lastUserMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+    let isGeneratingImage = false;
+    let isSearching = false;
+
+    if (loading && lastUserMessage && lastUserMessage.role === 'user') {
+        const content = lastUserMessage.content;
+        let textContent = '';
+
+        if (typeof content === 'string') {
+            textContent = content;
+        } else if (Array.isArray(content)) {
+            const textPart = content.find(part => part.type === 'text');
+            if (textPart && typeof textPart.text === 'string') {
+                textContent = textPart.text;
+            }
+        }
+        
+        const lowerCaseContent = textContent.toLowerCase();
+        isGeneratingImage = lowerCaseContent.includes('genera una imagen');
+        isSearching = lowerCaseContent.startsWith('busca en internet');
+    }
+
+    // Estilos para el efecto cromado animado
+    const chromeTextStyle = {
+        background: 'linear-gradient(90deg, #555 0%, #aaa 20%, #555 40%, #888 60%, #555 80%, #aaa 100%)',
+        backgroundSize: '200% auto',
+        WebkitBackgroundClip: 'text',
+        WebkitTextFillColor: 'transparent',
+        animation: 'shine 2s linear infinite',
+        display: 'inline-block',
+    };
+
+    const animationStyleTag = `
+        @keyframes shine {
+            to {
+                background-position: -200% center;
+            }
+        }
+    `;
+
     return (
         <div ref={scrollRef} style={{
             flex: 1,
@@ -103,6 +148,8 @@ export default function ChatThalia({
             opacity: isInputCentered && !hasSentFirstMessage ? 0 : 1,
             pointerEvents: isInputCentered && !hasSentFirstMessage ? 'none' : 'auto',
         }}>
+            <style dangerouslySetInnerHTML={{ __html: animationStyleTag }} />
+
             {!isInputCentered && allMessagesToRender.map((msg, i) => (
                 <div
                     key={`message-block-${i}`}
@@ -270,7 +317,7 @@ export default function ChatThalia({
                                             if (messageToRegenerate.originalContent) {
                                                 onRegenerate(i, messageToRegenerate.originalContent);
                                             } else {
-                                                alert("No hay contenido original para regenerar.");
+                                                alert(t('chatActions.noOriginalContentToRegenerate') || "No hay contenido original para regenerar.");
                                             }
                                         }}
                                         onShare={onShare}
@@ -358,8 +405,18 @@ export default function ChatThalia({
                             maxWidth: '100%',
                             boxShadow: 'none',
                             wordBreak: 'break-word',
+                            display: 'flex',
+                            alignItems: 'center',
                         }}>
-                            {streamingAssistantText ? (
+                            {isGeneratingImage ? (
+                                <span style={{ ...chromeTextStyle, marginLeft: '0.5rem', fontSize: isMobile ? '0.95rem' : 'inherit' }}>
+                                    Generando imagen...
+                                </span>
+                            ) : isSearching ? (
+                                <span style={{ ...chromeTextStyle, marginLeft: '0.5rem', fontSize: isMobile ? '0.95rem' : 'inherit' }}>
+                                    Buscando en Internet...
+                                </span>
+                            ) : streamingAssistantText ? (
                                 <MarkdownMessage text={streamingAssistantText} />
                             ) : (
                                 <div style={{ width: '100%', height: '2.4rem' }} />

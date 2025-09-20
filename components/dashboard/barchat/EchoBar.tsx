@@ -123,6 +123,7 @@ export default function EchoBar({
     const [isSearchingWeb, setIsSearchingWeb] = useState(false);
     const [isTranscribing, setIsTranscribing] = useState(false);
     const [isRecording, setIsRecording] = useState(false);
+    const [currentTask, setCurrentTask] = useState<'web_search' | 'image_generation' | null>(null);
 
     const primaryColor = '#22c55e';
     const echoGradient = 'linear-gradient(135deg, #22c55e, #86efac)';
@@ -182,12 +183,16 @@ export default function EchoBar({
                     setAttachedFiles([]);
                     setAttachedFilePreviews([]);
                     setIsSearchingWeb(true);
+                    setInputValue(t('Busca en internet') + ' ');
+                    inputRef.current?.focus();
                     break;
                 case 'generate':
                     setAttachedFiles([]);
                     setAttachedFilePreviews([]);
                     setIsGeneratingImage(true);
                     setIsSearchingWeb(false);
+                    setInputValue(t('Genera una imagen') + ' ');
+                    inputRef.current?.focus();
                     break;
             }
         }
@@ -199,14 +204,17 @@ export default function EchoBar({
         const trimmedValue = value || '';
 
         if (!trimmedValue && attachedFiles.length === 0 && !isGeneratingImage && !isSearchingWeb) return;
+        
+        // Determinar la tarea actual para la animación
+        if (trimmedValue.startsWith(t('Busca en internet'))) {
+            setCurrentTask('web_search');
+        } else if (trimmedValue.startsWith(t('Genera una imagen'))) {
+            setCurrentTask('image_generation');
+        } else {
+            setCurrentTask(null);
+        }
 
-        let promptToSend = trimmedValue;
-        if (isGeneratingImage && !trimmedValue) {
-            promptToSend = t('Generar imagen');
-        }
-        if (isSearchingWeb && !trimmedValue) {
-            promptToSend = t('Busca en internet');
-        }
+        const promptToSend = trimmedValue;
 
         onSendMessage(promptToSend, attachedFiles);
 
@@ -243,6 +251,7 @@ export default function EchoBar({
             setInputValue('');
             setIsGeneratingImage(false);
             setIsSearchingWeb(false);
+            setCurrentTask(null);
             if (inputRef.current) {
                 inputRef.current.value = '';
                 inputRef.current.style.height = 'auto';
@@ -462,7 +471,10 @@ export default function EchoBar({
                                         </span>
                                         <button
                                             type="button"
-                                            onClick={() => setIsGeneratingImage(false)}
+                                            onClick={() => {
+                                                setIsGeneratingImage(false);
+                                                setInputValue('');
+                                            }}
                                             style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : imageTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
                                             title="Remove image generation"
                                         >

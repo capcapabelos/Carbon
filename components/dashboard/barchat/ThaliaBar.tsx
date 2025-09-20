@@ -8,16 +8,16 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 
 declare global {
-  interface Window {
-    webkitSpeechRecognition: any;
-  }
-  interface SpeechRecognitionEvent extends Event {
-    results: SpeechRecognitionResultList;
-    resultIndex: number;
-  }
-  interface SpeechRecognitionErrorEvent extends Event {
-    error: string;
-  }
+    interface Window {
+        webkitSpeechRecognition: any;
+    }
+    interface SpeechRecognitionEvent extends Event {
+        results: SpeechRecognitionResultList;
+        resultIndex: number;
+    }
+    interface SpeechRecognitionErrorEvent extends Event {
+        error: string;
+    }
 }
 
 interface ThaliaBarProps {
@@ -57,9 +57,10 @@ export default function ThaliaBar({
     const [isSearchingWeb, setIsSearchingWeb] = useState(false);
     const [isTranscribing, setIsTranscribing] = useState(false);
     const [isRecording, setIsRecording] = useState(false);
+    const [currentTask, setCurrentTask] = useState<'web_search' | 'image_generation' | null>(null);
 
     const thaliaGradient = 'linear-gradient(135deg, #8B5CF6, #A78BFA)';
-    const primaryColor = '#C5B358';
+    const primaryColor = '#8B5CF6';
     const borderColor = darkMode ? '#333333' : '#D1D5DB';
     const textColor = darkMode ? '#E0E0E0' : '#374151';
     const darkGreyAccent = '#A0AEC0';
@@ -116,12 +117,16 @@ export default function ThaliaBar({
                     setAttachedFiles([]);
                     setAttachedFilePreviews([]);
                     setIsSearchingWeb(true);
+                    setInputValue(t('Busca en internet') + ' ');
+                    inputRef.current?.focus();
                     break;
                 case 'generate':
                     setAttachedFiles([]);
                     setAttachedFilePreviews([]);
                     setIsGeneratingImage(true);
                     setIsSearchingWeb(false);
+                    setInputValue(t('Genera una imagen') + ' ');
+                    inputRef.current?.focus();
                     break;
             }
         }
@@ -134,14 +139,16 @@ export default function ThaliaBar({
 
         if (!trimmedValue && attachedFiles.length === 0 && !isGeneratingImage && !isSearchingWeb) return;
 
-        let promptToSend = trimmedValue;
-        if (isGeneratingImage && !trimmedValue) {
-            promptToSend = t('Generar imagen');
-        }
-        if (isSearchingWeb && !trimmedValue) {
-            promptToSend = t('Busca en internet');
+        // Determinar la tarea actual para la animación
+        if (trimmedValue.startsWith(t('Busca en internet'))) {
+            setCurrentTask('web_search');
+        } else if (trimmedValue.startsWith(t('Genera una imagen'))) {
+            setCurrentTask('image_generation');
+        } else {
+            setCurrentTask(null);
         }
 
+        const promptToSend = trimmedValue;
         onSendMessage(promptToSend, attachedFiles);
 
         if (inputRef.current) {
@@ -177,6 +184,7 @@ export default function ThaliaBar({
             setInputValue('');
             setIsGeneratingImage(false);
             setIsSearchingWeb(false);
+            setCurrentTask(null); // Resetear la tarea al finalizar
             if (inputRef.current) {
                 inputRef.current.value = '';
                 inputRef.current.style.height = 'auto';
@@ -295,6 +303,23 @@ export default function ThaliaBar({
                 zIndex: 10,
             }}
         >
+            <style jsx>{`
+                @keyframes glow-animation {
+                    0% {
+                        text-shadow: 0 0 5px ${darkMode ? '#fff' : '#000'}, 0 0 10px ${darkMode ? '#fff' : '#000'}, 0 0 15px ${darkMode ? '#fff' : '#000'};
+                    }
+                    50% {
+                        text-shadow: 0 0 10px ${darkMode ? '#A78BFA' : '#8B5CF6'}, 0 0 20px ${darkMode ? '#A78BFA' : '#8B5CF6'}, 0 0 30px ${darkMode ? '#A78BFA' : '#8B5CF6'};
+                    }
+                    100% {
+                        text-shadow: 0 0 5px ${darkMode ? '#fff' : '#000'}, 0 0 10px ${darkMode ? '#fff' : '#000'}, 0 0 15px ${darkMode ? '#fff' : '#000'};
+                    }
+                }
+                .glow-text {
+                    animation: glow-animation 2s infinite;
+                    font-weight: 600;
+                }
+            `}</style>
             <motion.form
                 onSubmit={handleSubmit}
                 style={{
@@ -396,7 +421,10 @@ export default function ThaliaBar({
                                         </span>
                                         <button
                                             type="button"
-                                            onClick={() => setIsGeneratingImage(false)}
+                                            onClick={() => {
+                                                setIsGeneratingImage(false);
+                                                setInputValue('');
+                                            }}
                                             style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : imageTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
                                             title="Remove image generation"
                                         >
@@ -607,8 +635,8 @@ export default function ThaliaBar({
                                     onClick={handleMicClick}
                                     style={{
                                         background: 'none',
-                                        color: darkMode ? darkGreyAccent : lightGreyElegant,
                                         border: 'none',
+                                        color: darkMode ? darkGreyAccent : lightGreyElegant,
                                         width: '40px',
                                         height: '40px',
                                         padding: '0.5rem',
@@ -668,6 +696,7 @@ export default function ThaliaBar({
                     </button>
                     <button
                         onClick={() => handleAttachFile('web')}
+                        disabled={attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb}
                         style={{
                             display: 'flex',
                             alignItems: 'center',
@@ -676,19 +705,19 @@ export default function ThaliaBar({
                             borderRadius: '1rem',
                             border: 'none',
                             background: 'none',
-                            color: textColor,
+                            color: attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb ? (darkMode ? '#6b7280' : '#d1d5db') : textColor,
                             fontSize: '0.95rem',
-                            cursor: 'pointer',
+                            cursor: attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb ? 'not-allowed' : 'pointer',
                             transition: 'background-color 0.2s ease'
                         }}
-                        onMouseEnter={e => e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}
-                        onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                        onMouseEnter={e => { if (!(attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb)) e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }}
+                        onMouseLeave={e => { if (!(attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb)) e.currentTarget.style.backgroundColor = 'transparent'; }}
                     >
                         <Globe size={20} /> Búsqueda por internet
                     </button>
                     <button
                         onClick={() => handleAttachFile('generate')}
-                        disabled={attachedFiles.length > 0 || isGeneratingImage}
+                        disabled={attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb}
                         style={{
                             display: 'flex',
                             alignItems: 'center',
@@ -697,13 +726,13 @@ export default function ThaliaBar({
                             borderRadius: '1rem',
                             border: 'none',
                             background: 'none',
-                            color: attachedFiles.length > 0 || isGeneratingImage ? (darkMode ? '#6b7280' : '#d1d5db') : textColor,
+                            color: attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb ? (darkMode ? '#6b7280' : '#d1d5db') : textColor,
                             fontSize: '0.95rem',
-                            cursor: attachedFiles.length > 0 || isGeneratingImage ? 'not-allowed' : 'pointer',
+                            cursor: attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb ? 'not-allowed' : 'pointer',
                             transition: 'background-color 0.2s ease'
                         }}
-                        onMouseEnter={e => { if (!(attachedFiles.length > 0 || isGeneratingImage)) e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }}
-                        onMouseLeave={e => { if (!(attachedFiles.length > 0 || isGeneratingImage)) e.currentTarget.style.backgroundColor = 'transparent'; }}
+                        onMouseEnter={e => { if (!(attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb)) e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'; }}
+                        onMouseLeave={e => { if (!(attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb)) e.currentTarget.style.backgroundColor = 'transparent'; }}
                     >
                         <ImageIcon size={20} /> Generar Imagen
                     </button>

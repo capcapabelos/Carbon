@@ -18,13 +18,9 @@ import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import MaraSidebar from '@/components/dashboard/sidebar/MaraSidebar';
-
-// Importaciones de la barra de chat y sus tipos
 import MaraBar from '@/components/dashboard/barchat/MaraBar';
-import type { ModifiedToolArgs } from '@/components/dashboard/barchat/MaraBar';
-
-// Componente para la gestión de modales (movido a su propio archivo)
 import ActionModalManager from '@/components/dashboard/modals/ActionModalManager';
+import type { ModifiedToolArgs } from '@/components/dashboard/modals/ActionModalManager';
 
 
 interface ChatMessageWithFile extends ChatMessage {
@@ -44,7 +40,7 @@ export default function MaraPage() {
     const { t } = useLanguage();
 
     const assistantName = "Mara";
-    const savedMessagesStoreKey = 'mara'; // Cambiado de 'blue' para ser único y coincidir con la lógica del historial
+    const savedMessagesStoreKey = 'mara';
 
     const [messages, setMessages] = useState<ChatMessageWithFile[]>([]);
     const [chatSessions, setChatSessions] = useState<any[]>([]);
@@ -88,7 +84,8 @@ export default function MaraPage() {
         return "Hola, soy Mara.";
     };
     
-    const initialWelcomeMessage = useRef<string | null>(null);
+    // CORRECCIÓN: Se cambia useRef a useState
+    const [initialWelcomeMessage, setInitialWelcomeMessage] = useState<string | null>(null);
     const messagesRef = useRef(messages);
     const hasUnsavedMessages = useRef(false);
 
@@ -332,11 +329,24 @@ export default function MaraPage() {
         }
     }, [messages.length]);
     
+    // CORRECCIÓN: Usamos useState y lo actualizamos correctamente
     useEffect(() => {
-        if (isLoaded && initialWelcomeMessage.current === null) {
-            initialWelcomeMessage.current = getRandomWelcomeMessage();
+        if (isLoaded && initialWelcomeMessage === null) {
+            setInitialWelcomeMessage(getRandomWelcomeMessage());
         }
-    }, [isLoaded]);
+    }, [isLoaded, initialWelcomeMessage]);
+
+    useEffect(() => {
+        const scrollContainer = scrollRef.current;
+        if (scrollContainer && !isInputCentered) {
+            setTimeout(() => {
+                scrollContainer.scrollTo({
+                    top: scrollContainer.scrollHeight,
+                    behavior: 'smooth',
+                });
+            }, 100);
+        }
+    }, [messages, isInputCentered]);
 
     const primaryColor = '#00CED1';
     const maraGradient = 'linear-gradient(135deg, #00BFFF, #00CED1)';
@@ -381,7 +391,6 @@ export default function MaraPage() {
         }
     };
     
-    // Función de envío de mensajes, ahora recibe los datos limpios del hijo
     const handleSubmit = async (value: string, files: File[]) => {
         const trimmedValue = value || '';
         if (!trimmedValue && files.length === 0) return;
@@ -653,7 +662,7 @@ export default function MaraPage() {
             abortControllerRef.current = null;
         }
     };
-
+    
     const handleRegenerateStream = async (messageId: number, contentToRegenerate: string) => {
         if (!user || !user.id) {
             console.error('Error: Usuario no autenticado para regenerar mensaje.');
@@ -666,15 +675,15 @@ export default function MaraPage() {
             return;
         }
         const originalUserMessage = messages[userMessageIndex];
-        
+    
         setMessages(prev => prev.filter((_, idx) => idx !== messageId && idx !== userMessageIndex));
-        
+    
         setLoading(true);
         setStreamingAssistantText(null);
         let accumulatedContent = '';
         const controller = new AbortController();
         abortControllerRef.current = controller;
-        
+    
         try {
             const prevHistory = messages.slice(0, userMessageIndex).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
                 .map(m => ({
@@ -683,7 +692,7 @@ export default function MaraPage() {
                         ? m.content
                         : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
                 }));
-            
+        
             const originalUserPrompt = typeof originalUserMessage.content === 'string'
                 ? originalUserMessage.content
                 : originalUserMessage.content.map(part => (part as { text: string }).text).join(' ');
@@ -776,7 +785,7 @@ export default function MaraPage() {
         }
         setIsInputCentered(true);
         setHasSentFirstMessage(false);
-        initialWelcomeMessage.current = getRandomWelcomeMessage();
+        setInitialWelcomeMessage(getRandomWelcomeMessage());
         setCurrentSessionId(null);
         await fetchChatSessions();
     };
@@ -804,12 +813,52 @@ export default function MaraPage() {
         WebkitTextFillColor: 'transparent',
     };
 
-    const welcomeMessageText = initialWelcomeMessage.current;
-    const dynamicMessage = welcomeMessageText
-        ? (welcomeMessageText.includes("Me alegro de verte") || welcomeMessageText.includes("¿En qué puedo ayudarte?") || welcomeMessageText.includes("¿En qué puedo ayudar?")) && displayedUserName
-            ? `${welcomeMessageText}, ${displayedUserName}`
-            : welcomeMessageText
+    const dynamicMessage = initialWelcomeMessage
+        ? (initialWelcomeMessage.includes("Me alegro de verte") || initialWelcomeMessage.includes("¿En qué puedo ayudarte?") || initialWelcomeMessage.includes("¿En qué puedo ayudar?")) && displayedUserName
+            ? `${initialWelcomeMessage}, ${displayedUserName}`
+            : initialWelcomeMessage
         : 'Cargando...';
+
+    // Lógica para determinar si se está generando una imagen o buscando en internet
+    const lastUserMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+    let isGeneratingImage = false;
+    let isSearching = false;
+
+    if (loading && lastUserMessage && lastUserMessage.role === 'user') {
+        const content = lastUserMessage.content;
+        let textContent = '';
+
+        if (typeof content === 'string') {
+            textContent = content;
+        } else if (Array.isArray(content)) {
+            const textPart = content.find(part => part.type === 'text');
+            if (textPart && typeof textPart.text === 'string') {
+                textContent = textPart.text;
+            }
+        }
+        
+        const lowerCaseContent = textContent.toLowerCase();
+        isGeneratingImage = lowerCaseContent.includes('genera una imagen');
+        isSearching = lowerCaseContent.startsWith('busca en internet');
+    }
+
+    // Estilos para el efecto cromado animado
+    const chromeTextStyle = {
+        background: 'linear-gradient(90deg, #555 0%, #aaa 20%, #555 40%, #888 60%, #555 80%, #aaa 100%)',
+        backgroundSize: '200% auto',
+        WebkitBackgroundClip: 'text',
+        WebkitTextFillColor: 'transparent',
+        animation: 'shine 2s linear infinite',
+        display: 'inline-block',
+    };
+
+    const animationStyleTag = `
+        @keyframes shine {
+            to {
+                background-position: -200% center;
+            }
+        }
+    `;
 
 
     if (!isLoaded) {
@@ -835,7 +884,7 @@ export default function MaraPage() {
             </div>
         );
     }
-
+    
     return (
         <>
             <div
@@ -851,6 +900,9 @@ export default function MaraPage() {
                     flexDirection: isMobile ? 'column' : 'row',
                 }}
             >
+                {/* Estilo para la animación */}
+                <style dangerouslySetInnerHTML={{ __html: animationStyleTag }} />
+
                 {isMobile && !showMobileSidebar && (
                     <div
                         style={{
@@ -1142,13 +1194,7 @@ export default function MaraPage() {
                                                         alignSelf: 'flex-start',
                                                     }}
                                                 >
-                                                    <MarkdownMessage
-                                                        text={
-                                                            typeof msg.content === 'string'
-                                                                ? msg.content
-                                                                : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
-                                                        }
-                                                    />
+                                                    <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
                                                 </div>
                                             )
                                         )}
@@ -1202,7 +1248,7 @@ export default function MaraPage() {
                                         position: 'relative'
                                     }}>
                                         <AnimatePresence>
-                                            {loading && streamingAssistantText === null && (
+                                            {loading && (
                                                 <motion.div
                                                     initial={{ opacity: 0, scale: 0.5 }}
                                                     animate={{ opacity: 1, scale: 1 }}
@@ -1246,11 +1292,20 @@ export default function MaraPage() {
                                         maxWidth: '100%',
                                         boxShadow: 'none',
                                         wordBreak: 'break-word',
+                                        display: 'flex',
+                                        alignItems: 'center',
                                     }}>
-                                        {streamingAssistantText ? (
+                                        {isGeneratingImage ? (
+                                            <span style={{ ...chromeTextStyle, marginLeft: '0.5rem', fontSize: isMobile ? '0.95rem' : 'inherit' }}>
+                                                Generando imagen...
+                                            </span>
+                                        ) : isSearching ? (
+                                            <span style={{ ...chromeTextStyle, marginLeft: '0.5rem', fontSize: isMobile ? '0.95rem' : 'inherit' }}>
+                                                Buscando en Internet...
+                                            </span>
+                                        ) : streamingAssistantText ? (
                                             <MarkdownMessage text={streamingAssistantText} />
                                         ) : (
-                                            // Espacio de carga para la primera parte de la respuesta antes de que comience el streaming
                                             <div style={{ width: '100%', height: '2.4rem' }} />
                                         )}
                                     </div>

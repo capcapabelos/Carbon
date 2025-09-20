@@ -123,6 +123,7 @@ export default function MaraBar({
     const [isSearchingWeb, setIsSearchingWeb] = useState(false);
     const [isTranscribing, setIsTranscribing] = useState(false);
     const [isRecording, setIsRecording] = useState(false);
+    const [currentTask, setCurrentTask] = useState<'web_search' | 'image_generation' | null>(null);
 
     const primaryColor = '#00CED1';
     const maraGradient = 'linear-gradient(135deg, #00BFFF, #00CED1)';
@@ -182,12 +183,16 @@ export default function MaraBar({
                     setAttachedFiles([]);
                     setAttachedFilePreviews([]);
                     setIsSearchingWeb(true);
+                    setInputValue(t('Busca en internet') + ' ');
+                    inputRef.current?.focus();
                     break;
                 case 'generate':
                     setAttachedFiles([]);
                     setAttachedFilePreviews([]);
                     setIsGeneratingImage(true);
                     setIsSearchingWeb(false);
+                    setInputValue(t('Genera una imagen') + ' ');
+                    inputRef.current?.focus();
                     break;
             }
         }
@@ -199,15 +204,17 @@ export default function MaraBar({
         const trimmedValue = value || '';
 
         if (!trimmedValue && attachedFiles.length === 0 && !isGeneratingImage && !isSearchingWeb) return;
-
-        let promptToSend = trimmedValue;
-        if (isGeneratingImage && !trimmedValue) {
-            promptToSend = t('Generar imagen');
+        
+        // Determinar la tarea actual para la animación
+        if (trimmedValue.startsWith(t('Busca en internet'))) {
+            setCurrentTask('web_search');
+        } else if (trimmedValue.startsWith(t('Genera una imagen'))) {
+            setCurrentTask('image_generation');
+        } else {
+            setCurrentTask(null);
         }
-        if (isSearchingWeb && !trimmedValue) {
-            promptToSend = t('Busca en internet');
-        }
 
+        const promptToSend = trimmedValue;
         onSendMessage(promptToSend, attachedFiles);
 
         if (inputRef.current) {
@@ -243,6 +250,7 @@ export default function MaraBar({
             setInputValue('');
             setIsGeneratingImage(false);
             setIsSearchingWeb(false);
+            setCurrentTask(null); // Resetear la tarea al finalizar
             if (inputRef.current) {
                 inputRef.current.value = '';
                 inputRef.current.style.height = 'auto';
@@ -361,6 +369,23 @@ export default function MaraBar({
                 zIndex: 10,
             }}
         >
+            <style jsx>{`
+                @keyframes glow-animation {
+                    0% {
+                        text-shadow: 0 0 5px ${darkMode ? '#fff' : '#000'}, 0 0 10px ${darkMode ? '#fff' : '#000'}, 0 0 15px ${darkMode ? '#fff' : '#000'};
+                    }
+                    50% {
+                        text-shadow: 0 0 10px ${darkMode ? '#00BFFF' : '#00CED1'}, 0 0 20px ${darkMode ? '#00BFFF' : '#00CED1'}, 0 0 30px ${darkMode ? '#00BFFF' : '#00CED1'};
+                    }
+                    100% {
+                        text-shadow: 0 0 5px ${darkMode ? '#fff' : '#000'}, 0 0 10px ${darkMode ? '#fff' : '#000'}, 0 0 15px ${darkMode ? '#fff' : '#000'};
+                    }
+                }
+                .glow-text {
+                    animation: glow-animation 2s infinite;
+                    font-weight: 600;
+                }
+            `}</style>
             <motion.form 
                 onSubmit={handleFormSubmit} 
                 style={{
@@ -462,7 +487,10 @@ export default function MaraBar({
                                         </span>
                                         <button
                                             type="button"
-                                            onClick={() => setIsGeneratingImage(false)}
+                                            onClick={() => {
+                                                setIsGeneratingImage(false);
+                                                setInputValue('');
+                                            }}
                                             style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : imageTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
                                             title="Eliminar generación de imagen"
                                         >
@@ -496,7 +524,6 @@ export default function MaraBar({
                                         <button
                                             type="button"
                                             onClick={() => setIsSearchingWeb(false)}
-                                            disabled={attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb}
                                             style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : searchTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
                                             title="Eliminar búsqueda web"
                                         >
@@ -515,9 +542,7 @@ export default function MaraBar({
                                 background: 'none',
                                 border: 'none',
                                 color: darkMode ? darkGreyAccent : lightGreyElegant,
-                                width: '40px',
-                                height: '40px',
-                                padding: '0.6rem',
+                                padding: '0.5rem',
                                 borderRadius: '50%',
                                 display: 'flex',
                                 alignItems: 'center',
@@ -531,7 +556,7 @@ export default function MaraBar({
                             onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
                             title="Adjuntar archivo"
                         >
-                            <Plus size={20} />
+                            <Plus size={22} />
                         </button>
                         <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0.5rem' }}>
                             {inputValue.trim().length === 0 && !isRecording && attachedFiles.length === 0 && !isGeneratingImage && !isSearchingWeb && (
@@ -676,8 +701,8 @@ export default function MaraBar({
                                     onClick={handleMicClick}
                                     style={{
                                         background: 'none',
-                                        color: darkMode ? darkGreyAccent : lightGreyElegant,
                                         border: 'none',
+                                        color: darkMode ? darkGreyAccent : lightGreyElegant,
                                         width: '40px',
                                         height: '40px',
                                         padding: '0.5rem',

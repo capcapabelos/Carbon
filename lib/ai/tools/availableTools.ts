@@ -2060,6 +2060,24 @@ export const salesContractGeneratorTool: Tool = {
   }
 };
 
+export const internetSearchTool: Tool = {
+  type: "function",
+  function: {
+    name: "internetSearchTool",
+    category: "utility:search",
+    description: "HERRAMIENTA EXCLUSIVA PARA BÚSQUEDA EN INTERNET. Realiza una búsqueda en la web para obtener información actualizada o específica. Se activa únicamente con instrucciones que soliciten una búsqueda directa, como 'busca en internet', 'busca en la web', 'qué es' o 'dime los últimos datos sobre'.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "La frase o término de búsqueda que se va a utilizar para la consulta en Internet. Debe ser una pregunta o un tema claro y conciso."
+        }
+      },
+      required: ["query"]
+    }
+  }
+};
 
 
 export const investorUpdatesEmailWriterTool: Tool = {
@@ -2424,6 +2442,7 @@ export const allAvailableTools: Tool[] = [
   salesForecasterTool, //  ✅  ✅ 
   financialReporterTool,   //  ✅  ✅ 
   linkedInSenderTool,  //  ✅  ✅ 
+  internetSearchTool,
 ];
 
 // Nueva interfaz para la versión resumida de la herramienta

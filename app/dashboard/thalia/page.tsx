@@ -950,6 +950,8 @@ export default function ThaliaPage() {
                         setSelectedImage={setSelectedImage}
                         messageRefs={messageRefs}
                         scrollRef={scrollRef}
+                        primaryColor={primaryColor}
+                        t={t}
                     />
                     
                     <ThaliaBar

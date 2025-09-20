@@ -7,18 +7,17 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
-import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
 import ImageNext from 'next/image';
 import TariqImage from '@/public/avatars/amarillocortado.png';
-
+import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
+import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
 import TariqSidebar from '@/components/dashboard/sidebar/TariqSidebar';
 import TariqBar from '@/components/dashboard/barchat/TariqBar';
 import ActionModalManager from '@/components/dashboard/modals/ActionModalManager';
 import type { ModifiedToolArgs } from '@/components/dashboard/modals/ActionModalManager';
-import ChatTariq from '@/components/dashboard/chat/ChatTariq';
 
 interface ChatMessageWithFile extends ChatMessage {
     fileAttachments?: {
@@ -81,7 +80,8 @@ export default function TariqPage() {
         return "Hola, soy Tariq.";
     };
     
-    const initialWelcomeMessage = useRef<string | null>(null);
+    // CORRECCIÓN: Se cambia useRef a useState
+    const [initialWelcomeMessage, setInitialWelcomeMessage] = useState<string | null>(null);
     const messagesRef = useRef(messages);
     const hasUnsavedMessages = useRef(false);
 
@@ -232,8 +232,6 @@ export default function TariqPage() {
         }
     };
 
-    // **CORRECCIÓN:** Se eliminó `fetchChatSessions` del array de dependencias
-    // y se movió la lógica a un `useEffect` separado para evitar el error.
     useEffect(() => {
         const loadUserNameAndSessions = async () => {
             if (isLoaded && user?.id) {
@@ -265,10 +263,8 @@ export default function TariqPage() {
         };
         
         loadUserNameAndSessions();
-        // La llamada a fetchChatSessions se ha movido a un useEffect separado
     }, [isLoaded, user?.id, savedMessagesStoreKey]);
 
-    // **NUEVO useEffect** dedicado a cargar las sesiones, con dependencias estables.
     useEffect(() => {
         if (isLoaded && user?.id) {
             fetchChatSessions();
@@ -277,14 +273,14 @@ export default function TariqPage() {
     
     useEffect(() => {
         return () => {
-             saveChatSession();
+            saveChatSession();
         };
     }, [saveChatSession]);
 
     useEffect(() => {
         const handleBeforeUnload = async () => {
             if (messagesRef.current.length > 0) {
-                 await saveChatSession();
+                await saveChatSession();
             }
         };
         
@@ -311,23 +307,6 @@ export default function TariqPage() {
     }, [messages, currentSessionId, saveChatSession, fetchChatSessions]);
 
     useEffect(() => {
-        if (isLoaded && initialWelcomeMessage.current === null) {
-            initialWelcomeMessage.current = getRandomWelcomeMessage();
-        }
-    }, [isLoaded]);
-
-    const primaryColor = '#C5B358';
-    const tariqGradient = 'linear-gradient(135deg, #D4AF37, #C5B358)';
-    const userBubbleBg = tariqGradient;
-    const userBubbleText = '#fff';
-    const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
-    const pageBg = darkMode ? '#171717' : '#F9FAFB';
-    const textColor = darkMode ? '#E0E0E0' : '#374151';
-    const borderColor = darkMode ? '#333333' : '#D1D5DB';
-    const modalBg = darkMode ? '#2d3748' : '#fff';
-    const userIconColor = darkMode ? '#888888' : '#777777';
-
-    useEffect(() => {
         const mediaQuery = window.matchMedia('(max-width: 767px)');
         const handleMediaQueryChange = (event: MediaQueryListEvent) => {
             setIsMobile(event.matches);
@@ -351,6 +330,42 @@ export default function TariqPage() {
             setHasSentFirstMessage(false);
         }
     }, [messages.length]);
+    
+    useEffect(() => {
+        if (isLoaded && initialWelcomeMessage === null) {
+            setInitialWelcomeMessage(getRandomWelcomeMessage());
+        }
+    }, [isLoaded, initialWelcomeMessage]);
+
+    const primaryColor = '#C5B358';
+    const tariqGradient = 'linear-gradient(135deg, #D4AF37, #C5B358)';
+    const userBubbleBg = tariqGradient;
+    const userBubbleText = '#fff';
+    const assistantBubbleText = darkMode ? '#E0E0E0' : '#374151';
+    const pageBg = darkMode ? '#171717' : '#F9FAFB';
+    const textColor = darkMode ? '#E0E0E0' : '#374151';
+    const borderColor = darkMode ? '#333333' : '#D1D5DB';
+    const modalBg = darkMode ? '#2d3748' : '#fff';
+    const userIconColor = darkMode ? '#888888' : '#777777';
+
+    // CORRECCIÓN: Definimos titleGradient una sola vez antes de usarlo
+    const titleGradient = {
+        background: 'linear-gradient(90deg, #8B5E00, #D4A017, #FFB800)',
+        WebkitBackgroundClip: 'text',
+        WebkitTextFillColor: 'transparent',
+    };
+    
+    useEffect(() => {
+        const scrollContainer = scrollRef.current;
+        if (scrollContainer && !isInputCentered) {
+            setTimeout(() => {
+                scrollContainer.scrollTo({
+                    top: scrollContainer.scrollHeight,
+                    behavior: 'smooth',
+                });
+            }, 100);
+        }
+    }, [messages, isInputCentered]);
 
     const saveToBrain = async (text: string, messageIndex?: number) => {
         if (!user || !user.id) {
@@ -648,12 +663,9 @@ export default function TariqPage() {
                 setMessages(prev => {
                     const newMessages = [...prev];
                     const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
-                    const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
-                    if (!accumulatedContent.trim()) {
-                        newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey), originalContent: t(errorContactKey) });
-                    } else {
-                        newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey), originalContent: accumulatedContent + "\n\n" + t(errorPartialKey) });
-                    }
+                    const errorPartialKey = accumulatedContent.trim() ? 'tariqPage.processErrorPartial' : 'tariqPage.contactError';
+                    const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorPartialKey) : t(errorContactKey);
+                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
                     return newMessages;
                 });
             }
@@ -786,7 +798,7 @@ export default function TariqPage() {
         }
         setIsInputCentered(true);
         setHasSentFirstMessage(false);
-        initialWelcomeMessage.current = getRandomWelcomeMessage();
+        setInitialWelcomeMessage(getRandomWelcomeMessage());
         setCurrentSessionId(null);
         await fetchChatSessions();
     };
@@ -802,6 +814,63 @@ export default function TariqPage() {
             }
         }
     };
+
+    const allMessagesToRender = [...messages];
+    if (regeneratingMessage) {
+        allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: regeneratingMessage.content, isEphemeral: true });
+    }
+    const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
+
+    // ¡Aquí está la corrección! La constante ya está definida arriba.
+    // Solo usamos el objeto ya creado.
+    
+    const welcomeMessageText = initialWelcomeMessage;
+    const dynamicMessage = welcomeMessageText
+        ? (welcomeMessageText.includes("Me alegro de verte") || welcomeMessageText.includes("¿En qué puedo ayudarte?") || welcomeMessageText.includes("¿En qué puedo ayudar?")) && displayedUserName
+            ? `${welcomeMessageText}, ${displayedUserName}`
+            : welcomeMessageText
+        : 'Cargando...';
+
+    // Lógica para determinar si se está generando una imagen o buscando en internet
+    const lastUserMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+    let isGeneratingImage = false;
+    let isSearching = false;
+
+    if (loading && lastUserMessage && lastUserMessage.role === 'user') {
+        const content = lastUserMessage.content;
+        let textContent = '';
+
+        if (typeof content === 'string') {
+            textContent = content;
+        } else if (Array.isArray(content)) {
+            const textPart = content.find(part => part.type === 'text');
+            if (textPart && typeof textPart.text === 'string') {
+                textContent = textPart.text;
+            }
+        }
+        
+        const lowerCaseContent = textContent.toLowerCase();
+        isGeneratingImage = lowerCaseContent.includes('genera una imagen');
+        isSearching = lowerCaseContent.startsWith('busca en internet');
+    }
+
+    // Estilos para el efecto cromado animado
+    const chromeTextStyle = {
+        background: 'linear-gradient(90deg, #555 0%, #aaa 20%, #555 40%, #888 60%, #555 80%, #aaa 100%)',
+        backgroundSize: '200% auto',
+        WebkitBackgroundClip: 'text',
+        WebkitTextFillColor: 'transparent',
+        animation: 'shine 2s linear infinite',
+        display: 'inline-block',
+    };
+
+    const animationStyleTag = `
+        @keyframes shine {
+            to {
+                background-position: -200% center;
+            }
+        }
+    `;
 
     if (!isLoaded) {
         return (
@@ -819,27 +888,9 @@ export default function TariqPage() {
         );
     }
 
-    const allMessagesToRender = [...messages];
-    if (regeneratingMessage) {
-        allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: regeneratingMessage.content, isEphemeral: true });
-    }
-    const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
-
-    const titleGradient = {
-        background: 'linear-gradient(90deg, #8B5E00, #D4A017, #FFB800)',
-        WebkitBackgroundClip: 'text',
-        WebkitTextFillColor: 'transparent',
-    };
-    
-    const welcomeMessageText = initialWelcomeMessage.current;
-    const dynamicMessage = welcomeMessageText
-        ? (welcomeMessageText.includes("Me alegro de verte") || welcomeMessageText.includes("¿En qué puedo ayudarte?") || welcomeMessageText.includes("¿En qué puedo ayudar?")) && displayedUserName
-            ? `${welcomeMessageText}, ${displayedUserName}`
-            : welcomeMessageText
-        : 'Cargando...';
-
     return (
         <div style={{ display: 'flex', height: 'calc(100dvh - 4rem)', background: pageBg, color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`, borderRadius: isMobile ? '0' : '1rem', overflow: 'hidden', boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', flexDirection: isMobile ? 'column' : 'row' }}>
+            <style dangerouslySetInnerHTML={{ __html: animationStyleTag }} />
             {isMobile && !showMobileSidebar && (
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1rem', borderBottom: `1px solid ${borderColor}`, flexShrink: 0 }}>
                     <button onClick={() => setShowMobileSidebar(true)} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -926,31 +977,295 @@ export default function TariqPage() {
                     </AnimatePresence>
                 </div>
 
-                <ChatTariq
-                    messages={messages}
-                    streamingAssistantText={streamingAssistantText}
-                    regeneratingMessage={regeneratingMessage}
-                    loading={loading}
-                    assistantName={assistantName}
-                    isInputCentered={isInputCentered}
-                    hasSentFirstMessage={hasSentFirstMessage}
-                    isMobile={isMobile}
-                    darkMode={darkMode}
-                    ephemeralMessageColor={ephemeralMessageColor}
-                    userBubbleBg={userBubbleBg}
-                    userBubbleText={userBubbleText}
-                    assistantBubbleText={assistantBubbleText}
-                    userIconColor={userIconColor}
-                    onRegenerate={handleRegenerateStream}
-                    onShare={(contentToShare) => { if (navigator.share) { navigator.share({ title: t('chatActions.shareTitle') || 'Mensaje de Tariq', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error)); } else { navigator.clipboard.writeText(contentToShare); } }}
-                    onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback para mensaje ${id}: ${feedback}`); }}
-                    onSaveToBrain={saveToBrain}
-                    setSelectedImage={setSelectedImage}
-                    messageRefs={messageRefs}
-                    scrollRef={scrollRef}
-                    primaryColor={primaryColor}
-                    t={t}
-                />
+                {/* Contenedor del chat principal */}
+                <div
+                    ref={scrollRef}
+                    style={{
+                        flex: 1,
+                        overflowY: 'auto',
+                        paddingRight: isMobile ? '0' : '1rem',
+                        paddingBottom: '1rem',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '1rem',
+                        scrollbarWidth: 'thin',
+                        scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+                        justifyContent: isInputCentered ? 'flex-end' : 'flex-start',
+                        alignItems: 'flex-start',
+                        transition: 'justify-content 0.5s ease-in-out',
+                        opacity: isInputCentered && !hasSentFirstMessage ? 0 : 1,
+                        pointerEvents: isInputCentered && !hasSentFirstMessage ? 'none' : 'auto',
+                    }}
+                >
+                    {!isInputCentered && allMessagesToRender.map((msg, i) => (
+                        <div
+                            key={`message-block-${i}`}
+                            ref={messageRefs[i]}
+                            style={{
+                                display: 'flex',
+                                flexDirection: msg.role === 'user' ? 'row-reverse' : 'row',
+                                gap: '0.75rem',
+                                width: '100%',
+                                justifyContent: 'center',
+                                alignItems: 'flex-start',
+                            }}
+                        >
+                            <div style={{ display: 'flex', flexDirection: msg.role === 'user' ? 'row-reverse' : 'row', gap: '0.75rem', maxWidth: '800px', width: '100%' }}>
+                                {/* Icono del usuario */}
+                                {msg.role === 'user' && (
+                                    <div style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        width: '2.5rem',
+                                        height: '2.5rem',
+                                        borderRadius: '50%',
+                                        background: 'transparent',
+                                        border: `1px solid ${userIconColor}`,
+                                        flexShrink: 0,
+                                    }}>
+                                        <User2 size={24} color={userIconColor} />
+                                    </div>
+                                )}
+
+                                {/* Icono del asistente */}
+                                {msg.role !== 'user' && (
+                                    <div style={{
+                                        width: '2.25rem',
+                                        height: '2.25rem',
+                                        flexShrink: 0,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        alignSelf: 'flex-start',
+                                        position: 'relative'
+                                    }}>
+                                        <AnimatePresence>
+                                            {loading && streamingAssistantText === null && i === messages.length && (
+                                                <motion.div
+                                                    initial={{ opacity: 0, scale: 0.5 }}
+                                                    animate={{ opacity: 1, scale: 1 }}
+                                                    exit={{ opacity: 0, scale: 0.5 }}
+                                                    transition={{ duration: 0.3 }}
+                                                    style={{
+                                                        position: 'absolute',
+                                                        zIndex: 2,
+                                                        display: 'flex',
+                                                        justifyContent: 'center',
+                                                        alignItems: 'center'
+                                                    }}
+                                                >
+                                                    <FidgetSpinner size={42} color={darkMode ? '#C5B358' : '#D4AF37'} />
+                                                </motion.div>
+                                            )}
+                                        </AnimatePresence>
+                                        <motion.div
+                                            initial={{ scale: 1 }}
+                                            animate={{ scale: (loading || streamingAssistantText) && i === messages.length ? 0.75 : 1 }}
+                                            transition={{
+                                                duration: 0.8,
+                                                type: "spring",
+                                                stiffness: 80,
+                                                damping: 15
+                                            }}
+                                            style={{
+                                                position: 'absolute',
+                                                zIndex: 3
+                                            }}
+                                        >
+                                            <ImageNext src={TariqImage} alt="Tariq Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+                                        </motion.div>
+                                    </div>
+                                )}
+
+                                <div style={{
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '0.5rem',
+                                    maxWidth: isMobile ? '90%' : '75%',
+                                    alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                                    width: 'auto',
+                                }}>
+                                    {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end', maxWidth: '250px', width: '100%' }}>
+                                            {msg.fileAttachments.map((attachment, idx) => (
+                                                <div key={`attachment-${i}-${idx}`} style={{
+                                                    borderRadius: '0.75rem',
+                                                    overflow: 'hidden',
+                                                    backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
+                                                    padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
+                                                    boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
+                                                    border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
+                                                    cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
+                                                    width: '100%',
+                                                    display: 'flex',
+                                                    justifyContent: 'flex-end',
+                                                    alignItems: 'center',
+                                                }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
+                                                    {attachment.previewUrl && attachment.type.startsWith('image/') ? (<img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />) : (<div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}><Paperclip size={24} color={primaryColor} /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span></div>)}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                    {msg.isEphemeral ? (
+                                        <div
+                                            style={{
+                                                alignSelf: 'center',
+                                                color: ephemeralMessageColor,
+                                                fontSize: '0.85rem',
+                                                padding: '0.2rem 0.5rem',
+                                                borderRadius: '0.5rem',
+                                                transition: 'color 0.3s ease',
+                                                textAlign: 'center',
+                                                fontStyle: 'italic',
+                                                width: '100%',
+                                                maxWidth: '300px'
+                                            }}
+                                        >
+                                            <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
+                                        </div>
+                                    ) : (
+                                        (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
+                                            <div
+                                                style={msg.role === 'user' ? {
+                                                    background: userBubbleBg,
+                                                    color: userBubbleText,
+                                                    padding: '0.75rem 1rem', borderRadius: '1.25rem',
+                                                    borderTopLeftRadius: '1.25rem',
+                                                    borderTopRightRadius: '0.5rem',
+                                                    maxWidth: '100%',
+                                                    boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
+                                                    position: 'relative', transition: 'all 0.2s ease',
+                                                    fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
+                                                    alignSelf: 'flex-end',
+                                                } : {
+                                                    background: 'none',
+                                                    color: assistantBubbleText,
+                                                    padding: '0',
+                                                    borderRadius: '0',
+                                                    maxWidth: '100%',
+                                                    boxShadow: 'none',
+                                                    transition: 'all 0.2s ease',
+                                                    fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
+                                                    alignSelf: 'flex-start',
+                                                }}
+                                            >
+                                                <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
+                                            </div>
+                                        )
+                                    )}
+                                    {msg.role !== 'user' && !msg.isEphemeral && (
+                                        <div style={{ alignSelf: 'flex-start', marginTop: '0.5rem' }}>
+                                            <MessageActions
+                                                messageContent={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')}
+                                                messageId={i}
+                                                onRegenerate={() => {
+                                                    const messageToRegenerate = messages[i];
+                                                    if (messageToRegenerate.originalContent) {
+                                                        handleRegenerateStream(i, messageToRegenerate.originalContent);
+                                                    } else {
+                                                        alert(t('chatActions.noOriginalContentToRegenerate') || "No hay contenido original para regenerar.");
+                                                    }
+                                                }}
+                                                onShare={(contentToShare) => { if (navigator.share) { navigator.share({ title: t('chatActions.shareTitle') || 'Mensaje de Tariq', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error)); } else { navigator.clipboard.writeText(contentToShare); } }}
+                                                currentUserFeedback={msg.userFeedback}
+                                                onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback para mensaje ${id}: ${feedback}`); }}
+                                                onSaveToBrain={saveToBrain}
+                                            />
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    ))}
+                    {loading && (
+                        <div
+                            style={{
+                                display: 'flex',
+                                flexDirection: 'row',
+                                gap: '0.75rem',
+                                width: '100%',
+                                justifyContent: 'center',
+                                alignItems: 'flex-start',
+                            }}
+                        >
+                            <div style={{ display: 'flex', flexDirection: 'row', gap: '0.75rem', maxWidth: '800px', width: '100%' }}>
+                                {/* Ícono del asistente con animaciones */}
+                                <div style={{
+                                    width: '2.25rem',
+                                    height: '2.25rem',
+                                    flexShrink: 0,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    alignSelf: 'flex-start',
+                                    position: 'relative'
+                                }}>
+                                    <AnimatePresence>
+                                        {loading && (
+                                            <motion.div
+                                                initial={{ opacity: 0, scale: 0.5 }}
+                                                animate={{ opacity: 1, scale: 1 }}
+                                                exit={{ opacity: 0, scale: 0.5 }}
+                                                transition={{ duration: 0.3 }}
+                                                style={{
+                                                    position: 'absolute',
+                                                    zIndex: 2,
+                                                    display: 'flex',
+                                                    justifyContent: 'center',
+                                                    alignItems: 'center'
+                                                }}
+                                            >
+                                                <FidgetSpinner size={42} color={darkMode ? '#C5B358' : '#D4AF37'} />
+                                            </motion.div>
+                                        )}
+                                    </AnimatePresence>
+                                    <motion.div
+                                        initial={{ scale: 1 }}
+                                        animate={{ scale: (loading || streamingAssistantText) ? 0.75 : 1 }}
+                                        transition={{
+                                            duration: 0.8,
+                                            type: "spring",
+                                            stiffness: 80,
+                                            damping: 15
+                                        }}
+                                        style={{
+                                            position: 'absolute',
+                                            zIndex: 3
+                                        }}
+                                    >
+                                        <ImageNext src={TariqImage} alt="Tariq Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+                                    </motion.div>
+                                </div>
+                                <div style={{
+                                    padding: '0',
+                                    background: 'transparent',
+                                    color: assistantBubbleText,
+                                    borderRadius: '0',
+                                    maxWidth: '100%',
+                                    boxShadow: 'none',
+                                    wordBreak: 'break-word',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                }}>
+                                    {isGeneratingImage ? (
+                                        <span style={{ ...chromeTextStyle, marginLeft: '0.5rem', fontSize: isMobile ? '0.95rem' : 'inherit' }}>
+                                            Generando imagen...
+                                        </span>
+                                    ) : isSearching ? (
+                                        <span style={{ ...chromeTextStyle, marginLeft: '0.5rem', fontSize: isMobile ? '0.95rem' : 'inherit' }}>
+                                            Buscando en Internet...
+                                        </span>
+                                    ) : streamingAssistantText ? (
+                                        <MarkdownMessage text={streamingAssistantText} />
+                                    ) : (
+                                        <div style={{ width: '100%', height: '2.4rem' }} />
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
                 
                 <TariqBar
                     loading={loading}
@@ -963,7 +1278,6 @@ export default function TariqPage() {
                     onSendMessage={handleSubmit}
                     onCancelResponse={handleCancelResponse}
                 />
-
             </section>
             
             <ActionModalManager modalState={showActionModal} onModalAction={handleModalCloseAndAssistantResponse} t={t} modalBg={modalBg} />

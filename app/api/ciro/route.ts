@@ -63,17 +63,17 @@ export async function POST(req: NextRequest) {
 
     try {
         console.log(`➡️ Intentando ejecutar la función: ${functionName} con argumentos:`, actionArgs);
-        
-        // Define el objeto de intención completo esperado por askCiro
+
+        // Corrected: Define el objeto de intención con tipos de modelo específicos
         const confirmedIntent = {
-            intent: 'tool_call', // La intención correcta
-            model: 'gpt-4o', // El modelo que estás usando para esta lógica
-            tool: functionName // El nombre de la herramienta a ejecutar
+            intent: 'tool_call',
+            model: 'gpt-4o' as const, // Use 'as const' to assert the specific literal type
+            tool: functionName
         };
 
         const responseFromCiro = await askCiro(
             effectivePrompt,
-            confirmedIntent, // Pasa el objeto de intención completo
+            confirmedIntent,
             userId,
             [],
             'Confirmación de acción de herramienta',

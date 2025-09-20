@@ -835,6 +835,16 @@ export async function askCoreAI({
                             { campaign_goal, offer_details: ceOfferDetails, target_segment, num_emails }
                         );
                         break;
+                        case "internetSearchTool":
+    const { query } = functionArgs;
+    toolResult = await callInternalIntegrationApi(
+        '/api/integrations/search/internet',
+        userId,
+        'GET',
+        // Cambia 'query' por 'q' aquí
+        { q: query } 
+    );
+    break;
                     case "contentEmailGenerator":
                         const { topic: contentEmailTopic, key_learnings, call_to_action: contentEmailCTA } = functionArgs;
                         toolResult = await callInternalIntegrationApi(

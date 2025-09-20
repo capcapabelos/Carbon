@@ -6,7 +6,7 @@ import ImageNext from 'next/image';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import MessageActions from '@/components/dashboard/MessageActions';
-import MaraImage from '@/public/avatars/turquesacortado.png';
+import MaraImage from '@/public/avatars/azulcortado.png';
 
 import type { ChatMessage, Role } from '@/lib/ai/types';
 
@@ -90,26 +90,66 @@ export default function ChatMara({
         allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: regeneratingMessage.content, isEphemeral: true });
     }
 
+    // Identificar si el último mensaje del usuario solicita una imagen o una búsqueda
+    const lastUserMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+    let isGeneratingImage = false;
+    let isSearching = false;
+
+    if (loading && lastUserMessage && lastUserMessage.role === 'user') {
+        const content = lastUserMessage.content;
+        let textContent = '';
+
+        if (typeof content === 'string') {
+            textContent = content;
+        } else if (Array.isArray(content)) {
+            const textPart = content.find(part => part.type === 'text');
+            if (textPart && typeof textPart.text === 'string') {
+                textContent = textPart.text;
+            }
+        }
+        
+        const lowerCaseContent = textContent.toLowerCase();
+        isGeneratingImage = lowerCaseContent.includes('genera una imagen');
+        isSearching = lowerCaseContent.startsWith('busca en internet');
+    }
+
+    // Estilos para el efecto cromado animado
+    const chromeTextStyle = {
+        background: 'linear-gradient(90deg, #555 0%, #aaa 20%, #555 40%, #888 60%, #555 80%, #aaa 100%)',
+        backgroundSize: '200% auto',
+        WebkitBackgroundClip: 'text',
+        WebkitTextFillColor: 'transparent',
+        animation: 'shine 2s linear infinite',
+        display: 'inline-block',
+    };
+
+    const animationStyleTag = `
+        @keyframes shine {
+            to {
+                background-position: -200% center;
+            }
+        }
+    `;
+
     return (
-        <div
-            ref={scrollRef}
-            style={{
-                flex: 1,
-                overflowY: 'auto',
-                paddingRight: isMobile ? '0' : '1rem',
-                paddingBottom: '1rem',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '1rem',
-                scrollbarWidth: 'thin',
-                scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
-                justifyContent: isInputCentered ? 'flex-end' : 'flex-start',
-                alignItems: 'flex-start',
-                transition: 'justify-content 0.5s ease-in-out',
-                opacity: isInputCentered && !hasSentFirstMessage ? 0 : 1,
-                pointerEvents: isInputCentered && !hasSentFirstMessage ? 'none' : 'auto',
-            }}
-        >
+        <div ref={scrollRef} style={{
+            flex: 1,
+            overflowY: 'auto',
+            paddingRight: isMobile ? '0' : '1rem',
+            paddingBottom: '1rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '1rem',
+            scrollbarWidth: 'thin',
+            scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+            justifyContent: isInputCentered ? 'flex-end' : 'flex-start',
+            alignItems: 'flex-start',
+            transition: 'justify-content 0.5s ease-in-out',
+            opacity: isInputCentered && !hasSentFirstMessage ? 0 : 1,
+            pointerEvents: isInputCentered && !hasSentFirstMessage ? 'none' : 'auto',
+        }}>
+            <style dangerouslySetInnerHTML={{ __html: animationStyleTag }} />
+
             {!isInputCentered && allMessagesToRender.map((msg, i) => (
                 <div
                     key={`message-block-${i}`}
@@ -168,7 +208,7 @@ export default function ChatMara({
                                                 alignItems: 'center'
                                             }}
                                         >
-                                            <FidgetSpinner size={42} color={darkMode ? '#00A3D9' : '#00AFB2'} />
+                                            <FidgetSpinner size={42} color={darkMode ? '#60A5FA' : '#3B82F6'} />
                                         </motion.div>
                                     )}
                                 </AnimatePresence>
@@ -215,14 +255,7 @@ export default function ChatMara({
                                             justifyContent: 'flex-end',
                                             alignItems: 'center',
                                         }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
-                                            {attachment.previewUrl && attachment.type.startsWith('image/') ? (
-                                                <img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
-                                            ) : (
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
-                                                    <Paperclip size={24} color={primaryColor} />
-                                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
-                                                </div>
-                                            )}
+                                            {attachment.previewUrl && attachment.type.startsWith('image/') ? (<img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />) : (<div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}><Paperclip size={24} color={primaryColor} /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span></div>)}
                                         </div>
                                     ))}
                                 </div>
@@ -270,13 +303,7 @@ export default function ChatMara({
                                             alignSelf: 'flex-start',
                                         }}
                                     >
-                                        <MarkdownMessage
-                                            text={
-                                                typeof msg.content === 'string'
-                                                    ? msg.content
-                                                    : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
-                                            }
-                                        />
+                                        <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
                                     </div>
                                 )
                             )}
@@ -304,8 +331,6 @@ export default function ChatMara({
                     </div>
                 </div>
             ))}
-
-            {/* Burbuja de carga y streaming del asistente */}
             {loading && (
                 <div
                     style={{
@@ -317,8 +342,14 @@ export default function ChatMara({
                         alignItems: 'flex-start',
                     }}
                 >
-                    <div style={{ display: 'flex', flexDirection: 'row', gap: '0.75rem', maxWidth: '800px', width: '100%' }}>
-                        {/* Icono del asistente con animaciones */}
+                    <div style={{
+                        display: 'flex',
+                        flexDirection: 'row',
+                        gap: '0.75rem',
+                        maxWidth: '800px',
+                        width: '100%',
+                    }}>
+                        {/* Icono del asistente */}
                         <div style={{
                             width: '2.25rem',
                             height: '2.25rem',
@@ -344,7 +375,7 @@ export default function ChatMara({
                                             alignItems: 'center'
                                         }}
                                     >
-                                        <FidgetSpinner size={42} color={darkMode ? '#00A3D9' : '#00AFB2'} />
+                                        <FidgetSpinner size={42} color={darkMode ? '#60A5FA' : '#3B82F6'} />
                                     </motion.div>
                                 )}
                             </AnimatePresence>
@@ -365,7 +396,7 @@ export default function ChatMara({
                                 <ImageNext src={MaraImage} alt="Mara Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
                             </motion.div>
                         </div>
-                        {/* Contenido del streaming del asistente */}
+                        {/* Contenido del streaming o la animación de carga */}
                         <div style={{
                             padding: '0',
                             background: 'transparent',
@@ -374,11 +405,20 @@ export default function ChatMara({
                             maxWidth: '100%',
                             boxShadow: 'none',
                             wordBreak: 'break-word',
+                            display: 'flex',
+                            alignItems: 'center',
                         }}>
-                            {streamingAssistantText ? (
+                             {isGeneratingImage ? (
+                                <span style={{ ...chromeTextStyle, marginLeft: '0.5rem', fontSize: isMobile ? '0.95rem' : 'inherit' }}>
+                                    Generando imagen...
+                                </span>
+                            ) : isSearching ? (
+                                <span style={{ ...chromeTextStyle, marginLeft: '0.5rem', fontSize: isMobile ? '0.95rem' : 'inherit' }}>
+                                    Buscando en Internet...
+                                </span>
+                            ) : streamingAssistantText ? (
                                 <MarkdownMessage text={streamingAssistantText} />
                             ) : (
-                                // Espacio de carga para la primera parte de la respuesta antes de que comience el streaming
                                 <div style={{ width: '100%', height: '2.4rem' }} />
                             )}
                         </div>

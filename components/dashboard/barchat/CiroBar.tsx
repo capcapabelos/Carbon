@@ -182,12 +182,16 @@ export default function CiroBar({
                     setAttachedFiles([]);
                     setAttachedFilePreviews([]);
                     setIsSearchingWeb(true);
+                    setInputValue(t('Busca en internet') + ' ');
+                    inputRef.current?.focus();
                     break;
                 case 'generate':
                     setAttachedFiles([]);
                     setAttachedFilePreviews([]);
                     setIsGeneratingImage(true);
                     setIsSearchingWeb(false);
+                    setInputValue(t('Genera una imagen') + ' ');
+                    inputRef.current?.focus();
                     break;
             }
         }
@@ -199,14 +203,9 @@ export default function CiroBar({
         const trimmedValue = value || '';
 
         if (!trimmedValue && attachedFiles.length === 0 && !isGeneratingImage && !isSearchingWeb) return;
-
-        let promptToSend = trimmedValue;
-        if (isGeneratingImage && !trimmedValue) {
-            promptToSend = t('Generar imagen');
-        }
-        if (isSearchingWeb && !trimmedValue) {
-            promptToSend = t('Busca en internet');
-        }
+        
+        // The prompt to send is now just the value from the input field
+        const promptToSend = trimmedValue;
 
         onSendMessage(promptToSend, attachedFiles);
 
@@ -462,7 +461,10 @@ export default function CiroBar({
                                         </span>
                                         <button
                                             type="button"
-                                            onClick={() => setIsGeneratingImage(false)}
+                                            onClick={() => {
+                                                setIsGeneratingImage(false);
+                                                setInputValue(''); // Also clear the input when the tag is removed
+                                            }}
                                             style={{ background: 'none', border: 'none', color: darkMode ? darkGreyAccent : imageTagColor, cursor: 'pointer', padding: '0.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', flexShrink: 0 }}
                                             title="Remove image generation"
                                         >

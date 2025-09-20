@@ -90,6 +90,47 @@ export default function ChatTariq({
         allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: regeneratingMessage.content, isEphemeral: true });
     }
 
+    // Lógica para determinar si se está generando una imagen o buscando en internet
+    const lastUserMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+    let isGeneratingImage = false;
+    let isSearching = false;
+
+    if (loading && lastUserMessage && lastUserMessage.role === 'user') {
+        const content = lastUserMessage.content;
+        let textContent = '';
+
+        if (typeof content === 'string') {
+            textContent = content;
+        } else if (Array.isArray(content)) {
+            const textPart = content.find(part => part.type === 'text');
+            if (textPart && typeof textPart.text === 'string') {
+                textContent = textPart.text;
+            }
+        }
+        
+        const lowerCaseContent = textContent.toLowerCase();
+        isGeneratingImage = lowerCaseContent.includes('genera una imagen');
+        isSearching = lowerCaseContent.startsWith('busca en internet');
+    }
+
+    // Estilos para el efecto cromado animado
+    const chromeTextStyle = {
+        background: 'linear-gradient(90deg, #555 0%, #aaa 20%, #555 40%, #888 60%, #555 80%, #aaa 100%)',
+        backgroundSize: '200% auto',
+        WebkitBackgroundClip: 'text',
+        WebkitTextFillColor: 'transparent',
+        animation: 'shine 2s linear infinite',
+        display: 'inline-block',
+    };
+
+    const animationStyleTag = `
+        @keyframes shine {
+            to {
+                background-position: -200% center;
+            }
+        }
+    `;
+
     return (
         <div ref={scrollRef} style={{
             flex: 1,
@@ -107,6 +148,7 @@ export default function ChatTariq({
             opacity: isInputCentered && !hasSentFirstMessage ? 0 : 1,
             pointerEvents: isInputCentered && !hasSentFirstMessage ? 'none' : 'auto',
         }}>
+            <style dangerouslySetInnerHTML={{ __html: animationStyleTag }} />
             {!isInputCentered && allMessagesToRender.map((msg, i) => (
                 <div
                     key={`message-block-${i}`}
@@ -362,6 +404,8 @@ export default function ChatTariq({
                             maxWidth: '100%',
                             boxShadow: 'none',
                             wordBreak: 'break-word',
+                            display: 'flex',
+                            alignItems: 'center',
                         }}>
                             {streamingAssistantText ? (
                                 <MarkdownMessage text={streamingAssistantText} />
