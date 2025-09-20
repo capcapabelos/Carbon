@@ -37,6 +37,7 @@ export async function POST(req: NextRequest) {
                 title: `Respuesta a la pregunta: ${titleContent}...`, 
                 content: processedContent,
                 source: 'daily_questions', 
+                store_key: 'blue', // ✅ Añadido para guardar en la store 'blue'
             })
             .eq('user_id', userId)
             .eq('content', question)
@@ -54,6 +55,7 @@ export async function POST(req: NextRequest) {
                         title: `Respuesta a la pregunta: ${titleContent}...`,
                         content: processedContent,
                         source: 'daily_questions',
+                        store_key: 'blue', // ✅ Añadido para guardar en la store 'blue'
                     },
                 ])
                 .select();

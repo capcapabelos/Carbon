@@ -21,6 +21,10 @@ const fastTrackRules = [
     { regex: /sube este archivo a drive/i, toolName: 'uploadGoogleDriveFile' },
     { regex: /lista.*mis ultimos.*correos/i, toolName: 'listGmailEmails' },
     { regex: /ahora los ultimos \d+/i, toolName: 'listGmailEmails' },
+    { regex: /dime.*ventas (de|en).* (hoy|ayer|últimos 7 días|este mes|el mes pasado|este año|el año pasado)/i, toolName: 'getShopifySalesSummary' },
+    { regex: /muestr.*un resumen de ventas (de|en).* (hoy|ayer|últimos 7 días|este mes|el mes pasado|este año|el año pasado)/i, toolName: 'getShopifySalesSummary' },
+    { regex: /show me the sales summary for (today|yesterday|the last 7 days|this month|last month|this year|last year)/i, toolName: 'getShopifySalesSummary' },
+    { regex: /how were the sales for (today|yesterday|the last 7 days|this month|last month|this year|last year)/i, toolName: 'getShopifySalesSummary' },
 ];
 
 /**
