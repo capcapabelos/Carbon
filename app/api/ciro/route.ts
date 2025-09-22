@@ -120,7 +120,7 @@ export async function POST(req: NextRequest) {
     const { historical: conversationSummary, current: currentQuerySummary } = await generateContextualSummary(processedClientHistory, effectivePrompt);
     
     // ⭐ CORRECCIÓN: Unificamos los logs para evitar la duplicación.
-    console.log(`✅ Resumen contextual generado: Histórico: ${conversationSummary} | Actual: ${currentQuerySummary}`);
+    console.log(` ${conversationSummary} | Ahora mismo: ${currentQuerySummary}`);
 
     const finalHistoryForLLM: ChatMessage[] = [];
     if (conversationSummary.length > 0) {

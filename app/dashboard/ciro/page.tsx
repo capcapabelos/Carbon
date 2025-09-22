@@ -962,31 +962,33 @@ export default function CiroPage() {
                     </div>
 
                     <ChatCiro
-                        messages={messages}
-                        streamingAssistantText={streamingAssistantText}
-                        regeneratingMessage={regeneratingMessage}
-                        loading={loading}
-                        assistantName={assistantName}
-                        isInputCentered={isInputCentered}
-                        hasSentFirstMessage={hasSentFirstMessage}
-                        isMobile={isMobile}
-                        darkMode={darkMode}
-                        ephemeralMessageColor={ephemeralMessageColor}
-                        userBubbleBg={userBubbleBg}
-                        userBubbleText={userBubbleText}
-                        assistantBubbleText={assistantBubbleText}
-                        userIconColor={userIconColor}
-                        onRegenerate={handleRegenerateStream}
-                        onShare={(contentToShare) => { if (navigator.share) { navigator.share({ title: t('ciroPage.shareTitle') || 'Message from Ciro', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error)); } else { navigator.clipboard.writeText(contentToShare); } }}
-                        onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback for message ${id}: ${feedback}`); }}
-                        onSaveToBrain={saveToBrain}
-                        setSelectedImage={setSelectedImage}
-                        messageRefs={messageRefs}
-                        scrollRef={scrollRef}
-                        // Añadidas las props que faltaban para evitar el error de tipado
-                        primaryColor={primaryColor}
-                        t={t}
-                    />
+    messages={messages}
+    streamingAssistantText={streamingAssistantText}
+    regeneratingMessage={regeneratingMessage}
+    loading={loading}
+    assistantName={assistantName}
+    isInputCentered={isInputCentered}
+    hasSentFirstMessage={hasSentFirstMessage}
+    isMobile={isMobile}
+    darkMode={darkMode}
+    ephemeralMessageColor={ephemeralMessageColor}
+    userBubbleBg={userBubbleBg}
+    userBubbleText={userBubbleText}
+    assistantBubbleText={assistantBubbleText}
+    userIconColor={userIconColor}
+    onRegenerate={handleRegenerateStream}
+    onShare={(contentToShare) => { /* ... */ }}
+    onSendFeedback={(id, feedback) => { /* ... */ }}
+    onSaveToBrain={saveToBrain}
+    setSelectedImage={setSelectedImage}
+    messageRefs={messageRefs}
+    scrollRef={scrollRef}
+    primaryColor={primaryColor}
+    t={t}
+    // ⭐ Add the missing props here
+    userId={user.id}
+    setMessages={setMessages}
+/>
                     
                     <CiroBar
                         loading={loading}
