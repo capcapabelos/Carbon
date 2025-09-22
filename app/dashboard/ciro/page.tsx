@@ -387,34 +387,41 @@ export default function CiroPage() {
     };
 
     // ⭐ Lógica principal de procesamiento al finalizar el streaming
-    const handleStreamEnd = useCallback(async (assistantResponse: string) => {
-        if (!user?.id) return;
+   const handleStreamEnd = useCallback(async (assistantResponse: string) => {
+    if (!user?.id) return;
 
-        const summary = await fetch('/api/summarize', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ textToSummarize: assistantResponse }),
-        }).then(res => res.json()).then(data => data.summary).catch(err => {
-            console.error('❌ Error al generar el resumen de la respuesta del asistente:', err);
-            return 'No se pudo generar un resumen.';
-        });
+    // Realiza la llamada asíncrona a la API de resumen
+    const summary = await fetch('/api/summarize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ textToSummarize: assistantResponse }),
+    })
+    .then(res => res.json())
+    .then(data => data.summary)
+    .catch(err => {
+        console.error('❌ Error al generar el resumen de la respuesta del asistente:', err);
+        return 'No se pudo generar un resumen.';
+    });
 
-        const summaryMessage = {
-            role: 'assistant' as Role,
-            content: `**Resumen interno:** ${summary}`,
-            isEphemeral: true,
-        };
+    // ⭐ Aquí se agrega el console.log para mostrar el resumen en la terminal
+    console.log("📝 Resumen Interno Generado:", summary);
 
-        // Usa una actualización de estado funcional para asegurar que siempre tienes el historial más reciente
-        setMessages(prev => {
-            const updatedHistory = [...prev, summaryMessage];
-            // Guarda el historial completo en localStorage
-            localStorage.setItem(`chatHistory_${user.id}_${assistantName}`, JSON.stringify(updatedHistory));
-            return updatedHistory;
-        });
+    const summaryMessage = {
+        role: 'assistant' as Role,
+        content: `**Resumen interno:** ${summary}`,
+        isEphemeral: true, // Marcado como efímero para no mostrarlo en la UI
+    };
 
-        console.log('✅ Resumen asíncrono de la respuesta del asistente guardado.');
-    }, [user, assistantName]);
+    // Usa una actualización de estado funcional para asegurar que siempre tienes el historial más reciente
+    setMessages(prev => {
+        const updatedHistory = [...prev, summaryMessage];
+        // Guarda el historial completo en localStorage
+        localStorage.setItem(`chatHistory_${user.id}_${assistantName}`, JSON.stringify(updatedHistory));
+        return updatedHistory;
+    });
+
+    console.log('✅ Resumen asíncrono de la respuesta del asistente guardado.');
+}, [user, assistantName]);
     
     const handleSubmit = async (value: string, files: File[]) => {
         const trimmedValue = value || '';

@@ -1,5 +1,6 @@
-// lib/ai/clients/ChatCiro.ts
-import { useRef, useEffect } from 'react';
+'use client';
+
+import { useEffect } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { AnimatePresence, motion } from 'framer-motion';
 import { User2, Paperclip } from 'lucide-react';
@@ -8,7 +9,6 @@ import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import MessageActions from '@/components/dashboard/MessageActions';
 import CiroImage from '@/public/avatars/azulcortado.png';
-
 import type { ChatMessage, Role } from '@/lib/ai/types';
 
 interface ChatMessageWithFile extends ChatMessage {
@@ -46,9 +46,7 @@ interface ChatCiroProps {
     scrollRef: React.RefObject<HTMLDivElement | null>;
     primaryColor: string;
     t: (key: string) => string;
-    // ⭐ Propiedad para la ID del usuario, necesaria para el localStorage
     userId: string;
-    // ⭐ Propiedad para actualizar el estado de los mensajes en el componente padre
     setMessages: (messages: ChatMessageWithFile[]) => void;
 }
 
@@ -80,55 +78,7 @@ export default function ChatCiro({
     setMessages
 }: ChatCiroProps) {
 
-    // ⭐ NUEVO useEffect para la lógica de resumen y persistencia local.
-    useEffect(() => {
-        // Verificamos si la carga ha terminado y si hay una respuesta completa del asistente.
-        if (!loading && streamingAssistantText && messages.length > 0) {
-            const lastMessage = messages[messages.length - 1];
-
-            // Solo procedemos si el último mensaje en la lista era del usuario y no un mensaje efímero del asistente
-            if (lastMessage.role === 'user') {
-                const assistantMessage = {
-                    role: assistantName.toLowerCase() as Role,
-                    content: streamingAssistantText,
-                };
-
-                // Realiza la llamada asíncrona a la API de resumen
-                fetch('/api/summarize', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ textToSummarize: assistantMessage.content }),
-                })
-                .then(res => {
-                    if (!res.ok) throw new Error('Error en la respuesta de la API de resumen.');
-                    return res.json();
-                })
-                .then(data => {
-                    const summary = data.summary;
-                    const summaryMessage = {
-                        role: assistantName.toLowerCase() as Role,
-                        content: `**Resumen interno:** ${summary}`,
-                        isEphemeral: true // Marcamos este mensaje como efímero para no mostrarlo al usuario
-                    };
-
-                    // Crea el historial actualizado con la respuesta del asistente y el resumen.
-                    const updatedHistory = [...messages, assistantMessage, summaryMessage];
-
-                    // Guarda el historial completo en el localStorage para la persistencia.
-                    localStorage.setItem(`chatHistory_${userId}`, JSON.stringify(updatedHistory));
-
-                    // Actualiza el estado de los mensajes en el componente padre.
-                    setMessages(updatedHistory);
-                })
-                .catch(error => {
-                    console.error('❌ Error al resumir la respuesta del asistente:', error);
-                });
-            }
-        }
-    }, [loading, streamingAssistantText, messages, assistantName, userId, setMessages]);
-
-
-    // El resto del código de useEffect y la lógica de renderizado se mantienen igual...
+    // ⭐ Lógica para asegurar el scroll al final de los mensajes visibles
     useEffect(() => {
         const scrollContainer = scrollRef.current;
         if (scrollContainer && !isInputCentered) {
@@ -141,10 +91,8 @@ export default function ChatCiro({
         }
     }, [messages, isInputCentered]);
 
-    const allMessagesToRender = [...messages];
-    if (regeneratingMessage) {
-        allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: regeneratingMessage.content, isEphemeral: true });
-    }
+    // ⭐ MODIFICACIÓN CLAVE: Filtramos los mensajes para no mostrar los efímeros
+    const visibleMessages = messages.filter(msg => !msg.isEphemeral);
 
     // Identificar si el último mensaje del usuario solicita una imagen o una búsqueda
     const lastUserMessage = messages.length > 0 ? messages[messages.length - 1] : null;
@@ -206,7 +154,8 @@ export default function ChatCiro({
         }}>
             <style dangerouslySetInnerHTML={{ __html: animationStyleTag }} />
 
-            {!isInputCentered && allMessagesToRender.map((msg, i) => (
+            {/* ⭐ Usamos visibleMessages para renderizar solo los mensajes que no son efímeros */}
+            {!isInputCentered && visibleMessages.map((msg, i) => (
                 <div
                     key={`message-block-${i}`}
                     ref={messageRefs[i]}
@@ -250,7 +199,7 @@ export default function ChatCiro({
                                 position: 'relative'
                             }}>
                                 <AnimatePresence>
-                                    {loading && streamingAssistantText === null && i === messages.length && (
+                                    {loading && streamingAssistantText === null && i === visibleMessages.length && (
                                         <motion.div
                                             initial={{ opacity: 0, scale: 0.5 }}
                                             animate={{ opacity: 1, scale: 1 }}
@@ -270,7 +219,7 @@ export default function ChatCiro({
                                 </AnimatePresence>
                                 <motion.div
                                     initial={{ scale: 1 }}
-                                    animate={{ scale: (loading || streamingAssistantText) && i === messages.length ? 0.75 : 1 }}
+                                    animate={{ scale: (loading || streamingAssistantText) && i === visibleMessages.length ? 0.75 : 1 }}
                                     transition={{
                                         duration: 0.8,
                                         type: "spring",
@@ -311,65 +260,46 @@ export default function ChatCiro({
                                             justifyContent: 'flex-end',
                                             alignItems: 'center',
                                         }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
-                                            {attachment.previewUrl && attachment.type.startsWith('image/') ? (<img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />) : (<div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}><Paperclip size={24} color={primaryColor} /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span></div>)}
+                                            {attachment.previewUrl && attachment.type.startsWith('image/') ? (<ImageNext src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} width={250} height={180} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />) : (<div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}><Paperclip size={24} color={primaryColor} /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span></div>)}
                                         </div>
                                     ))}
                                 </div>
                             )}
-                            {msg.isEphemeral ? (
+                            {(typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
                                 <div
-                                    style={{
-                                        alignSelf: 'center',
-                                        color: ephemeralMessageColor,
-                                        fontSize: '0.85rem',
-                                        padding: '0.2rem 0.5rem',
-                                        borderRadius: '0.5rem',
-                                        transition: 'color 0.3s ease',
-                                        textAlign: 'center',
-                                        fontStyle: 'italic',
-                                        width: '100%',
-                                        maxWidth: '300px'
+                                    style={msg.role === 'user' ? {
+                                        background: userBubbleBg,
+                                        color: userBubbleText,
+                                        padding: '0.75rem 1rem', borderRadius: '1.25rem',
+                                        borderTopLeftRadius: '1.25rem',
+                                        borderTopRightRadius: '0.5rem',
+                                        maxWidth: '100%',
+                                        boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
+                                        position: 'relative', transition: 'all 0.2s ease',
+                                        fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
+                                        alignSelf: 'flex-end',
+                                    } : {
+                                        background: 'none',
+                                        color: assistantBubbleText,
+                                        padding: '0',
+                                        borderRadius: '0',
+                                        maxWidth: '100%',
+                                        boxShadow: 'none',
+                                        transition: 'all 0.2s ease',
+                                        fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
+                                        alignSelf: 'flex-start',
                                     }}
                                 >
-                                    <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
+                                    <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
                                 </div>
-                            ) : (
-                                (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
-                                    <div
-                                        style={msg.role === 'user' ? {
-                                            background: userBubbleBg,
-                                            color: userBubbleText,
-                                            padding: '0.75rem 1rem', borderRadius: '1.25rem',
-                                            borderTopLeftRadius: '1.25rem',
-                                            borderTopRightRadius: '0.5rem',
-                                            maxWidth: '100%',
-                                            boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
-                                            position: 'relative', transition: 'all 0.2s ease',
-                                            fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
-                                            alignSelf: 'flex-end',
-                                        } : {
-                                            background: 'none',
-                                            color: assistantBubbleText,
-                                            padding: '0',
-                                            borderRadius: '0',
-                                            maxWidth: '100%',
-                                            boxShadow: 'none',
-                                            transition: 'all 0.2s ease',
-                                            fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
-                                            alignSelf: 'flex-start',
-                                        }}
-                                    >
-                                        <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
-                                    </div>
-                                )
                             )}
-                            {msg.role !== 'user' && !msg.isEphemeral && (
+                            {msg.role !== 'user' && (
                                 <div style={{ alignSelf: 'flex-start', marginTop: '0.5rem' }}>
                                     <MessageActions
                                         messageContent={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')}
                                         messageId={i}
                                         onRegenerate={() => {
-                                            const messageToRegenerate = messages[i];
+                                            const messageToRegenerate = visibleMessages[i];
                                             if (messageToRegenerate.originalContent) {
                                                 onRegenerate(i, messageToRegenerate.originalContent);
                                             } else {
