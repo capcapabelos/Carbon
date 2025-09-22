@@ -1,3 +1,4 @@
+// app/api/ciro/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { askCiro } from '@/lib/ai/clients/askCiro';
 import { detectCiroIntent } from '@/lib/ai/intent/ciro';
@@ -56,51 +57,48 @@ export async function POST(req: NextRequest) {
 
     let effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
 
-    // --- CORRECCIÓN QUIRÚRGICA: Lógica para manejar la confirmación del modal ---
-   if (isModalConfirmation && confirmedAction) {
-    console.log('ℹ️ Es una confirmación de modal. Saltando la selección de herramientas e yendo directo a la ejecución.');
-    const { functionName, arguments: actionArgs } = confirmedAction;
+    // Lógica para manejar la confirmación del modal
+    if (isModalConfirmation && confirmedAction) {
+        console.log('ℹ️ Es una confirmación de modal. Saltando la selección de herramientas e yendo directo a la ejecución.');
+        const { functionName, arguments: actionArgs } = confirmedAction;
 
-    try {
-        console.log(`➡️ Intentando ejecutar la función: ${functionName} con argumentos:`, actionArgs);
+        try {
+            const confirmedIntent = {
+                intent: 'tool_call',
+                model: 'gpt-4o' as const,
+                tool: functionName
+            };
 
-        // Corrected: Define el objeto de intención con tipos de modelo específicos
-        const confirmedIntent = {
-            intent: 'tool_call',
-            model: 'gpt-4o' as const, // Use 'as const' to assert the specific literal type
-            tool: functionName
-        };
+            const responseFromCiro = await askCiro(
+                effectivePrompt,
+                confirmedIntent,
+                userId,
+                [],
+                'Confirmación de acción de herramienta',
+                files,
+                [],
+                true,
+                isModalCancelled,
+                confirmedAction
+            );
 
-        const responseFromCiro = await askCiro(
-            effectivePrompt,
-            confirmedIntent,
-            userId,
-            [],
-            'Confirmación de acción de herramienta',
-            files,
-            [],
-            true,
-            isModalCancelled,
-            confirmedAction
-        );
-
-        if (typeof responseFromCiro === 'object' && responseFromCiro !== null && 'type' in responseFromCiro && responseFromCiro.type === 'modal_action') {
-            return NextResponse.json(responseFromCiro, { status: 200 });
-        } else {
-            return new NextResponse(responseFromCiro as ReadableStream, {
-                headers: { 'Content-Type': 'text/plain' },
+            if (typeof responseFromCiro === 'object' && responseFromCiro !== null && 'type' in responseFromCiro && responseFromCiro.type === 'modal_action') {
+                return NextResponse.json(responseFromCiro, { status: 200 });
+            } else {
+                return new NextResponse(responseFromCiro as ReadableStream, {
+                    headers: { 'Content-Type': 'text/plain' },
+                });
+            }
+        } catch (err) {
+            console.error('❌ Ciro API error al ejecutar la acción confirmada:', err);
+            return new NextResponse(`Lo siento, ocurrió un error al procesar la acción confirmada: ${err instanceof Error ? err.message : String(err)}`, {
+                status: 500
             });
         }
-    } catch (err) {
-        console.error('❌ Ciro API error al ejecutar la acción confirmada:', err);
-        return new NextResponse(`Lo siento, ocurrió un error al procesar la acción confirmada: ${err instanceof Error ? err.message : String(err)}`, {
-            status: 500
-        });
     }
-}
-    // --- FIN DE LA CORRECCIÓN ---
 
-    // --- El resto del código se mantiene para el flujo normal de peticiones ---
+    // --- Lógica principal del flujo de conversación ---
+
     const processedClientHistory: SummarizeMessage[] = history
         ? history
             .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
@@ -120,8 +118,9 @@ export async function POST(req: NextRequest) {
         : [];
 
     const { historical: conversationSummary, current: currentQuerySummary } = await generateContextualSummary(processedClientHistory, effectivePrompt);
-    console.log('✅ Resumen contextual generado - Histórico:', conversationSummary);
-    console.log('✅ Resumen contextual generado - Actual:', currentQuerySummary);
+    
+    // ⭐ CORRECCIÓN: Unificamos los logs para evitar la duplicación.
+    console.log(`✅ Resumen contextual generado: Histórico: ${conversationSummary} | Actual: ${currentQuerySummary}`);
 
     const finalHistoryForLLM: ChatMessage[] = [];
     if (conversationSummary.length > 0) {
@@ -195,8 +194,8 @@ export async function POST(req: NextRequest) {
     }
 
     const chatHistoryLength = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
-
-    const brainPromiseResult = await getSystemPromptWithBrain({
+    
+    const situationSummary = await getSystemPromptWithBrain({
         assistantId: 'ciro',
         roleDescription: 'a forensic data analyst and visionary architect, specialized in providing exhaustive and multi-layered strategic blueprints for business profitability.',
         tone: assistantSettings.tone,
@@ -210,7 +209,6 @@ export async function POST(req: NextRequest) {
     });
 
     const toolsToSend: Tool[] = [];
-    const situationSummary = brainPromiseResult;
     const finalUserPrompt = situationSummary;
 
     console.log(`✅ API: El prompt literal del usuario "${effectivePrompt}" ha sido reemplazado por un resumen situacional.`);

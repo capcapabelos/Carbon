@@ -1,3 +1,4 @@
+// lib/ai/clients/ChatCiro.ts
 import { useRef, useEffect } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -45,6 +46,10 @@ interface ChatCiroProps {
     scrollRef: React.RefObject<HTMLDivElement | null>;
     primaryColor: string;
     t: (key: string) => string;
+    // ⭐ Propiedad para la ID del usuario, necesaria para el localStorage
+    userId: string;
+    // ⭐ Propiedad para actualizar el estado de los mensajes en el componente padre
+    setMessages: (messages: ChatMessageWithFile[]) => void;
 }
 
 export default function ChatCiro({
@@ -71,8 +76,59 @@ export default function ChatCiro({
     scrollRef,
     primaryColor,
     t,
+    userId,
+    setMessages
 }: ChatCiroProps) {
 
+    // ⭐ NUEVO useEffect para la lógica de resumen y persistencia local.
+    useEffect(() => {
+        // Verificamos si la carga ha terminado y si hay una respuesta completa del asistente.
+        if (!loading && streamingAssistantText && messages.length > 0) {
+            const lastMessage = messages[messages.length - 1];
+
+            // Solo procedemos si el último mensaje en la lista era del usuario y no un mensaje efímero del asistente
+            if (lastMessage.role === 'user') {
+                const assistantMessage = {
+                    role: assistantName.toLowerCase() as Role,
+                    content: streamingAssistantText,
+                };
+
+                // Realiza la llamada asíncrona a la API de resumen
+                fetch('/api/summarize', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ textToSummarize: assistantMessage.content }),
+                })
+                .then(res => {
+                    if (!res.ok) throw new Error('Error en la respuesta de la API de resumen.');
+                    return res.json();
+                })
+                .then(data => {
+                    const summary = data.summary;
+                    const summaryMessage = {
+                        role: assistantName.toLowerCase() as Role,
+                        content: `**Resumen interno:** ${summary}`,
+                        isEphemeral: true // Marcamos este mensaje como efímero para no mostrarlo al usuario
+                    };
+
+                    // Crea el historial actualizado con la respuesta del asistente y el resumen.
+                    const updatedHistory = [...messages, assistantMessage, summaryMessage];
+
+                    // Guarda el historial completo en el localStorage para la persistencia.
+                    localStorage.setItem(`chatHistory_${userId}`, JSON.stringify(updatedHistory));
+
+                    // Actualiza el estado de los mensajes en el componente padre.
+                    setMessages(updatedHistory);
+                })
+                .catch(error => {
+                    console.error('❌ Error al resumir la respuesta del asistente:', error);
+                });
+            }
+        }
+    }, [loading, streamingAssistantText, messages, assistantName, userId, setMessages]);
+
+
+    // El resto del código de useEffect y la lógica de renderizado se mantienen igual...
     useEffect(() => {
         const scrollContainer = scrollRef.current;
         if (scrollContainer && !isInputCentered) {
@@ -107,7 +163,7 @@ export default function ChatCiro({
                 textContent = textPart.text;
             }
         }
-        
+
         const lowerCaseContent = textContent.toLowerCase();
         isGeneratingImage = lowerCaseContent.includes('genera una imagen');
         isSearching = lowerCaseContent.startsWith('busca en internet');

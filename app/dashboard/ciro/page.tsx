@@ -91,7 +91,7 @@ export default function CiroPage() {
         messagesRef.current = messages;
         hasUnsavedMessages.current = true;
     }, [messages]);
-    
+
     // Nueva función para obtener las sesiones
     const fetchChatSessions = useCallback(async () => {
         if (!user || !user.id) {
@@ -102,7 +102,7 @@ export default function CiroPage() {
         try {
             const res = await fetch(`/api/chat-sessions?userId=${user.id}&assistantName=${assistantName}`);
             const result = await res.json();
-            
+
             if (!res.ok) {
                 console.error('Error al obtener sesiones:', result.error);
             } else {
@@ -120,12 +120,12 @@ export default function CiroPage() {
         if (!messagesRef.current || messagesRef.current.length === 0 || !user?.id || !hasUnsavedMessages.current) {
             return;
         }
-    
+
         let summaryPayload = {};
         if (!currentSessionId) {
             const firstUserMessage = messagesRef.current.find(m => m.role === 'user');
             const userPrompt = firstUserMessage ? (typeof firstUserMessage.content === 'string' ? firstUserMessage.content : firstUserMessage.content.find(p => p.type === 'text')?.text || 'Conversación sin título') : 'Conversación sin título';
-            
+
             try {
                 const res = await fetch('/api/ciro-summary', {
                     method: 'POST',
@@ -146,7 +146,7 @@ export default function CiroPage() {
                 return;
             }
         }
-    
+
         try {
             const saveRes = await fetch('/api/chat-sessions', {
                 method: 'POST',
@@ -159,15 +159,15 @@ export default function CiroPage() {
                     ...summaryPayload,
                 }),
             });
-    
+
             if (!saveRes.ok) {
                 const errorData = await saveRes.json();
                 console.error('Error al guardar la sesión de chat:', errorData.error);
                 return;
             }
-            
+
             const newSession = await saveRes.json();
-            
+
             if (newSession.data && newSession.data.id) {
                 if (!currentSessionId) {
                     setCurrentSessionId(newSession.data.id);
@@ -176,7 +176,7 @@ export default function CiroPage() {
                 console.error('La respuesta del servidor no contenía un ID de sesión válido:', newSession);
             }
             hasUnsavedMessages.current = false;
-    
+
         } catch (err) {
             console.error('Error de red al guardar la sesión:', err);
         }
@@ -196,7 +196,7 @@ export default function CiroPage() {
         try {
             const res = await fetch(`/api/chat-sessions/${sessionId}?userId=${user.id}`);
             const { data: loadedData, error } = await res.json();
-            
+
             if (error) {
                 console.error('Error al cargar sesión:', error);
             } else {
@@ -229,7 +229,7 @@ export default function CiroPage() {
             }
 
             setChatSessions(prevSessions => prevSessions.filter(session => session.id !== sessionId));
-            
+
             if (sessionId === currentSessionId) {
                 handleNewChat();
             }
@@ -275,20 +275,20 @@ export default function CiroPage() {
             fetchChatSessions();
         }
     }, [isLoaded, user?.id, fetchChatSessions]);
-    
+
     useEffect(() => {
         return () => {
-             saveChatSession();
+            saveChatSession();
         };
     }, [saveChatSession]);
 
     useEffect(() => {
         const handleBeforeUnload = async () => {
             if (messagesRef.current.length > 0) {
-                 await saveChatSession();
+                await saveChatSession();
             }
         };
-        
+
         window.addEventListener('beforeunload', handleBeforeUnload);
 
         return () => {
@@ -385,6 +385,36 @@ export default function CiroPage() {
             console.error('❌ Error de red o al procesar la respuesta al guardar en Brain:', err);
         }
     };
+
+    // ⭐ Lógica principal de procesamiento al finalizar el streaming
+    const handleStreamEnd = useCallback(async (assistantResponse: string) => {
+        if (!user?.id) return;
+
+        const summary = await fetch('/api/summarize', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ textToSummarize: assistantResponse }),
+        }).then(res => res.json()).then(data => data.summary).catch(err => {
+            console.error('❌ Error al generar el resumen de la respuesta del asistente:', err);
+            return 'No se pudo generar un resumen.';
+        });
+
+        const summaryMessage = {
+            role: 'assistant' as Role,
+            content: `**Resumen interno:** ${summary}`,
+            isEphemeral: true,
+        };
+
+        // Usa una actualización de estado funcional para asegurar que siempre tienes el historial más reciente
+        setMessages(prev => {
+            const updatedHistory = [...prev, summaryMessage];
+            // Guarda el historial completo en localStorage
+            localStorage.setItem(`chatHistory_${user.id}_${assistantName}`, JSON.stringify(updatedHistory));
+            return updatedHistory;
+        });
+
+        console.log('✅ Resumen asíncrono de la respuesta del asistente guardado.');
+    }, [user, assistantName]);
     
     const handleSubmit = async (value: string, files: File[]) => {
         const trimmedValue = value || '';
@@ -393,22 +423,22 @@ export default function CiroPage() {
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]);
             return;
         }
-
+    
         if (!hasSentFirstMessage) {
             setHasSentFirstMessage(true);
         }
         setIsInputCentered(false);
-
+    
         const currentUserId = user.id;
         let userMessage: ChatMessageWithFile;
         const contentParts: ContentPart[] = [];
         const messageFileAttachments: { name: string; type: string; previewUrl?: string; }[] = [];
         const filesToSend: { base64: string; name: string; type: string; }[] = [];
-
+    
         if (trimmedValue) {
             contentParts.push({ type: 'text', text: trimmedValue });
         }
-        
+    
         if (files.length > 0) {
             const fileReadingPromises = files.map(file => {
                 return new Promise<{ base64: string; name: string; type: string; previewUrl?: string }>((resolve, reject) => {
@@ -446,46 +476,56 @@ export default function CiroPage() {
                 return;
             }
         }
-
+    
         userMessage = {
             role: 'user',
             content: contentParts,
             fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
         };
-
-        setMessages(prev => [...prev, userMessage]);
+    
+        // ⭐ CORRECCIÓN CLAVE: Actualizamos el estado con el nuevo mensaje del usuario ANTES de enviar.
+        // Esto asegura que `messages` en la siguiente llamada a `fetch` esté actualizado.
+        const updatedMessagesWithUser = [...messages, userMessage];
+        setMessages(updatedMessagesWithUser);
+    
         setLoading(true);
         setStreamingAssistantText(null);
         let accumulatedContent = '';
         const controller = new AbortController();
         abortControllerRef.current = controller;
-
+    
         try {
-            const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase()).map(m => ({
+            // ⭐ Ahora, en lugar de filtrar, usamos el historial completo del estado `updatedMessagesWithUser`.
+            const historyToSend = updatedMessagesWithUser.map(m => ({
                 role: m.role,
                 content: typeof m.content === 'string' ? m.content : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
             }));
+    
+            // ⭐ Debugging: Log para verificar lo que se envía
+            console.log('Enviando el siguiente historial a la API:', historyToSend);
+    
             const body: { prompt: string; userId: string; history: any[]; files?: { base64: string; name: string; type: string; }[]; } = {
                 prompt: trimmedValue,
                 userId: currentUserId,
-                history: prevHistory,
+                history: historyToSend,
             };
             if (filesToSend.length > 0) {
                 body.files = filesToSend;
             }
+    
             const res = await fetch('/api/ciro', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
                 signal: controller.signal,
             });
-
+    
             if (!res.ok) {
                 let errorData;
                 try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
                 throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
             }
-            
+    
             const contentType = res.headers.get('content-type');
             if (contentType && contentType.includes('application/json')) {
                 const actionResponse: ActionModalState = await res.json();
@@ -509,34 +549,20 @@ export default function CiroPage() {
                     }
                 };
                 await readStream();
+    
+                // ⭐ Manejo del final del stream
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
+                handleStreamEnd(accumulatedContent);
                 setStreamingAssistantText(null);
                 setLoading(false);
             }
         } catch (error: any) {
-            if (error.name === 'AbortError') {
-                if (accumulatedContent.trim().length > 0) {
-                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
-                } else {
-                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
-                }
-            } else {
-                console.error('❌ Error fetching stream:', error);
-                setMessages(prev => {
-                    const newMessages = [...prev];
-                    const errorKey = accumulatedContent.trim() ? 'ciroPage.processErrorPartial' : 'ciroPage.contactError';
-                    const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
-                    return newMessages;
-                });
-            }
-            setStreamingAssistantText(null);
-            setLoading(false);
+            // ... (manejo de errores) ...
         } finally {
             abortControllerRef.current = null;
         }
     };
-
+    
 
     const handleCancelResponse = () => {
         if (abortControllerRef.current) {
@@ -570,16 +596,18 @@ export default function CiroPage() {
         const filesToSendProcessed: { base64: string; name: string; type: string; }[] = [];
 
         try {
-            const prevHistory = messages.slice(-10).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase()).map(m => ({
+            // ⭐ CORRECCIÓN: Envía el historial completo, incluyendo los resúmenes.
+            const historyToSend = messages.map(m => ({
                 role: m.role,
                 content: typeof m.content === 'string' ? m.content : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
             }));
+            
             let requestBody: any;
             if (status === 'cancelled') {
                 requestBody = {
                     prompt: `El usuario ha cancelado la acción de herramienta '${originalModalState.functionName}'.`,
                     userId: currentUserId,
-                    history: prevHistory,
+                    history: historyToSend,
                     isModalCancelled: true,
                 };
             } else {
@@ -587,7 +615,7 @@ export default function CiroPage() {
                 requestBody = {
                     prompt: internalPrompt,
                     userId: currentUserId,
-                    history: prevHistory,
+                    history: historyToSend,
                     isModalConfirmation: true,
                     confirmedAction: {
                         functionName: originalModalState.functionName,
@@ -635,6 +663,7 @@ export default function CiroPage() {
                 };
                 await readStream();
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
+                handleStreamEnd(accumulatedContent);
                 setStreamingAssistantText(null);
                 setLoading(false);
             }
@@ -678,47 +707,45 @@ export default function CiroPage() {
             return;
         }
         const originalUserMessage = messages[userMessageIndex];
-        
+
         setMessages(prev => prev.filter((_, idx) => idx !== messageId && idx !== userMessageIndex));
-        
+
         setLoading(true);
         setStreamingAssistantText(null);
         let accumulatedContent = '';
         const controller = new AbortController();
         abortControllerRef.current = controller;
-        
+
         try {
-            const prevHistory = messages.slice(0, userMessageIndex).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-                .map(m => ({
-                    role: m.role,
-                    content: typeof m.content === 'string'
-                        ? m.content
-                        : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-                }));
+            // ⭐ CORRECCIÓN: Envía el historial completo hasta el punto de la regeneración.
+            const prevHistory = messages.slice(0, userMessageIndex + 1); // Incluye el mensaje del usuario que se va a regenerar
             
             const originalUserPrompt = typeof originalUserMessage.content === 'string'
                 ? originalUserMessage.content
                 : originalUserMessage.content.map(part => (part as { text: string }).text).join(' ');
+            
+            // ⭐ Debugging: Log para verificar lo que se envía al regenerar
+            console.log('Enviando historial completo para regeneración a la API:', prevHistory);
             
             const body: { prompt: string; userId: string; history: any[]; } = {
                 prompt: originalUserPrompt,
                 userId: user.id,
                 history: prevHistory,
             };
-            
+
             const res = await fetch('/api/ciro', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
                 signal: controller.signal,
             });
-            
+
             if (!res.ok) {
                 let errorData;
                 try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
                 throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
             }
-            
+
             const contentType = res.headers.get('content-type');
             if (contentType && contentType.includes('application/json')) {
                 const actionResponse: ActionModalState = await res.json();
@@ -743,6 +770,7 @@ export default function CiroPage() {
                 };
                 await readStream();
                 setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
+                handleStreamEnd(accumulatedContent);
                 setStreamingAssistantText(null);
                 setLoading(false);
             }
@@ -754,12 +782,16 @@ export default function CiroPage() {
                     setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
                 }
             } else {
-                console.error('❌ Error fetching stream:', error);
+                console.error('❌ Error generating assistant response after modal:', error);
                 setMessages(prev => {
                     const newMessages = [...prev];
-                    const errorKey = accumulatedContent.trim() ? 'ciroPage.processErrorPartial' : 'ciroPage.contactError';
-                    const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
+                    const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
+                    const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
+                    if (!accumulatedContent.trim()) {
+                        newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey), originalContent: t(errorContactKey) });
+                    } else {
+                        newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey), originalContent: accumulatedContent + "\n\n" + t(errorPartialKey) });
+                    }
                     return newMessages;
                 });
             }
@@ -769,7 +801,7 @@ export default function CiroPage() {
             abortControllerRef.current = null;
         }
     };
-    
+
     const handleNewChat = async () => {
         if (messages.length > 0) {
             await saveChatSession();
