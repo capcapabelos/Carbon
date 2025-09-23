@@ -98,40 +98,38 @@ export async function POST(req: NextRequest) {
 
     // --- Lógica principal del flujo de conversación ---
     
-    // Se elimina la necesidad de procesar y filtrar el historial aquí.
-    // Ahora, `generateContextualSummary` se encarga de todo el análisis profundo.
     const { historical: conversationSummary, current: currentQuerySummary } = await generateContextualSummary(history, effectivePrompt);
     
     console.log(`🧠 Análisis del Contexto: [${currentQuerySummary}]`);
     
-    // Se fusionan los dos resúmenes en un único mensaje de contexto,
-    // pero el resumen de la conversación ahora está dentro de la descripción.
-    const finalContextForLLM: ChatMessage = {
+    // El prompt detallado ahora se usa para todas las intenciones principales.
+    const detailedSystemPrompt = `
+    Se preciso con la informacion que das,toma la iniciativa proponiendo opciones o próximos pasos cuando sea útil, pero **no inventes hechos**: si falta información, pide aclaración. Mantén un tono profesional y entusiasta asegurate de visualizar conceptos, se útil y preciso con la informacion que redactas, elabora resultados elaborados y exhaustivos, se eficiente, profundiza en los temas no te conformes con un conocimiento superficial, usa encabezados, listas, negritas, y cualqueir tipo de formato que ayude a estructurar el texto de manera que sea facil de leer y asimilar pero no abuses de ellos usalos elegantemente. Hacia el final de tu  respuesta orientate a resumir los puntos clave de la informacion que has ofrecido buscando a aportar una recomendacion final basada en el analisis, además al final de cada respuesta formula una única pregunta de seguimiento. La pregunta no debe estar encabezada y puede estar separada del texto principal por una elegante linea delgada, la pregunta debe: Estar directamente relacionada con lo que el usuario acaba de decir. Servir para aclarar, profundizar o avanzar la conversación. Ser eficiente, natural y específica, la pregunta puede proponer un servicio que sea realizable por el asistente y que aporte valor al usurio con relacion al tema. (no genérica).
+    `;
+
+    const finalSystemPrompt: ChatMessage = {
         role: 'system',
-        content: `
-        **Conciencia Interna del Asistente:**
-        - Análisis de la intención actual: ${currentQuerySummary}
-        - Instrucciones adicionales: Responde de forma precisa y contextual.
-        `
+        content: detailedSystemPrompt
     };
 
     const intent = await detectCiroIntent(effectivePrompt, true);
 
-    if (intent.intent === 'fast_question' || intent.intent === 'tool_call' || intent.intent === 'context_question') {
+    // Se eliminan los 'if/else' y se aplica el prompt detallado a todas las intenciones.
+    if (intent.intent === 'fast_question' || intent.intent === 'context_question' || intent.intent === 'tool_call') {
         console.log(`ℹ️ Intención detectada como '${intent.intent}'. Respondiendo con el flujo principal.`);
+        console.log('✏️ Aplicando prompt de respuesta detallada a todas las intenciones principales.');
 
         let toolsToSend: Tool[] = [];
         if (intent.intent === 'tool_call') {
             toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
         }
-
+        
         try {
             const responseFromCiro = await askCiro(
                 effectivePrompt,
                 intent,
                 userId,
-                // Se pasa el nuevo mensaje de contexto como un único historial.
-                [finalContextForLLM],
+                [finalSystemPrompt],
                 currentQuerySummary,
                 files,
                 toolsToSend,

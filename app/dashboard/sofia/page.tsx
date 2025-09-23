@@ -89,19 +89,21 @@ export default function SofiaPage() {
     );
     let randomNum = Math.random() * totalWeight;
 
-        for (const msg of welcomeMessages) {
-            if (randomNum < msg.weight) {
-                return msg.text;
-            }
-            randomNum -= msg.weight;
-        }
-        return "Hola, soy Sofia.";
-    };
-    
-    // CORRECCIÓN: Usamos useState para que la UI se actualice
-    const [initialWelcomeMessage, setInitialWelcomeMessage] = useState<string | null>(null);
-    const messagesRef = useRef(messages);
-    const hasUnsavedMessages = useRef(false);
+    for (const msg of welcomeMessages) {
+      if (randomNum < msg.weight) {
+        return msg.text;
+      }
+      randomNum -= msg.weight;
+    }
+    return "Hola, soy Sofia.";
+  };
+
+  // CORRECCIÓN: Usamos useState para que la UI se actualice
+  const [initialWelcomeMessage, setInitialWelcomeMessage] = useState<
+    string | null
+  >(null);
+  const messagesRef = useRef(messages);
+  const hasUnsavedMessages = useRef(false);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -365,22 +367,22 @@ export default function SofiaPage() {
     };
   }, []);
 
-    useEffect(() => {
-        if (messages.length > 0) {
-            setIsInputCentered(false);
-            setHasSentFirstMessage(true);
-        } else {
-            setIsInputCentered(true);
-            setHasSentFirstMessage(false);
-        }
-    }, [messages.length]);
-    
-    // CORRECCIÓN: Se usa useState y se actualiza en el useEffect para que la UI se renderice
-    useEffect(() => {
-        if (isLoaded && initialWelcomeMessage === null) {
-            setInitialWelcomeMessage(getRandomWelcomeMessage());
-        }
-    }, [isLoaded, initialWelcomeMessage]);
+  useEffect(() => {
+    if (messages.length > 0) {
+      setIsInputCentered(false);
+      setHasSentFirstMessage(true);
+    } else {
+      setIsInputCentered(true);
+      setHasSentFirstMessage(false);
+    }
+  }, [messages.length]);
+
+  // CORRECCIÓN: Se usa useState y se actualiza en el useEffect para que la UI se renderice
+  useEffect(() => {
+    if (isLoaded && initialWelcomeMessage === null) {
+      setInitialWelcomeMessage(getRandomWelcomeMessage());
+    }
+  }, [isLoaded, initialWelcomeMessage]);
 
   useEffect(() => {
     const scrollContainer = scrollRef.current;
@@ -858,126 +860,181 @@ export default function SofiaPage() {
       return;
     }
 
-        const userMessageIndex = messages.findLastIndex((m, i) => m.role === 'user' && i < messageId);
-        if (userMessageIndex === -1) {
-            console.error('No se encontró el mensaje de usuario original para regenerar.');
-            return;
-        }
-        const originalUserMessage = messages[userMessageIndex];
-    
-        setMessages(prev => prev.filter((_, idx) => idx !== messageId && idx !== userMessageIndex));
-    
-        setLoading(true);
-        setStreamingAssistantText(null);
-        let accumulatedContent = '';
-        const controller = new AbortController();
-        abortControllerRef.current = controller;
-    
+    const userMessageIndex = messages.findLastIndex(
+      (m, i) => m.role === "user" && i < messageId
+    );
+    if (userMessageIndex === -1) {
+      console.error(
+        "No se encontró el mensaje de usuario original para regenerar."
+      );
+      return;
+    }
+    const originalUserMessage = messages[userMessageIndex];
+
+    setMessages((prev) =>
+      prev.filter((_, idx) => idx !== messageId && idx !== userMessageIndex)
+    );
+
+    setLoading(true);
+    setStreamingAssistantText(null);
+    let accumulatedContent = "";
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    try {
+      const prevHistory = messages
+        .slice(0, userMessageIndex)
+        .filter(
+          (m) => m.role === "user" || m.role === assistantName.toLowerCase()
+        )
+        .map((m) => ({
+          role: m.role,
+          content:
+            typeof m.content === "string"
+              ? m.content
+              : m.content
+                  .filter((part) => part.type === "text")
+                  .map((part) => (part as { text: string }).text)
+                  .join(" "),
+        }));
+
+      const originalUserPrompt =
+        typeof originalUserMessage.content === "string"
+          ? originalUserMessage.content
+          : originalUserMessage.content
+              .map((part) => (part as { text: string }).text)
+              .join(" ");
+
+      const body: { prompt: string; userId: string; history: any[] } = {
+        prompt: originalUserPrompt,
+        userId: user.id,
+        history: prevHistory,
+      };
+
+      const res = await fetch("/api/sofia", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        let errorData;
         try {
-            const prevHistory = messages.slice(0, userMessageIndex).filter(m => m.role === 'user' || m.role === assistantName.toLowerCase())
-                .map(m => ({
-                    role: m.role,
-                    content: typeof m.content === 'string'
-                        ? m.content
-                        : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
-                }));
-        
-            const originalUserPrompt = typeof originalUserMessage.content === 'string'
-                ? originalUserMessage.content
-                : originalUserMessage.content.map(part => (part as { text: string }).text).join(' ');
-        
-            const body: { prompt: string; userId: string; history: any[]; } = {
-                prompt: originalUserPrompt,
-                userId: user.id,
-                history: prevHistory,
-            };
-        
-            const res = await fetch('/api/sofia', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-                signal: controller.signal,
-            });
-        
-            if (!res.ok) {
-                let errorData;
-                try { errorData = await res.json(); } catch (e) { errorData = await res.text(); }
-                throw new Error(`HTTP error! status: ${res.status}. Details: ${JSON.stringify(errorData)}`);
-            }
-            
-            const contentType = res.headers.get('content-type');
-            if (contentType && contentType.includes('application/json')) {
-                const actionResponse: ActionModalState = await res.json();
-                setShowActionModal(actionResponse);
-                setLoading(false);
-                return;
-            } else {
-                const reader = res.body!.getReader();
-                const decoder = new TextDecoder();
-                const readStream = async () => {
-                    try {
-                        while (true) {
-                            const { done, value } = await reader.read();
-                            if (done) break;
-                            const chunk = decoder.decode(value, { stream: true });
-                            accumulatedContent += chunk;
-                            setStreamingAssistantText(accumulatedContent);
-                        }
-                    } catch (readError: any) {
-                        if (readError.name !== 'AbortError') throw readError;
-                    }
-                };
-                await readStream();
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
-                setStreamingAssistantText(null);
-                setLoading(false);
-            }
-        } catch (error: any) {
-            if (error.name === 'AbortError') {
-                if (accumulatedContent.trim().length > 0) {
-                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
-                } else {
-                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
-                }
-            } else {
-                console.error('❌ Error fetching stream:', error);
-                setMessages(prev => {
-                    const newMessages = [...prev];
-                    const errorKey = accumulatedContent.trim() ? 'sofiaPage.processErrorPartial' : 'sofiaPage.contactError';
-                    const errorText = accumulatedContent.trim() ? accumulatedContent + "\n\n" + t(errorKey) : t(errorKey);
-                    newMessages.push({ role: assistantName.toLowerCase() as Role, content: errorText, originalContent: errorText });
-                    return newMessages;
-                });
-            }
-            setStreamingAssistantText(null);
-            setLoading(false);
-        } finally {
-            abortControllerRef.current = null;
+          errorData = await res.json();
+        } catch (e) {
+          errorData = await res.text();
         }
-    };
-    
-    const handleNewChat = async () => {
-        if (messages.length > 0) {
-            await saveChatSession();
-        }
-        setMessages([]);
+        throw new Error(
+          `HTTP error! status: ${res.status}. Details: ${JSON.stringify(
+            errorData
+          )}`
+        );
+      }
+
+      const contentType = res.headers.get("content-type");
+      if (contentType && contentType.includes("application/json")) {
+        const actionResponse: ActionModalState = await res.json();
+        setShowActionModal(actionResponse);
+        setLoading(false);
+        return;
+      } else {
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+        const readStream = async () => {
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              const chunk = decoder.decode(value, { stream: true });
+              accumulatedContent += chunk;
+              setStreamingAssistantText(accumulatedContent);
+            }
+          } catch (readError: any) {
+            if (readError.name !== "AbortError") throw readError;
+          }
+        };
+        await readStream();
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: assistantName.toLowerCase() as Role,
+            content: accumulatedContent,
+            originalContent: accumulatedContent,
+          },
+        ]);
         setStreamingAssistantText(null);
-        setSelectedImage(null);
-        setShowActionModal(null);
-        setRegeneratingMessage(null);
-        if (abortControllerRef.current) {
-            abortControllerRef.current.abort();
-            abortControllerRef.current = null;
+        setLoading(false);
+      }
+    } catch (error: any) {
+      if (error.name === "AbortError") {
+        if (accumulatedContent.trim().length > 0) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              role: assistantName.toLowerCase() as Role,
+              content: accumulatedContent,
+              originalContent: accumulatedContent,
+            },
+          ]);
+        } else {
+          setMessages((prev) => [
+            ...prev,
+            {
+              role: assistantName.toLowerCase() as Role,
+              content: t("Has pausado la respuesta"),
+              isEphemeral: true,
+              originalContent: t("Has pausado la respuesta"),
+            },
+          ]);
         }
-        if (isMobile) {
-            setShowMobileSidebar(false);
-        }
-        setIsInputCentered(true);
-        setHasSentFirstMessage(false);
-        setInitialWelcomeMessage(getRandomWelcomeMessage()); // CORRECCIÓN: Se actualiza el estado aquí
-        setCurrentSessionId(null);
-        await fetchChatSessions();
-    };
+      } else {
+        console.error("❌ Error fetching stream:", error);
+        setMessages((prev) => {
+          const newMessages = [...prev];
+          const errorKey = accumulatedContent.trim()
+            ? "sofiaPage.processErrorPartial"
+            : "sofiaPage.contactError";
+          const errorText = accumulatedContent.trim()
+            ? accumulatedContent + "\n\n" + t(errorKey)
+            : t(errorKey);
+          newMessages.push({
+            role: assistantName.toLowerCase() as Role,
+            content: errorText,
+            originalContent: errorText,
+          });
+          return newMessages;
+        });
+      }
+      setStreamingAssistantText(null);
+      setLoading(false);
+    } finally {
+      abortControllerRef.current = null;
+    }
+  };
+
+  const handleNewChat = async () => {
+    if (messages.length > 0) {
+      await saveChatSession();
+    }
+    setMessages([]);
+    setStreamingAssistantText(null);
+    setSelectedImage(null);
+    setShowActionModal(null);
+    setRegeneratingMessage(null);
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    if (isMobile) {
+      setShowMobileSidebar(false);
+    }
+    setIsInputCentered(true);
+    setHasSentFirstMessage(false);
+    setInitialWelcomeMessage(getRandomWelcomeMessage()); // CORRECCIÓN: Se actualiza el estado aquí
+    setCurrentSessionId(null);
+    await fetchChatSessions();
+  };
 
   const allMessagesToRender = [...messages];
   if (regeneratingMessage) {
@@ -1031,18 +1088,20 @@ export default function SofiaPage() {
 
   const ephemeralMessageColor = darkMode ? "#7a7a7a" : "#999999";
 
-    const titleGradient = {
-        background: 'linear-gradient(90deg, #7B3000, #FF6F00, #FFA500)',
-        WebkitBackgroundClip: 'text',
-        WebkitTextFillColor: 'transparent',
-    };
-    
-    const dynamicMessage = initialWelcomeMessage
-        ? (initialWelcomeMessage.includes("Me alegro de verte") || initialWelcomeMessage.includes("¿En qué puedo ayudarte?") || initialWelcomeMessage.includes("¿En qué puedo ayudar?")) && displayedUserName
-            ? `${initialWelcomeMessage}, ${displayedUserName}`
-            : initialWelcomeMessage
-        : 'Cargando...';
+  const titleGradient = {
+    background: "linear-gradient(90deg, #7B3000, #FF6F00, #FFA500)",
+    WebkitBackgroundClip: "text",
+    WebkitTextFillColor: "transparent",
+  };
 
+  const dynamicMessage = initialWelcomeMessage
+    ? (initialWelcomeMessage.includes("Me alegro de verte") ||
+        initialWelcomeMessage.includes("¿En qué puedo ayudarte?") ||
+        initialWelcomeMessage.includes("¿En qué puedo ayudar?")) &&
+      displayedUserName
+      ? `${initialWelcomeMessage}, ${displayedUserName}`
+      : initialWelcomeMessage
+    : "Cargando...";
 
   if (!isLoaded) {
     return (
@@ -1076,29 +1135,51 @@ export default function SofiaPage() {
     );
   }
 
-    return (
-        <>
-            <div
-                style={{
-                    display: 'flex',
-                    height: 'calc(100dvh - 4rem)',
-                    background: pageBg,
-                    color: textColor,
-                    fontFamily: `'Inter', 'Segoe UI', sans-serif`,
-                    borderRadius: isMobile ? '0' : '1rem',
-                    overflow: 'hidden',
-                    boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)',
-                    flexDirection: isMobile ? 'column' : 'row',
-                }}
+  return (
+    <>
+      <div
+        style={{
+          display: "flex",
+          height: "calc(100dvh - 4rem)",
+          background: pageBg,
+          color: textColor,
+          fontFamily: `'Inter', 'Segoe UI', sans-serif`,
+          borderRadius: isMobile ? "0" : "1rem",
+          overflow: "hidden",
+          boxShadow: isMobile ? "none" : "0 8px 30px rgba(0,0,0,0.2)",
+          flexDirection: isMobile ? "column" : "row",
+        }}
+      >
+        {isMobile && !showMobileSidebar && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              padding: "1rem",
+              borderBottom: `1px solid ${borderColor}`,
+              flexShrink: 0,
+            }}
+          >
+            <button
+              onClick={() => setShowMobileSidebar(true)}
+              style={{
+                background: "none",
+                border: "none",
+                color: textColor,
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                gap: "0.5rem",
+              }}
             >
-                {isMobile && !showMobileSidebar && (
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1rem', borderBottom: `1px solid ${borderColor}`, flexShrink: 0 }}>
-                        <button onClick={() => setShowMobileSidebar(true)} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                            <Menu size={24} />
-                            <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{assistantName}</span>
-                        </button>
-                    </div>
-                )}
+              <Menu size={24} />
+              <span style={{ fontSize: "1.2rem", fontWeight: 600 }}>
+                {assistantName}
+              </span>
+            </button>
+          </div>
+        )}
 
         <SofiaSidebar
           assistantName={assistantName}
@@ -1350,224 +1431,463 @@ export default function SofiaPage() {
                       </div>
                     )}
 
-                                    <div style={{
-                                        display: 'flex',
-                                        flexDirection: 'column',
-                                        gap: '0.5rem',
-                                        maxWidth: isMobile ? '90%' : '75%',
-                                        alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                                        width: 'auto',
-                                    }}>
-                                        {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
-                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end', maxWidth: '250px', width: '100%' }}>
-                                                {msg.fileAttachments.map((attachment, idx) => (
-                                                    <div key={`attachment-${i}-${idx}`} style={{
-                                                        borderRadius: '0.75rem',
-                                                        overflow: 'hidden',
-                                                        backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
-                                                        padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
-                                                        boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
-                                                        border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-                                                        cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
-                                                        width: '100%',
-                                                        display: 'flex',
-                                                        justifyContent: 'flex-end',
-                                                        alignItems: 'center',
-                                                    }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
-                                                        {attachment.previewUrl && attachment.type.startsWith('image/') ? (
-                                                            <img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />
-                                                        ) : (
-                                                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
-                                                                <Paperclip size={24} color={primaryColor} />
-                                                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        )}
-                                        {msg.isEphemeral ? (
-                                            <div
-                                                style={{
-                                                    alignSelf: 'center',
-                                                    color: ephemeralMessageColor,
-                                                    fontSize: '0.85rem',
-                                                    padding: '0.2rem 0.5rem',
-                                                    borderRadius: '0.5rem',
-                                                    transition: 'color 0.3s ease',
-                                                    textAlign: 'center',
-                                                    fontStyle: 'italic',
-                                                    width: '100%',
-                                                    maxWidth: '300px'
-                                                }}
-                                            >
-                                                <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
-                                            </div>
-                                        ) : (
-                                            (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
-                                                <div
-                                                    style={msg.role === 'user' ? {
-                                                        background: userBubbleBg,
-                                                        color: userBubbleText,
-                                                        padding: '0.75rem 1rem', borderRadius: '1.25rem',
-                                                        borderTopLeftRadius: '1.25rem',
-                                                        borderTopRightRadius: '0.5rem',
-                                                        maxWidth: '100%',
-                                                        boxShadow: '0 3px 8px rgba(0,0,0,0.1)',
-                                                        position: 'relative', transition: 'all 0.2s ease',
-                                                        fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
-                                                        alignSelf: 'flex-end',
-                                                    } : {
-                                                        background: 'none',
-                                                        color: assistantBubbleText,
-                                                        padding: '0',
-                                                        borderRadius: '0',
-                                                        maxWidth: '100%',
-                                                        boxShadow: 'none',
-                                                        transition: 'all 0.2s ease',
-                                                        fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
-                                                        alignSelf: 'flex-start',
-                                                    }}
-                                                >
-                                                    <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
-                                                </div>
-                                            )
-                                        )}
-                                        {msg.role !== 'user' && !msg.isEphemeral && (
-                                            <div style={{ alignSelf: 'flex-start', marginTop: '0.5rem' }}>
-                                                <MessageActions
-                                                    messageContent={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')}
-                                                    messageId={i}
-                                                    onRegenerate={() => {
-                                                        const messageToRegenerate = messages[i];
-                                                        if (messageToRegenerate.originalContent) {
-                                                            handleRegenerateStream(i, messageToRegenerate.originalContent);
-                                                        } else {
-                                                            alert(t('chatActions.noOriginalContentToRegenerate') || "No hay contenido original para regenerar.");
-                                                        }
-                                                    }}
-                                                    onShare={(contentToShare) => { if (navigator.share) { navigator.share({ title: t('sofiaPage.shareTitle') || 'Mensaje de Sofia', text: contentToShare, }).catch((error) => console.error('Error al compartir:', error)); } else { navigator.clipboard.writeText(contentToShare); } }}
-                                                    currentUserFeedback={msg.userFeedback}
-                                                    onSendFeedback={(id, feedback) => { setMessages(prev => prev.map((message, idx) => idx === id ? { ...message, userFeedback: feedback } : message)); console.log(`Feedback para mensaje ${id}: ${feedback}`); }}
-                                                    onSaveToBrain={saveToBrain}
-                                                />
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-                            </div>
-                        ))}
-                        {loading && (
-                            <div
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "0.5rem",
+                        maxWidth: isMobile ? "90%" : "75%",
+                        alignItems:
+                          msg.role === "user" ? "flex-end" : "flex-start",
+                        width: "auto",
+                      }}
+                    >
+                      {msg.role === "user" &&
+                        msg.fileAttachments &&
+                        msg.fileAttachments.length > 0 && (
+                          <div
+                            style={{
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: "0.5rem",
+                              alignSelf: "flex-end",
+                              maxWidth: "250px",
+                              width: "100%",
+                            }}
+                          >
+                            {msg.fileAttachments.map((attachment, idx) => (
+                              <div
+                                key={`attachment-${i}-${idx}`}
                                 style={{
-                                    display: 'flex',
-                                    flexDirection: 'row',
-                                    gap: '0.75rem',
-                                    width: '100%',
-                                    justifyContent: 'center',
-                                    alignItems: 'flex-start',
+                                  borderRadius: "0.75rem",
+                                  overflow: "hidden",
+                                  backgroundColor: attachment.type.startsWith(
+                                    "image/"
+                                  )
+                                    ? "transparent"
+                                    : darkMode
+                                    ? "rgba(255,255,255,0.07)"
+                                    : "rgba(0,0,0,0.03)",
+                                  padding: attachment.type.startsWith("image/")
+                                    ? "0"
+                                    : "0.6rem 0.8rem",
+                                  boxShadow: attachment.type.startsWith(
+                                    "image/"
+                                  )
+                                    ? "none"
+                                    : "0 1px 4px rgba(0,0,0,0.1)",
+                                  border: attachment.type.startsWith("image/")
+                                    ? "none"
+                                    : darkMode
+                                    ? "1px solid rgba(255,255,255,0.1)"
+                                    : "1px solid rgba(0,0,0,0.08)",
+                                  cursor: attachment.type.startsWith("image/")
+                                    ? "pointer"
+                                    : "default",
+                                  width: "100%",
+                                  display: "flex",
+                                  justifyContent: "flex-end",
+                                  alignItems: "center",
                                 }}
-                            >
-                                <div style={{
-                                    display: 'flex',
-                                    flexDirection: 'row',
-                                    gap: '0.75rem',
-                                    maxWidth: '800px',
-                                    width: '100%',
-                                }}>
-                                    {/* Icono del asistente */}
-                                    <div style={{
-                                        width: '2.25rem',
-                                        height: '2.25rem',
-                                        flexShrink: 0,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        alignSelf: 'flex-start',
-                                        position: 'relative'
-                                    }}>
-                                        <AnimatePresence>
-                                            {loading && (
-                                                <motion.div
-                                                    initial={{ opacity: 0, scale: 0.5 }}
-                                                    animate={{ opacity: 1, scale: 1 }}
-                                                    exit={{ opacity: 0, scale: 0.5 }}
-                                                    transition={{ duration: 0.3 }}
-                                                    style={{
-                                                        position: 'absolute',
-                                                        zIndex: 2,
-                                                        display: 'flex',
-                                                        justifyContent: 'center',
-                                                        alignItems: 'center'
-                                                    }}
-                                                >
-                                                    <FidgetSpinner size={42} color={darkMode ? '#FB923C' : '#F97316'} />
-                                                </motion.div>
-                                            )}
-                                        </AnimatePresence>
-                                        <motion.div
-                                            initial={{ scale: 1 }}
-                                            animate={{ scale: (loading || streamingAssistantText) ? 0.75 : 1 }}
-                                            transition={{
-                                                duration: 0.8,
-                                                type: "spring",
-                                                stiffness: 80,
-                                                damping: 15
-                                            }}
-                                            style={{
-                                                position: 'absolute',
-                                                zIndex: 3
-                                            }}
-                                        >
-                                            <ImageNext src={SofiaImage} alt="Sofia Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
-                                        </motion.div>
-                                    </div>
-                                    {/* Contenido del streaming o la animación de carga */}
-                                    <div style={{
-                                        padding: '0',
-                                        background: 'transparent',
-                                        color: assistantBubbleText,
-                                        borderRadius: '0',
-                                        maxWidth: '100%',
-                                        boxShadow: 'none',
-                                        wordBreak: 'break-word',
-                                    }}>
-                                        {streamingAssistantText ? (
-                                            <MarkdownMessage text={streamingAssistantText} />
-                                        ) : (
-                                            <div style={{ width: '100%', height: '2.4rem' }} />
-                                        )}
-                                    </div>
-                                </div>
-                            </div>
+                                onClick={() => {
+                                  if (
+                                    attachment.type.startsWith("image/") &&
+                                    attachment.previewUrl
+                                  ) {
+                                    setSelectedImage(attachment.previewUrl);
+                                  }
+                                }}
+                              >
+                                {attachment.previewUrl &&
+                                attachment.type.startsWith("image/") ? (
+                                  <img
+                                    src={attachment.previewUrl}
+                                    alt={`Archivo adjunto: ${attachment.name}`}
+                                    style={{
+                                      maxWidth: "100%",
+                                      maxHeight: "180px",
+                                      width: "auto",
+                                      height: "auto",
+                                      display: "block",
+                                      borderRadius: "0.4rem",
+                                      objectFit: "contain",
+                                      boxShadow: "0 1px 3px rgba(0,0,0,0.08)",
+                                      border: "none",
+                                    }}
+                                  />
+                                ) : (
+                                  <div
+                                    style={{
+                                      display: "flex",
+                                      alignItems: "center",
+                                      gap: "0.75rem",
+                                      flexGrow: 1,
+                                      fontSize: "0.9rem",
+                                    }}
+                                  >
+                                    <Paperclip size={24} color={primaryColor} />
+                                    <span
+                                      style={{
+                                        overflow: "hidden",
+                                        textOverflow: "ellipsis",
+                                        whiteSpace: "nowrap",
+                                      }}
+                                    >
+                                      {attachment.name}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
                         )}
+                      {msg.isEphemeral ? (
+                        <div
+                          style={{
+                            alignSelf: "center",
+                            color: ephemeralMessageColor,
+                            fontSize: "0.85rem",
+                            padding: "0.2rem 0.5rem",
+                            borderRadius: "0.5rem",
+                            transition: "color 0.3s ease",
+                            textAlign: "center",
+                            fontStyle: "italic",
+                            width: "100%",
+                            maxWidth: "300px",
+                          }}
+                        >
+                          <MarkdownMessage
+                            text={
+                              typeof msg.content === "string" ? msg.content : ""
+                            }
+                          />
+                        </div>
+                      ) : (
+                        (typeof msg.content === "string"
+                          ? msg.content
+                          : msg.content
+                              .filter((part) => part.type === "text")
+                              .map((part) => (part as { text: string }).text)
+                              .join("")
+                        ).trim().length > 0 && (
+                          <div
+                            style={
+                              msg.role === "user"
+                                ? {
+                                    background: userBubbleBg,
+                                    color: userBubbleText,
+                                    padding: "0.75rem 1rem",
+                                    borderRadius: "1.25rem",
+                                    borderTopLeftRadius: "1.25rem",
+                                    borderTopRightRadius: "0.5rem",
+                                    maxWidth: "100%",
+                                    boxShadow: "0 3px 8px rgba(0,0,0,0.1)",
+                                    position: "relative",
+                                    transition: "all 0.2s ease",
+                                    fontSize: isMobile ? "0.95rem" : "inherit",
+                                    wordBreak: "break-word",
+                                    alignSelf: "flex-end",
+                                  }
+                                : {
+                                    background: "none",
+                                    color: assistantBubbleText,
+                                    padding: "0",
+                                    borderRadius: "0",
+                                    maxWidth: "100%",
+                                    boxShadow: "none",
+                                    transition: "all 0.2s ease",
+                                    fontSize: isMobile ? "0.95rem" : "inherit",
+                                    wordBreak: "break-word",
+                                    alignSelf: "flex-start",
+                                  }
+                            }
+                          >
+                            <MarkdownMessage
+                              text={
+                                typeof msg.content === "string"
+                                  ? msg.content
+                                  : msg.content
+                                      .filter((part) => part.type === "text")
+                                      .map(
+                                        (part) =>
+                                          (part as { text: string }).text
+                                      )
+                                      .join("")
+                              }
+                            />
+                          </div>
+                        )
+                      )}
+                      {msg.role !== "user" && !msg.isEphemeral && (
+                        <div
+                          style={{
+                            alignSelf: "flex-start",
+                            marginTop: "0.5rem",
+                          }}
+                        >
+                          <MessageActions
+                            messageContent={
+                              typeof msg.content === "string"
+                                ? msg.content
+                                : msg.content
+                                    .filter((part) => part.type === "text")
+                                    .map(
+                                      (part) => (part as { text: string }).text
+                                    )
+                                    .join("")
+                            }
+                            messageId={i}
+                            onRegenerate={() => {
+                              const messageToRegenerate = messages[i];
+                              if (messageToRegenerate.originalContent) {
+                                handleRegenerateStream(
+                                  i,
+                                  messageToRegenerate.originalContent
+                                );
+                              } else {
+                                alert(
+                                  t(
+                                    "chatActions.noOriginalContentToRegenerate"
+                                  ) ||
+                                    "No hay contenido original para regenerar."
+                                );
+                              }
+                            }}
+                            onShare={(contentToShare) => {
+                              if (navigator.share) {
+                                navigator
+                                  .share({
+                                    title:
+                                      t("sofiaPage.shareTitle") ||
+                                      "Mensaje de Sofia",
+                                    text: contentToShare,
+                                  })
+                                  .catch((error) =>
+                                    console.error("Error al compartir:", error)
+                                  );
+                              } else {
+                                navigator.clipboard.writeText(contentToShare);
+                              }
+                            }}
+                            currentUserFeedback={msg.userFeedback}
+                            onSendFeedback={(id, feedback) => {
+                              setMessages((prev) =>
+                                prev.map((message, idx) =>
+                                  idx === id
+                                    ? { ...message, userFeedback: feedback }
+                                    : message
+                                )
+                              );
+                              console.log(
+                                `Feedback para mensaje ${id}: ${feedback}`
+                              );
+                            }}
+                            onSaveToBrain={saveToBrain}
+                          />
+                        </div>
+                      )}
                     </div>
+                  </div>
+                </div>
+              ))}
+            {loading && (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "row",
+                  gap: "0.75rem",
+                  width: "100%",
+                  justifyContent: "center",
+                  alignItems: "flex-start",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "row",
+                    gap: "0.75rem",
+                    maxWidth: "800px",
+                    width: "100%",
+                  }}
+                >
+                  {/* Icono del asistente */}
+                  <div
+                    style={{
+                      width: "2.25rem",
+                      height: "2.25rem",
+                      flexShrink: 0,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      alignSelf: "flex-start",
+                      position: "relative",
+                    }}
+                  >
+                    <AnimatePresence>
+                      {loading && (
+                        <motion.div
+                          initial={{ opacity: 0, scale: 0.5 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={{ opacity: 0, scale: 0.5 }}
+                          transition={{ duration: 0.3 }}
+                          style={{
+                            position: "absolute",
+                            zIndex: 2,
+                            display: "flex",
+                            justifyContent: "center",
+                            alignItems: "center",
+                          }}
+                        >
+                          <FidgetSpinner
+                            size={42}
+                            color={darkMode ? "#FB923C" : "#F97316"}
+                          />
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                    <motion.div
+                      initial={{ scale: 1 }}
+                      animate={{
+                        scale: loading || streamingAssistantText ? 0.75 : 1,
+                      }}
+                      transition={{
+                        duration: 0.8,
+                        type: "spring",
+                        stiffness: 80,
+                        damping: 15,
+                      }}
+                      style={{
+                        position: "absolute",
+                        zIndex: 3,
+                      }}
+                    >
+                      <ImageNext
+                        src={SofiaImage}
+                        alt="Sofia Icon"
+                        width={36}
+                        height={36}
+                        style={{
+                          display: "block",
+                          objectFit: "contain",
+                          width: "100%",
+                          height: "100%",
+                        }}
+                      />
+                    </motion.div>
+                  </div>
+                  {/* Contenido del streaming o la animación de carga */}
+                  <div
+                    style={{
+                      padding: "0",
+                      background: "transparent",
+                      color: assistantBubbleText,
+                      borderRadius: "0",
+                      maxWidth: "100%",
+                      boxShadow: "none",
+                      wordBreak: "break-word",
+                    }}
+                  >
+                    {streamingAssistantText ? (
+                      <MarkdownMessage text={streamingAssistantText} />
+                    ) : (
+                      <div style={{ width: "100%", height: "2.4rem" }} />
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+            <div
+              style={{
+                minHeight: fillAvail,
+                width: "100%",
+              }}
+            />
+          </div>
 
-                    <SofiaBar
-                        loading={loading}
-                        streamingAssistantText={streamingAssistantText}
-                        regeneratingMessage={regeneratingMessage}
-                        isInputCentered={isInputCentered}
-                        hasSentFirstMessage={hasSentFirstMessage}
-                        isMobile={isMobile}
-                        t={t}
-                        onSendMessage={handleSubmit}
-                        onCancelResponse={handleCancelResponse}
-                    />
-                </section>
-                
-                <ActionModalManager modalState={showActionModal} onModalAction={handleModalCloseAndAssistantResponse} t={t} modalBg={modalBg} />
-                
-                {selectedImage && (
-                    <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.85)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 200, backdropFilter: 'blur(5px)', animation: 'fadeIn 0.3s forwards' }} onClick={() => setSelectedImage(null)}>
-                        <style>{`@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } } @keyframes zoomIn { from { transform: scale(0.9); opacity: 0.8; } to { transform: scale(1); opacity: 1; } }`}</style>
-                        <img src={selectedImage} alt="Vista previa de la imagen" style={{ maxWidth: '90%', maxHeight: '90%', objectFit: 'contain', borderRadius: '0.75rem', boxShadow: '0 8px 30px rgba(0,0,0,0.5)', animation: 'zoomIn 0.3s forwards' }} onClick={(e) => e.stopPropagation()} />
-                        <button onClick={() => setSelectedImage(null)} style={{ position: 'absolute', top: isMobile ? '10px' : '20px', right: isMobile ? '10px' : '20px', background: 'rgba(255, 255, 255, 0.2)', border: 'none', borderRadius: '50%', padding: '10px', cursor: 'pointer', color: '#fff', fontSize: '1.5rem', display: 'flex', justifyContent: 'center', alignItems: 'center', transition: 'background-color 0.2s ease' }} onMouseEnter={e => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.4)'} onMouseLeave={e => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.2)'}>
-                            <XCircle size={30} />
-                        </button>
-                    </div>
-                )}
-            </div>
-        </>
-    );
+          <SofiaBar
+            loading={loading}
+            streamingAssistantText={streamingAssistantText}
+            regeneratingMessage={regeneratingMessage}
+            isInputCentered={isInputCentered}
+            hasSentFirstMessage={hasSentFirstMessage}
+            isMobile={isMobile}
+            t={t}
+            onSendMessage={handleSubmit}
+            onCancelResponse={handleCancelResponse}
+          />
+        </section>
+
+        <ActionModalManager
+          modalState={showActionModal}
+          onModalAction={handleModalCloseAndAssistantResponse}
+          t={t}
+          modalBg={modalBg}
+        />
+
+        {selectedImage && (
+          <div
+            style={{
+              position: "fixed",
+              top: 0,
+              left: 0,
+              width: "100%",
+              height: "100%",
+              backgroundColor: "rgba(0, 0, 0, 0.85)",
+              display: "flex",
+              justifyContent: "center",
+              alignItems: "center",
+              zIndex: 200,
+              backdropFilter: "blur(5px)",
+              animation: "fadeIn 0.3s forwards",
+            }}
+            onClick={() => setSelectedImage(null)}
+          >
+            <style>{`@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } } @keyframes zoomIn { from { transform: scale(0.9); opacity: 0.8; } to { transform: scale(1); opacity: 1; } }`}</style>
+            <img
+              src={selectedImage}
+              alt="Vista previa de la imagen"
+              style={{
+                maxWidth: "90%",
+                maxHeight: "90%",
+                objectFit: "contain",
+                borderRadius: "0.75rem",
+                boxShadow: "0 8px 30px rgba(0,0,0,0.5)",
+                animation: "zoomIn 0.3s forwards",
+              }}
+              onClick={(e) => e.stopPropagation()}
+            />
+            <button
+              onClick={() => setSelectedImage(null)}
+              style={{
+                position: "absolute",
+                top: isMobile ? "10px" : "20px",
+                right: isMobile ? "10px" : "20px",
+                background: "rgba(255, 255, 255, 0.2)",
+                border: "none",
+                borderRadius: "50%",
+                padding: "10px",
+                cursor: "pointer",
+                color: "#fff",
+                fontSize: "1.5rem",
+                display: "flex",
+                justifyContent: "center",
+                alignItems: "center",
+                transition: "background-color 0.2s ease",
+              }}
+              onMouseEnter={(e) =>
+                (e.currentTarget.style.backgroundColor =
+                  "rgba(255, 255, 255, 0.4)")
+              }
+              onMouseLeave={(e) =>
+                (e.currentTarget.style.backgroundColor =
+                  "rgba(255, 255, 255, 0.2)")
+              }
+            >
+              <XCircle size={30} />
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  );
 }
