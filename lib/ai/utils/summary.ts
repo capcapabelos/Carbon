@@ -31,7 +31,7 @@ export async function generateContextualSummary(history: ChatMessage[], currentP
         3. No menciones temas que no tengan relación directa con el mensaje actual.
         4. asegurate de visualizar conceptos.
         5. se útil y preciso con la informacion que redactas.
-        6. elabora resultados exhastivos y elaborados, profundiza en los temas.
+        6. profundiza en los temas.
 
         Formato:
         Análisis del Contexto: <Análisis conciso de la intención actual, con referencias al pasado solo si son relevantes.>
