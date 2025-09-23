@@ -387,41 +387,41 @@ export default function CiroPage() {
     };
 
     // ⭐ Lógica principal de procesamiento al finalizar el streaming
-   const handleStreamEnd = useCallback(async (assistantResponse: string) => {
-    if (!user?.id) return;
+    const handleStreamEnd = useCallback(async (assistantResponse: string) => {
+        if (!user?.id) return;
 
-    // Realiza la llamada asíncrona a la API de resumen
-    const summary = await fetch('/api/summarize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ textToSummarize: assistantResponse }),
-    })
-    .then(res => res.json())
-    .then(data => data.summary)
-    .catch(err => {
-        console.error('❌ Error al generar el resumen de la respuesta del asistente:', err);
-        return 'No se pudo generar un resumen.';
-    });
+        // Realiza la llamada asíncrona a la API de resumen
+        const summary = await fetch('/api/summarize', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ textToSummarize: assistantResponse }),
+        })
+        .then(res => res.json())
+        .then(data => data.summary)
+        .catch(err => {
+            console.error('❌ Error al generar el resumen de la respuesta del asistente:', err);
+            return 'No se pudo generar un resumen.';
+        });
 
-    // ⭐ Aquí se agrega el console.log para mostrar el resumen en la terminal
-    console.log("📝 Resumen Interno Generado:", summary);
+        // ⭐ Aquí se agrega el console.log para mostrar el resumen en la terminal
+        console.log("📝 Resumen Interno Generado:", summary);
 
-    const summaryMessage = {
-        role: 'assistant' as Role,
-        content: `**Resumen interno:** ${summary}`,
-        isEphemeral: true, // Marcado como efímero para no mostrarlo en la UI
-    };
+        const summaryMessage = {
+            role: 'assistant' as Role,
+            content: `**Resumen interno:** ${summary}`,
+            isInternalSummary: true, // Marcado como efímero para no mostrarlo en la UI
+        };
 
-    // Usa una actualización de estado funcional para asegurar que siempre tienes el historial más reciente
-    setMessages(prev => {
-        const updatedHistory = [...prev, summaryMessage];
-        // Guarda el historial completo en localStorage
-        localStorage.setItem(`chatHistory_${user.id}_${assistantName}`, JSON.stringify(updatedHistory));
-        return updatedHistory;
-    });
+        // Usa una actualización de estado funcional para asegurar que siempre tienes el historial más reciente
+        setMessages(prev => {
+            const updatedHistory = [...prev, summaryMessage];
+            // Guarda el historial completo en localStorage
+            localStorage.setItem(`chatHistory_${user.id}_${assistantName}`, JSON.stringify(updatedHistory));
+            return updatedHistory;
+        });
 
-    console.log('✅ Resumen asíncrono de la respuesta del asistente guardado.');
-}, [user, assistantName]);
+        console.log('✅ Resumen asíncrono de la respuesta del asistente guardado.');
+    }, [user, assistantName]);
     
     const handleSubmit = async (value: string, files: File[]) => {
         const trimmedValue = value || '';
@@ -570,10 +570,29 @@ export default function CiroPage() {
         }
     };
     
-
+    // 🛠️ CORRECCIÓN APLICADA: Lógica para manejar la pausa del streaming
     const handleCancelResponse = () => {
         if (abortControllerRef.current) {
             abortControllerRef.current.abort();
+            
+            const content = streamingAssistantText || '';
+            const isEphemeral = content.trim().length === 0;
+            
+            // 🛠️ CORRECCIÓN CLAVE: Agrega el mensaje efímero al historial solo si no hay contenido de streaming.
+            if (isEphemeral) {
+                setMessages(prev => [
+                    ...prev,
+                    {
+                        role: assistantName.toLowerCase() as Role,
+                        content: t('Has pausado la respuesta'),
+                        isEphemeral: true,
+                        originalContent: t('Has pausado la respuesta')
+                    }
+                ]);
+            }
+            // Si hay contenido parcial, se agregará al historial en la lógica de `try/catch` del `handleSubmit`
+            // o `handleModalCloseAndAssistantResponse`.
+    
             setLoading(false);
             setStreamingAssistantText(null);
         }

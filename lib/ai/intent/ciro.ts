@@ -3,7 +3,7 @@ import { askCoreAI } from '@/lib/ai/clients/askCore';
 import type { AiIntent } from '@/lib/ai/types';
 
 // Tipos de intención actualizados
-type CiroIntent = 'tool_call' | 'content_generation' | 'general_question' | 'fast_question' | 'context_question';
+type CiroIntent = 'tool_call' | 'fast_question' | 'context_question';
 
 interface CiroIntentResult {
     intent: CiroIntent;
@@ -15,9 +15,8 @@ async function classifyIntentWithAI(prompt: string): Promise<CiroIntent> {
     const classificationPrompt = `
         Analiza la siguiente consulta del usuario y clasifica su intención en una de estas categorías:
         1. 'tool_call': El usuario quiere que se realice una acción específica, como enviar un email, subir un archivo, o listar datos.
-        2. 'content_generation': El usuario quiere que se cree contenido, como un post, un email o un manual.
-        3. 'fast_question': El usuario tiene una pregunta simple y directa que no requiere un análisis complejo. Esto incluye saludos y preguntas generales.
-        4. 'context_question': El usuario tiene una pregunta compleja, ambigua, de análisis o que necesita contexto adicional del historial o de la base de conocimiento para ser respondida.
+        2. 'fast_question': El usuario tiene una pregunta simple y directa que no requiere un análisis complejo. Esto incluye saludos y preguntas generales.
+        3. 'context_question': El usuario tiene una pregunta compleja, ambigua, de análisis o que necesita contexto adicional del historial o de la base de conocimiento para ser respondida.
 
         Responde **ÚNICAMENTE** con el nombre de la categoría, sin explicaciones ni texto adicional.
 
@@ -40,16 +39,14 @@ async function classifyIntentWithAI(prompt: string): Promise<CiroIntent> {
         switch (classification) {
             case 'tool_call':
                 return 'tool_call';
-            case 'content_generation':
-                return 'content_generation';
             case 'fast_question':
+            case 'general_question': // Las preguntas generales ahora se manejan como 'fast_question'
+            case 'conversational':
                 return 'fast_question';
             case 'context_question':
+            case 'content_generation': // La generación de contenido se maneja como 'context_question'
+            case 'data_analysis': // El análisis de datos se mapea a 'context_question'
                 return 'context_question';
-            case 'data_analysis': // Se mapea a la nueva categoría
-                return 'context_question';
-            case 'conversational': // Se mapea a la nueva categoría
-                return 'fast_question';
             default:
                 console.warn(`⚠️ Clasificación de intención desconocida del LLM: ${classification}. Se usará la categoría 'context_question' por defecto.`);
                 return 'context_question';
@@ -61,11 +58,12 @@ async function classifyIntentWithAI(prompt: string): Promise<CiroIntent> {
 }
 
 export async function detectCiroIntent(prompt: string, fromUser: boolean): Promise<CiroIntentResult> {
+    // Si la consulta no es del usuario, por defecto se usa 'fast_question'
     if (!fromUser) {
         return {
-            intent: 'general_question',
+            intent: 'fast_question',
             model: 'gpt-3.5-turbo',
-            tool: 'data-helper'
+            tool: 'general_question'
         };
     }
 
@@ -73,10 +71,8 @@ export async function detectCiroIntent(prompt: string, fromUser: boolean): Promi
 
     const intentMap: Record<CiroIntent, { model: CiroIntentResult['model']; tool: string }> = {
         'tool_call': { model: 'gpt-4o', tool: 'tool_call' },
-        'content_generation': { model: 'gpt-4o', tool: 'content_generation' },
         'fast_question': { model: 'gpt-3.5-turbo', tool: 'fast_question' },
         'context_question': { model: 'gpt-4o', tool: 'context_question' },
-        'general_question': { model: 'gpt-3.5-turbo', tool: 'general_question' },
     };
 
     const result = intentMap[intent];

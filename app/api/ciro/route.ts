@@ -1,4 +1,3 @@
-// app/api/ciro/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { askCiro } from '@/lib/ai/clients/askCiro';
 import { detectCiroIntent } from '@/lib/ai/intent/ciro';
@@ -132,11 +131,14 @@ export async function POST(req: NextRequest) {
 
     const intent = await detectCiroIntent(effectivePrompt, true);
 
-    if (intent.intent === 'fast_question' || intent.intent === 'tool_call' || intent.intent === 'content_generation' || intent.intent === 'context_question') {
-        console.log(`ℹ️ Intención detectada como '${intent.intent}'. Respondiendo de forma rápida.`);
+    // ⭐ REFACTORIZACIÓN: La condición del if ahora solo incluye las intenciones permitidas.
+    if (intent.intent === 'fast_question' || intent.intent === 'tool_call' || intent.intent === 'context_question') {
+        console.log(`ℹ️ Intención detectada como '${intent.intent}'. Respondiendo con el flujo principal.`);
 
         let toolsToSend: Tool[] = [];
-        if (intent.intent === 'tool_call' || intent.intent === 'content_generation') {
+        // ⭐ REFACTORIZACIÓN: La selección de herramientas ahora solo se activa para 'tool_call'.
+        // Las demás intenciones no necesitan herramientas, según el nuevo diseño.
+        if (intent.intent === 'tool_call') {
             toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
         }
 
@@ -162,7 +164,7 @@ export async function POST(req: NextRequest) {
                 });
             }
         } catch (err) {
-            console.error('❌ Ciro API error en Fast-Path:', err);
+            console.error('❌ Ciro API error en el flujo principal:', err);
             const errorStream = new ReadableStream({
                 start(controller) {
                     controller.enqueue(new TextEncoder().encode(`Lo siento, ocurrió un error al procesar tu solicitud: ${err instanceof Error ? err.message : String(err)}`));
@@ -173,88 +175,18 @@ export async function POST(req: NextRequest) {
         }
     }
 
-    console.log(`🧠 Intención detectada como '${intent.intent}'. Iniciando flujo de contexto.`)
+    // ⭐ REFACTORIZACIÓN: Eliminada la lógica para el flujo de "contexto".
+    // Ahora, todas las intenciones válidas se manejan en el mismo bloque `if` superior.
+    // El código se vuelve más lineal y fácil de seguir.
 
-    const assistantSettings: AssistantSettings = { tone: 'friendly', detailed: true };
-    try {
-        const { data, error } = await supabaseAdmin
-            .from('assistant_settings')
-            .select('tone, detailed')
-            .eq('user_id', userId)
-            .eq('assistant_id', 'ciro')
-            .single();
-
-        if (error && error.code !== 'PGRST116') {
-            console.warn(`⚠️ Error fetching assistant_settings for Ciro from Supabase:`, error);
-        } else if (data) {
-            assistantSettings.tone = data.tone;
+    // Si la intención no es ninguna de las esperadas, manejamos un fallback.
+    // Esto previene un comportamiento inesperado si la clasificación falla.
+    console.log(`⚠️ Intención inesperada: '${intent.intent}'. Respondiendo con un mensaje por defecto.`);
+    const fallbackStream = new ReadableStream({
+        start(controller) {
+            controller.enqueue(new TextEncoder().encode("No estoy seguro de cómo procesar esa solicitud. Por favor, intenta de nuevo con una pregunta o tarea diferente."));
+            controller.close();
         }
-    } catch (err) {
-        console.error('❌ Error general al intentar obtener assistant_settings para Ciro:', err);
-    }
-
-    const chatHistoryLength = processedClientHistory.filter((msg: SummarizeMessage) => msg.role === 'user').length;
-    
-    const situationSummary = await getSystemPromptWithBrain({
-        assistantId: 'ciro',
-        roleDescription: 'a forensic data analyst and visionary architect, specialized in providing exhaustive and multi-layered strategic blueprints for business profitability.',
-        tone: assistantSettings.tone,
-        detailed: true,
-        userId,
-        prompt: effectivePrompt,
-        isFirstMessage: chatHistoryLength === 0,
-        chatHistoryLength: chatHistoryLength,
-        accountStoreKey: 'blue',
-        history: processedClientHistory,
     });
-
-    const toolsToSend: Tool[] = [];
-    const finalUserPrompt = situationSummary;
-
-    console.log(`✅ API: El prompt literal del usuario "${effectivePrompt}" ha sido reemplazado por un resumen situacional.`);
-
-    try {
-        const responseFromCiro = await askCiro(
-            finalUserPrompt,
-            intent,
-            userId,
-            finalHistoryForLLM,
-            currentQuerySummary,
-            files,
-            toolsToSend,
-            isModalConfirmation,
-            isModalCancelled,
-            confirmedAction
-        );
-
-        if (typeof responseFromCiro === 'object' && responseFromCiro !== null && 'type' in responseFromCiro && responseFromCiro.type === 'modal_action') {
-            console.log('✅ API: Recibida una acción de modal desde askCiro. Enviando JSON al frontend.');
-            return NextResponse.json(responseFromCiro, { status: 200 });
-        } else {
-            console.log('✅ API: Recibida una respuesta en stream desde askCiro. Enviando stream al frontend.');
-            return new NextResponse(responseFromCiro as ReadableStream, {
-                headers: {
-                    'Content-Type': 'text/plain',
-                    'Cache-Control': 'no-cache',
-                    'Connection': 'keep-alive',
-                },
-            });
-        }
-    } catch (err) {
-        console.error('❌ Ciro API error:', err);
-        const errorStream = new ReadableStream({
-            start(controller) {
-                controller.enqueue(new TextEncoder().encode(`Lo siento, ocurrió un error al procesar tu solicitud: ${err instanceof Error ? err.message : String(err)}`));
-                controller.close();
-            }
-        });
-        return new NextResponse(errorStream, {
-            headers: {
-                'Content-Type': 'text/plain',
-                'Cache-Control': 'no-cache',
-                'Connection': 'keep-alive',
-            },
-            status: 500
-        });
-    }
+    return new NextResponse(fallbackStream, { status: 400 });
 }
