@@ -97,47 +97,30 @@ export async function POST(req: NextRequest) {
     }
 
     // --- Lógica principal del flujo de conversación ---
-
-    const processedClientHistory: SummarizeMessage[] = history
-        ? history
-            .filter((msg: ChatMessage) => msg.role === 'user' || msg.role === 'assistant')
-            .map((msg: ChatMessage) => {
-                let textContent: string;
-                if (Array.isArray(msg.content)) {
-                    const textPart = msg.content.find((part): part is { type: 'text', text: string } => part.type === 'text');
-                    textContent = textPart ? textPart.text : '';
-                } else {
-                    textContent = msg.content;
-                }
-                return {
-                    role: msg.role === 'user' ? 'user' : 'assistant',
-                    content: textContent,
-                };
-            })
-        : [];
-
-    const { historical: conversationSummary, current: currentQuerySummary } = await generateContextualSummary(processedClientHistory, effectivePrompt);
     
-    // ⭐ CORRECCIÓN: Unificamos los logs para evitar la duplicación.
-    console.log(` ${conversationSummary} | Ahora mismo: ${currentQuerySummary}`);
-
-    const finalHistoryForLLM: ChatMessage[] = [];
-    if (conversationSummary.length > 0) {
-        finalHistoryForLLM.push({
-            role: 'assistant',
-            content: `Conciencia Interna: Resumen del historial de la conversación: ${conversationSummary}.`
-        });
-    }
+    // Se elimina la necesidad de procesar y filtrar el historial aquí.
+    // Ahora, `generateContextualSummary` se encarga de todo el análisis profundo.
+    const { historical: conversationSummary, current: currentQuerySummary } = await generateContextualSummary(history, effectivePrompt);
+    
+    console.log(`🧠 Análisis del Contexto: [${currentQuerySummary}]`);
+    
+    // Se fusionan los dos resúmenes en un único mensaje de contexto,
+    // pero el resumen de la conversación ahora está dentro de la descripción.
+    const finalContextForLLM: ChatMessage = {
+        role: 'system',
+        content: `
+        **Conciencia Interna del Asistente:**
+        - Análisis de la intención actual: ${currentQuerySummary}
+        - Instrucciones adicionales: Responde de forma precisa y contextual.
+        `
+    };
 
     const intent = await detectCiroIntent(effectivePrompt, true);
 
-    // ⭐ REFACTORIZACIÓN: La condición del if ahora solo incluye las intenciones permitidas.
     if (intent.intent === 'fast_question' || intent.intent === 'tool_call' || intent.intent === 'context_question') {
         console.log(`ℹ️ Intención detectada como '${intent.intent}'. Respondiendo con el flujo principal.`);
 
         let toolsToSend: Tool[] = [];
-        // ⭐ REFACTORIZACIÓN: La selección de herramientas ahora solo se activa para 'tool_call'.
-        // Las demás intenciones no necesitan herramientas, según el nuevo diseño.
         if (intent.intent === 'tool_call') {
             toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
         }
@@ -147,7 +130,8 @@ export async function POST(req: NextRequest) {
                 effectivePrompt,
                 intent,
                 userId,
-                finalHistoryForLLM,
+                // Se pasa el nuevo mensaje de contexto como un único historial.
+                [finalContextForLLM],
                 currentQuerySummary,
                 files,
                 toolsToSend,
@@ -175,12 +159,6 @@ export async function POST(req: NextRequest) {
         }
     }
 
-    // ⭐ REFACTORIZACIÓN: Eliminada la lógica para el flujo de "contexto".
-    // Ahora, todas las intenciones válidas se manejan en el mismo bloque `if` superior.
-    // El código se vuelve más lineal y fácil de seguir.
-
-    // Si la intención no es ninguna de las esperadas, manejamos un fallback.
-    // Esto previene un comportamiento inesperado si la clasificación falla.
     console.log(`⚠️ Intención inesperada: '${intent.intent}'. Respondiendo con un mensaje por defecto.`);
     const fallbackStream = new ReadableStream({
         start(controller) {

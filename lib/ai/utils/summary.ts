@@ -21,13 +21,19 @@ export async function generateContextualSummary(history: ChatMessage[], currentP
         return `${msg.role}: ${textContent}`;
     }).join('\n');
 
+    // ⭐ Prompt optimizado para un resumen más compacto y potente
     const summaryPrompt = `
-        Eres un analista de conversaciones. Tu tarea es analizar el historial de la conversación y la última consulta del usuario para generar un resumen del historial y la intención actual. Sigue este formato estrictamente, sin añadir nada más.
+        Eres un analista de IA conciso. Analiza la última consulta del usuario y el historial. Tu única tarea es generar un "Análisis del Contexto" que capture la intención actual y la relación con el pasado, si es relevante.
 
-        Formato de Salida:
-        Resumen Histórico: <Descripción narrativa de la conversación hasta ahora.>
-        Resumen de la Intención Actual: <Descripción concisa de la intención del último mensaje del usuario, en contexto.>
-        
+        Reglas:
+        1. Comienza el análisis con la intención principal de la última consulta.
+        2. Solo añade información del historial si es vital para entender la consulta actual (ej. si el usuario retoma un tema o se refiere a algo dicho antes).
+        3. No menciones temas que no tengan relación directa con el mensaje actual.
+        4. Sé lo más breve posible, evitando detalles innecesarios.
+
+        Formato:
+        Análisis del Contexto: <Análisis conciso de la intención actual, con referencias al pasado solo si son relevantes.>
+
         ---
         Historial de la conversación:
         ${processedHistory}
@@ -47,13 +53,11 @@ export async function generateContextualSummary(history: ChatMessage[], currentP
 
         const fullSummary = response.choices[0]?.message?.content?.trim() || '';
         
-        // ⭐ CORRECCIÓN: Usamos regex para extraer las partes sin duplicar.
-        const historicalMatch = fullSummary.match(/Resumen Histórico: (.*?)Resumen de la Intención Actual:/s);
-        const currentMatch = fullSummary.match(/Resumen de la Intención Actual: (.*)/s);
+        const summaryMatch = fullSummary.match(/Análisis del Contexto: (.*)/s);
 
         return {
-            historical: historicalMatch ? historicalMatch[1].trim() : '',
-            current: currentMatch ? currentMatch[1].trim() : '',
+            historical: '',
+            current: summaryMatch ? summaryMatch[1].trim() : '',
         };
     } catch (error) {
         console.error('❌ Error al generar el resumen contextual:', error);
