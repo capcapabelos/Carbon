@@ -39,7 +39,7 @@ async function findBestTools(userQuery: string, userId: string): Promise<Tool[]>
             
             Texto: "${userQuery}"
             
-            Ejemplo: "generar una imagen de una urraca"
+            Ejemplo: "generar una imagen de una flor"
             Ejemplo: "enviar un correo a un cliente"
             Ejemplo: "listar las ventas de este mes"
             
