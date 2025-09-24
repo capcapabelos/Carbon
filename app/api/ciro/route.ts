@@ -31,7 +31,7 @@ interface CiroRequest {
 }
 
 // ----------------------------------------------------
-// ⭐ NUEVA LÓGICA DE GESTIÓN DE PROMPTS MODULARES
+// ⭐ LÓGICA DE PROMPTS MODULARES
 // ----------------------------------------------------
 const generalSystemPrompt = `Se preciso y útil. Proporciona información directa y concisa. Al final de tu respuesta, formula una única pregunta de seguimiento que sea eficiente, natural y específica, y que no esté encabezada.`;
 
@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
                 });
             }
         } catch (err) {
-            console.error('❌ Ciro API error al ejecutar la acción confirmada:', err);
+            console.log('❌ Ciro API error al ejecutar la acción confirmada:', err);
             return new NextResponse(`Lo siento, ocurrió un error al procesar la acción confirmada: ${err instanceof Error ? err.message : String(err)}`, {
                 status: 500
             });
@@ -103,11 +103,14 @@ export async function POST(req: NextRequest) {
     // --- Lógica principal del flujo de conversación ---
     
     // ----------------------------------------------------
-    // ⭐ CAMBIO PRINCIPAL: GESTIÓN ITERATIVA DEL HISTORIAL
+    // ⭐ CORRECCIÓN Y GESTIÓN ITERATIVA DEL HISTORIAL
     // ----------------------------------------------------
-    // Busca un resumen guardado en el historial para conversaciones largas
     const lastSummaryMessage = history.find(msg => msg.role === 'assistant' && typeof msg.content === 'string' && msg.content.startsWith('**Resumen interno:**'));
-    const historicalSummary = lastSummaryMessage ? lastSummaryMessage.content.replace('**Resumen interno:**', '').trim() : '';
+
+    let historicalSummary = '';
+    if (lastSummaryMessage && typeof lastSummaryMessage.content === 'string') {
+        historicalSummary = lastSummaryMessage.content.replace('**Resumen interno:**', '').trim();
+    }
 
     const { current: currentQuerySummary } = await generateContextualSummary(history, effectivePrompt, historicalSummary);
     
@@ -172,7 +175,7 @@ export async function POST(req: NextRequest) {
                 });
             }
         } catch (err) {
-            console.error('❌ Ciro API error en el flujo principal:', err);
+            console.log('❌ Ciro API error en el flujo principal:', err);
             const errorStream = new ReadableStream({
                 start(controller) {
                     controller.enqueue(new TextEncoder().encode(`Lo siento, ocurrió un error al procesar tu solicitud: ${err instanceof Error ? err.message : String(err)}`));
