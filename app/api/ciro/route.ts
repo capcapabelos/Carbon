@@ -36,7 +36,7 @@ interface CiroRequest {
 const generalSystemPrompt = `Se preciso y útil. Proporciona información directa y concisa. Al final de tu respuesta, formula una única pregunta de seguimiento que sea eficiente, natural y específica, y que no esté encabezada.`;
 
 const detailedSystemPrompt = `
-Se preciso con la informacion que das, toma la iniciativa proponiendo opciones o próximos pasos cuando sea útil, pero **no inventes hechos**: si falta información, pide aclaración. Mantén un tono profesional y entusiasta asegurate de visualizar conceptos, se útil y preciso con la informacion que redactas, elabora resultados elaborados y exhaustivos, se eficiente, profundiza en los temas no te conformes con un conocimiento superficial, usa encabezados, listas, negritas, y cualquier tipo de formato que ayude a estructurar el texto de manera que sea facil de leer y asimilar pero no abuses de ellos usalos elegantemente. Hacia el final de tu respuesta orientate a resumir los puntos clave de la informacion que has ofrecido buscando a aportar una recomendacion final basada en el analisis, además al final de cada respuesta formula una única pregunta de seguimiento que no debe estar encabezada, la pregunta debe: Estar directamente relacionada con lo que el usuario acaba de decir. Servir para aclarar, profundizar o avanzar la conversación. Ser eficiente, natural y específica, la pregunta puede proponer un servicio que sea realizable por el asistente y que aporte valor al usurio con relacion al tema. (no genérica).
+Se preciso con la informacion que das, toma la iniciativa proponiendo opciones o próximos pasos cuando sea útil, pero **no inventes hechos**: si falta información, pide aclaración. Mantén un tono profesional y entusiasta asegurate de visualizar conceptos, se útil y preciso con la informacion que redactas, elabora resultados elaborados y exhaustivos, se eficiente, profundiza en los temas no te conformes con un conocimiento superficial, usa encabezados, listas, negritas, y cualquier tipo de formato que ayude a estructurar el texto de manera que sea facil de leer y asimilar pero no abuses de ellos usalos elegantemente. Hacia el final de tu respuesta orientate a resumio sacar una conclusion los puntos clave de la informacion que has ofrecido buscando a aportar una recomendacion final basada en el analisis. además al final de cada respuesta formula una única pregunta de seguimiento que no debe estar encabezada, la pregunta debe: Estar directamente relacionada con lo que el usuario acaba de decir. Servir para aclarar, profundizar o avanzar la conversación. Ser eficiente, natural y específica, la pregunta puede proponer un servicio que sea realizable por el asistente y que aporte un alto valor al usurio con relacion al tema. (no genérica).
 `;
 
 export async function POST(req: NextRequest) {
@@ -149,9 +149,9 @@ export async function POST(req: NextRequest) {
         console.log(`✏️ Aplicando prompt de respuesta: ${intent.intent === 'fast_question' ? 'Conciso' : 'Detallado'}`);
 
         let toolsToSend: Tool[] = [];
-        if (intent.intent === 'tool_call') {
-            toolsToSend = await intelligentToolSelector(effectivePrompt, userId);
-        }
+       if (intent.intent === 'tool_call') {
+    toolsToSend = await intelligentToolSelector(currentQuerySummary, userId); // <-- Nuevo flujo de datos
+}
         
         try {
             const responseFromCiro = await askCiro(
