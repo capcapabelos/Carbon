@@ -1,26 +1,25 @@
 // next.config.js
-import type { NextConfig } from 'next';
+import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: [
-    'pdf-parse',
-    'mammoth',
-  ],
+  serverExternalPackages: ["pdf-parse", "mammoth"],
   async headers() {
     return [
       {
-        source: '/:path*',
+        source: "/:path*",
         headers: [
           {
-            key: 'X-Frame-Options',
-            value: 'ALLOWALL',
+            key: "X-Frame-Options",
+            value: "ALLOWALL",
           },
           {
-            key: 'Content-Security-Policy',
+            key: "Content-Security-Policy",
             value: `
               default-src 'self';
-              script-src 'self' 'unsafe-inline' https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai ${process.env.NODE_ENV === 'development' ? "'unsafe-eval'" : ''};
-              connect-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai;
+              script-src 'self' 'unsafe-inline' https://apis.google.com https://www.googleapis.com https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai ${
+                process.env.NODE_ENV === "development" ? "'unsafe-eval'" : ""
+              };
+              connect-src 'self' https://www.googleapis.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai;
               frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai;
               frame-ancestors https://admin.shopify.com https://*.myshopify.com;
               img-src 'self' data: blob: https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai;
@@ -32,15 +31,17 @@ const nextConfig: NextConfig = {
               block-all-mixed-content;
               upgrade-insecure-requests;
               worker-src blob:;
-            `.replace(/\s+/g, ' ').trim(),
+            `
+              .replace(/\s+/g, " ")
+              .trim(),
           },
           {
-            key: 'X-Content-Type-Options',
-            value: 'nosniff',
+            key: "X-Content-Type-Options",
+            value: "nosniff",
           },
           {
-            key: 'X-XSS-Protection',
-            value: '1; mode=block',
+            key: "X-XSS-Protection",
+            value: "1; mode=block",
           },
         ],
       },
