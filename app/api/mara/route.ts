@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { askMara } from '@/lib/ai/clients/askMara';
 import { detectMaraIntent } from '@/lib/ai/intent/mara';
 import supabaseAdmin from '@/lib/db/client';
-import { getSystemPromptWithBrain } from '@/lib/brain/getSystemPromptWithBrain';
+import { getSystemPromptWithBrain } from '@/lib/brain/';
 import { generateContextualSummary } from '@/lib/ai/utils/summary';
 import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage } from '@/lib/ai/types';

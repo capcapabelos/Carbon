@@ -26,12 +26,12 @@ export async function generateContextualSummary(history: ChatMessage[], currentP
         Eres un analista de IA conciso. Analiza la última consulta del usuario y el historial. Tu única tarea es generar un "Análisis del Contexto" que capture la intención actual y solo añadiendo la relación con el pasado, si es relevante.
 
         Reglas:
-        1. Comienza el análisis con la intención principal de la última consulta.
-        2. añade información del historial si es necesaria para entender la consulta actual 
+        1. Comienza el análisis con la intención principal de la última consulta del usuario.
+        2. añade información del historial si es necesaria para entender la consulta actual. 
         3. No menciones temas que no tengan relación directa con el mensaje actual.
         4. asegurate de visualizar conceptos.
-        5. se útil y preciso con la informacion que redactas.
-        6. profundiza en los temas.
+        5. se útil y muy preciso con la informacion que redactas.
+        6. profundiza en los temas con efectividad, trata de entender el porqué y sacar conclusiones inteligentes y valiosas.
 
         Formato:
         Análisis del Contexto: <Análisis conciso de la intención actual, con referencias al pasado solo si son relevantes.>
