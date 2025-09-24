@@ -1,3 +1,4 @@
+// @/app/api/ciro/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { askCiro } from '@/lib/ai/clients/askCiro';
 import { detectCiroIntent } from '@/lib/ai/intent/ciro';
@@ -29,6 +30,15 @@ interface CiroRequest {
         arguments: any;
     };
 }
+
+// ----------------------------------------------------
+// ⭐ NUEVA LÓGICA DE GESTIÓN DE PROMPTS MODULARES
+// ----------------------------------------------------
+const generalSystemPrompt = `Se preciso y útil. Proporciona información directa y concisa. Al final de tu respuesta, formula una única pregunta de seguimiento que sea eficiente, natural y específica, y que no esté encabezada.`;
+
+const detailedSystemPrompt = `
+Se preciso con la informacion que das, toma la iniciativa proponiendo opciones o próximos pasos cuando sea útil, pero **no inventes hechos**: si falta información, pide aclaración. Mantén un tono profesional y entusiasta asegurate de visualizar conceptos, se útil y preciso con la informacion que redactas, elabora resultados elaborados y exhaustivos, se eficiente, profundiza en los temas no te conformes con un conocimiento superficial, usa encabezados, listas, negritas, y cualquier tipo de formato que ayude a estructurar el texto de manera que sea facil de leer y asimilar pero no abuses de ellos usalos elegantemente. Hacia el final de tu respuesta orientate a resumir los puntos clave de la informacion que has ofrecido buscando a aportar una recomendacion final basada en el analisis, además al final de cada respuesta formula una única pregunta de seguimiento que no debe estar encabezada, la pregunta debe: Estar directamente relacionada con lo que el usuario acaba de decir. Servir para aclarar, profundizar o avanzar la conversación. Ser eficiente, natural y específica, la pregunta puede proponer un servicio que sea realizable por el asistente y que aporte valor al usurio con relacion al tema. (no genérica).
+`;
 
 export async function POST(req: NextRequest) {
     const { prompt, userId, history, files, isModalConfirmation, isModalCancelled, confirmedAction } = await req.json() as CiroRequest;
@@ -93,18 +103,26 @@ export async function POST(req: NextRequest) {
 
     // --- Lógica principal del flujo de conversación ---
     
-    const { historical: conversationSummary, current: currentQuerySummary } = await generateContextualSummary(history, effectivePrompt);
+    // ----------------------------------------------------
+    // ⭐ CAMBIO PRINCIPAL: GESTIÓN ITERATIVA DEL HISTORIAL
+    // ----------------------------------------------------
+    // Busca un resumen guardado en el historial para conversaciones largas
+    const lastSummaryMessage = history.find(msg => msg.role === 'assistant' && msg.content.startsWith('**Resumen interno:**'));
+    const historicalSummary = lastSummaryMessage ? lastSummaryMessage.content.replace('**Resumen interno:**', '').trim() : '';
+
+    const { current: currentQuerySummary } = await generateContextualSummary(history, effectivePrompt, historicalSummary);
     
     console.log(`🧠 Análisis del Contexto: [${currentQuerySummary}]`);
     
-    // El prompt base para todas las intenciones principales.
-    const detailedSystemPrompt = `
-    Se preciso con la informacion que das,toma la iniciativa proponiendo opciones o próximos pasos cuando sea útil, pero **no inventes hechos**: si falta información, pide aclaración. Mantén un tono profesional y entusiasta asegurate de visualizar conceptos, se útil y preciso con la informacion que redactas, elabora resultados elaborados y exhaustivos, se eficiente, profundiza en los temas no te conformes con un conocimiento superficial, usa encabezados, listas, negritas, y cualqueir tipo de formato que ayude a estructurar el texto de manera que sea facil de leer y asimilar pero no abuses de ellos usalos elegantemente. Hacia el final de tu  respuesta orientate a resumir los puntos clave de la informacion que has ofrecido buscando a aportar una recomendacion final basada en el analisis, además al final de cada respuesta formula una única pregunta de seguimiento que no debe estar encabezada, la pregunta debe: Estar directamente relacionada con lo que el usuario acaba de decir. Servir para aclarar, profundizar o avanzar la conversación. Ser eficiente, natural y específica, la pregunta puede proponer un servicio que sea realizable por el asistente y que aporte valor al usurio con relacion al tema. (no genérica).
-    `;
-    
-    let systemPromptContent = detailedSystemPrompt;
-
+    let systemPromptContent: string;
     const intent = await detectCiroIntent(effectivePrompt, true);
+    
+    // ⭐ Lógica para usar el prompt modular
+    if (intent.intent === 'fast_question') {
+        systemPromptContent = generalSystemPrompt;
+    } else {
+        systemPromptContent = detailedSystemPrompt;
+    }
     
     // Lógica para añadir contexto del "brain" solo si la intención es "context_question"
     if (intent.intent === 'context_question') {
@@ -114,11 +132,8 @@ export async function POST(req: NextRequest) {
             prompt: effectivePrompt,
             history
         });
-
-        // Instrucción específica para el contexto, agregada solo en este caso
         const brainInstruction = `\n\n Utiliza la información del contexto adicional solo si es relevante y valiosa para responder a la pregunta del usuario. Si la información no tiene relacion aparente, ignórala y no la menciones en tu respuesta.`;
-        
-        systemPromptContent = `${detailedSystemPrompt}\n\n${brainContext}${brainInstruction}`;
+        systemPromptContent = `${systemPromptContent}\n\n${brainContext}${brainInstruction}`;
         console.log('🧠 Contexto del Brain y su instrucción añadidos al prompt del sistema.');
     }
 
@@ -129,7 +144,7 @@ export async function POST(req: NextRequest) {
 
     if (intent.intent === 'fast_question' || intent.intent === 'context_question' || intent.intent === 'tool_call') {
         console.log(`ℹ️ Intención detectada como '${intent.intent}'. Respondiendo con el flujo principal.`);
-        console.log('✏️ Aplicando prompt de respuesta detallada a todas las intenciones principales.');
+        console.log(`✏️ Aplicando prompt de respuesta: ${intent.intent === 'fast_question' ? 'Conciso' : 'Detallado'}`);
 
         let toolsToSend: Tool[] = [];
         if (intent.intent === 'tool_call') {
