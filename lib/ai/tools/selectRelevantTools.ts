@@ -35,13 +35,12 @@ async function findBestTools(userQuery: string, userId: string): Promise<Tool[]>
     try {
         // ⭐ NUEVO PASO: Extraer la acción principal del resumen contextual.
         const actionExtractionPrompt = `
-            Basándote en el siguiente texto, extrae la acción principal que el usuario desea realizar. Sé extremadamente conciso y directo, sin explicaciones, contexto adicional o preámbulos. La respuesta debe ser una frase de acción corta.
+            Basándote en el siguiente texto, extrae la acción principal que el usuario desea realizar. Sé extremadamente conciso y directo, sin explicaciones, contexto adicional o preámbulos. La respuesta debe ser una frase de acción corta e imperativa.
             
             Texto: "${userQuery}"
             
-            Ejemplo: "generar una imagen de una flor"
-            Ejemplo: "enviar un correo a un cliente"
-            Ejemplo: "listar las ventas de este mes"
+            Ejemplo: "genera una imagen de una flor"
+            Ejemplo: "lista las ventas de este mes"
             
             Acción:
         `;

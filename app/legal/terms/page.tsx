@@ -29,7 +29,7 @@ export default function Terms() {
        Terms of Service
 Last updated: 2025-03-06
 
-Welcome to StorelyAI ("StorelyAI", "Company", "we", or "us"). These Terms of Service ("Terms") govern your access to and use of our website at [www.storelyai.com](http://www.storelyai.com) and any other digital services or properties operated by StorelyAI (collectively, the "Services"). By accessing or using the Services, you agree to be bound by these Terms and our Privacy Policy. If you do not agree to these Terms, please do not use the Services.
+Welcome to StorelyAI ("StorelyAI", "Company", "we", or "us"). These Terms of Service ("Terms") govern your access to and use of our website at [www.storely.ai](http://www.storely.ai) and any other digital services or properties operated by StorelyAI (collectively, the "Services"). By accessing or using the Services, you agree to be bound by these Terms and our Privacy Policy. If you do not agree to these Terms, please do not use the Services.
 
 1. ACCEPTANCE OF TERMS
    By using the Services, you confirm that you are at least 16 years of age, or the minimum age of digital consent in your jurisdiction. If you are using the Services on behalf of an entity, you represent that you are authorized to accept these Terms on its behalf.

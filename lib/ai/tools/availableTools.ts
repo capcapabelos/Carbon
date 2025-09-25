@@ -377,8 +377,8 @@ export const sendGmailEmailTool: Tool = {
     name: "sendGmailEmail",
     category: "action:gmail",
 
-    // ---- ENDURECIMIENTO SEMÁNTICO APLICADO ----
-    description: "ACCIÓN FINAL DE GMAIL: NO redacta borradores ni genera contenido. Su única función es enviar un correo electrónico cuando el usuario ya ha proporcionado TODOS los datos necesarios: la dirección del destinatario (to), el asunto (subject) y el cuerpo del mensaje (body). Usar solo como el último paso, cuando la orden es 'envía este correo'.",
+   
+    description: " Herramienta exclusiva para enviar correos electrónicos a una o más direcciones de email. Se activa solo cuando la intención principal es una acción de envío, como 'envía un correo a...', 'manda un email a...', o 'escribe y envía un mensaje a...'. No se usa para redactar el contenido del correo, solo para ejecutar el envío",
     
     parameters: {
       type: "object",
@@ -2080,40 +2080,6 @@ export const internetSearchTool: Tool = {
 };
 
 
-export const investorUpdatesEmailWriterTool: Tool = {
-  type: "function",
-  function: {
-    name: "investorUpdatesEmailWriter",
-    category: "generation:business", // Se mantiene en su categoría.
-    
-    // ✅ DESCRIPCIÓN ENDURECIDA: Se define como una acción EXCLUSIVA para inversores.
-    description: "HERRAMIENTA EXCLUSIVA PARA REDACCIÓN DE EMAILS A INVERSORES. Se activa únicamente para **redactar** o **escribir** un correo formal de **actualización a inversores**. No la uses para generar ideas de negocio, ni para otros documentos.",
-    parameters: {
-      type: "object",
-      properties: {
-        company_name: {
-          type: "string",
-          description: "El nombre de la empresa."
-        },
-        key_achievements: {
-          type: "array",
-          items: { type: "string" },
-          description: "Logros y hitos clave recientes a destacar en el correo al inversor."
-        },
-        future_plans: {
-          type: "string",
-          description: "Planes futuros o próximos pasos para la empresa a comunicar al inversor."
-        },
-        request_or_next_steps: {
-          type: "string",
-          description: "Cualquier solicitud o los siguientes pasos esperados de los inversores. Opcional."
-        }
-      },
-      required: ["company_name", "key_achievements", "future_plans"]
-    }
-  }
-};
-
 
 
 export const linkedInSenderTool: Tool = {
@@ -2435,7 +2401,7 @@ export const allAvailableTools: Tool[] = [
   productLauncherTool,  //  ✅  ✅
   targetAudienceAnalyzerTool,  //❌ ❌
   salesContractGeneratorTool,  //  ✅  ✅
-  investorUpdatesEmailWriterTool, //  ✅  ✅
+   //  ✅  ✅
   marginCalculatorTool,//  ✅  ✅
   profitLossCalculatorTool,  //  ✅  ✅
   roiCalculatorTool,   //  ✅  ✅

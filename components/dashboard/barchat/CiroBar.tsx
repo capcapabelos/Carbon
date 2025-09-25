@@ -17,19 +17,6 @@ import { useLanguage } from "@/context/LanguageContext";
 import { useUser } from "@clerk/nextjs";
 import { useGooglePicker } from "@/hooks/useGooglePicker";
 
-declare global {
-  interface Window {
-    webkitSpeechRecognition: any;
-  }
-  interface SpeechRecognitionEvent extends Event {
-    results: SpeechRecognitionResultList;
-    resultIndex: number;
-  }
-  interface SpeechRecognitionErrorEvent extends Event {
-    error: string;
-  }
-}
-
 // Se exporta el tipo de dato para que el componente padre lo pueda usar
 export interface ModifiedToolArgs {
   summary?: string;
@@ -108,6 +95,13 @@ interface CiroBarProps {
   onCancelResponse: () => void;
 }
 
+// NUEVO TIPO DE DATO: Unifica la información de archivo y vista previa
+interface AttachedItem {
+  name: string;
+  file: File | any; // 'any' para aceptar objetos de Drive
+  previewUrl: string;
+}
+
 export default function CiroBar({
   loading,
   streamingAssistantText,
@@ -127,10 +121,9 @@ export default function CiroBar({
   const { user, isLoaded } = useUser();
   const { pickerLoaded } = useGooglePicker();
 
-  const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
-  const [attachedFilePreviews, setAttachedFilePreviews] = useState<string[]>(
-    []
-  );
+  // ESTADO CORREGIDO: Unificado para archivos y vistas previas
+  const [attachedItems, setAttachedItems] = useState<AttachedItem[]>([]);
+
   const [showAttachModal, setShowAttachModal] = useState(false);
   const [inputValue, setInputValue] = useState("");
   const [isGeneratingImage, setIsGeneratingImage] = useState(false);
@@ -151,30 +144,35 @@ export default function CiroBar({
   const searchTagBg = darkMode ? "#4a5568" : "#f0f9ff";
   const searchTagColor = darkMode ? "#90cdf4" : "#0ea5e9";
 
+  // Lógica de archivo local que ahora usa el estado unificado
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
-    let newFiles = [...attachedFiles];
-    let newPreviews = [...attachedFilePreviews];
+    let newItems: AttachedItem[] = [];
+
     for (const file of files) {
-      if (newFiles.length >= 3) {
+      if (attachedItems.length + newItems.length >= 3) {
         alert(
           t("ciroPage.maxFilesWarning") || "You can only attach up to 3 files."
         );
         break;
       }
-      newFiles.push(file);
+
       if (file.type.startsWith("image/")) {
         const reader = new FileReader();
         reader.onloadend = () => {
-          newPreviews.push(reader.result as string);
-          setAttachedFilePreviews([...newPreviews]);
+          setAttachedItems((prev) => [
+            ...prev,
+            { name: file.name, file: file, previewUrl: reader.result as string },
+          ]);
         };
-        reader.readAsDataURL(file);
+        reader.readAsDataURL(file); // Aquí es correcto porque 'file' es un Blob
       } else {
-        newPreviews.push("");
+        newItems.push({ name: file.name, file: file, previewUrl: "" });
       }
     }
-    setAttachedFiles(newFiles);
+    if (newItems.length > 0) {
+      setAttachedItems((prev) => [...prev, ...newItems]);
+    }
   };
 
   const handleAttachFile = (
@@ -250,12 +248,10 @@ export default function CiroBar({
                 .setCallback((pickerData: any) => {
                   if (pickerData.action === google.picker.Action.PICKED) {
                     const selectedDocs = pickerData.docs;
-
-                    let newFiles = [...attachedFiles];
-                    let newPreviews = [...attachedFilePreviews];
+                    let newItems: AttachedItem[] = [];
 
                     for (const doc of selectedDocs) {
-                      if (newFiles.length >= 3) {
+                      if (attachedItems.length + newItems.length >= 3) {
                         alert(
                           t("ciroPage.maxFilesWarning") ||
                             "You can only attach up to 3 files."
@@ -263,24 +259,21 @@ export default function CiroBar({
                         break;
                       }
 
-                      // Creamos un objeto File-like para mantener consistencia
-                      const fileLike = {
+                      // CORREGIDO: Se añade directamente al estado unificado
+                      newItems.push({
                         name: doc.name,
-                        type: doc.mimeType,
-                        // Creamos una URL de vista previa si es posible
-                        // Google Drive permite usar doc.url o construir con el ID
-                        previewUrl: doc.iconUrl || "",
-                        driveUrl:
-                          doc.url ||
-                          `https://drive.google.com/file/d/${doc.id}/view?usp=sharing`,
-                      };
-
-                      newFiles.push(fileLike as any); // 'as any' para que encaje con tu estado
-                      newPreviews.push(fileLike.previewUrl || "");
+                        file: {
+                          id: doc.id,
+                          mimeType: doc.mimeType,
+                          driveUrl: doc.url,
+                        },
+                        previewUrl: doc.iconUrl || DriveLogo.src,
+                      });
                     }
 
-                    setAttachedFiles(newFiles);
-                    setAttachedFilePreviews(newPreviews);
+                    if (newItems.length > 0) {
+                      setAttachedItems((prev) => [...prev, ...newItems]);
+                    }
                   }
                 })
                 .build();
@@ -295,15 +288,13 @@ export default function CiroBar({
 
         case "web":
           setIsGeneratingImage(false);
-          setAttachedFiles([]);
-          setAttachedFilePreviews([]);
-          setIsSearchingWeb(true);
+          setAttachedItems([]);
           setInputValue(t("Busca en internet") + " ");
+          setIsSearchingWeb(true);
           inputRef.current?.focus();
           break;
         case "generate":
-          setAttachedFiles([]);
-          setAttachedFilePreviews([]);
+          setAttachedItems([]);
           setIsGeneratingImage(true);
           setIsSearchingWeb(false);
           setInputValue(t("Genera una imagen") + " ");
@@ -320,24 +311,23 @@ export default function CiroBar({
 
     if (
       !trimmedValue &&
-      attachedFiles.length === 0 &&
+      attachedItems.length === 0 &&
       !isGeneratingImage &&
       !isSearchingWeb
     )
       return;
 
-    // The prompt to send is now just the value from the input field
-    const promptToSend = trimmedValue;
+    // Pasamos solo los archivos, no todo el objeto AttachedItem
+    const filesToSend = attachedItems.map((item) => item.file);
 
-    onSendMessage(promptToSend, attachedFiles);
+    onSendMessage(trimmedValue, filesToSend);
 
     if (inputRef.current) {
       inputRef.current.value = "";
       inputRef.current.style.height = "auto";
       inputRef.current.rows = 1;
     }
-    setAttachedFiles([]);
-    setAttachedFilePreviews([]);
+    setAttachedItems([]);
     setInputValue("");
     setIsGeneratingImage(false);
     setIsSearchingWeb(false);
@@ -353,18 +343,12 @@ export default function CiroBar({
   };
 
   const removeFile = (indexToRemove: number) => {
-    setAttachedFiles((prev) =>
-      prev.filter((_, index) => index !== indexToRemove)
-    );
-    setAttachedFilePreviews((prev) =>
-      prev.filter((_, index) => index !== indexToRemove)
-    );
+    setAttachedItems((prev) => prev.filter((_, index) => index !== indexToRemove));
   };
 
   useEffect(() => {
     if (!loading && !streamingAssistantText && !regeneratingMessage) {
-      setAttachedFiles([]);
-      setAttachedFilePreviews([]);
+      setAttachedItems([]);
       setInputValue("");
       setIsGeneratingImage(false);
       setIsSearchingWeb(false);
@@ -478,7 +462,7 @@ export default function CiroBar({
 
   const showSendButton =
     inputValue.trim().length > 0 ||
-    attachedFiles.length > 0 ||
+    attachedItems.length > 0 ||
     isGeneratingImage ||
     isSearchingWeb;
   const showPauseButton =
@@ -521,7 +505,7 @@ export default function CiroBar({
         }}
         animate={{
           paddingTop:
-            attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb
+            attachedItems.length > 0 || isGeneratingImage || isSearchingWeb
               ? "0.75rem"
               : "0.25rem",
         }}
@@ -547,7 +531,7 @@ export default function CiroBar({
           }}
         >
           <AnimatePresence>
-            {(attachedFiles.length > 0 ||
+            {(attachedItems.length > 0 ||
               isGeneratingImage ||
               isSearchingWeb) && (
               <motion.div
@@ -569,7 +553,7 @@ export default function CiroBar({
                 exit={{ height: 0, opacity: 0 }}
                 transition={{ duration: 0.3 }}
               >
-                {attachedFiles.map((file, index) => (
+                {attachedItems.map((item, index) => (
                   <motion.div
                     key={`preview-${index}`}
                     initial={{ opacity: 0, scale: 0.8 }}
@@ -588,10 +572,9 @@ export default function CiroBar({
                       boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
                     }}
                   >
-                    {file.type.startsWith("image/") &&
-                    attachedFilePreviews[index] ? (
+                    {item.previewUrl ? (
                       <img
-                        src={attachedFilePreviews[index]}
+                        src={item.previewUrl}
                         alt="Preview"
                         style={{
                           width: "24px",
@@ -627,7 +610,7 @@ export default function CiroBar({
                         fontSize: "0.8rem",
                       }}
                     >
-                      {file.name}
+                      {item.name}
                     </span>
                     <button
                       type="button"
@@ -683,7 +666,7 @@ export default function CiroBar({
                         color: imageTagColor,
                       }}
                     >
-                      {t("Imagen")}
+                      {t("Genera una imagen")}
                     </span>
                     <button
                       type="button"
@@ -704,62 +687,6 @@ export default function CiroBar({
                         flexShrink: 0,
                       }}
                       title="Remove image generation"
-                    >
-                      <XCircle size={14} />
-                    </button>
-                  </motion.div>
-                )}
-                {isSearchingWeb && (
-                  <motion.div
-                    key="search-web-tag"
-                    initial={{ opacity: 0, scale: 0.8 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.8 }}
-                    transition={{ duration: 0.2 }}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      padding: "0.4rem 0.6rem",
-                      gap: "0.5rem",
-                      backgroundColor: searchTagBg,
-                      border: `1px solid ${darkMode ? "#6366f1" : "#93c5fd"}`,
-                      borderRadius: "0.5rem",
-                      maxWidth: "100%",
-                      boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
-                    }}
-                  >
-                    <Globe
-                      size={18}
-                      style={{ flexShrink: 0, color: searchTagColor }}
-                    />
-                    <span
-                      style={{
-                        flexGrow: 1,
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        fontSize: "0.8rem",
-                        color: searchTagColor,
-                      }}
-                    >
-                      {t("Busca")}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setIsSearchingWeb(false)}
-                      style={{
-                        background: "none",
-                        border: "none",
-                        color: darkMode ? darkGreyAccent : searchTagColor,
-                        cursor: "pointer",
-                        padding: "0.1rem",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        borderRadius: "50%",
-                        flexShrink: 0,
-                      }}
-                      title="Remove web search"
                     >
                       <XCircle size={14} />
                     </button>
@@ -801,7 +728,6 @@ export default function CiroBar({
               onMouseLeave={(e) =>
                 (e.currentTarget.style.backgroundColor = "transparent")
               }
-              title="Attach file"
             >
               <Plus size={22} />
             </button>
@@ -817,7 +743,7 @@ export default function CiroBar({
             >
               {inputValue.trim().length === 0 &&
                 !isRecording &&
-                attachedFiles.length === 0 &&
+                attachedItems.length === 0 &&
                 !isGeneratingImage &&
                 !isSearchingWeb && (
                   <span
@@ -1114,7 +1040,7 @@ export default function CiroBar({
           <button
             onClick={() => handleAttachFile("web")}
             disabled={
-              attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb
+              attachedItems.length > 0 || isGeneratingImage || isSearchingWeb
             }
             style={{
               display: "flex",
@@ -1125,14 +1051,14 @@ export default function CiroBar({
               border: "none",
               background: "none",
               color:
-                attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb
+                attachedItems.length > 0 || isGeneratingImage || isSearchingWeb
                   ? darkMode
                     ? "#6b7280"
                     : "#d1d5db"
                   : textColor,
               fontSize: "0.95rem",
               cursor:
-                attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb
+                attachedItems.length > 0 || isGeneratingImage || isSearchingWeb
                   ? "not-allowed"
                   : "pointer",
               transition: "background-color 0.2s ease",
@@ -1140,7 +1066,7 @@ export default function CiroBar({
             onMouseEnter={(e) => {
               if (
                 !(
-                  attachedFiles.length > 0 ||
+                  attachedItems.length > 0 ||
                   isGeneratingImage ||
                   isSearchingWeb
                 )
@@ -1152,7 +1078,7 @@ export default function CiroBar({
             onMouseLeave={(e) => {
               if (
                 !(
-                  attachedFiles.length > 0 ||
+                  attachedItems.length > 0 ||
                   isGeneratingImage ||
                   isSearchingWeb
                 )
