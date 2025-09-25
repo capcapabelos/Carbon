@@ -17,6 +17,9 @@ import { useLanguage } from "@/context/LanguageContext";
 import { useUser } from "@clerk/nextjs";
 import { useGooglePicker } from "@/hooks/useGooglePicker";
 
+// AÑADE ESTA LÍNEA para que TypeScript reconozca el objeto 'google'
+declare const google: any;
+
 // Se exporta el tipo de dato para que el componente padre lo pueda usar
 export interface ModifiedToolArgs {
   summary?: string;
@@ -83,6 +86,8 @@ export interface ModifiedToolArgs {
   report_date?: string;
 }
 
+// INTERFAZ CORREGIDA
+// El componente padre ahora recibirá un array de AttachedItem[]
 interface CiroBarProps {
   loading: boolean;
   streamingAssistantText: string | null;
@@ -91,14 +96,14 @@ interface CiroBarProps {
   hasSentFirstMessage: boolean;
   isMobile: boolean;
   t: (key: string) => string;
-  onSendMessage: (prompt: string, files: File[]) => void;
+  onSendMessage: (prompt: string, attachedItems: AttachedItem[]) => void;
   onCancelResponse: () => void;
 }
 
 // NUEVO TIPO DE DATO: Unifica la información de archivo y vista previa
 interface AttachedItem {
   name: string;
-  file: File | any; // 'any' para aceptar objetos de Drive
+  file: File | { id: string; mimeType: string; driveUrl: string }; // 'any' ya no es necesario
   previewUrl: string;
 }
 
@@ -317,10 +322,10 @@ export default function CiroBar({
     )
       return;
 
-    // Pasamos solo los archivos, no todo el objeto AttachedItem
-    const filesToSend = attachedItems.map((item) => item.file);
-
-    onSendMessage(trimmedValue, filesToSend);
+    // ✨ CORRECCIÓN CLAVE: Pasamos el array completo 'attachedItems'
+    // en lugar de mapearlo para extraer solo la propiedad 'file'.
+    // onSendMessage ahora debe manejar el array AttachedItem[].
+    onSendMessage(trimmedValue, attachedItems);
 
     if (inputRef.current) {
       inputRef.current.value = "";
