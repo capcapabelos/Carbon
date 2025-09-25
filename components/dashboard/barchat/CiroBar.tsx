@@ -163,14 +163,30 @@ export default function CiroBar({
       }
 
       if (file.type.startsWith("image/")) {
-        const reader = new FileReader();
-        reader.onloadend = () => {
+        if (file instanceof Blob) {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            setAttachedItems((prev) => [
+              ...prev,
+              {
+                name: file.name,
+                file: file,
+                previewUrl: reader.result as string,
+              },
+            ]);
+          };
+          reader.readAsDataURL(file); // Aquí es correcto porque 'file' es un Blob
+        } else {
+          // Es un archivo de Drive, ya tenemos la previewUrl
           setAttachedItems((prev) => [
             ...prev,
-            { name: file.name, file: file, previewUrl: reader.result as string },
+            {
+              name: file.name,
+              file: file,
+              previewUrl: file.previewUrl,
+            },
           ]);
-        };
-        reader.readAsDataURL(file); // Aquí es correcto porque 'file' es un Blob
+        }
       } else {
         newItems.push({ name: file.name, file: file, previewUrl: "" });
       }
@@ -348,7 +364,9 @@ export default function CiroBar({
   };
 
   const removeFile = (indexToRemove: number) => {
-    setAttachedItems((prev) => prev.filter((_, index) => index !== indexToRemove));
+    setAttachedItems((prev) =>
+      prev.filter((_, index) => index !== indexToRemove)
+    );
   };
 
   useEffect(() => {
