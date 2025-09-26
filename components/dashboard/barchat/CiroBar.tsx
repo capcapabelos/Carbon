@@ -148,6 +148,35 @@ interface AttachedItem {
   previewUrl: string;
 }
 
+// ====================================================================================================
+// ⭐ NUEVA FUNCIÓN AUXILIAR PARA DETERMINAR EL LOGO (similar a ChatCiro)
+// ====================================================================================================
+const getLogoSrc = (mimeType: string, fileName: string): string | null => {
+    const type = mimeType.toLowerCase();
+    const extension = fileName.slice(((fileName.lastIndexOf(".") - 1) >>> 0) + 2).toLowerCase();
+
+    if (type.includes('pdf')) {
+        return '/logos/pdf.png';
+    } 
+    if (type.includes('docx') || extension === 'docx') {
+        return '/logos/docx.png'; 
+    }
+    if (type.includes('word') || extension === 'doc') {
+        return '/logos/word.png'; 
+    }
+    if (type.includes('txt') || extension === 'txt') {
+        return '/logos/txt.png';
+    }
+    if (type.startsWith('image/')) {
+        return null; // Las imágenes usan la previsualización real
+    }
+    
+    // Fallback genérico para otros tipos de archivo
+    return '/logos/file.png';
+};
+// ====================================================================================================
+
+
 export default function CiroBar({
   loading,
   streamingAssistantText,
@@ -212,9 +241,15 @@ export default function CiroBar({
         };
         reader.readAsDataURL(file);
       } else {
-        // ⭐ Lógica para usar una vista previa genérica para otros tipos de archivo
-        const documentIconUrl = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%2322c55e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z'/><polyline points='14 2 14 8 20 8'/></svg>";
-        newPreviews.push(documentIconUrl);
+        // ⭐ Lógica MODIFICADA: Ahora usamos la función auxiliar para obtener el logo.
+        const logoSrc = getLogoSrc(file.type, file.name);
+        // Si no es imagen, usamos el logo de archivo como preview URL
+        if (logoSrc) {
+          newPreviews.push(logoSrc);
+        } else {
+          // Fallback seguro (aunque getLogoSrc ya tiene un fallback)
+          newPreviews.push('/logos/file.png');
+        }
       }
     }
     setAttachedFiles(newFiles);
@@ -326,9 +361,9 @@ export default function CiroBar({
                             exportMimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
                             desiredMimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
                           } else if (doc.mimeType.includes("presentation")) {
-                            // Si es Google Slide, exportar a PPTX
-                             exportMimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
-                             desiredMimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+                              // Si es Google Slide, exportar a PPTX
+                              exportMimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+                              desiredMimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
                           } else {
                             // Para otros (Drawings, Forms, etc.), usamos PDF como fallback
                             desiredMimeType = "application/pdf";
@@ -357,7 +392,7 @@ export default function CiroBar({
                           );
                           // Si es 403, es un error de permiso/exportación
                           if (fileResponse.status === 403) {
-                             alert(`Error: No se pudo acceder o exportar el archivo '${doc.name}'. Asegúrate de tener permisos de lectura.`);
+                              alert(`Error: No se pudo acceder o exportar el archivo '${doc.name}'. Asegúrate de tener permisos de lectura.`);
                           }
                           continue; // Skip to the next file
                         }
@@ -368,7 +403,10 @@ export default function CiroBar({
                         });
 
                         newFiles.push(file);
-                        newPreviews.push(doc.iconUrl || DriveLogo.src);
+                        // ⭐ Lógica MODIFICADA para Drive: Intentamos usar el icono de Drive, si no, usamos la lógica de logos.
+                        const logoSrc = getLogoSrc(desiredMimeType, doc.name);
+                        newPreviews.push(doc.iconUrl || logoSrc || DriveLogo.src);
+                        // FIN Lógica MODIFICADA
                       } catch (error) {
                         console.error(
                           "Error fetching or processing file:",
@@ -478,7 +516,7 @@ export default function CiroBar({
     }
   }, [loading, streamingAssistantText, regeneratingMessage]);
 
-  // Lógica para la transcripción de voz
+  // Lógica para la transcripción de voz (sin cambios)
   const startTranscription = async () => {
     if (
       typeof window === "undefined" ||
@@ -671,87 +709,90 @@ export default function CiroBar({
                 exit={{ height: 0, opacity: 0 }}
                 transition={{ duration: 0.3 }}
               >
-                {attachedFiles.map((file, index) => (
-                  <motion.div
-                    key={`preview-${index}`}
-                    initial={{ opacity: 0, scale: 0.8 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.8 }}
-                    transition={{ duration: 0.2 }}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      padding: "0.4rem 0.6rem",
-                      gap: "0.5rem",
-                      backgroundColor: darkMode ? "#2d3748" : "#fff",
-                      border: `1px solid ${modalBorder}`,
-                      borderRadius: "0.5rem",
-                      maxWidth: "100%",
-                      boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
-                    }}
-                  >
-                    {file.type.startsWith("image/") &&
-                    attachedFilePreviews[index] ? (
-                      <img
-                        src={attachedFilePreviews[index]}
-                        alt="Preview"
-                        style={{
-                          width: "24px",
-                          height: "24px",
-                          objectFit: "cover",
-                          borderRadius: "0.25rem",
-                          flexShrink: 0,
-                        }}
-                      />
-                    ) : (
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        width="18"
-                        height="18"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke={primaryColor}
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        style={{ flexShrink: 0 }}
-                      >
-                        <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"></path>
-                        <polyline points="14 2 14 8 20 8"></polyline>
-                      </svg>
-                    )}
-                    <span
-                      style={{
-                        flexGrow: 1,
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        fontSize: "0.8rem",
-                      }}
-                    >
-                      {file.name}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => removeFile(index)}
-                      style={{
-                        background: "none",
-                        border: "none",
-                        color: darkMode ? darkGreyAccent : textColor,
-                        cursor: "pointer",
-                        padding: "0.1rem",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        borderRadius: "50%",
-                        flexShrink: 0,
-                      }}
-                      title="Remove attachment"
-                    >
-                      <XCircle size={14} />
-                    </button>
-                  </motion.div>
-                ))}
+                {attachedFiles.map((file, index) => {
+                    const isImage = file.type.startsWith("image/");
+                    const logoSrc = getLogoSrc(file.type, file.name); // Obtenemos la ruta del logo
+                    const previewUrl = attachedFilePreviews[index];
+
+                    return (
+                        <motion.div
+                            key={`preview-${index}`}
+                            initial={{ opacity: 0, scale: 0.8 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.8 }}
+                            transition={{ duration: 0.2 }}
+                            style={{
+                                display: "flex",
+                                alignItems: "center",
+                                padding: "0.4rem 0.6rem",
+                                gap: "0.5rem",
+                                backgroundColor: darkMode ? "#2d3748" : "#fff",
+                                border: `1px solid ${modalBorder}`,
+                                borderRadius: "0.5rem",
+                                maxWidth: "100%",
+                                boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
+                            }}
+                        >
+                            {/* ⭐ Lógica de renderizado MODIFICADA */}
+                            {isImage && previewUrl ? (
+                                <img
+                                    src={previewUrl}
+                                    alt="Preview"
+                                    style={{
+                                        width: "24px",
+                                        height: "24px",
+                                        objectFit: "cover",
+                                        borderRadius: "0.25rem",
+                                        flexShrink: 0,
+                                    }}
+                                />
+                            ) : logoSrc ? (
+                                <ImageNext
+                                    src={logoSrc}
+                                    alt="File Icon"
+                                    width={24}
+                                    height={24}
+                                    style={{ flexShrink: 0 }} // Asegura que el ícono sea estático
+                                />
+                            ) : (
+                                // Fallback en caso de que ni sea imagen ni tenga logoSrc (no debería pasar con getLogoSrc)
+                                <span style={{ fontSize: "1rem", flexShrink: 0 }}>📄</span>
+                            )}
+                            {/* ⭐ FIN Lógica de renderizado MODIFICADA */}
+                            
+                            <span
+                                style={{
+                                    flexGrow: 1,
+                                    whiteSpace: "nowrap",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    fontSize: "0.8rem",
+                                }}
+                            >
+                                {file.name}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => removeFile(index)}
+                                style={{
+                                    background: "none",
+                                    border: "none",
+                                    color: darkMode ? darkGreyAccent : textColor,
+                                    cursor: "pointer",
+                                    padding: "0.1rem",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    borderRadius: "50%",
+                                    flexShrink: 0,
+                                }}
+                                title="Remove attachment"
+                            >
+                                <XCircle size={14} />
+                            </button>
+                        </motion.div>
+                    );
+                })}
                 {isGeneratingImage && (
                   <motion.div
                     key="generate-image-tag"

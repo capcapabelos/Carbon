@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { AnimatePresence, motion } from 'framer-motion';
-import { User2, Paperclip } from 'lucide-react';
+import { User2 } from 'lucide-react'; // Eliminamos Paperclip de esta importación
 import ImageNext from 'next/image';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
@@ -11,6 +11,7 @@ import MessageActions from '@/components/dashboard/MessageActions';
 import CiroImage from '@/public/avatars/azulcortado.png';
 import type { ChatMessage, Role } from '@/lib/ai/types';
 
+// Definición de tipos de mensaje (sin cambios)
 interface ChatMessageWithFile extends ChatMessage {
     fileAttachments?: {
         name: string;
@@ -18,11 +19,12 @@ interface ChatMessageWithFile extends ChatMessage {
         previewUrl?: string;
     }[];
     isEphemeral?: boolean;
-    isInternalSummary?: boolean; // ⭐ Propiedad añadida
+    isInternalSummary?: boolean; 
     userFeedback?: 'like' | 'dislike' | null;
     originalContent?: string;
 }
 
+// Definición de props (sin cambios)
 interface ChatCiroProps {
     messages: ChatMessageWithFile[];
     streamingAssistantText: string | null;
@@ -79,7 +81,7 @@ export default function ChatCiro({
     setMessages
 }: ChatCiroProps) {
 
-    // ⭐ Lógica para asegurar el scroll al final de los mensajes visibles
+    // Lógica para asegurar el scroll al final de los mensajes visibles (sin cambios)
     useEffect(() => {
         const scrollContainer = scrollRef.current;
         if (scrollContainer && !isInputCentered) {
@@ -92,7 +94,7 @@ export default function ChatCiro({
         }
     }, [messages, isInputCentered]);
 
-    // Identificar si el último mensaje del usuario solicita una imagen o una búsqueda
+    // Identificar si el último mensaje del usuario solicita una imagen o una búsqueda (sin cambios)
     const lastUserMessage = messages.length > 0 ? messages[messages.length - 1] : null;
     let isGeneratingImage = false;
     let isSearching = false;
@@ -115,7 +117,7 @@ export default function ChatCiro({
         isSearching = lowerCaseContent.startsWith('busca en internet');
     }
 
-    // Estilos para el efecto cromado animado
+    // Estilos para el efecto cromado animado (sin cambios)
     const chromeTextStyle = {
         background: 'linear-gradient(90deg, #555 0%, #aaa 20%, #555 40%, #888 60%, #555 80%, #aaa 100%)',
         backgroundSize: '200% auto',
@@ -132,6 +134,33 @@ export default function ChatCiro({
             }
         }
     `;
+
+    // ⭐ Función auxiliar para determinar la ruta del logo según el MIME type
+    const getLogoSrc = (mimeType: string, fileName: string): string | null => {
+        const type = mimeType.toLowerCase();
+        const extension = fileName.slice(((fileName.lastIndexOf(".") - 1) >>> 0) + 2).toLowerCase();
+
+        if (type.includes('pdf')) {
+            return '/logos/pdf.png';
+        } 
+        if (type.includes('docx') || extension === 'docx') {
+            return '/logos/docx.png'; // Usamos docx.png para ambos, como es común
+        }
+        if (type.includes('word') || extension === 'doc') {
+             // Si el usuario especificó 'word.png' para el antiguo .doc o un archivo genérico de Word
+             return '/logos/word.png'; 
+        }
+        if (type.includes('txt') || extension === 'txt') {
+            return '/logos/txt.png';
+        }
+        if (type.startsWith('image/')) {
+            return null; // Las imágenes usan la previsualización
+        }
+        
+        // Fallback genérico (puedes ajustar esta ruta si tienes un ícono genérico)
+        return '/logos/file.png';
+    };
+
 
     return (
         <div ref={scrollRef} style={{
@@ -152,7 +181,7 @@ export default function ChatCiro({
         }}>
             <style dangerouslySetInnerHTML={{ __html: animationStyleTag }} />
 
-            {/* ⭐ Bloque de renderizado modificado para mostrar solo mensajes visibles */}
+            {/* Bloque de renderizado modificado para mostrar solo mensajes visibles */}
             {!isInputCentered && messages.map((msg, i) => {
                 // Filtra para no renderizar los mensajes de resumen interno
                 if (msg.isInternalSummary) {
@@ -173,7 +202,7 @@ export default function ChatCiro({
                         }}
                     >
                         <div style={{ display: 'flex', flexDirection: msg.role === 'user' ? 'row-reverse' : 'row', gap: '0.75rem', maxWidth: '800px', width: '100%' }}>
-                            {/* Icono del usuario */}
+                            {/* Icono del usuario (sin cambios) */}
                             {msg.role === 'user' && (
                                 <div style={{
                                     display: 'flex',
@@ -190,7 +219,7 @@ export default function ChatCiro({
                                 </div>
                             )}
 
-                            {/* Icono del asistente */}
+                            {/* Icono del asistente (sin cambios) */}
                             {msg.role !== 'user' && (
                                 <div style={{
                                     width: '2.25rem',
@@ -248,28 +277,90 @@ export default function ChatCiro({
                                 alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start',
                                 width: 'auto',
                             }}>
+                                {/* ⭐ Bloque de Renderizado de Archivos Adjuntos (CORREGIDO) */}
                                 {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end', maxWidth: '250px', width: '100%' }}>
-                                        {msg.fileAttachments.map((attachment, idx) => (
-                                            <div key={`attachment-${i}-${idx}`} style={{
-                                                borderRadius: '0.75rem',
-                                                overflow: 'hidden',
-                                                backgroundColor: attachment.type.startsWith('image/') ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
-                                                padding: attachment.type.startsWith('image/') ? '0' : '0.6rem 0.8rem',
-                                                boxShadow: attachment.type.startsWith('image/') ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
-                                                border: attachment.type.startsWith('image/') ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-                                                cursor: attachment.type.startsWith('image/') ? 'pointer' : 'default',
-                                                width: '100%',
-                                                display: 'flex',
-                                                justifyContent: 'flex-end',
-                                                alignItems: 'center',
-                                            }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
-                                                {attachment.previewUrl && attachment.type.startsWith('image/') ? (<ImageNext src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} width={250} height={180} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />) : (<div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}><Paperclip size={24} color={primaryColor} /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span></div>)}
-                                            </div>
-                                        ))}
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end', maxWidth: '300px', width: '100%' }}>
+                                        {msg.fileAttachments.map((attachment, idx) => {
+                                            const isImage = attachment.type.startsWith('image/');
+                                            const logoSrc = getLogoSrc(attachment.type, attachment.name); // Usamos la nueva función
+                                            
+                                            return (
+                                                <div 
+                                                    key={`attachment-${i}-${idx}`} 
+                                                    style={{
+                                                        borderRadius: '0.75rem',
+                                                        overflow: 'hidden',
+                                                        backgroundColor: isImage ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
+                                                        padding: isImage ? '0' : '0.6rem 0.8rem',
+                                                        boxShadow: isImage ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
+                                                        border: isImage ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
+                                                        cursor: isImage ? 'pointer' : 'default',
+                                                        width: '100%',
+                                                        display: 'flex',
+                                                        justifyContent: 'flex-end',
+                                                        alignItems: 'center',
+                                                        maxWidth: '250px' // Limita el ancho del chip
+                                                    }} 
+                                                    onClick={() => { if (isImage && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}
+                                                >
+                                                    {isImage && attachment.previewUrl ? (
+                                                        <ImageNext 
+                                                            src={attachment.previewUrl} 
+                                                            alt={`Archivo adjunto: ${attachment.name}`} 
+                                                            width={250} 
+                                                            height={180} 
+                                                            style={{ 
+                                                                maxWidth: '100%', 
+                                                                maxHeight: '180px', 
+                                                                width: 'auto', 
+                                                                height: 'auto', 
+                                                                display: 'block', 
+                                                                borderRadius: '0.4rem', 
+                                                                objectFit: 'contain', 
+                                                                boxShadow: '0 1px 3px rgba(0,0,0,0.08)', 
+                                                                border: 'none' 
+                                                            }} 
+                                                        />
+                                                    ) : (
+                                                        <div style={{ 
+                                                            display: 'flex', 
+                                                            alignItems: 'center', 
+                                                            gap: '0.75rem', 
+                                                            flexGrow: 1, 
+                                                            fontSize: '0.9rem',
+                                                            minWidth: 0, 
+                                                        }}>
+                                                            {/* ÍCONO ESPECÍFICO DE ARCHIVO */}
+                                                            {logoSrc && (
+                                                                <ImageNext 
+                                                                    src={logoSrc} 
+                                                                    alt="Icono de archivo" 
+                                                                    width={24} 
+                                                                    height={24} 
+                                                                    style={{ flexShrink: 0 }} // ⭐ EL ÍCONO ES ESTÁTICO
+                                                                />
+                                                            )}
+                                                            
+                                                            {/* TÍTULO CON PUNTOS SUSPENSIVOS */}
+                                                            <span style={{ 
+                                                                overflow: 'hidden', 
+                                                                textOverflow: 'ellipsis', 
+                                                                whiteSpace: 'nowrap',
+                                                                minWidth: '0%', // Permite que el texto se trunque
+                                                                flexGrow: 1, 
+                                                            }}>
+                                                                {attachment.name}
+                                                            </span>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })}
                                     </div>
                                 )}
-                                {/* ⭐ Bloque de renderizado para mensajes efímeros y normales */}
+                                {/* Bloque de Renderizado de Archivos Adjuntos (FIN CORRECCIÓN) */}
+                                
+                                {/* Bloque de renderizado para mensajes efímeros y normales (sin cambios) */}
                                 {msg.isEphemeral ? (
                                     <div
                                         style={{
@@ -343,6 +434,7 @@ export default function ChatCiro({
                 );
             })}
             {loading && (
+                // Lógica de carga del asistente (sin cambios)
                 <div
                     style={{
                         display: 'flex',

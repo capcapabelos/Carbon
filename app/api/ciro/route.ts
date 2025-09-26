@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+// ⭐ NUEVA IMPORTACIÓN: Librería XLSX
+import * as XLSX from 'xlsx';
 // ⭐ IMPORTACIONES NECESARIAS PARA LA EXTRACCIÓN DE TEXTO
 import pdf from 'pdf-parse';
 import mammoth from 'mammoth';
@@ -80,6 +82,33 @@ async function extractTextFromDocx(base64: string): Promise<string> {
     }
 }
 
+// ⭐ NUEVA FUNCIÓN: Extrae datos estructurados de XLSX
+async function extractTextFromXlsx(base64: string): Promise<string> {
+    try {
+        const data = decodeBase64(base64);
+        const workbook = XLSX.read(data, { type: 'buffer' });
+        let textContent = '';
+
+        // Itera sobre todas las hojas de cálculo
+        for (const sheetName of workbook.SheetNames) {
+            const worksheet = workbook.Sheets[sheetName];
+            // Convierte la hoja de cálculo a formato CSV (ideal para inyectar en el LLM)
+            const csv = XLSX.utils.sheet_to_csv(worksheet, { RS: '\n' }); 
+            
+            if (csv.trim().length > 0) {
+                textContent += `\n--- INICIO HOJA: ${sheetName} ---\n`;
+                textContent += csv;
+                textContent += '\n--- FIN HOJA ---\n';
+            }
+        }
+
+        return textContent.trim();
+    } catch (e) {
+        console.error("❌ Error al extraer texto de XLSX. Posiblemente problema con 'xlsx' o formato no válido.", e);
+        return "";
+    }
+}
+
 /**
  * Genera una descripción de los archivos adjuntos (se mantiene por contexto en el prompt).
  */
@@ -90,6 +119,7 @@ const getAttachmentDescription = (files: CiroRequest['files']) => {
         if (f.type.includes('pdf')) return 'PDF';
         if (f.type.includes('image')) return 'imagen';
         if (f.type.includes('wordprocessingml') || f.type.includes('msword')) return 'documento Word (DOCX/DOC)';
+        if (f.type.includes('sheet') || f.type.includes('excel')) return 'hoja de cálculo (XLSX/XLS)'; // Añadido XLSX/XLS
         if (f.type.includes('text')) return 'archivo de texto';
         return 'archivo';
     }));
@@ -142,6 +172,9 @@ export async function POST(req: NextRequest) {
                 textContent = await extractTextFromPdf(file.base64);
             } else if (file.type.includes('wordprocessingml') || file.type.includes('msword')) {
                 textContent = await extractTextFromDocx(file.base64);
+            } else if (file.type.includes('sheet') || file.type.includes('excel')) {
+                // ⭐ INVOCACIÓN XLSX
+                textContent = await extractTextFromXlsx(file.base64);
             } else if (file.type.includes('text')) {
                 // Para archivos de texto simple (.txt), decodificamos directamente.
                 try {
