@@ -1,4 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+// ⭐ IMPORTACIONES NECESARIAS PARA LA EXTRACCIÓN DE TEXTO
+import pdf from 'pdf-parse';
+import mammoth from 'mammoth';
+import { Buffer } from 'buffer';
+
 import { askCiro } from '@/lib/ai/clients/askCiro';
 import { detectCiroIntent } from '@/lib/ai/intent/ciro';
 import supabaseAdmin from '@/lib/db/client';
@@ -13,15 +18,17 @@ interface SummarizeMessage {
     content: string;
 }
 
+interface FileAttachment {
+    base64: string;
+    name: string;
+    type: string;
+}
+
 interface CiroRequest {
     prompt: string;
     userId: string;
     history: ChatMessage[];
-    files?: {
-        base64: string;
-        name: string;
-        type: string;
-    }[];
+    files?: FileAttachment[];
     isModalConfirmation?: boolean;
     isModalCancelled?: boolean;
     confirmedAction?: {
@@ -29,6 +36,70 @@ interface CiroRequest {
         arguments: any;
     };
 }
+
+// ----------------------------------------------------
+// ⭐ FUNCIONES DE EXTRACCIÓN DE TEXTO (IMPLEMENTACIÓN REAL)
+// ----------------------------------------------------
+
+/**
+ * Decodifica la cadena base64 del archivo a un Buffer de Node.js.
+ * @param base64 La cadena base64 del archivo.
+ */
+const decodeBase64 = (base64: string) => {
+    // Elimina el prefijo del MimeType si existe (e.g., "data:application/pdf;base64,")
+    const parts = base64.split(';base64,');
+    const encoded = parts.length > 1 ? parts[1] : base64;
+    return Buffer.from(encoded, 'base64');
+}
+
+/**
+ * Extrae el texto de un archivo PDF usando la librería 'pdf-parse'.
+ */
+async function extractTextFromPdf(base64: string): Promise<string> {
+    try {
+        const data = decodeBase64(base64);
+        const pdfData = await pdf(data);
+        return pdfData.text.trim();
+    } catch (e) {
+        console.error("❌ Error al extraer texto de PDF. Posiblemente un PDF escaneado o problema con 'pdf-parse'.", e);
+        return ""; 
+    }
+}
+
+/**
+ * Extrae el texto de un archivo DOCX usando la librería 'mammoth'.
+ */
+async function extractTextFromDocx(base64: string): Promise<string> {
+    try {
+        const data = decodeBase64(base64);
+        const result = await mammoth.extractRawText({ buffer: data });
+        return result.value.trim();
+    } catch (e) {
+        console.error("❌ Error al extraer texto de DOCX. Posiblemente problema con 'mammoth'.", e);
+        return "";
+    }
+}
+
+/**
+ * Genera una descripción de los archivos adjuntos (se mantiene por contexto en el prompt).
+ */
+const getAttachmentDescription = (files: CiroRequest['files']) => {
+    if (!files || files.length === 0) return '';
+    
+    const uniqueTypes = new Set(files.map(f => {
+        if (f.type.includes('pdf')) return 'PDF';
+        if (f.type.includes('image')) return 'imagen';
+        if (f.type.includes('wordprocessingml') || f.type.includes('msword')) return 'documento Word (DOCX/DOC)';
+        if (f.type.includes('text')) return 'archivo de texto';
+        return 'archivo';
+    }));
+    
+    const typeList = Array.from(uniqueTypes).join(', ');
+    const fileNames = files.map(f => `"${f.name}"`).join(', ');
+
+    return `\n\n**Archivos adjuntos recibidos:** ${files.length} archivos (${typeList}): ${fileNames}.`;
+};
+
 
 // ----------------------------------------------------
 // ⭐ LÓGICA DE PROMPTS MODULARES
@@ -57,8 +128,56 @@ export async function POST(req: NextRequest) {
     if (!prompt && (!files || files.length === 0) && !isModalConfirmation) {
         return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
     }
+    
+    // ----------------------------------------------------
+    // ⭐ LÓGICA DE EXTRACCIÓN DE TEXTO Y CONSTRUCCIÓN DE PROMPT
+    // ----------------------------------------------------
+    let extractedText = '';
+    
+    if (files && files.length > 0 && !isModalConfirmation) {
+        for (const file of files) {
+            let textContent = '';
 
-    let effectivePrompt = prompt || (files && files.length > 0 ? `Analiza los ${files.length} adjuntos.` : 'Hola.');
+            if (file.type.includes('pdf')) {
+                textContent = await extractTextFromPdf(file.base64);
+            } else if (file.type.includes('wordprocessingml') || file.type.includes('msword')) {
+                textContent = await extractTextFromDocx(file.base64);
+            } else if (file.type.includes('text')) {
+                // Para archivos de texto simple (.txt), decodificamos directamente.
+                try {
+                    textContent = decodeBase64(file.base64).toString('utf8');
+                } catch (e) {
+                    console.error("Error al decodificar archivo de texto:", e);
+                }
+            }
+            // NOTA: Las imágenes se dejan sin procesar aquí para que el LLM multimodal las maneje directamente.
+            
+            if (textContent.length > 0) {
+                // Envolvemos el texto con delimitadores claros para el LLM.
+                extractedText += `\n\n--- INICIO DE ARCHIVO: ${file.name} ---\n${textContent}\n--- FIN DE ARCHIVO: ${file.name} ---`;
+            }
+        }
+    }
+    
+    // ⭐ CONSTRUCCIÓN DEL PROMPT FINAL
+    
+    let effectivePrompt = prompt || 'Hola.';
+    const attachmentContext = getAttachmentDescription(files);
+
+    if (extractedText.length > 0) {
+        // 1. Si NO hay prompt de usuario, establecemos una instrucción clara de análisis.
+        if (!prompt) {
+             effectivePrompt = `Analiza detalladamente el contenido de los documentos proporcionados a continuación y genera un resumen conciso de los puntos clave.`;
+        }
+        
+        // 2. Inyectamos el texto extraído al final del prompt para el LLM.
+        effectivePrompt = `${effectivePrompt}${attachmentContext}\n\n**CONTENIDO TEXTUAL EXTRAÍDO PARA ANÁLISIS:**\n${extractedText}\n\n**TU RESPUESTA DEBE ESTAR BASADA EN ESTE CONTENIDO EXTRAÍDO.**`;
+    } else if (attachmentContext) {
+        // Si no se extrajo texto (e.g., solo son imágenes o falló la extracción)
+        effectivePrompt = `${prompt || 'Analiza el contenido de los adjuntos.'}${attachmentContext}`;
+    }
+    // ----------------------------------------------------
+    
 
     // Lógica para manejar la confirmación del modal
     if (isModalConfirmation && confirmedAction) {
@@ -73,7 +192,7 @@ export async function POST(req: NextRequest) {
             };
 
             const responseFromCiro = await askCiro(
-                effectivePrompt,
+                effectivePrompt, // Prompt enriquecido
                 confirmedIntent,
                 userId,
                 [],
@@ -150,17 +269,17 @@ export async function POST(req: NextRequest) {
 
         let toolsToSend: Tool[] = [];
        if (intent.intent === 'tool_call') {
-    toolsToSend = await intelligentToolSelector(currentQuerySummary, userId); // <-- Nuevo flujo de datos
-}
+            toolsToSend = await intelligentToolSelector(currentQuerySummary, userId);
+        }
         
         try {
             const responseFromCiro = await askCiro(
-                effectivePrompt,
+                effectivePrompt, // Prompt enriquecido, ahora con el texto extraído
                 intent,
                 userId,
                 [finalSystemPrompt],
                 currentQuerySummary,
-                files,
+                files, // Los archivos (base64) todavía se envían por si hay imágenes u otro tipo de procesamiento multimodal.
                 toolsToSend,
                 isModalConfirmation,
                 isModalCancelled,

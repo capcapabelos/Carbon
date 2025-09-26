@@ -304,9 +304,40 @@ export default function CiroBar({
                       }
 
                       try {
+                        const isGoogleNative = doc.mimeType.startsWith("application/vnd.google-apps.");
+
+                        let fetchUrl = `https://www.googleapis.com/drive/v3/files/${doc.id}?alt=media`;
+                        let desiredMimeType = doc.mimeType;
+                        
+                        // ⭐ CORRECCIÓN QUIRÚRGICA: Manejo de archivos nativos de Google
+                        if (isGoogleNative) {
+                          // La mayoría de los documentos nativos se pueden exportar a PDF o un formato de Office
+                          let exportMimeType = "application/pdf";
+                          
+                          if (doc.mimeType.includes("document")) {
+                            // Si es Google Doc, exportar a DOCX
+                            exportMimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"; 
+                            desiredMimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+                          } else if (doc.mimeType.includes("spreadsheet")) {
+                            // Si es Google Sheet, exportar a XLSX
+                            exportMimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+                            desiredMimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+                          } else if (doc.mimeType.includes("presentation")) {
+                            // Si es Google Slide, exportar a PPTX
+                             exportMimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+                             desiredMimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+                          } else {
+                            // Para otros (Drawings, Forms, etc.), usamos PDF como fallback
+                            desiredMimeType = "application/pdf";
+                          }
+                          
+                          fetchUrl = `https://www.googleapis.com/drive/v3/files/${doc.id}/export?mimeType=${exportMimeType}`;
+                        }
+                        // ⭐ FIN CORRECCIÓN
+
                         // Fetch the file content from Google Drive
                         const fileResponse = await fetch(
-                          `https://www.googleapis.com/drive/v3/files/${doc.id}?alt=media`,
+                          fetchUrl,
                           {
                             headers: {
                               Authorization: `Bearer ${accessToken}`,
@@ -318,14 +349,19 @@ export default function CiroBar({
                           console.error(
                             "Failed to fetch file from Google Drive:",
                             fileResponse.status,
-                            fileResponse.statusText
+                            fileResponse.statusText,
+                            `ID: ${doc.id}, Native: ${isGoogleNative}` // Añadir contexto
                           );
+                          // Si es 403, es un error de permiso/exportación
+                          if (fileResponse.status === 403) {
+                             alert(`Error: No se pudo acceder o exportar el archivo '${doc.name}'. Asegúrate de tener permisos de lectura.`);
+                          }
                           continue; // Skip to the next file
                         }
 
                         const blob = await fileResponse.blob();
                         const file = new File([blob], doc.name, {
-                          type: doc.mimeType,
+                          type: desiredMimeType,
                         });
 
                         newFiles.push(file);
@@ -357,9 +393,9 @@ export default function CiroBar({
           })();
           break;
         case "web":
-          setIsGeneratingImage(false);
           setAttachedFiles([]);
           setAttachedFilePreviews([]);
+          setIsGeneratingImage(false);
           setIsSearchingWeb(true);
           setInputValue(t("Busca en internet") + " ");
           inputRef.current?.focus();
