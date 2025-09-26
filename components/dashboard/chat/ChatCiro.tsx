@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { AnimatePresence, motion } from 'framer-motion';
-import { User2 } from 'lucide-react'; // Eliminamos Paperclip de esta importación
+import { User2 } from 'lucide-react'; 
 import ImageNext from 'next/image';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
@@ -52,6 +52,41 @@ interface ChatCiroProps {
     userId: string;
     setMessages: (messages: ChatMessageWithFile[]) => void;
 }
+
+// ====================================================================================================
+// ⭐ FUNCIÓN AUXILIAR PARA DETERMINAR EL LOGO (ACTUALIZADA con Excel, PNG revertido a comportamiento de imagen)
+// ====================================================================================================
+const getLogoSrc = (mimeType: string, fileName: string): string | null => {
+    const type = mimeType.toLowerCase();
+    const extension = fileName.slice(((fileName.lastIndexOf(".") - 1) >>> 0) + 2).toLowerCase();
+
+    if (type.includes('pdf')) {
+        return '/logos/pdf.png';
+    } 
+    // ⭐ IMPLEMENTACIÓN DE EXCEL
+    if (type.includes('spreadsheet') || extension.includes('xls')) {
+        return '/logos/excel.png';
+    }
+    if (type.includes('docx') || extension === 'docx') {
+        return '/logos/docx.png'; 
+    }
+    if (type.includes('word') || extension === 'doc') {
+        return '/logos/word.png'; 
+    }
+    if (type.includes('txt') || extension === 'txt') {
+        return '/logos/txt.png';
+    }
+    
+    // Si es PNG o cualquier otra imagen, devolvemos null para que caiga en la lógica de renderizado
+    // de imagen (la que usa <ImageNext src={attachment.previewUrl})
+    if (type.startsWith('image/')) {
+        return null; 
+    }
+
+    // Fallback genérico para otros tipos de archivo
+    return '/logos/file.png';
+};
+// ====================================================================================================
 
 export default function ChatCiro({
     messages,
@@ -134,33 +169,6 @@ export default function ChatCiro({
             }
         }
     `;
-
-    // ⭐ Función auxiliar para determinar la ruta del logo según el MIME type
-    const getLogoSrc = (mimeType: string, fileName: string): string | null => {
-        const type = mimeType.toLowerCase();
-        const extension = fileName.slice(((fileName.lastIndexOf(".") - 1) >>> 0) + 2).toLowerCase();
-
-        if (type.includes('pdf')) {
-            return '/logos/pdf.png';
-        } 
-        if (type.includes('docx') || extension === 'docx') {
-            return '/logos/docx.png'; // Usamos docx.png para ambos, como es común
-        }
-        if (type.includes('word') || extension === 'doc') {
-             // Si el usuario especificó 'word.png' para el antiguo .doc o un archivo genérico de Word
-             return '/logos/word.png'; 
-        }
-        if (type.includes('txt') || extension === 'txt') {
-            return '/logos/txt.png';
-        }
-        if (type.startsWith('image/')) {
-            return null; // Las imágenes usan la previsualización
-        }
-        
-        // Fallback genérico (puedes ajustar esta ruta si tienes un ícono genérico)
-        return '/logos/file.png';
-    };
-
 
     return (
         <div ref={scrollRef} style={{
@@ -277,12 +285,13 @@ export default function ChatCiro({
                                 alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start',
                                 width: 'auto',
                             }}>
-                                {/* ⭐ Bloque de Renderizado de Archivos Adjuntos (CORREGIDO) */}
+                                {/* ⭐ Bloque de Renderizado de Archivos Adjuntos (ACTUALIZADO) */}
                                 {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end', maxWidth: '300px', width: '100%' }}>
                                         {msg.fileAttachments.map((attachment, idx) => {
-                                            const isImage = attachment.type.startsWith('image/');
-                                            const logoSrc = getLogoSrc(attachment.type, attachment.name); // Usamos la nueva función
+                                            const logoSrc = getLogoSrc(attachment.type, attachment.name); 
+                                            // isImage es TRUE si es una imagen Y NO ES uno de los tipos que queremos forzar con logo (aquí, solo aplica al fallback).
+                                            const isImageForPreview = attachment.type.startsWith('image/') && logoSrc === null;
                                             
                                             return (
                                                 <div 
@@ -290,20 +299,21 @@ export default function ChatCiro({
                                                     style={{
                                                         borderRadius: '0.75rem',
                                                         overflow: 'hidden',
-                                                        backgroundColor: isImage ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
-                                                        padding: isImage ? '0' : '0.6rem 0.8rem',
-                                                        boxShadow: isImage ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
-                                                        border: isImage ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
-                                                        cursor: isImage ? 'pointer' : 'default',
+                                                        backgroundColor: isImageForPreview ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)'),
+                                                        padding: isImageForPreview ? '0' : '0.6rem 0.8rem',
+                                                        boxShadow: isImageForPreview ? 'none' : '0 1px 4px rgba(0,0,0,0.1)',
+                                                        border: isImageForPreview ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)'),
+                                                        cursor: isImageForPreview ? 'pointer' : 'default',
                                                         width: '100%',
                                                         display: 'flex',
                                                         justifyContent: 'flex-end',
                                                         alignItems: 'center',
                                                         maxWidth: '250px' // Limita el ancho del chip
                                                     }} 
-                                                    onClick={() => { if (isImage && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}
+                                                    onClick={() => { if (isImageForPreview && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}
                                                 >
-                                                    {isImage && attachment.previewUrl ? (
+                                                    {/* Muestra la vista previa si es una imagen que no tiene logo forzado (PNG, JPEG, GIF, etc.) */}
+                                                    {isImageForPreview && attachment.previewUrl ? (
                                                         <ImageNext 
                                                             src={attachment.previewUrl} 
                                                             alt={`Archivo adjunto: ${attachment.name}`} 
@@ -321,7 +331,7 @@ export default function ChatCiro({
                                                                 border: 'none' 
                                                             }} 
                                                         />
-                                                    ) : (
+                                                    ) : logoSrc ? ( // Muestra el logo estático si se encontró una ruta (PDF, DOCX, EXCEL, etc.)
                                                         <div style={{ 
                                                             display: 'flex', 
                                                             alignItems: 'center', 
@@ -331,26 +341,30 @@ export default function ChatCiro({
                                                             minWidth: 0, 
                                                         }}>
                                                             {/* ÍCONO ESPECÍFICO DE ARCHIVO */}
-                                                            {logoSrc && (
-                                                                <ImageNext 
-                                                                    src={logoSrc} 
-                                                                    alt="Icono de archivo" 
-                                                                    width={24} 
-                                                                    height={24} 
-                                                                    style={{ flexShrink: 0 }} // ⭐ EL ÍCONO ES ESTÁTICO
-                                                                />
-                                                            )}
+                                                            <ImageNext 
+                                                                src={logoSrc} 
+                                                                alt="Icono de archivo" 
+                                                                width={24} 
+                                                                height={24} 
+                                                                style={{ flexShrink: 0 }} // EL ÍCONO ES ESTÁTICO
+                                                            />
                                                             
                                                             {/* TÍTULO CON PUNTOS SUSPENSIVOS */}
                                                             <span style={{ 
                                                                 overflow: 'hidden', 
                                                                 textOverflow: 'ellipsis', 
                                                                 whiteSpace: 'nowrap',
-                                                                minWidth: '0%', // Permite que el texto se trunque
+                                                                minWidth: '0%', 
                                                                 flexGrow: 1, 
                                                             }}>
                                                                 {attachment.name}
                                                             </span>
+                                                        </div>
+                                                    ) : (
+                                                        // Fallback (ej. tipo de archivo desconocido)
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem', color: darkMode ? userBubbleText : assistantBubbleText }}>
+                                                            <span style={{ flexShrink: 0, fontSize: '1.2rem' }}>📄</span>
+                                                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: '0%', flexGrow: 1 }}>{attachment.name}</span>
                                                         </div>
                                                     )}
                                                 </div>
@@ -358,7 +372,7 @@ export default function ChatCiro({
                                         })}
                                     </div>
                                 )}
-                                {/* Bloque de Renderizado de Archivos Adjuntos (FIN CORRECCIÓN) */}
+                                {/* Bloque de Renderizado de Archivos Adjuntos (FIN ACTUALIZACIÓN) */}
                                 
                                 {/* Bloque de renderizado para mensajes efímeros y normales (sin cambios) */}
                                 {msg.isEphemeral ? (

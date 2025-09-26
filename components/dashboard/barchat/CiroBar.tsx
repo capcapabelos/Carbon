@@ -149,7 +149,7 @@ interface AttachedItem {
 }
 
 // ====================================================================================================
-// ⭐ NUEVA FUNCIÓN AUXILIAR PARA DETERMINAR EL LOGO (similar a ChatCiro)
+// ⭐ FUNCIÓN AUXILIAR PARA DETERMINAR EL LOGO (ACTUALIZADA)
 // ====================================================================================================
 const getLogoSrc = (mimeType: string, fileName: string): string | null => {
     const type = mimeType.toLowerCase();
@@ -158,6 +158,10 @@ const getLogoSrc = (mimeType: string, fileName: string): string | null => {
     if (type.includes('pdf')) {
         return '/logos/pdf.png';
     } 
+    // ⭐ NUEVO: Lógica para Excel (xlsx/xls)
+    if (type.includes('spreadsheet') || extension.includes('xls')) {
+        return '/logos/excel.png';
+    }
     if (type.includes('docx') || extension === 'docx') {
         return '/logos/docx.png'; 
     }
@@ -167,8 +171,14 @@ const getLogoSrc = (mimeType: string, fileName: string): string | null => {
     if (type.includes('txt') || extension === 'txt') {
         return '/logos/txt.png';
     }
+    // ⭐ NUEVO: Lógica para PNG
+    if (extension === 'png' || type === 'image/png') {
+        return '/logos/png.png';
+    }
+    
+    // Si es cualquier otro tipo de imagen (JPEG, GIF, etc.), devolvemos null para que muestre la previsualización real si existe.
     if (type.startsWith('image/')) {
-        return null; // Las imágenes usan la previsualización real
+        return null; 
     }
     
     // Fallback genérico para otros tipos de archivo
@@ -233,7 +243,9 @@ export default function CiroBar({
         break;
       }
       newFiles.push(file);
-      if (file.type.startsWith("image/")) {
+      
+      // Si es una imagen y no queremos un ícono específico, generamos la previsualización
+      if (file.type.startsWith("image/") && getLogoSrc(file.type, file.name) === null) {
         const reader = new FileReader();
         reader.onloadend = () => {
           newPreviews.push(reader.result as string);
@@ -241,13 +253,13 @@ export default function CiroBar({
         };
         reader.readAsDataURL(file);
       } else {
-        // ⭐ Lógica MODIFICADA: Ahora usamos la función auxiliar para obtener el logo.
+        // ⭐ Lógica MODIFICADA: Usamos la función auxiliar para obtener el logo.
         const logoSrc = getLogoSrc(file.type, file.name);
-        // Si no es imagen, usamos el logo de archivo como preview URL
+        // Usamos el logo de archivo como preview URL
         if (logoSrc) {
           newPreviews.push(logoSrc);
         } else {
-          // Fallback seguro (aunque getLogoSrc ya tiene un fallback)
+          // Fallback seguro (si getLogoSrc devuelve null para un no-imagen, o si es una imagen que no cargó bien)
           newPreviews.push('/logos/file.png');
         }
       }
@@ -267,7 +279,7 @@ export default function CiroBar({
           setIsGeneratingImage(false);
           setIsSearchingWeb(false);
           // ⭐ CORRECCIÓN: Permitir otros tipos de archivo además de imágenes
-          fileInputRef.current.accept = "image/*, application/pdf, .doc, .docx, .txt";
+          fileInputRef.current.accept = "image/*, application/pdf, .doc, .docx, .txt, .xls, .xlsx";
           fileInputRef.current.click();
           break;
         case "drive":
@@ -734,7 +746,7 @@ export default function CiroBar({
                             }}
                         >
                             {/* ⭐ Lógica de renderizado MODIFICADA */}
-                            {isImage && previewUrl ? (
+                            {isImage && previewUrl && logoSrc === null ? (
                                 <img
                                     src={previewUrl}
                                     alt="Preview"
@@ -755,7 +767,7 @@ export default function CiroBar({
                                     style={{ flexShrink: 0 }} // Asegura que el ícono sea estático
                                 />
                             ) : (
-                                // Fallback en caso de que ni sea imagen ni tenga logoSrc (no debería pasar con getLogoSrc)
+                                // Fallback en caso de que ni sea imagen ni tenga logoSrc (debería ser el caso si es JPEG, por ejemplo)
                                 <span style={{ fontSize: "1rem", flexShrink: 0 }}>📄</span>
                             )}
                             {/* ⭐ FIN Lógica de renderizado MODIFICADA */}
