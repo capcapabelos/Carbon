@@ -18,6 +18,7 @@ import { useUser } from "@clerk/nextjs";
 import { useGooglePicker } from "@/hooks/useGooglePicker";
 
 declare global {
+  // Definiciones existentes para el reconocimiento de voz
   interface Window {
     webkitSpeechRecognition: any;
   }
@@ -28,6 +29,35 @@ declare global {
   interface SpeechRecognitionErrorEvent extends Event {
     error: string;
   }
+
+  // 💡 CORRECCIÓN APLICADA AQUÍ: Declaración de tipos para Google Picker
+  // Esto le dice a TypeScript que el objeto 'google' existe globalmente
+  // y que tiene la estructura de 'picker' necesaria.
+  const google: {
+    picker: {
+      DocsView: new (viewId: string) => {
+        setIncludeFolders: (include: boolean) => any;
+        setSelectFolderEnabled: (enabled: boolean) => any;
+      };
+      ViewId: {
+        DOCS: string;
+        [key: string]: string;
+      };
+      PickerBuilder: new () => {
+        addView: (view: any) => any;
+        setOAuthToken: (token: string) => any;
+        setDeveloperKey: (key: string) => any;
+        setCallback: (callback: (data: any) => void) => any;
+        build: () => {
+          setVisible: (visible: boolean) => void;
+        };
+      };
+      Action: {
+        PICKED: string;
+        [key: string]: string;
+      };
+    };
+  };
 }
 
 // Se exporta el tipo de dato para que el componente padre lo pueda usar
