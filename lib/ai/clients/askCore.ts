@@ -13,6 +13,8 @@ const openai = new OpenAI({
 
 const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000';
 
+const DEFAULT_MAX_TOKENS = 4096; 
+
 // Función utilitaria para la llamada a la API interna, ahora más robusta.
 async function callInternalIntegrationApi(endpoint: string, userId: string, method: string = 'GET', body?: any) {
     const queryParams = method === 'GET' && body ? `?${new URLSearchParams(body).toString()}` : '';
@@ -161,7 +163,7 @@ export async function askCoreAI({
     confirmedAction?: { functionName: string; arguments: any; };
 }) {
     try {
-        const COMPLETION_MAX_TOKENS = max_tokens ?? 2000;
+        const COMPLETION_MAX_TOKENS = max_tokens ?? DEFAULT_MAX_TOKENS;
 
         const openaiMessages = messages.map(msg => {
             if (Array.isArray(msg.content)) {

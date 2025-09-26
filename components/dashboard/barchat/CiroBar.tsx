@@ -212,10 +212,13 @@ export default function CiroBar({
         };
         reader.readAsDataURL(file);
       } else {
-        newPreviews.push("");
+        // ⭐ Lógica para usar una vista previa genérica para otros tipos de archivo
+        const documentIconUrl = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%2322c55e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z'/><polyline points='14 2 14 8 20 8'/></svg>";
+        newPreviews.push(documentIconUrl);
       }
     }
     setAttachedFiles(newFiles);
+    setAttachedFilePreviews(newPreviews);
   };
 
   const handleAttachFile = (
@@ -228,8 +231,8 @@ export default function CiroBar({
         case "image":
           setIsGeneratingImage(false);
           setIsSearchingWeb(false);
-          fileInputRef.current.accept =
-            "image/png, image/jpeg, image/gif, image/webp";
+          // ⭐ CORRECCIÓN: Permitir otros tipos de archivo además de imágenes
+          fileInputRef.current.accept = "image/*, application/pdf, .doc, .docx, .txt";
           fileInputRef.current.click();
           break;
         case "drive":
@@ -1173,7 +1176,7 @@ export default function CiroBar({
               (e.currentTarget.style.backgroundColor = "transparent")
             }
           >
-            <ImageIcon size={20} /> Insertar imagen
+            <ImageIcon size={20} /> Insertar archivo
           </button>
           <button
             onClick={() => handleAttachFile("drive")}
