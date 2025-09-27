@@ -5,68 +5,71 @@ const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
 // Ahora la función acepta un tercer argumento opcional: historicalSummary
 export async function generateContextualSummary(history: ChatMessage[], currentPrompt: string, historicalSummary: string = ''): Promise<{ historical: string; current: string }> {
-    const processedHistory = history.map(msg => {
-        let textContent: string;
-        if (typeof msg.content === 'string') {
-            textContent = msg.content;
-        } else {
-            const textPart = msg.content.find((part): part is { type: 'text', text: string } => part.type === 'text');
-            textContent = textPart ? textPart.text : '';
-        }
-        
-        // Excluir el resumen interno del historial para evitar redundancia
-        if (msg.role === 'assistant' && textContent.startsWith('**Resumen interno:**')) {
-            return null; // No incluir este mensaje en el prompt
-        }
+    const processedHistory = history.map(msg => {
+        let textContent: string;
+        if (typeof msg.content === 'string') {
+            textContent = msg.content;
+        } else {
+            const textPart = msg.content.find((part): part is { type: 'text', text: string } => part.type === 'text');
+            textContent = textPart ? textPart.text : '';
+        }
+        
+        // Excluir el resumen interno del historial para evitar redundancia
+        if (msg.role === 'assistant' && textContent.startsWith('**Resumen interno:**')) {
+            return null; // No incluir este mensaje en el prompt
+        }
 
-        return `${msg.role}: ${textContent}`;
-    }).filter(Boolean).join('\n'); // Eliminar los mensajes nulos
+        return `${msg.role}: ${textContent}`;
+    }).filter(Boolean).join('\n'); // Eliminar los mensajes nulos
 
-    // ⭐ Prompt optimizado para un resumen iterativo
-    const summaryPrompt = `
-        Eres un analista de IA conciso. Tu tarea es generar un "Análisis del Contexto" que capture la intención actual del usuario, incorporando el contexto del historial si es necesario.
+    // ⭐ Prompt optimizado para un resumen iterativo (MODIFICADO)
+    const summaryPrompt = `
+        You are a concise AI analyst. Your task is to generate a "Context Analysis" that captures the user's current intent, incorporating historical context if necessary.
 
-        Reglas:
-        1. Tu análisis debe ser conciso.
-        2. Incorpora la "Información de contexto" solo si es relevante para la "Consulta del usuario".
-        3. El análisis debe empezar con la intención principal de la última consulta.
-        4. No menciones temas que no tengan relación directa con el mensaje actual.
-        5. Sé útil y preciso con la información que redactas.
-        6. Profundiza en los temas con efectividad, saca conclusiones inteligentes y valiosas.
+        **IMPORTANT LANGUAGE RULE:** You MUST write your analysis in the same language used in the "Latest User Query" (English, Spanish, Russian, etc.).
 
-        Formato:
-        Análisis del Contexto: <Análisis conciso de la intención actual, con referencias al pasado solo si son relevantes.>
+        Rules:
+        1. Your analysis must be concise.
+        2. Incorporate "Context Information" only if relevant to the "Latest User Query".
+        3. The analysis must start with the main intent of the latest query.
+        4. Do not mention topics unrelated to the current message.
+        5. Be helpful and accurate with the information you write.
+        6. Delve into topics effectively, drawing intelligent and valuable conclusions.
 
-        ---
-        Información de contexto (Resumen de la conversación):
-        ${historicalSummary}
+        Format:
+        Context Analysis: <Concise analysis of the current intent, with references to the past only if relevant.>
 
-        Historial de la conversación (últimos turnos):
-        ${processedHistory}
+        ---
+        Context Information (Conversation Summary):
+        ${historicalSummary}
 
-        ---
-        Última consulta del usuario: "${currentPrompt}"
-    `;
+        Conversation History (last turns):
+        ${processedHistory}
 
-    try {
-        const response = await openai.chat.completions.create({
-            model: 'gpt-4o',
-            messages: [{ role: 'user', content: summaryPrompt }],
-            temperature: 0.3,
-            max_tokens: 250,
-            stream: false,
-        });
+        ---
+        Latest User Query: "${currentPrompt}"
+    `;
 
-        const fullSummary = response.choices[0]?.message?.content?.trim() || '';
-        
-        const summaryMatch = fullSummary.match(/Análisis del Contexto: (.*)/s);
+    try {
+        const response = await openai.chat.completions.create({
+            model: 'gpt-4o',
+            messages: [{ role: 'user', content: summaryPrompt }],
+            temperature: 0.3,
+            max_tokens: 250,
+            stream: false,
+        });
 
-        return {
-            historical: '',
-            current: summaryMatch ? summaryMatch[1].trim() : '',
-        };
-    } catch (error) {
-        console.error('❌ Error al generar el resumen contextual:', error);
-        return { historical: '', current: '' };
-    }
+        const fullSummary = response.choices[0]?.message?.content?.trim() || '';
+        
+        // ⭐ MODIFICACIÓN DE LA EXPRESIÓN REGULAR: Buscar "Context Analysis:" o "Análisis del Contexto:"
+        const summaryMatch = fullSummary.match(/(Context Analysis|Análisis del Contexto): (.*)/i);
+
+        return {
+            historical: '',
+            current: summaryMatch && summaryMatch[2] ? summaryMatch[2].trim() : '',
+        };
+    } catch (error) {
+        console.error('❌ Error al generar el resumen contextual:', error);
+        return { historical: '', current: '' };
+    }
 }
