@@ -54,7 +54,7 @@ interface ChatCiroProps {
 }
 
 // ====================================================================================================
-// ⭐ FUNCIÓN AUXILIAR PARA DETERMINAR EL LOGO (ACTUALIZADA con Excel, PNG revertido a comportamiento de imagen)
+// ⭐ FUNCIÓN AUXILIAR PARA DETERMINAR EL LOGO (Con Excel implementado)
 // ====================================================================================================
 const getLogoSrc = (mimeType: string, fileName: string): string | null => {
     const type = mimeType.toLowerCase();
@@ -63,7 +63,7 @@ const getLogoSrc = (mimeType: string, fileName: string): string | null => {
     if (type.includes('pdf')) {
         return '/logos/pdf.png';
     } 
-    // ⭐ IMPLEMENTACIÓN DE EXCEL
+    // IMPLEMENTACIÓN DE EXCEL
     if (type.includes('spreadsheet') || extension.includes('xls')) {
         return '/logos/excel.png';
     }
@@ -77,8 +77,7 @@ const getLogoSrc = (mimeType: string, fileName: string): string | null => {
         return '/logos/txt.png';
     }
     
-    // Si es PNG o cualquier otra imagen, devolvemos null para que caiga en la lógica de renderizado
-    // de imagen (la que usa <ImageNext src={attachment.previewUrl})
+    // Si es PNG o cualquier otra imagen, devolvemos null para que muestre la vista previa de la imagen real.
     if (type.startsWith('image/')) {
         return null; 
     }
@@ -285,12 +284,23 @@ export default function ChatCiro({
                                 alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start',
                                 width: 'auto',
                             }}>
-                                {/* ⭐ Bloque de Renderizado de Archivos Adjuntos (ACTUALIZADO) */}
+                                {/* ⭐ Bloque de Renderizado de Archivos Adjuntos (CORREGIDO PARA ALINEACIÓN) */}
                                 {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignSelf: 'flex-end', maxWidth: '300px', width: '100%' }}>
+                                    <div 
+                                        style={{ 
+                                            display: 'flex', 
+                                            flexDirection: 'column', 
+                                            gap: '0.5rem', 
+                                            alignSelf: 'flex-end', 
+                                            maxWidth: '300px', 
+                                            width: '100%',
+                                            // ⭐ APLICACIÓN DE LA CORRECCIÓN DE ALINEACIÓN
+                                            alignItems: 'flex-end'
+                                        }}
+                                    >
                                         {msg.fileAttachments.map((attachment, idx) => {
                                             const logoSrc = getLogoSrc(attachment.type, attachment.name); 
-                                            // isImage es TRUE si es una imagen Y NO ES uno de los tipos que queremos forzar con logo (aquí, solo aplica al fallback).
+                                            // isImageForPreview es TRUE si es una imagen y queremos la vista previa real (JPEG, GIF, PNG)
                                             const isImageForPreview = attachment.type.startsWith('image/') && logoSrc === null;
                                             
                                             return (
@@ -312,7 +322,7 @@ export default function ChatCiro({
                                                     }} 
                                                     onClick={() => { if (isImageForPreview && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}
                                                 >
-                                                    {/* Muestra la vista previa si es una imagen que no tiene logo forzado (PNG, JPEG, GIF, etc.) */}
+                                                    {/* Muestra la vista previa si es una imagen que NO tiene logo forzado (PNG es ahora vista previa) */}
                                                     {isImageForPreview && attachment.previewUrl ? (
                                                         <ImageNext 
                                                             src={attachment.previewUrl} 
@@ -339,6 +349,7 @@ export default function ChatCiro({
                                                             flexGrow: 1, 
                                                             fontSize: '0.9rem',
                                                             minWidth: 0, 
+                                                            width: '100%', // Asegura que el contenedor interno ocupe todo el ancho
                                                         }}>
                                                             {/* ÍCONO ESPECÍFICO DE ARCHIVO */}
                                                             <ImageNext 
@@ -372,7 +383,7 @@ export default function ChatCiro({
                                         })}
                                     </div>
                                 )}
-                                {/* Bloque de Renderizado de Archivos Adjuntos (FIN ACTUALIZACIÓN) */}
+                                {/* Bloque de Renderizado de Archivos Adjuntos (FIN CORRECCIÓN) */}
                                 
                                 {/* Bloque de renderizado para mensajes efímeros y normales (sin cambios) */}
                                 {msg.isEphemeral ? (

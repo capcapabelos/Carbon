@@ -13,7 +13,7 @@ const openai = new OpenAI({
 
 const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000';
 
-const DEFAULT_MAX_TOKENS = 4096; 
+const DEFAULT_MAX_TOKENS = 4019; 
 
 // Función utilitaria para la llamada a la API interna, ahora más robusta.
 async function callInternalIntegrationApi(endpoint: string, userId: string, method: string = 'GET', body?: any) {
