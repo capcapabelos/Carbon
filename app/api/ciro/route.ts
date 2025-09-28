@@ -6,13 +6,9 @@ import pdf from 'pdf-parse';
 import mammoth from 'mammoth';
 import { Buffer } from 'buffer';
 
-// ⭐ IMPORTACIÓN DE LA LIBRERÍA DE DETECCIÓN DE IDIOMA
-import { franc } from 'franc'; 
-
 import { askCiro } from '@/lib/ai/clients/askCiro';
 import { detectCiroIntent } from '@/lib/ai/intent/ciro';
 import supabaseAdmin from '@/lib/db/client';
-// ASUMIDO: generateContextualSummary ya acepta el 4to argumento
 import { generateContextualSummary } from '@/lib/ai/utils/summary'; 
 import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage } from '@/lib/ai/types';
@@ -135,27 +131,8 @@ const getAttachmentDescription = (files: CiroRequest['files']) => {
 };
 
 // ----------------------------------------------------
-// ⭐ FUNCIONES DE IDIOMA Y PROMPTS MODULARES
+// ⭐ PROMPTS MODULARES
 // ----------------------------------------------------
-
-/**
- * Detecta el idioma del texto del usuario usando la librería 'franc'.
- * @param text El prompt del usuario.
- */
-function detectLanguage(text: string): string {
-    try {
-        // Devuelve el código ISO 639-3 (ej: 'spa', 'eng', 'fra')
-        if (!text || text.length < 5) return 'und'; // 'und' para indefinido o texto muy corto
-        
-        const detectedCode = franc(text); 
-        console.log(`✅ Idioma detectado para el prompt: ${detectedCode}`);
-        return detectedCode;
-    } catch (e) {
-        console.error("❌ Error al detectar el idioma con franc:", e);
-        return 'und';
-    }
-}
-
 
 const generalSystemPrompt = `Be precise, useful, and enthusiastic. Be efficient, delve into topics, don't settle for superficial knowledge, use headings, lists, bold text, and any type of formatting that helps structure the text in a way that is easy to read and assimilate, but don't abuse them—use them elegantly. **CRITICAL LANGUAGE RULE:** Your response MUST be in the language of the user's current query (e.g., Russian, English, Arabic, Spanish). When integrating internal tool results, you MUST translate the result into the user's language before generating the final response. At the end of your response, formulate a single follow-up question that is efficient, natural, and specific, and which is not preceded by a heading.`;
 
@@ -214,9 +191,6 @@ export async function POST(req: NextRequest) {
             }
         }
     }
-    
-    // ⭐ DETECCIÓN DEL IDIOMA DEL PROMPT DEL USUARIO
-    const userLanguage = detectLanguage(prompt);
     
     // ⭐ CONSTRUCCIÓN DEL PROMPT FINAL
     
@@ -290,42 +264,12 @@ export async function POST(req: NextRequest) {
         historicalSummary = lastSummaryMessage.content.replace('**Resumen interno:**', '').trim();
     }
 
-    // ----------------------------------------------------
-    // ⭐ LÓGICA DE FALLBACK DE IDIOMA Y DETERMINACIÓN DEL CÓDIGO FINAL
-    // ----------------------------------------------------
-    let languageOverrideInstruction = ''; // Para anular el prompt de Ciro por historial
-    const fallbackCodes = ['und', 'unk'];
-    let finalResponseLanguageCode = userLanguage; // Por defecto, el idioma detectado en el prompt actual
-
-    if (fallbackCodes.includes(userLanguage)) {
-        const lastAssistantMessage = history.slice().reverse().find(msg => msg.role === 'assistant' && typeof msg.content === 'string');
-        
-        if (lastAssistantMessage) { //@ts-ignore
-            const fallbackLanguageCode = detectLanguage(lastAssistantMessage.content);
-            
-            if (!fallbackCodes.includes(fallbackLanguageCode)) {
-                languageOverrideInstruction = `\n\n**CRITICAL LANGUAGE OVERRIDE:** The user's current query was too short to determine the language. Based on the previous assistant response, your response **MUST BE IN THE LANGUAGE WITH CODE: ${fallbackLanguageCode}**. Ignore any previous or conflicting language rule for this specific turn.`;
-                
-                console.log(`⚠️ IDIOMA: Indeterminado. Aplicando fallback a código: ${fallbackLanguageCode}`);
-                finalResponseLanguageCode = fallbackLanguageCode;
-            }
-        }
-    }
-    
-    // ⭐ Heurística final: Si no se pudo determinar el idioma del usuario, pero hay un documento grande,
-    // usamos 'eng' como idioma para el resumen (ya que el documento era en inglés).
-    const effectiveSummaryLanguage = (finalResponseLanguageCode && !fallbackCodes.includes(finalResponseLanguageCode))
-        ? finalResponseLanguageCode
-        : (extractedText.length > 50 ? 'eng' : 'spa'); // Asumimos 'eng' si hay texto considerable extraído, sino 'spa' como default.
-    // ----------------------------------------------------
-    
-    // ⭐ INVOCACIÓN DE RESUMEN CON EL CÓDIGO DE IDIOMA FORZADO
-    // ESTA LLAMADA AHORA FUERZA EL IDIOMA DEL RESUMEN CONTEXTUAL.
+    // ⭐ INVOCACIÓN DE RESUMEN (RESTAURADO A LA FIRMA ORIGINAL DE 3 ARGUMENTOS)
+    // Asumimos que generateContextualSummary internamente usará la regla de idioma dominante.
     const { current: currentQuerySummary } = await generateContextualSummary(
         history, 
         effectivePrompt, 
-        historicalSummary, 
-        effectiveSummaryLanguage // <-- ARGUMENTO FORZADO
+        historicalSummary
     );
     
     console.log(`🧠 Análisis del Contexto: [${currentQuerySummary}]`);
@@ -334,18 +278,20 @@ export async function POST(req: NextRequest) {
     const intent = await detectCiroIntent(effectivePrompt, true);
     
     // ------------------------------------------------------------------
-    // ⭐ NUEVA LÓGICA DE ANULACIÓN DE IDIOMA DE RESPUESTA FINAL (SOLUCIÓN)
+    // ⭐ LÓGICA DE ANULACIÓN DE IDIOMA POR INFERENCIA DEL RESUMEN (SOLUCIÓN)
     // ------------------------------------------------------------------
     let documentLanguageOverrideInstruction = '';
-
-    if (extractedText.length > 500 && effectiveSummaryLanguage !== userLanguage) {
-        // Condición: Si se analizó un documento largo Y el idioma del documento/resumen es diferente al del usuario,
-        // forzamos el idioma de la respuesta final a coincidir con el idioma del resumen.
-        
+    const summaryText = currentQuerySummary.toLowerCase();
+    
+    // Heurística: Si el resumen contiene palabras clave en inglés y se analizó un documento largo,
+    // forzamos la respuesta final a ser en inglés, ignorando la última frase del usuario en español.
+    const isSummaryInEnglish = summaryText.includes('main intent') || summaryText.includes('document outlines') || summaryText.includes('key points');
+    
+    if (isSummaryInEnglish && extractedText.length > 500) {
         documentLanguageOverrideInstruction = `
-        \n\n**FINAL LANGUAGE ANOMALY RESOLUTION:** You have just analyzed a substantial document. The current Context Analysis is in **${effectiveSummaryLanguage.toUpperCase()}**. Therefore, your final comprehensive response **MUST BE IN THE LANGUAGE WITH CODE: ${effectiveSummaryLanguage}** to maintain consistency with the analysis. **Ignore the user's immediate surrounding command language.**
+        \n\n**FINAL LANGUAGE RESOLUTION:** The Context Analysis you just generated is in English. Therefore, your final comprehensive response **MUST BE IN ENGLISH** to maintain consistency with the analysis. **Ignore the user's immediate surrounding command language.**
         `;
-        console.log(`⚡ ANULACIÓN FORZADA: Forzando la respuesta final al idioma del documento/resumen: ${effectiveSummaryLanguage}`);
+        console.log(`⚡ ANULACIÓN FORZADA: El resumen es inglés. Forzando la respuesta final al inglés.`);
     }
     // ------------------------------------------------------------------
 
@@ -357,8 +303,8 @@ export async function POST(req: NextRequest) {
         systemPromptContent = detailedSystemPrompt;
     }
     
-    // Inyectar TODAS las instrucciones de override (fallback y documento)
-    systemPromptContent = `${systemPromptContent}${languageOverrideInstruction}${documentLanguageOverrideInstruction}`;
+    // Inyectar la instrucción de anulación antes de enviar al modelo principal
+    systemPromptContent = `${systemPromptContent}${documentLanguageOverrideInstruction}`;
     
     // Lógica para añadir contexto del "brain" solo si la intención es "context_question"
     if (intent.intent === 'context_question') {
