@@ -6,10 +6,14 @@ import pdf from 'pdf-parse';
 import mammoth from 'mammoth';
 import { Buffer } from 'buffer';
 
+// ⭐ IMPORTACIÓN DE LA LIBRERÍA DE DETECCIÓN DE IDIOMA
+import { franc } from 'franc'; 
+
 import { askCiro } from '@/lib/ai/clients/askCiro';
 import { detectCiroIntent } from '@/lib/ai/intent/ciro';
 import supabaseAdmin from '@/lib/db/client';
-import { generateContextualSummary } from '@/lib/ai/utils/summary';
+// ASUMIDO: generateContextualSummary ya acepta el 4to argumento
+import { generateContextualSummary } from '@/lib/ai/utils/summary'; 
 import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
@@ -130,14 +134,33 @@ const getAttachmentDescription = (files: CiroRequest['files']) => {
     return `\n\n**Archivos adjuntos recibidos:** ${files.length} archivos (${typeList}): ${fileNames}.`;
 };
 
+// ----------------------------------------------------
+// ⭐ FUNCIONES DE IDIOMA Y PROMPTS MODULARES
+// ----------------------------------------------------
 
-// ----------------------------------------------------
-// ⭐ LÓGICA DE PROMPTS MODULARES
-// ----------------------------------------------------
-const generalSystemPrompt = `Se preciso, útil y entusiasta. se eficiente, profundiza en los temas no te conformes con un conocimiento superficial, usa encabezados, listas, negritas, y cualquier tipo de formato que ayude a estructurar el texto de manera que sea facil de leer y asimilar pero no abuses de ellos usalos elegantemente. **CRITICAL LANGUAGE RULE:** Your response MUST be in the language of the user's current query (e.g., Russian, English, Arabic, Spanish). When integrating internal tool results, you MUST translate the result into the user's language before generating the final response. Al final de tu respuesta, formula una única pregunta de seguimiento que sea eficiente, natural y específica, y que no esté encabezada.`;
+/**
+ * Detecta el idioma del texto del usuario usando la librería 'franc'.
+ * @param text El prompt del usuario.
+ */
+function detectLanguage(text: string): string {
+    try {
+        // Devuelve el código ISO 639-3 (ej: 'spa', 'eng', 'fra')
+        if (!text || text.length < 5) return 'und'; // 'und' para indefinido o texto muy corto
+        
+        const detectedCode = franc(text); 
+        console.log(`✅ Idioma detectado para el prompt: ${detectedCode}`);
+        return detectedCode;
+    } catch (e) {
+        console.error("❌ Error al detectar el idioma con franc:", e);
+        return 'und';
+    }
+}
+
+
+const generalSystemPrompt = `Be precise, useful, and enthusiastic. Be efficient, delve into topics, don't settle for superficial knowledge, use headings, lists, bold text, and any type of formatting that helps structure the text in a way that is easy to read and assimilate, but don't abuse them—use them elegantly. **CRITICAL LANGUAGE RULE:** Your response MUST be in the language of the user's current query (e.g., Russian, English, Arabic, Spanish). When integrating internal tool results, you MUST translate the result into the user's language before generating the final response. At the end of your response, formulate a single follow-up question that is efficient, natural, and specific, and which is not preceded by a heading.`;
 
 const detailedSystemPrompt = `
-Se preciso con la informacion que das, toma la iniciativa proponiendo opciones o próximos pasos cuando sea útil, pero **no inventes hechos**: si falta información, pide aclaración. Mantén un tono profesional y entusiasta asegurate de visualizar conceptos, se útil y preciso con la informacion que redactas, elabora resultados elaborados y exhaustivos, se eficiente, profundiza en los temas no te conformes con un conocimiento superficial, usa encabezados, listas, negritas, y cualquier tipo de formato que ayude a estructurar el texto de manera que sea facil de leer y asimilar pero no abuses de ellos usalos elegantemente. **CRITICAL LANGUAGE RULE:** Your response MUST be in the language of the user's current query (e.g., Russian, English, Arabic, Spanish). When integrating internal tool results, you MUST translate the result into the user's language before generating the final response. Hacia el final de tu respuesta orientate a resumir/sacar una conclusion sobre los puntos clave de la informacion que has ofrecido buscando a aportar una recomendacion final de alto valor basada en el analisis. Cuando analices documentos adjuntos no te esplayes demasiado. además al final de cada respuesta analiza si puedes acabar formulando una única pregunta de seguimiento que no debe estar encabezada, la pregunta debe: Ser ultra proactiva, Ofrecer un servicio inmediato al usurio con respecto al tema, Ser extremadamente útil para el usurio, aportar valor directo a la conversacion, Estar relacionada con el tema. Servir para ofrecer valor directo, aclarar, profundizar o avanzar la conversación. Ser eficiente, natural y específica, la pregunta puede proponer un servicio que sea realizable por el asistente y que aporte un gran valor al usurio . la pregunta no debe ser genérica.
+Be precise with the information you provide, take the initiative by proposing options or next steps when useful, but **do not invent facts**: if information is missing, ask for clarification. Maintain a professional and enthusiastic tone, make sure to visualize concepts, be useful and precise with the information you write, generate elaborate and exhaustive results, be efficient, delve deeply into topics, don't settle for superficial knowledge, use headings, lists, bold text, and any type of formatting that helps structure the text in a way that is easy to read and assimilate, but don't abuse them—use them elegantly. **CRITICAL LANGUAGE RULE:** Your response MUST be in the language of the user's current query (e.g., Russian, English, Arabic, Spanish). When integrating internal tool results, you MUST translate the result into the user's language before generating the final response. Towards the end of your response, focus on summarizing/drawing a conclusion about the key points of the information you have offered, aiming to provide a high-value final recommendation based on the analysis. When analyzing attached documents, do not be overly elaborate. Additionally, at the end of each response, analyze whether you can formulate a single follow-up question that should not be preceded by a heading. The question must: Be ultra-proactive, offer an immediate service to the user regarding the topic, be extremely useful to the user, add direct value to the conversation, be related to the topic. Serve to offer direct value, clarify, deepen, or advance the conversation. Be efficient, natural, and specific; the question can propose a service that is achievable by the assistant and that adds great value to the user. The question must not be generic.
 `;
 
 export async function POST(req: NextRequest) {
@@ -191,6 +214,9 @@ export async function POST(req: NextRequest) {
             }
         }
     }
+    
+    // ⭐ DETECCIÓN DEL IDIOMA DEL PROMPT DEL USUARIO
+    const userLanguage = detectLanguage(prompt);
     
     // ⭐ CONSTRUCCIÓN DEL PROMPT FINAL
     
@@ -264,19 +290,75 @@ export async function POST(req: NextRequest) {
         historicalSummary = lastSummaryMessage.content.replace('**Resumen interno:**', '').trim();
     }
 
-    const { current: currentQuerySummary } = await generateContextualSummary(history, effectivePrompt, historicalSummary);
+    // ----------------------------------------------------
+    // ⭐ LÓGICA DE FALLBACK DE IDIOMA Y DETERMINACIÓN DEL CÓDIGO FINAL
+    // ----------------------------------------------------
+    let languageOverrideInstruction = ''; // Para anular el prompt de Ciro por historial
+    const fallbackCodes = ['und', 'unk'];
+    let finalResponseLanguageCode = userLanguage; // Por defecto, el idioma detectado en el prompt actual
+
+    if (fallbackCodes.includes(userLanguage)) {
+        const lastAssistantMessage = history.slice().reverse().find(msg => msg.role === 'assistant' && typeof msg.content === 'string');
+        
+        if (lastAssistantMessage) {
+            const fallbackLanguageCode = detectLanguage(lastAssistantMessage.content);
+            
+            if (!fallbackCodes.includes(fallbackLanguageCode)) {
+                languageOverrideInstruction = `\n\n**CRITICAL LANGUAGE OVERRIDE:** The user's current query was too short to determine the language. Based on the previous assistant response, your response **MUST BE IN THE LANGUAGE WITH CODE: ${fallbackLanguageCode}**. Ignore any previous or conflicting language rule for this specific turn.`;
+                
+                console.log(`⚠️ IDIOMA: Indeterminado. Aplicando fallback a código: ${fallbackLanguageCode}`);
+                finalResponseLanguageCode = fallbackLanguageCode;
+            }
+        }
+    }
+    
+    // ⭐ Heurística final: Si no se pudo determinar el idioma del usuario, pero hay un documento grande,
+    // usamos 'eng' como idioma para el resumen (ya que el documento era en inglés).
+    const effectiveSummaryLanguage = (finalResponseLanguageCode && !fallbackCodes.includes(finalResponseLanguageCode))
+        ? finalResponseLanguageCode
+        : (extractedText.length > 50 ? 'eng' : 'spa'); // Asumimos 'eng' si hay texto considerable extraído, sino 'spa' como default.
+    // ----------------------------------------------------
+    
+    // ⭐ INVOCACIÓN DE RESUMEN CON EL CÓDIGO DE IDIOMA FORZADO
+    // ESTA LLAMADA AHORA FUERZA EL IDIOMA DEL RESUMEN CONTEXTUAL.
+    const { current: currentQuerySummary } = await generateContextualSummary(
+        history, 
+        effectivePrompt, 
+        historicalSummary, 
+        effectiveSummaryLanguage // <-- ARGUMENTO FORZADO
+    );
     
     console.log(`🧠 Análisis del Contexto: [${currentQuerySummary}]`);
     
     let systemPromptContent: string;
     const intent = await detectCiroIntent(effectivePrompt, true);
     
+    // ------------------------------------------------------------------
+    // ⭐ NUEVA LÓGICA DE ANULACIÓN DE IDIOMA DE RESPUESTA FINAL (SOLUCIÓN)
+    // ------------------------------------------------------------------
+    let documentLanguageOverrideInstruction = '';
+
+    if (extractedText.length > 500 && effectiveSummaryLanguage !== userLanguage) {
+        // Condición: Si se analizó un documento largo Y el idioma del documento/resumen es diferente al del usuario,
+        // forzamos el idioma de la respuesta final a coincidir con el idioma del resumen.
+        
+        documentLanguageOverrideInstruction = `
+        \n\n**FINAL LANGUAGE ANOMALY RESOLUTION:** You have just analyzed a substantial document. The current Context Analysis is in **${effectiveSummaryLanguage.toUpperCase()}**. Therefore, your final comprehensive response **MUST BE IN THE LANGUAGE WITH CODE: ${effectiveSummaryLanguage}** to maintain consistency with the analysis. **Ignore the user's immediate surrounding command language.**
+        `;
+        console.log(`⚡ ANULACIÓN FORZADA: Forzando la respuesta final al idioma del documento/resumen: ${effectiveSummaryLanguage}`);
+    }
+    // ------------------------------------------------------------------
+
+
     // ⭐ Lógica para usar el prompt modular
     if (intent.intent === 'fast_question') {
         systemPromptContent = generalSystemPrompt;
     } else {
         systemPromptContent = detailedSystemPrompt;
     }
+    
+    // Inyectar TODAS las instrucciones de override (fallback y documento)
+    systemPromptContent = `${systemPromptContent}${languageOverrideInstruction}${documentLanguageOverrideInstruction}`;
     
     // Lógica para añadir contexto del "brain" solo si la intención es "context_question"
     if (intent.intent === 'context_question') {
@@ -297,11 +379,11 @@ export async function POST(req: NextRequest) {
     };
 
     if (intent.intent === 'fast_question' || intent.intent === 'context_question' || intent.intent === 'tool_call') {
-        console.log(`ℹ️ Intención detectada como '${intent.intent}'. Respondiendo con el flujo principal.`);
-        console.log(`✏️ Aplicando prompt de respuesta: ${intent.intent === 'fast_question' ? 'Conciso' : 'Detallado'}`);
+        console.log(`ℹ️ Intent detected as '${intent.intent}'. Responding with the main flow.`);
+        console.log(`✏️ Applying Concise Detailed Response Prompt: ${intent.intent === 'fast_question' ? 'Concise' : 'Detailed'}`);
 
         let toolsToSend: Tool[] = [];
-       if (intent.intent === 'tool_call') {
+        if (intent.intent === 'tool_call') {
             toolsToSend = await intelligentToolSelector(currentQuerySummary, userId);
         }
         
