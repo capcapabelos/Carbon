@@ -300,7 +300,7 @@ export async function POST(req: NextRequest) {
     if (fallbackCodes.includes(userLanguage)) {
         const lastAssistantMessage = history.slice().reverse().find(msg => msg.role === 'assistant' && typeof msg.content === 'string');
         
-        if (lastAssistantMessage) {
+        if (lastAssistantMessage) { //@ts-ignore
             const fallbackLanguageCode = detectLanguage(lastAssistantMessage.content);
             
             if (!fallbackCodes.includes(fallbackLanguageCode)) {
