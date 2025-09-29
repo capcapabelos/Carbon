@@ -1,4 +1,4 @@
-// En app/api/integrations/content/blogPostWriter/route.ts
+// app/api/integrations/content/blogPostWriter/route.ts
 
 import { NextRequest, NextResponse } from 'next/server';
 
@@ -8,7 +8,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: "error", message: 'User ID missing. Authentication required.' }, { status: 401 });
   }
 
-  // ✅ RECIBIMOS LOS CAMPOS CORRECTOS: Alineados con el modal y la herramienta.
+  // ✅ RECEIVING THE CORRECT FIELDS: Aligned with the modal and the tool.
   const { topic, generatedContent, tone, keywords } = await req.json();
 
   if (!topic || !generatedContent) {
@@ -16,25 +16,25 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // La lógica aquí ya no es generar, sino PROCESAR el contenido final.
-    // Por ejemplo, guardarlo en una base de datos, publicarlo, etc.
-    // Por ahora, solo lo mostraremos en la consola.
-    console.log(`BlogPostWriter: Procesando artículo de blog para el usuario ${userId}.`);
-    console.log(`Título: ${topic}`);
-    console.log(`Tono: ${tone || 'No especificado'}`);
-    console.log(`Contenido Recibido: ${generatedContent.substring(0, 100)}...`);
+    // The logic here is no longer to generate, but to PROCESS the final content.
+    // For example, saving it to a database, publishing it, etc.
+    // For now, we will only display it in the console.
+    console.log(`BlogPostWriter: Processing blog article for user ${userId}.`);
+    console.log(`Title: ${topic}`);
+    console.log(`Tone: ${tone || 'Not specified'}`);
+    console.log(`Content Received: ${generatedContent.substring(0, 100)}...`);
 
-    // Simulamos una acción exitosa.
+    // Simulate a successful action.
     const finalResult = {
       title: topic,
       content: generatedContent,
-      status: "procesado_correctamente"
+      status: "processed_successfully"
     };
 
     return NextResponse.json({
       status: "success",
-      message: `Artículo de blog sobre "${topic}" procesado con éxito.`,
-      action_details: { // Devolvemos los detalles de la acción completada.
+      message: `Blog article about "${topic}" successfully processed.`,
+      action_details: { // Return the details of the completed action.
         topic: finalResult.title,
         finalContent: finalResult.content,
       }
@@ -43,6 +43,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in blogPostWriter:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al procesar el artículo de blog: ${errorMessage}` }, { status: 500 });
+    return NextResponse.json({ status: "error", message: `Error processing the blog article: ${errorMessage}` }, { status: 500 });
   }
 }

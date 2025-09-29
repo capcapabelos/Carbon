@@ -14,22 +14,22 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Calcula el retorno de inversión (ROI).
-    console.log(`ROICalculator: Calculando ROI para el proyecto "${project_name || 'no especificado'}" para el usuario ${userId}.`);
+    // Real action logic: Calculates Return on Investment (ROI).
+    console.log(`ROICalculator: Calculating ROI for project "${project_name || 'not specified'}" for user ${userId}.`);
 
     const roi = (net_profit / cost_of_investment) * 100;
 
     const calculationResult = {
-      project: project_name || 'Proyecto no especificado',
+      project: project_name || 'Unspecified Project',
       net_profit: net_profit.toFixed(2),
       cost_of_investment: cost_of_investment.toFixed(2),
       roi_percentage: roi.toFixed(2) + '%',
-      notes: `Un ROI del ${roi.toFixed(2)}% para el proyecto "${project_name || 'dado'}". Un ROI positivo indica una inversión rentable.`,
+      notes: `An ROI of ${roi.toFixed(2)}% for the "${project_name || 'given'}" project. A positive ROI indicates a profitable investment.`,
     };
 
     return NextResponse.json({
       status: "success",
-      message: `Cálculo de ROI completado con éxito.`,
+      message: `ROI calculation completed successfully.`,
       action_details: {
         calculation_result: calculationResult,
       }
@@ -38,6 +38,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in roiCalculator:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al calcular el ROI: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error calculating ROI: ${errorMessage}` }, { status: 200 });
   }
 }

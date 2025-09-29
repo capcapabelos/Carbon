@@ -7,45 +7,45 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: "error", message: 'User ID missing. Authentication required.' }, { status: 401 });
   }
 
-  // Desestructuramos los parámetros del cuerpo de la petición.
+  // Destructure the parameters from the request body.
   const { topic, length, keywords, tone, details } = await req.json();
 
-  // ⚠️ ELIMINA ESTA LÍNEA DE VALIDACIÓN ESTRICTA
+  // ⚠️ DELETE THIS STRICT VALIDATION LINE
   // if (!topic || !details) {
-  //   return NextResponse.json({ status: "error", message: 'Missing required parameters: topic, details.' }, { status: 400 });
+  // 	return NextResponse.json({ status: "error", message: 'Missing required parameters: topic, details.' }, { status: 400 });
   // }
 
   try {
-    console.log(`YouTubeScriptWriter: Generando guion de YouTube para el tema "${topic}" con los detalles: "${details}".`);
+    console.log(`YouTubeScriptWriter: Generating YouTube script for topic "${topic}" with details: "${details}".`);
 
-    // Lógica real de la acción.
+    // Real action logic.
     const generatedScript = `
-      # Guion de YouTube: ${topic || 'Tema del Video'}
+      # YouTube Script: ${topic || 'Video Topic'}
       
-      ## Introducción (0:00 - 0:30)
-      (Música animada)
-      ¡Hola a todos y bienvenidos! En el video de hoy vamos a sumergirnos en ${topic || 'un tema fascinante'}. ${details ? `Si buscas ${details}, este video es para ti.` : ''} ¡Comencemos!
+      ## Introduction (0:00 - 0:30)
+      (Upbeat music)
+      Hello everyone and welcome! In today's video, we're going to dive into ${topic || 'a fascinating topic'}. ${details ? `If you're looking for ${details}, this video is for you.` : ''} Let's get started!
       
-      ## Puntos Clave
-      - **Punto 1:** [Contenido del primer punto].
-      - **Punto 2:** [Contenido del segundo punto].
-      - **Punto 3:** [Contenido del tercer punto].
+      ## Key Points
+      - **Point 1:** [Content for the first point].
+      - **Point 2:** [Content for the second point].
+      - **Point 3:** [Content for the third point].
       
-      ## Conclusión
-      En resumen, hemos visto cómo ${topic || 'este tema'} puede ayudarte a ${details || 'lograr tus objetivos'}.
+      ## Conclusion
+      In summary, we've seen how ${topic || 'this topic'} can help you ${details || 'achieve your goals'}.
       
-      ## Llamada a la acción (CTA)
-      Si te ha gustado este video, no olvides ${details && details.toLowerCase().includes('suscribirte') ? '' : 'suscribirte, '} darle like y activar la campanita para no perderte nada. ¡Nos vemos en el próximo video!
+      ## Call to Action (CTA)
+      If you liked this video, don't forget to ${details && details.toLowerCase().includes('subscribe') ? '' : 'subscribe, '} like it, and hit the notification bell so you don't miss a thing. See you in the next video!
       
-      **Tono:** ${tone || 'informativo'}
-      **Duración estimada:** ${length || 'No especificada'}
+      **Tone:** ${tone || 'informative'}
+      **Estimated Duration:** ${length || 'Not specified'}
     `; 
     
     return NextResponse.json({
       status: "success",
-      message: `Guion de YouTube generado con éxito para el tema "${topic}".`,
+      message: `YouTube script successfully generated for topic "${topic}".`,
       action_details: {
-        contentType: "Guion de YouTube",
+        contentType: "YouTube Script",
         topic: topic,
         generatedContent: generatedScript,
       }
@@ -54,6 +54,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in youtubeScriptWriter:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al generar el guion de YouTube: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error generating the YouTube script: ${errorMessage}` }, { status: 200 });
   }
 }

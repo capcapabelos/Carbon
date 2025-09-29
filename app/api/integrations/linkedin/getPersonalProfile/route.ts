@@ -21,14 +21,14 @@ export async function GET(req: Request) {
 
     if (fetchError || !connectionData || !connectionData.access_token) {
       console.error(`LinkedIn connection not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "No LinkedIn connection found for this user. Por favor, conecta LinkedIn." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "No LinkedIn connection found for this user. Please connect LinkedIn." }, { status: 200 });
     }
 
     const linkedInAccessToken = connectionData.access_token;
 
     // Obtener el perfil personal del usuario autenticado
     const profileResponse = await axios.get(
-      `https://api.linkedin.com/v2/me`, // Endpoint para el perfil personal
+      `https://api.linkedin.com/v2/me`, // Endpoint for the personal profile
       {
         headers: {
           'Authorization': `Bearer ${linkedInAccessToken}`,
@@ -36,7 +36,7 @@ export async function GET(req: Request) {
           'LinkedIn-Version': LINKEDIN_API_VERSION,
         },
         params: {
-            fields: 'id,firstName,lastName,profilePicture(displayImage~:playableStreams),vanityName' // Campos de perfil útiles
+            fields: 'id,firstName,lastName,profilePicture(displayImage~:playableStreams),vanityName' // Useful profile fields
         }
       }
     );
@@ -45,7 +45,7 @@ export async function GET(req: Request) {
 
     let profilePictureUrl = null;
     try {
-        // LinkedIn API puede devolver múltiples URLs de imagen. Buscamos la 'original' o la más grande.
+        // LinkedIn API can return multiple image URLs. We look for the 'original' or the largest one.
         profilePictureUrl = profileData.profilePicture?.['displayImage~']?.elements.find(
             (el: any) => el.data['com.linkedin.digitalmedia.mediaartifact.StillImage'].original || el.data['com.linkedin.digitalmedia.mediaartifact.StillImage'].displayImageReference.vectorImage.rootUrl
         )?.identifiers[0]?.identifier;
@@ -54,29 +54,29 @@ export async function GET(req: Request) {
     }
 
 
-    console.log(`Perfil personal de LinkedIn para usuario ${userId} obtenido exitosamente.`);
+    console.log(`LinkedIn personal profile for user ${userId} successfully retrieved.`);
 
     return NextResponse.json({
       status: "success",
-      message: `Información del perfil personal de LinkedIn obtenida exitosamente.`,
+      message: `LinkedIn personal profile information successfully retrieved.`,
       profile: {
         id: profileData.id,
-        urn: `urn:li:person:${profileData.id}`, // El URN del perfil
+        urn: `urn:li:person:${profileData.id}`, // The profile URN
         firstName: profileData.firstName?.localized?.en_US || profileData.firstName?.preferredLocale?.localizedName,
         lastName: profileData.lastName?.localized?.en_US || profileData.lastName?.preferredLocale?.localizedName,
         fullName: `${profileData.firstName?.localized?.en_US || ''} ${profileData.lastName?.localized?.en_US || ''}`.trim(),
         profilePictureUrl: profilePictureUrl,
-        vanityName: profileData.vanityName || null, // URL personalizada del perfil
+        vanityName: profileData.vanityName || null, // Custom profile URL
       },
     }, { status: 200 });
 
   } catch (e: any) {
-    console.error(`Error inesperado al obtener perfil de LinkedIn para user ${userId}:`, e.message || e.response?.data);
-    let errorMessage = `Error inesperado: ${e.message}. No se pudo obtener el perfil de LinkedIn.`;
+    console.error(`Unexpected error retrieving LinkedIn profile for user ${userId}:`, e.message || e.response?.data);
+    let errorMessage = `Unexpected error: ${e.message}. Could not retrieve the LinkedIn profile.`;
     if (e.response?.data?.error) {
-      errorMessage = `Error de la API de LinkedIn: ${e.response.data.error.message}`;
+      errorMessage = `LinkedIn API error: ${e.response.data.error.message}`;
       if (e.response.data.error.code === 'ACCESS_DENIED') {
-          errorMessage += ". Permisos insuficientes. Asegúrate de tener el scope 'r_liteprofile'.";
+          errorMessage += ". Insufficient permissions. Ensure you have the 'r_liteprofile' scope.";
       }
     }
     return NextResponse.json({ status: "error", message: errorMessage }, { status: 200 });

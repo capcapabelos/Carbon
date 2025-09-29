@@ -1,12 +1,13 @@
+// app/api/integrations/search/webSearch/route.ts
 import { NextResponse } from 'next/server';
 
-// Endpoint para realizar una búsqueda en Internet
+// Endpoint to perform an Internet search
 export async function GET(req: Request) {
   const userId = req.headers.get('X-User-Id');
   const { searchParams } = new URL(req.url);
   const searchQuery = searchParams.get('q');
 
-  // 1. Validar la entrada
+  // 1. Validate input
   if (!userId) {
     return NextResponse.json({ status: "error", message: "User ID missing" }, { status: 401 });
   }
@@ -16,29 +17,29 @@ export async function GET(req: Request) {
   }
 
   try {
-    // 2. Realizar la búsqueda usando la herramienta de búsqueda interna
-    // No se necesitan tokens, clientes OAuth ni credenciales de API externas.
+    // 2. Perform the search using the internal search tool
+    // No tokens, OAuth clients, or external API credentials are needed.
     const searchResults = await new Promise((resolve, reject) => {
-      // Usar la herramienta de búsqueda.
-      // Esta es una abstracción para mostrar cómo se integraría.
-      // En un entorno real, esto sería una llamada a una función o servicio de búsqueda.
-      // Por simplicidad, se simula con un resultado de ejemplo.
+      // Use the search tool.
+      // This is an abstraction to show how it would be integrated.
+      // In a real environment, this would be a call to a search function or service.
+      // For simplicity, it is simulated with an example result.
       setTimeout(() => {
         resolve({
           status: 'success',
           results: [
-            { title: `Resultado de la búsqueda para: ${searchQuery}`, snippet: 'Este es un resultado de búsqueda simulado.', link: 'https://ejemplo.com' }
+            { title: `Search result for: ${searchQuery}`, snippet: 'This is a simulated search result.', link: 'https://ejemplo.com' }
           ]
         });
       }, 500);
     });
 
-    // 3. Devolver los resultados
+    // 3. Return the results
     return NextResponse.json(searchResults, { status: 200 });
 
   } catch (e: any) {
     console.error(`Error performing search for user ${userId}:`, e.message);
-    return NextResponse.json({ status: "error", message: `Error al realizar la búsqueda: ${e.message}.` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error performing the search: ${e.message}.` }, { status: 200 });
   }
 }
 

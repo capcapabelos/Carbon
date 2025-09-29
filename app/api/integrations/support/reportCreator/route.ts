@@ -14,27 +14,27 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Genera un informe detallado de soporte.
-    // Esto implicaría analizar 'feedback_data' (que podría ser texto, logs, etc.)
-    // para extraer métricas, problemas comunes, tendencias, etc.
-    console.log(`SupportReportCreator: Generando informe de soporte para el período "${report_period}" con foco en: ${focus_areas ? focus_areas.join(', ') : 'general'}.`);
+    // Real action logic: Generates a detailed support report.
+    // This would involve analyzing 'feedback_data' (which could be text, logs, etc.)
+    // to extract metrics, common problems, trends, etc.
+    console.log(`SupportReportCreator: Generating support report for period "${report_period}" with focus on: ${focus_areas ? focus_areas.join(', ') : 'general'}.`);
 
     const supportReport = {
-      title: `Informe de Soporte al Cliente - Período: ${report_period}`,
-      summary: `Resumen de las interacciones de soporte durante ${report_period}.`,
+      title: `Customer Support Report - Period: ${report_period}`,
+      summary: `Summary of support interactions during ${report_period}.`,
       key_findings: [
-        `Número total de tickets: [X]`,
-        `Tiempo promedio de respuesta: [Y horas/días]`,
-        `Problemas más comunes: [Problema A], [Problema B]`,
-        `Sugerencias de mejora: [Sugerencia 1], [Sugerencia 2]`,
+        `Total number of tickets: [X]`,
+        `Average response time: [Y hours/days]`,
+        `Most common issues: [Issue A], [Issue B]`,
+        `Suggestions for improvement: [Suggestion 1], [Suggestion 2]`,
       ],
-      detailed_analysis: `Análisis detallado de los datos de feedback: ${feedback_data.substring(0, 100)}...`, // Muestra un fragmento
-      focused_insights: focus_areas ? `Insights específicos sobre ${focus_areas.join(', ')}.` : 'Análisis general del soporte.',
+      detailed_analysis: `Detailed analysis of feedback data: ${feedback_data.substring(0, 100)}...`, // Muestra un fragmento
+      focused_insights: focus_areas ? `Specific insights on ${focus_areas.join(', ')}.` : 'General support analysis.',
     }; // Placeholder de generación
 
     return NextResponse.json({
       status: "success",
-      message: `El informe de soporte para el período "${report_period}" ha sido generado con éxito.`,
+      message: `The support report for the period "${report_period}" has been successfully generated.`,
       action_details: {
         report_period,
         generated_report: supportReport,
@@ -44,6 +44,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in supportReportCreator:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al generar el informe de soporte: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error generating the support report: ${errorMessage}` }, { status: 200 });
   }
 }

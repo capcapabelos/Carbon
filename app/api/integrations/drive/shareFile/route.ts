@@ -2,7 +2,7 @@
 import { NextResponse } from 'next/server';
 import { db, supabase } from '@/lib/token-db';
 import { google } from 'googleapis';
-import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; // Necesario para refrescar tokens de Google
+import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; // Necessary for refreshing Google tokens
 
 export async function POST(req: Request) {
   const userId = req.headers.get('X-User-Id');
@@ -13,13 +13,13 @@ export async function POST(req: Request) {
   const { file_id, recipient_email, role } = await req.json();
 
   if (!file_id || typeof file_id !== 'string' || file_id.trim() === '') {
-    return NextResponse.json({ status: "error", message: "El ID del archivo es obligatorio para compartir." }, { status: 400 });
+    return NextResponse.json({ status: "error", message: "The file ID is required for sharing." }, { status: 400 });
   }
   if (!recipient_email || typeof recipient_email !== 'string' || recipient_email.trim() === '') {
-    return NextResponse.json({ status: "error", message: "El email del destinatario es obligatorio." }, { status: 400 });
+    return NextResponse.json({ status: "error", message: "The recipient email is required." }, { status: 400 });
   }
   if (!role || !['reader', 'writer', 'commenter'].includes(role)) {
-    return NextResponse.json({ status: "error", message: "El rol ('reader', 'writer', 'commenter') es obligatorio y válido." }, { status: 400 });
+    return NextResponse.json({ status: "error", message: "The role ('reader', 'writer', 'commenter') is required and valid." }, { status: 400 });
   }
 
   try {
@@ -32,7 +32,7 @@ export async function POST(req: Request) {
 
     if (fetchError || !connectionData || !connectionData.access_token) {
       console.error(`Google Drive connection not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "No Google Drive connection found for this user. Por favor, conecta Google Drive." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "No Google Drive connection found for this user. Please connect Google Drive." }, { status: 200 });
     }
 
     let accessToken = connectionData.access_token;
@@ -43,7 +43,7 @@ export async function POST(req: Request) {
     const FIVE_MINUTES = 5 * 60 * 1000;
     if (refreshToken && (!expiresAt || (expiresAt.getTime() - Date.now() < FIVE_MINUTES))) {
       try {
-        console.log(`[Google Drive] Token a punto de expirar o expirado. Refrescando para usuario ${userId}.`);
+        console.log(`[Google Drive] Token about to expire or expired. Refreshing for user ${userId}.`);
         const refreshed = await refreshAccessToken('drive', refreshToken);
         accessToken = refreshed.accessToken;
         expiresAt = refreshed.expiresAt;
@@ -56,9 +56,9 @@ export async function POST(req: Request) {
             expires_at: expiresAt.toISOString(),
             updated_at: new Date().toISOString(),
           });
-        console.log(`[Google Drive] Token refrescado exitosamente para usuario ${userId}.`);
+        console.log(`[Google Drive] Token refreshed successfully for user ${userId}.`);
       } catch (refreshError: any) {
-        console.error(`Error al refrescar el token de Google Drive para usuario ${userId}:`, refreshError.message);
+        console.error(`Error refreshing Google Drive token for user ${userId}:`, refreshError.message);
         // Desconectar si el refresco falla
         await db.collection('api_connections')
           .doc(`${userId}_drive`)
@@ -70,7 +70,7 @@ export async function POST(req: Request) {
             error: `Failed to refresh token: ${refreshError.message}`,
             updated_at: new Date().toISOString(),
           });
-        return NextResponse.json({ status: "error", message: "No se pudo refrescar el token de Google Drive. Por favor, reconecta tu cuenta." }, { status: 200 });
+        return NextResponse.json({ status: "error", message: "Could not refresh Google Drive token. Please reconnect your account." }, { status: 200 });
       }
     }
 
@@ -85,32 +85,32 @@ export async function POST(req: Request) {
       emailAddress: recipient_email,
     };
 
-    // ⭐ CORRECCIÓN QUIRÚRGICA: Cambiar drive.files.createPermission a drive.permissions.create
+    // ⭐ SURGICAL CORRECTION: Change drive.files.createPermission to drive.permissions.create
     const res = await drive.permissions.create({
       fileId: file_id,
       requestBody: permission,
-      sendNotificationEmail: true, // Envía un email de notificación al destinatario
-      // Puedes añadir transferOwnership: true si el rol es 'owner'
+      sendNotificationEmail: true, // Sends a notification email to the recipient
+      // You can add transferOwnership: true if the role is 'owner'
     });
 
-    console.log(`Archivo/Carpeta de Google Drive ${file_id} compartido exitosamente con ${recipient_email} (${role}) para usuario ${userId}.`);
+    console.log(`Google Drive File/Folder ${file_id} shared successfully with ${recipient_email} (${role}) for user ${userId}.`);
 
     return NextResponse.json({
       status: "success",
-      message: `¡Archivo/Carpeta compartido exitosamente con ${recipient_email} con rol '${role}'!`,
+      message: `File/Folder shared successfully with ${recipient_email} with role '${role}'!`,
       file_id: file_id,
       permission_id: res.data.id,
     }, { status: 200 });
 
   } catch (e: any) {
-    console.error(`Error inesperado al compartir archivo en Google Drive para user ${userId}:`, e.message);
-    let errorMessage = `Error inesperado: ${e.message}. No se pudo compartir el archivo en Google Drive.`;
+    console.error(`Unexpected error sharing file in Google Drive for user ${userId}:`, e.message);
+    let errorMessage = `Unexpected error: ${e.message}. Could not share the file in Google Drive.`;
     if (e.code === 404) {
-        errorMessage = `Error: Archivo o carpeta no encontrada con el ID ${file_id}. Asegúrate de que existe y tienes permisos.`;
+        errorMessage = `Error: File or folder not found with ID ${file_id}. Ensure it exists and you have permissions.`;
     } else if (e.code === 403) {
-        errorMessage = `Error de permisos: No tienes los permisos necesarios para compartir este archivo o el destinatario ya tiene acceso.`;
+        errorMessage = `Permission error: You do not have the necessary permissions to share this file, or the recipient already has access.`;
     } else if (e.errors && e.errors[0]?.reason === 'rateLimitExceeded') {
-        errorMessage = `Error: Se excedió la cuota de la API de Google Drive. Inténtalo de nuevo más tarde.`;
+        errorMessage = `Error: Google Drive API quota exceeded. Please try again later.`;
     }
     return NextResponse.json({ status: "error", message: errorMessage }, { status: 200 });
   }

@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { db, supabase } from '@/lib/token-db';
 import axios from 'axios';
 
-const LINKEDIN_API_VERSION = '202405'; // Utiliza la versión más reciente de la API de LinkedIn
+const LINKEDIN_API_VERSION = '202405'; // Use the latest version of the LinkedIn API
 
 export async function POST(req: Request) {
   const userId = req.headers.get('X-User-Id');
@@ -11,14 +11,14 @@ export async function POST(req: Request) {
     return NextResponse.json({ status: "error", message: "User ID missing" }, { status: 401 });
   }
 
-  // ⭐ CORRECCIÓN QUIRÚRGICA: Cambiar 'const' a 'let' para share_url
+  // ⭐ SURGICAL CORRECTION: Change 'const' to 'let' for share_url
   let { text_content, visibility = "PUBLIC", target_urn, share_url, image_url, image_base64 } = await req.json();
 
   if (!text_content && !share_url && !image_url && !image_base64) {
-    return NextResponse.json({ status: "error", message: "Se requiere 'text_content', 'share_url', 'image_url' o 'image_base64' para crear un post." }, { status: 400 });
+    return NextResponse.json({ status: "error", message: "'text_content', 'share_url', 'image_url', or 'image_base64' is required to create a post." }, { status: 400 });
   }
   if ((share_url && image_url) || (share_url && image_base64) || (image_url && image_base64)) {
-      return NextResponse.json({ status: "error", message: "Proporciona solo un tipo de contenido multimedia (URL, imagen o video)." }, { status: 400 });
+      return NextResponse.json({ status: "error", message: "Provide only one type of media content (URL, image, or video)." }, { status: 400 });
   }
 
   try {
@@ -31,16 +31,16 @@ export async function POST(req: Request) {
 
     if (fetchError || !connectionData || !connectionData.access_token) {
       console.error(`LinkedIn connection not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "No LinkedIn connection found for this user. Por favor, conecta LinkedIn." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "No LinkedIn connection found for this user. Please connect LinkedIn." }, { status: 200 });
     }
 
     const linkedInAccessToken = connectionData.access_token;
 
     let authorUrn: string;
     if (target_urn) {
-      authorUrn = target_urn; // Usar el URN proporcionado (personal o de organización)
+      authorUrn = target_urn; // Use the provided URN (personal or organization)
     } else {
-      // Si no se proporciona target_urn, intentar obtener el URN del perfil personal del usuario conectado
+      // If target_urn is not provided, try to get the URN of the connected user's personal profile
       const profileResponse = await axios.get(
         `https://api.linkedin.com/v2/me`,
         {
@@ -55,9 +55,9 @@ export async function POST(req: Request) {
       console.log(`No target_urn provided, defaulting to personal profile: ${authorUrn}`);
     }
 
-    let assetUrn: string | undefined; // Para imágenes/videos subidos a LinkedIn
+    let assetUrn: string | undefined; // For images/videos uploaded to LinkedIn
 
-    // Subir imagen si se proporciona Base64 o URL
+    // Upload image if Base64 or URL is provided
     if (image_base64 || image_url) {
         let uploadUrl: string;
         let uploadHeaders: any = {
@@ -66,13 +66,13 @@ export async function POST(req: Request) {
             'LinkedIn-Version': LINKEDIN_API_VERSION,
         };
 
-        // 1. Solicitar un URL de subida
+        // 1. Request an upload URL
         const registerUploadResponse = await axios.post(
             `https://api.linkedin.com/v2/assets?action=registerUpload`,
             {
                 registerUploadRequest: {
                     owner: authorUrn,
-                    recipes: ['urn:li:digitalmediaRecipe:feedshare-image'], // Para imágenes
+                    recipes: ['urn:li:digitalmediaRecipe:feedshare-image'], // For images
                     serviceRelationships: [
                         {
                             relationshipType: 'OWNER',
@@ -91,9 +91,9 @@ export async function POST(req: Request) {
         uploadUrl = registerUploadResponse.data.value.uploadMechanism['com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest'].uploadUrl;
         assetUrn = registerUploadResponse.data.value.asset; // Este es el URN del activo que usaremos en el post
 
-        // 2. Subir el contenido real (Base64 o URL remota)
+        // 2. Upload the actual content (Base64 or remote URL)
         if (image_base64) {
-            console.log(`Subiendo imagen Base64 a LinkedIn para el activo: ${assetUrn}`);
+            console.log(`Uploading Base64 image to LinkedIn for asset: ${assetUrn}`);
             const base64WithoutPrefix = image_base64.split(',')[1];
             if (!base64WithoutPrefix) {
                 throw new Error("Invalid image_base64 format: prefix missing after split.");
@@ -102,28 +102,27 @@ export async function POST(req: Request) {
             
             await axios.put(uploadUrl, buffer, {
                 headers: {
-                    'Content-Type': 'application/octet-stream', // LinkedIn espera esto para Base64 directamente
+                    'Content-Type': 'application/octet-stream', // LinkedIn expects this for direct Base64
                     'Authorization': `Bearer ${linkedInAccessToken}`,
                     'X-Restli-Protocol-Version': '2.0.0',
                     'LinkedIn-Version': LINKEDIN_API_VERSION,
                 },
-                maxBodyLength: Infinity, // Importante para archivos grandes
+                maxBodyLength: Infinity, // Important for large files
             });
-            console.log(`Imagen Base64 subida a LinkedIn exitosamente.`);
+            console.log(`Base64 image successfully uploaded to LinkedIn.`);
 
         } else if (image_url) {
-            console.log(`Subiendo imagen desde URL remota a LinkedIn para el activo: ${assetUrn}`);
-            // LinkedIn no tiene un mecanismo directo para "importar de URL" en el mismo paso.
-            // La API de `assets` es para subir el *contenido* binario.
-            // Si `image_url` es el caso, deberías descargar la imagen primero y luego subirla como base64,
-            // O bien, si es un share_url, usar `share_url` en lugar de `image_url`.
-            // Para simplificar, si hay `image_url` pero no `image_base64`, tratamos el `image_url` como `share_url`.
-            // Si realmente quieres subir la imagen desde una URL:
-            // Tendrías que descargarla con Axios: `const imgBuffer = await axios.get(image_url, { responseType: 'arraybuffer' });`
-            // y luego usar `axios.put(uploadUrl, imgBuffer.data, ...);`
-            // Por ahora, asumiremos que image_url se usará en share_content si no hay base64.
-            share_url = image_url; // Re-asignar para usarlo como share_url en el post
-            assetUrn = undefined; // No hay activo subido en este caso
+            console.log(`Uploading image from remote URL to LinkedIn for asset: ${assetUrn}`);
+            // LinkedIn does not have a direct mechanism for "importing from URL" in the same step.
+            // The `assets` API is for uploading the binary *content*.
+            // If `image_url` is the case, you should download the image first and then upload it as base64,
+            // Or, if it is a share_url, use `share_url` instead of `image_url`.
+            // If you really want to upload the image from a URL:
+            // You would need to download it with Axios: `const imgBuffer = await axios.get(image_url, { responseType: 'arraybuffer' });`
+            // and then use `axios.put(uploadUrl, imgBuffer.data, ...);`
+            // For now, we will assume image_url will be used in share_content if there is no base64.
+            share_url = image_url; // Re-assign to use as share_url in the post
+            assetUrn = undefined; // No asset uploaded in this case
         }
     }
 
@@ -135,7 +134,7 @@ export async function POST(req: Request) {
           shareCommentary: {
             text: text_content,
           },
-          shareMediaCategory: 'NONE', // Por defecto, si no hay media
+          shareMediaCategory: 'NONE', // Default, if no media
         },
       },
       visibility: {
@@ -152,18 +151,18 @@ export async function POST(req: Request) {
         },
       ];
     } else if (assetUrn) {
-      // Si se subió una imagen, vincular el asset
+      // If an image was uploaded, link the asset
       postPayload.specificContent['com.linkedin.ugc.ShareContent'].shareMediaCategory = 'IMAGE';
       postPayload.specificContent['com.linkedin.ugc.ShareContent'].media = [
         {
           status: 'READY',
-          media: assetUrn, // Referencia al URN del activo subido
+          media: assetUrn, // Reference to the URN of the uploaded asset
         },
       ];
     }
 
     const postResponse = await axios.post(
-      `https://api.linkedin.com/v2/ugcPosts`, // Endpoint para crear User-Generated Content
+      `https://api.linkedin.com/v2/ugcPosts`, // Endpoint to create User-Generated Content
       postPayload,
       {
         headers: {
@@ -175,24 +174,24 @@ export async function POST(req: Request) {
       }
     );
 
-    const postId = postResponse.data.id; // LinkedIn devuelve el URN completo aquí
-    console.log(`Post de LinkedIn creado exitosamente para el usuario ${userId}. ID: ${postId}`);
+    const postId = postResponse.data.id; // LinkedIn returns the full URN here
+    console.log(`LinkedIn post created successfully for user ${userId}. ID: ${postId}`);
 
     return NextResponse.json({
       status: "success",
-      message: `¡Post de LinkedIn creado exitosamente! ID del post: ${postId}.`,
+      message: `LinkedIn post created successfully! Post ID: ${postId}.`,
       linkedin_post_id: postId,
     }, { status: 200 });
 
   } catch (e: any) {
-    console.error(`Error inesperado al crear post en LinkedIn para user ${userId}:`, e.message || e.response?.data);
-    let errorMessage = `Error inesperado: ${e.message}. No se pudo crear el post en LinkedIn.`;
+    console.error(`Unexpected error creating LinkedIn post for user ${userId}:`, e.message || e.response?.data);
+    let errorMessage = `Unexpected error: ${e.message}. Could not create the LinkedIn post.`;
     if (e.response?.data?.error) {
-      errorMessage = `Error de la API de LinkedIn: ${e.response.data.error.message}`;
+      errorMessage = `LinkedIn API error: ${e.response.data.error.message}`;
       if (e.response.data.error.code === 'ACCESS_DENIED') {
-          errorMessage += ". Permisos insuficientes. Asegúrate de tener los scopes 'w_member_social' o 'w_organization_social'.";
+          errorMessage += ". Insufficient permissions. Ensure you have the 'w_member_social' or 'w_organization_social' scopes.";
       } else if (e.response.data.error.code === 'INVALID_ARGUMENT') {
-          errorMessage += ". Argumento inválido (ej. URN del objetivo no es válido o formato incorrecto).";
+          errorMessage += ". Invalid argument (e.g., target URN is not valid or incorrect format).";
       }
     }
     return NextResponse.json({ status: "error", message: errorMessage }, { status: 200 });

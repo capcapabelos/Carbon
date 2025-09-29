@@ -14,16 +14,16 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Procesa la pregunta de marketing y el contexto.
-    // Aquí puedes integrar un modelo de lenguaje para generar una respuesta detallada
-    // o consultar una base de conocimientos de marketing.
-    console.log(`MarketingBuddy: Procesando pregunta para el usuario ${userId}: "${question}" con contexto: "${context}"`);
+    // Real action logic: Processes the marketing question and context.
+    // Here you can integrate a language model to generate a detailed response
+    // or consult a marketing knowledge base.
+    console.log(`MarketingBuddy: Processing question for user ${userId}: "${question}" with context: "${context}"`);
 
-    const detailedAnswer = `Respuesta detallada sobre marketing a la pregunta: "${question}". Enfocándonos en el contexto: "${context}".`; // Placeholder
+    const detailedAnswer = `Detailed marketing answer to the question: "${question}". Focusing on the context: "${context}".`; // Placeholder
 
     return NextResponse.json({
       status: "success",
-      message: `Aquí tienes una respuesta detallada a tu pregunta de marketing: "${question}"`,
+      message: `Here is a detailed answer to your marketing question: "${question}"`,
       action_details: {
         question_asked: question,
         context_provided: context,
@@ -34,6 +34,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in marketingBuddy:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al usar Marketing Buddy: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error using Marketing Buddy: ${errorMessage}` }, { status: 200 });
   }
 }

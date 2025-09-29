@@ -203,10 +203,9 @@ export const createShopifyProductTool: Tool = {
   type: "function",
   function: {
     name: "createShopifyProduct",
-    category: "generation:productivity", // Se mantiene en su categoría
+    category: "generation:productivity",
 
-    // ✅ PASO 2.B: RESTRICCIÓN NEGATIVA EXPLÍCITA
-    description: "SHOPIFY API TOOL: Its sole function is to create a new product in a store. It is activated by phrases that indicate the creation of a new item, such as 'create a product', 'add a product', or 'create a new product on Shopify'. Do not use it to update or modify existing products. It opens the 'ShopifyProductModal' modal.",
+    description: "SHOPIFY API TOOL: Its sole function is to create a new product in a store. It is activated by phrases that indicate the creation of a new item, such as 'create a product', 'add a product', or 'create a new product on Shopify'. The product image data is passed separately by the Orquestador system outside of these function arguments. Do not use it to update or modify existing products. It opens the 'ShopifyProductModal' modal.",
     
     parameters: {
       type: "object",
@@ -222,10 +221,6 @@ export const createShopifyProductTool: Tool = {
         description: {
           type: "string",
           description: "Una descripción detallada para la página del producto en Shopify."
-        },
-        image_base64: {
-          type: "string",
-          description: "La imagen del producto en formato Base64 (Opcional, gestionado por el sistema)."
         },
       },
       required: ["name", "price", "description"]
@@ -2345,18 +2340,18 @@ export const allAvailableTools: Tool[] = [
   updateShopifyProductPriceTool,  //✅ ✅
   getShopifyProductDetailsTool,   //✅ ✅
   searchShopifyProductTool, //✅ ✅
-  sendGmailEmailTool,  //✅ ✅
+  sendGmailEmailTool,  //❌ ❌
   listGmailEmailsTool,   //✅ ✅
   readGmailEmailTool, //✅ ✅
-  createGmailDraftTool, //❌ ❌
+  createGmailDraftTool, //✅ ✅
   replyToGmailEmailTool, //❌ ❌
-  createGoogleCalendarEventTool,   //✅ ✅
+  createGoogleCalendarEventTool,   //❌ ❌
   uploadGoogleDriveFileTool,   //✅ ✅
   listGoogleDriveFilesTool,  //✅ ✅ 
   shareGoogleDriveFileTool, //✅ ✅
   createGoogleDriveFolderTool,  //✅ ✅ 
   getGoogleDriveFileDetailsTool,  //✅ ✅ 
-  createNotionPageTool,   //❌ ❌
+  createNotionPageTool,   //✅ ✅ 
   updateNotionPageTool,  //✅ ✅
   searchNotionTool,   //✅ ✅ 
   getNotionPageContentTool,   //✅ ✅    
@@ -2365,7 +2360,7 @@ export const allAvailableTools: Tool[] = [
   createFacebookPagePostTool,  //✅ ✅
   getFacebookPageInsightsTool,  //✅ ✅
   getFacebookPageDetailsTool, //✅ ✅
-  listFacebookManagedPagesTool, //  ✅  ❌
+  listFacebookManagedPagesTool, //  ✅  
   createLinkedInPostTool,  //  ✅  ✅
   getLinkedInPersonalProfileTool,   //  ✅  ✅
   getLinkedInOrganizationDetailsTool, //  ✅  ✅
@@ -2373,43 +2368,43 @@ export const allAvailableTools: Tool[] = [
   customerChatResponderTool, //  ✅  ✅
   customerEmailResponderTool,  //  ✅  ✅
   supportReportCreatorTool,  //  ✅  ✅
-  faqGeneratorTool, //  ✅  ✅
+  faqGeneratorTool,  //  ✅  ✅
   productManualGeneratorTool,  //  ✅  ✅
   scheduleCreatorTool,  //  ✅  ✅
   imageGenerationTool,  //  ✅  ✅
   marketingBuddyTool, //❌ ❌
-  productPageOptimizerTool,  //❌ ❌
-  seoAuditorTool, //❌ ❌
-  brandGeneratorTool, //  ✅  ✅
-  marketingStrategyGeneratorTool, //  ✅  ✅ 
-  campaignEmailGeneratorTool,  //  ✅  ✅ 
+  productPageOptimizerTool,   //  ✅  ✅
+  seoAuditorTool, //  ✅  ✅
+  brandGeneratorTool, //❌ ❌
+  marketingStrategyGeneratorTool, //❌ ❌ 
+  campaignEmailGeneratorTool,  //❌ ❌  
   contentEmailGeneratorTool,    //❌ ❌
   welcomeFlowEmailGeneratorTool,  //  ✅  ✅ 
   postPurchaseFlowEmailGeneratorTool,  //  ✅  ✅ 
   abandonedCartEmailGeneratorTool, //  ✅  ✅
   winBackFlowEmailGeneratorTool,  //  ✅  ✅
-  facebookAdsWriterTool,  //❌ ✅
+  facebookAdsWriterTool,  //  ✅  ✅
   xPostGeneratorTool, //  ✅  ✅
-  tikTokWriterTool,    //  ✅  ✅
+  tikTokWriterTool,     //❌ ❌
   reelsScriptWriterTool,   //  ✅  ✅
-  socialMediaStrategyTool,   //  ✅  ❌
+  socialMediaStrategyTool,   //❌ ❌
   viralTrendFinderTool,   //  ✅  ✅
-  blogPostWriterTool, //  ✅  ❌
+  blogPostWriterTool,  //❌ ❌
   seoBlogWriterTool,  //❌ ❌
-  youtubeScriptWriterTool,  //  ✅  ✅
-  productDescriptionWriterTool, //  ✅  ✅
+  youtubeScriptWriterTool,  //❌ ❌
+  productDescriptionWriterTool, //❌ ❌
   productLauncherTool,  //  ✅  ✅
   targetAudienceAnalyzerTool,  //❌ ❌
   salesContractGeneratorTool,  //  ✅  ✅
-   //  ✅  ✅
-  marginCalculatorTool,//  ✅  ✅
+  marginCalculatorTool, //❌ ❌
   profitLossCalculatorTool,  //  ✅  ✅
   roiCalculatorTool,   //  ✅  ✅
   salesForecasterTool, //  ✅  ✅ 
   financialReporterTool,   //  ✅  ✅ 
   linkedInSenderTool,  //  ✅  ✅ 
-  internetSearchTool,
+  internetSearchTool, //❌ ❌
 ];
+
 
 // Nueva interfaz para la versión resumida de la herramienta
 export interface SummarizedTool {

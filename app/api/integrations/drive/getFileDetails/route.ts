@@ -1,7 +1,7 @@
 // app/api/integrations/drive/getFileDetails/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { google } from 'googleapis';
-import { ensureDriveTokensAreValid } from '@/lib/google-auth'; // Importa la función de validación de tokens
+import { ensureDriveTokensAreValid } from '@/lib/google-auth'; // Imports the token validation function
 
 export async function GET(req: NextRequest) {
   const userId = req.headers.get('X-User-Id');
@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // ⭐ CAMBIO CLAVE: Obtener el cliente OAuth2 validado y tokens desde la función centralizada
+    // ⭐ KEY CHANGE: Get the validated OAuth2 client and tokens from the centralized function
     const { client: oauth2Client } = await ensureDriveTokensAreValid(userId);
     const drive = google.drive({ version: 'v3', auth: oauth2Client });
 
@@ -29,13 +29,13 @@ export async function GET(req: NextRequest) {
     const fileDetails = res.data;
 
     if (!fileDetails.id) {
-        return NextResponse.json({ status: "error", message: `Archivo o carpeta con ID ${fileId} no encontrado.` }, { status: 404 });
+        return NextResponse.json({ status: "error", message: `File or folder with ID ${fileId} not found.` }, { status: 404 });
     }
 
-    console.log(`✅ Detalles del archivo Drive ID ${fileId} obtenidos con éxito para el usuario ${userId}`);
+    console.log(`✅ Drive file details for ID ${fileId} successfully retrieved for user ${userId}`);
     return NextResponse.json({
       status: "success",
-      message: `Detalles para "${fileDetails.name}" obtenidos con éxito.`,
+      message: `Details for "${fileDetails.name}" successfully retrieved.`,
       file_details: {
         id: fileDetails.id,
         name: fileDetails.name,
@@ -54,6 +54,6 @@ export async function GET(req: NextRequest) {
   } catch (error: any) {
     console.error(`Error getting Google Drive file details for ID ${fileId}:`, error.message || error);
     const errorMessage = error.message || 'Unknown error during Google Drive file details retrieval.';
-    return NextResponse.json({ status: "error", message: `Error al obtener detalles de archivo/carpeta de Google Drive: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error retrieving Google Drive file/folder details: ${errorMessage}` }, { status: 200 });
   }
 }

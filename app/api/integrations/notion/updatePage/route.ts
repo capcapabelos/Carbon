@@ -2,7 +2,7 @@
 import { NextResponse } from 'next/server';
 import { db, supabase } from '@/lib/token-db';
 import { Client as NotionClient } from '@notionhq/client';
-import { BlockObjectRequest, UpdatePageParameters } from '@notionhq/client/build/src/api-endpoints'; // Importar tipos para mayor precisión
+import { BlockObjectRequest, UpdatePageParameters } from '@notionhq/client/build/src/api-endpoints'; // Import types for greater precision
 
 export async function POST(req: Request) {
   const userId = req.headers.get('X-User-Id');
@@ -13,10 +13,10 @@ export async function POST(req: Request) {
   const { page_id, new_content, properties_to_update } = await req.json();
 
   if (!page_id || typeof page_id !== 'string' || page_id.trim() === '') {
-    return NextResponse.json({ status: "error", message: "El ID de la página es obligatorio para actualizar." }, { status: 400 });
+    return NextResponse.json({ status: "error", message: "The page ID is required for updating." }, { status: 400 });
   }
   if (!new_content && !properties_to_update) {
-    return NextResponse.json({ status: "error", message: "Se requiere 'new_content' o 'properties_to_update' para actualizar la página." }, { status: 400 });
+    return NextResponse.json({ status: "error", message: "Either 'new_content' or 'properties_to_update' is required to update the page." }, { status: 400 });
   }
 
   try {
@@ -29,7 +29,7 @@ export async function POST(req: Request) {
 
     if (fetchError || !connectionData || !connectionData.access_token) {
       console.error(`Notion connection not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "No Notion connection found for this user. Por favor, conecta Notion." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "No Notion connection found for this user. Please connect Notion." }, { status: 200 });
     }
 
     const notion = new NotionClient({
@@ -45,12 +45,12 @@ export async function POST(req: Request) {
     }
 
     if (new_content) {
-      // Para añadir contenido a una página existente, necesitamos saber su bloque padre (la página misma)
-      // y añadir un nuevo bloque. Notion API no tiene un método directo 'append_content'.
-      // La forma más común es usar 'blocks.children.append'.
-      // Primero, obtenemos los bloques de la página para identificar el último bloque o insertamos al inicio.
-      // Para este ejercicio, lo simplificaremos asumiendo que se añade un nuevo bloque de párrafo.
-      // Si la página es una "página hija" o un item de base de datos, el contenido se adjunta a su propia ID.
+      // To append content to an existing page, we need to know its parent block (the page itself)
+      // and append a new block. The Notion API does not have a direct 'append_content' method.
+      // The most common way is to use 'blocks.children.append'.
+      // First, we get the page blocks to identify the last block or insert at the start.
+      // For this exercise, we'll simplify by assuming a new paragraph block is appended.
+      // If the page is a "child page" or a database item, the content is appended to its own ID.
       const appendBlock: BlockObjectRequest = {
         object: 'block',
         type: 'paragraph',
@@ -64,36 +64,36 @@ export async function POST(req: Request) {
 
       try {
         await notion.blocks.children.append({
-          block_id: page_id, // El ID de la página es también el ID de su bloque principal
+          block_id: page_id, // The page ID is also the ID of its main block
           children: [appendBlock],
         });
-        console.log(`Contenido añadido a la página ${page_id}.`);
+        console.log(`Content appended to page ${page_id}.`);
       } catch (appendError: any) {
-        console.warn(`Advertencia: No se pudo añadir el contenido al final de la página ${page_id}. Causa: ${appendError.message}.`);
-        // No lanzamos un error fatal aquí si la adición de contenido falla,
-        // ya que la actualización de propiedades podría haber tenido éxito.
+        console.warn(`Warning: Could not append content to the end of page ${page_id}. Reason: ${appendError.message}.`);
+        // We don't throw a fatal error here if content appending fails,
+        // as the property update might have succeeded.
       }
     }
 
-    // Realizar la actualización de propiedades si se solicitaron
+    // Perform property update if requested
     if (properties_to_update) {
       await notion.pages.update(updatePayload);
-      console.log(`Propiedades de la página ${page_id} actualizadas exitosamente.`);
+      console.log(`Page properties for ${page_id} updated successfully.`);
     }
 
     return NextResponse.json({
       status: "success",
-      message: `Página de Notion (ID: ${page_id}) actualizada exitosamente.`,
+      message: `Notion page (ID: ${page_id}) updated successfully.`,
       page_id: page_id,
     }, { status: 200 });
 
   } catch (e: any) {
-    console.error(`Error inesperado al actualizar página en Notion (ID: ${page_id}) para user ${userId}:`, e.message);
-    let errorMessage = `Error inesperado: ${e.message}. No se pudo actualizar la página en Notion.`;
+    console.error(`Unexpected error updating page in Notion (ID: ${page_id}) for user ${userId}:`, e.message);
+    let errorMessage = `Unexpected error: ${e.message}. Could not update the page in Notion.`;
     if (e.code === 'object_not_found') {
-        errorMessage = `Error al actualizar la página en Notion: La página con ID "${page_id}" no fue encontrada o no tienes acceso.`
+        errorMessage = `Error updating page in Notion: Page with ID "${page_id}" was not found or you do not have access.`
     } else if (e.code === 'validation_error') {
-        errorMessage = `Error de validación al actualizar la página en Notion: ${e.message}. Revisa los IDs de las propiedades o el formato de los valores.`
+        errorMessage = `Validation error updating page in Notion: ${e.message}. Check property IDs or value formatting.`
     }
     return NextResponse.json({ status: "error", message: errorMessage }, { status: 200 });
   }

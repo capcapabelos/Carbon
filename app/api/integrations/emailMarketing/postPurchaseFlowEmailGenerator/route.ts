@@ -14,8 +14,8 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Crea correos electrónicos post-venta para fidelizar clientes.
-    console.log(`PostPurchaseFlowEmailGenerator: Creando flujo post-compra para el usuario ${userId} para el producto: "${product_purchased}".`);
+    // Real action logic: Creates post-purchase emails to build customer loyalty.
+    console.log(`PostPurchaseFlowEmailGenerator: Creating post-purchase flow for user ${userId} for product: "${product_purchased}".`);
 
     const postPurchaseEmails = [];
     for (let i = 0; i < (num_emails_in_flow || 2); i++) {
@@ -24,18 +24,18 @@ export async function POST(req: NextRequest) {
       let cta = '';
 
       if (i === 0) {
-        subject = `¡Gracias por tu compra de ${product_purchased}!`;
-        body = `Hola [Nombre Cliente],\n\nQueremos agradecerte por tu reciente compra de ${product_purchased}. Esperamos que lo disfrutes mucho.`;
-        cta = 'Ver estado de tu pedido';
-        if (flow_goal === 'pedir_resena') cta = 'Deja tu reseña';
+        subject = `Thank you for your purchase of ${product_purchased}!`;
+        body = `Hello [Client Name],\n\nWe want to thank you for your recent purchase of ${product_purchased}. We hope you enjoy it very much.`;
+        cta = 'View your order status';
+        if (flow_goal === 'pedir_resena') cta = 'Leave your review';
       } else if (i === 1) {
-        subject = `Cómo sacar el máximo provecho a tu ${product_purchased}`;
-        body = `Hola [Nombre Cliente],\n\nAquí tienes algunos consejos y trucos para empezar con tu ${product_purchased}.`;
-        cta = 'Explorar tutoriales';
+        subject = `How to get the most out of your ${product_purchased}`;
+        body = `Hello [Client Name],\n\nHere are some tips and tricks to get started with your ${product_purchased}.`;
+        cta = 'Explore tutorials';
         if (flow_goal === 'upsell_cross_sell') {
-          subject = `Completa tu experiencia con ${product_purchased}`;
-          body = `Hola [Nombre Cliente],\n\nPara sacar aún más partido a tu ${product_purchased}, te recomendamos estos productos complementarios.`;
-          cta = 'Ver productos relacionados';
+          subject = `Complete your experience with ${product_purchased}`;
+          body = `Hello [Client Name],\n\nTo get even more out of your ${product_purchased}, we recommend these complementary products.`;
+          cta = 'View related products';
         }
       }
       postPurchaseEmails.push({
@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       status: "success",
-      message: `Flujo de correos post-venta de ${num_emails_in_flow || 2} emails generado con éxito para "${product_purchased}".`,
+      message: `Post-purchase email flow of ${num_emails_in_flow || 2} emails successfully generated for "${product_purchased}".`,
       action_details: {
         product_purchased,
         generated_emails: postPurchaseEmails,
@@ -58,6 +58,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in postPurchaseFlowEmailGenerator:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al generar el flujo post-venta: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error generating the post-purchase flow: ${errorMessage}` }, { status: 200 });
   }
 }

@@ -1,6 +1,6 @@
 // app/api/integrations/facebook/checkConnection/route.ts
 import { NextResponse } from 'next/server';
-import { db, supabase } from '@/lib/token-db'; // Tu cliente de Supabase
+import { db, supabase } from '@/lib/token-db'; // Your Supabase client
 
 export async function GET(req: Request) {
   const userId = req.headers.get('X-User-Id');
@@ -9,7 +9,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    // 1. Obtener el token de Facebook del usuario desde Supabase
+    // 1. Get the user's Facebook token from Supabase
     const { data: connectionData, error: fetchError } = await supabase
       .from('api_connections')
       .select('access_token')
@@ -27,30 +27,31 @@ export async function GET(req: Request) {
       return NextResponse.json({ status: "error", message: "Facebook access token is missing." }, { status: 200 });
     }
 
-    // 2. Realizar una llamada simple a la API de Facebook Graph para verificar el token
-    // Una llamada a /me para obtener información básica del usuario.
-    const facebookApiUrl = `https://graph.facebook.com/v19.0/me?fields=id,name&access_token=${facebookAccessToken}`; // Usar la versión de API que uses
+    // 2. Make a simple call to the Facebook Graph API to verify the token
+    // A call to /me to get basic user information.
+    const facebookApiUrl = `https://graph.facebook.com/v19.0/me?fields=id,name&access_token=${facebookAccessToken}`; // Use the API version you are using
 
     const response = await fetch(facebookApiUrl);
 
     if (!response.ok) {
-      const errorData = await response.json(); // La API de Graph devuelve errores en JSON
+      const errorData = await response.json(); // The Graph API returns errors in JSON
       console.error(`Facebook API error (${response.status}) for user ${userId}:`, errorData);
-      // Actualizar el estado en Supabase.
+      // Update the status in Supabase.
       await db.collection('api_connections').doc(`${userId}_facebook`).update({
         connection_status: 'error',
         error: `API error: ${response.status} - ${errorData.error?.message || 'Unknown error'}`,
-        access_token: null, // Invalidar el token
+        access_token: null, // Invalidate the token
         updated_at: new Date().toISOString(),
       });
       return NextResponse.json({ status: "error", message: `Error al verificar Facebook: ${response.status} - ${errorData.error?.message || 'Error desconocido'}. Por favor, intenta reconectar tu cuenta de Facebook.` }, { status: 200 });
     }
 
     const userData = await response.json();
-    // Si la llamada es exitosa, la conexión es válida
+    // If the call is successful, the connection is valid
     return NextResponse.json({ status: "success", message: `Conexión con Facebook activa para el usuario: ${userData.name}.` }, { status: 200 });
 
   } catch (e: any) {
+    // Catch any unexpected error (e.g., network issues, server errors)
     console.error(`Error checking Facebook connection for user ${userId}:`, e.message);
     await db.collection('api_connections').doc(`${userId}_facebook`).update({
       connection_status: 'error',

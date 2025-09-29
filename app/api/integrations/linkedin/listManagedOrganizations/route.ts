@@ -21,14 +21,14 @@ export async function GET(req: Request) {
 
     if (fetchError || !connectionData || !connectionData.access_token) {
       console.error(`LinkedIn connection not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "No LinkedIn connection found for this user. Por favor, conecta LinkedIn." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "No LinkedIn connection found for this user. Please connect LinkedIn." }, { status: 200 });
     }
 
     const linkedInAccessToken = connectionData.access_token;
 
-    // Obtener la lista de organizaciones que el usuario puede gestionar
-    // La API de LinkedIn Graph tiene un endpoint específico para esto,
-    // que devuelve las organizaciones a las que el usuario tiene acceso.
+    // Get the list of organizations the user can manage
+    // The LinkedIn Graph API has a specific endpoint for this,
+    // which returns the organizations the user has access to.
     const organizationsResponse = await axios.get(
       `https://api.linkedin.com/v2/organizationalEntityAcls`,
       {
@@ -38,26 +38,26 @@ export async function GET(req: Request) {
           'LinkedIn-Version': LINKEDIN_API_VERSION,
         },
         params: {
-            q: 'roleAssignee', // Consulta por el usuario que tiene el rol
-            oauth2_access_token: linkedInAccessToken, // A veces es necesario pasar el token aquí también para ciertos endpoints
+            q: 'roleAssignee', // Query by the user who has the role
+            oauth2_access_token: linkedInAccessToken, // Sometimes it's necessary to pass the token here too for certain endpoints
         }
       }
     );
 
-    const acls = organizationsResponse.data.elements; // Contiene los URNs de las organizaciones y roles
+    const acls = organizationsResponse.data.elements; // Contains the URNs of organizations and roles
 
     if (acls.length === 0) {
-        return NextResponse.json({ status: "success", message: "No se encontraron organizaciones de LinkedIn gestionadas por este usuario.", organizations: [] }, { status: 200 });
+        return NextResponse.json({ status: "success", message: "No LinkedIn organizations managed by this user were found.", organizations: [] }, { status: 200 });
     }
 
-    const organizationUrns = acls.map((acl: any) => acl.organizationalTarget); // Extrae los URNs
+    const organizationUrns = acls.map((acl: any) => acl.organizationalTarget); // Extracts the URNs
 
-    // Ahora, para obtener los detalles (nombre, etc.) de cada organización,
-    // necesitamos hacer una segunda llamada a la API de organizaciones por ID.
-    // LinkedIn tiene un endpoint batch, o podemos iterar (más simple para menos orgs).
+    // Now, to get the details (name, etc.) of each organization,
+    // we need to make a second call to the organizations API by ID.
+    // LinkedIn has a batch endpoint, or we can iterate (simpler for fewer organizations).
     const organizationDetailsPromises = organizationUrns.map((orgUrn: string) => {
-        const orgId = orgUrn.split(':').pop(); // Extraer el ID numérico del URN
-        if (!orgId) return null; // Saltar si el URN no tiene un formato esperado
+        const orgId = orgUrn.split(':').pop(); // Extract the numeric ID from the URN
+        if (!orgId) return null; // Skip if the URN does not have an expected format
         return axios.get(
             `https://api.linkedin.com/v2/organizations/${orgId}`,
             {
@@ -79,27 +79,27 @@ export async function GET(req: Request) {
             followerCount: res.data.followerCount || 0,
         })).catch(err => {
             console.error(`Error fetching details for organization ${orgUrn}:`, err.message || err.response?.data);
-            return null; // Devolver null para organizaciones que fallaron
+            return null; // Return null for organizations that failed
         });
     });
 
-    const organizations = (await Promise.all(organizationDetailsPromises)).filter(Boolean); // Filtrar nulos
+    const organizations = (await Promise.all(organizationDetailsPromises)).filter(Boolean); // Filter nulls
 
-    console.log(`Organizaciones LinkedIn gestionadas para el usuario ${userId} listadas exitosamente. Cantidad: ${organizations.length}`);
+    console.log(`Managed LinkedIn organizations for user ${userId} listed successfully. Count: ${organizations.length}`);
 
     return NextResponse.json({
       status: "success",
-      message: `Páginas de empresa de LinkedIn gestionadas listadas exitosamente.`,
+      message: `Managed LinkedIn Company Pages listed successfully.`,
       organizations: organizations,
     }, { status: 200 });
 
   } catch (e: any) {
-    console.error(`Error inesperado al listar organizaciones LinkedIn para user ${userId}:`, e.message || e.response?.data);
-    let errorMessage = `Error inesperado: ${e.message}. No se pudieron listar las organizaciones LinkedIn.`;
+    console.error(`Unexpected error listing LinkedIn organizations for user ${userId}:`, e.message || e.response?.data);
+    let errorMessage = `Unexpected error: ${e.message}. Could not list LinkedIn organizations.`;
     if (e.response?.data?.error) {
-      errorMessage = `Error de la API de LinkedIn: ${e.response.data.error.message}`;
+      errorMessage = `LinkedIn API error: ${e.response.data.error.message}`;
       if (e.response.data.error.code === 'ACCESS_DENIED') {
-          errorMessage += ". Permisos insuficientes. Asegúrate de tener el scope 'r_organization_social'.";
+          errorMessage += ". Insufficient permissions. Ensure you have the 'r_organization_social' scope.";
       }
     }
     return NextResponse.json({ status: "error", message: errorMessage }, { status: 200 });

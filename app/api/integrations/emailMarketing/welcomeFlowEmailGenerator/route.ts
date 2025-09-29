@@ -14,8 +14,8 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Crea una serie de correos de bienvenida para nuevos suscriptores.
-    console.log(`WelcomeFlowEmailGenerator: Creando flujo de bienvenida para el usuario ${userId} para "${company_name}".`);
+    // Real action logic: Creates a series of welcome emails for new subscribers.
+    console.log(`WelcomeFlowEmailGenerator: Creating welcome flow for user ${userId} for "${company_name}".`);
 
     const welcomeEmails = [];
     for (let i = 0; i < (num_emails_in_flow || 3); i++) {
@@ -24,17 +24,17 @@ export async function POST(req: NextRequest) {
       let cta = '';
 
       if (i === 0) {
-        subject = `¡Bienvenido a ${company_name}!`;
-        body = `Hola [Nombre Suscriptor],\n\n¡Gracias por unirte a la familia de ${company_name}! Estamos emocionados de tenerte a bordo. Somos [breve descripción de qué hace la empresa].\n\n${product_service_overview}.\n\nNuestro objetivo es ${main_goal || 'educarte y engancharte'}.`;
-        cta = 'Explora nuestro sitio';
+        subject = `Welcome to ${company_name}!`;
+        body = `Hello [Subscriber Name],\n\nThank you for joining the ${company_name} family! We are excited to have you onboard. We are [brief description of what the company does].\n\n${product_service_overview}.\n\nOur goal is to ${main_goal || 'educate and engage you'}.`;
+        cta = 'Explore our site';
       } else if (i === 1) {
-        subject = `Descubre el poder de ${company_name}`;
-        body = `Hola [Nombre Suscriptor],\n\nEn este email, queremos compartirte cómo ${company_name} puede ayudarte a [beneficio clave].`;
-        cta = 'Ver funcionalidades';
+        subject = `Discover the power of ${company_name}`;
+        body = `Hello [Subscriber Name],\n\nIn this email, we want to share how ${company_name} can help you [key benefit].`;
+        cta = 'View features';
       } else {
-        subject = `¡No te pierdas esto de ${company_name}!`;
-        body = `Hola [Nombre Suscriptor],\n\nAquí tienes un recurso útil o una oferta especial para empezar.`;
-        cta = 'Acceder oferta';
+        subject = `Don't miss this from ${company_name}!`;
+        body = `Hello [Subscriber Name],\n\nHere is a useful resource or a special offer to get you started.`;
+        cta = 'Access offer';
       }
 
       welcomeEmails.push({
@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       status: "success",
-      message: `Flujo de bienvenida de ${num_emails_in_flow || 3} correos generado con éxito para "${company_name}".`,
+      message: `Welcome flow of ${num_emails_in_flow || 3} emails successfully generated for "${company_name}".`,
       action_details: {
         company_name,
         generated_emails: welcomeEmails,
@@ -57,6 +57,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in welcomeFlowEmailGenerator:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al generar el flujo de bienvenida: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error generating the welcome flow: ${errorMessage}` }, { status: 200 });
   }
 }

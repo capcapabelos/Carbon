@@ -14,19 +14,19 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Encuentra tendencias virales.
-    // Esto podría implicar el uso de APIs de redes sociales o herramientas de análisis de tendencias.
-    console.log(`ViralTrendFinder: Buscando tendencias virales en la industria "${industry}" con foco en "${platform_focus || 'general'}".`);
+    // Real action logic: Finds viral trends.
+    // This could involve using social media APIs or trend analysis tools.
+    console.log(`ViralTrendFinder: Searching for viral trends in the "${industry}" industry with focus on "${platform_focus || 'general'}".`);
 
     const trends = [
-      `Tendencia #1 en ${industry} sobre "sostenibilidad"`,
-      `Tendencia #2 en ${platform_focus || 'general'} sobre "contenido generado por IA"`,
-      `Producto o servicio emergente: "Gadget de bienestar inteligente"`
+      `Trend #1 in ${industry} about "sustainability"`,
+      `Trend #2 in ${platform_focus || 'general'} about "AI-generated content"`,
+      `Emerging product or service: "Smart wellness gadget"`
     ]; // Placeholder
 
     return NextResponse.json({
       status: "success",
-      message: `Aquí tienes algunas tendencias virales emergentes en la industria de "${industry}".`,
+      message: `Here are some emerging viral trends in the "${industry}" industry.`,
       action_details: {
         industry_searched: industry,
         platform_focus,
@@ -37,6 +37,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in viralTrendFinder:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al encontrar tendencias virales: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error finding viral trends: ${errorMessage}` }, { status: 200 });
   }
 }

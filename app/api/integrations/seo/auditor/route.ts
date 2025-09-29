@@ -14,26 +14,26 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Realiza una auditoría SEO básica.
-    // Esto implicaría analizar la URL proporcionada para factores SEO on-page y off-page,
-    // y la relevancia para las palabras clave objetivo.
-    console.log(`SEOAuditor: Realizando auditoría SEO para ${website_url} con foco en palabras clave: ${keywords_to_target ? keywords_to_target.join(', ') : 'no especificado'}.`);
+    // Real action logic: Performs a basic SEO audit.
+    // This would involve analyzing the provided URL for on-page and off-page SEO factors,
+    // and relevance to target keywords.
+    console.log(`SEOAuditor: Performing SEO audit for ${website_url} with focus on keywords: ${keywords_to_target ? keywords_to_target.join(', ') : 'not specified'}.`);
 
     const seoAuditResult = {
       url_audited: website_url,
-      summary: "Auditoría SEO básica completada. Se identificaron oportunidades de mejora.",
+      summary: "Basic SEO audit completed. Opportunities for improvement were identified.",
       recommendations: [
-        "Optimizar meta títulos y descripciones para mejorar CTR.",
-        "Mejorar la velocidad de carga del sitio web (Core Web Vitals).",
-        "Crear contenido de calidad alrededor de las palabras clave objetivo.",
-        "Revisar la estructura de enlaces internos.",
+        "Optimize meta titles and descriptions to improve CTR.",
+        "Improve website loading speed (Core Web Vitals).",
+        "Create quality content around target keywords.",
+        "Review internal link structure.",
       ],
-      keyword_relevance: keywords_to_target ? `Análisis de relevancia para "${keywords_to_target.join(', ')}": [Resultados]` : 'No se analizaron palabras clave específicas.',
+      keyword_relevance: keywords_to_target ? `Relevance analysis for "${keywords_to_target.join(', ')}": [Results]` : 'No specific keywords were analyzed.',
     }; // Placeholder de generación
 
     return NextResponse.json({
       status: "success",
-      message: `Auditoría SEO de "${website_url}" completada. Aquí tienes los resultados clave.`,
+      message: `SEO audit of "${website_url}" completed. Here are the key results.`,
       action_details: {
         website_url,
         audit_results: seoAuditResult,
@@ -43,6 +43,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in seoAuditor:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al realizar la auditoría SEO: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error performing the SEO audit: ${errorMessage}` }, { status: 200 });
   }
 }

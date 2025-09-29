@@ -12,7 +12,7 @@ export async function POST(req: Request) {
   const { title, content, parent_id, is_database_item = false, properties } = await req.json();
 
   if (!title || typeof title !== 'string' || title.trim() === '') {
-    return NextResponse.json({ status: "error", message: "El título de la página es obligatorio." }, { status: 400 });
+    return NextResponse.json({ status: "error", message: "The page title is required." }, { status: 400 });
   }
 
   try {
@@ -25,7 +25,7 @@ export async function POST(req: Request) {
 
     if (fetchError || !connectionData || !connectionData.access_token) {
       console.error(`Notion connection not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "No Notion connection found for this user. Por favor, conecta Notion." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "No Notion connection found for this user. Please connect Notion." }, { status: 200 });
     }
 
     const notion = new NotionClient({
@@ -40,7 +40,7 @@ export async function POST(req: Request) {
         parent = { page_id: parent_id };
       }
     } else {
-        return NextResponse.json({ status: "error", message: "Para crear una página en Notion, necesito el ID de la página o base de datos padre. Por favor, especifica dónde quieres crearla." }, { status: 400 });
+        return NextResponse.json({ status: "error", message: "To create a page in Notion, I need the ID of the parent page or database. Please specify where you want to create it." }, { status: 400 });
     }
 
     const children = content ? [{
@@ -71,7 +71,7 @@ export async function POST(req: Request) {
     if (is_database_item && properties) {
         createPagePayload.properties = properties;
     } else if (properties) {
-        console.warn("Propiedades proporcionadas para una página que no es un ítem de base de datos. Se ignorarán o se intentará mapear a contenido.");
+        console.warn("Properties provided for a non-database item page. They will be ignored or an attempt will be made to map them to content.");
     }
     
     if (is_database_item && properties && properties.title) {
@@ -80,25 +80,25 @@ export async function POST(req: Request) {
 
     const response = await notion.pages.create(createPagePayload);
 
-    console.log(`Página de Notion "${title}" creada exitosamente para el usuario ${userId}. ID: ${response.id}`);
+    console.log(`Notion page "${title}" created successfully for user ${userId}. ID: ${response.id}`);
 
-    // ⭐ CORRECCIÓN QUIRÚRGICA: Construir la URL de la página directamente usando el ID.
-    // La URL pública de Notion siempre sigue este patrón.
+    // ⭐ SURGICAL CORRECTION: Build the page URL directly using the ID.
+    // The public Notion URL always follows this pattern.
     const pageUrl = `https://www.notion.so/${response.id.replace(/-/g, '')}`;
 
 
     return NextResponse.json({
       status: "success",
-      message: `¡Página "${title}" creada exitosamente en Notion!`,
+      message: `Page "${title}" created successfully in Notion!`,
       page_id: response.id,
       page_url: pageUrl, // Usamos la URL construida
     }, { status: 200 });
 
   } catch (e: any) {
-    console.error(`Error inesperado al crear página en Notion para user ${userId}:`, e.message);
-    let errorMessage = `Error inesperado: ${e.message}. No se pudo crear la página en Notion.`;
+    console.error(`Unexpected error creating page in Notion for user ${userId}:`, e.message);
+    let errorMessage = `Unexpected error: ${e.message}. Could not create the page in Notion.`;
     if (e.code === 'object_not_found' || e.code === 'validation_error') {
-        errorMessage = `Error al crear la página en Notion: ${e.message}. Asegúrate de que el ID del padre (página o base de datos) es correcto y tienes permisos.`
+        errorMessage = `Error creating the page in Notion: ${e.message}. Ensure the parent ID (page or database) is correct and you have permissions.`
     }
     return NextResponse.json({ status: "error", message: errorMessage }, { status: 200 });
   }

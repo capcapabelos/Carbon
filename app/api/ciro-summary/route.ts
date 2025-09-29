@@ -12,16 +12,16 @@ export async function POST(req: NextRequest) {
     }
 
     const summaryPrompt = `
-      Eres un creador de títulos de conversaciones. Tu tarea es generar un título corto, de no más de cinco palabras, que capture el tema principal o las palabras clave de la conversación. El título debe ser reconocible para el usuario. No añadas preámbulos.
+     You are a conversation title creator. Your task is to generate a short title, no more than five words, that captures the main topic or keywords of the conversation. The title must be easily recognizable to the user. Do not add any preambles.
 
-Ejemplo 1: "Quiero vender mis productos en mi tienda web. ¿Cómo puedo optimizar la experiencia de usuario para maximizar las ventas?"
-Título: "Optimización de ventas en e-commerce"
+Example 1: "I want to sell my products on my web store. How can I optimize the user experience to maximize sales?"
+Title: "E-commerce sales optimization"
 
-Ejemplo 2: "Quiero saber la diferencia entre un 'array' y un 'objeto' en JavaScript. Podrías darme ejemplos de su uso?"
-Título: "Arrays y objetos en JavaScript"
-
-Conversación: "${prompt}"
-Título:
+Example 2: "I want to know the difference between an 'array' and an 'object' in JavaScript. Could you give me examples of their usage?"
+Title: "JavaScript arrays and objects"
+**CRITICAL LANGUAGE RULE: Your response MUST be in the language of the prompt you receive.**
+Conversation: "${prompt}"
+Title:
     `;
 
     const response = await openai.chat.completions.create({

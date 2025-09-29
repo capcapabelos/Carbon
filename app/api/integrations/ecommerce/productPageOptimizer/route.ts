@@ -1,3 +1,4 @@
+// app/api/integrations/product/productPageOptimizer/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(req: NextRequest) {
@@ -13,9 +14,9 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Ofrece sugerencias para optimizar tu página de producto en eCommerce.
-    // Esto implicaría analizar el contenido de la URL, SEO, imágenes, llamadas a la acción, etc.
-    console.log(`ProductPageOptimizer: Optimizando página de producto: "${product_page_url}" con foco en "${optimization_focus || 'conversion'}" para el usuario ${userId}.`);
+    // Real action logic: Offers suggestions to optimize your eCommerce product page.
+    // This would involve analyzing URL content, SEO, images, calls to action, etc.
+    console.log(`ProductPageOptimizer: Optimizing product page: "${product_page_url}" with focus on "${optimization_focus || 'conversion'}" for user ${userId}.`);
 
     const optimizationSuggestions: {
       url_analyzed: string;
@@ -29,23 +30,24 @@ export async function POST(req: NextRequest) {
 
     if (optimization_focus === 'conversion' || !optimization_focus) {
       optimizationSuggestions.suggestions.push(
-        "Asegúrate de que el botón 'Añadir al carrito' sea visible y atractivo.",
-        "Incluye testimonios de clientes o pruebas sociales cerca de la sección de compra.",
-        "Ofrece opciones claras de envío y devolución."
+        "Ensure the 'Add to Cart' button is visible and appealing.",
+        "Include customer testimonials or social proof near the purchase section.",
+        "Offer clear shipping and return options."
       );
     }
     if (optimization_focus === 'SEO') {
       optimizationSuggestions.suggestions.push(
-        "Optimiza el título y la meta descripción con palabras clave relevantes.",
-        "Utiliza encabezados (H1, H2) para estructurar el contenido.",
-        "Añade texto alternativo (alt text) a las imágenes del producto."
+        "Optimize the title and meta description with relevant keywords.",
+        "Use headings (H1, H2) to structure the content.",
+        "Add alternative text (alt text) to product images."
       );
     }
-    // Añadir más lógica para 'descripcion', 'imagenes', 'precio' según el campo optimization_focus
+    // Add more logic for 'description', 'images', 'price' based on the optimization_focus field
 
     return NextResponse.json({
       status: "success",
-      message: `Sugerencias de optimización para la página de producto "${product_page_url}" generadas con éxito.`,"action_details": {
+      message: `Optimization suggestions for product page "${product_page_url}" successfully generated.`,
+      action_details: {
         page_url: product_page_url,
         suggestions: optimizationSuggestions,
       }
@@ -54,6 +56,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in productPageOptimizer:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al optimizar la página de producto: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error optimizing the product page: ${errorMessage}` }, { status: 200 });
   }
 }

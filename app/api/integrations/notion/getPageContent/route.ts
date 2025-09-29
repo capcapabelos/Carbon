@@ -13,7 +13,7 @@ export async function GET(req: Request) {
   const page_id = searchParams.get('page_id');
 
   if (!page_id || typeof page_id !== 'string' || page_id.trim() === '') {
-    return NextResponse.json({ status: "error", message: "El ID de la página es obligatorio." }, { status: 400 });
+    return NextResponse.json({ status: "error", message: "The page ID is required." }, { status: 400 });
   }
 
   try {
@@ -26,7 +26,7 @@ export async function GET(req: Request) {
 
     if (fetchError || !connectionData || !connectionData.access_token) {
       console.error(`Notion connection not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "No Notion connection found for this user. Por favor, conecta Notion." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "No Notion connection found for this user. Please connect Notion." }, { status: 200 });
     }
 
     const notion = new NotionClient({
@@ -35,12 +35,12 @@ export async function GET(req: Request) {
 
     const blocksResponse = await notion.blocks.children.list({
       block_id: page_id,
-      page_size: 100, // Ajusta según la necesidad para páginas muy largas
+      page_size: 100, // Adjust as needed for very long pages
     });
 
     let pageContent = "";
-    // Iterar sobre los bloques y extraer texto. Esto puede ser complejo si Notion usa muchos tipos de bloques.
-    // Aquí se hace una extracción básica de texto.
+    // Iterate over blocks and extract text. This can be complex if Notion uses many block types.
+    // A basic text extraction is done here.
     for (const block of blocksResponse.results) {
         if ('type' in block) {
             switch (block.type) {
@@ -55,40 +55,40 @@ export async function GET(req: Request) {
                 case 'quote':
                 case 'toggle':
                 case 'code':
-                case 'image': // Para imágenes, podríamos devolver la URL si está disponible
-                case 'link_preview': // Para enlaces, podríamos devolver la URL
+                case 'image': // For images, we could return the URL if available
+                case 'link_preview': // For links, we could return the URL
                     if ((block as any)[block.type].rich_text) {
                         pageContent += (block as any)[block.type].rich_text.map((rt: any) => rt.plain_text).join('') + '\n';
                     } else if (block.type === 'code' && (block as any).code.text) {
                         pageContent += `\`\`\`\n${(block as any).code.text.map((rt: any) => rt.plain_text).join('')}\n\`\`\`\n`;
                     }
                     break;
-                // Puedes añadir más casos para otros tipos de bloques si los necesitas
+                // You can add more cases for other block types if needed
                 default:
-                    // console.log(`Tipo de bloque no manejado para extracción de contenido: ${block.type}`);
+                    // console.log(`Unhandled block type for content extraction: ${block.type}`);
                     break;
             }
         }
     }
 
     if (!pageContent) {
-        pageContent = "No se encontró contenido de texto significativo en esta página, o el formato no es soportado para extracción directa.";
+        pageContent = "No significant text content was found on this page, or the format is not supported for direct extraction.";
     }
 
-    console.log(`Contenido de Notion para página ${page_id} obtenido exitosamente.`);
+    console.log(`Notion content for page ${page_id} successfully retrieved.`);
 
     return NextResponse.json({
       status: "success",
-      message: "Contenido de la página de Notion obtenido exitosamente.",
+      message: "Notion page content successfully retrieved.",
       page_id: page_id,
       content: pageContent,
     }, { status: 200 });
 
   } catch (e: any) {
-    console.error(`Error inesperado al obtener contenido de página de Notion (ID: ${page_id}) para user ${userId}:`, e.message);
-    let errorMessage = `Error inesperado: ${e.message}. No se pudo obtener el contenido de la página de Notion.`;
+    console.error(`Unexpected error retrieving Notion page content (ID: ${page_id}) for user ${userId}:`, e.message);
+    let errorMessage = `Unexpected error: ${e.message}. Could not retrieve Notion page content.`;
     if (e.code === 'object_not_found') {
-        errorMessage = `Error al obtener el contenido de la página en Notion: La página con ID "${page_id}" no fue encontrada o no tienes acceso.`
+        errorMessage = `Error retrieving Notion page content: Page with ID "${page_id}" was not found or you do not have access.`
     }
     return NextResponse.json({ status: "error", message: errorMessage }, { status: 200 });
   }

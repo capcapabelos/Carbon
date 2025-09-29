@@ -14,20 +14,20 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Redacta un anuncio de Facebook.
-    console.log(`FacebookAdsWriter: Redactando anuncio para "${product_service_name}" con objetivo "${ad_objective || 'ventas'}".`);
+    // Real action logic: Drafts a Facebook ad.
+    console.log(`FacebookAdsWriter: Drafting ad for "${product_service_name}" with objective "${ad_objective || 'sales'}".`);
 
     const adContent = {
-      headline: `¡${key_benefit}! Descubre ${product_service_name} Hoy.`,
-      body: `¿Eres parte de ${target_audience}? ${product_service_name} te ofrece el principal beneficio de ${key_benefit}. ¡No te lo pierdas!`,
+      headline: `!${key_benefit}! Discover ${product_service_name} Today.`,
+      body: `Are you part of ${target_audience}? ${product_service_name} offers you the key benefit of ${key_benefit}. Don't miss out!`,
       call_to_action_button: call_to_action,
-      suggested_image_text: `Imagen de alta calidad de ${product_service_name}.`,
-      // Se podrían añadir sugerencias de targeting, duración de la campaña, etc.
+      suggested_image_text: `High-quality image of ${product_service_name}.`,
+      // Suggestions for targeting, campaign duration, etc., could be added.
     }; // Placeholder de generación
 
     return NextResponse.json({
       status: "success",
-      message: `Anuncio de Facebook redactado con éxito para "${product_service_name}".`,
+      message: `Facebook ad successfully drafted for "${product_service_name}".`,
       action_details: {
         product_service_name,
         ad_content: adContent,
@@ -37,6 +37,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in facebookAdsWriter:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al redactar el anuncio de Facebook: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error drafting the Facebook ad: ${errorMessage}` }, { status: 200 });
   }
 }

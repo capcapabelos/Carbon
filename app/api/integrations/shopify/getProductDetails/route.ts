@@ -13,7 +13,7 @@ export async function GET(req: Request) {
   const productId = searchParams.get('productId');
 
   if (!productId || typeof productId !== 'string') {
-    return NextResponse.json({ status: "error", message: "El ID del producto es obligatorio y debe ser una cadena de texto." }, { status: 400 });
+    return NextResponse.json({ status: "error", message: "The product ID is mandatory and must be a string." }, { status: 400 });
   }
 
   try {
@@ -26,12 +26,12 @@ export async function GET(req: Request) {
 
     if (fetchError || !connectionData) {
       console.error(`Shopify connection not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "No Shopify connection found for this user. Por favor, conecta tu tienda Shopify." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "No Shopify connection found for this user. Please connect your Shopify store." }, { status: 200 });
     }
 
     const { access_token, shop_domain } = connectionData;
     if (!access_token || !shop_domain) {
-      return NextResponse.json({ status: "error", message: "Shopify access token or domain is missing in DB. Por favor, reconecta tu tienda Shopify." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "Shopify access token or domain is missing in DB. Please reconnect your Shopify store." }, { status: 200 });
     }
 
     const shopifyApiUrl = `https://${shop_domain}/admin/api/${SHOPIFY_API_VERSION}/products/${productId}.json`;
@@ -48,27 +48,27 @@ export async function GET(req: Request) {
     if (!response.ok) {
       const errorData = await response.json();
       console.error(`Shopify API error (${response.status}) fetching product details for ${productId} for user ${userId}:`, errorData);
-      return NextResponse.json({ status: "error", message: `Error al obtener detalles del producto (ID: ${productId}): ${errorData.errors ? JSON.stringify(errorData.errors) : (errorData.error_description || 'Error desconocido de Shopify.')}` }, { status: 200 });
+      return NextResponse.json({ status: "error", message: `Error fetching product details (ID: ${productId}): ${errorData.errors ? JSON.stringify(errorData.errors) : (errorData.error_description || 'Unknown Shopify error.')}` }, { status: 200 });
     }
 
     const data = await response.json();
     const product = data.product;
 
     if (!product) {
-      return NextResponse.json({ status: "success", message: `Producto con ID ${productId} no encontrado en Shopify.` }, { status: 200 });
+      return NextResponse.json({ status: "success", message: `Product with ID ${productId} not found on Shopify.` }, { status: 200 });
     }
 
-    // Formatear los detalles del producto para el LLM
+    // Format product details for the LLM
     const formattedDetails = {
       id: product.id,
       title: product.title,
       vendor: product.vendor,
       product_type: product.product_type,
       status: product.status,
-      created_at: new Date(product.created_at).toLocaleString('es-ES'),
-      updated_at: new Date(product.updated_at).toLocaleString('es-ES'),
+      created_at: new Date(product.created_at).toLocaleString('en-US'),
+      updated_at: new Date(product.updated_at).toLocaleString('en-US'),
       tags: product.tags,
-      // Incluir variantes con su stock y precio
+      // Include variants with their stock and price
       variants: product.variants.map((variant: any) => ({
         id: variant.id,
         title: variant.title,
@@ -81,20 +81,20 @@ export async function GET(req: Request) {
         id: image.id,
         src: image.src,
       })),
-      body_html_snippet: product.body_html ? product.body_html.substring(0, 200) + '...' : 'Sin descripción.', // Resumen de la descripción
-      // Puedes añadir más campos relevantes aquí
+      body_html_snippet: product.body_html ? product.body_html.substring(0, 200) + '...' : 'No description.', // Description summary
+      // You can add more relevant fields here
     };
 
-    const message = `Detalles del producto "${formattedDetails.title}" (ID: ${formattedDetails.id}):\n` +
-                     `Estado: ${formattedDetails.status}\n` +
-                     `Tipo: ${formattedDetails.product_type}\n` +
-                     `Vendedor: ${formattedDetails.vendor}\n` +
-                     `Creado el: ${formattedDetails.created_at}\n` +
-                     `Etiquetas: ${formattedDetails.tags || 'Ninguna'}\n` +
-                     `Variantes:\n` +
-                     formattedDetails.variants.map((v: any) =>
-                       ` - ${v.title} (ID: ${v.id}): Precio: ${v.price}, Stock: ${v.inventory_quantity || 'N/A'}, SKU: ${v.sku || 'N/A'}`
-                     ).join('\n') + `\nDescripción (fragmento): ${formattedDetails.body_html_snippet}`;
+    const message = `Details for product "${formattedDetails.title}" (ID: ${formattedDetails.id}):\n` +
+                      `Status: ${formattedDetails.status}\n` +
+                      `Type: ${formattedDetails.product_type}\n` +
+                      `Vendor: ${formattedDetails.vendor}\n` +
+                      `Created on: ${formattedDetails.created_at}\n` +
+                      `Tags: ${formattedDetails.tags || 'None'}\n` +
+                      `Variants:\n` +
+                      formattedDetails.variants.map((v: any) =>
+                        ` - ${v.title} (ID: ${v.id}): Price: ${v.price}, Stock: ${v.inventory_quantity || 'N/A'}, SKU: ${v.sku || 'N/A'}`
+                      ).join('\n') + `\nDescription (snippet): ${formattedDetails.body_html_snippet}`;
 
 
     return NextResponse.json({
@@ -104,8 +104,8 @@ export async function GET(req: Request) {
     }, { status: 200 });
 
   } catch (e: any) {
-    console.error(`Error inesperado al obtener detalles del producto de Shopify para user ${userId}:`, e.message);
-    return NextResponse.json({ status: "error", message: `Error inesperado: ${e.message}. No se pudieron obtener los detalles del producto de Shopify.` }, { status: 200 });
+    console.error(`Unexpected error fetching Shopify product details for user ${userId}:`, e.message);
+    return NextResponse.json({ status: "error", message: `Unexpected error: ${e.message}. Could not retrieve Shopify product details.` }, { status: 200 });
   }
 }
 

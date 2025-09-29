@@ -1,3 +1,4 @@
+// app/api/integrations/facebook/getPageInsights/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { db, supabase } from '@/lib/token-db';
 import axios from 'axios';
@@ -16,7 +17,7 @@ export async function GET(req: NextRequest) {
   const period = searchParams.get('period') || 'day';
 
   if (!pageId || typeof pageId !== 'string') {
-    return NextResponse.json({ status: "error", message: "El ID de la página de Facebook es obligatorio para obtener insights." }, { status: 400 });
+    return NextResponse.json({ status: "error", message: "The Facebook Page ID is required to get insights." }, { status: 400 });
   }
 
   const metrics = metricTypesParam ? metricTypesParam.split(',') : ['page_fans', 'page_impressions', 'page_post_engagements'];
@@ -31,12 +32,12 @@ export async function GET(req: NextRequest) {
 
     if (fetchError || !connectionData || !connectionData.access_token) {
       console.error(`Facebook connection not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "No Facebook connection found for this user. Por favor, conecta Facebook." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "No Facebook connection found for this user. Please connect Facebook." }, { status: 200 });
     }
 
     const userAccessToken = connectionData.access_token;
 
-    // 1. Obtener el token de acceso de la página
+    // 1. Get the page access token
     const pageAccessTokenResponse = await axios.get(
       `https://graph.facebook.com/${FACEBOOK_GRAPH_API_VERSION}/${pageId}`,
       {
@@ -50,10 +51,10 @@ export async function GET(req: NextRequest) {
     const pageAccessToken = pageAccessTokenResponse.data.access_token;
 
     if (!pageAccessToken) {
-      return NextResponse.json({ status: "error", message: "No se pudo obtener el token de acceso para la página de Facebook. Asegúrate de tener los permisos 'pages_show_list'." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "Could not get the access token for the Facebook page. Ensure you have 'pages_show_list' permissions." }, { status: 200 });
     }
 
-    // 2. Obtener los insights de la página
+    // 2. Get page insights
     const insightsResponse = await axios.get(
       `https://graph.facebook.com/${FACEBOOK_GRAPH_API_VERSION}/${pageId}/insights`,
       {
@@ -72,21 +73,21 @@ export async function GET(req: NextRequest) {
       formattedInsights[item.name] = item.values[item.values.length - 1].value;
     });
 
-    console.log(`Insights de Facebook para página ${pageId} obtenidos exitosamente para usuario ${userId}.`);
+    console.log(`Facebook insights for page ${pageId} successfully retrieved for user ${userId}.`);
 
     return NextResponse.json({
       status: "success",
-      message: `Métricas para la página de Facebook (ID: ${pageId}) obtenidas exitosamente para el período '${period}'.`,
+      message: `Metrics for the Facebook page (ID: ${pageId}) successfully retrieved for the '${period}' period.`,
       insights: formattedInsights,
     }, { status: 200 });
 
   } catch (e: any) {
-    console.error(`Error inesperado al obtener insights de Facebook para user ${userId}:`, e.message || e.response?.data);
-    let errorMessage = `Error inesperado: ${e.message}. No se pudieron obtener los insights de la página de Facebook.`;
+    console.error(`Unexpected error retrieving Facebook insights for user ${userId}:`, e.message || e.response?.data);
+    let errorMessage = `Unexpected error: ${e.message}. Could not retrieve Facebook page insights.`;
     if (e.response?.data?.error) {
-      errorMessage = `Error de la API de Facebook: ${e.response.data.error.message}`;
+      errorMessage = `Facebook API error: ${e.response.data.error.message}`;
       if (e.response.data.error.code === 200) {
-        errorMessage += ". Permisos insuficientes. Asegúrate de tener 'pages_read_engagement'.";
+        errorMessage += ". Insufficient permissions. Ensure you have 'pages_read_engagement'.";
       }
     }
     return NextResponse.json({ status: "error", message: errorMessage }, { status: 200 });

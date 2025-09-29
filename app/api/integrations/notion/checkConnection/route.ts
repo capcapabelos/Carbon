@@ -37,7 +37,7 @@ export async function GET(req: Request) {
     await notion.users.list({});
 
     // Si la llamada es exitosa, la conexión es válida
-    return NextResponse.json({ status: "success", message: "Conexión con Notion activa. ¡Listo para interactuar con tus bases de datos y páginas!" }, { status: 200 });
+    return NextResponse.json({ status: "success", message: "Notion connection active. Ready to interact with your databases and pages!" }, { status: 200 });
 
   } catch (e: any) {
     console.error(`Error checking Notion connection for user ${userId}:`, e.message);
@@ -49,7 +49,7 @@ export async function GET(req: Request) {
       access_token: null, // Invalidar el token para forzar reconexión
       updated_at: new Date().toISOString(),
     });
-    return NextResponse.json({ status: "error", message: `Error al verificar Notion: ${e.message}. Por favor, intenta reconectar tu cuenta de Notion.` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error verifying Notion: ${e.message}.Please try reconnecting your Notion account.` }, { status: 200 });
   }
 }
 

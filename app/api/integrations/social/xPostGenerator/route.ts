@@ -8,19 +8,19 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: "error", message: 'User ID missing.' }, { status: 401 });
   }
 
-  // ✅ RECIBIMOS LOS PARÁMETROS CORRECTOS (camelCase)
+  // ✅ RECEIVING THE CORRECT PARAMETERS (camelCase)
   const { platform, text, mediaUrl, postType } = await req.json();
 
-  console.log('API (xPostGenerator) - Cuerpo de la petición recibido:', { platform, text, mediaUrl, postType });
+  console.log('API (xPostGenerator) - Request body received:', { platform, text, mediaUrl, postType });
 
-  // ✅ VALIDAMOS LOS NUEVOS PARÁMETROS
+  // ✅ VALIDATING THE NEW PARAMETERS
   if (!platform || !text) {
-    console.log('API (xPostGenerator) - Falta parámetro requerido. Valores:', { platform, text });
+    console.log('API (xPostGenerator) - Missing required parameter. Values:', { platform, text });
     return NextResponse.json({ status: "error", message: 'Missing required parameters: "platform" and "text".' }, { status: 400 });
   }
 
   try {
-    console.log(`xPostGenerator: Procesando post para ${platform} para el usuario ${userId}.`);
+    console.log(`xPostGenerator: Processing post for ${platform} for user ${userId}.`);
 
     const postDetails = {
       platform,
@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       status: "success",
-      message: `Post para ${platform} procesado con éxito.`,
+      message: `Post for ${platform} successfully processed.`,
       action_details: {
         processed_post: postDetails,
       }
@@ -39,6 +39,6 @@ export async function POST(req: NextRequest) {
 
   } catch (error: any) {
     console.error('Error in xPostGenerator:', error.message || error);
-    return NextResponse.json({ status: "error", message: `Error procesando el post: ${error.message || 'Unknown error.'}` }, { status: 500 });
+    return NextResponse.json({ status: "error", message: `Error processing the post: ${error.message || 'Unknown error.'}` }, { status: 500 });
   }
 }

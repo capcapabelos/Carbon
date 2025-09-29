@@ -1,11 +1,11 @@
 // app/api/integrations/google-drive/checkConnection/route.ts
 import { NextResponse } from 'next/server';
-import { google } from 'googleapis'; // Importa googleapis
-import { db, supabase } from '@/lib/token-db'; // Tu cliente de Supabase
-import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; // Tu función para refrescar tokens
-import { getDriveOAuthClient } from '@/lib/google-auth'; // Asegúrate de tener una función para obtener el cliente OAuth de Drive
+import { google } from 'googleapis'; // Import googleapis
+import { db, supabase } from '@/lib/token-db'; // Your Supabase client
+import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; // Your function to refresh tokens
+import { getDriveOAuthClient } from '@/lib/google-auth'; // Ensure you have a function to get the Drive OAuth client
 
-// Añade esta función a lib/google-auth.ts si no la tienes:
+// Add this function to lib/google-auth.ts if you don't have it:
 /*
 export const getDriveOAuthClient = () => {
     if (!process.env.GOOGLE_DRIVE_CLIENT_ID || !process.env.GOOGLE_DRIVE_CLIENT_SECRET || !process.env.GOOGLE_DRIVE_REDIRECT_URI) {
@@ -26,7 +26,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    // 1. Obtener los tokens de Google Drive del usuario desde Supabase
+    // 1. Get the user's Google Drive tokens from Supabase
     const { data: connectionData, error: fetchError } = await supabase
       .from('api_connections')
       .select('access_token, refresh_token, expires_at')
@@ -45,7 +45,7 @@ export async function GET(req: Request) {
       return NextResponse.json({ status: "error", message: "Google Drive access or refresh token is missing." }, { status: 200 });
     }
 
-    // 2. Comprobar si el token necesita ser refrescado
+    // 2. Check if the token needs to be refreshed
     const now = Date.now();
     const expiryTime = expires_at ? new Date(expires_at).getTime() : 0;
     const FIVE_MINUTES_IN_MS = 5 * 60 * 1000;
@@ -56,15 +56,15 @@ export async function GET(req: Request) {
       try {
         const refreshed = await refreshAccessToken('drive', refresh_token);
         access_token = refreshed.accessToken;
-        expires_at = refreshed.expiresAt.toISOString(); // Actualizar expires_at con el nuevo valor
+        expires_at = refreshed.expiresAt.toISOString(); // Update expires_at with the new value
 
-        // Actualizar Supabase con el nuevo access_token y expires_at
+        // Update Supabase with the new access_token and expires_at
         await db.collection('api_connections').doc(`${userId}_drive`).update({
           access_token: access_token,
           expires_at: expires_at,
           connection_status: 'connected',
           updated_at: new Date().toISOString(),
-          error: null, // Limpiar errores previos
+          error: null, // Clear previous errors
         });
         console.log(`[Drive Check] Token for user ${userId} refreshed successfully.`);
       } catch (refreshError: any) {
@@ -80,25 +80,25 @@ export async function GET(req: Request) {
       }
     }
 
-    // 3. Inicializar el cliente de Google Drive con el token válido
+    // 3. Initialize the Google Drive client with the valid token
     const oauth2Client = getDriveOAuthClient();
     oauth2Client.setCredentials({ access_token: access_token });
     const drive = google.drive({ version: 'v3', auth: oauth2Client });
 
-    // 4. Realizar una llamada simple a la API de Drive para verificar el token
-    // Listar archivos de forma limitada (pageSize: 1) es una buena forma de verificar.
+    // 4. Make a simple call to the Drive API to verify the token
+    // Listing files with a limit (pageSize: 1) is a good way to verify.
     await drive.files.list({ pageSize: 1, fields: 'nextPageToken, files(id, name)' });
 
-    // Si la llamada es exitosa, la conexión es válida
+    // If the call is successful, the connection is valid
     return NextResponse.json({ status: "success", message: "Conexión con Google Drive activa. ¡Listo para gestionar tus archivos!" }, { status: 200 });
 
   } catch (e: any) {
     console.error(`Error checking Google Drive connection for user ${userId}:`, e.message);
-    // Si hay un error, es probable que el token sea inválido o haya expirado.
+    // If there is an error, the token is likely invalid or expired.
     await db.collection('api_connections').doc(`${userId}_drive`).update({
       connection_status: 'error',
       error: e.message,
-      access_token: null, // Invalidar el token
+      access_token: null, // Invalidate the token
       expires_at: null,
       updated_at: new Date().toISOString(),
     });

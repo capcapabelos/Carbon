@@ -1,7 +1,7 @@
 // app/api/integrations/calendar/createEvent/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { google } from 'googleapis';
-import { ensureCalendarTokensAreValid } from '@/lib/google-auth'; // Importa la función de validación de tokens
+import { ensureCalendarTokensAreValid } from '@/lib/google-auth'; // Imports the token validation function
 
 export async function POST(req: NextRequest) {
   const userId = req.headers.get('X-User-Id');
@@ -43,10 +43,10 @@ export async function POST(req: NextRequest) {
       requestBody: event as any,
     });
 
-    console.log(`✅ Evento de Google Calendar creado con éxito para el usuario ${userId}:`, res.data.id);
+    console.log(`✅ Google Calendar event created successfully for user ${userId}:`, res.data.id);
     return NextResponse.json({
       status: "success",
-      message: `Evento "${res.data.summary}" creado con éxito en tu calendario.`,
+      message: `Event "${res.data.summary}" created successfully in your calendar.`,
       action_details: {
         event_id: res.data.id,
         event_summary: res.data.summary,
@@ -59,6 +59,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error creating Google Calendar event:', error.message || error);
     const errorMessage = error.message || 'Unknown error during Google Calendar event creation.';
-    return NextResponse.json({ status: "error", message: `Error al crear evento en Google Calendar: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error creating Google Calendar event: ${errorMessage}` }, { status: 200 });
   }
 }

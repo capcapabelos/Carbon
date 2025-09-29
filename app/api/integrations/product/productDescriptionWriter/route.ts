@@ -7,7 +7,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: "error", message: 'User ID missing. Authentication required.' }, { status: 401 });
   }
 
-  // ✅ Ahora esperamos 'topic' y 'details'
+  // ✅ Now we expect 'topic' and 'details'
   const { contentType, topic, tone, details } = await req.json();
 
   if (!contentType || !topic || !details) {
@@ -15,15 +15,15 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    console.log(`ProductDescriptionWriter: Writing description for "${topic}" with a ${tone || 'informativo'} tone for user ${userId}.`);
+    console.log(`ProductDescriptionWriter: Writing description for "${topic}" with a ${tone || 'informative'} tone for user ${userId}.`);
 
-    // La lógica de generación se adapta a los nuevos nombres de parámetros
+    // The generation logic adapts to the new parameter names
     const descriptionContent = {
       title: `Presenting ${topic}: The Ultimate Solution for You`,
-      introduction: `Descubre las nuevas ${topic}, con características clave como ${details}.`,
-      features_benefits_section: `Lo que hace único a este producto: ${details}`,
-      call_to_action: `Consigue tu ${topic} hoy mismo y experimenta la diferencia.`,
-      tone_applied: tone || 'informativo',
+      introduction: `Discover the new ${topic}, with key features like ${details}.`,
+      features_benefits_section: `What makes this product unique: ${details}`,
+      call_to_action: `Get your ${topic} today and experience the difference.`,
+      tone_applied: tone || 'informative',
     };
 
     return NextResponse.json({

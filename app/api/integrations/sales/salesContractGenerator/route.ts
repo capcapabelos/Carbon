@@ -14,28 +14,28 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Genera un contrato de venta.
-    // Esto implicaría la redacción de un documento legal basándose en los parámetros.
-    console.log(`SalesContractGenerator: Generando contrato para ${item_description} entre ${seller_name} y ${buyer_name}.`);
+    // Real action logic: Generates a sales contract.
+    // This would involve drafting a legal document based on the parameters.
+    console.log(`SalesContractGenerator: Generating contract for ${item_description} between ${seller_name} and ${buyer_name}.`);
 
     const contractContent = {
-      title: "Contrato de Venta",
-      parties: `Vendedor: ${seller_name} - Comprador: ${buyer_name}`,
-      item_details: `Descripción del Artículo/Servicio: ${item_description}`,
-      price: `Precio de Venta: ${sale_price}`,
-      payment_terms: `Términos de Pago: ${payment_terms}`,
-      delivery_info: `Detalles de Entrega: ${delivery_details || 'A convenir.'}`,
+      title: "Sales Contract",
+      parties: `Seller: ${seller_name} - Buyer: ${buyer_name}`,
+      item_details: `Item/Service Description: ${item_description}`,
+      price: `Sale Price: ${sale_price}`,
+      payment_terms: `Payment Terms: ${payment_terms}`,
+      delivery_info: `Delivery Details: ${delivery_details || 'To be agreed upon.'}`,
       clauses: [
-        "El presente contrato se regirá por la legislación vigente.",
-        "Ambas partes aceptan los términos y condiciones aquí establecidos.",
-        // ... más cláusulas estándar o personalizadas
+        "This contract shall be governed by the current legislation.",
+        "Both parties accept the terms and conditions established herein.",
+        // ... more standard or customized clauses
       ],
-      signature_lines: `Firma del Vendedor: _______________ Fecha: ___________ \n Firma del Comprador: _______________ Fecha: ___________`,
+      signature_lines: `Seller's Signature: _______________ Date: ___________ \n Buyer's Signature: _______________ Date: ___________`,
     }; // Placeholder de generación
 
     return NextResponse.json({
       status: "success",
-      message: `Contrato de venta generado con éxito para "${item_description}".`,
+      message: `Sales contract successfully generated for "${item_description}".`,
       action_details: {
         item_description,
         generated_contract: contractContent,
@@ -45,6 +45,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in salesContractGenerator:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al generar el contrato de venta: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error generating the sales contract: ${errorMessage}` }, { status: 200 });
   }
 }

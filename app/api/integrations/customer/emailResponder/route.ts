@@ -19,29 +19,29 @@ export async function POST(req: NextRequest) {
     // and formulate a personalized response in the desired tone.
     console.log(`CustomerEmailResponder: Generating email response for user ${userId} with content: "${email_content.substring(0, 50)}...".`);
 
-    let generatedResponseSubject = 'Re: Su Consulta';
+    let generatedResponseSubject = 'Re: Your Inquiry';
     let generatedResponseBody = '';
 
     if (response_tone === 'profesional') {
-      generatedResponseBody = `Estimado/a cliente,\n\nAgradecemos su correo. En relación a su consulta: "${email_content.substring(0, 50)}...", le informamos lo siguiente:\n\n`;
+      generatedResponseBody = `Dear Customer,\n\nThank you for your email. Regarding your inquiry: "${email_content.substring(0, 50)}...", we inform you of the following:\n\n`;
     } else if (response_tone === 'empático') {
-      generatedResponseBody = `¡Hola! Entendemos su situación respecto a: "${email_content.substring(0, 50)}...". Estamos aquí para apoyarle.\n\n`;
+      generatedResponseBody = `Hello! We understand your situation regarding: "${email_content.substring(0, 50)}...". We are here to support you.\n\n`;
     } else { // Default or 'directo'
-      generatedResponseBody = `Sobre su email: "${email_content.substring(0, 50)}...", esto es lo que necesita saber:\n\n`;
+      generatedResponseBody = `Regarding your email: "${email_content.substring(0, 50)}...", this is what you need to know:\n\n`;
     }
 
     if (key_points_to_address && key_points_to_address.length > 0) {
-      generatedResponseBody += `Hemos abordado los siguientes puntos:\n`;
+      generatedResponseBody += `We have addressed the following points:\n`;
       key_points_to_address.forEach((point: string) => {
-        generatedResponseBody += `- ${point}: [Respuesta sobre este punto]\n`;
+        generatedResponseBody += `- ${point}: [Answer regarding this point]\n`;
       });
     } else {
-      generatedResponseBody += `[Respuesta generada automáticamente basada en el contenido del email].`;
+      generatedResponseBody += `[Automatically generated response based on email content].`;
     }
 
     const emailResponse = {
       subject: generatedResponseSubject,
-      body: generatedResponseBody + `\n\nSaludos cordiales,\n[Tu Nombre/Equipo de Soporte]`,
+      body: generatedResponseBody + `\n\nKind regards,\n[Your Name/Support Team]`,
     };
 
     return NextResponse.json({

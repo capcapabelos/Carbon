@@ -14,24 +14,24 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Calcula ganancias y pérdidas.
-    console.log(`ProfitLossCalculator: Calculando ganancias y pérdidas para el usuario ${userId} para el período: "${period_description || 'no especificado'}".`);
+    // Real action logic: Calculates profit and loss.
+    console.log(`ProfitLossCalculator: Calculating profit and loss for user ${userId} for period: "${period_description || 'not specified'}".`);
 
     const netProfitOrLoss = total_revenue - total_expenses;
-    const resultType = netProfitOrLoss >= 0 ? 'Ganancia' : 'Pérdida';
+    const resultType = netProfitOrLoss >= 0 ? 'Profit' : 'Loss';
 
     const calculationResult = {
-      period: period_description || 'Período no especificado',
+      period: period_description || 'Unspecified Period',
       total_revenue: total_revenue.toFixed(2),
       total_expenses: total_expenses.toFixed(2),
       net_profit_or_loss: netProfitOrLoss.toFixed(2),
       result_type: resultType,
-      notes: `Para el período "${period_description || 'dado'}", la empresa experimentó una ${resultType}.`,
+      notes: `For the "${period_description || 'given'}" period, the company experienced a ${resultType}.`,
     };
 
     return NextResponse.json({
       status: "success",
-      message: `Cálculo de ganancias y pérdidas completado con éxito.`,
+      message: `Profit and loss calculation completed successfully.`,
       action_details: {
         calculation_result: calculationResult,
       }
@@ -40,6 +40,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in profitLossCalculator:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al calcular ganancias y pérdidas: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error calculating profit and loss: ${errorMessage}` }, { status: 200 });
   }
 }

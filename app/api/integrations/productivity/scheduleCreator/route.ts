@@ -24,15 +24,15 @@ export async function POST(req: NextRequest) {
       task_name: task.name,
       estimated_time: `${task.duration_minutes} min`,
       priority: task.priority,
-      scheduled_day: `Día ${index + 1} del plan`, // Simplified scheduling for mock
-      notes: task.due_date ? `Fecha límite: ${task.due_date}.` : '',
+      scheduled_day: `Day ${index + 1} of the plan`, // Simplified scheduling for mock
+      notes: task.due_date ? `Deadline: ${task.due_date}.` : '',
     }));
 
     const scheduleOverview = {
       start_date: start_date || new Date().toISOString().split('T')[0],
       daily_hours: daily_work_hours || 8,
       scheduled_tasks: scheduledItems,
-      recommendation: "Prioriza las tareas de alta importancia y sé flexible con tu tiempo.",
+      recommendation: "Prioritize high-importance tasks and be flexible with your time.",
     };
 
     return NextResponse.json({

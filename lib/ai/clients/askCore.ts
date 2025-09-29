@@ -1225,7 +1225,7 @@ export async function askCoreAI({
 
             } else {
                 const content = initialNonStreamingCompletion.choices[0]?.message?.content?.trim() ?? '';
-                console.log("✅ Respuesta normal del LLM (NO streameada):", content);
+                console.log("✅Normal LLM Response (NOT streamed):", content);
                 return content;
             }
         }

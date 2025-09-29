@@ -1,3 +1,4 @@
+// app/api/integrations/social/socialMediaStrategy/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(req: NextRequest) {
@@ -13,43 +14,43 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Crea un calendario de contenido para redes sociales.
+    // Real action logic: Creates a social media content calendar.
     const strategy = {
-      platforms: platforms.join(', '), // Unimos las plataformas en un string
-      content_pillars: content_pillars.join(', '), // Unimos los pilares en un string
+      platforms: platforms.join(', '), // We join the platforms into a string
+      content_pillars: content_pillars.join(', '), // We join the content pillars into a string
       publishing_frequency: frequency_per_platform,
-      target_audience_description: target_audience || 'clientes potenciales',
+      target_audience_description: target_audience || 'potential customers',
       sample_content_calendar: [
-        { week: 1, theme: content_pillars[0], posts: `[${platforms[0]}: Post educativo], [${platforms[1]}: Reel de entretenimiento]` },
-        { week: 2, theme: content_pillars[1], posts: `[${platforms[0]}: Pregunta a la comunidad], [${platforms[1]}: Testimonio de cliente]` },
-        // ... más semanas
+        { week: 1, theme: content_pillars[0], posts: `[${platforms[0]}: Educational Post], [${platforms[1]}: Entertainment Reel]` },
+        { week: 2, theme: content_pillars[1], posts: `[${platforms[0]}: Question to the Community], [${platforms[1]}: Client Testimonial]` },
+        // ... more weeks
       ],
-      tips: 'Ajusta según el rendimiento. Analiza métricas regularmente.',
+      tips: 'Adjust based on performance. Analyze metrics regularly.',
     };
 
-    // Construir la cadena de texto de la estrategia completa
-    let generatedStrategyText = `**Resumen de la Estrategia:**\n- Plataformas: ${strategy.platforms}\n- Pilares de Contenido: ${strategy.content_pillars}\n- Frecuencia: ${strategy.publishing_frequency}\n- Audiencia: ${strategy.target_audience_description}\n\n**Calendario de Contenido de Ejemplo:**\n`;
+    // Build the complete strategy text string
+    let generatedStrategyText = `**Strategy Summary:**\n- Platforms: ${strategy.platforms}\n- Content Pillars: ${strategy.content_pillars}\n- Frequency: ${strategy.publishing_frequency}\n- Audience: ${strategy.target_audience_description}\n\n**Sample Content Calendar:**\n`;
     strategy.sample_content_calendar.forEach(item => {
-      generatedStrategyText += `- Semana ${item.week}: Tema '${item.theme}'. Publicaciones: ${item.posts}\n`;
+      generatedStrategyText += `- Week ${item.week}: Topic '${item.theme}'. Posts: ${item.posts}\n`;
     });
-    generatedStrategyText += `\nConsejos: ${strategy.tips}`;
+    generatedStrategyText += `\nTips: ${strategy.tips}`;
 
-    // ✅ CORRECCIÓN CLAVE: Devolver los datos con el formato que el modal espera.
+    // ✅ KEY CORRECTION: Return the data in the format the modal expects.
     return NextResponse.json({
       status: "success",
-      message: `Estrategia de redes sociales y calendario de contenido generados con éxito.`,
+      message: `Social media strategy and content calendar successfully generated.`,
       action_details: {
-        strategyType: `Estrategia de Redes Sociales`, // Valor fijo o basado en el prompt
-        business: 'Mi marca de ropa deportiva, "Athlefit"', // Ejemplo, podría ser extraído del prompt
-        objective: 'Aumentar el engagement', // Ejemplo, podría ser extraído del prompt
-        targetAudience: target_audience, // Se rellena si está presente
-        generatedStrategy: generatedStrategyText, // Este es el campo clave con la estrategia completa
+        strategyType: `Social Media Strategy`, // Fixed value or based on the prompt
+        business: 'My sportswear brand, "Athlefit"', // Example, could be extracted from the prompt
+        objective: 'Increase engagement', // Example, could be extracted from the prompt
+        targetAudience: target_audience, // Is filled if present
+        generatedStrategy: generatedStrategyText, // This is the key field with the complete strategy
       }
     }, { status: 200 });
 
   } catch (error: any) {
     console.error('Error in socialMediaStrategy:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al generar la estrategia de redes sociales: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error generating the social media strategy: ${errorMessage}` }, { status: 200 });
   }
 }

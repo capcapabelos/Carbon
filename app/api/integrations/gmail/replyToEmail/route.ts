@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
 
     if (fetchError || !connectionData || !connectionData.access_token) {
       console.error(`Gmail connection not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "Gmail integration not connected for this user or tokens missing. Por favor, conecta tu cuenta de Gmail." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "Gmail integration not connected for this user or tokens missing. Please connect your Gmail account." }, { status: 200 });
     }
 
     let { access_token, refresh_token, expires_at, profile_email } = connectionData;
@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
     const needsRefresh = refresh_token && (!currentExpiresAt || currentExpiresAt.getTime() < Date.now() + (5 * 60 * 1000));
 
     if (needsRefresh) {
-      console.log('Gmail access token expirado o a punto de expirar, intentando refrescar...');
+      console.log('Gmail access token expired or about to expire, attempting to refresh...');
       try {
         const { accessToken: newAccessToken, expiresAt: newExpiresAt } = await refreshAccessToken('gmail', refresh_token);
         if (newAccessToken && newExpiresAt) {
@@ -50,13 +50,13 @@ export async function POST(req: NextRequest) {
               updated_at: new Date().toISOString(),
               connection_status: 'connected',
             });
-          console.log('Token de Gmail refrescado y actualizado en DB.');
+          console.log('Gmail token refreshed and updated in DB.');
         } else {
-          console.warn('Fallo al obtener nuevo token de Gmail después del refresco.');
-          return NextResponse.json({ status: "error", message: "Failed to refresh Gmail access token. Por favor, reautentica tu cuenta de Gmail." }, { status: 403 });
+          console.warn('Failed to get new Gmail token after refresh.');
+          return NextResponse.json({ status: "error", message: "Failed to refresh Gmail access token. Please re-authenticate your Gmail account." }, { status: 403 });
         }
       } catch (refreshErr: any) {
-        console.error('Error durante el refresco del token de Gmail:', refreshErr);
+        console.error('Error during Gmail token refresh:', refreshErr);
         await db.collection('api_connections')
           .doc(`${userId}_gmail`)
           .update({
@@ -67,7 +67,7 @@ export async function POST(req: NextRequest) {
             error: 'Failed to refresh token. Please re-authenticate.',
             updated_at: new Date().toISOString(),
           });
-        return NextResponse.json({ status: "error", message: `Failed to refresh Gmail access token: ${refreshErr.message}. Por favor, reautentiza tu cuenta de Gmail.` }, { status: 403 });
+        return NextResponse.json({ status: "error", message: `Failed to refresh Gmail access token: ${refreshErr.message}. Please re-authenticate your Gmail account.` }, { status: 403 });
       }
     }
 
@@ -82,30 +82,30 @@ export async function POST(req: NextRequest) {
 
     let actualEmailId = email_id; // Variable para almacenar el ID real del correo
 
-    // ⭐⭐⭐ MODIFICACIÓN CLAVE: Manejar 'latest' como email_id ⭐⭐⭐
+    // ⭐⭐⭐ KEY MODIFICATION: Handle 'latest' as email_id ⭐⭐⭐
     if (email_id === 'latest') {
-      console.log('Intentando obtener el ID del correo más reciente para la respuesta...');
-      // Usar la misma lógica de listEmails para obtener el último mensaje
+      console.log('Attempting to get the ID of the latest email for the reply...');
+      // Use the same logic as listEmails to get the latest message
       const listRes = await gmail.users.messages.list({ userId: 'me', maxResults: 1, q: 'in:inbox' }); // Añadir 'in:inbox' para asegurar que busca en la bandeja de entrada
       if (listRes.data.messages && listRes.data.messages.length > 0) {
         actualEmailId = listRes.data.messages[0].id;
-        console.log(`Obtenido ID del correo más reciente: ${actualEmailId}`);
+        console.log(`Latest email ID retrieved: ${actualEmailId}`);
       } else {
-        return NextResponse.json({ status: "error", message: "No se encontraron correos recientes en la bandeja de entrada para responder." }, { status: 200 });
+        return NextResponse.json({ status: "error", message: "No recent emails found in the inbox to reply to." }, { status: 200 });
       }
     }
-    // ⭐⭐⭐ FIN MODIFICACIÓN CLAVE ⭐⭐⭐
+    // ⭐⭐⭐ END KEY MODIFICATION ⭐⭐⭐
 
-    // Obtener el mensaje original para extraer threadId y headers para la respuesta
+    // Get the original message to extract threadId and headers for the reply
     const originalMessage = await gmail.users.messages.get({
       userId: 'me',
       id: actualEmailId, // Usamos el ID real aquí
-      format: 'metadata', // metadata es suficiente para headers
+      format: 'metadata', // metadata is sufficient for headers
     });
 
     const originalHeaders = originalMessage.data.payload?.headers;
     if (!originalHeaders) {
-      return NextResponse.json({ status: "error", message: "No se pudieron obtener las cabeceras del mensaje original para la respuesta." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "Could not retrieve headers of the original message for the reply." }, { status: 200 });
     }
 
     const originalFrom = originalHeaders.find(h => h.name === 'From')?.value || '';
@@ -140,7 +140,7 @@ export async function POST(req: NextRequest) {
         replyTo = [originalSenderEmail];
     }
     
-    // Asegurarse de que el asunto de respuesta comience con "Re:"
+    // Ensure the reply subject starts with "Re:"
     const replySubject = originalSubject.startsWith('Re:') ? originalSubject : `Re: ${originalSubject}`;
 
     const emailLines: string[] = [];
@@ -150,12 +150,12 @@ export async function POST(req: NextRequest) {
 
     emailLines.push(`Subject: =?utf-8?B?${Buffer.from(replySubject).toString('base64')}?=`);
     emailLines.push('MIME-Version: 1.0');
-    emailLines.push('Content-Type: text/html; charset=UTF-8'); // Usar text/html para mejor formato
+    emailLines.push('Content-Type: text/html; charset=UTF-8'); // Use text/html for better formatting
     emailLines.push('Content-Transfer-Encoding: base64');
     emailLines.push(`In-Reply-To: <${actualEmailId}>`); // Usamos el ID real aquí
     emailLines.push(`References: ${originalReferences} <${actualEmailId}>`); // Usamos el ID real aquí
     emailLines.push('');
-    // Codificar el cuerpo en base64
+    // Encode the body in base64
     emailLines.push(Buffer.from(body).toString('base64'));
 
     const rawMessage = emailLines.join('\r\n');
@@ -169,14 +169,14 @@ export async function POST(req: NextRequest) {
       userId: 'me',
       requestBody: {
         raw: encodedMessage,
-        threadId: originalMessage.data.threadId, // Asociar la respuesta al hilo original
+        threadId: originalMessage.data.threadId, // Associate the reply with the original thread
       },
     });
 
-    console.log(`✅ Respuesta enviada con éxito al correo ID ${actualEmailId} para el usuario ${userId}`);
+    console.log(`✅ Reply sent successfully to email ID ${actualEmailId} for user ${userId}`);
     return NextResponse.json({
       status: "success",
-      message: `Respuesta enviada con éxito al correo ID ${actualEmailId}.`,
+      message: `Reply sent successfully to email ID ${actualEmailId}.`,
       action_details: {
         replied_to_email_id: actualEmailId,
         reply_subject: replySubject,
@@ -187,7 +187,7 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error(`Error replying to Gmail email ID ${email_id}:`, error);
     const errorMessage = error.response?.data?.error?.message || error.message || 'Unknown error during Gmail reply.';
-    return NextResponse.json({ status: "error", message: `Error al responder al correo electrónico de Gmail: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error replying to Gmail email: ${errorMessage}` }, { status: 200 });
   }
 }
 

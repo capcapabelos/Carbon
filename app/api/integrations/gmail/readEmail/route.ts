@@ -21,14 +21,14 @@ export async function GET(req: NextRequest) {
   try {
     const { data: connectionData, error: fetchError } = await supabase
       .from('api_connections')
-      .select('access_token, refresh_token, expires_at') // No necesitamos profile_email aquí
+      .select('access_token, refresh_token, expires_at') // We don't need profile_email here
       .eq('user_id', userId)
       .eq('service_type', 'gmail')
       .single();
     
     if (fetchError || !connectionData || !connectionData.access_token) {
       console.error(`Gmail connection not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "Gmail integration not connected for this user or tokens missing. Por favor, conecta tu cuenta de Gmail." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "Gmail integration not connected for this user or tokens missing. Please connect your Gmail account." }, { status: 200 });
     }
 
     let { access_token, refresh_token, expires_at } = connectionData;
@@ -37,7 +37,7 @@ export async function GET(req: NextRequest) {
     const needsRefresh = refresh_token && (!currentExpiresAt || currentExpiresAt.getTime() < Date.now() + (5 * 60 * 1000));
 
     if (needsRefresh) {
-      console.log('Gmail access token expirado o a punto de expirar, intentando refrescar...');
+      console.log('Gmail access token expired or about to expire, attempting to refresh...');
       try {
         const { accessToken: newAccessToken, expiresAt: newExpiresAt } = await refreshAccessToken('gmail', refresh_token);
         if (newAccessToken && newExpiresAt) {
@@ -51,13 +51,13 @@ export async function GET(req: NextRequest) {
               updated_at: new Date().toISOString(),
               connection_status: 'connected',
             });
-          console.log('Token de Gmail refrescado y actualizado en DB.');
+          console.log('Gmail token refreshed and updated in DB.');
         } else {
-          console.warn('Fallo al obtener nuevo token de Gmail después del refresco.');
-          return NextResponse.json({ status: "error", message: "Failed to refresh Gmail access token. Por favor, reautentica tu cuenta de Gmail." }, { status: 403 });
+          console.warn('Failed to get new Gmail token after refresh.');
+          return NextResponse.json({ status: "error", message: "Failed to refresh Gmail access token. Please re-authenticate your Gmail account." }, { status: 403 });
         }
       } catch (refreshErr: any) {
-        console.error('Error durante el refresco del token de Gmail:', refreshErr);
+        console.error('Error during Gmail token refresh:', refreshErr);
         await db.collection('api_connections')
           .doc(`${userId}_gmail`)
           .update({
@@ -68,7 +68,7 @@ export async function GET(req: NextRequest) {
             error: 'Failed to refresh token. Please re-authenticate.',
             updated_at: new Date().toISOString(),
           });
-        return NextResponse.json({ status: "error", message: `Failed to refresh Gmail access token: ${refreshErr.message}. Por favor, reautentiza tu cuenta de Gmail.` }, { status: 403 });
+        return NextResponse.json({ status: "error", message: `Failed to refresh Gmail access token: ${refreshErr.message}. Please re-authenticate your Gmail account.` }, { status: 403 });
       }
     }
 
@@ -114,7 +114,7 @@ export async function GET(req: NextRequest) {
 
     const bodyContent = getMessageBody(message.payload);
 
-    console.log(`✅ Correo ID ${emailId} leído con éxito para el usuario ${userId}`);
+    console.log(`✅ Email ID ${emailId} successfully read for user ${userId}`);
     return NextResponse.json({
       status: "success",
       id: message.id,
@@ -128,6 +128,6 @@ export async function GET(req: NextRequest) {
   } catch (error: any) {
     console.error(`Error reading Gmail email ID ${emailId}:`, error);
     const errorMessage = error.response?.data?.error?.message || error.message || 'Unknown error during Gmail read.';
-    return NextResponse.json({ status: "error", message: `Error al leer correo electrónico de Gmail: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error reading Gmail email: ${errorMessage}` }, { status: 200 });
   }
 }

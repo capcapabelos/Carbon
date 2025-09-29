@@ -14,31 +14,31 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Crea correos de reenganche para carritos de compra abandonados.
-    console.log(`AbandonedCartEmailGenerator: Creando email de carrito abandonado para el producto: "${product_name}" para el usuario ${userId}.`);
+    // Real action logic: Creates re-engagement emails for abandoned shopping carts.
+    console.log(`AbandonedCartEmailGenerator: Creating abandoned cart email for product: "${product_name}" for user ${userId}.`);
 
-    let subject = `¡No te olvides de tu ${product_name}!`;
-    let body = `Hola [Nombre Cliente],\n\nNotamos que dejaste "${product_name}" en tu carrito. ¡Está esperándote!`;
-    let cta = 'Completa tu compra ahora';
+    let subject = `Don't forget your ${product_name}!`;
+    let body = `Hello [Client Name],\n\nWe noticed you left "${product_name}" in your cart. It's waiting for you!`;
+    let cta = 'Complete your purchase now';
 
     if (discount_offer) {
-      subject = `¡Un regalo para tu ${product_name} en el carrito!`;
-      body += ` Además, queremos ofrecerte ${discount_offer} para que no te lo pienses más.`;
+      subject = `A gift for your ${product_name} in the cart!`;
+      body += ` Additionally, we want to offer you ${discount_offer} so you don't hesitate any longer.`;
     }
     if (urgency_factor) {
-      body += ` ¡Esta oferta expira pronto!`;
+      body += ` This offer expires soon!`;
     }
 
     const abandonedCartEmail = {
       subject: subject,
       body: body,
       call_to_action: cta,
-      notes: "El objetivo es recordar al cliente y ofrecer un incentivo si es necesario.",
-    }; // Placeholder para la generación de contenido
+      notes: "The goal is to remind the customer and offer an incentive if necessary.",
+    }; // Placeholder for content generation
 
     return NextResponse.json({
       status: "success",
-      message: `Correo de carrito abandonado para "${product_name}" generado con éxito.`,
+      message: `Abandoned cart email for "${product_name}" successfully generated.`,
       action_details: {
         product_name,
         generated_email: abandonedCartEmail,
@@ -48,6 +48,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in abandonedCartEmailGenerator:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al generar el correo de carrito abandonado: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error generating the abandoned cart email: ${errorMessage}` }, { status: 200 });
   }
 }

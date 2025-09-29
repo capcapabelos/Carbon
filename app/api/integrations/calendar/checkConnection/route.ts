@@ -1,9 +1,9 @@
 // app/api/integrations/calendar/checkConnection/route.ts
 import { NextResponse } from 'next/server';
-import { google } from 'googleapis'; // Importa googleapis
-import { db, supabase } from '@/lib/token-db'; // Tu cliente de Supabase
-import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; // Tu función para refrescar tokens
-import { getCalendarOAuthClient } from '@/lib/google-auth'; // Tu función para obtener el cliente OAuth de Calendar
+import { google } from 'googleapis'; // Import googleapis
+import { db, supabase } from '@/lib/token-db'; // Your Supabase client
+import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; // Your function to refresh tokens
+import { getCalendarOAuthClient } from '@/lib/google-auth'; // Your function to get the Calendar OAuth client
 
 export async function GET(req: Request) {
   const userId = req.headers.get('X-User-Id');
@@ -12,7 +12,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    // 1. Obtener los tokens de Google Calendar del usuario desde Supabase
+    // 1. Get the user's Google Calendar tokens from Supabase
     const { data: connectionData, error: fetchError } = await supabase
       .from('api_connections')
       .select('access_token, refresh_token, expires_at')
@@ -31,7 +31,7 @@ export async function GET(req: Request) {
       return NextResponse.json({ status: "error", message: "Google Calendar access or refresh token is missing." }, { status: 200 });
     }
 
-    // 2. Comprobar si el token necesita ser refrescado
+    // 2. Check if the token needs to be refreshed
     const now = Date.now();
     const expiryTime = expires_at ? new Date(expires_at).getTime() : 0;
     const FIVE_MINUTES_IN_MS = 5 * 60 * 1000;
@@ -44,7 +44,7 @@ export async function GET(req: Request) {
         access_token = refreshed.accessToken;
         expires_at = refreshed.expiresAt.toISOString();
 
-        // Actualizar Supabase con el nuevo access_token y expires_at
+        // Update Supabase with the new access_token and expires_at
         await db.collection('api_connections').doc(`${userId}_calendar`).update({
           access_token: access_token,
           expires_at: expires_at,
@@ -66,24 +66,25 @@ export async function GET(req: Request) {
       }
     }
 
-    // 3. Inicializar el cliente de Google Calendar con el token válido
+    // 3. Initialize the Google Calendar client with the valid token
     const oauth2Client = getCalendarOAuthClient();
     oauth2Client.setCredentials({ access_token: access_token });
     const calendar = google.calendar({ version: 'v3', auth: oauth2Client });
 
-    // 4. Realizar una llamada simple a la API de Calendar para verificar el token
-    // Listar calendarios es una buena forma de verificar.
+    // 4. Make a simple call to the Calendar API to verify the token
+    // Listing calendars is a good way to verify.
     await calendar.calendarList.list({ minAccessRole: 'owner' });
 
-    // Si la llamada es exitosa, la conexión es válida
+    // If the call is successful, the connection is valid
     return NextResponse.json({ status: "success", message: "Conexión con Google Calendar activa. ¡Listo para planificar tus eventos!" }, { status: 200 });
 
   } catch (e: any) {
     console.error(`Error checking Google Calendar connection for user ${userId}:`, e.message);
+    // If there is an error, the token is likely invalid or expired.
     await db.collection('api_connections').doc(`${userId}_calendar`).update({
       connection_status: 'error',
       error: e.message,
-      access_token: null,
+      access_token: null, // Invalidate the token
       expires_at: null,
       updated_at: new Date().toISOString(),
     });

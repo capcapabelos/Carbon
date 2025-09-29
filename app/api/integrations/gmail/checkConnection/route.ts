@@ -1,9 +1,9 @@
 // app/api/integrations/gmail/checkConnection/route.ts
 import { NextResponse } from 'next/server';
-import { google } from 'googleapis'; // Importa googleapis
-import { db, supabase } from '@/lib/token-db'; // Tu cliente de Supabase
-import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; // Tu función para refrescar tokens
-import { getGmailOAuthClient } from '@/lib/google-auth'; // Tu función para obtener el cliente OAuth de Gmail
+import { google } from 'googleapis'; // Import googleapis
+import { db, supabase } from '@/lib/token-db'; // Your Supabase client
+import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; // Your function to refresh tokens
+import { getGmailOAuthClient } from '@/lib/google-auth'; // Your function to get the Gmail OAuth client
 
 export async function GET(req: Request) {
   const userId = req.headers.get('X-User-Id');
@@ -12,7 +12,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    // 1. Obtener los tokens de Gmail del usuario desde Supabase
+    // 1. Get the user's Gmail tokens from Supabase
     const { data: connectionData, error: fetchError } = await supabase
       .from('api_connections')
       .select('access_token, refresh_token, expires_at')
@@ -31,7 +31,7 @@ export async function GET(req: Request) {
       return NextResponse.json({ status: "error", message: "Gmail access or refresh token is missing." }, { status: 200 });
     }
 
-    // 2. Comprobar si el token necesita ser refrescado
+    // 2. Check if the token needs to be refreshed
     const now = Date.now();
     const expiryTime = expires_at ? new Date(expires_at).getTime() : 0;
     const FIVE_MINUTES_IN_MS = 5 * 60 * 1000;
@@ -44,7 +44,7 @@ export async function GET(req: Request) {
         access_token = refreshed.accessToken;
         expires_at = refreshed.expiresAt.toISOString();
 
-        // Actualizar Supabase con el nuevo access_token y expires_at
+        // Update Supabase with the new access_token and expires_at
         await db.collection('api_connections').doc(`${userId}_gmail`).update({
           access_token: access_token,
           expires_at: expires_at,
@@ -66,24 +66,25 @@ export async function GET(req: Request) {
       }
     }
 
-    // 3. Inicializar el cliente de Gmail con el token válido
+    // 3. Initialize the Gmail client with the valid token
     const oauth2Client = getGmailOAuthClient();
     oauth2Client.setCredentials({ access_token: access_token });
     const gmail = google.gmail({ version: 'v1', auth: oauth2Client });
 
-    // 4. Realizar una llamada simple a la API de Gmail para verificar el token
-    // Obtener el perfil del usuario es una buena forma de verificar.
+    // 4. Make a simple call to the Gmail API to verify the token
+    // Getting the user's profile is a good way to verify.
     await gmail.users.getProfile({ userId: 'me' });
 
-    // Si la llamada es exitosa, la conexión es válida
+    // If the call is successful, the connection is valid
     return NextResponse.json({ status: "success", message: "Conexión con Gmail activa. ¡Listo para gestionar tu correo!" }, { status: 200 });
 
   } catch (e: any) {
     console.error(`Error checking Gmail connection for user ${userId}:`, e.message);
+    // If there is an error, the token is likely invalid or expired.
     await db.collection('api_connections').doc(`${userId}_gmail`).update({
       connection_status: 'error',
       error: e.message,
-      access_token: null,
+      access_token: null, // Invalidate the token
       expires_at: null,
       updated_at: new Date().toISOString(),
     });

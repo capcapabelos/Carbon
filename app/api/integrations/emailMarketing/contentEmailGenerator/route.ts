@@ -14,22 +14,22 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Genera correos educativos o informativos para suscriptores.
-    console.log(`ContentEmailGenerator: Generando correo de contenido sobre "${topic}" para el usuario ${userId}.`);
+    // Real action logic: Generates educational or informative emails for subscribers.
+    console.log(`ContentEmailGenerator: Generating content email about "${topic}" for user ${userId}.`);
 
     const emailContent = {
-      subject: `[Contenido de Valor] Todo lo que necesitas saber sobre ${topic}`,
-      greeting: "Hola [Nombre Suscriptor],",
-      body: `Hoy queremos profundizar en el tema de "${topic}". Hemos preparado una guía con los puntos clave que te ayudarán a entenderlo mejor:\n\n` +
+      subject: `[Valuable Content] Everything you need to know about ${topic}`,
+      greeting: "Hello [Subscriber Name],",
+      body: `Today we want to dive deep into the topic of "${topic}". We've prepared a guide with key points that will help you understand it better:\n\n` +
             key_learnings.map((learning: string) => `- ${learning}`).join('\n') +
-            `\n\nEsperamos que este contenido te sea de gran utilidad.`,
-      call_to_action_text: call_to_action || 'Explorar más',
-      closing: "Saludos,\nEl equipo de [Tu Marca]",
-    }; // Placeholder para la generación de contenido
+            `\n\nWe hope this content is very useful to you.`,
+      call_to_action_text: call_to_action || 'Explore more',
+      closing: "Regards,\nThe [Your Brand] Team",
+    }; // Placeholder for content generation
 
     return NextResponse.json({
       status: "success",
-      message: `Correo de contenido sobre "${topic}" generado con éxito.`,
+      message: `Content email about "${topic}" successfully generated.`,
       action_details: {
         topic,
         generated_email: emailContent,
@@ -39,6 +39,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in contentEmailGenerator:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al generar el correo de contenido: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error generating the content email: ${errorMessage}` }, { status: 200 });
   }
 }

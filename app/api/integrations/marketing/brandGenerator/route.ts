@@ -14,19 +14,19 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Genera un nombre de marca y visión.
-    console.log(`BrandGenerator: Generando marca para "${product_service_description}" con audiencia "${target_audience}".`);
+    // Real action logic: Generates a brand name and vision.
+    console.log(`BrandGenerator: Generating brand for "${product_service_description}" with audience "${target_audience}".`);
 
     const generatedBrandConcept = {
-      brand_name: `Innovate ${product_service_description.split(' ')[0]}`, // Placeholder: Lógica real sería más compleja
-      slogan: `La ${product_service_description.split(' ')[0]} para ${target_audience}.`,
-      vision_statement: `Nuestra visión es ser líderes en ${product_service_description} para ${target_audience}, con un enfoque en ${desired_vibe || 'calidad e innovación'}.`,
+      brand_name: `Innovate ${product_service_description.split(' ')[0]}`, // Placeholder: Real logic would be more complex
+      slogan: `The ${product_service_description.split(' ')[0]} for ${target_audience}.`,
+      vision_statement: `Our vision is to be leaders in ${product_service_description} for ${target_audience}, with a focus on ${desired_vibe || 'quality and innovation'}.`,
       keywords: ["innovación", "futuro", desired_vibe || "confianza"],
     }; // Placeholder
 
     return NextResponse.json({
       status: "success",
-      message: `Concepto de marca generado con éxito.`,
+      message: `Brand concept successfully generated.`,
       action_details: {
         product_service_description,
         target_audience,
@@ -37,6 +37,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in brandGenerator:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al generar la marca: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error generating the brand: ${errorMessage}` }, { status: 200 });
   }
 }

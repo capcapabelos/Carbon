@@ -12,13 +12,13 @@ export async function GET(req: Request) {
   }
 
   const { searchParams } = new URL(req.url);
-  const organizationUrn = searchParams.get('organization_urn'); // Espera un URN completo
+  const organizationUrn = searchParams.get('organization_urn'); // Expects a full URN
 
   if (!organizationUrn || typeof organizationUrn !== 'string' || !organizationUrn.startsWith('urn:li:organization:')) {
-    return NextResponse.json({ status: "error", message: "El URN de la organización de LinkedIn es obligatorio y debe tener el formato 'urn:li:organization:ID'." }, { status: 400 });
+    return NextResponse.json({ status: "error", message: "The LinkedIn organization URN is required and must be in the format 'urn:li:organization:ID'." }, { status: 400 });
   }
 
-  // Extraer el ID numérico si es necesario para el endpoint, aunque el URN completo se puede usar a veces.
+  // Extract the numeric ID if needed for the endpoint, although the full URN can sometimes be used.
   const organizationId = organizationUrn.split(':').pop();
 
   try {
@@ -31,14 +31,14 @@ export async function GET(req: Request) {
 
     if (fetchError || !connectionData || !connectionData.access_token) {
       console.error(`LinkedIn connection not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "No LinkedIn connection found for this user. Por favor, conecta LinkedIn." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "No LinkedIn connection found for this user. Please connect LinkedIn." }, { status: 200 });
     }
 
     const linkedInAccessToken = connectionData.access_token;
 
-    // Obtener detalles de la organización
+    // Get organization details
     const orgResponse = await axios.get(
-      `https://api.linkedin.com/v2/organizations/${organizationId}`, // Usamos el ID numérico para este endpoint
+      `https://api.linkedin.com/v2/organizations/${organizationId}`, // We use the numeric ID for this endpoint
       {
         headers: {
           'Authorization': `Bearer ${linkedInAccessToken}`,
@@ -46,37 +46,37 @@ export async function GET(req: Request) {
           'LinkedIn-Version': LINKEDIN_API_VERSION,
         },
         params: {
-            fields: 'id,localizedName,vanityName,organizationalPageUrl,followerCount' // Campos comunes
+            fields: 'id,localizedName,vanityName,organizationalPageUrl,followerCount' // Common fields
         }
       }
     );
 
     const orgData = orgResponse.data;
 
-    console.log(`Detalles de la organización LinkedIn ${organizationUrn} obtenidos exitosamente para usuario ${userId}.`);
+    console.log(`LinkedIn organization details for ${organizationUrn} successfully retrieved for user ${userId}.`);
 
     return NextResponse.json({
       status: "success",
-      message: `Detalles de la organización de LinkedIn (URN: ${organizationUrn}) obtenidos exitosamente.`,
+      message: `LinkedIn organization details (URN: ${organizationUrn}) successfully retrieved.`,
       organization: {
         id: orgData.id,
-        urn: `urn:li:organization:${orgData.id}`, // Re-construimos el URN
+        urn: `urn:li:organization:${orgData.id}`, // Reconstruct the URN
         name: orgData.localizedName,
-        vanityName: orgData.vanityName || null, // Nombre de URL personalizada (ej: linkedin.com/company/vanityName)
+        vanityName: orgData.vanityName || null, // Custom URL name (e.g., linkedin.com/company/vanityName)
         pageUrl: orgData.organizationalPageUrl || null,
         followerCount: orgData.followerCount || 0,
       },
     }, { status: 200 });
 
   } catch (e: any) {
-    console.error(`Error inesperado al obtener detalles de organización LinkedIn para user ${userId}:`, e.message || e.response?.data);
-    let errorMessage = `Error inesperado: ${e.message}. No se pudieron obtener los detalles de la organización LinkedIn.`;
+    console.error(`Unexpected error retrieving LinkedIn organization details for user ${userId}:`, e.message || e.response?.data);
+    let errorMessage = `Unexpected error: ${e.message}. Could not retrieve the LinkedIn organization details.`;
     if (e.response?.data?.error) {
-      errorMessage = `Error de la API de LinkedIn: ${e.response.data.error.message}`;
+      errorMessage = `LinkedIn API error: ${e.response.data.error.message}`;
       if (e.response.data.error.code === 'ACCESS_DENIED') {
-          errorMessage += ". Permisos insuficientes. Asegúrate de tener el scope 'r_organization_social'.";
+          errorMessage += ". Insufficient permissions. Ensure you have the 'r_organization_social' scope.";
       } else if (e.response.data.error.status === 404) {
-          errorMessage += ". Organización no encontrada o ID incorrecto.";
+          errorMessage += ". Organization not found or incorrect ID.";
       }
     }
     return NextResponse.json({ status: "error", message: errorMessage }, { status: 200 });

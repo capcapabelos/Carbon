@@ -14,12 +14,12 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Calcula márgenes y rentabilidad.
-    console.log(`MarginCalculator: Calculando márgenes para el usuario ${userId} con costo ${cost_price} y precio de venta ${selling_price}.`);
+    // Real action logic: Calculates margins and profitability.
+    console.log(`MarginCalculator: Calculating margins for user ${userId} with cost ${cost_price} and selling price ${selling_price}.`);
 
     const grossProfit = selling_price - cost_price;
     const grossMarginPercentage = (grossProfit / selling_price) * 100;
-    const profitRatio = grossProfit / cost_price; // ROI de un solo producto
+    const profitRatio = grossProfit / cost_price; // ROI of a single product
 
     const calculationResult = {
       cost_price: cost_price,
@@ -27,12 +27,12 @@ export async function POST(req: NextRequest) {
       gross_profit: grossProfit.toFixed(2),
       gross_margin_percentage: grossMarginPercentage.toFixed(2) + '%',
       profit_ratio_on_cost: profitRatio.toFixed(2),
-      notes: "Un margen bruto más alto indica mayor rentabilidad por venta.",
+      notes: "A higher gross margin indicates greater profitability per sale.",
     };
 
     return NextResponse.json({
       status: "success",
-      message: `Cálculo de márgenes completado con éxito.`,
+      message: `Margin calculation completed successfully.`,
       action_details: {
         calculation_result: calculationResult,
       }
@@ -41,6 +41,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in marginCalculator:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al calcular márgenes: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error calculating margins: ${errorMessage}` }, { status: 200 });
   }
 }

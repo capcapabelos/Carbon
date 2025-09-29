@@ -14,25 +14,25 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Crea una sección de preguntas frecuentes (FAQ).
-    // Esto implicaría usar un LLM para generar preguntas y respuestas basándose en
-    // el nombre del producto/marca, preguntas comunes y material fuente.
-    console.log(`FAQGenerator: Creando FAQs para "${product_or_brand_name}" para el usuario ${userId}.`);
+    // Real action logic: Creates a Frequently Asked Questions (FAQ) section.
+    // This would involve using an LLM to generate questions and answers based on
+    // the product/brand name, common questions, and source material.
+    console.log(`FAQGenerator: Creating FAQs for "${product_or_brand_name}" for user ${userId}.`);
 
     const generatedFAQs = [];
     const questionsToGenerate = num_questions || 5;
-    const materialSnippet = source_material ? source_material.substring(0, 100) + '...' : 'sin material de origen específico';
+    const materialSnippet = source_material ? source_material.substring(0, 100) + '...' : 'without specific source material';
 
-    // Placeholder para la generación de FAQs
+    // Placeholder for FAQ generation
     for (let i = 0; i < questionsToGenerate; i++) {
-      let question = common_questions && common_questions[i] ? common_questions[i] : `Pregunta Frecuente ${i + 1} sobre ${product_or_brand_name}`;
-      let answer = `Respuesta detallada a "${question}", basada en "${materialSnippet}".`;
+      let question = common_questions && common_questions[i] ? common_questions[i] : `Frequent Question ${i + 1} about ${product_or_brand_name}`;
+      let answer = `Detailed answer to "${question}", based on "${materialSnippet}".`;
       generatedFAQs.push({ question, answer });
     }
 
     return NextResponse.json({
       status: "success",
-      message: `Preguntas frecuentes (FAQ) generadas con éxito para "${product_or_brand_name}".`,
+      message: `Frequently Asked Questions (FAQ) successfully generated for "${product_or_brand_name}".`,
       action_details: {
         product_or_brand_name,
         generated_faqs: generatedFAQs,
@@ -42,6 +42,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in faqGenerator:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al generar las FAQs: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error generating the FAQs: ${errorMessage}` }, { status: 200 });
   }
 }

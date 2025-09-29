@@ -6,7 +6,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: "error", message: 'User ID missing. Authentication required.' }, { status: 401 });
   }
 
-  // Ahora esperamos solo los parámetros de entrada
+  // Now we only expect the input parameters
   const { 
     strategyType,
     business,
@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
     targetAudience
   } = await req.json();
 
-  // Las validaciones se mantienen igual
+  // Validations remain the same
   if (!business || !targetAudience || !objective) {
     return NextResponse.json({ 
       status: "error", 
@@ -23,54 +23,54 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // LÓGICA DE GENERACIÓN DE ESTRATEGIA CON IA
-    // Aquí es donde harías la llamada a un modelo de lenguaje (como GPT-4)
-    // para generar el texto de la estrategia en base a los inputs.
-    console.log(`MarketingStrategyGenerator: Generando estrategia para "${business}" con objetivo "${objective}".`);
+    // AI STRATEGY GENERATION LOGIC
+    // This is where you would make the call to a language model (like GPT-4)
+    // to generate the strategy text based on the inputs.
+    console.log(`MarketingStrategyGenerator: Generating strategy for "${business}" with objective "${objective}".`);
 
     const generatedStrategyContent = `
-      ### Estrategia de Marketing para "${business}"
+      ### Marketing Strategy for "${business}"
 
-      **Tipo de Estrategia:** ${strategyType || 'General'}
-      **Objetivo Principal:** ${objective}
-      **Audiencia Objetivo:** ${targetAudience}
+      **Strategy Type:** ${strategyType || 'General'}
+      **Primary Objective:** ${objective}
+      **Target Audience:** ${targetAudience}
 
       ---
       
-      #### 1. Resumen Ejecutivo
-      Esta estrategia se centra en...
+      #### 1. Executive Summary
+      This strategy focuses on...
 
-      #### 2. Tácticas
-      - **Marketing de Contenidos:** Crear un blog con artículos sobre...
-      - **Redes Sociales:** Lanzar campañas visuales en Instagram dirigidas a...
-      - **Email Marketing:** Implementar una secuencia de bienvenida para nuevos suscriptores con...
+      #### 2. Tactics
+      - **Content Marketing:** Create a blog with articles about...
+      - **Social Media:** Launch visual campaigns on Instagram targeting...
+      - **Email Marketing:** Implement a welcome sequence for new subscribers with...
       
-      #### 3. Canales y KPIs
-      - **Instagram:** Crecimiento del 15% en seguidores.
-      - **Sitio Web:** Aumento del 10% en el tráfico orgánico.
-    `; // Este es el texto que el LLM generaría.
+      #### 3. Channels and KPIs
+      - **Instagram:** 15% growth in followers.
+      - **Website:** 10% increase in organic traffic.
+    `; // This is the text the LLM would generate.
 
     const marketingStrategy = {
       objective: objective,
       target_audience: targetAudience,
-      generated_strategy: generatedStrategyContent, // ✅ El campo generado ahora se llena aquí
+      generated_strategy: generatedStrategyContent, // The generated field is now filled here
     };
 
     return NextResponse.json({
       status: "success",
-      message: `Estrategia de marketing generada con éxito para "${business}".`,
+      message: `Marketing strategy successfully generated for "${business}".`,
       action_details: {
         business,
         objective,
         targetAudience,
         strategyType,
-        generated_strategy: generatedStrategyContent, // ✅ Enviamos el contenido generado en el campo correcto
+        generated_strategy: generatedStrategyContent, // We send the generated content in the correct field
       }
     }, { status: 200 });
 
   } catch (error: any) {
     console.error('Error in marketingStrategyGenerator:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al generar la estrategia de marketing: ${errorMessage}` }, { status: 500 });
+    return NextResponse.json({ status: "error", message: `Error generating the marketing strategy: ${errorMessage}` }, { status: 500 });
   }
 }

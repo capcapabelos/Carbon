@@ -14,10 +14,10 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Pronostica ventas futuras.
-    // Esto implicaría analizar las tendencias en los datos históricos y aplicar
-    // modelos de pronóstico (ej. regresión lineal, series de tiempo).
-    console.log(`SalesForecaster: Pronosticando ventas para el período "${forecast_period}" para el usuario ${userId}.`);
+    // Real action logic: Forecasts future sales.
+    // This would involve analyzing trends in historical data and applying
+    // forecasting models (e.g., linear regression, time series).
+    console.log(`SalesForecaster: Forecasting sales for period "${forecast_period}" for user ${userId}.`);
 
     // Simple mock forecasting logic: average of historical data + small growth
     const totalHistoricalSales = historical_sales_data.reduce((sum: number, data: any) => sum + data.sales_amount, 0);
@@ -28,13 +28,13 @@ export async function POST(req: NextRequest) {
       historical_data_points: historical_sales_data.length,
       forecast_period: forecast_period,
       forecasted_sales_amount: forecastedSales.toFixed(2),
-      growth_assumptions_applied: growth_assumptions || 'Crecimiento moderado basado en el promedio histórico.',
-      notes: "Este es un pronóstico básico. Modelos más complejos pueden ofrecer mayor precisión.",
+      growth_assumptions_applied: growth_assumptions || 'Moderate growth based on historical average.',
+      notes: "This is a basic forecast. More complex models can offer greater accuracy.",
     };
 
     return NextResponse.json({
       status: "success",
-      message: `Pronóstico de ventas completado para el período "${forecast_period}".`,
+      message: `Sales forecast completed for period "${forecast_period}".`,
       action_details: {
         forecast_result: forecastResult,
       }
@@ -43,6 +43,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in salesForecaster:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al pronosticar ventas: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error forecasting sales: ${errorMessage}` }, { status: 200 });
   }
 }

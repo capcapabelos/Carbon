@@ -14,12 +14,12 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Aquí iría la lógica real para enviar el mensaje a través de la API de LinkedIn.
-    // Este es un ejemplo de la acción final.
-    console.log(`LinkedInSender: Enviando el siguiente mensaje a ${connection_name}:`);
-    console.log(`Cuerpo del mensaje: "${message_body}"`);
+    // The real logic to send the message via the LinkedIn API would go here.
+    // This is an example of the final action.
+    console.log(`LinkedInSender: Sending the following message to ${connection_name}:`);
+    console.log(`Message body: "${message_body}"`);
     console.log("-----------------------------------------");
-    console.log("Simulando envío exitoso del mensaje...");
+    console.log("Simulating successful message send...");
 
     const action_details = {
       recipient: connection_name,
@@ -29,13 +29,13 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       status: "success",
-      message: `El mensaje ha sido enviado con éxito a ${connection_name} en LinkedIn.`,
+      message: `The message has been successfully sent to ${connection_name} on LinkedIn.`,
       action_details: action_details
     }, { status: 200 });
 
   } catch (error: any) {
     console.error('Error in linkedInSender:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al enviar el mensaje de LinkedIn: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error sending the LinkedIn message: ${errorMessage}` }, { status: 200 });
   }
 }

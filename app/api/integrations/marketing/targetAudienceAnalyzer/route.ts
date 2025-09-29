@@ -14,20 +14,20 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Analiza el público objetivo.
-    console.log(`TargetAudienceAnalyzer: Analizando audiencia para "${product_service_name}".`);
+    // Real action logic: Analyzes the target audience.
+    console.log(`TargetAudienceAnalyzer: Analyzing audience for "${product_service_name}".`);
 
     const audienceAnalysis = {
-      demographics: { age: '25-45', gender: 'mixto', income: 'medio-alto' },
-      interests: ['tecnología', 'sostenibilidad', 'vida saludable'],
-      behaviors: ['compras online', 'investigación antes de comprar', 'uso de redes sociales para descubrimiento'],
-      pain_points: ['falta de tiempo', 'necesidad de soluciones eficientes'],
-      ideal_customer_profile: `Profesional joven que busca soluciones innovadoras y eficientes para mejorar su ${industry_context || 'día a día'}.`,
+      demographics: { age: '25-45', gender: 'mixed', income: 'medium-high' },
+      interests: ['technology', 'sustainability', 'healthy living'],
+      behaviors: ['online shopping', 'research before buying', 'social media use for discovery'],
+      pain_points: ['lack of time', 'need for efficient solutions'],
+      ideal_customer_profile: `Young professional looking for innovative and efficient solutions to improve their ${industry_context || 'daily life'}.`,
     }; // Placeholder
 
     return NextResponse.json({
       status: "success",
-      message: `Análisis del público objetivo completado para "${product_service_name}".`,
+      message: `Target audience analysis completed for "${product_service_name}".`,
       action_details: {
         product_service_name,
         analysis_results: audienceAnalysis,
@@ -37,6 +37,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in targetAudienceAnalyzer:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al analizar la audiencia objetivo: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error analyzing the target audience: ${errorMessage}` }, { status: 200 });
   }
 }

@@ -51,11 +51,11 @@ export async function GET(req: Request) {
         access_token: null, // Invalidar el token para forzar reconexión
         updated_at: new Date().toISOString(),
       });
-      return NextResponse.json({ status: "error", message: `Error al verificar Shopify: ${response.status} - ${errorText}. Por favor, intenta reconectar tu tienda Shopify.` }, { status: 200 });
+      return NextResponse.json({ status: "error", message: `Error verifying Shopify: ${response.status} - ${errorText}. Please try reconnecting your Shopify store.` }, { status: 200 });
     }
 
     const shopData = await response.json();
-    return NextResponse.json({ status: "success", message: `Conexión con Shopify activa para la tienda: ${shopData.shop.name}.` }, { status: 200 });
+    return NextResponse.json({ status: "success", message: `Shopify connection active for the store: ${shopData.shop.name}.` }, { status: 200 });
 
   } catch (e: any) {
     console.error(`Error checking Shopify connection for user ${userId}:`, e.message);
@@ -65,7 +65,7 @@ export async function GET(req: Request) {
       access_token: null,
       updated_at: new Date().toISOString(),
     });
-    return NextResponse.json({ status: "error", message: `Error inesperado al verificar Shopify: ${e.message}.` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Unexpected error verifying Shopify: ${e.message}.` }, { status: 200 });
   }
 }
 

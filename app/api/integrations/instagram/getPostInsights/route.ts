@@ -17,10 +17,10 @@ export async function GET(req: Request) {
   const metricTypesParam = searchParams.get('metric_types');
 
   if (!instagramMediaId || typeof instagramMediaId !== 'string') {
-    return NextResponse.json({ status: "error", message: "El ID del post de Instagram (instagram_media_id) es obligatorio." }, { status: 400 });
+    return NextResponse.json({ status: "error", message: "The Instagram post ID (instagram_media_id) is required." }, { status: 400 });
   }
   if (!facebookPageId || typeof facebookPageId !== 'string') {
-    return NextResponse.json({ status: "error", message: "El ID de la página de Facebook es obligatorio." }, { status: 400 });
+    return NextResponse.json({ status: "error", message: "The Facebook Page ID is required." }, { status: 400 });
   }
 
   const metrics = metricTypesParam ? metricTypesParam.split(',') : ['likes', 'comments_count', 'reach', 'impressions'];
@@ -30,17 +30,17 @@ export async function GET(req: Request) {
       .from('api_connections')
       .select('access_token')
       .eq('user_id', userId)
-      .eq('service_type', 'facebook') // Asume que el token de Instagram se obtiene a través de la conexión de Facebook
+      .eq('service_type', 'facebook') // Assumes the Instagram token is obtained through the Facebook connection
       .single();
 
     if (fetchError || !connectionData || !connectionData.access_token) {
       console.error(`Facebook connection (for Instagram) not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "No Facebook connection found for this user. Por favor, conecta Facebook." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "No Facebook connection found for this user. Please connect Facebook." }, { status: 200 });
     }
 
     const facebookAccessToken = connectionData.access_token;
 
-    // 1. Obtener el ID de la cuenta de Instagram Business
+    // 1. Get the ID of the Instagram Business account
     const pageDetailsResponse = await axios.get(
       `https://graph.facebook.com/${FACEBOOK_GRAPH_API_VERSION}/${facebookPageId}`,
       {
@@ -54,10 +54,10 @@ export async function GET(req: Request) {
     const instagramBusinessAccountId = pageDetailsResponse.data.instagram_business_account?.id;
 
     if (!instagramBusinessAccountId) {
-      return NextResponse.json({ status: "error", message: "No se encontró una cuenta de Instagram Business vinculada a la página de Facebook proporcionada." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "No Instagram Business account found linked to the provided Facebook Page." }, { status: 200 });
     }
 
-    // 2. Obtener los insights del media
+    // 2. Get media insights
     const insightsResponse = await axios.get(
       `https://graph.facebook.com/${FACEBOOK_GRAPH_API_VERSION}/${instagramMediaId}/insights`,
       {
@@ -75,21 +75,21 @@ export async function GET(req: Request) {
       formattedInsights[item.name] = item.values[0].value;
     });
 
-    console.log(`Insights de Instagram para media ${instagramMediaId} obtenidos exitosamente para usuario ${userId}.`);
+    console.log(`Instagram insights for media ${instagramMediaId} successfully retrieved for user ${userId}.`);
 
     return NextResponse.json({
       status: "success",
-      message: `Métricas para el post de Instagram (ID: ${instagramMediaId}) obtenidas exitosamente.`,
+      message: `Metrics for Instagram post (ID: ${instagramMediaId}) successfully retrieved.`,
       insights: formattedInsights,
     }, { status: 200 });
 
   } catch (e: any) {
-    console.error(`Error inesperado al obtener insights de Instagram para user ${userId}:`, e.message || e.response?.data);
-    let errorMessage = `Error inesperado: ${e.message}. No se pudieron obtener los insights del post de Instagram.`;
+    console.error(`Unexpected error retrieving Instagram insights for user ${userId}:`, e.message || e.response?.data);
+    let errorMessage = `Unexpected error: ${e.message}. Could not retrieve Instagram post insights.`;
     if (e.response?.data?.error) {
-      errorMessage = `Error de la API de Instagram/Facebook: ${e.response.data.error.message}`;
+      errorMessage = `Instagram/Facebook API error: ${e.response.data.error.message}`;
       if (e.response.data.error.code === 200) {
-          errorMessage += ". Permisos insuficientes o el media ID es incorrecto. Asegúrate de tener 'instagram_manage_insights' o 'pages_read_engagement'.";
+          errorMessage += ". Insufficient permissions or the media ID is incorrect. Ensure you have 'instagram_manage_insights' or 'pages_read_engagement'.";
       }
     }
     return NextResponse.json({ status: "error", message: errorMessage }, { status: 200 });

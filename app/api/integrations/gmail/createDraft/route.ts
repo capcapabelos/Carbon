@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
 
     if (fetchError || !connectionData || !connectionData.access_token) {
       console.error(`Gmail connection not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "Gmail integration not connected for this user or tokens missing. Por favor, conecta tu cuenta de Gmail." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "Gmail integration not connected for this user or tokens missing. Please connect your Gmail account." }, { status: 200 });
     }
 
     let { access_token, refresh_token, expires_at, profile_email } = connectionData;
@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
     const needsRefresh = refresh_token && (!currentExpiresAt || currentExpiresAt.getTime() < Date.now() + (5 * 60 * 1000));
 
     if (needsRefresh) {
-      console.log('Gmail access token expirado o a punto de expirar, intentando refrescar...');
+      console.log('Gmail access token expired or about to expire, attempting to refresh...');
       try {
         const { accessToken: newAccessToken, expiresAt: newExpiresAt } = await refreshAccessToken('gmail', refresh_token);
         if (newAccessToken && newExpiresAt) {
@@ -46,13 +46,13 @@ export async function POST(req: NextRequest) {
               updated_at: new Date().toISOString(),
               connection_status: 'connected',
             });
-          console.log('Token de Gmail refrescado y actualizado en DB.');
+          console.log('Gmail token refreshed and updated in DB.');
         } else {
-          console.warn('Fallo al obtener nuevo token de Gmail después del refresco.');
-          return NextResponse.json({ status: "error", message: "Failed to refresh Gmail access token. Por favor, reautentica tu cuenta de Gmail." }, { status: 403 });
+          console.warn('Failed to get new Gmail token after refresh.');
+          return NextResponse.json({ status: "error", message: "Failed to refresh Gmail access token. Please re-authenticate your Gmail account." }, { status: 403 });
         }
       } catch (refreshErr: any) {
-        console.error('Error durante el refresco del token de Gmail:', refreshErr);
+        console.error('Error during Gmail token refresh:', refreshErr);
         await db.collection('api_connections')
           .doc(`${userId}_gmail`)
           .update({
@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
             error: 'Failed to refresh token. Please re-authenticate.',
             updated_at: new Date().toISOString(),
           });
-        return NextResponse.json({ status: "error", message: `Failed to refresh Gmail access token: ${refreshErr.message}. Por favor, reautentiza tu cuenta de Gmail.` }, { status: 403 });
+        return NextResponse.json({ status: "error", message: `Failed to refresh Gmail access token: ${refreshErr.message}. Please re-authenticate your Gmail account.` }, { status: 403 });
       }
     }
 
@@ -127,12 +127,12 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    console.log(`✅ Borrador de correo creado con éxito (ID: ${res.data.id}) para el usuario ${userId}`);
-    // ⭐ CAMBIO AQUÍ: Añadir detalles clave a la respuesta para el LLM
+    console.log(`✅ Email draft created successfully (ID: ${res.data.id}) for user ${userId}`);
+    // ⭐ CHANGE HERE: Add key details to the response for the LLM
     return NextResponse.json({
       status: "success",
-      message: 'Borrador de correo creado con éxito.',
-      action_details: { // Nuevo campo con detalles para el LLM
+      message: 'Email draft created successfully.',
+      action_details: { // New field with details for the LLM
         draft_id: res.data.id,
         to: to,
         subject: subject,
@@ -142,6 +142,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error creating Gmail draft:', error);
     const errorMessage = error.response?.data?.error?.message || error.message || 'Unknown error during Gmail draft creation.';
-    return NextResponse.json({ status: "error", message: `Error al crear borrador de correo electrónico de Gmail: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error creating Gmail email draft: ${errorMessage}` }, { status: 200 });
   }
 }

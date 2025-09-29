@@ -3,53 +3,53 @@ import { NextResponse } from 'next/server';
 import { db, supabase } from '@/lib/token-db';
 import { SHOPIFY_API_VERSION } from '@/lib/shopify/config';
 
-// Función auxiliar para obtener las fechas de inicio y fin basadas en el período
+// Auxiliary function to get start and end dates based on the period
 function getDateRange(period: string): { created_at_min?: string; created_at_max?: string } {
   const now = new Date();
   let startDate: Date;
   let endDate: Date;
 
-  // Normalizar la fecha a la zona horaria de Shopify (UTC, si no se especifica) o la hora local de la tienda.
-  // Para simplicidad, usaremos UTC y solo consideraremos el día.
+  // Normalize the date to Shopify's timezone (UTC, if not specified) or the store's local time.
+  // For simplicity, we will use UTC and only consider the day.
   const startOfDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0));
   const endOfDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 23, 59, 59, 999));
 
   switch (period) {
-    case 'hoy':
+    case 'hoy': // today
       startDate = startOfDay(now);
       endDate = endOfDay(now);
       break;
-    case 'ayer':
+    case 'ayer': // yesterday
       startDate = new Date(now);
       startDate.setDate(now.getDate() - 1);
       startDate = startOfDay(startDate);
-      endDate = endOfDay(startDate); // Ayer termina al final del día de ayer
+      endDate = endOfDay(startDate); // Yesterday ends at the end of yesterday's day
       break;
-    case 'últimos 7 días':
+    case 'últimos 7 días': // last 7 days
       startDate = new Date(now);
       startDate.setDate(now.getDate() - 7);
       startDate = startOfDay(startDate);
       endDate = endOfDay(now);
       break;
-    case 'este mes':
+    case 'este mes': // this month
       startDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0));
-      endDate = endOfDay(now); // Hasta el final del día de hoy en el mes actual
+      endDate = endOfDay(now); // Up to the end of today's day in the current month
       break;
-    case 'el mes pasado':
+    case 'el mes pasado': // last month
       startDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1, 0, 0, 0));
-      endDate = new Date(startDate.getUTCFullYear(), startDate.getUTCMonth() + 1, 0, 23, 59, 59, 999); // Último día del mes pasado
+      endDate = new Date(startDate.getUTCFullYear(), startDate.getUTCMonth() + 1, 0, 23, 59, 59, 999); // Last day of last month
       break;
-    case 'este año':
+    case 'este año': // this year
       startDate = new Date(Date.UTC(now.getUTCFullYear(), 0, 1, 0, 0, 0));
       endDate = endOfDay(now);
       break;
-    case 'el año pasado':
+    case 'el año pasado': // last year
       startDate = new Date(Date.UTC(now.getUTCFullYear() - 1, 0, 1, 0, 0, 0));
       endDate = new Date(Date.UTC(now.getUTCFullYear() - 1, 11, 31, 23, 59, 59, 999));
       break;
     default:
-      // Si el período no es reconocido, devolver un rango amplio o un error
-      return {}; // Sin filtros de fecha
+      // If the period is not recognized, return a broad range or an error
+      return {}; // No date filters
   }
 
   return {
@@ -69,7 +69,7 @@ export async function GET(req: Request) {
   const period = searchParams.get('period');
 
   if (!period) {
-    return NextResponse.json({ status: "error", message: "El período de tiempo es obligatorio para obtener el resumen de ventas." }, { status: 400 });
+    return NextResponse.json({ status: "error", message: "The time period is mandatory to get the sales summary." }, { status: 400 });
   }
 
   try {
@@ -82,25 +82,25 @@ export async function GET(req: Request) {
 
     if (fetchError || !connectionData) {
       console.error(`Shopify connection not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "No Shopify connection found for this user. Por favor, conecta tu tienda Shopify." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "No Shopify connection found for this user. Please connect your Shopify store." }, { status: 200 });
     }
 
     const { access_token, shop_domain } = connectionData;
     if (!access_token || !shop_domain) {
-      return NextResponse.json({ status: "error", message: "Shopify access token or domain is missing in DB. Por favor, reconecta tu tienda Shopify." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "Shopify access token or domain is missing in DB. Please reconnect your Shopify store." }, { status: 200 });
     }
 
-    // Obtener el rango de fechas basado en el período
+    // Get the date range based on the period
     const dateRange = getDateRange(period);
 
-    // Parámetros de la API de Shopify para filtrar pedidos
-    // Usaremos status=any para incluir todos los pedidos para el cálculo de ventas.
-    // financial_status=paid para obtener solo los ingresos pagados.
+    // Shopify API parameters for filtering orders
+    // We will use status=any to include all orders for the sales calculation.
+    // financial_status=paid to only get paid revenue.
     const queryParams = new URLSearchParams({
-      status: 'any', // Obtener todos los pedidos para calcular el volumen total
-      financial_status: 'paid', // Solo pedidos que han sido pagados
+      status: 'any', // Get all orders to calculate total volume
+      financial_status: 'paid', // Only orders that have been paid
       limit: '250', // Shopify API default max is 250, might need pagination for very large stores
-      // created_at_min: '2024-01-01T00:00:00-00:00', // Ejemplo
+      // created_at_min: '2024-01-01T00:00:00-00:00', // Example
     });
 
     if (dateRange.created_at_min) {
@@ -124,31 +124,31 @@ export async function GET(req: Request) {
     if (!response.ok) {
       const errorData = await response.json();
       console.error(`Shopify API error (${response.status}) fetching sales summary for user ${userId}:`, errorData);
-      return NextResponse.json({ status: "error", message: `Error al obtener el resumen de ventas de Shopify: ${errorData.errors ? JSON.stringify(errorData.errors) : (errorData.error_description || 'Error desconocido de Shopify.')}` }, { status: 200 });
+      return NextResponse.json({ status: "error", message: `Error fetching Shopify sales summary: ${errorData.errors ? JSON.stringify(errorData.errors) : (errorData.error_description || 'Unknown Shopify error.')}` }, { status: 200 });
     }
 
     const data = await response.json();
     const orders = data.orders || [];
 
     if (orders.length === 0) {
-      return NextResponse.json({ status: "success", message: `No se encontraron ventas pagadas para el período "${period}".` }, { status: 200 });
+      return NextResponse.json({ status: "success", message: `No paid sales found for the period "${period}".` }, { status: 200 });
     }
 
     let totalSales = 0;
     let totalOrders = 0;
 
-    // Calcular ventas y número de pedidos
+    // Calculate sales and number of orders
     orders.forEach((order: any) => {
       totalSales += parseFloat(order.total_price);
       totalOrders += 1;
     });
 
     const averageOrderValue = totalOrders > 0 ? totalSales / totalOrders : 0;
-    const currency = orders[0]?.currency || 'USD'; // Asume la moneda del primer pedido o USD por defecto
+    const currency = orders[0]?.currency || 'USD'; // Assumes currency from the first order or USD by default
 
     return NextResponse.json({
       status: "success",
-      message: `Resumen de ventas para "${period}": Ingresos Totales: ${totalSales.toFixed(2)} ${currency}, Número de Pedidos: ${totalOrders}, Valor Medio del Pedido: ${averageOrderValue.toFixed(2)} ${currency}.`,
+      message: `Sales summary for "${period}": Total Revenue: ${totalSales.toFixed(2)} ${currency}, Number of Orders: ${totalOrders}, Average Order Value: ${averageOrderValue.toFixed(2)} ${currency}.`,
       data: {
         total_sales: totalSales.toFixed(2),
         total_orders: totalOrders,
@@ -159,8 +159,8 @@ export async function GET(req: Request) {
     }, { status: 200 });
 
   } catch (e: any) {
-    console.error(`Error inesperado al obtener el resumen de ventas de Shopify para user ${userId}:`, e.message);
-    return NextResponse.json({ status: "error", message: `Error inesperado: ${e.message}. No se pudo obtener el resumen de ventas de Shopify.` }, { status: 200 });
+    console.error(`Unexpected error fetching Shopify sales summary for user ${userId}:`, e.message);
+    return NextResponse.json({ status: "error", message: `Unexpected error: ${e.message}. Could not retrieve Shopify sales summary.` }, { status: 200 });
   }
 }
 

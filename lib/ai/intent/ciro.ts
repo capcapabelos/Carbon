@@ -16,7 +16,7 @@ async function classifyIntentWithAI(prompt: string): Promise<CiroIntent> {
     const classificationPrompt = `
         Analyze the following user query, which may be in any language (English, Spanish, Russian, etc.), and classify its intent into one of these three categories:
         
-        1. 'tool_call': The user wants a specific action to be performed, such as sending an email, uploading a file, or listing data that requires a defined function.
+        1. 'tool_call': The user wants a action to be performed, such as sending an email, uploading a file, creating a plan, generating something or listing data that requires a defined function.
         2. 'fast_question': The user has a simple, direct question that does not require complex analysis, context, or external knowledge (e.g., greetings, simple definitions, quick facts).
         3. 'context_question': The user has a complex, ambiguous, or analytical question, or a request that requires gathering context from the history, knowledge base, or detailed, elaborated reasoning. This includes complex content generation.
 

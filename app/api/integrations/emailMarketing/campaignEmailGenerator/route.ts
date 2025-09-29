@@ -14,22 +14,22 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Crea correos para campañas basadas en tu oferta.
-    console.log(`CampaignEmailGenerator: Creando ${num_emails || 1} emails de campaña para el usuario ${userId} con objetivo: "${campaign_goal}".`);
+    // Real action logic: Creates campaign emails based on your offer.
+    console.log(`CampaignEmailGenerator: Creating ${num_emails || 1} campaign emails for user ${userId} with goal: "${campaign_goal}".`);
 
     const generatedEmails = [];
     for (let i = 0; i < (num_emails || 1); i++) {
       generatedEmails.push({
         email_number: i + 1,
-        subject: `¡No te pierdas esta oferta! (${offer_details})`,
-        body: `Hola [Nombre del Cliente],\n\nEsta es una invitación especial para nuestro segmento de "${target_segment}". Nuestro objetivo es "${campaign_goal}".\n\nAprovecha nuestra oferta de ${offer_details} hoy mismo.`,
-        call_to_action: "Actúa ahora",
+        subject: `Don't miss this offer! (${offer_details})`,
+        body: `Hello [Client Name],\n\nThis is a special invitation for our "${target_segment}" segment. Our goal is "${campaign_goal}".\n\nTake advantage of our offer of ${offer_details} today.`,
+        call_to_action: "Act now",
       });
     }
 
     return NextResponse.json({
       status: "success",
-      message: `Emails de campaña generados con éxito para el objetivo "${campaign_goal}".`,
+      message: `Campaign emails successfully generated for goal "${campaign_goal}".`,
       action_details: {
         campaign_goal,
         generated_emails: generatedEmails,
@@ -39,6 +39,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in campaignEmailGenerator:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al generar emails de campaña: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error generating campaign emails: ${errorMessage}` }, { status: 200 });
   }
 }

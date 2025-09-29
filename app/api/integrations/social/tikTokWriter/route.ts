@@ -8,26 +8,26 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: "error", message: 'User ID missing. Authentication required.' }, { status: 401 });
   }
 
-  // ✅ RECIBIMOS LOS PARÁMETROS GENÉRICOS DEL MODAL
+  // ✅ RECEIVING THE GENERIC MODAL PARAMETERS
   const { text, platform, postType } = await req.json();
 
-  // ✅ VALIDAMOS LOS PARÁMETROS ESENCIALES
+  // ✅ VALIDATING ESSENTIAL PARAMETERS
   if (!text || !platform) {
     return NextResponse.json({ status: "error", message: 'Missing required parameters: text (script content), platform.' }, { status: 400 });
   }
 
   try {
-    console.log(`TikTokWriter: Procesando guion para ${platform} para el usuario ${userId}.`);
+    console.log(`TikTokWriter: Processing script for ${platform} for user ${userId}.`);
 
     const scriptDetails = {
       platform: platform,
-      type: postType || 'Guion de Video',
+      type: postType || 'Video Script',
       script: text,
     };
 
     return NextResponse.json({
       status: "success",
-      message: `Guion para ${platform} procesado con éxito.`,
+      message: `Script for ${platform} successfully processed.`,
       action_details: {
         processed_script: scriptDetails,
       }
@@ -36,6 +36,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in tikTokWriter:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error procesando el guion: ${errorMessage}` }, { status: 500 });
+    return NextResponse.json({ status: "error", message: `Error processing the script: ${errorMessage}` }, { status: 500 });
   }
 }

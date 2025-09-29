@@ -8,27 +8,27 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: "error", message: 'User ID missing. Authentication required.' }, { status: 401 });
   }
 
-  // ✅ RECIBIMOS LOS PARÁMETROS GENÉRICOS DEL MODAL
+  // ✅ RECEIVING THE GENERIC MODAL PARAMETERS
   const { text, platform, postType } = await req.json();
 
-  // ✅ VALIDAMOS EL PARÁMETRO ESENCIAL ('text' contiene el guion)
+  // ✅ VALIDATING THE ESSENTIAL PARAMETER ('text' contains the script)
   if (!text) {
     return NextResponse.json({ status: "error", message: 'Missing required parameter: text (script content).' }, { status: 400 });
   }
 
   try {
-    // La lógica ahora es simple: procesa el guion recibido.
-    console.log(`ReelsScriptWriter: Procesando guion para ${platform} para el usuario ${userId}.`);
+    // The logic is now simple: process the received script.
+    console.log(`ReelsScriptWriter: Processing script for ${platform} for user ${userId}.`);
 
     const scriptDetails = {
       platform: platform || 'Instagram',
-      type: postType || 'Guion de Reel',
+      type: postType || 'Reel Script',
       script: text,
     };
 
     return NextResponse.json({
       status: "success",
-      message: `Guion para ${platform} procesado con éxito.`,
+      message: `Script for ${platform} successfully processed.`,
       action_details: {
         processed_script: scriptDetails,
       }
@@ -37,6 +37,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in reelsScriptWriter:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error procesando el guion: ${errorMessage}` }, { status: 500 });
+    return NextResponse.json({ status: "error", message: `Error processing the script: ${errorMessage}` }, { status: 500 });
   }
 }

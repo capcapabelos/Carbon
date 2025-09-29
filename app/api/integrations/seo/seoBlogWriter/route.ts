@@ -14,27 +14,27 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Escribe un artículo de blog optimizado para SEO.
-    // Esto implicaría usar un LLM para generar el contenido, asegurando la inclusión
-    // de las palabras clave de forma natural, la estructura de encabezados, etc.
-    console.log(`SEOBlogWriter: Escribiendo artículo de blog SEO para la palabra clave principal: "${main_keyword}".`);
+    // Real action logic: Writes an SEO-optimized blog article.
+    // This would involve using an LLM to generate the content, ensuring the natural inclusion
+    // of keywords, heading structure, etc.
+    console.log(`SEOBlogWriter: Writing SEO blog article for the main keyword: "${main_keyword}".`);
 
     const blogPostContent = {
-      title: `Guía Completa sobre ${main_keyword}: ${topic_context}`,
-      meta_description: `Descubre todo sobre ${main_keyword}. ${topic_context}.`,
+      title: `Complete Guide on ${main_keyword}: ${topic_context}`,
+      meta_description: `Discover everything about ${main_keyword}. ${topic_context}.`,
       headings: [
-        `H1: ${main_keyword} - La Guía Definitiva`,
-        `H2: ¿Qué es ${main_keyword}?`,
-        `H2: Cómo ${main_keyword} Impacta en tu Negocio`,
-        `H3: ${secondary_keywords && secondary_keywords[0] ? `La Importancia de ${secondary_keywords[0]}` : 'Aspectos Clave'}`,
+        `H1: ${main_keyword} - The Definitive Guide`,
+        `H2: What is ${main_keyword}?`,
+        `H2: How ${main_keyword} Impacts Your Business`,
+        `H3: ${secondary_keywords && secondary_keywords[0] ? `The Importance of ${secondary_keywords[0]}` : 'Key Aspects'}`,
       ],
-      body_content: `[Contenido del blog aquí, enfocado en ${main_keyword} y ${topic_context}, con inclusión natural de ${secondary_keywords ? secondary_keywords.join(', ') : ''}]. La extensión será ${length || 'media'}.`,
-      call_to_action: "Lee más en nuestro blog y mejora tu SEO hoy mismo.",
+      body_content: `[Blog content here, focused on ${main_keyword} and ${topic_context}, with natural inclusion of ${secondary_keywords ? secondary_keywords.join(', ') : ''}]. The length will be ${length || 'medium'}.`,
+      call_to_action: "Read more on our blog and improve your SEO today.",
     }; // Placeholder de generación
 
     return NextResponse.json({
       status: "success",
-      message: `Artículo de blog optimizado para SEO generado con éxito para "${main_keyword}".`,
+      message: `SEO-optimized blog article successfully generated for "${main_keyword}".`,
       action_details: {
         main_keyword,
         generated_blog_post: blogPostContent,
@@ -44,6 +44,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in seoBlogWriter:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al escribir el blog SEO: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error writing the SEO blog: ${errorMessage}` }, { status: 200 });
   }
 }

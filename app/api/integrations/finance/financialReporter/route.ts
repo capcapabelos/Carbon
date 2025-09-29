@@ -14,30 +14,30 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Lógica real de la acción: Genera un informe financiero completo.
-    // Esto implicaría procesar datos de una fuente (ej. PDF, hoja de cálculo)
-    // para extraer y estructurar la información en un informe.
-    console.log(`FinancialReporter: Generando informe financiero de tipo "${report_type}" para el período ${start_date} a ${end_date} para el usuario ${userId}.`);
+    // Real action logic: Generates a comprehensive financial report.
+    // This would involve processing data from a source (e.g., PDF, spreadsheet)
+    // to extract and structure the information into a report.
+    console.log(`FinancialReporter: Generating financial report of type "${report_type}" for the period ${start_date} to ${end_date} for user ${userId}.`);
 
     const financialReport = {
-      report_title: `Informe de ${report_type.replace(/_/g, ' ')}`,
-      period: `${start_date} al ${end_date}`,
+      report_title: `Report of ${report_type.replace(/_/g, ' ')}`,
+      period: `${start_date} to ${end_date}`,
       data_source: financial_data_source,
-      summary: `Informe consolidado de ${report_type.replace(/_/g, ' ')} para el período dado.`,
+      summary: `Consolidated report of ${report_type.replace(/_/g, ' ')} for the given period.`,
       key_metrics: key_metrics_to_highlight && key_metrics_to_highlight.length > 0
-        ? key_metrics_to_highlight.map((metric: string) => `${metric}: [Valor Detectado]`)
+        ? key_metrics_to_highlight.map((metric: string) => `${metric}: [Detected Value]`)
         : [
-            "Ingresos Totales: [Valor]",
-            "Gastos Totales: [Valor]",
-            "Beneficio Neto: [Valor]",
+            "Total Revenue: [Value]",
+            "Total Expenses: [Value]",
+            "Net Profit: [Value]",
           ],
-      recommendations: "Revisa los gastos en [categoría] y busca oportunidades de crecimiento en [área].",
-      notes: `Este informe se basa en los datos extraídos de "${financial_data_source}".`,
+      recommendations: "Review expenses in [category] and look for growth opportunities in [area].",
+      notes: `This report is based on data extracted from "${financial_data_source}".`,
     };
 
     return NextResponse.json({
       status: "success",
-      message: `Informe financiero de tipo "${report_type}" generado con éxito para el período especificado.`,
+      message: `Financial report of type "${report_type}" successfully generated for the specified period.`,
       action_details: {
         report_generated: financialReport,
       }
@@ -46,6 +46,6 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error in financialReporter:', error.message || error);
     const errorMessage = error.message || 'Unknown error.';
-    return NextResponse.json({ status: "error", message: `Error al generar el informe financiero: ${errorMessage}` }, { status: 200 });
+    return NextResponse.json({ status: "error", message: `Error generating the financial report: ${errorMessage}` }, { status: 200 });
   }
 }

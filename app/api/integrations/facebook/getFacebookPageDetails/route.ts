@@ -15,27 +15,27 @@ export async function GET(req: Request) {
   const pageId = searchParams.get('page_id');
 
   if (!pageId || typeof pageId !== 'string') {
-    return NextResponse.json({ status: "error", message: "El ID de la página de Facebook es obligatorio para obtener detalles." }, { status: 400 });
+    return NextResponse.json({ status: "error", message: "The Facebook Page ID is required to get details." }, { status: 400 });
   }
 
   try {
     const { data: connectionData, error: fetchError } = await supabase
       .from('api_connections')
-      .select('access_token') // El token de usuario
+      .select('access_token') // The user token
       .eq('user_id', userId)
       .eq('service_type', 'facebook')
       .single();
 
     if (fetchError || !connectionData || !connectionData.access_token) {
       console.error(`Facebook connection not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "No Facebook connection found for this user. Por favor, conecta Facebook." }, { status: 200 });
+      return NextResponse.json({ status: "error", message: "No Facebook connection found for this user. Please connect Facebook." }, { status: 200 });
     }
 
     const userAccessToken = connectionData.access_token;
 
-    // 1. Obtener el token de acceso de la página
-    // No siempre es necesario para leer detalles básicos si el token de usuario ya tiene los permisos.
-    // Pero es una buena práctica para asegurar que operamos como la página.
+    // 1. Get the page access token
+    // Not always necessary to read basic details if the user token already has permissions.
+    // But it's a good practice to ensure we operate as the page.
     const pageAccessTokenResponse = await axios.get(
         `https://graph.facebook.com/${FACEBOOK_GRAPH_API_VERSION}/${pageId}`,
         {
@@ -48,34 +48,34 @@ export async function GET(req: Request) {
     const pageAccessToken = pageAccessTokenResponse.data.access_token;
 
     if (!pageAccessToken) {
-        return NextResponse.json({ status: "error", message: "No se pudo obtener el token de acceso para la página de Facebook. Asegúrate de tener los permisos 'pages_show_list'." }, { status: 200 });
+        return NextResponse.json({ status: "error", message: "Could not get the access token for the Facebook page. Ensure you have 'pages_show_list' permissions." }, { status: 200 });
     }
 
 
-    // 2. Obtener los detalles de la página
+    // 2. Get the page details
     const pageDetailsResponse = await axios.get(
       `https://graph.facebook.com/${FACEBOOK_GRAPH_API_VERSION}/${pageId}`,
       {
         params: {
-          fields: 'id,name,about,category,fan_count,link,website,has_whatsapp_business_number,instagram_business_account', // Campos relevantes
-          access_token: pageAccessToken, // Usamos el token de la página
+          fields: 'id,name,about,category,fan_count,link,website,has_whatsapp_business_number,instagram_business_account', // Relevant fields
+          access_token: pageAccessToken, // We use the page token
         },
       }
     );
 
     const pageDetails = pageDetailsResponse.data;
 
-    console.log(`Detalles de la página de Facebook ${pageId} obtenidos exitosamente para usuario ${userId}.`);
+    console.log(`Facebook page details for ${pageId} successfully retrieved for user ${userId}.`);
 
     return NextResponse.json({
       status: "success",
-      message: `Detalles de la página de Facebook (ID: ${pageId}) obtenidos exitosamente.`,
+      message: `Facebook Page details (ID: ${pageId}) successfully retrieved.`,
       page: {
         id: pageDetails.id,
         name: pageDetails.name,
         about: pageDetails.about || null,
         category: pageDetails.category || null,
-        fan_count: pageDetails.fan_count || 0, // 'likes' ahora es 'fan_count'
+        fan_count: pageDetails.fan_count || 0, // 'likes' is now 'fan_count'
         link: pageDetails.link || null,
         website: pageDetails.website || null,
         has_whatsapp_business_number: pageDetails.has_whatsapp_business_number || false,
@@ -84,12 +84,12 @@ export async function GET(req: Request) {
     }, { status: 200 });
 
   } catch (e: any) {
-    console.error(`Error inesperado al obtener detalles de Facebook para user ${userId}:`, e.message || e.response?.data);
-    let errorMessage = `Error inesperado: ${e.message}. No se pudieron obtener los detalles de la página de Facebook.`;
+    console.error(`Unexpected error retrieving Facebook details for user ${userId}:`, e.message || e.response?.data);
+    let errorMessage = `Unexpected error: ${e.message}. Could not retrieve Facebook page details.`;
     if (e.response?.data?.error) {
-      errorMessage = `Error de la API de Facebook: ${e.response.data.error.message}`;
+      errorMessage = `Facebook API error: ${e.response.data.error.message}`;
       if (e.response.data.error.code === 200) {
-          errorMessage += ". Permisos insuficientes. Asegúrate de tener 'pages_show_list' o 'pages_read_engagement'.";
+          errorMessage += ". Insufficient permissions. Ensure you have 'pages_show_list' or 'pages_read_engagement'.";
       }
     }
     return NextResponse.json({ status: "error", message: errorMessage }, { status: 200 });

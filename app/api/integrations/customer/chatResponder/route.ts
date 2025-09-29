@@ -22,11 +22,11 @@ export async function POST(req: NextRequest) {
     let generatedResponse = '';
     // Placeholder logic for response generation based on style and context
     if (response_style === 'formal') {
-      generatedResponse = `Estimado cliente, su consulta sobre "${message_context}" ha sido recibida. Procedemos a analizarla.`;
+      generatedResponse = `Dear customer, your inquiry regarding "${message_context}" has been received. We are proceeding to analyze it.`;
     } else if (response_style === 'amigable') {
-      generatedResponse = `¡Hola! Gracias por tu mensaje sobre "${message_context}". Estamos aquí para ayudarte.`;
+      generatedResponse = `Hi! Thank you for your message about "${message_context}". We are here to help.`;
     } else { // Default or 'conciso'
-      generatedResponse = `Entendido: "${message_context}". Estamos procesando tu solicitud.`;
+      generatedResponse = `Understood: "${message_context}". We are processing your request.`;
     }
 
     if (additional_info) {
