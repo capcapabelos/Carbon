@@ -76,7 +76,6 @@ const TOOLS_REQUIRING_MODAL: string[] = [
     "faqGenerator",
     "productManualGenerator",
     "scheduleCreator",
-    "imageGeneration",
     "marketingBuddy",
     "productPageOptimizer",
     "seoAuditor",

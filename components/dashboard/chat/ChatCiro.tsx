@@ -11,7 +11,7 @@ import MessageActions from '@/components/dashboard/MessageActions';
 import CiroImage from '@/public/avatars/azulcortado.png';
 import type { ChatMessage, Role } from '@/lib/ai/types';
 
-// Definición de tipos de mensaje (sin cambios)
+// Definición de tipos de mensaje
 interface ChatMessageWithFile extends ChatMessage {
     fileAttachments?: {
         name: string;
@@ -24,7 +24,7 @@ interface ChatMessageWithFile extends ChatMessage {
     originalContent?: string;
 }
 
-// Definición de props (sin cambios)
+// Definición de props
 interface ChatCiroProps {
     messages: ChatMessageWithFile[];
     streamingAssistantText: string | null;
@@ -86,6 +86,23 @@ const getLogoSrc = (mimeType: string, fileName: string): string | null => {
     return '/logos/file.png';
 };
 // ====================================================================================================
+
+/**
+ * ⭐ NUEVA FUNCIÓN AUXILIAR: Extrae la URL del tag Markdown y elimina el tag del contenido.
+ */
+const extractImageUrlAndCleanContent = (content: string): { cleanedContent: string; imageUrl: string | null; } => {
+    // Regex para encontrar el patrón de imagen Markdown: ![alt](url)
+    const imageMarkdownRegex = /!\[.*?\]\((https?:\/\/[^\s)]+)\)/;
+    const match = content.match(imageMarkdownRegex);
+
+    if (match && match[1]) {
+        const imageUrl = match[1];
+        const cleanedContent = content.replace(imageMarkdownRegex, '').trim();
+        return { cleanedContent, imageUrl };
+    }
+
+    return { cleanedContent: content, imageUrl: null };
+}
 
 export default function ChatCiro({
     messages,
@@ -195,6 +212,22 @@ export default function ChatCiro({
                     return null;
                 }
 
+                // ⭐ LÓGICA DE EXTRACCIÓN Y LIMPIEZA DE URL DE IMAGEN GENERADA
+                const isAssistantMessage = msg.role !== 'user';
+                let contentString = typeof msg.content === 'string' 
+                    ? msg.content 
+                    : Array.isArray(msg.content) 
+                        ? msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('') 
+                        : '';
+                
+                let imageUrl: string | null = null;
+                if (isAssistantMessage && contentString) {
+                    const extracted = extractImageUrlAndCleanContent(contentString);
+                    contentString = extracted.cleanedContent;
+                    imageUrl = extracted.imageUrl;
+                }
+                // ⭐ FIN DE LÓGICA DE EXTRACCIÓN
+                
                 return (
                     <div
                         key={`message-block-${i}`}
@@ -209,7 +242,7 @@ export default function ChatCiro({
                         }}
                     >
                         <div style={{ display: 'flex', flexDirection: msg.role === 'user' ? 'row-reverse' : 'row', gap: '0.75rem', maxWidth: '800px', width: '100%' }}>
-                            {/* Icono del usuario (sin cambios) */}
+                            {/* Icono del usuario */}
                             {msg.role === 'user' && (
                                 <div style={{
                                     display: 'flex',
@@ -221,12 +254,13 @@ export default function ChatCiro({
                                     background: 'transparent',
                                     border: `1px solid ${userIconColor}`,
                                     flexShrink: 0,
-                                }}>
+                                    alignSelf: 'flex-start' // Asegura la alineación en la parte superior
+                                    }}>
                                     <User2 size={24} color={userIconColor} />
                                 </div>
                             )}
 
-                            {/* Icono del asistente (sin cambios) */}
+                            {/* Icono del asistente */}
                             {msg.role !== 'user' && (
                                 <div style={{
                                     width: '2.25rem',
@@ -284,7 +318,7 @@ export default function ChatCiro({
                                 alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start',
                                 width: 'auto',
                             }}>
-                                {/* ⭐ Bloque de Renderizado de Archivos Adjuntos (CORREGIDO PARA ALINEACIÓN) */}
+                                {/* Bloque de Renderizado de Archivos Adjuntos del USUARIO */}
                                 {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
                                     <div 
                                         style={{ 
@@ -294,13 +328,11 @@ export default function ChatCiro({
                                             alignSelf: 'flex-end', 
                                             maxWidth: '300px', 
                                             width: '100%',
-                                            // ⭐ APLICACIÓN DE LA CORRECCIÓN DE ALINEACIÓN
                                             alignItems: 'flex-end'
                                         }}
                                     >
                                         {msg.fileAttachments.map((attachment, idx) => {
                                             const logoSrc = getLogoSrc(attachment.type, attachment.name); 
-                                            // isImageForPreview es TRUE si es una imagen y queremos la vista previa real (JPEG, GIF, PNG)
                                             const isImageForPreview = attachment.type.startsWith('image/') && logoSrc === null;
                                             
                                             return (
@@ -322,7 +354,6 @@ export default function ChatCiro({
                                                     }} 
                                                     onClick={() => { if (isImageForPreview && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}
                                                 >
-                                                    {/* Muestra la vista previa si es una imagen que NO tiene logo forzado (PNG es ahora vista previa) */}
                                                     {isImageForPreview && attachment.previewUrl ? (
                                                         <ImageNext 
                                                             src={attachment.previewUrl} 
@@ -341,7 +372,7 @@ export default function ChatCiro({
                                                                 border: 'none' 
                                                             }} 
                                                         />
-                                                    ) : logoSrc ? ( // Muestra el logo estático si se encontró una ruta (PDF, DOCX, EXCEL, etc.)
+                                                    ) : logoSrc ? ( 
                                                         <div style={{ 
                                                             display: 'flex', 
                                                             alignItems: 'center', 
@@ -349,18 +380,15 @@ export default function ChatCiro({
                                                             flexGrow: 1, 
                                                             fontSize: '0.9rem',
                                                             minWidth: 0, 
-                                                            width: '100%', // Asegura que el contenedor interno ocupe todo el ancho
+                                                            width: '100%',
                                                         }}>
-                                                            {/* ÍCONO ESPECÍFICO DE ARCHIVO */}
                                                             <ImageNext 
                                                                 src={logoSrc} 
                                                                 alt="Icono de archivo" 
                                                                 width={24} 
                                                                 height={24} 
-                                                                style={{ flexShrink: 0 }} // EL ÍCONO ES ESTÁTICO
+                                                                style={{ flexShrink: 0 }}
                                                             />
-                                                            
-                                                            {/* TÍTULO CON PUNTOS SUSPENSIVOS */}
                                                             <span style={{ 
                                                                 overflow: 'hidden', 
                                                                 textOverflow: 'ellipsis', 
@@ -383,9 +411,41 @@ export default function ChatCiro({
                                         })}
                                     </div>
                                 )}
-                                {/* Bloque de Renderizado de Archivos Adjuntos (FIN CORRECCIÓN) */}
                                 
-                                {/* Bloque de renderizado para mensajes efímeros y normales (sin cambios) */}
+                                {/* ⭐ NUEVO BLOQUE DE RENDERIZADO DE IMAGEN GENERADA (ASISTENTE) */}
+                                {isAssistantMessage && imageUrl && (
+                                    <div 
+                                        style={{ 
+                                            maxWidth: '100%', 
+                                            width: 'auto',
+                                            height: 'auto',
+                                            padding: '0.5rem 0',
+                                            alignSelf: 'flex-start',
+                                            cursor: 'pointer'
+                                        }}
+                                        onClick={() => setSelectedImage(imageUrl)}
+                                    >
+                                        <ImageNext 
+                                            src={imageUrl} 
+                                            alt="Imagen generada por la IA" 
+                                            width={300} // Valor fijo de ancho para Next/Image
+                                            height={300} // Valor fijo de alto para Next/Image (ajustar según el aspect_ratio real si es necesario)
+                                            priority={true} // Carga prioritaria para la imagen principal
+                                            style={{ 
+                                                width: 'auto', 
+                                                height: 'auto', 
+                                                maxWidth: '100%',
+                                                maxHeight: '400px',
+                                                borderRadius: '0.75rem', 
+                                                objectFit: 'contain',
+                                                boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
+                                            }} 
+                                        />
+                                    </div>
+                                )}
+                                {/* ⭐ FIN NUEVO BLOQUE */}
+
+                                {/* Bloque de renderizado para mensajes efímeros y normales (con contenido limpio) */}
                                 {msg.isEphemeral ? (
                                     <div
                                         style={{
@@ -401,10 +461,10 @@ export default function ChatCiro({
                                             maxWidth: '300px'
                                         }}
                                     >
-                                        <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : ''} />
+                                        <MarkdownMessage text={contentString} />
                                     </div>
                                 ) : (
-                                    (typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')).trim().length > 0 && (
+                                    contentString.trim().length > 0 && (
                                         <div
                                             style={msg.role === 'user' ? {
                                                 background: userBubbleBg,
@@ -427,9 +487,10 @@ export default function ChatCiro({
                                                 transition: 'all 0.2s ease',
                                                 fontSize: isMobile ? '0.95rem' : 'inherit', wordBreak: 'break-word',
                                                 alignSelf: 'flex-start',
-                                            }}
+                                            }
+                                            }
                                         >
-                                            <MarkdownMessage text={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')} />
+                                            <MarkdownMessage text={contentString} />
                                         </div>
                                     )
                                 )}
@@ -458,8 +519,9 @@ export default function ChatCiro({
                     </div>
                 );
             })}
+            
+            {/* Bloque de carga (al final del chat) */}
             {loading && (
-                // Lógica de carga del asistente (sin cambios)
                 <div
                     style={{
                         display: 'flex',
@@ -477,7 +539,7 @@ export default function ChatCiro({
                         maxWidth: '800px',
                         width: '100%',
                     }}>
-                        {/* Icono del asistente */}
+                        {/* Icono del asistente con animaciones */}
                         <div style={{
                             width: '2.25rem',
                             height: '2.25rem',

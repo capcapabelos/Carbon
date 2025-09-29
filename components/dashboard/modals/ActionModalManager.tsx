@@ -130,7 +130,6 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
         createGoogleDriveFolder: GoogleDriveCreateFolderModal,
         updateNotionPage: NotionPageUpdateModal,
         viralTrendFinder: ViralTrendFinderModal,
-        imageGeneration: ImageGenerationModal,
         campaignEmailGenerator: SendEmailCampaignModal,
         abandonedCartEmailGenerator: SendEmailCampaignModal,
         winBackFlowEmailGenerator: SendEmailCampaignModal,

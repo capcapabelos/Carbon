@@ -1,55 +1,52 @@
-import React, { useState, useEffect, useRef } from 'react'
-import { useDarkMode } from '@/context/DarkModeContext'
-import { useLanguage } from '@/context/LanguageContext'
+import React, { useState, useEffect, useRef } from 'react';
+import { useDarkMode } from '@/context/DarkModeContext';
+import { useLanguage } from '@/context/LanguageContext';
 import {
-    ShoppingCart,
-    Tag,
-    FileText,
-    Image as ImageIcon,
-    Info,
-    Link as LinkIcon,
-    XCircle,
-    ChevronDown,
-    CheckCircle,
-    XCircle as ErrorCircle,
-    Loader2,
-} from 'lucide-react'
-import imageCompression from 'browser-image-compression' 
-import styles from '@/styles/modals/ShopifyProductModal.module.css'
+    ShoppingCart, 
+    Tag, 
+    FileText, 
+    Info, 
+    Link as LinkIcon, 
+    XCircle, 
+    ChevronDown, 
+    CheckCircle, 
+    XCircle as ErrorCircle, 
+} from 'lucide-react';
+import styles from '@/styles/modals/ShopifyProductModal.module.css';
+
+// --- Interfaces ---
 
 interface ActionDetails {
-    product_id?: string
-    product_title?: string
-    admin_url?: string
-    status?: string
-    message?: string
+    product_id?: string;
+    product_title?: string;
+    admin_url?: string;
+    status?: string;
+    message?: string;
 }
 
-// Interfaz que el modal recibe (puede incluir Base64 para previsualización)
 interface InitialArgs {
-    name: string
-    price: number
-    description?: string
-    // La Base64 se usa aquí solo para cargar el estado inicial si la hay
-    image_base64?: string 
+    name: string;
+    price: number;
+    description?: string;
+    // image_base64 eliminado
 }
 
-// Interfaz que el modal devuelve a su ORQUESTADOR
 interface ModalOutput {
-    name: string
-    price: number
-    description?: string
-    // 💡 PROPIEDAD AUXILIAR QUE LLEVA EL BASE64 FUERA DEL CONTEXTO DE LA IA
-    __aux_image_base64_payload__?: string 
+    name: string;
+    price: number;
+    description?: string;
+    // Propiedad auxiliar para el Base64 eliminada
 }
 
 interface ShopifyProductModalProps {
-    isOpen: boolean
-    onConfirm: (modifiedArgs: ModalOutput) => void 
-    onCancel: () => void
-    actionDetails: ActionDetails
-    initialArgs?: InitialArgs
+    isOpen: boolean;
+    onConfirm: (modifiedArgs: ModalOutput) => void; 
+    onCancel: () => void;
+    actionDetails: ActionDetails;
+    initialArgs?: InitialArgs;
 }
+
+// --- Componente Principal ---
 
 export default function ShopifyProductModal({
     isOpen,
@@ -58,89 +55,51 @@ export default function ShopifyProductModal({
     actionDetails,
     initialArgs,
 }: ShopifyProductModalProps) {
-    const modalRef = useRef<HTMLDivElement>(null)
-    if (!isOpen) return null
+    const modalRef = useRef<HTMLDivElement>(null);
+    if (!isOpen) return null;
 
-    const { darkMode } = useDarkMode()
-    const { t } = useLanguage()
+    const { darkMode } = useDarkMode();
+    const { t } = useLanguage();
 
-    const [editedName, setEditedName] = useState(initialArgs?.name || '')
-    const [editedPrice, setEditedPrice] = useState(initialArgs?.price?.toString() || '')
-    const [editedDescription, setEditedDescription] = useState(initialArgs?.description || '')
-    const [imagePreviewUrl, setImagePreviewUrl] = useState(initialArgs?.image_base64 || '')
-    const [isCompressing, setIsCompressing] = useState(false) 
+    // Estados para la edición de campos
+    const [editedName, setEditedName] = useState(initialArgs?.name || '');
+    const [editedPrice, setEditedPrice] = useState(initialArgs?.price?.toString() || '');
+    const [editedDescription, setEditedDescription] = useState(initialArgs?.description || '');
+    
+    // Estados de imagen/compresión eliminados
 
     useEffect(() => {
         if (initialArgs) {
-            setEditedName(initialArgs.name || '')
-            setEditedPrice(initialArgs.price?.toString() || '')
-            setEditedDescription(initialArgs.description || '')
-            setImagePreviewUrl(initialArgs.image_base64 || '')
+            setEditedName(initialArgs.name || '');
+            setEditedPrice(initialArgs.price?.toString() || '');
+            setEditedDescription(initialArgs.description || '');
         }
-    }, [initialArgs])
+    }, [initialArgs]);
 
-    // Lógica de compresión de imagen (mantenida como buena práctica)
-    const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0]
-        if (!file) return
-
-        if (!file.type.startsWith('image/')) {
-            alert(t('shopifyProductModal.errorFileFormat') || 'Por favor, selecciona un archivo de imagen válido.')
-            return
-        }
-
-        setIsCompressing(true)
-
-        try {
-            const options = {
-                maxSizeMB: 0.5,       
-                maxWidthOrHeight: 800, 
-                useWebWorker: true, 
-            }
-            
-            const compressedFile = await imageCompression(file, options)
-
-            const reader = new FileReader()
-            reader.onloadend = () => {
-                setImagePreviewUrl(reader.result as string)
-                setIsCompressing(false)
-            }
-            reader.readAsDataURL(compressedFile)
-
-        } catch (error) {
-            console.error('Error during image processing:', error)
-            alert(t('common.imageCompressionError') || 'Error al procesar la imagen. Por favor, intenta con un archivo más pequeño.')
-            setIsCompressing(false)
-        }
-    }
+    // Lógica de handleImageChange eliminada
     
-    // 🛑 MODIFICACIÓN CLAVE: DEVUELVE EL BASE64 EN LA PROPIEDAD AUXILIAR
+    // Función de confirmación: solo devuelve datos de texto/número
     const handleConfirm = () => {
-        if (isCompressing) {
-            alert(t('common.waitCompression') || 'Por favor, espera a que la imagen termine de procesarse.')
-            return
-        }
         if (!editedName || parseFloat(editedPrice) <= 0 || !editedDescription) {
-             alert(t('common.fillRequiredFields') || 'Por favor, completa el Nombre, Precio y Descripción.')
-             return
+             alert(t('common.fillRequiredFields') || 'Por favor, completa el Nombre, Precio y Descripción.');
+             return;
         }
 
         const modifiedArgs: ModalOutput = {
             name: editedName,
             price: parseFloat(editedPrice), 
             description: editedDescription,
-            // ✅ Adjuntamos el payload auxiliar
-            __aux_image_base64_payload__: imagePreviewUrl, 
-        }
+            // Base64 auxiliar eliminado
+        };
         
-        onConfirm(modifiedArgs)
-    }
+        onConfirm(modifiedArgs);
+    };
 
     const statusIcon = actionDetails.status === 'success' ? (
         <CheckCircle size={18} className={styles.successIcon} />
     ) : actionDetails.status === 'error' ? (
         <ErrorCircle size={18} className={styles.errorIcon} />
-    ) : null
+    ) : null;
 
     return (
         <div className={styles.modalOverlay}>
@@ -160,31 +119,8 @@ export default function ShopifyProductModal({
 
                 <div className={styles.formSection}>
                     
-                    {/* 📸 CAMPO DE CARGA DE IMAGEN */}
-                    <label className={styles.formLabel}>
-                        <span className={styles.labelTitle}>
-                            <ImageIcon size={16} /> {t('shopifyProductModal.imageLabel') || 'Imagen del Producto (Opcional)'}
-                            {isCompressing && <Loader2 size={16} className={`${styles.loadingIcon} ${styles.spin}`} />}
-                        </span>
-                        <input
-                            type="file"
-                            accept="image/*"
-                            onChange={handleImageChange}
-                            className={styles.inputField}
-                            disabled={isCompressing}
-                        />
-                    </label>
-
-                    {/* 📸 PREVISUALIZACIÓN DE LA IMAGEN */}
-                    {imagePreviewUrl && (
-                        <div className={styles.mediaPreview}>
-                            <img
-                                src={imagePreviewUrl}
-                                alt="Product Preview"
-                                className={styles.previewImage}
-                            />
-                        </div>
-                    )}
+                    {/* SECCIÓN DE CARGA DE IMAGEN ELIMINADA */}
+                    {/* SECCIÓN DE PREVISUALIZACIÓN DE IMAGEN ELIMINADA */}
                     
                     {/* CAMPO EDITABLE: Nombre del producto */}
                     <label className={styles.formLabel}>
@@ -290,11 +226,11 @@ export default function ShopifyProductModal({
                     <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>
                         {t('common.cancelButton') || 'Cancelar'}
                     </button>
-                    <button onClick={handleConfirm} className={`${styles.button} ${styles.confirmButton}`} disabled={isCompressing}>
+                    <button onClick={handleConfirm} className={`${styles.button} ${styles.confirmButton}`}>
                         {t('common.confirmButton') || 'Confirmar y Crear Producto'}
                     </button>
                 </div>
             </div>
         </div>
-    )
+    );
 }
