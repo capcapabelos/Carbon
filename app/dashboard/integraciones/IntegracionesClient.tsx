@@ -5,8 +5,7 @@ import Image from 'next/image';
 import styles from '@/styles/integrations.module.css';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
-
-import { useSearchParams, useRouter } from 'next/navigation'; // <-- Importamos useRouter aquí
+import { useSearchParams, useRouter } from 'next/navigation';
 
 import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
 import Spinner from '@/components/Spinner';
@@ -18,9 +17,7 @@ interface Integration {
   name: string;
   description: string;
   logo: string;
-  // CAMBIO 1: El tipo 'connected' debe coincidir con el del hook
   connected: 'connected' | 'disconnected' | 'error' | 'pending' | 'loading';
-  // CAMBIO 2: La propiedad 'error' ahora puede ser 'string' o 'null'
   error?: string | null;
   connectPath: string;
   loading: boolean;
@@ -32,12 +29,12 @@ export default function IntegracionesClient() {
   const userId = user?.id;
   const searchParams = useSearchParams();
 
-  const router = useRouter(); // <-- Inicializamos useRouter aquí
+  const router = useRouter(); 
 
+  // 🔑 ESTADO CLAVE: Captura el dominio de la tienda del input
   const [shop, setShop] = useState('');
   const [gmailLastUsed, setGmailLastUsed] = useState(null);
-  // MODIFICACIÓN PARA NOTION: Estado de conexión de Notion
-  const [notionMessage, setNotionMessage] = useState(''); // Para mostrar mensajes específicos de Notion
+  const [notionMessage, setNotionMessage] = useState(''); 
 
   // 🔐 Evita doble fetch para los callbacks de OAuth (Gmail y Notion)
   const codeProcessed = useRef(false);
@@ -117,8 +114,6 @@ export default function IntegracionesClient() {
       });
 
       if (response.ok) {
-        // Update local state
-        // setGmailConnected(false);
         // Optionally refresh connection status
         fetchConnectionStatus();
       } else {
@@ -135,7 +130,6 @@ export default function IntegracionesClient() {
       const response = await fetch('/api/connections/gmail');
       if (response.ok) {
         const data = await response.json();
-        // setGmailConnected(data.connected);
         setGmailLastUsed(data.last_used_at);
       }
     } catch (error) {
@@ -233,31 +227,31 @@ export default function IntegracionesClient() {
         if (integration.id === 'gmail') {
           return { ...integration, connected: gmail.connected, loading: gmail.isLoading, error: gmail.error };
         }
-        if (integration.id === 'notion') { // MODIFICACIÓN PARA NOTION
+        if (integration.id === 'notion') { 
           return { ...integration, connected: notion.connected, loading: notion.isLoading, error: notion.error };
         }
-        if (integration.id === 'facebook') { // MODIFICACIÓN PARA NOTION
+        if (integration.id === 'facebook') { 
           return { ...integration, connected: facebook.connected, loading: facebook.isLoading, error: facebook.error };
         }
-        if (integration.id === 'drive') { // MODIFICACIÓN PARA NOTION
+        if (integration.id === 'drive') { 
           return { ...integration, connected: drive.connected, loading: drive.isLoading, error: drive.error };
         }
-        if (integration.id === 'shopify') { // MODIFICACIÓN PARA NOTION
+        if (integration.id === 'shopify') { 
           return { ...integration, connected: shopify.connected, loading: shopify.isLoading, error: shopify.error };
         }
-        if (integration.id === 'instagram') { // MODIFICACIÓN PARA NOTION
+        if (integration.id === 'instagram') { 
           return { ...integration, connected: instagram.connected, loading: instagram.isLoading, error: instagram.error };
         }
-        if (integration.id === 'linkedin') { // MODIFICACIÓN PARA NOTION
+        if (integration.id === 'linkedin') { 
           return { ...integration, connected: linkedin.connected, error: linkedin.error, loading: linkedin.isLoading };
         }
-        if (integration.id === 'calendar') { // MODIFICACIÓN PARA NOTION
+        if (integration.id === 'calendar') { 
           return { ...integration, connected: calendar.connected, loading: calendar.isLoading, error: calendar.error };
         }
         return integration;
       })
     );
-  }, [gmail, notion, facebook, drive, shopify, instagram, calendar, linkedin]); // Añadir notionConnected a las dependencias
+  }, [gmail, notion, facebook, drive, shopify, instagram, calendar, linkedin]); 
 
 
   const handleConnectIntegration = async (integrationId: string) => {
@@ -273,12 +267,19 @@ export default function IntegracionesClient() {
       return;
     }
 
-    // Show loading state if needed (add to your component state)
+    // 🔑 CORRECCIÓN CLAVE PARA SHOPIFY
     if (integrationId === 'shopify') {
-      window.location.href = `/api/integrations/shopify/connect?userId=${userId}&shop=prueba-storely.myshopify.com`;
+      // 1. Validar que el usuario haya escrito un dominio en el input 'shop'
+      if (!shop) {
+        alert('Por favor, ingresa el dominio de la tienda (ej: tutienda.myshopify.com) para iniciar la conexión.');
+        return;
+      }
+      // 2. Usar el dominio capturado del estado 'shop'
+      window.location.href = `/api/integrations/shopify/connect?userId=${userId}&shop=${shop}`;
       return;
     }
-    // Initiate OAuth flow - using your existing connect endpoint
+    
+    // Lógica para otras integraciones (Google, etc.) que usan POST
     const response = await fetch(`/api/integrations/${integrationId}/connect`, {
       method: 'POST',
       headers: {
@@ -397,12 +398,27 @@ export default function IntegracionesClient() {
                   <span className={styles.connectedStatusSmall}>
                     Conectado
                   </span>
-                ) : <button
-                  onClick={() => handleConnectIntegration(integration.id)}
-                  className={`${styles.buttonSmall} ${styles.connectButtonSmall}`}
-                >
-                  Conectar {integration.name}
-                </button>}
+                ) : (
+                  <>
+                    {integration.id === 'shopify' && (
+                        <input
+                            type="text"
+                            value={shop}
+                            onChange={(e) => setShop(e.target.value)}
+                            placeholder="tutienda.myshopify.com"
+                            className={styles.shopifyInput}
+                            style={{ marginBottom: '5px', padding: '8px', width: '90%' }}
+                        />
+                    )}
+                    <button
+                    onClick={() => handleConnectIntegration(integration.id)}
+                    className={`${styles.buttonSmall} ${styles.connectButtonSmall}`}
+                  >
+                    Conectar {integration.name}
+                  </button>
+                  </>
+                  
+                )}
               </div>
             </div>
           ))}

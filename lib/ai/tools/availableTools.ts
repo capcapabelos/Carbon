@@ -2371,7 +2371,7 @@ export const allAvailableTools: Tool[] = [
   faqGeneratorTool,  //  ✅  ✅
   productManualGeneratorTool,  //  ✅  ✅
   scheduleCreatorTool,  //  ✅  ✅
-  imageGenerationTool,  //  ✅  ✅
+  imageGenerationTool,  //  ✅  ✅ ✅✅
   marketingBuddyTool, //❌ ❌
   productPageOptimizerTool,   //  ✅  ✅
   seoAuditorTool, //  ✅  ✅
