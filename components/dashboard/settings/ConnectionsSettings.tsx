@@ -195,8 +195,8 @@ export default function ConnectionsSettings() {
     try {
       let reqData: Record<string, any> = { userId };
       if (id === 'shopify') {
-        // Para la prueba, asume que la tienda es la que está guardada en la DB (o requiere una entrada aquí si quieres probar otra)
-        reqData.shop = shopify.shop || 'default-shop.myshopify.com'; // Usar el dominio de la API status
+        // CORRECCIÓN APLICADA: Casteamos 'shopify' a 'any' para acceder a la propiedad 'shop'
+        reqData.shop = (shopify as any).shop || 'default-shop.myshopify.com'; // Usar el dominio de la API status
       }
       const response = await fetch(`/api/integrations/${id}/test`, {
         method: 'POST',
@@ -311,9 +311,9 @@ export default function ConnectionsSettings() {
             <p className={`${styles.description} ${darkMode ? styles.dark : styles.light}`}>{selectedIntegration.description}</p>
               
               {/* Información adicional para Shopify */}
-              {selectedIntegration.id === 'shopify' && shopify.shop && (
+              {selectedIntegration.id === 'shopify' && (shopify as any).shop && (
                 <p className={`${styles.connectionMeta} ${darkMode ? styles.dark : styles.light}`} style={{ marginBottom: '1rem', fontWeight: 'bold' }}>
-                    Shop Connected: {shopify.shop}
+                    Shop Connected: {(shopify as any).shop}
                 </p>
               )}
 
