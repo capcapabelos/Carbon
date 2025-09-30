@@ -14,7 +14,8 @@ interface Integration {
   description: string;
   logo: string;
   status: 'connected' | 'disconnected' | 'error' | 'pending' | 'loading';
-  lastSuccessfulConnection: string | null;
+  // FIX: Permitimos que sea un string ISO (almacenado) o un objeto Date (si viene del hook) o null.
+  lastSuccessfulConnection: string | Date | null;
   lastError?: string | null;
 }
 
@@ -58,10 +59,25 @@ export default function ConnectionsSettings() {
           integration.id === 'linkedin' ? linkedin : null;
 
         if (statusData) {
+          
+          // CORRECCIÓN: Normalizamos el tipo de fecha a string (ISO) antes de pasarlo al estado.
+          let lastUsed: string | null = null;
+          if (statusData.connected === 'connected' && statusData.lastUsed) {
+            if (statusData.lastUsed instanceof Date) {
+              lastUsed = statusData.lastUsed.toISOString();
+            } else if (typeof statusData.lastUsed === 'string') {
+              lastUsed = statusData.lastUsed;
+            } else {
+              // Si no es string ni Date, usamos la fecha actual como fallback
+              lastUsed = new Date().toISOString();
+            }
+          }
+
           return {
             ...integration,
             status: statusData.connected,
-            lastSuccessfulConnection: statusData.connected === 'connected' ? (statusData.lastUsed || new Date().toISOString()) : null,
+            // Usamos la variable 'lastUsed' normalizada (string | null)
+            lastSuccessfulConnection: lastUsed,
             lastError: statusData.error,
           };
         }
@@ -201,9 +217,9 @@ export default function ConnectionsSettings() {
   };
 
   // Helper function to format date
-  const formatDate = (isoString: string | null) => {
+  const formatDate = (isoString: string | Date | null) => {
     if (!isoString) return 'N/A';
-    const date = new Date(isoString);
+    const date = (isoString instanceof Date) ? isoString : new Date(isoString);
     return date.toLocaleString();
   };
 
@@ -354,12 +370,12 @@ export default function ConnectionsSettings() {
                   >
                     Test Connection
                   </button>
+                  <a href="/dashboard/integrations" className={`${styles.button} ${styles.secondary}`} style={{ textDecoration: 'none', textAlign: 'center' }}>
+                    Manage Integration
+                  </a>
                 </>
               )}
 
-              <a href="/dashboard/integrations" className={`${styles.button} ${styles.secondary}`} style={{ textDecoration: 'none', textAlign: 'center' }}>
-                Manage Integration
-              </a>
             </div>
           </div>
         )
