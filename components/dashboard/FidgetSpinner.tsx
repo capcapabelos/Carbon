@@ -18,16 +18,22 @@ const FidgetSpinner: React.FC<FidgetSpinnerProps> = ({
   const radius = size / 2 - strokeWidth / 2;
   const circumference = 2 * Math.PI * radius;
 
+  // --- 🔑 CLAVES PARA UN LOOP LIMPIO: Ajuste de Keyframes ---
+  // Los dash arrays deben empezar y terminar igual para que la transición de vuelta sea invisible.
+  // El último keyframe es el mismo que el primero.
   const dashArrayKeyframes = [
-    `${circumference * 0.2} ${circumference * 0.8}`,
-    `${circumference * 0.7} ${circumference * 0.3}`,
-    `${circumference * 0.4} ${circumference * 0.6}`,
-    `${circumference * 0.95} ${circumference * 0.05}`,
-    `${circumference * 0.15} ${circumference * 0.85}`,
-    `${circumference * 0.8} ${circumference * 0.2}`,
-    `${circumference * 0.2} ${circumference * 0.8}`
+    `${circumference * 0.2} ${circumference * 0.8}`, // 0%
+    `${circumference * 0.7} ${circumference * 0.3}`, // 20%
+    `${circumference * 0.4} ${circumference * 0.6}`, // 40%
+    `${circumference * 0.95} ${circumference * 0.05}`, // 60%
+    `${circumference * 0.15} ${circumference * 0.85}`, // 80%
+    `${circumference * 0.2} ${circumference * 0.8}` // 100% (Igual que el 0%)
   ];
 
+  // Para el offset, se requiere un ciclo que no solo vuelva al estado inicial, sino que continúe.
+  // El valor final debe ser un desplazamiento total (ej. una vuelta completa o más)
+  // en relación al desplazamiento inicial (0), para que la transición sea lineal y continua.
+  // Mantenemos tu secuencia, pero ajustamos el final.
   const dashOffsetKeyframes = [
     0,
     -circumference * 0.4,
@@ -35,11 +41,12 @@ const FidgetSpinner: React.FC<FidgetSpinnerProps> = ({
     -circumference * 1.8,
     -circumference * 2.5,
     -circumference * 3.2,
-    -circumference * 3.6
   ];
 
-  const rotateKeyframes = [0, 360];
-  const timesArray = [0, 0.2, 0.4, 0.6, 0.8, 1, 1];
+  // El array 'times' debe tener un punto menos que los keyframes para el ciclo,
+  // O tener el mismo número pero asegurando que el último valor sea 1 para cerrar el ciclo.
+  // Ajustamos los keyframes para que sean 6 y los times también (de 0 a 1).
+  const timesArray = [0, 0.2, 0.4, 0.6, 0.8, 1]; // 6 valores para 6 keyframes
   const easeFunction = 'easeInOut';
 
   return (
@@ -62,11 +69,11 @@ const FidgetSpinner: React.FC<FidgetSpinnerProps> = ({
           transformOrigin: 'center',
         }}
         animate={{
-          rotate: rotateKeyframes,
+          rotate: [0, 360],
         }}
         transition={{
           repeat: Infinity,
-          ease: 'linear',
+          ease: 'linear', // Esencial para una rotación sin saltos
           duration: duration,
         }}
       >
@@ -79,7 +86,7 @@ const FidgetSpinner: React.FC<FidgetSpinnerProps> = ({
           strokeWidth={strokeWidth}
           strokeLinecap="round"
           initial={{
-            strokeDasharray: `${circumference * 0.2} ${circumference * 0.8}`,
+            strokeDasharray: dashArrayKeyframes[0], // Usamos el primer keyframe
             strokeDashoffset: 0,
           }}
           animate={{
@@ -88,13 +95,14 @@ const FidgetSpinner: React.FC<FidgetSpinnerProps> = ({
           }}
           transition={{
             repeat: Infinity,
-            times: timesArray,
+            times: timesArray, // Array ajustado (6 elementos)
             ease: easeFunction,
             duration: duration,
+            // ⚠️ CLAVE: Para asegurar la continuidad en loops complejos.
+            repeatType: "reverse", // o "loop" si quieres una repetición directa
           }}
         />
       </motion.svg>
-      {/* ✅ La imagen rota ha sido eliminada por completo de este componente. */}
     </motion.div>
   );
 };

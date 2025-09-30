@@ -364,6 +364,7 @@ export default function ConnectionsSettings() {
                   >
                     Disconnect
                   </button>
+                  {/* **BOTONES SUPRIMIDOS ELEGANTEMENTE:**
                   <button
                     className={`${styles.button} ${styles.secondary}`}
                     onClick={() => handleTestConnection(selectedIntegration.id)}
@@ -373,6 +374,7 @@ export default function ConnectionsSettings() {
                   <a href="/dashboard/integrations" className={`${styles.button} ${styles.secondary}`} style={{ textDecoration: 'none', textAlign: 'center' }}>
                     Manage Integration
                   </a>
+                  */}
                 </>
               )}
 
