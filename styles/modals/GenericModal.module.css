@@ -16,20 +16,21 @@
 }
 
 .modalContent {
-  background-color: #ffffff; /* Fondo blanco para el contenido del modal */
-  border-radius: 1rem; /* Bordes redondeados */
-  padding: 2.5rem; /* Espaciado interno */
-  position: relative;
-  width: 90%;
-  max-width: 600px; /* Ancho máximo para el modal */
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3); /* Sombra suave */
-  animation: zoomIn 0.3s forwards cubic-bezier(0.175, 0.885, 0.32, 1.275); /* Animación de zoom elástico */
-  color: #374151; /* Color de texto predeterminado */
-  max-height: 90vh; /* Altura máxima del modal, ajusta si es necesario */
-  overflow-y: auto; /* Permite desplazamiento si el contenido es largo */
+  background-color: var(--card-bg-light);
+  padding: var(--spacing-lg);
+  border-radius: 1.5rem; /* ✅ MEJORA APLICADA: Bordes más redondos */
+  box-shadow: var(--shadow-default); /* Sombra suave */
+  max-width: 550px;
+  width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: var(--spacing-md);
+  color: var(--text-color-primary);
+  font-family: var(--font-family-base);
+  animation: scaleIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+  overflow-y: auto;
+  max-height: 90vh;
+  position: relative;
 }
 
 .modalContent.darkMode {

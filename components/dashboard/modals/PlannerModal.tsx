@@ -10,7 +10,7 @@ import {
   List,
   Info,
 } from 'lucide-react';
-import styles from '@/styles/modals/GenericModal.module.css';
+import styles from '@/styles/modals/CalendarEventModal.module.css';
 
 // Interfaces actualizadas para coincidir con la herramienta scheduleCreator
 interface ActionDetails {
@@ -51,6 +51,29 @@ export default function PlannerModal({
 
   const { darkMode } = useDarkMode();
 
+  // === REPLICACIÓN DE VARIABLES DE ESTILO ===
+  const textColor = darkMode ? '#ffffff' : '#222222';
+  const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5';
+  // ==========================================
+
+  // Traducciones fijas para el componente:
+  const T_TITULO = 'Confirmar Planificación';
+  const T_CERRAR_MODAL = 'Cerrar Modal';
+  const T_TIPO_PLAN = 'Tipo de Plan';
+  const T_TEMA_OBJETIVO = 'Tema/Objetivo del Plan';
+  const T_TAREAS = 'Tareas';
+  const T_FECHA_INICIO = 'Fecha de Inicio (Opcional)';
+  const T_CONFIRMAR = 'Confirmar';
+  const T_CANCELAR = 'Cancelar';
+  const T_NO_TAREAS = 'No hay tareas especificadas.';
+  const T_NO_DISPONIBLE = 'No Disponible';
+
+  // Placeholders y Ejemplos
+  const P_TIPO_PLAN = 'Ej: Horario de trabajo, Plan semanal';
+  const P_TEMA = 'Ej: Planificación del proyecto X';
+  const P_FECHA_INICIO = 'Ej: YYYY-MM-DD';
+
+
   const [editedPlanType, setEditedPlanType] = useState(initialArgs?.planType || '');
   const [editedTopic, setEditedTopic] = useState(initialArgs?.topic || '');
   const [editedTasks, setEditedTasks] = useState(initialArgs?.tasks || []);
@@ -77,89 +100,126 @@ export default function PlannerModal({
   return (
     <div className={styles.modalOverlay}>
       <div className={`${styles.modalContent} ${darkMode ? styles.darkMode : ''}`} ref={modalRef}>
-        <button className={styles.closeButton} onClick={onCancel} aria-label={t('common.closeModal')}>
+        <button className={styles.closeButton} onClick={onCancel} aria-label={T_CERRAR_MODAL}>
           <XCircle size={20} />
         </button>
 
-        <div className={styles.modalHeader}>
-          <Calendar size={32} className={styles.headerIcon} />
-          <h2 className={styles.modalTitle}>{t('plannerModal.title') || 'Confirmar Planificación'}</h2>
+        {/* MODIFICACIÓN: Centrar título y eliminar icono */}
+        <div className={styles.modalHeader} style={{ justifyContent: 'center', textAlign: 'center' }}>
+          {/* ICONO ELIMINADO */}
+          <h2 className={styles.modalTitle}>{T_TITULO}</h2>
         </div>
 
-        <p className={styles.modalDescription}>
-          {t('plannerModal.description') || 'Revisa los detalles para generar tu plan.'}
-        </p>
+        {/* ELIMINACIÓN: Se elimina la descripción del modal (plannerModal.description) */}
 
         <div className={styles.formSection}>
-          {/* CAMPO EDITABLE: Tipo de Plan */}
+          {/* CAMPO EDITABLE: Tipo de Plan (traducido) */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
-              <ClipboardList size={16} /> {t('plannerModal.planTypeLabel') || 'Tipo de Plan'}{' '}
+              <ClipboardList size={16} /> {T_TIPO_PLAN}{' '}
             </span>
             <input
               type="text"
               value={editedPlanType}
               onChange={(e) => setEditedPlanType(e.target.value)}
               className={styles.inputField}
-              placeholder="Ej: Horario de trabajo, Plan semanal"
+              placeholder={P_TIPO_PLAN}
             />
           </label>
 
-          {/* CAMPO EDITABLE: Tema/Objetivo del Plan */}
+          {/* CAMPO EDITABLE: Tema/Objetivo del Plan (traducido) */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
-              <ClipboardList size={16} /> {t('plannerModal.topicLabel') || 'Tema/Objetivo del Plan'}{' '}
+              <ClipboardList size={16} /> {T_TEMA_OBJETIVO}{' '}
             </span>
             <input
               type="text"
               value={editedTopic}
               onChange={(e) => setEditedTopic(e.target.value)}
               className={styles.inputField}
-              placeholder="Ej: Planificación del proyecto X"
+              placeholder={P_TEMA}
             />
           </label>
           
-          {/* CAMPO NO EDITABLE: Tareas (ahora es una lista) */}
+          {/* CAMPO NO EDITABLE: Tareas (lista traducida) */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
-              <List size={16} /> {t('plannerModal.tasksLabel') || 'Tareas'}{' '}
+              <List size={16} /> {T_TAREAS}{' '}
             </span>
             <div className={styles.inputField} style={{ whiteSpace: 'pre-wrap', maxHeight: '200px', overflowY: 'auto' }}>
               {editedTasks.length > 0 ? (
                 editedTasks.map((task, index) => (
                   <p key={index} className={styles.taskItem}>
-                    • {task.name} ({task.duration_minutes} min, {t(`common.${task.priority}` || 'prioridad alta')})
+                    • {task.name} ({task.duration_minutes} min, {t(`common.${task.priority}`) || T_NO_DISPONIBLE})
                   </p>
                 ))
               ) : (
-                <p className={styles.placeholderText}>No hay tareas especificadas.</p>
+                <p className={styles.placeholderText}>{T_NO_TAREAS}</p>
               )}
             </div>
           </label>
           
-          {/* CAMPO EDITABLE: Fecha de Inicio */}
+          {/* CAMPO EDITABLE: Fecha de Inicio (traducido) */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
-              <Calendar size={16} /> {t('plannerModal.startDateLabel') || 'Fecha de Inicio (Opcional)'}
+              <Calendar size={16} /> {T_FECHA_INICIO}
             </span>
             <input
               type="text"
               value={editedStartDate}
               onChange={(e) => setEditedStartDate(e.target.value)}
               className={styles.inputField}
-              placeholder="Ej: 2025-08-11"
+              placeholder={P_FECHA_INICIO}
             />
           </label>
         </div>
 
-        {/* Botones de acción del modal */}
-        <div className={styles.modalActions}>
-          <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>
-            {t('common.cancelButton')}
-          </button>
-          <button onClick={handleConfirm} className={`${styles.button} ${styles.confirmButton}`}>
-            {t('common.confirmButton')}
-          </button>
+        {/* Sección de acciones del modal (botones traducidos) */}
+        <div 
+            style={{ 
+                display: 'flex', 
+                flexDirection: 'column', 
+                justifyContent: 'center', 
+                gap: '1rem', 
+                marginTop: '1.5rem', 
+                minHeight: '46px' 
+            }}
+        >
+            {/* BOTÓN PRIMARIO: CONFIRMAR */}
+            <button
+                onClick={handleConfirm}
+                style={{
+                    padding: '0.75rem 1.5rem', 
+                    background: saveButtonColor, 
+                    color: '#ffffff', 
+                    border: 'none',
+                    borderRadius: '0.5rem', 
+                    cursor: 'pointer',
+                    transition: 'background 0.2s',
+                    minWidth: '120px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                }}
+            >
+                {T_CONFIRMAR}
+            </button>
+
+            {/* BOTÓN SECUNDARIO: CANCELAR */}
+            <button
+                onClick={onCancel}
+                style={{
+                    padding: '0.75rem 1.5rem', 
+                    background: 'transparent', 
+                    color: textColor, 
+                    border: 'none',
+                    borderRadius: '0.5rem',
+                    cursor: 'pointer',
+                    transition: 'background 0.2s',
+                }}
+            >
+                {T_CANCELAR}
+            </button>
         </div>
       </div>
     </div>

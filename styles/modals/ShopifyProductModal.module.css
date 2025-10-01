@@ -15,7 +15,7 @@
 .modalContent {
   background-color: var(--card-bg-light);
   padding: var(--spacing-lg);
-  border-radius: var(--radius-card); /* Bordes redondos del modal */
+  border-radius: 1.5rem; /* ✅ MEJORA APLICADA: Bordes más redondos */
   box-shadow: var(--shadow-default); /* Sombra suave */
   max-width: 550px;
   width: 100%;
@@ -218,6 +218,13 @@ textarea.inputField {
   border-left: 2px solid var(--border-color-light);
   padding-bottom: var(--spacing-xs);
   animation: slideDown 0.3s ease-out;
+}
+
+/* ✅ MEJORA APLICADA: Asegura que el texto del snippet fluya y se vea "fresco" */
+.originalDetailsContent p {
+    white-space: normal;
+    word-break: break-word; 
+    hyphens: auto; 
 }
 
 @keyframes slideDown {

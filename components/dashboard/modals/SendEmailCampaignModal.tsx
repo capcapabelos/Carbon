@@ -1,13 +1,14 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import Image from 'next/image';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import {
-    Send, Users, PenTool, XCircle, Info, ChevronDown, ShoppingBag,
+    Users, PenTool, XCircle, Info, ChevronDown, ShoppingBag,
     Target, Percent, Goal, BookOpen, ListOrdered
 } from 'lucide-react';
-import styles from '@/styles/modals/GenericModal.module.css';
+import styles from '@/styles/modals/CalendarEventModal.module.css';
 
 interface ActionDetails {
     to?: string;
@@ -54,19 +55,37 @@ interface SendEmailCampaignModalProps {
     t: (key: string, options?: Record<string, any>) => string;
 }
 
+// 📌 Rutas estáticas
+const GMAIL_ICON_PATH = '/logos/gmail.png'; 
+const T_CONFIRMAR = 'Confirmar';
+const T_CANCELAR = 'Cancelar';
+
 export default function SendEmailCampaignModal({ isOpen, onConfirm, onCancel, actionDetails, initialArgs, t }: SendEmailCampaignModalProps) {
     const modalRef = useRef<HTMLDivElement>(null);
     if (!isOpen) return null;
 
     const { darkMode } = useDarkMode();
 
+    // === REPLICACIÓN DE VARIABLES DE ESTILO ===
+    const textColor = darkMode ? '#ffffff' : '#222222';
+    const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5';
+    // ==========================================
+
+    // Traducciones fijas para el componente (CORRECCIÓN APLICADA AQUÍ):
+    const T_TITULO = ' Campaña de Email';
+    const T_CERRAR_MODAL = 'Cerrar Modal'; // 👈 ¡CORREGIDO!
+    const T_NO_DISPONIBLE = 'No disponible';
+
     const defaultTo = "Clientes que abandonaron el carrito";
     const defaultCampaignType = "Recuperación de Carrito";
 
     const generateSubject = (args: InitialArgs | undefined) => {
         if (args?.subject) return args.subject;
+        
+        const targetSegment = args?.target_segment || 'ti';
+        
         if (args?.campaign_goal && args?.offer_details) {
-            return `¡Una oferta especial para ${args.target_segment || 'ti'}! ${args.offer_details} para tu ${args.campaign_goal}`;
+            return `¡Una oferta especial para ${targetSegment}! ${args.offer_details} para ${args.campaign_goal}`;
         }
         if (args?.topic) {
             return `Novedades sobre: ${args.topic}`;
@@ -85,9 +104,11 @@ export default function SendEmailCampaignModal({ isOpen, onConfirm, onCancel, ac
         if (args?.body) return args.body;
 
         let generatedBody = '';
-
+        
+        const targetSegment = args?.target_segment || 'cliente';
+        
         if (args?.campaign_goal && args?.offer_details && args?.target_segment) {
-            generatedBody += `Hola ${args.target_segment || 'cliente'}!\n\n`;
+            generatedBody += `Hola ${targetSegment}!\n\n`;
             generatedBody += `Tenemos una noticia emocionante para ayudarte a ${args.campaign_goal}. Queremos ofrecerte **${args.offer_details}**.\n\n`;
             generatedBody += `Haz clic aquí para aprovecharla: [Enlace a tu oferta]\n\n`;
         } else if (args?.topic || args?.key_points) {
@@ -175,11 +196,10 @@ export default function SendEmailCampaignModal({ isOpen, onConfirm, onCancel, ac
             setEditedDiscountOffer(initialArgs.discount_offer || '');
             setEditedUrgencyFactor(initialArgs.urgency_factor || false);
 
-            // --- Carga de valores para los nuevos estados de Win-Back ---
             setEditedReasonForInactivity(initialArgs.reason_for_inactivity || '');
             setEditedNewOfferOrFeature(initialArgs.new_offer_or_feature || '');
         }
-    }, [initialArgs, t]);
+    }, [initialArgs]);
 
     const handleConfirm = () => {
         const modifiedArgs: InitialArgs = {};
@@ -210,7 +230,6 @@ export default function SendEmailCampaignModal({ isOpen, onConfirm, onCancel, ac
         if (editedDiscountOffer.trim()) modifiedArgs.discount_offer = editedDiscountOffer.trim();
         if (editedUrgencyFactor) modifiedArgs.urgency_factor = editedUrgencyFactor;
         
-        // --- Mapeo de los nuevos campos de Win-Back ---
         if (editedReasonForInactivity.trim()) modifiedArgs.reason_for_inactivity = editedReasonForInactivity.trim();
         if (editedNewOfferOrFeature.trim()) modifiedArgs.new_offer_or_feature = editedNewOfferOrFeature.trim();
 
@@ -224,56 +243,66 @@ export default function SendEmailCampaignModal({ isOpen, onConfirm, onCancel, ac
     return (
         <div className={styles.modalOverlay}>
             <div className={`${styles.modalContent} ${darkMode ? styles.darkMode : ''}`} ref={modalRef}>
-                <button className={styles.closeButton} onClick={onCancel} aria-label={t('common.closeModal') || 'Cerrar'}>
+                <button className={styles.closeButton} onClick={onCancel} aria-label={T_CERRAR_MODAL}>
                     <XCircle size={20} />
                 </button>
 
-                <div className={styles.modalHeader}>
-                    <Send size={32} className={styles.headerIcon} />
-                    <h2 className={styles.modalTitle}>{t('sendEmailCampaignModal.title') || 'Confirmar Envío de Email/Campaña'}</h2>
+                {/* MODIFICACIÓN: Centrar título y usar logo de Gmail */}
+                <div className={styles.modalHeader} style={{ justifyContent: 'center', textAlign: 'center' }}>
+                    {/* Contenedor con dimensiones explícitas y posición relativa para Image con 'fill' */}
+                    <div style={{ position: 'relative', width: '32px', height: '32px', marginRight: '0.5rem' }}>
+                        <Image 
+                            src={GMAIL_ICON_PATH} 
+                            alt="Icono de Gmail" 
+                            fill 
+                            style={{ objectFit: 'contain' }} 
+                            className={styles.headerIcon} 
+                            sizes="32px"
+                        />
+                    </div>
+                    <h2 className={styles.modalTitle}>{T_TITULO}</h2>
                 </div>
 
-                <p className={styles.modalDescription}>
-                    {t('sendEmailCampaignModal.description') || 'Por favor, revisa el contenido del email antes de enviarlo a tu audiencia.'}
-                </p>
+                {/* ELIMINACIÓN: Se elimina la descripción del modal (sendEmailCampaignModal.description) */}
 
                 <div className={styles.formSection}>
                     <label className={styles.formLabel}>
-                        <span className={styles.labelTitle}><Users size={16} /> {t('sendEmailCampaignModal.toLabel') || 'Destinatarios'}</span>
+                        <span className={styles.labelTitle}><Users size={16} /> Destinatarios</span>
                         <input type="text" value={editedTo} onChange={(e) => setEditedTo(e.target.value)} className={styles.inputField} placeholder="Clientes de Carrito Abandonado" />
                     </label>
                     <label className={styles.formLabel}>
-                        <span className={styles.labelTitle}><Info size={16} /> {t('sendEmailCampaignModal.campaignTypeLabel') || 'Tipo de Campaña'}</span>
+                        <span className={styles.labelTitle}><Info size={16} /> Tipo de Campaña</span>
                         <input type="text" value={editedCampaignType} onChange={(e) => setEditedCampaignType(e.target.value)} className={styles.inputField} placeholder="Recuperación de Carrito" />
                     </label>
                     <label className={styles.formLabel}>
-                        <span className={styles.labelTitle}><PenTool size={16} /> {t('sendEmailCampaignModal.subjectLabel') || 'Asunto'}</span>
+                        <span className={styles.labelTitle}><PenTool size={16} /> Asunto</span>
                         <input type="text" value={editedSubject} onChange={(e) => setEditedSubject(e.target.value)} className={styles.inputField} />
                     </label>
                     <label className={styles.formLabel}>
-                        <span className={styles.labelTitle}><PenTool size={16} /> {t('sendEmailCampaignModal.bodyLabel') || 'Cuerpo del Email'}</span>
+                        <span className={styles.labelTitle}><PenTool size={16} /> Cuerpo del Email</span>
                         <textarea value={editedBody} onChange={(e) => setEditedBody(e.target.value)} rows={8} className={styles.inputField} />
                     </label>
 
+                    {/* SECCIÓN: Detalles de Campaña General (traducido) */}
                     <details className={styles.detailsSection} open={isGeneralCampaignDetailsOpen}>
                         <summary className={styles.detailsSummary}>
-                            <Goal size={18} /> {t('sendEmailCampaignModal.generalCampaignDetails') || 'Detalles de Campaña General (Opcional)'}
+                            <Goal size={18} /> Detalles de Campaña General (Opcional)
                             <ChevronDown size={18} className={styles.summaryChevron} />
                         </summary>
                         <div className={styles.detailsContent}>
                             <label className={styles.formLabel}>
-                                <span className={styles.labelTitle}><Goal size={16} /> {t('sendEmailCampaignModal.campaignGoalLabel') || 'Objetivo de la Campaña'}</span>
+                                <span className={styles.labelTitle}><Goal size={16} /> Objetivo de la Campaña</span>
                                 <input type="text" value={editedCampaignGoal} onChange={(e) => setEditedCampaignGoal(e.target.value)} className={styles.inputField} placeholder="Ej: Aumentar ventas, Fidelizar clientes" />
                             </label>
                             <label className={styles.formLabel}>
-                                <span className={styles.labelTitle}><Percent size={16} /> {t('sendEmailCampaignModal.offerDetailsLabel') || 'Detalles de la Oferta'}</span>
+                                <span className={styles.labelTitle}><Percent size={16} /> Detalles de la Oferta</span>
                                 <input type="text" value={editedOfferDetails} onChange={(e) => setEditedOfferDetails(e.target.value)} className={styles.inputField} placeholder="Ej: 20% de descuento, Envío gratis" />
                             </label>
                             <label className={styles.formLabel}>
-                                <span className={styles.labelTitle}><Target size={16} /> {t('sendEmailCampaignModal.targetSegmentLabel') || 'Segmento Objetivo'}</span>
+                                <span className={styles.labelTitle}><Target size={16} /> Segmento Objetivo</span>
                                 <input type="text" value={editedTargetSegment} onChange={(e) => setEditedTargetSegment(e.target.value)} className={styles.inputField} placeholder="Ej: Clientes inactivos, Nuevos suscriptores" />
                             </label>
-                            {/* --- NUEVOS CAMPOS para Win-Back --- */}
+                            {/* --- CAMPOS Win-Back (traducido) --- */}
                             <label className={styles.formLabel}>
                                 <span className={styles.labelTitle}><Info size={16} /> Razón de la Inactividad</span>
                                 <input type="text" value={editedReasonForInactivity} onChange={(e) => setEditedReasonForInactivity(e.target.value)} className={styles.inputField} placeholder="Ej: 'hace tiempo que no compra'" />
@@ -285,56 +314,59 @@ export default function SendEmailCampaignModal({ isOpen, onConfirm, onCancel, ac
                         </div>
                     </details>
 
+                    {/* SECCIÓN: Detalles de Newsletter (traducido) */}
                     <details className={styles.detailsSection} open={isNewsletterDetailsOpen}>
                         <summary className={styles.detailsSummary}>
-                            <BookOpen size={18} /> {t('sendEmailCampaignModal.newsletterDetails') || 'Detalles de Newsletter (Opcional)'}
+                            <BookOpen size={18} /> Detalles de Newsletter (Opcional)
                             <ChevronDown size={18} className={styles.summaryChevron} />
                         </summary>
                         <div className={styles.detailsContent}>
                             <label className={styles.formLabel}>
-                                <span className={styles.labelTitle}><BookOpen size={16} /> {t('sendEmailCampaignModal.topicLabel') || 'Tema de la Newsletter'}</span>
+                                <span className={styles.labelTitle}><BookOpen size={16} /> Tema de la Newsletter</span>
                                 <input type="text" value={editedTopic} onChange={(e) => setEditedTopic(e.target.value)} className={styles.inputField} placeholder="Ej: Últimas noticias, Guía de inicio" />
                             </label>
                             <label className={styles.formLabel}>
-                                <span className={styles.labelTitle}><ListOrdered size={16} /> {t('sendEmailCampaignModal.keyPointsLabel') || 'Puntos Clave (separados por línea)'}</span>
+                                <span className={styles.labelTitle}><ListOrdered size={16} /> Puntos Clave (separados por línea)</span>
                                 <textarea value={editedKeyPoints} onChange={(e) => setEditedKeyPoints(e.target.value)} rows={4} className={styles.inputField} placeholder="Ej: &#10;- Novedad 1&#10;- Dato importante&#10;- Próximo evento" />
                             </label>
                         </div>
                     </details>
 
+                    {/* SECCIÓN: Detalles de Producto/Carrito (traducido) */}
                     <details className={styles.detailsSection} open={isProductFlowDetailsOpen}>
                         <summary className={styles.detailsSummary}>
-                            <ShoppingBag size={18} /> {t('sendEmailCampaignModal.productFlowDetails') || 'Detalles de Producto/Carrito (Opcional)'}
+                            <ShoppingBag size={18} /> Detalles de Producto/Carrito (Opcional)
                             <ChevronDown size={18} className={styles.summaryChevron} />
                         </summary>
                         <div className={styles.detailsContent}>
                             <label className={styles.formLabel}>
-                                <span className={styles.labelTitle}><ShoppingBag size={16} /> {t('sendEmailCampaignModal.productNameLabel') || 'Nombre del Producto'}</span>
+                                <span className={styles.labelTitle}><ShoppingBag size={16} /> Nombre del Producto</span>
                                 <input type="text" value={editedProductName} onChange={(e) => setEditedProductName(e.target.value)} className={styles.inputField} placeholder="Ej: Zapatillas deportivas, Libro, etc." />
                             </label>
                             <label className={styles.formLabel}>
-                                <span className={styles.labelTitle}><Percent size={16} /> {t('sendEmailCampaignModal.discountOfferLabel') || 'Oferta de Descuento'}</span>
+                                <span className={styles.labelTitle}><Percent size={16} /> Oferta de Descuento</span>
                                 <input type="text" value={editedDiscountOffer} onChange={(e) => setEditedDiscountOffer(e.target.value)} className={styles.inputField} placeholder="Ej: 10%, Envío gratis" />
                             </label>
                             <label className={styles.formLabel}>
                                 <span className={styles.labelTitle}>
-                                    <Info size={16} /> {t('sendEmailCampaignModal.urgencyFactorLabel') || 'Añadir Urgencia'}
+                                    <Info size={16} /> Añadir Urgencia
                                     <input type="checkbox" checked={editedUrgencyFactor} onChange={(e) => setEditedUrgencyFactor(e.target.checked)} className={styles.checkboxField} />
                                 </span>
                             </label>
                         </div>
                     </details>
 
+                    {/* SECCIÓN: Detalles Originales (traducido) */}
                     <details className={styles.originalDetails} open>
                         <summary className={styles.originalDetailsSummary}>
-                            <Info size={18} /> {t('sendEmailCampaignModal.originalDetails') || 'Ver detalles originales (De la IA)'}
+                            <Info size={18} /> Ver detalles originales
                             <ChevronDown size={18} className={styles.summaryChevron} />
                         </summary>
                         <div className={styles.originalDetailsContent}>
-                            <p className={styles.detailItem}><strong>{t('sendEmailCampaignModal.originalTo') || 'Destinatarios Originales'}:</strong> {actionDetails.to || initialArgs?.to || 'No disponible'}</p>
-                            <p className={styles.detailItem}><strong>{t('sendEmailCampaignModal.originalSubject') || 'Asunto Original'}:</strong> {actionDetails.subject || initialArgs?.subject || 'No disponible'}</p>
-                            <p className={styles.detailItem}><strong>{t('sendEmailCampaignModal.originalBody') || 'Cuerpo Original'}:</strong> {actionDetails.body || initialArgs?.body || 'No disponible'}</p>
-                            <p className={styles.detailItem}><strong>{t('sendEmailCampaignModal.originalCampaignType') || 'Tipo de Campaña Original'}:</strong> {actionDetails.campaignType || initialArgs?.campaignType || 'No disponible'}</p>
+                            <p className={styles.detailItem}><strong>Destinatarios Originales:</strong> {actionDetails.to || initialArgs?.to || T_NO_DISPONIBLE}</p>
+                            <p className={styles.detailItem}><strong>Asunto Original:</strong> {actionDetails.subject || initialArgs?.subject || T_NO_DISPONIBLE}</p>
+                            <p className={styles.detailItem}><strong>Cuerpo Original:</strong> {actionDetails.body || initialArgs?.body || T_NO_DISPONIBLE}</p>
+                            <p className={styles.detailItem}><strong>Tipo de Campaña Original:</strong> {actionDetails.campaignType || initialArgs?.campaignType || T_NO_DISPONIBLE}</p>
                             {initialArgs?.campaign_goal && <p className={styles.detailItem}><strong>Objetivo de Campaña (IA):</strong> {initialArgs.campaign_goal}</p>}
                             {initialArgs?.offer_details && <p className={styles.detailItem}><strong>Detalles de Oferta (IA):</strong> {initialArgs.offer_details}</p>}
                             {initialArgs?.target_segment && <p className={styles.detailItem}><strong>Segmento Objetivo (IA):</strong> {initialArgs.target_segment}</p>}
@@ -346,14 +378,57 @@ export default function SendEmailCampaignModal({ isOpen, onConfirm, onCancel, ac
                             {initialArgs?.product_purchased && <p className={styles.detailItem}><strong>Producto Comprado (IA):</strong> {initialArgs.product_purchased}</p>}
                             {initialArgs?.reason_for_inactivity && <p className={styles.detailItem}><strong>Razón Inactividad (IA):</strong> {initialArgs.reason_for_inactivity}</p>}
                             {initialArgs?.new_offer_or_feature && <p className={styles.detailItem}><strong>Nueva Oferta (IA):</strong> {initialArgs.new_offer_or_feature}</p>}
-                            {actionDetails.message && <p className={styles.detailItem}><strong>{t('common.message') || 'Mensaje'}:</strong> {actionDetails.message}</p>}
+                            {actionDetails.message && <p className={styles.detailItem}><strong>Mensaje:</strong> {actionDetails.message}</p>}
                         </div>
                     </details>
                 </div>
 
-                <div className={styles.modalActions}>
-                    <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>{t('common.cancelButton') || 'Cancelar'}</button>
-                    <button onClick={handleConfirm} className={`${styles.button} ${styles.confirmButton}`}>{t('common.confirmButton') || 'Confirmar'}</button>
+                {/* Sección de acciones del modal (botones traducidos) */}
+                <div 
+                    style={{ 
+                        display: 'flex', 
+                        flexDirection: 'column', 
+                        justifyContent: 'center', 
+                        gap: '1rem', 
+                        marginTop: '1.5rem', 
+                        minHeight: '46px' 
+                    }}
+                >
+                    {/* BOTÓN PRIMARIO: CONFIRMAR */}
+                    <button
+                        onClick={handleConfirm}
+                        style={{
+                            padding: '0.75rem 1.5rem', 
+                            background: saveButtonColor, 
+                            color: '#ffffff', 
+                            border: 'none',
+                            borderRadius: '0.5rem', 
+                            cursor: 'pointer',
+                            transition: 'background 0.2s',
+                            minWidth: '120px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                        }}
+                    >
+                        {T_CONFIRMAR}
+                    </button>
+
+                    {/* BOTÓN SECUNDARIO: CANCELAR */}
+                    <button
+                        onClick={onCancel}
+                        style={{
+                            padding: '0.75rem 1.5rem', 
+                            background: 'transparent', 
+                            color: textColor, 
+                            border: 'none',
+                            borderRadius: '0.5rem',
+                            cursor: 'pointer',
+                            transition: 'background 0.2s',
+                        }}
+                    >
+                        {T_CANCELAR}
+                    </button>
                 </div>
             </div>
         </div>

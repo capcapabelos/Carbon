@@ -24,11 +24,9 @@ import ContentGeneratorModal from '@/components/dashboard/modals/ContentGenerato
 import PlannerModal from '@/components/dashboard/modals/PlannerModal';
 import MarketingStrategyModal from '@/components/dashboard/modals/MarketingStrategyModal';
 import BusinessDocumentGeneratorModal from '@/components/dashboard/modals/BusinessDocumentGeneratorModal';
-import HRProcessCreatorModal from '@/components/dashboard/modals/HRProcessCreatorModal';
 import FinancialReportGeneratorModal from '@/components/dashboard/modals/FinancialReportGeneratorModal';
 import FinancialReporterModal from '@/components/dashboard/modals/FinancialReporterModal';
 import LinkedInSenderModal from '@/components/dashboard/modals/LinkedInSenderModal';
-import TargetAudienceAnalyzerModal from '@/components/dashboard/modals/TargetAudienceAnalyzerModal';
 
 // Se agrega 'export' para que pueda ser importada.
 export interface ModifiedToolArgs {
@@ -146,7 +144,6 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
         marketingStrategyGenerator: MarketingStrategyModal,
         socialMediaStrategy: MarketingStrategyModal,
         salesContractGenerator: BusinessDocumentGeneratorModal,
-        financialReporter: FinancialReporterModal,
         linkedInSender: LinkedInSenderModal,
         reelsScriptWriter: SocialMediaPostModal,
         tikTokWriter: SocialMediaPostModal,

@@ -1,16 +1,16 @@
-import React, { useRef } from 'react'; // Eliminamos useEffect y useState si no hay estado editable
+import React, { useRef } from 'react'; 
+import Image from 'next/image'; // 👈 Importamos el componente Image
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import {
-  FolderPlus, // Icono principal para crear carpeta
-  Folder, // Para la carpeta padre
+  Folder, // Para la carpeta padre (se mantiene)
   CheckCircle, // Para éxito
   XCircle as ErrorCircle, // Para error
   Info, // Para detalles
   Link as LinkIcon, // Para el enlace de la carpeta
   XCircle, // Para botón de cerrar
 } from 'lucide-react';
-import styles from '@/styles/modals/GoogleDriveCreateFolderModal.module.css'; // Importa el CSS Module
+import styles from '@/styles/modals/CalendarEventModal.module.css'; // Importa el CSS Module
 
 interface ActionDetails {
   folder_id: string;
@@ -35,6 +35,9 @@ interface GoogleDriveCreateFolderModalProps {
   initialArgs?: InitialArgs;
 }
 
+// 📌 Ruta estática de la imagen de Google Drive
+const DRIVE_ICON_PATH = '/logos/drive.png'; 
+
 export default function GoogleDriveCreateFolderModal({
   isOpen,
   onConfirm,
@@ -49,8 +52,10 @@ export default function GoogleDriveCreateFolderModal({
   const { darkMode } = useDarkMode();
   const { t } = useLanguage();
 
-  // No necesitamos estados locales ni useEffect para `initialArgs` ya que no hay campos editables.
-  // La información se muestra directamente desde `actionDetails` e `initialArgs`.
+  // === REPLICACIÓN DE VARIABLES DE ESTILO ===
+  const textColor = darkMode ? '#ffffff' : '#222222';
+  const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5'; 
+  // ==========================================
 
   // La función onConfirm simplemente pasa los initialArgs originales
   const handleConfirm = () => {
@@ -70,29 +75,37 @@ export default function GoogleDriveCreateFolderModal({
           <XCircle size={20} />
         </button>
 
-        <div className={styles.modalHeader}>
-          <FolderPlus size={32} className={styles.headerIcon} />
-          <h2 className={styles.modalTitle}>{t('googleDriveCreateFolderModal.title')}</h2>
+        {/* MODIFICACIÓN: Se reemplaza FolderPlus por el logo de Drive */}
+        <div className={styles.modalHeader} style={{ justifyContent: 'center', textAlign: 'center' }}>
+          {/* Contenedor con dimensiones explícitas y posición relativa para Image con 'fill' */}
+          <div style={{ position: 'relative', width: '32px', height: '32px', marginRight: '0.5rem' }}>
+             <Image 
+                src={DRIVE_ICON_PATH} 
+                alt="Google Drive Icon" 
+                fill // Ocupa el 100% del contenedor padre
+                style={{ objectFit: 'contain' }} // 👈 CLAVE: Mantiene proporciones sin estirar
+                className={styles.headerIcon} 
+                sizes="32px"
+            />
+          </div>
+          <h2 className={styles.modalTitle}>{t('Crear carpeta')}</h2>
         </div>
-
-        <p className={styles.modalDescription}>
-          {t('googleDriveCreateFolderModal.description')}
-        </p>
 
         {/* Sección de detalles de la acción (no editable) */}
         <div className={styles.detailsSection}>
           <p className={styles.detailItem}>
-            <FolderPlus size={16} className={styles.detailIcon} />
-            <strong>{t('googleDriveCreateFolderModal.folderNameLabel')}:</strong> {actionDetails.folder_name || t('common.notAvailable')}
+            {/* Se reemplaza FolderPlus por una imagen con Folder, ya que el icono principal ahora es Drive */}
+            <Folder size={16} className={styles.detailIcon} /> 
+            <strong>{t(' Nombre')}:</strong> {actionDetails.folder_name || t('No disponible')}
           </p>
           <p className={styles.detailItem}>
             <Info size={16} className={styles.detailIcon} />
-            <strong>{t('googleDriveCreateFolderModal.folderIdLabel')}:</strong> {actionDetails.folder_id || t('common.notAvailable')}
+            <strong>{t(' ID')}:</strong> {actionDetails.folder_id || t('No dsponible')}
           </p>
           <p className={styles.detailItem}>
             <Folder size={16} className={styles.detailIcon} />
-            <strong>{t('googleDriveCreateFolderModal.parentFolderLabel')}:</strong>{' '}
-            {actionDetails.parent_folder_name || initialArgs?.parent_folder_id || t('common.rootFolder')}
+            <strong>{t(' Carpeta padre ')}:</strong>{' '}
+            {actionDetails.parent_folder_name || initialArgs?.parent_folder_id || t('Carpeta raíz')}
           </p>
 
           {actionDetails.status && (
@@ -124,14 +137,56 @@ export default function GoogleDriveCreateFolderModal({
           )}
         </div>
 
-        {/* Botones de acción del modal */}
-        <div className={styles.modalActions}>
-          <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>
-            {t('common.cancelButton')}
-          </button>
-          <button onClick={handleConfirm} className={`${styles.button} ${styles.confirmButton}`}>
-            {t('common.confirmButton')}
-          </button>
+        {/* Sección de acciones del modal (botones) MODIFICADA con estilos inline */}
+        <div 
+            style={{ 
+                display: 'flex', 
+                flexDirection: 'column', 
+                justifyContent: 'center', 
+                gap: '1rem', 
+                marginTop: '1.5rem', 
+                minHeight: '46px' 
+            }}
+        >
+            {/* BOTÓN PRIMARIO: CONFIRMAR (Como SAVE) */}
+            <button
+                onClick={handleConfirm}
+                style={{
+                    padding: '0.75rem 1.5rem', 
+                    background: saveButtonColor, 
+                    color: '#ffffff', 
+                    border: 'none',
+                    borderRadius: '0.5rem', 
+                    cursor: 'pointer',
+                    transition: 'background 0.2s',
+                    minWidth: '120px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontWeight: '600',
+                    fontSize: '1rem',
+                }}
+            >
+                {t('Confirmar')}
+            </button>
+
+            {/* BOTÓN SECUNDARIO: CANCELAR (Como SKIP) */}
+            <button
+                onClick={onCancel}
+                style={{
+                    padding: '0.75rem 1.5rem',
+                    background: 'transparent', 
+                    color: textColor, 
+                    border: 'none',
+                    borderRadius: '0.5rem',
+                    cursor: 'pointer',
+                    transition: 'background 0.2s',
+                    fontWeight: '600',
+                    fontSize: '1rem',
+                }}
+            >
+                {t('Cancelar')}
+            </button>
         </div>
       </div>
     </div>

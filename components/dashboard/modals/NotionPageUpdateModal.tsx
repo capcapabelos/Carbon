@@ -1,8 +1,10 @@
+'use client';
+
 import React, { useState, useEffect, useRef } from 'react';
+import Image from 'next/image'; // 👈 Importamos el componente Image
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import {
-  FileEdit, // Icono principal para actualizar página (editar documento)
   Notebook, // Para el título de la página
   FileText, // Para el contenido a actualizar
   Key, // Para propiedades actualizadas
@@ -13,7 +15,7 @@ import {
   CheckCircle, // Para éxito
   XCircle as ErrorCircle, // Para error
 } from 'lucide-react';
-import styles from '@/styles/modals/NotionPageUpdateModal.module.css'; // Importa el CSS Module
+import styles from '@/styles/modals/CalendarEventModal.module.css'; // Importa el CSS Module
 
 interface ActionDetails {
   page_id: string;
@@ -37,6 +39,9 @@ interface NotionPageUpdateModalProps {
   initialArgs?: InitialArgs;
 }
 
+// 📌 Ruta estática de la imagen de Notion
+const NOTION_ICON_PATH = '/logos/notion.png'; 
+
 export default function NotionPageUpdateModal({
   isOpen,
   onConfirm,
@@ -51,6 +56,32 @@ export default function NotionPageUpdateModal({
   const { darkMode } = useDarkMode();
   const { t } = useLanguage();
 
+  // === REPLICACIÓN DE VARIABLES DE ESTILO ===
+  const textColor = darkMode ? '#ffffff' : '#222222';
+  const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5';
+  // ==========================================
+
+  // Traducciones fijas para el componente:
+  const T_TITULO = 'Actualizar Contenido';
+  const T_CERRAR_MODAL = 'Cerrar Modal';
+  const T_TITULO_PAGINA = ' Título de la Página';
+  const T_ID_PAGINA = ' ID de la Página';
+  const T_CONTENIDO_ACTUALIZAR = 'Contenido a Añadir/Actualizar';
+  const T_VER_DETALLES = 'Ver Detalles Originales';
+  const T_PROPIEDADES_ACTUALIZADAS = 'Propiedades a Actualizar';
+  const T_EXTRACTO_CONTENIDO_ORIGINAL = 'Extracto del Contenido Original';
+  const T_ESTADO = 'Estado';
+  const T_MENSAJE = 'Mensaje';
+  const T_VER_PAGINA = 'Ver Página en Notion';
+  const T_CONFIRMAR = 'Confirmar';
+  const T_CANCELAR = 'Cancelar';
+  const T_NO_DISPONIBLE = 'No Disponible';
+  const T_PAGINA_DESCONOCIDA = t('notionModals.unknownPage') || 'Página Desconocida';
+  const T_EXITO = 'Éxito';
+  const T_ERROR = 'Error';
+  const T_ABRIR_ENLACE = 'Abrir Enlace';
+
+
   const [editedNewContent, setEditedNewContent] = useState(initialArgs?.new_content || '');
 
   useEffect(() => {
@@ -59,18 +90,16 @@ export default function NotionPageUpdateModal({
     }
   }, [initialArgs]);
 
-  // Se omite la lógica de cerrar al hacer clic fuera si no se desea ese comportamiento.
-
   const handleConfirm = () => {
     const modifiedArgs: InitialArgs = {
-      page_id: initialArgs?.page_id!, // Mantiene el ID original (no debe ser null aquí si se está actualizando)
-      properties: initialArgs?.properties, // Mantiene propiedades originales si no se editan
-      new_content: editedNewContent, // Solo modifica el contenido
+      page_id: initialArgs?.page_id!, 
+      properties: initialArgs?.properties, 
+      new_content: editedNewContent, 
     };
     onConfirm(modifiedArgs);
   };
 
-  const pageTitle = actionDetails.page_title || initialArgs?.page_id || t('notionModals.unknownPage');
+  const pageTitle = actionDetails.page_title || initialArgs?.page_id || T_PAGINA_DESCONOCIDA;
 
   const statusIcon = actionDetails.status === 'success' ? (
     <CheckCircle size={18} className={styles.successIcon} />
@@ -81,61 +110,70 @@ export default function NotionPageUpdateModal({
   return (
     <div className={styles.modalOverlay}>
       <div className={styles.modalContent} ref={modalRef}>
-        <button className={styles.closeButton} onClick={onCancel} aria-label={t('common.closeModal')}>
+        <button className={styles.closeButton} onClick={onCancel} aria-label={T_CERRAR_MODAL}>
           <XCircle size={20} />
         </button>
 
-        <div className={styles.modalHeader}>
-          <FileEdit size={32} className={styles.headerIcon} />
-          <h2 className={styles.modalTitle}>{t('notionPageUpdateModal.title')}</h2>
+        {/* MODIFICACIÓN: Centrar título y usar logo de Notion (48px) */}
+        <div className={styles.modalHeader} style={{ justifyContent: 'center', textAlign: 'center' }}>
+          {/* Contenedor con dimensiones explícitas (48px) y posición relativa */}
+          <div style={{ position: 'relative', width: '48px', height: '48px', marginRight: '0.75rem' }}> 
+             <Image 
+                src={NOTION_ICON_PATH} 
+                alt="Icono de Notion" 
+                fill 
+                style={{ objectFit: 'contain' }} 
+                className={styles.headerIcon} 
+                sizes="48px" 
+            />
+          </div>
+          <h2 className={styles.modalTitle}>{T_TITULO}</h2>
         </div>
 
-        <p className={styles.modalDescription}>
-          {t('notionPageUpdateModal.description')}
-        </p>
+        {/* ELIMINACIÓN: Se elimina la descripción del modal (notionPageUpdateModal.description) */}
 
         <div className={styles.formSection}>
-          {/* Información de la página a actualizar */}
+          {/* Información de la página a actualizar (traducido) */}
           <p className={styles.detailItem}>
             <Notebook size={16} className={styles.detailIcon} />
-            <strong>{t('notionPageUpdateModal.pageTitleLabel')}:</strong> {pageTitle}
+            <strong>{T_TITULO_PAGINA}:</strong> {pageTitle}
           </p>
           <p className={styles.detailItem}>
             <Info size={16} className={styles.detailIcon} />
-            <strong>{t('notionPageUpdateModal.pageIdLabel')}:</strong> {actionDetails.page_id || t('common.notAvailable')}
+            <strong>{T_ID_PAGINA}:</strong> {actionDetails.page_id || T_NO_DISPONIBLE}
           </p>
 
-          {/* CAMPO EDITABLE: Contenido a añadir/actualizar */}
+          {/* CAMPO EDITABLE: Contenido a añadir/actualizar (traducido) */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
-              <FileText size={16} /> {t('notionPageUpdateModal.contentToUpdateLabel')}
+              <FileText size={16} /> {T_CONTENIDO_ACTUALIZAR}
             </span>
             <textarea
               value={editedNewContent}
               onChange={(e) => setEditedNewContent(e.target.value)}
-              rows={8} /* Altura generosa para contenido */
+              rows={8} 
               className={styles.inputField}
             />
           </label>
 
-          {/* Detalles originales y propiedades */}
+          {/* Detalles originales y propiedades (traducido) */}
           <details className={styles.originalDetails}>
             <summary className={styles.originalDetailsSummary}>
-              <Info size={18} /> {t('notionPageUpdateModal.originalDetails') || 'Ver detalles originales'}
+              <Info size={18} /> {T_VER_DETALLES}
               <ChevronDown size={18} className={styles.summaryChevron} />
             </summary>
             <div className={styles.originalDetailsContent}>
               {initialArgs?.properties && Object.keys(initialArgs.properties).length > 0 && (
                 <p className={styles.detailItem}>
                   <Key size={16} className={styles.detailIcon} />
-                  <strong>{t('notionPageUpdateModal.propertiesUpdatedLabel')}:</strong>{' '}
-                  {JSON.stringify(initialArgs.properties, null, 2)}
+                  <strong>{T_PROPIEDADES_ACTUALIZADAS}:</strong>{' '}
+                  <pre style={{whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: '0.8rem', opacity: 0.8, margin: 0}}>{JSON.stringify(initialArgs.properties, null, 2)}</pre>
                 </p>
               )}
               {initialArgs?.new_content && (
                 <p className={styles.detailItem}>
                   <FileText size={16} className={styles.detailIcon} />
-                  <strong>{t('notionPageUpdateModal.originalContentSnippet')}:</strong>{' '}
+                  <strong>{T_EXTRACTO_CONTENIDO_ORIGINAL}:</strong>{' '}
                   {initialArgs.new_content.substring(0, 150)}
                   {initialArgs.new_content.length > 150 ? '...' : ''}
                 </p>
@@ -143,26 +181,26 @@ export default function NotionPageUpdateModal({
               {actionDetails.status && (
                 <p className={styles.detailItem}>
                   {statusIcon}
-                  <strong>{t('common.statusLabel')}:</strong>{' '}
-                  {actionDetails.status === 'success' ? t('common.success') : t('common.error')}
+                  <strong>{T_ESTADO}:</strong>{' '}
+                  {actionDetails.status === 'success' ? T_EXITO : T_ERROR}
                 </p>
               )}
               {actionDetails.message && (
                 <p className={styles.detailItem}>
-                  <strong>{t('common.messageLabel')}:</strong> {actionDetails.message}
+                  <strong>{T_MENSAJE}:</strong> {actionDetails.message}
                 </p>
               )}
               {actionDetails.page_url && (
                 <p className={styles.detailItem}>
                   <LinkIcon size={16} className={styles.detailIcon} />
-                  <strong>{t('notionPageUpdateModal.viewPage')}:</strong>{' '}
+                  <strong>{T_VER_PAGINA}:</strong>{' '}
                   <a
                     href={actionDetails.page_url}
                     target="_blank"
                     rel="noopener noreferrer"
                     className={styles.actionLink}
                   >
-                    {t('common.openLink')}
+                    {T_ABRIR_ENLACE}
                   </a>
                 </p>
               )}
@@ -170,14 +208,52 @@ export default function NotionPageUpdateModal({
           </details>
         </div>
 
-        {/* Botones de acción del modal */}
-        <div className={styles.modalActions}>
-          <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>
-            {t('common.cancelButton')}
-          </button>
-          <button onClick={handleConfirm} className={`${styles.button} ${styles.confirmButton}`}>
-            {t('common.confirmButton')}
-          </button>
+        {/* Sección de acciones del modal (botones traducidos) */}
+        <div 
+            style={{ 
+                display: 'flex', 
+                flexDirection: 'column', 
+                justifyContent: 'center', 
+                gap: '1rem', 
+                marginTop: '1.5rem', 
+                minHeight: '46px' 
+            }}
+        >
+            {/* BOTÓN PRIMARIO: CONFIRMAR */}
+            <button
+                onClick={handleConfirm}
+                style={{
+                    padding: '0.75rem 1.5rem', 
+                    background: saveButtonColor, 
+                    color: '#ffffff', 
+                    border: 'none',
+                    borderRadius: '0.5rem', 
+                    cursor: 'pointer',
+                    transition: 'background 0.2s',
+                    minWidth: '120px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                }}
+            >
+                {T_CONFIRMAR}
+            </button>
+
+            {/* BOTÓN SECUNDARIO: CANCELAR */}
+            <button
+                onClick={onCancel}
+                style={{
+                    padding: '0.75rem 1.5rem', 
+                    background: 'transparent', 
+                    color: textColor, 
+                    border: 'none',
+                    borderRadius: '0.5rem',
+                    cursor: 'pointer',
+                    transition: 'background 0.2s',
+                }}
+            >
+                {T_CANCELAR}
+            </button>
         </div>
       </div>
     </div>

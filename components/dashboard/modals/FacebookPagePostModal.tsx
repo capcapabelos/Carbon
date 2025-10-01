@@ -1,8 +1,10 @@
+'use client';
+
 import React, { useState, useEffect, useRef } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import {
-  Facebook as FacebookIcon, // Icono principal del modal
+  // Facebook as FacebookIcon, <-- Eliminamos el import del icono de Lucide
   MessageSquare, // Para el mensaje
   Link as LinkIcon, // Para el enlace
   Image as ImageIcon, // Para la URL de la imagen
@@ -12,7 +14,7 @@ import {
   XCircle, // Para botón de cerrar
   ChevronDown, // Para detalles colapsables
 } from 'lucide-react';
-import styles from '@/styles/modals/FacebookPagePostModal.module.css'; // Importa el CSS Module
+import styles from '@/styles/modals/CalendarEventModal.module.css'; // Importa el CSS Module
 
 interface ActionDetails {
   post_id?: string;
@@ -53,6 +55,12 @@ export default function FacebookPagePostModal({
   const { darkMode } = useDarkMode();
   const { t } = useLanguage();
 
+  // === REPLICACIÓN DE VARIABLES DE ESTILO ===
+  // Colores replicados de Card5 para Save/Skip
+  const textColor = darkMode ? '#ffffff' : '#222222';
+  const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5';  
+  // ==========================================
+
   const [editedMessage, setEditedMessage] = useState(initialArgs?.message || '');
 
   useEffect(() => {
@@ -91,14 +99,19 @@ export default function FacebookPagePostModal({
           <XCircle size={20} />
         </button>
 
-        <div className={styles.modalHeader}>
-          <FacebookIcon size={32} className={styles.headerIcon} />
-          <h2 className={styles.modalTitle}>{t('facebookPagePostModal.title')}</h2>
+        {/* MODIFICADO: Aplicado centrado y reemplazado el icono por la imagen */}
+        <div className={styles.modalHeader} style={{ justifyContent: 'center', textAlign: 'center' }}>
+          {/* Reemplazamos FacebookIcon por una etiqueta <img> */}
+          <img
+            src="/logos/facebook.png"
+            alt="Facebook Logo"
+            // Usamos estilos inline para asegurar el tamaño consistente
+            style={{ width: '32px', height: '32px', marginRight: '8px', flexShrink: 0 }}
+          />
+          <h2 className={styles.modalTitle}>{t('Crear publicación')}</h2>
         </div>
 
-        <p className={styles.modalDescription}>
-          {t('facebookPagePostModal.description')}
-        </p>
+        {/* ELIMINADO: Eliminado el párrafo de descripción */}
 
         <div className={styles.formSection}>
           {/* Vista previa de la imagen/video/enlace si existe */}
@@ -135,7 +148,7 @@ export default function FacebookPagePostModal({
           {/* CAMPO EDITABLE: Mensaje del post */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
-              <MessageSquare size={16} /> {t('facebookPagePostModal.messageLabel')}
+              <MessageSquare size={16} /> {t('Contenido')}
             </span>
             <textarea
               value={editedMessage}
@@ -148,7 +161,7 @@ export default function FacebookPagePostModal({
           {/* Detalles originales (colapsables) */}
           <details className={styles.originalDetails}>
             <summary className={styles.originalDetailsSummary}>
-              <Info size={18} /> {t('facebookPagePostModal.originalDetails') || 'Ver detalles originales'}
+              <Info size={18} /> {t('Detalles') || 'Ver detalles originales'}
               <ChevronDown size={18} className={styles.summaryChevron} />
             </summary>
             <div className={styles.originalDetailsContent}>
@@ -185,14 +198,57 @@ export default function FacebookPagePostModal({
           </details>
         </div>
 
-        {/* Botones de acción del modal */}
-        <div className={styles.modalActions}>
-          <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>
-            {t('common.cancelButton')}
-          </button>
-          <button onClick={handleConfirm} className={`${styles.button} ${styles.confirmButton}`}>
-            {t('common.confirmButton')}
-          </button>
+        {/* Sección de acciones del modal (botones) MODIFICADA con estilos inline */}
+        <div 
+            // NO USAMOS styles.modalActions
+            style={{ 
+                display: 'flex', 
+                flexDirection: 'column', // FUERZA LA PILA VERTICAL
+                justifyContent: 'center', 
+                gap: '1rem', 
+                marginTop: '1.5rem', 
+                minHeight: '46px' 
+            }}
+        >
+            {/* BOTÓN PRIMARIO: CONFIRMAR (Como SAVE) */}
+            <button
+                onClick={handleConfirm}
+                style={{
+                    padding: '0.75rem 1.5rem', 
+                    background: saveButtonColor, // Color primario
+                    color: '#ffffff', 
+                    border: 'none',
+                    borderRadius: '0.5rem', 
+                    cursor: 'pointer',
+                    transition: 'background 0.2s',
+                    minWidth: '120px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontWeight: '600',
+                    fontSize: '1rem',
+                }}
+            >
+                {t('Confirmar')}
+            </button>
+
+            {/* BOTÓN SECUNDARIO: CANCELAR (Como SKIP) */}
+            <button
+                onClick={onCancel}
+                style={{
+                    padding: '0.75rem 1.5rem',
+                    background: 'transparent', // Fondo transparente
+                    color: textColor, // Color de texto dinámico
+                    border: 'none',
+                    borderRadius: '0.5rem',
+                    cursor: 'pointer',
+                    transition: 'background 0.2s',
+                    fontWeight: '600',
+                    fontSize: '1rem',
+                }}
+            >
+                {t('Cancelar')}
+            </button>
         </div>
       </div>
     </div>

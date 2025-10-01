@@ -1,10 +1,8 @@
-// GmailDraftModal.tsx
-
 import React, { useState, useEffect, useRef } from 'react';
+import Image from 'next/image'; // 👈 Se mantiene la importación de Image
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import {
-  Mail as MailIcon,
   AtSign,
   Send,
   Edit3,
@@ -15,7 +13,7 @@ import {
   ChevronDown,
   Paperclip,
 } from 'lucide-react';
-import styles from '@/styles/modals/GmailDraftModal.module.css';
+import styles from '@/styles/modals/CalendarEventModal.module.css';
 
 interface ActionDetails {
   draft_id?: string;
@@ -24,7 +22,6 @@ interface ActionDetails {
   subject: string;
 }
 
-// ✅ 1. CORRECCIÓN: La interfaz debe reflejar que recibe arrays del backend.
 interface InitialArgs {
   to: string[];
   subject: string;
@@ -49,6 +46,9 @@ interface GmailDraftModalProps {
   initialArgs?: InitialArgs;
 }
 
+// 📌 Ruta estática de la imagen
+const GMAIL_ICON_PATH = '/logos/gmail.png'; 
+
 export default function GmailDraftModal({
   isOpen,
   onConfirm,
@@ -63,14 +63,17 @@ export default function GmailDraftModal({
   const { darkMode } = useDarkMode();
   const { t } = useLanguage();
 
-  // ✅ 2. CORRECCIÓN PRINCIPAL: Usamos .join(', ') para convertir el array en un string para el input.
+  // === REPLICACIÓN DE VARIABLES DE ESTILO ===
+  const textColor = darkMode ? '#ffffff' : '#222222';
+  const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5'; 
+  // ==========================================
+
   const [editedTo, setEditedTo] = useState(initialArgs?.to?.join(', ') || '');
   const [editedSubject, setEditedSubject] = useState(initialArgs?.subject || '');
   const [editedBody, setEditedBody] = useState(initialArgs?.body || '');
   const [editedCc, setEditedCc] = useState(initialArgs?.cc?.join(', ') || '');
   const [editedBcc, setEditedBcc] = useState(initialArgs?.bcc?.join(', ') || '');
 
-  // El useEffect ya no es necesario con la inicialización directa de useState, pero no hace daño dejarlo.
   useEffect(() => {
     if (initialArgs) {
       setEditedTo(initialArgs.to?.join(', ') || '');
@@ -82,13 +85,12 @@ export default function GmailDraftModal({
   }, [initialArgs]);
 
   const handleConfirm = () => {
-    // Esta parte ya era correcta: convierte el string del input de vuelta a un array.
     const modifiedArgs = {
       to: editedTo.split(',').map((s) => s.trim()).filter(Boolean),
       subject: editedSubject,
       body: editedBody,
-      cc: editedCc.split(',').map((s) => s.trim()).filter(Boolean),
-      bcc: editedBcc.split(',').map((s) => s.trim()).filter(Boolean),
+      cc: initialArgs?.cc || [], 
+      bcc: initialArgs?.bcc || [], 
       attachments: initialArgs?.attachments,
     };
     onConfirm(modifiedArgs);
@@ -101,19 +103,29 @@ export default function GmailDraftModal({
           <XCircle size={20} />
         </button>
 
-        <div className={styles.modalHeader}>
-          <MailIcon size={32} className={styles.headerIcon} />
-          <h2 className={styles.modalTitle}>{t('gmailDraftModal.title')}</h2>
+        {/* MODIFICACIÓN: Contenedor y componente Image ajustados para mantener proporciones */}
+        <div className={styles.modalHeader} style={{ justifyContent: 'center', textAlign: 'center' }}>
+          {/* En el contexto de Next.js, usar 'fill' dentro de un contenedor padre 
+            con dimensiones explícitas es la mejor práctica para evitar el 'layout shift' 
+            y permitir el control de object-fit/object-position a través de CSS.
+          */}
+          <div style={{ position: 'relative', width: '32px', height: '32px', marginRight: '0.5rem' }}>
+             <Image 
+                src={GMAIL_ICON_PATH} 
+                alt="Gmail Icon" 
+                fill // Esto hace que la imagen se llene el contenedor padre
+                style={{ objectFit: 'contain' }} // 👈 ¡CLAVE! Mantiene las proporciones sin estirar
+                className={styles.headerIcon} 
+                sizes="32px"
+            />
+          </div>
+          <h2 className={styles.modalTitle}>{t('Borrador de correo')}</h2>
         </div>
-
-        <p className={styles.modalDescription}>
-          {t('gmailDraftModal.description')}
-        </p>
 
         <div className={styles.formSection}>
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
-              <AtSign size={16} /> {t('gmailDraftModal.toLabel')}
+              <AtSign size={16} /> {t('Destinatario')}
             </span>
             <input
               type="text"
@@ -124,10 +136,9 @@ export default function GmailDraftModal({
             />
           </label>
 
-          {/* ... El resto de tu JSX para subject, body, cc, bcc, etc. no necesita cambios ... */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
-              <Send size={16} /> {t('gmailDraftModal.subjectLabel')}
+              <Send size={16} /> {t('Asunto')}
             </span>
             <input
               type="text"
@@ -139,7 +150,7 @@ export default function GmailDraftModal({
 
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
-              <Edit3 size={16} /> {t('gmailDraftModal.bodyLabel')}
+              <Edit3 size={16} /> {t('Contenido')}
             </span>
             <textarea
               value={editedBody}
@@ -149,40 +160,71 @@ export default function GmailDraftModal({
             />
           </label>
 
-          <label className={styles.formLabel}>
-            <span className={styles.labelTitle}>
-              <Copy size={16} /> {t('gmailDraftModal.ccLabel')}
-            </span>
-            <input
-              type="text"
-              value={editedCc}
-              onChange={(e) => setEditedCc(e.target.value)}
-              placeholder="opcional@ejemplo.com"
-              className={styles.inputField}
-            />
-          </label>
-
-          <label className={styles.formLabel}>
-            <span className={styles.labelTitle}>
-              <EyeOff size={16} /> {t('gmailDraftModal.bccLabel')}
-            </span>
-            <input
-              type="text"
-              value={editedBcc}
-              onChange={(e) => setEditedBcc(e.target.value)}
-              placeholder="opcional@ejemplo.com"
-              className={styles.inputField}
-            />
-          </label>
+            {/* Adjuntos (solo vista de los que vienen del initialArgs) */}
+            {initialArgs?.attachments && initialArgs.attachments.length > 0 && (
+                <div style={{ marginTop: '0.5rem' }}>
+                    <span className={styles.labelTitle}>
+                        <Paperclip size={16} /> {t('gmailDraftModal.attachmentsLabel') || 'Archivos Adjuntos'}
+                    </span>
+                    <ul style={{ listStyleType: 'disc', paddingLeft: '1.5rem', fontSize: '0.9rem', color: textColor, opacity: 0.8 }}>
+                        {initialArgs.attachments.map((att, index) => (
+                            <li key={index}>{att.filename}</li>
+                        ))}
+                    </ul>
+                </div>
+            )}
         </div>
 
-        <div className={styles.modalActions}>
-          <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>
-            {t('common.cancelButton')}
-          </button>
-          <button onClick={handleConfirm} className={`${styles.button} ${styles.confirmButton}`}>
-            {t('common.confirmButton')}
-          </button>
+        {/* Sección de acciones del modal (botones) MODIFICADA con estilos inline */}
+        <div 
+            style={{ 
+                display: 'flex', 
+                flexDirection: 'column', 
+                justifyContent: 'center', 
+                gap: '1rem', 
+                marginTop: '1.5rem', 
+                minHeight: '46px' 
+            }}
+        >
+            {/* BOTÓN PRIMARIO: CONFIRMAR (Como SAVE) */}
+            <button
+                onClick={handleConfirm}
+                style={{
+                    padding: '0.75rem 1.5rem', 
+                    background: saveButtonColor, 
+                    color: '#ffffff', 
+                    border: 'none',
+                    borderRadius: '0.5rem', 
+                    cursor: 'pointer',
+                    transition: 'background 0.2s',
+                    minWidth: '120px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontWeight: '600',
+                    fontSize: '1rem',
+                }}
+            >
+                {t('Confirmar')}
+            </button>
+
+            {/* BOTÓN SECUNDARIO: CANCELAR (Como SKIP) */}
+            <button
+                onClick={onCancel}
+                style={{
+                    padding: '0.75rem 1.5rem',
+                    background: 'transparent', 
+                    color: textColor, 
+                    border: 'none',
+                    borderRadius: '0.5rem',
+                    cursor: 'pointer',
+                    transition: 'background 0.2s',
+                    fontWeight: '600',
+                    fontSize: '1rem',
+                }}
+            >
+                {t('Cancelar')}
+            </button>
         </div>
       </div>
     </div>

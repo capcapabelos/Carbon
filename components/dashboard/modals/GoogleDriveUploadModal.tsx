@@ -1,8 +1,10 @@
+'use client';
+
 import React, { useRef } from 'react';
+import Image from 'next/image';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import {
-  UploadCloud, // Icono principal para subida
   File, // Para el nombre del archivo
   Tag, // Para el tipo MIME
   Folder, // Para la carpeta padre
@@ -12,7 +14,7 @@ import {
   Info, // Para detalles generales
   XCircle, // Para botón de cerrar
 } from 'lucide-react';
-import styles from '@/styles/modals/GoogleDriveUploadModal.module.css'; // Importa el CSS Module
+import styles from '@/styles/modals/CalendarEventModal.module.css'; // Importa el CSS Module
 
 interface ActionDetails {
   file_id: string;
@@ -38,6 +40,9 @@ interface GoogleDriveUploadModalProps {
   initialArgs?: InitialArgs; // Argumentos originales
 }
 
+// 📌 Ruta estática de la imagen de Google Drive
+const DRIVE_ICON_PATH = '/logos/drive.png'; 
+
 export default function GoogleDriveUploadModal({
   isOpen,
   onConfirm,
@@ -51,6 +56,19 @@ export default function GoogleDriveUploadModal({
 
   const { darkMode } = useDarkMode();
   const { t } = useLanguage();
+
+  // === REPLICACIÓN DE VARIABLES DE ESTILO ===
+  const textColor = darkMode ? '#ffffff' : '#222222';
+  const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5';
+  // ==========================================
+
+  // Traducciones fijas
+  const T_TITULO = 'Subir Archivo a Drive';
+  // T_DESCRIPCION ha sido eliminado por petición del usuario.
+  const T_NO_DISPONIBLE = t('common.notAvailable') || 'No Disponible';
+  const T_EXITO = t('common.success') || 'Éxito';
+  const T_ERROR = t('common.error') || 'Error';
+  const T_ABRIR_ENLACE = t('common.openLink') || 'Abrir Enlace';
 
   // La función onConfirm simplemente pasa los initialArgs originales
   const handleConfirm = () => {
@@ -66,40 +84,50 @@ export default function GoogleDriveUploadModal({
   return (
     <div className={styles.modalOverlay}>
       <div className={styles.modalContent} ref={modalRef}>
-        <button className={styles.closeButton} onClick={onCancel} aria-label={t('common.closeModal')}>
+        {/* Etiqueta de cierre: 'Cerrar Modal' */}
+        <button className={styles.closeButton} onClick={onCancel} aria-label={'Cerrar Modal'}>
           <XCircle size={20} />
         </button>
 
-        <div className={styles.modalHeader}>
-          <UploadCloud size={32} className={styles.headerIcon} />
-          <h2 className={styles.modalTitle}>{t('googleDriveUploadModal.title')}</h2>
+        {/* Encabezado con logo de Drive y título centrado */}
+        <div className={styles.modalHeader} style={{ justifyContent: 'center', textAlign: 'center' }}>
+          {/* Contenedor con dimensiones explícitas y posición relativa para Image con 'fill' */}
+          <div style={{ position: 'relative', width: '32px', height: '32px', marginRight: '0.5rem' }}>
+             <Image 
+                src={DRIVE_ICON_PATH} 
+                alt="Icono de Google Drive" 
+                fill 
+                style={{ objectFit: 'contain' }} // Mantiene proporciones sin estirar
+                className={styles.headerIcon} 
+                sizes="32px"
+            />
+          </div>
+          <h2 className={styles.modalTitle}>{T_TITULO}</h2>
         </div>
+        
+        {/* LA DESCRIPCIÓN HA SIDO ELIMINADA */}
 
-        <p className={styles.modalDescription}>
-          {t('googleDriveUploadModal.description')}
-        </p>
-
-        {/* Sección de detalles de la acción (no editable) */}
+        {/* Sección de detalles de la acción (etiquetas traducidas) */}
         <div className={styles.detailsSection}>
           <p className={styles.detailItem}>
             <File size={16} className={styles.detailIcon} />
-            <strong>{t('googleDriveUploadModal.fileNameLabel')}:</strong>{' '}
-            {actionDetails.file_name || initialArgs?.filename || t('common.notAvailable')}
+            <strong> Nombre del Archivo:</strong>{' '}
+            {actionDetails.file_name || initialArgs?.filename || T_NO_DISPONIBLE}
           </p>
           <p className={styles.detailItem}>
             <Info size={16} className={styles.detailIcon} />
-            <strong>{t('googleDriveUploadModal.fileIdLabel')}:</strong>{' '}
-            {actionDetails.file_id || t('common.notAvailable')}
+            <strong> ID del Archivo:</strong>{' '}
+            {actionDetails.file_id || T_NO_DISPONIBLE}
           </p>
           <p className={styles.detailItem}>
             <Tag size={16} className={styles.detailIcon} />
-            <strong>{t('googleDriveUploadModal.mimeTypeLabel')}:</strong>{' '}
-            {actionDetails.mime_type || initialArgs?.mime_type || t('common.notAvailable')}
+            <strong> Tipo MIME:</strong>{' '}
+            {actionDetails.mime_type || initialArgs?.mime_type || T_NO_DISPONIBLE}
           </p>
           {initialArgs?.parent_folder_id && (
             <p className={styles.detailItem}>
               <Folder size={16} className={styles.detailIcon} />
-              <strong>{t('googleDriveUploadModal.parentFolderLabel')}:</strong>{' '}
+              <strong> Carpeta Padre ID:</strong>{' '}
               {initialArgs.parent_folder_id}
             </p>
           )}
@@ -107,39 +135,77 @@ export default function GoogleDriveUploadModal({
           {actionDetails.status && (
             <p className={styles.detailItem}>
               {statusIcon}
-              <strong>{t('common.statusLabel')}:</strong>{' '}
-              {actionDetails.status === 'success' ? t('common.success') : t('common.error')}
+              <strong>Estado:</strong>{' '}
+              {actionDetails.status === 'success' ? T_EXITO : T_ERROR}
             </p>
           )}
           {actionDetails.message && (
             <p className={styles.detailItem}>
-              <strong>{t('common.messageLabel')}:</strong> {actionDetails.message}
+              <strong>Mensaje:</strong> {actionDetails.message}
             </p>
           )}
 
           {actionDetails.web_view_link && (
             <p className={styles.detailItem}>
               <LinkIcon size={16} className={styles.detailIcon} />
-              <strong>{t('googleDriveUploadModal.viewFile')}:</strong>{' '}
+              <strong>Ver Archivo:</strong>{' '}
               <a
                 href={actionDetails.web_view_link}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={styles.actionLink}
               >
-                {t('common.openLink')}
+                {T_ABRIR_ENLACE}
               </a>
             </p>
           )}
         </div>
 
-        {/* Botones de acción del modal */}
-        <div className={styles.modalActions}>
-          <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>
-            {t('common.cancelButton')}
+        {/* Sección de acciones del modal (botones traducidos) */}
+        <div 
+          style={{ 
+              display: 'flex', 
+              flexDirection: 'column', 
+              justifyContent: 'center', 
+              gap: '1rem', 
+              marginTop: '1.5rem', 
+              minHeight: '46px' 
+          }}
+        >
+          {/* BOTÓN PRIMARIO: CONFIRMAR */}
+          <button
+            onClick={handleConfirm}
+            style={{
+                padding: '0.75rem 1.5rem', 
+                background: saveButtonColor, // Color primario dinámico
+                color: '#ffffff', // Texto siempre blanco
+                border: 'none',
+                borderRadius: '0.5rem', 
+                cursor: 'pointer',
+                transition: 'background 0.2s',
+                minWidth: '120px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+            }}
+          >
+            Confirmar
           </button>
-          <button onClick={handleConfirm} className={`${styles.button} ${styles.confirmButton}`}>
-            {t('common.confirmButton')}
+
+          {/* BOTÓN SECUNDARIO: CANCELAR */}
+          <button
+            onClick={onCancel}
+            style={{
+                padding: '0.75rem 1.5rem', 
+                background: 'transparent', // Fondo transparente
+                color: textColor, // Color de texto dinámico
+                border: 'none',
+                borderRadius: '0.5rem',
+                cursor: 'pointer',
+                transition: 'background 0.2s',
+            }}
+          >
+            Cancelar
           </button>
         </div>
       </div>

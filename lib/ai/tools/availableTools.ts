@@ -723,14 +723,15 @@ export const createNotionPageTool: Tool = {
         },
         content: {
           type: "string",
-          description: "El contenido inicial de la página en formato Markdown o texto plano. Opcional."
+          // ⭐ DESCRIPCIÓN MEJORADA: Obliga a generar el texto.
+          description: "El contenido inicial de la página en texto plano o Markdown. Si la solicitud del usuario implica la GENERACIÓN de texto (como una explicación, resumen o lista de pasos), DEBES incluir ese contenido generado aquí. Es obligatorio si el usuario ha solicitado información para la página."
         },
         parent_id: {
           type: "string",
           description: "El ID de la base de datos o página padre donde se creará la nueva página. Si no lo tienes, debes preguntar al usuario."
         },
       },
-      required: ["title", "parent_id"]
+      required: ["title", "parent_id", "content"]
     }
   }
 };
@@ -2216,44 +2217,6 @@ export const salesForecasterTool: Tool = {
   }
 };
 
-export const financialReporterTool: Tool = {
-  type: "function",
-  function: {
-    name: "financialReporter",
-    category: "generation:finance",
-    description: "Genera un informe financiero completo a partir de documentos PDF financieros o datos estructurados, destacando métricas clave.",
-    parameters: {
-      type: "object",
-      properties: {
-        financial_data_source: {
-          type: "string",
-          description: "Descripción de la fuente de datos financieros (ej: 'PDF del estado de resultados', 'hoja de cálculo de gastos')."
-        },
-        report_type: {
-          type: "string",
-          enum: ["ingresos_gastos", "flujo_caja", "balance_general"],
-          description: "Tipo de informe financiero a generar. Por defecto es 'ingresos_gastos'.",
-          default: "ingresos_gastos"
-        },
-        start_date: {
-          type: "string",
-          description: "Fecha de inicio del período del informe (formato YYYY-MM-DD)."
-        },
-        end_date: {
-          type: "string",
-          description: "Fecha de fin del período del informe (formato YYYY-MM-DD)."
-        },
-        key_metrics_to_highlight: {
-          type: "array",
-          items: { type: "string" },
-          description: "Métricas específicas a destacar en el informe (ej: 'beneficio neto', 'margen bruto'). Opcional."
-        }
-      },
-      required: ["financial_data_source", "start_date", "end_date"]
-    }
-  }
-};
-
 
 export const reelsScriptWriterTool: Tool = {
   type: "function",
@@ -2400,7 +2363,6 @@ export const allAvailableTools: Tool[] = [
   profitLossCalculatorTool,  //  ✅  ✅
   roiCalculatorTool,   //  ✅  ✅
   salesForecasterTool, //  ✅  ✅ 
-  financialReporterTool,   //  ✅  ✅ 
   linkedInSenderTool,  //  ✅  ✅ 
   internetSearchTool, //❌ ❌
 ];

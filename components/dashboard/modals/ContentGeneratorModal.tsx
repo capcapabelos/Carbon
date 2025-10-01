@@ -44,6 +44,13 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
 
   const { darkMode } = useDarkMode();
 
+    // === REPLICACIÓN DE VARIABLES DE ESTILO ===
+    const textColor = darkMode ? '#ffffff' : '#222222';
+    // Colores replicados: Morado en Dark Mode, Azul en Light Mode
+    const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5'; 
+    // ==========================================
+
+  // Se mantiene la variable de estado para contentType, aunque ya no se renderiza.
   const [editedContentType, setEditedContentType] = useState(initialArgs?.contentType || "");
   const [editedTopic, setEditedTopic] = useState(initialArgs?.topic || "");
   const [editedContent, setEditedContent] = useState(initialArgs?.generatedContent || "");
@@ -67,12 +74,10 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
   }, [initialArgs]);
 
   const handleConfirm = () => {
-    // La clave es tomar los initialArgs y luego modificarlos con los valores del estado local.
-    // Esto asegura que incluso los campos que no son visibles en el modal, pero que la IA
-    // pudo extraer del prompt, se pasen a la API.
     const argsToConfirm: InitialArgs = {
-        ...initialArgs, // <-- Mantenemos los parámetros extraídos por la IA
-        contentType: editedContentType.trim() || initialArgs?.contentType,
+        ...initialArgs,
+        // Al no haber input, se envía el valor original si existe, si no, vacío.
+        contentType: initialArgs?.contentType, 
         topic: editedTopic.trim() || initialArgs?.topic,
         generatedContent: editedContent.trim() || initialArgs?.generatedContent,
         length: editedLength.trim() || initialArgs?.length,
@@ -98,16 +103,15 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
         <button className={styles.closeButton} onClick={onCancel} aria-label={t('common.closeModal', { defaultValue: 'Cerrar' })}>
           <XCircle size={20} />
         </button>
-        <div className={styles.modalHeader}>
+        {/* Título Centrado */}
+        <div className={styles.modalHeader} style={{ justifyContent: 'center', textAlign: 'center' }}>
           <FileText size={32} className={styles.headerIcon} />
-          <h2 className={styles.modalTitle}>{t('contentGeneratorModal.title', { defaultValue: 'Generar Contenido' })}</h2>
+          <h2 className={styles.modalTitle}>{t('Generar contenido', { defaultValue: 'Generar Contenido' })}</h2>
         </div>
-        <p className={styles.modalDescription}>
-          {t('contentGeneratorModal.description', { defaultValue: 'Revisa o ajusta los parámetros y el contenido generado antes de confirmar.' })}
-        </p>
+        {/* Descripción eliminada */}
         <div className={styles.formSection}>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><BookOpen size={16} /> {t('contentGeneratorModal.topicLabel', { defaultValue: 'Tema Principal / Título' })}</span>
+            <span className={styles.labelTitle}><BookOpen size={16} /> {t('Asunto', { defaultValue: 'Tema Principal / Título' })}</span>
             <input
               type="text"
               value={editedTopic}
@@ -117,7 +121,7 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
             />
           </label>
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><PenTool size={16} /> {t('contentGeneratorModal.contentLabel', { defaultValue: 'Contenido Generado' })}</span>
+            <span className={styles.labelTitle}><PenTool size={16} /> {t('Contenido', { defaultValue: 'Contenido Generado' })}</span>
             <textarea
               value={editedContent}
               onChange={(e) => setEditedContent(e.target.value)}
@@ -126,17 +130,9 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
               placeholder={t('contentGeneratorModal.contentPlaceholder', { defaultValue: 'El contenido del artículo, email o guion aparecerá aquí...' })}
             />
           </label>
+          {/* BLOQUE ELIMINADO: contentGeneratorModal.contentTypeLabel */}
           <label className={styles.formLabel}>
-            <span className={styles.labelTitle}><Type size={16} /> {t('contentGeneratorModal.contentTypeLabel', { defaultValue: 'Tipo de Contenido' })}</span>
-            <input
-              type="text"
-              value={editedContentType}
-              onChange={(e) => setEditedContentType(e.target.value)}
-              className={styles.inputField}
-            />
-          </label>
-          <label className={styles.formLabel}>
-              <span className={styles.labelTitle}><Target size={16} /> {t('contentGeneratorModal.toneLabel', { defaultValue: 'Tono (Opcional)' })}</span>
+              <span className={styles.labelTitle}><Target size={16} /> {t('Tono', { defaultValue: 'Tono (Opcional)' })}</span>
             <input
               type="text"
               value={editedTone}
@@ -155,9 +151,52 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
             />
           </label>
         </div>
-        <div className={styles.modalActions}>
-          <button onClick={onCancel} className={`${styles.button} ${styles.cancelButton}`}>{t('common.cancelButton', { defaultValue: 'Cancelar' })}</button>
-          <button onClick={handleConfirm} className={`${styles.button} ${styles.confirmButton}`}>{t('common.confirmButton', { defaultValue: 'Confirmar' })}</button>
+        {/* Sección de acciones del modal (botones) MODIFICADA */}
+        <div 
+            style={{ 
+                display: 'flex', 
+                flexDirection: 'column', // Apilados verticalmente
+                justifyContent: 'center', 
+                gap: '1rem', // Espacio de 1rem entre botones
+                marginTop: '1.5rem', 
+                minHeight: '46px' 
+            }}
+        >
+            {/* BOTÓN PRIMARIO: CONFIRMAR (Como SAVE) */}
+            <button
+                onClick={handleConfirm}
+                style={{
+                    padding: '0.75rem 1.5rem',
+                    background: saveButtonColor, // Color primario (Morado/Azul)
+                    color: '#ffffff', // Texto siempre blanco
+                    border: 'none',
+                    borderRadius: '0.5rem', // Esquinas suaves
+                    cursor: 'pointer',
+                    transition: 'background 0.2s',
+                    minWidth: '120px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                }}
+            >
+                {t('common.confirmButton', { defaultValue: 'Confirmar' })}
+            </button>
+
+            {/* BOTÓN SECUNDARIO: CANCELAR (Como SKIP) */}
+            <button
+                onClick={onCancel}
+                style={{
+                    padding: '0.75rem 1.5rem',
+                    background: 'transparent', // Fondo transparente
+                    color: textColor, // Color de texto dinámico
+                    border: 'none',
+                    borderRadius: '0.5rem',
+                    cursor: 'pointer',
+                    transition: 'background 0.2s',
+                }}
+            >
+                {t('common.cancelButton', { defaultValue: 'Cancelar' })}
+            </button>
         </div>
       </div>
     </div>
