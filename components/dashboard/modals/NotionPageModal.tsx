@@ -1,38 +1,38 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import Image from 'next/image'; // 👈 Se mantiene la importación de Image
+import Image from 'next/image';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import {
-  Heading1, // Para el título de la página
-  FileText, // Para el contenido de la página
-  Folder, // Para el parent_id (página o base de datos padre)
-  Database, // Para is_database_item (si es un ítem de base de datos)
-  Key, // Para propiedades de base de datos
-  Info, // Para detalles generales
-  Link as LinkIcon, // Para la URL de la página
-  XCircle, // Para botón de cerrar
-  ChevronDown, // Para detalles colapsables
-  CheckCircle, // Para éxito
-  XCircle as ErrorCircle, // Para error
+  Heading1,
+  FileText,
+  Folder,
+  Database,
+  Key,
+  Info,
+  Link as LinkIcon,
+  XCircle,
+  ChevronDown,
+  CheckCircle,
+  XCircle as ErrorCircle,
 } from 'lucide-react';
-import styles from '@/styles/modals/CalendarEventModal.module.css'; // Importa el CSS Module
+import styles from '@/styles/modals/CalendarEventModal.module.css';
 
 interface ActionDetails {
   page_id?: string;
   page_title?: string;
-  page_url?: string; // URL de la página creada en Notion
+  page_url?: string;
   status?: string;
   message?: string;
 }
 
 interface InitialArgs {
   title: string;
-  content?: string;
-  parent_id?: string; // ID de la página o base de datos padre
-  is_database_item?: boolean; // Si es un ítem de base de datos
-  properties?: { [key: string]: any }; // Propiedades si es un ítem de base de datos
+  content?: string | string[]; // ✅ CORRECCIÓN 1: Actualizado para aceptar array o string
+  parent_id?: string;
+  is_database_item?: boolean;
+  properties?: { [key: string]: any };
 }
 
 interface NotionPageModalProps {
@@ -44,7 +44,16 @@ interface NotionPageModalProps {
 }
 
 // 📌 Ruta estática de la imagen de Notion
-const NOTION_ICON_PATH = '/logos/notion.png'; 
+const NOTION_ICON_PATH = '/logos/notion.png';
+
+// ✅ FUNCIÓN DE UTILIDAD: Normaliza el contenido a un solo string para el <textarea> y la previsualización.
+const contentToString = (content: string | string[] | undefined): string => {
+    if (Array.isArray(content)) {
+        // Usa dos saltos de línea para simular la separación de párrafos en el textarea
+        return content.join('\n\n'); 
+    }
+    return content || '';
+}
 
 export default function NotionPageModal({
   isOpen,
@@ -65,7 +74,7 @@ export default function NotionPageModal({
   const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5';
   // ==========================================
 
-  // Traducciones fijas para el componente:
+  // Traducciones fijas (se mantienen sin cambios)
   const T_TITULO = 'Crear Página en Notion';
   const T_CERRAR_MODAL = 'Cerrar Modal';
   const T_TITULO_LABEL = 'Título de la Página';
@@ -91,20 +100,28 @@ export default function NotionPageModal({
 
 
   const [editedTitle, setEditedTitle] = useState(initialArgs?.title || '');
-  const [editedContent, setEditedContent] = useState(initialArgs?.content || '');
+  // ✅ CORRECCIÓN 2: Usar contentToString para inicializar editedContent
+  const [editedContent, setEditedContent] = useState(contentToString(initialArgs?.content));
 
   useEffect(() => {
     if (initialArgs) {
       setEditedTitle(initialArgs.title || '');
-      setEditedContent(initialArgs.content || '');
+      // ✅ CORRECCIÓN 3: Usar contentToString en useEffect
+      setEditedContent(contentToString(initialArgs.content));
     }
   }, [initialArgs]);
 
   const handleConfirm = () => {
+    // ✅ CORRECCIÓN 4: Convertir la cadena editada (editedContent) de nuevo a un array de párrafos.
+    const paragraphs = editedContent
+       .split(/\n\s*\n/) // Dividir por doble salto de línea (estándar de párrafos)
+       .map(p => p.trim())
+       .filter(p => p.length > 0);
+        
     const modifiedArgs: InitialArgs = {
       ...initialArgs!, 
       title: editedTitle,
-      content: editedContent,
+      content: paragraphs, // Enviamos el array de strings al backend
     };
     onConfirm(modifiedArgs);
   };
@@ -115,12 +132,14 @@ export default function NotionPageModal({
     <ErrorCircle size={18} className={styles.errorIcon} />
   ) : null;
 
-  // Función de ayuda para la traducción de booleano
+  // Función de ayuda para la traducción de booleano (se mantiene sin cambios)
   const translateBoolean = (value: boolean | undefined) => {
       if (value === true) return T_SI;
       if (value === false) return T_NO;
       return T_NO_DISPONIBLE;
   };
+
+  const contentAsString = contentToString(initialArgs?.content);
 
   return (
     <div className={styles.modalOverlay}>
@@ -133,20 +152,20 @@ export default function NotionPageModal({
         <div className={styles.modalHeader} style={{ justifyContent: 'center', textAlign: 'center' }}>
           {/* Contenedor con dimensiones explícitas (48px) y posición relativa */}
           <div style={{ position: 'relative', width: '48px', height: '48px', marginRight: '0.75rem' }}> 
-             <Image 
+              <Image 
                 src={NOTION_ICON_PATH} 
                 alt="Icono de Notion" 
-                fill // Ocupa el 100% del contenedor padre
-                style={{ objectFit: 'contain' }} // CLAVE: Mantiene proporciones sin estirar
+                fill
+                style={{ objectFit: 'contain' }}
                 className={styles.headerIcon} 
-                sizes="48px" // Ajustar sizes
+                sizes="48px"
             />
           </div>
           <h2 className={styles.modalTitle}>{T_TITULO}</h2>
         </div>
 
         <div className={styles.formSection}>
-          {/* CAMPO EDITABLE: Título traducido */}
+          {/* CAMPO EDITABLE: Título traducido (sin cambios) */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
               <Heading1 size={16} /> {T_TITULO_LABEL}
@@ -159,7 +178,7 @@ export default function NotionPageModal({
             />
           </label>
 
-          {/* CAMPO EDITABLE: Contenido traducido */}
+          {/* CAMPO EDITABLE: Contenido traducido (sin cambios, usa editedContent) */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
               <FileText size={16} /> {T_CONTENIDO_LABEL}
@@ -167,12 +186,12 @@ export default function NotionPageModal({
             <textarea
               value={editedContent}
               onChange={(e) => setEditedContent(e.target.value)}
-              rows={8} /* Más filas para el contenido de la página */
+              rows={8}
               className={styles.inputField}
             />
           </label>
 
-          {/* Detalles originales (colapsables con textos traducidos) */}
+          {/* Detalles originales (CORREGIDOS) */}
           <details className={styles.originalDetails}>
             <summary className={styles.originalDetailsSummary}>
               <Info size={18} /> {T_VER_DETALLES}
@@ -183,14 +202,17 @@ export default function NotionPageModal({
                 <strong>{T_TITULO_ORIGINAL}:</strong>{' '}
                 {initialArgs?.title || T_NO_DISPONIBLE}
               </p>
+              
+              {/* ✅ CORRECCIÓN 5: Usar contentAsString para la validación y substring */}
               {initialArgs?.content && (
                 <p className={styles.detailItem}>
                   <FileText size={16} className={styles.detailIcon} />
                   <strong>{T_EXTRACTO_CONTENIDO_ORIGINAL}:</strong>{' '}
-                  {initialArgs.content.substring(0, 150)}
-                  {initialArgs.content.length > 150 ? '...' : ''}
+                  {contentAsString.substring(0, 150)}
+                  {contentAsString.length > 150 ? '...' : ''}
                 </p>
               )}
+              
               {initialArgs?.parent_id && (
                 <p className={styles.detailItem}>
                   <Folder size={16} className={styles.detailIcon} />

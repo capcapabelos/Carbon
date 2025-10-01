@@ -710,9 +710,7 @@ export const createNotionPageTool: Tool = {
   type: "function",
   function: {
     name: "createNotionPage",
-    // ✅ CATEGORÍA ESPECÍFICA para evitar colisiones
     category: "generation:productivity",
-    // ✅ DESCRIPCIÓN CON ENFOQUE DIRECTO EN LA PLATAFORMA
     description: "HERRAMIENTA DE PRODUCTIVIDAD PARA NOTION: Usa la API de Notion para crear una nueva página. Esta herramienta es específica y exclusiva para la plataforma Notion. Se activa con frases como 'crea una página en Notion', 'añade una nota en Notion' o 'escribe en mi Notion'.",
     parameters: {
       type: "object",
@@ -722,9 +720,12 @@ export const createNotionPageTool: Tool = {
           description: "El título de la nueva página de Notion."
         },
         content: {
-          type: "string",
-          // ⭐ DESCRIPCIÓN MEJORADA: Obliga a generar el texto.
-          description: "El contenido inicial de la página en texto plano o Markdown. Si la solicitud del usuario implica la GENERACIÓN de texto (como una explicación, resumen o lista de pasos), DEBES incluir ese contenido generado aquí. Es obligatorio si el usuario ha solicitado información para la página."
+          type: "array", // ✅ CLAVE: Ahora es un array
+          description: "El contenido inicial de la página generado como una LISTA DE PÁRRAFOS (strings). Cada string en el array representa un bloque o párrafo separado en Notion. Si la solicitud implica GENERACIÓN de texto, DEBES generar el contenido en este formato de array.",
+          items: {
+            type: "string",
+            description: "Un párrafo o bloque de texto."
+          }
         },
         parent_id: {
           type: "string",

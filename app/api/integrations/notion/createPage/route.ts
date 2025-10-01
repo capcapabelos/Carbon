@@ -9,13 +9,20 @@ export async function POST(req: Request) {
     return NextResponse.json({ status: "error", message: "User ID missing" }, { status: 401 });
   }
 
+  // 1. Desestructuración: content debe recibirse como Array<string>
   const { title, content, parent_id, is_database_item = false, properties } = await req.json();
 
   if (!title || typeof title !== 'string' || title.trim() === '') {
     return NextResponse.json({ status: "error", message: "The page title is required." }, { status: 400 });
   }
+  
+  // 2. Normalización de content: Aseguramos que sea un array de strings.
+  const contentArray: string[] = Array.isArray(content) 
+    ? content.filter(item => typeof item === 'string' && item.trim() !== '')
+    : (content && typeof content === 'string' ? [content] : []); // Maneja el caso de que el modelo envíe una sola string
 
   try {
+    // (Bloque de conexión a Supabase y NotionClient... sin cambios)
     const { data: connectionData, error: fetchError } = await supabase
       .from('api_connections')
       .select('access_token, workspace_id, bot_id')
@@ -42,17 +49,18 @@ export async function POST(req: Request) {
     } else {
         return NextResponse.json({ status: "error", message: "To create a page in Notion, I need the ID of the parent page or database. Please specify where you want to create it." }, { status: 400 });
     }
-
-    const children = content ? [{
-      object: 'block',
-      type: 'paragraph',
+  
+    // 3. Mapeo a MÚLTIPLES BLOQUES DE NOTION (La Solución)
+    const children = contentArray.map((paragraphText) => ({
+      object: 'block' as const,
+      type: 'paragraph' as const,
       paragraph: {
         rich_text: [{
-          type: 'text',
-          text: { content: content },
+          type: 'text' as const,
+          text: { content: paragraphText },
         }],
       },
-    }] : [];
+    }));
 
     const createPagePayload: any = {
       parent: parent,
@@ -65,7 +73,7 @@ export async function POST(req: Request) {
           },
         ],
       },
-      children: children,
+      children: children, // ✅ Enviamos el array de múltiples bloques
     };
 
     if (is_database_item && properties) {
