@@ -707,34 +707,36 @@ export const getGoogleDriveFileDetailsTool: Tool = {
 
 // Notion: 1. Crear Página
 export const createNotionPageTool: Tool = {
-  type: "function",
-  function: {
-    name: "createNotionPage",
-    category: "generation:productivity",
-    description: "HERRAMIENTA DE PRODUCTIVIDAD PARA NOTION: Usa la API de Notion para crear una nueva página. Esta herramienta es específica y exclusiva para la plataforma Notion. Se activa con frases como 'crea una página en Notion', 'añade una nota en Notion' o 'escribe en mi Notion'.",
-    parameters: {
-      type: "object",
-      properties: {
-        title: {
-          type: "string",
-          description: "El título de la nueva página de Notion."
-        },
-        content: {
-          type: "array", // ✅ CLAVE: Ahora es un array
-          description: "El contenido inicial de la página generado como una LISTA DE PÁRRAFOS (strings). Cada string en el array representa un bloque o párrafo separado en Notion. Si la solicitud implica GENERACIÓN de texto, DEBES generar el contenido en este formato de array.",
-          items: {
-            type: "string",
-            description: "Un párrafo o bloque de texto."
-          }
-        },
-        parent_id: {
-          type: "string",
-          description: "El ID de la base de datos o página padre donde se creará la nueva página. Si no lo tienes, debes preguntar al usuario."
-        },
-      },
-      required: ["title", "parent_id", "content"]
+    type: "function",
+    function: {
+        name: "createNotionPage",
+        // ✅ CATEGORÍA ESPECÍFICA para evitar colisiones
+        category: "generation:productivity",
+        // ✅ DESCRIPCIÓN CON ENFOQUE DIRECTO EN LA PLATAFORMA
+        description: "HERRAMIENTA DE PRODUCTIVIDAD PARA NOTION: Usa la API de Notion para crear una nueva página. Esta herramienta es específica y exclusiva para la plataforma Notion. Se activa con frases como 'crea una página en Notion', 'añade una nota en Notion' o 'escribe en mi Notion'.",
+        parameters: {
+            type: "object",
+            properties: {
+                title: {
+                    type: "string",
+                    description: "El título de la nueva página de Notion."
+                },
+                content: {
+                    type: "array", // 🎯 CLAVE DE LA SOLUCIÓN: Generar contenido como una lista de bloques
+                    description: "El contenido inicial de la página generado como una **LISTA DE PÁRRAFOS O BLOQUES** (strings). **DEBES usar sintaxis MARKDOWN** (ej: `# Título`, `1. Lista ordenada`, `* Viñeta`, `**Negrita**`) en cada string para estructurar la página de forma profesional. Cada elemento del array debe ser un bloque separado de Notion.",
+                    items: {
+                        type: "string",
+                        description: "Un párrafo o bloque de texto individual con formato Markdown."
+                    }
+                },
+                parent_id: {
+                    type: "string",
+                    description: "El ID de la base de datos o página padre donde se creará la nueva página. Si no lo tienes, debes preguntar al usuario."
+                },
+            },
+            required: ["title", "parent_id", "content"]
+        }
     }
-  }
 };
 
 
