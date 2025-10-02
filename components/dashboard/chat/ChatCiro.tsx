@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { AnimatePresence, motion } from 'framer-motion';
 import { User2 } from 'lucide-react'; 
@@ -54,7 +54,7 @@ interface ChatCiroProps {
 }
 
 // ====================================================================================================
-// ⭐ FUNCIÓN AUXILIAR PARA DETERMINAR EL LOGO (Con Excel implementado)
+// ⭐ FUNCIÓN AUXILIAR PARA DETERMINAR EL LOGO
 // ====================================================================================================
 const getLogoSrc = (mimeType: string, fileName: string): string | null => {
     const type = mimeType.toLowerCase();
@@ -63,7 +63,6 @@ const getLogoSrc = (mimeType: string, fileName: string): string | null => {
     if (type.includes('pdf')) {
         return '/logos/pdf.png';
     } 
-    // IMPLEMENTACIÓN DE EXCEL
     if (type.includes('spreadsheet') || extension.includes('xls')) {
         return '/logos/excel.png';
     }
@@ -77,18 +76,18 @@ const getLogoSrc = (mimeType: string, fileName: string): string | null => {
         return '/logos/txt.png';
     }
     
-    // Si es PNG o cualquier otra imagen, devolvemos null para que muestre la vista previa de la imagen real.
+    // Si es imagen, devolvemos null para que muestre la vista previa de la imagen real.
     if (type.startsWith('image/')) {
         return null; 
     }
 
-    // Fallback genérico para otros tipos de archivo
+    // Fallback genérico
     return '/logos/file.png';
 };
 // ====================================================================================================
 
 /**
- * ⭐ NUEVA FUNCIÓN AUXILIAR: Extrae la URL del tag Markdown y elimina el tag del contenido.
+ * Extrae la URL del tag Markdown y elimina el tag del contenido.
  */
 const extractImageUrlAndCleanContent = (content: string): { cleanedContent: string; imageUrl: string | null; } => {
     // Regex para encontrar el patrón de imagen Markdown: ![alt](url)
@@ -132,7 +131,7 @@ export default function ChatCiro({
     setMessages
 }: ChatCiroProps) {
 
-    // Lógica para asegurar el scroll al final de los mensajes visibles (sin cambios)
+    // Lógica para asegurar el scroll al final
     useEffect(() => {
         const scrollContainer = scrollRef.current;
         if (scrollContainer && !isInputCentered) {
@@ -145,12 +144,13 @@ export default function ChatCiro({
         }
     }, [messages, isInputCentered]);
 
-    // Identificar si el último mensaje del usuario solicita una imagen o una búsqueda (sin cambios)
+    // LÓGICA DE DETECCIÓN DE ESTADO DE CARGA ESPECÍFICO (Context Analysis)
     const lastUserMessage = messages.length > 0 ? messages[messages.length - 1] : null;
     let isGeneratingImage = false;
     let isSearching = false;
+    let isContextAnalysis = false; 
 
-    if (loading && lastUserMessage && lastUserMessage.role === 'user') {
+    if (loading && streamingAssistantText === null && lastUserMessage && lastUserMessage.role === 'user') {
         const content = lastUserMessage.content;
         let textContent = '';
 
@@ -166,9 +166,48 @@ export default function ChatCiro({
         const lowerCaseContent = textContent.toLowerCase();
         isGeneratingImage = lowerCaseContent.includes('genera una imagen');
         isSearching = lowerCaseContent.startsWith('busca en internet');
+        
+        // LÓGICA DE INFERENCIA PARA 'CONTEXT_QUESTION'
+        if (!isGeneratingImage && !isSearching) {
+            const isFileAttached = (lastUserMessage as any).fileAttachments && (lastUserMessage as any).fileAttachments.length > 0;
+            const isLongPrompt = textContent.length > 100;
+
+            if (isFileAttached || isLongPrompt) {
+                 isContextAnalysis = true;
+            }
+        }
     }
 
-    // Estilos para el efecto cromado animado (sin cambios)
+    // ⭐ LÓGICA DE GESTIÓN DEL MENSAJE DE CONTEXTO (50% + 1s Delay)
+    const [showContextMessage, setShowContextMessage] = useState(false);
+    const hasDecidedToShowRef = useRef(false);
+
+    useEffect(() => {
+        // La condición para que el mensaje *pueda* aparecer
+        const shouldBeInAnalysis = loading && streamingAssistantText === null && isContextAnalysis;
+
+        if (shouldBeInAnalysis) {
+            // Solo toma la decisión una vez por nuevo ciclo de análisis
+            if (!hasDecidedToShowRef.current) {
+                const shouldShow = Math.random() < 0.5; // 50% de probabilidad
+                hasDecidedToShowRef.current = true; // Bloquea la decisión para este ciclo
+
+                if (shouldShow) {
+                    // Aplica el retraso de 1 segundo
+                    const timer = setTimeout(() => {
+                        setShowContextMessage(true);
+                    }, 1000);
+                    return () => clearTimeout(timer); // Limpieza
+                }
+            }
+        } else {
+            // Reinicia el estado cuando la carga se detiene o el streaming comienza
+            setShowContextMessage(false);
+            hasDecidedToShowRef.current = false;
+        }
+    }, [loading, streamingAssistantText, isContextAnalysis]);
+
+    // Estilos para el efecto cromado animado
     const chromeTextStyle = {
         background: 'linear-gradient(90deg, #555 0%, #aaa 20%, #555 40%, #888 60%, #555 80%, #aaa 100%)',
         backgroundSize: '200% auto',
@@ -205,14 +244,12 @@ export default function ChatCiro({
         }}>
             <style dangerouslySetInnerHTML={{ __html: animationStyleTag }} />
 
-            {/* Bloque de renderizado modificado para mostrar solo mensajes visibles */}
+            {/* Bloque de renderizado de mensajes mapeados (SIN CAMBIOS) */}
             {!isInputCentered && messages.map((msg, i) => {
-                // Filtra para no renderizar los mensajes de resumen interno
                 if (msg.isInternalSummary) {
                     return null;
                 }
 
-                // ⭐ LÓGICA DE EXTRACCIÓN Y LIMPIEZA DE URL DE IMAGEN GENERADA
                 const isAssistantMessage = msg.role !== 'user';
                 let contentString = typeof msg.content === 'string' 
                     ? msg.content 
@@ -226,7 +263,6 @@ export default function ChatCiro({
                     contentString = extracted.cleanedContent;
                     imageUrl = extracted.imageUrl;
                 }
-                // ⭐ FIN DE LÓGICA DE EXTRACCIÓN
                 
                 return (
                     <div
@@ -254,7 +290,7 @@ export default function ChatCiro({
                                     background: 'transparent',
                                     border: `1px solid ${userIconColor}`,
                                     flexShrink: 0,
-                                    alignSelf: 'flex-start' // Asegura la alineación en la parte superior
+                                    alignSelf: 'flex-start'
                                     }}>
                                     <User2 size={24} color={userIconColor} />
                                 </div>
@@ -318,7 +354,7 @@ export default function ChatCiro({
                                 alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start',
                                 width: 'auto',
                             }}>
-                                {/* Bloque de Renderizado de Archivos Adjuntos del USUARIO */}
+                                {/* Bloque de Renderizado de Archivos Adjuntos del USUARIO (SIN CAMBIOS) */}
                                 {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
                                     <div 
                                         style={{ 
@@ -350,7 +386,7 @@ export default function ChatCiro({
                                                         display: 'flex',
                                                         justifyContent: 'flex-end',
                                                         alignItems: 'center',
-                                                        maxWidth: '250px' // Limita el ancho del chip
+                                                        maxWidth: '250px'
                                                     }} 
                                                     onClick={() => { if (isImageForPreview && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}
                                                 >
@@ -400,7 +436,6 @@ export default function ChatCiro({
                                                             </span>
                                                         </div>
                                                     ) : (
-                                                        // Fallback (ej. tipo de archivo desconocido)
                                                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem', color: darkMode ? userBubbleText : assistantBubbleText }}>
                                                             <span style={{ flexShrink: 0, fontSize: '1.2rem' }}>📄</span>
                                                             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: '0%', flexGrow: 1 }}>{attachment.name}</span>
@@ -412,7 +447,7 @@ export default function ChatCiro({
                                     </div>
                                 )}
                                 
-                                {/* ⭐ NUEVO BLOQUE DE RENDERIZADO DE IMAGEN GENERADA (ASISTENTE) */}
+                                {/* Bloque de Renderizado de Imagen Generada (Asistente) (SIN CAMBIOS) */}
                                 {isAssistantMessage && imageUrl && (
                                     <div 
                                         style={{ 
@@ -428,9 +463,9 @@ export default function ChatCiro({
                                         <ImageNext 
                                             src={imageUrl} 
                                             alt="Imagen generada por la IA" 
-                                            width={300} // Valor fijo de ancho para Next/Image
-                                            height={300} // Valor fijo de alto para Next/Image (ajustar según el aspect_ratio real si es necesario)
-                                            priority={true} // Carga prioritaria para la imagen principal
+                                            width={300}
+                                            height={300}
+                                            priority={true}
                                             style={{ 
                                                 width: 'auto', 
                                                 height: 'auto', 
@@ -443,9 +478,8 @@ export default function ChatCiro({
                                         />
                                     </div>
                                 )}
-                                {/* ⭐ FIN NUEVO BLOQUE */}
 
-                                {/* Bloque de renderizado para mensajes efímeros y normales (con contenido limpio) */}
+                                {/* Bloque de renderizado para mensajes efímeros y normales (con contenido limpio) (SIN CAMBIOS) */}
                                 {msg.isEphemeral ? (
                                     <div
                                         style={{
@@ -539,7 +573,7 @@ export default function ChatCiro({
                         maxWidth: '800px',
                         width: '100%',
                     }}>
-                        {/* Icono del asistente con animaciones */}
+                        {/* Icono del asistente con animaciones (SIN CAMBIOS) */}
                         <div style={{
                             width: '2.25rem',
                             height: '2.25rem',
@@ -551,7 +585,8 @@ export default function ChatCiro({
                             position: 'relative'
                         }}>
                             <AnimatePresence>
-                                {loading && (
+                                {/* Muestra el FidgetSpinner solo si no hay texto de streaming (fase de pre-carga/análisis) */}
+                                {loading && streamingAssistantText === null && (
                                     <motion.div
                                         initial={{ opacity: 0, scale: 0.5 }}
                                         animate={{ opacity: 1, scale: 1 }}
@@ -586,7 +621,8 @@ export default function ChatCiro({
                                 <ImageNext src={CiroImage} alt="Ciro Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
                             </motion.div>
                         </div>
-                        {/* Contenido del streaming o la animación de carga */}
+                        
+                         {/* Contenido del streaming o la animación de carga (BLOQUE MODIFICADO) */}
                         <div style={{
                             padding: '0',
                             background: 'transparent',
@@ -598,7 +634,10 @@ export default function ChatCiro({
                             display: 'flex',
                             alignItems: 'center',
                         }}>
-                             {isGeneratingImage ? (
+                            {/* PRIORIDAD DEL STREAMING: Muestra el texto si ya está fluyendo. */}
+                            {streamingAssistantText ? (
+                                <MarkdownMessage text={streamingAssistantText} />
+                            ) : isGeneratingImage ? (
                                 <span style={{ ...chromeTextStyle, marginLeft: '0.5rem', fontSize: isMobile ? '0.95rem' : 'inherit' }}>
                                     Generando imagen...
                                 </span>
@@ -606,10 +645,27 @@ export default function ChatCiro({
                                 <span style={{ ...chromeTextStyle, marginLeft: '0.5rem', fontSize: isMobile ? '0.95rem' : 'inherit' }}>
                                     Buscando en Internet...
                                 </span>
-                            ) : streamingAssistantText ? (
-                                <MarkdownMessage text={streamingAssistantText} />
                             ) : (
-                                <div style={{ width: '100%', height: '2.4rem' }} />
+                                // ⭐ CORRECCIÓN: Este es el único elemento devuelto en el 'else' del ternario.
+                                <AnimatePresence initial={false}>
+                                    {showContextMessage && (
+                                        <motion.span
+                                            key="context-message-ciro"
+                                            initial={{ opacity: 0, y: 10 }}
+                                            animate={{ opacity: 1, y: 0 }}
+                                            exit={{ opacity: 0, y: 10 }}
+                                            transition={{ duration: 0.3 }}
+                                            style={{ 
+                                                ...chromeTextStyle, 
+                                                marginLeft: '0.5rem', 
+                                                fontSize: isMobile ? '0.95rem' : 'inherit',
+                                                display: 'block'
+                                            }}
+                                        >
+                                            Pensando durante más tiempo para una mejor respuesta...
+                                        </motion.span>
+                                    )}
+                                </AnimatePresence>
                             )}
                         </div>
                     </div>

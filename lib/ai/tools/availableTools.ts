@@ -2291,82 +2291,82 @@ export const tikTokWriterTool: Tool = {
  //podemos modifcar en el askcore para que  los modales se abran aunque falten parametros
 // ✅ Exporta un array con TODAS las herramientas disponibles     // icono izquierda esta en dev, icono derecha estado en prod, tres iconos significa tool optimizada y completa lista para prod en dev y prod
 export const allAvailableTools: Tool[] = [
-  notionConnectTool, //✅ ✅  
-  shopifyConnectTool,  //✅ ✅
-  instagramConnectTool,  //✅ ✅
-  facebookConnectTool,  //✅ ✅
-  googleDriveConnectTool, //✅ ✅ 
-  googleCalendarConnectTool,  //✅ ✅ 
-  gmailConnectTool, //✅ ✅  
-  linkedinConnectTool,  //✅ ✅
-  createShopifyProductTool, //✅ ✅
-  getShopifySalesSummaryTool,  //✅ ✅
-  getShopifyOrdersTool,  //✅ ✅
-  updateShopifyProductStockTool,  //✅ ✅
-  updateShopifyProductPriceTool,  //✅ ✅
-  getShopifyProductDetailsTool,   //✅ ✅
-  searchShopifyProductTool, //✅ ✅
+  notionConnectTool, 
+  shopifyConnectTool,  
+  instagramConnectTool,  
+  facebookConnectTool,  
+  googleDriveConnectTool, 
+  googleCalendarConnectTool,  
+  gmailConnectTool,  
+  linkedinConnectTool,  
+  createShopifyProductTool, 
+  getShopifySalesSummaryTool,  
+  getShopifyOrdersTool,  
+  updateShopifyProductStockTool,  
+  updateShopifyProductPriceTool,  
+  getShopifyProductDetailsTool,   
+  searchShopifyProductTool, 
   sendGmailEmailTool,  //❌ ❌
-  listGmailEmailsTool,   //✅ ✅
-  readGmailEmailTool, //✅ ✅
-  createGmailDraftTool, //✅ ✅
+  listGmailEmailsTool,   
+  readGmailEmailTool, 
+  createGmailDraftTool, 
   replyToGmailEmailTool, //❌ ❌
   createGoogleCalendarEventTool,   //❌ ❌
-  uploadGoogleDriveFileTool,   //✅ ✅
-  listGoogleDriveFilesTool,  //✅ ✅ 
-  shareGoogleDriveFileTool, //✅ ✅
-  createGoogleDriveFolderTool,  //✅ ✅ 
-  getGoogleDriveFileDetailsTool,  //✅ ✅ 
-  createNotionPageTool,   //✅ ✅ 
-  updateNotionPageTool,  //✅ ✅
-  searchNotionTool,   //✅ ✅ 
-  getNotionPageContentTool,   //✅ ✅    
-  createInstagramPostTool,  //✅ ✅
-  getInstagramPostInsightsTool,  //✅ ✅ 
-  createFacebookPagePostTool,  //✅ ✅
-  getFacebookPageInsightsTool,  //✅ ✅
-  getFacebookPageDetailsTool, //✅ ✅
-  listFacebookManagedPagesTool, //  ✅  
-  createLinkedInPostTool,  //  ✅  ✅
-  getLinkedInPersonalProfileTool,   //  ✅  ✅
-  getLinkedInOrganizationDetailsTool, //  ✅  ✅
-  listLinkedInManagedOrganizationsTool,  //  ✅  ✅
-  customerChatResponderTool, //  ✅  ✅
-  customerEmailResponderTool,  //  ✅  ✅
-  supportReportCreatorTool,  //  ✅  ✅
-  faqGeneratorTool,  //  ✅  ✅
-  productManualGeneratorTool,  //  ✅  ✅
-  scheduleCreatorTool,  //  ✅  ✅
-  imageGenerationTool,  //  ✅  ✅ ✅✅
+  uploadGoogleDriveFileTool,   
+  listGoogleDriveFilesTool,  
+  shareGoogleDriveFileTool, 
+  createGoogleDriveFolderTool,  
+  getGoogleDriveFileDetailsTool,  
+  createNotionPageTool,   //✅ falta pulido y video tutorial
+  updateNotionPageTool,  
+  searchNotionTool,   
+  getNotionPageContentTool,      
+  createInstagramPostTool,  
+  getInstagramPostInsightsTool,  
+  createFacebookPagePostTool,  
+  getFacebookPageInsightsTool,  
+  getFacebookPageDetailsTool, 
+  listFacebookManagedPagesTool,  
+  createLinkedInPostTool,  
+  getLinkedInPersonalProfileTool,   
+  getLinkedInOrganizationDetailsTool, 
+  listLinkedInManagedOrganizationsTool,  
+  customerChatResponderTool, 
+  customerEmailResponderTool,  
+  supportReportCreatorTool,
+  faqGeneratorTool,  
+  productManualGeneratorTool,  
+  scheduleCreatorTool,  
+  imageGenerationTool,  //  ✅  
   marketingBuddyTool, //❌ ❌
-  productPageOptimizerTool,   //  ✅  ✅
-  seoAuditorTool, //  ✅  ✅
+  productPageOptimizerTool,   
+  seoAuditorTool, 
   brandGeneratorTool, //❌ ❌
   marketingStrategyGeneratorTool, //❌ ❌ 
   campaignEmailGeneratorTool,  //❌ ❌  
   contentEmailGeneratorTool,    //❌ ❌
-  welcomeFlowEmailGeneratorTool,  //  ✅  ✅ 
-  postPurchaseFlowEmailGeneratorTool,  //  ✅  ✅ 
-  abandonedCartEmailGeneratorTool, //  ✅  ✅
-  winBackFlowEmailGeneratorTool,  //  ✅  ✅
-  facebookAdsWriterTool,  //  ✅  ✅
-  xPostGeneratorTool, //  ✅  ✅
+  welcomeFlowEmailGeneratorTool,  
+  postPurchaseFlowEmailGeneratorTool,   
+  abandonedCartEmailGeneratorTool, 
+  winBackFlowEmailGeneratorTool,  
+  facebookAdsWriterTool,  
+  xPostGeneratorTool, 
   tikTokWriterTool,     //❌ ❌
-  reelsScriptWriterTool,   //  ✅  ✅
+  reelsScriptWriterTool,   
   socialMediaStrategyTool,   //❌ ❌
-  viralTrendFinderTool,   //  ✅  ✅
+  viralTrendFinderTool,   
   blogPostWriterTool,  //❌ ❌
   seoBlogWriterTool,  //❌ ❌
   youtubeScriptWriterTool,  //❌ ❌
   productDescriptionWriterTool, //❌ ❌
-  productLauncherTool,  //  ✅  ✅
+  productLauncherTool,  
   targetAudienceAnalyzerTool,  //❌ ❌
-  salesContractGeneratorTool,  //  ✅  ✅
+  salesContractGeneratorTool,  
   marginCalculatorTool, //❌ ❌
-  profitLossCalculatorTool,  //  ✅  ✅
-  roiCalculatorTool,   //  ✅  ✅
-  salesForecasterTool, //  ✅  ✅ 
-  linkedInSenderTool,  //  ✅  ✅ 
+  profitLossCalculatorTool,  
+  roiCalculatorTool,   
+  salesForecasterTool, 
+  linkedInSenderTool,   
   internetSearchTool, //❌ ❌
 ];
 
