@@ -3,7 +3,7 @@
 client_id = "a0f3598698f796710ae6252e2417b103"
 name = "StorelyAI"
 application_url = "https://www.storely.ai/"
-embedded = true
+embedded = false
 handle = "storelyai"
 
 [webhooks]
