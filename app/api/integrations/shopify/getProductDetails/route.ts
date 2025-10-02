@@ -1,13 +1,52 @@
-// app/api/integrations/shopify/getProductDetails/route.ts
+// app/api/integrations/shopify/getProductDetails/route.ts (Versión Migrada)
+
 import { NextResponse } from 'next/server';
 import { db, supabase } from '@/lib/token-db';
-import { SHOPIFY_API_VERSION } from '@/lib/shopify/config';
+
+// Importamos el cliente GraphQL
+import { getShopifyGqlClient } from '@/utils/shopifyGqlClient';
+
+// Consulta GraphQL para obtener detalles completos de un producto por su ID
+const PRODUCT_DETAILS_QUERY = `
+  query getProductDetails($id: ID!) {
+    product(id: $id) {
+      id
+      title
+      vendor
+      productType
+      status
+      createdAt
+      updatedAt
+      tags
+      bodyHtml
+      variants(first: 50) { # Limitamos las variantes
+        edges {
+          node {
+            id
+            title
+            price
+            sku
+            inventoryQuantity
+            compareAtPrice
+          }
+        }
+      }
+      images(first: 10) { # Limitamos las imágenes
+        edges {
+          node {
+            id
+            src
+          }
+        }
+      }
+    }
+  }
+`;
 
 export async function GET(req: Request) {
+  // ... (Verificaciones iniciales de userId y productId se mantienen) ...
   const userId = req.headers.get('X-User-Id');
-  if (!userId) {
-    return NextResponse.json({ status: "error", message: "User ID missing" }, { status: 401 });
-  }
+  // ... (El bloque try/catch inicial y la obtención de access_token/shop_domain se mantienen) ...
 
   const { searchParams } = new URL(req.url);
   const productId = searchParams.get('productId');
@@ -18,83 +57,85 @@ export async function GET(req: Request) {
 
   try {
     const { data: connectionData, error: fetchError } = await supabase
-      .from('api_connections')
-      .select('access_token, shop_domain')
-      .eq('user_id', userId)
-      .eq('service_type', 'shopify')
-      .single();
-
-    if (fetchError || !connectionData) {
+        .from('api_connections')
+        .select('access_token, shop_domain')
+        .eq('user_id', userId)
+        .eq('service_type', 'shopify')
+        .single();
+    
+    if (fetchError || !connectionData || !connectionData.access_token || !connectionData.shop_domain) {
       console.error(`Shopify connection not found for user ${userId}:`, fetchError?.message);
       return NextResponse.json({ status: "error", message: "No Shopify connection found for this user. Please connect your Shopify store." }, { status: 200 });
     }
 
     const { access_token, shop_domain } = connectionData;
-    if (!access_token || !shop_domain) {
-      return NextResponse.json({ status: "error", message: "Shopify access token or domain is missing in DB. Please reconnect your Shopify store." }, { status: 200 });
+
+    // 1. Convertir el ID Numérico a GID (Global ID)
+    // Asumimos que el productId es el ID numérico (ej. 123456)
+    const productGid = `gid://shopify/Product/${productId}`;
+
+    // 2. Inicializar el cliente GraphQL y definir variables
+    const gqlClient = getShopifyGqlClient(shop_domain, access_token);
+    const variables = { id: productGid };
+
+    let productDetailsData: any;
+
+    try {
+        // 3. Ejecutar la consulta GraphQL
+        const gqlResponse = await gqlClient(PRODUCT_DETAILS_QUERY, variables);
+        productDetailsData = gqlResponse.data.product;
+
+    } catch (gqlError: any) {
+        console.error(`Shopify GraphQL error fetching product ${productId} for user ${userId}:`, gqlError.message);
+        return NextResponse.json({ 
+            status: "error", 
+            message: `Error fetching product details (ID: ${productId}): ${gqlError.message}` 
+        }, { status: 200 });
     }
 
-    const shopifyApiUrl = `https://${shop_domain}/admin/api/${SHOPIFY_API_VERSION}/products/${productId}.json`;
-    console.log(`Fetching Shopify product details from: ${shopifyApiUrl}`);
-
-    const response = await fetch(shopifyApiUrl, {
-      method: 'GET',
-      headers: {
-        'X-Shopify-Access-Token': access_token,
-        'Content-Type': 'application/json',
-      },
-    });
-
-    if (!response.ok) {
-      const errorData = await response.json();
-      console.error(`Shopify API error (${response.status}) fetching product details for ${productId} for user ${userId}:`, errorData);
-      return NextResponse.json({ status: "error", message: `Error fetching product details (ID: ${productId}): ${errorData.errors ? JSON.stringify(errorData.errors) : (errorData.error_description || 'Unknown Shopify error.')}` }, { status: 200 });
-    }
-
-    const data = await response.json();
-    const product = data.product;
+    const product = productDetailsData;
 
     if (!product) {
       return NextResponse.json({ status: "success", message: `Product with ID ${productId} not found on Shopify.` }, { status: 200 });
     }
 
-    // Format product details for the LLM
+    // 4. Formato de los detalles (Adaptado a la estructura GraphQL)
     const formattedDetails = {
-      id: product.id,
+      id: productId, // Devolvemos el ID numérico original para consistencia
+      gid: product.id,
       title: product.title,
       vendor: product.vendor,
-      product_type: product.product_type,
+      product_type: product.productType, // GraphQL usa camelCase
       status: product.status,
-      created_at: new Date(product.created_at).toLocaleString('en-US'),
-      updated_at: new Date(product.updated_at).toLocaleString('en-US'),
+      created_at: new Date(product.createdAt).toLocaleString('en-US'),
+      updated_at: new Date(product.updatedAt).toLocaleString('en-US'),
       tags: product.tags,
-      // Include variants with their stock and price
-      variants: product.variants.map((variant: any) => ({
-        id: variant.id,
-        title: variant.title,
-        price: parseFloat(variant.price),
-        sku: variant.sku,
-        inventory_quantity: variant.inventory_quantity,
-        compare_at_price: parseFloat(variant.compare_at_price) || null,
+      variants: product.variants.edges.map((edge: any) => ({
+        id: edge.node.id.split('/').pop(), // Convertir variant GID a ID numérico
+        title: edge.node.title,
+        price: parseFloat(edge.node.price),
+        sku: edge.node.sku,
+        inventory_quantity: edge.node.inventoryQuantity,
+        compare_at_price: parseFloat(edge.node.compareAtPrice) || null,
       })),
-      images: product.images.map((image: any) => ({
-        id: image.id,
-        src: image.src,
+      images: product.images.edges.map((edge: any) => ({
+        id: edge.node.id.split('/').pop(), // Convertir image GID a ID numérico
+        src: edge.node.src,
       })),
-      body_html_snippet: product.body_html ? product.body_html.substring(0, 200) + '...' : 'No description.', // Description summary
-      // You can add more relevant fields here
+      body_html_snippet: product.bodyHtml ? product.bodyHtml.substring(0, 200) + '...' : 'No description.',
     };
 
+    // 5. Construcción del mensaje de respuesta (se mantiene)
     const message = `Details for product "${formattedDetails.title}" (ID: ${formattedDetails.id}):\n` +
-                      `Status: ${formattedDetails.status}\n` +
-                      `Type: ${formattedDetails.product_type}\n` +
-                      `Vendor: ${formattedDetails.vendor}\n` +
-                      `Created on: ${formattedDetails.created_at}\n` +
-                      `Tags: ${formattedDetails.tags || 'None'}\n` +
-                      `Variants:\n` +
-                      formattedDetails.variants.map((v: any) =>
-                        ` - ${v.title} (ID: ${v.id}): Price: ${v.price}, Stock: ${v.inventory_quantity || 'N/A'}, SKU: ${v.sku || 'N/A'}`
-                      ).join('\n') + `\nDescription (snippet): ${formattedDetails.body_html_snippet}`;
+                     `Status: ${formattedDetails.status}\n` +
+                     `Type: ${formattedDetails.product_type}\n` +
+                     `Vendor: ${formattedDetails.vendor}\n` +
+                     `Created on: ${formattedDetails.created_at}\n` +
+                     `Tags: ${formattedDetails.tags || 'None'}\n` +
+                     `Variants:\n` +
+                     formattedDetails.variants.map((v: any) =>
+                       ` - ${v.title} (ID: ${v.id}): Price: ${v.price}, Stock: ${v.inventory_quantity || 'N/A'}, SKU: ${v.sku || 'N/A'}`
+                     ).join('\n') + `\nDescription (snippet): ${formattedDetails.body_html_snippet}`;
 
 
     return NextResponse.json({

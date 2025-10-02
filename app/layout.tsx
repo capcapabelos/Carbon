@@ -1,8 +1,8 @@
 // app/layout.tsx
 import { Inter } from 'next/font/google';
-import './globals.css'; // ¡Importante! Aquí se importan tus estilos globales
-import { Providers } from './providers'; // Este componente será un Client Component
-import Script from 'next/script';
+import './globals.css';
+import { Providers } from './providers';
+import Script from 'next/script'; // ¡Sigue siendo necesario!
 
 const inter = Inter({ subsets: ['latin'] });
 
@@ -18,13 +18,15 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="es">
-      <body>
+      <body className={inter.className}>
+        
+        {/* ✨ SCRIPT CORREGIDO: Usando el dominio directo de la CDN ✨ */}
         <Script
-          src="https://cdn.shopify.com/shopifycloud/app-bridge/app-bridge.js"
-          strategy="beforeInteractive"
+          src="https://cdn.shopify.com/app-bridge/app-bridge.js" // URL correcta y simplificada
+          strategy="beforeInteractive" 
         />
 
-        {/* Providers es donde se manejará el estado de DarkMode */}
+        {/* Los Providers (que contienen Clerk, DarkMode, etc.) envuelven todo el contenido */}
         <Providers>
           {children}
         </Providers>

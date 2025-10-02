@@ -2299,7 +2299,7 @@ export const allAvailableTools: Tool[] = [
   googleCalendarConnectTool,  
   gmailConnectTool,  
   linkedinConnectTool,  
-  createShopifyProductTool, 
+  createShopifyProductTool,  //✅
   getShopifySalesSummaryTool,  
   getShopifyOrdersTool,  
   updateShopifyProductStockTool,  

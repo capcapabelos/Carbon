@@ -1,7 +1,31 @@
-// app/api/integrations/shopify/searchProduct/route.ts
 import { NextResponse } from 'next/server';
 import { db, supabase } from '@/lib/token-db';
-import { SHOPIFY_API_VERSION } from '@/lib/shopify/config';
+
+// Importamos el cliente GraphQL
+import { getShopifyGqlClient } from '@/utils/shopifyGqlClient';
+
+// Consulta GraphQL para buscar productos por título y obtener detalles clave
+const SEARCH_PRODUCTS_QUERY = `
+  query searchProducts($limit: Int!, $query: String) {
+    products(first: $limit, query: $query) {
+      edges {
+        node {
+          id
+          title
+          status
+          variants(first: 1) { # Solo necesitamos la primera variante para el precio/SKU
+            edges {
+              node {
+                price
+                sku
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+`;
 
 export async function GET(req: Request) {
   const userId = req.headers.get('X-User-Id');
@@ -17,7 +41,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    // 1. Get the user's access_token and shop_domain from Supabase
+    // 1. Obtener la conexión (se mantiene)
     const { data: connectionData, error: fetchError } = await supabase
       .from('api_connections')
       .select('access_token, shop_domain')
@@ -25,53 +49,48 @@ export async function GET(req: Request) {
       .eq('service_type', 'shopify')
       .single();
 
-    if (fetchError || !connectionData) {
+    if (fetchError || !connectionData || !connectionData.access_token || !connectionData.shop_domain) {
       console.error(`Shopify connection not found for user ${userId}:`, fetchError?.message);
       return NextResponse.json({ status: "error", message: "No Shopify connection found for this user. Please connect your Shopify store." }, { status: 200 });
     }
 
     const { access_token, shop_domain } = connectionData;
-    if (!access_token || !shop_domain) {
-      return NextResponse.json({ status: "error", message: "Shopify access token or domain is missing in DB. Please reconnect your Shopify store." }, { status: 200 });
-    }
-
-    // 2. Make the GET call to the Shopify API to search for products
-    // KEY MODIFICATION: We use the 'query' parameter for a more advanced search
-    // 'title:*${encodeURIComponent(query)}*' will search for titles containing the word anywhere.
-    const shopifyApiUrl = `https://${shop_domain}/admin/api/${SHOPIFY_API_VERSION}/products.json?query=title:*${encodeURIComponent(query)}*`;
     
-    console.log(`Searching Shopify products from: ${shopifyApiUrl}`);
-
-    const response = await fetch(shopifyApiUrl, {
-      method: 'GET',
-      headers: {
-        'X-Shopify-Access-Token': access_token,
-        'Content-Type': 'application/json',
-      },
-    });
-
-    if (!response.ok) {
-      const errorData = await response.json();
-      console.error(`Shopify API error (${response.status}) searching products for user ${userId}:`, errorData);
-      return NextResponse.json({ status: "error", message: `Error searching products on Shopify: ${errorData.errors ? JSON.stringify(errorData.errors) : (errorData.error_description || 'Unknown Shopify error.')}` }, { status: 200 });
-    }
-
-    const data = await response.json();
-    const products = data.products || [];
+    // 2. Definir las variables GraphQL
+    // GraphQL usa 'title:*search term*' en el argumento 'query' para la búsqueda por título.
+    const gqlQueryString = `title:*${query.trim()}*`;
+    
+    // El límite de resultados lo fijamos a un valor razonable (ej. 10 para una búsqueda inicial)
+    const variables = {
+        limit: 10, 
+        query: gqlQueryString
+    }; 
+    
+    // 3. Inicializar el cliente GraphQL y ejecutar la consulta
+    const gqlClient = getShopifyGqlClient(shop_domain, access_token);
+    const gqlResponse = await gqlClient(SEARCH_PRODUCTS_QUERY, variables);
+    
+    const productsEdges = gqlResponse.data.products.edges || [];
+    const products = productsEdges.map((edge: any) => edge.node);
 
     if (products.length === 0) {
       return NextResponse.json({ status: "success", message: `No products were found matching the search: "${query}".` }, { status: 200 });
     }
 
-    // 3. Format the found product information for the LLM
-    const formattedProducts = products.map((product: any) => ({
-      id: product.id,
-      title: product.title,
-      status: product.status,
-      first_variant_price: product.variants && product.variants.length > 0 ? parseFloat(product.variants[0].price) : null,
-      first_variant_sku: product.variants && product.variants.length > 0 ? product.variants[0].sku : null,
-    }));
+    // 4. Formatear la información de los productos (Adaptada a la estructura GraphQL)
+    const formattedProducts = products.map((product: any) => {
+        const firstVariantNode = product.variants.edges[0]?.node;
 
+        return ({
+            id: product.id.split('/').pop(), // Convertir GID a ID numérico
+            title: product.title,
+            status: product.status,
+            first_variant_price: firstVariantNode ? parseFloat(firstVariantNode.price) : null,
+            first_variant_sku: firstVariantNode ? firstVariantNode.sku : null,
+        });
+    });
+
+    // 5. Construcción del mensaje de respuesta (se adapta a la nueva estructura)
     let message = `Found ${products.length} products matching "${query}":\n\n`;
     formattedProducts.forEach((p: any) => {
       message += `- Title: "${p.title}" (ID: ${p.id}, Status: ${p.status}`;
@@ -87,6 +106,7 @@ export async function GET(req: Request) {
     }, { status: 200 });
 
   } catch (e: any) {
+    // Manejo de errores (similar a los demás handlers)
     console.error(`Unexpected error searching products on Shopify for user ${userId}:`, e.message);
     return NextResponse.json({ status: "error", message: `Unexpected error: ${e.message}. Could not search for products on Shopify.` }, { status: 200 });
   }

@@ -1,9 +1,49 @@
-// app/api/integrations/shopify/updateProductPrice/route.ts
 import { NextResponse } from 'next/server';
 import { db, supabase } from '@/lib/token-db';
-import { SHOPIFY_API_VERSION } from '@/lib/shopify/config';
 
-export async function POST(req: Request) { // We use POST for modification actions
+// Importamos el cliente GraphQL
+import { getShopifyGqlClient } from '@/utils/shopifyGqlClient';
+
+// ⚠️ Usaremos una consulta GraphQL para obtener el GID de la primera variante y el título,
+// y luego una MUTACIÓN para actualizar el precio.
+const GET_VARIANT_GID_QUERY = `
+  query getProductVariant($id: ID!) {
+    product(id: $id) {
+      id
+      title
+      variants(first: 1) {
+        edges {
+          node {
+            id
+            title
+          }
+        }
+      }
+    }
+  }
+`;
+
+const UPDATE_VARIANT_PRICE_MUTATION = `
+  mutation priceUpdate($input: ProductVariantInput!) {
+    productVariantUpdate(input: $input) {
+      productVariant {
+        id
+        price
+        inventoryItem {
+          unitCost {
+            currencyCode
+          }
+        }
+      }
+      userErrors {
+        field
+        message
+      }
+    }
+  }
+`;
+
+export async function POST(req: Request) { // Usamos POST para acciones de modificación
   const userId = req.headers.get('X-User-Id');
   if (!userId) {
     return NextResponse.json({ status: "error", message: "User ID missing" }, { status: 401 });
@@ -26,77 +66,84 @@ export async function POST(req: Request) { // We use POST for modification actio
       .eq('service_type', 'shopify')
       .single();
 
-    if (fetchError || !connectionData) {
+    if (fetchError || !connectionData || !connectionData.access_token || !connectionData.shop_domain) {
       console.error(`Shopify connection not found for user ${userId}:`, fetchError?.message);
       return NextResponse.json({ status: "error", message: "No Shopify connection found for this user. Please connect your Shopify store." }, { status: 200 });
     }
 
     const { access_token, shop_domain } = connectionData;
-    if (!access_token || !shop_domain) {
-      return NextResponse.json({ status: "error", message: "Shopify access token or domain is missing in DB. Please reconnect your Shopify store." }, { status: 200 });
+    
+    // 1. Inicializar el cliente GraphQL
+    const gqlClient = getShopifyGqlClient(shop_domain, access_token);
+    
+    // Convertimos el productId numérico a GID para la búsqueda
+    const productGid = `gid://shopify/Product/${productId}`;
+    
+    let productTitle = "Unknown Product";
+    let variantGid: string;
+
+    // 2. PASO 1 GQL: Obtener el GID de la variante principal (y el título)
+    try {
+        const queryResponse = await gqlClient(GET_VARIANT_GID_QUERY, { id: productGid });
+        const productData = queryResponse.data.product;
+
+        if (!productData) {
+            return NextResponse.json({ status: "error", message: `Product with ID ${productId} not found.` }, { status: 200 });
+        }
+        
+        productTitle = productData.title;
+
+        const variantEdge = productData.variants.edges[0];
+        if (!variantEdge) {
+            return NextResponse.json({ status: "error", message: `Product "${productTitle}" (ID: ${productId}) has no variants to update.` }, { status: 200 });
+        }
+        
+        variantGid = variantEdge.node.id;
+
+    } catch (e: any) {
+         console.error(`GraphQL Error fetching variant GID for product ${productId}:`, e.message);
+         return NextResponse.json({ status: "error", message: `Error fetching variant details: ${e.message}` }, { status: 200 });
     }
-
-    // To update the price, we need the product variant ID.
-    // First, we fetch the product to get its variants.
-    const productUrl = `https://${shop_domain}/admin/api/${SHOPIFY_API_VERSION}/products/${productId}.json?fields=variants`;
-    const productResponse = await fetch(productUrl, {
-      method: 'GET',
-      headers: {
-        'X-Shopify-Access-Token': access_token,
-        'Content-Type': 'application/json',
-      },
-    });
-
-    if (!productResponse.ok) {
-      const errorData = await productResponse.json();
-      console.error(`Shopify API error (${productResponse.status}) fetching product variants for ${productId} for user ${userId}:`, errorData);
-      return NextResponse.json({ status: "error", message: `Error fetching product variants (ID: ${productId}): ${errorData.errors ? JSON.stringify(errorData.errors) : (errorData.error_description || 'Unknown error.')}` }, { status: 200 });
-    }
-
-    const productData = await productResponse.json();
-    const variants = productData.product?.variants;
-
-    if (!variants || variants.length === 0) {
-      return NextResponse.json({ status: "error", message: `Product with ID ${productId} not found or has no variants.` }, { status: 200 });
-    }
-
-    // For simplicity, we will update the price of the first variant.
-    // If a product has multiple variants, the LLM might need to ask which one to update,
-    // or we could add logic to update all variants.
-    const variantToUpdate = variants[0];
-    const variantId = variantToUpdate.id;
-
-    const variantPayload = {
-      variant: {
-        id: variantId,
-        price: newPrice.toFixed(2) // Ensure the price is sent with 2 decimal places
-      }
+    
+    // 3. PASO 2 GQL: Ejecutar la Mutación para actualizar el precio
+    const mutationVariables = {
+        input: {
+            id: variantGid,
+            price: newPrice.toFixed(2).toString() // Enviar como string
+        }
     };
+    
+    const mutationResponse = await gqlClient(UPDATE_VARIANT_PRICE_MUTATION, mutationVariables);
+    const updateResult = mutationResponse.data.productVariantUpdate;
 
-    const variantUpdateUrl = `https://${shop_domain}/admin/api/${SHOPIFY_API_VERSION}/variants/${variantId}.json`;
-    const updateResponse = await fetch(variantUpdateUrl, {
-      method: 'PUT', // PUT is more appropriate for updating a specific resource
-      headers: {
-        'X-Shopify-Access-Token': access_token,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(variantPayload),
-    });
-
-    if (!updateResponse.ok) {
-      const errorData = await updateResponse.json();
-      console.error(`Shopify API error (${updateResponse.status}) updating price for product ${productId} variant ${variantId} for user ${userId}:`, errorData);
-      return NextResponse.json({ status: "error", message: `Error updating product price (ID: ${productId}): ${errorData.errors ? JSON.stringify(errorData.errors) : (errorData.error_description || 'Unknown error.')}` }, { status: 200 });
+    // 4. Manejar Errores Específicos de la Lógica (userErrors)
+    if (updateResult.userErrors && updateResult.userErrors.length > 0) {
+        const errorMsg = updateResult.userErrors.map((e: any) => `${e.field}: ${e.message}`).join('; ');
+        console.error(`Shopify GraphQL user error updating price:`, errorMsg);
+        return NextResponse.json({ 
+            status: "error", 
+            message: `Error updating product price: ${errorMsg}` 
+        }, { status: 200 });
     }
 
-    const updatedVariant = await updateResponse.json();
+    // 5. Devolver la respuesta de éxito
+    const updatedVariant = updateResult.productVariant;
+    const currency = updatedVariant.inventoryItem?.unitCost?.currencyCode || 'USD';
+    
     return NextResponse.json({
       status: "success",
-      message: `Product ID "${productId}" price successfully updated to ${updatedVariant.variant.price} ${updatedVariant.variant.price_currency || 'USD'}!`,
-      data: updatedVariant.variant
+      message: `The price of product "${productTitle}" (ID: ${productId}) was successfully updated to ${updatedVariant.price} ${currency}!`,
+      data: {
+        id: productId,
+        title: productTitle,
+        variant_id: updatedVariant.id.split('/').pop(),
+        new_price: parseFloat(updatedVariant.price),
+        currency: currency,
+      }
     }, { status: 200 });
 
   } catch (e: any) {
+    // Manejo de errores inesperados
     console.error(`Unexpected error updating Shopify price for user ${userId}:`, e.message);
     return NextResponse.json({ status: "error", message: `Unexpected error: ${e.message}. Could not update the product price.` }, { status: 200 });
   }
