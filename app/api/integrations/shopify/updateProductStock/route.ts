@@ -1,55 +1,45 @@
+// app/api/integrations/shopify/updateProductStock/route.ts
 import { NextResponse } from 'next/server';
 import { db, supabase } from '@/lib/token-db';
-
-// Importamos el cliente GraphQL
 import { getShopifyGqlClient } from '@/utils/shopifyGqlClient';
 
-// 1. Consulta para obtener los GIDs necesarios (Producto, Variante, Artículo de Inventario)
+/**
+ * Consulta GraphQL para obtener GIDs esenciales: Producto, Variante, Item de Inventario, Ubicación.
+ */
 const GET_INVENTORY_GIDS_QUERY = `
-  query getInventoryGIDs($id: ID!) {
+  query GetInventoryGids($id: ID!) {
     product(id: $id) {
+      id
       title
       variants(first: 1) {
         edges {
           node {
-            id # Variant GID
-            title
+            id
             inventoryItem {
-              id # Inventory Item GID (CLAVE para stock)
-              tracked
+              id # GID del Item de Inventario
             }
           }
         }
       }
     }
-  }
-`;
-
-// 2. Consulta de fallback para obtener el GID de la primera ubicación de inventario
-const GET_FIRST_LOCATION_QUERY = `
-  query getFirstLocation {
-    locations(first: 1) {
+    locations(first: 1, query: "active:true") {
       edges {
         node {
-          id # Location GID
-          name
+          id # GID de la ubicación
         }
       }
     }
   }
 `;
 
-// 3. Mutación GraphQL para establecer la cantidad de stock
-const SET_INVENTORY_MUTATION = `
-  mutation inventorySetOnHand($input: InventorySetOnHandQuantitiesInput!) {
+/**
+ * Mutación GraphQL para establecer la cantidad de stock para un Inventory Item en una Location.
+ */
+const UPDATE_STOCK_MUTATION = `
+  mutation inventorySetOnHandQuantities($input: InventorySetOnHandQuantitiesInput!) {
     inventorySetOnHandQuantities(input: $input) {
       inventoryAdjustmentGroup {
-        changes {
-          quantity
-          location {
-            name
-          }
-        }
+        id
       }
       userErrors {
         field
@@ -59,133 +49,125 @@ const SET_INVENTORY_MUTATION = `
   }
 `;
 
-// Función auxiliar para obtener el GID de la ubicación
-async function getEffectiveLocationGid(gqlClient: Function): Promise<string> {
-    const locationId = process.env.SHOPIFY_DEFAULT_LOCATION_ID; 
-    let effectiveLocationGid = '';
+/**
+ * Maneja la solicitud POST para actualizar el stock de la primera variante de un producto en Shopify.
+ */
+export async function POST(req: Request) { 
+  const userId = req.headers.get('X-User-Id');
+  if (!userId) {
+    return NextResponse.json({ status: "error", message: "User ID missing" }, { status: 401 });
+  }
+
+  const { productId, newStock } = await req.json();
+
+  if (!productId || typeof productId !== 'string' || !/^\d+$/.test(productId)) {
+    return NextResponse.json({ status: "error", message: "The product ID is mandatory and must be a numeric string." }, { status: 400 });
+  }
+  if (typeof newStock !== 'number' || newStock < 0 || !Number.isInteger(newStock)) {
+    return NextResponse.json({ status: "error", message: "The new stock must be a non-negative integer." }, { status: 400 });
+  }
+
+  const productGid = `gid://shopify/Product/${productId}`;
+
+  try {
+    // 1. Obtener la conexión
+    const { data: connectionData, error: fetchError } = await supabase
+      .from('api_connections')
+      .select('access_token, shop_domain')
+      .eq('user_id', userId)
+      .eq('service_type', 'shopify')
+      .single();
+
+    if (fetchError || !connectionData) {
+      console.error(`Shopify connection not found for user ${userId}:`, fetchError?.message);
+      return NextResponse.json({ status: "error", message: "No Shopify connection found for this user. Please connect your Shopify store." }, { status: 200 });
+    }
+
+    const { access_token, shop_domain } = connectionData;
+    if (!access_token || !shop_domain) {
+      return NextResponse.json({ status: "error", message: "Shopify access token or domain is missing in DB. Please reconnect your Shopify store." }, { status: 200 });
+    }
     
-    // Si la ID de ubicación está configurada en el entorno (asumimos que ya es un GID o ID numérico que funciona)
-    if (locationId) {
-        // En un sistema robusto, convertiríamos el ID numérico a GID si es necesario.
-        // Por ahora, asumimos que locationId es un GID o que será tratado como tal.
-        effectiveLocationGid = locationId.startsWith('gid://') ? locationId : `gid://shopify/Location/${locationId}`;
-        console.log(`Usando la ubicación de inventario configurada: ${effectiveLocationGid}`);
-        return effectiveLocationGid;
-    }
+    const shopifyGqlClient = getShopifyGqlClient(shop_domain, access_token);
 
-    // Fallback: Si no hay ID configurada, obtenemos la primera ubicación vía GraphQL (mimando el REST original)
-    console.warn("SHOPIFY_DEFAULT_LOCATION_ID no configurada. Obteniendo la primera ubicación disponible vía GraphQL.");
+    // ----------------------------------------------------------------------
+    // --- PASO 1: OBTENER LOS GIDs NECESARIOS ---
+    // ----------------------------------------------------------------------
+    const gidsQueryVariables = {
+      id: productGid,
+    };
     
-    const locationsResponse = await gqlClient(GET_FIRST_LOCATION_QUERY, {});
-    const locationNode = locationsResponse.data.locations.edges[0]?.node;
+    const gidsGqlResponse = await shopifyGqlClient(GET_INVENTORY_GIDS_QUERY, gidsQueryVariables);
+    const productData = gidsGqlResponse.data.product;
+    const locations = gidsGqlResponse.data.locations;
 
-    if (locationNode) {
-        effectiveLocationGid = locationNode.id;
-        console.log(`Usando la primera ubicación encontrada: ${locationNode.name} (${effectiveLocationGid})`);
-        return effectiveLocationGid;
+    if (!productData) {
+      return NextResponse.json({ status: "error", message: `Product with ID ${productId} not found on Shopify.` }, { status: 200 });
     }
+
+    const firstVariantNode = productData.variants.edges[0]?.node;
+    if (!firstVariantNode || !firstVariantNode.inventoryItem) {
+        return NextResponse.json({ status: "error", message: `Product "${productData.title}" has no variants or inventory tracking is disabled.` }, { status: 200 });
+    }
+
+    const inventoryItemId = firstVariantNode.inventoryItem.id; 
     
-    throw new Error("No se pudo determinar una ubicación de inventario válida.");
-}
-
-
-export async function POST(req: Request) {
-    const userId = req.headers.get('X-User-Id');
-    if (!userId) {
-        return NextResponse.json({ status: "error", message: "User ID missing" }, { status: 401 });
-    }
-
-    const { productId, newStock } = await req.json();
-
-    if (!productId || typeof productId !== 'string') {
-        return NextResponse.json({ status: "error", message: "The product ID is mandatory and must be a string." }, { status: 400 });
-    }
-    if (typeof newStock !== 'number' || newStock < 0 || !Number.isInteger(newStock)) {
-        return NextResponse.json({ status: "error", message: "The new stock must be a non-negative integer." }, { status: 400 });
-    }
-
-    try {
-        const { data: connectionData, error: fetchError } = await supabase
-            .from('api_connections')
-            .select('access_token, shop_domain')
-            .eq('user_id', userId)
-            .eq('service_type', 'shopify')
-            .single();
-
-        if (fetchError || !connectionData || !connectionData.access_token || !connectionData.shop_domain) {
-            console.error(`Shopify connection not found for user ${userId}:`, fetchError?.message);
-            return NextResponse.json({ status: "error", message: "No Shopify connection found for this user. Please connect your Shopify store." }, { status: 200 });
-        }
-
-        const { access_token, shop_domain } = connectionData;
-        const gqlClient = getShopifyGqlClient(shop_domain, access_token);
-        
-        const productGid = `gid://shopify/Product/${productId}`;
-        
-        // 1. Obtener GIDs de Variante y Artículo de Inventario (Inventory Item)
-        const inventoryGidResponse = await gqlClient(GET_INVENTORY_GIDS_QUERY, { id: productGid });
-        const productData = inventoryGidResponse.data.product;
-
-        if (!productData || !productData.variants.edges[0]) {
-             return NextResponse.json({ status: "error", message: `Product with ID ${productId} not found or has no variants.` }, { status: 200 });
-        }
-
-        const firstVariantNode = productData.variants.edges[0].node;
-        const inventoryItemGid = firstVariantNode.inventoryItem?.id;
-        const productTitle = productData.title;
-
-        if (!inventoryItemGid) {
-            return NextResponse.json({ status: "error", message: `The product variant (${productTitle}) is not tracked, so stock cannot be updated.` }, { status: 200 });
-        }
-        
-        // 2. Obtener el GID de la ubicación de inventario
-        const locationGid = await getEffectiveLocationGid(gqlClient);
-
-        // 3. Ejecutar la Mutación para actualizar el stock
-        const mutationVariables = {
-            input: {
-                reason: "adjustment", // Razón estandarizada
-                setQuantities: [{
-                    inventoryItemId: inventoryItemGid,
-                    locationId: locationGid,
-                    quantity: newStock,
-                }]
-            }
-        };
-
-        const mutationResponse = await gqlClient(SET_INVENTORY_MUTATION, mutationVariables);
-        const updateResult = mutationResponse.data.inventorySetOnHandQuantities;
-
-        // 4. Manejar Errores Específicos de la Lógica (userErrors)
-        if (updateResult.userErrors && updateResult.userErrors.length > 0) {
-            const errorMsg = updateResult.userErrors.map((e: any) => `${e.field}: ${e.message}`).join('; ');
-            console.error(`Shopify GraphQL user error updating stock:`, errorMsg);
-            return NextResponse.json({ 
-                status: "error", 
-                message: `Error updating product stock: ${errorMsg}` 
-            }, { status: 200 });
-        }
-
-        const locationName = updateResult.inventoryAdjustmentGroup.changes[0]?.location?.name || 'la ubicación principal';
-        
-        // 5. Devolver la respuesta de éxito
-        return NextResponse.json({
-            status: "success",
-            message: `The stock for product "${productTitle}" (ID: ${productId}) was successfully updated to ${newStock} units at ${locationName}!`,
-            data: {
-                product_id: productId,
-                product_title: productTitle,
-                new_stock: newStock,
-                location_name: locationName
-            }
+    const locationNode = locations.edges[0]?.node;
+    if (!locationNode || !locationNode.id) {
+        return NextResponse.json({ 
+            status: "error", 
+            message: `Could not determine an active inventory location to update stock. Ensure the store has at least one active location.` 
         }, { status: 200 });
-
-    } catch (e: any) {
-        console.error(`Unexpected error updating Shopify stock for user ${userId}:`, e.message);
-        return NextResponse.json({ status: "error", message: `Unexpected error: ${e.message}. Could not update stock.` }, { status: 200 });
     }
+    const locationId = locationNode.id; 
+
+    console.log(`Updating stock for Item GID: ${inventoryItemId} at Location GID: ${locationId}`);
+
+    // ----------------------------------------------------------------------
+    // --- PASO 2: ACTUALIZAR LA CANTIDAD DE STOCK (RAZÓN CORREGIDA) ---
+    // ----------------------------------------------------------------------
+
+    const updateVariables = {
+      input: {
+        // ✅ CORRECCIÓN: Usamos 'correction' en lugar de 'ADJUSTMENT'
+        reason: "correction", 
+        setQuantities: [{ 
+          locationId: locationId, 
+          inventoryItemId: inventoryItemId,
+          quantity: newStock,
+        }],
+      },
+    };
+
+    const updateGqlResponse = await shopifyGqlClient(UPDATE_STOCK_MUTATION, updateVariables);
+    const updateResult = updateGqlResponse.data.inventorySetOnHandQuantities;
+
+    if (updateResult.userErrors && updateResult.userErrors.length > 0) {
+      const errors = updateResult.userErrors.map((e: any) => `${e.field.join('. ')}: ${e.message}`).join(', ');
+      console.error(`Shopify GraphQL user errors updating stock for product ${productId}:`, errors);
+      return NextResponse.json({ status: "error", message: `Error updating stock for Product ID ${productId}: ${errors}` }, { status: 200 });
+    }
+
+    return NextResponse.json({
+      status: "success",
+      message: `Product "${productData.title}" stock successfully updated to ${newStock} units at Location ID ${locationId.split('/').pop()}!`,
+      data: {
+        product_id: productData.id,
+        inventory_item_id: inventoryItemId,
+        location_id: locationId,
+        new_stock: newStock,
+      }
+    }, { status: 200 });
+
+  } catch (e: any) {
+    console.error(`Unexpected error updating Shopify stock for user ${userId}:`, e.message);
+    return NextResponse.json({ status: "error", message: `Unexpected error: ${e.message}. Could not update stock.` }, { status: 200 });
+  }
 }
 
+/**
+ * Maneja la solicitud GET para este endpoint (método no permitido).
+ */
 export async function GET() {
-    return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
+  return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
 }

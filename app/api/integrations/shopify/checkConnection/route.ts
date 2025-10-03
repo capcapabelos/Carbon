@@ -48,7 +48,6 @@ export async function GET(req: Request) {
     const gqlClient = getShopifyGqlClient(shop_domain, access_token);
 
     // 3. Realizar la consulta GraphQL
-    // El cliente maneja la URL, cabeceras, y verificación HTTP/GraphQL de errores.
     const gqlResponse = await gqlClient(SHOP_QUERY, {});
     
     // Si la llamada fue exitosa, extraemos los datos
@@ -68,24 +67,26 @@ export async function GET(req: Request) {
     const errorMessage = e.message || 'Unknown error';
     console.error(`Error checking Shopify connection for user ${userId}:`, errorMessage);
 
-    // Si el error indica que el token es inválido o expiró, lo invalidamos en la DB.
-    // Esto es vital para forzar la reconexión.
-    if (errorMessage.includes('GraphQL HTTP Error 401') || errorMessage.includes('invalid') || errorMessage.includes('Unauthorized')) {
-         await supabase
-            .from('api_connections')
-            .update({ 
-                connection_status: 'expired', 
-                error: `API error: ${errorMessage}`, 
-                access_token: null, 
-                updated_at: new Date().toISOString(),
-            })
-            .eq('user_id', userId)
-            .eq('service_type', 'shopify');
+    // 🌟 MEJORA: Detectamos errores de autenticación (401 o mensaje de "Unauthorized")
+    // El cliente GraphQL adjunta el código de estado HTTP 401 al mensaje de error si falla.
+    if (errorMessage.includes('GraphQL HTTP Error 401') || errorMessage.includes('Unauthorized')) {
+        // Marcamos la conexión como expirada en la base de datos y eliminamos el token
+        await supabase
+             .from('api_connections')
+             .update({ 
+                 connection_status: 'expired', 
+                 error: `Token inválido o expirado. ${errorMessage.substring(0, 100)}...`, 
+                 access_token: null, // Invalidamos el token en la DB
+                 updated_at: new Date().toISOString(),
+             })
+             .eq('user_id', userId)
+             .eq('service_type', 'shopify');
 
-        return NextResponse.json({ 
-            status: "error", 
-            message: `Error verifying Shopify: The token is invalid or expired. Please reconnect your Shopify store.` 
-        }, { status: 200 });
+         return NextResponse.json({ 
+             status: "error", 
+             message: `Error verifying Shopify: The token is invalid or expired. Please reconnect your Shopify store.`,
+             reconnect_required: true, // Añadimos un indicador claro para el frontend
+         }, { status: 200 });
     }
 
     // Manejo de errores inesperados

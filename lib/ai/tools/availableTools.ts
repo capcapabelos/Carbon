@@ -2307,7 +2307,7 @@ export const allAvailableTools: Tool[] = [
   getShopifyProductDetailsTool,   
   searchShopifyProductTool, 
   sendGmailEmailTool,  //❌ ❌
-  listGmailEmailsTool,   
+  listGmailEmailsTool,    //✅
   readGmailEmailTool, 
   createGmailDraftTool, 
   replyToGmailEmailTool, //❌ ❌

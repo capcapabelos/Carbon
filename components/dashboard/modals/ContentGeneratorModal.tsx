@@ -179,7 +179,7 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
                     justifyContent: 'center',
                 }}
             >
-                {t('common.confirmButton', { defaultValue: 'Confirmar' })}
+                {t('Confirmar', { defaultValue: 'Confirmar' })}
             </button>
 
             {/* BOTÓN SECUNDARIO: CANCELAR (Como SKIP) */}
@@ -195,7 +195,7 @@ export default function ContentGeneratorModal({ isOpen, onConfirm, onCancel, act
                     transition: 'background 0.2s',
                 }}
             >
-                {t('common.cancelButton', { defaultValue: 'Cancelar' })}
+                {t('Cancelar', { defaultValue: 'Cancelar' })}
             </button>
         </div>
       </div>

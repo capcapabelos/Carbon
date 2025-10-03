@@ -1,66 +1,67 @@
+// app/api/integrations/shopify/getOrders/route.ts
 import { NextResponse } from 'next/server';
 import { db, supabase } from '@/lib/token-db';
+// Eliminamos la importación de SHOPIFY_API_VERSION ya que usaremos el cliente GraphQL
+// import { SHOPIFY_API_VERSION } from '@/lib/shopify/config'; 
+import { getShopifyGqlClient } from '@/utils/shopifyGqlClient'; // ✅ Importamos el cliente GraphQL
 
-// ✨ IMPORTACIÓN CLAVE: Importamos el cliente GraphQL
-import { getShopifyGqlClient } from '@/utils/shopifyGqlClient';
-
-// ⚠️ NOTA: El endpoint REST para órdenes usa 'status' (any, open, closed).
-// GraphQL usa el argumento 'query' con filtros específicos.
-// Aquí usaremos 'query: "status:open"' o "status:closed" o no enviaremos query si es 'any'.
-
-// Consulta GraphQL para obtener órdenes. Usamos 'first' para limitar y 'query' para filtrar.
-const ORDERS_QUERY = `
-  query getOrders($limit: Int!, $query: String) {
-    orders(first: $limit, query: $query) {
+/**
+ * Define la consulta GraphQL para obtener órdenes.
+ * Usamos 'first' para el límite y un filtro en el campo 'query'.
+ */
+const GET_ORDERS_QUERY = `
+  query GetOrders($first: Int!, $query: String) {
+    orders(first: $first, query: $query, sortKey: CREATED_AT, reverse: true) {
       edges {
         node {
           id
           name
-          createdAt
-          email
           totalPriceSet {
-            shopMoney {
+            presentmentMoney {
               amount
               currencyCode
             }
           }
           displayFinancialStatus
           displayFulfillmentStatus
+          createdAt
+          customer {
+            email
+          }
           lineItems(first: 50) {
             edges {
               node {
-                title
                 quantity
+                title
               }
             }
           }
         }
       }
-      pageInfo {
-        hasNextPage
-        endCursor
-      }
     }
   }
 `;
 
+/**
+ * Maneja la solicitud GET para obtener órdenes de Shopify usando GraphQL.
+ */
 export async function GET(req: Request) {
+  // 1. Validación de usuario y parámetros
   const userId = req.headers.get('X-User-Id');
   if (!userId) {
     return NextResponse.json({ status: "error", message: "User ID missing" }, { status: 401 });
   }
 
   const { searchParams } = new URL(req.url);
-  const status = searchParams.get('status') || 'any';
-  const limit = parseInt(searchParams.get('limit') || '5', 10);
+  const status = searchParams.get('status') || 'any'; // 'any', 'open', 'closed'
+  const limit = parseInt(searchParams.get('limit') || '5', 10); // Máximo 250 en REST, pero GraphQL usa 'first'
 
-  // Validación de límite (se mantiene)
-  if (isNaN(limit) || limit <= 0 || limit > 250) {
+  if (isNaN(limit) || limit <= 0 || limit > 250) { 
     return NextResponse.json({ status: "error", message: "The order limit must be a number between 1 and 250." }, { status: 400 });
   }
 
   try {
-    // 1. Obtener la conexión (se mantiene)
+    // 2. Obtener la conexión de Shopify (se mantiene igual)
     const { data: connectionData, error: fetchError } = await supabase
       .from('api_connections')
       .select('access_token, shop_domain')
@@ -68,86 +69,92 @@ export async function GET(req: Request) {
       .eq('service_type', 'shopify')
       .single();
 
-    if (fetchError || !connectionData || !connectionData.access_token || !connectionData.shop_domain) {
+    if (fetchError || !connectionData) {
       console.error(`Shopify connection not found for user ${userId}:`, fetchError?.message);
       return NextResponse.json({ status: "error", message: "No Shopify connection found for this user. Please connect your Shopify store." }, { status: 200 });
     }
 
     const { access_token, shop_domain } = connectionData;
-
-    // 2. Definir las variables GraphQL
-    let gqlQueryString = '';
-    
-    // GraphQL no usa 'status=open', sino una query en el argumento 'query'.
-    // Los filtros más comunes son: 'status:open' o 'status:closed'.
-    if (status === 'open' || status === 'closed') {
-        gqlQueryString = `status:${status}`;
-    } else if (status !== 'any') {
-         // Si el status es desconocido, podríamos filtrar por financial_status, etc.
-         // Por simplicidad, si no es 'open' o 'closed', lo tratamos como 'any'.
-         console.warn(`Unknown status filter "${status}". Fetching all orders.`);
+    if (!access_token || !shop_domain) {
+      return NextResponse.json({ status: "error", message: "Shopify access token or domain is missing in DB. Please reconnect your Shopify store." }, { status: 200 });
     }
+    
+    // Inicializar el cliente GraphQL
+    const shopifyGqlClient = getShopifyGqlClient(shop_domain, access_token);
+
+    // 3. Preparar las variables GraphQL
+    let statusQuery = '';
+    
+    // Mapeo del parámetro 'status' de REST a la sintaxis 'query' de GraphQL
+    if (status === 'open') {
+      statusQuery = 'status:OPEN';
+    } else if (status === 'closed') {
+      statusQuery = 'status:CLOSED';
+    } 
+    // Si 'any' o cualquier otro valor, se omite el filtro de status.
 
     const variables = {
-        limit: limit,
-        query: gqlQueryString // Solo incluimos la query si hay un filtro válido
+      first: limit,
+      query: statusQuery.trim(),
     };
-    
-    // 3. Inicializar el cliente GraphQL y ejecutar la consulta
-    const gqlClient = getShopifyGqlClient(shop_domain, access_token);
-    const gqlResponse = await gqlClient(ORDERS_QUERY, variables);
-    
-    const ordersEdges = gqlResponse.data.orders.edges || [];
-    
-    const orders = ordersEdges.map((edge: any) => edge.node);
 
-    if (orders.length === 0) {
+    console.log(`Fetching Shopify orders using GraphQL query: ${variables.query}`);
+
+    // 4. Llamada a la API de Shopify (GraphQL)
+    const gqlResponse = await shopifyGqlClient(GET_ORDERS_QUERY, variables);
+    
+    // Si la llamada falló, el cliente ya lanzó un error y fue capturado por el catch
+
+    const ordersEdges = gqlResponse.data.orders.edges;
+
+    if (ordersEdges.length === 0) {
       return NextResponse.json({ status: "success", message: `No orders found with status "${status}".` }, { status: 200 });
     }
 
-    // 4. Formatear la información de la orden (Adaptada a la estructura GraphQL)
-    const formattedOrders = orders.map((order: any) => {
-        const lineItemsSummary = order.lineItems.edges.map((edge: any) => 
-            `${edge.node.quantity} x ${edge.node.title}`
-        ).join(', ');
+    // 5. Formatear la respuesta (desenvolviendo los nodos de GraphQL)
+    const formattedOrders = ordersEdges.map((edge: any) => {
+      const order = edge.node;
+      
+      const lineItemsSummary = order.lineItems.edges
+        .map((itemEdge: any) => `${itemEdge.node.quantity} x ${itemEdge.node.title}`)
+        .join(', ');
 
-        return ({
-            id: order.id.split('/').pop(), // Convertir GID a ID numérico
-            name: order.name, 
-            total_price: parseFloat(order.totalPriceSet.shopMoney.amount),
-            currency: order.totalPriceSet.shopMoney.currencyCode,
-            financial_status: order.displayFinancialStatus,
-            fulfillment_status: order.displayFulfillmentStatus || 'UNFULFILLED', 
-            created_at: new Date(order.createdAt).toLocaleString('en-US'),
-            customer_email: order.email,
-            line_items_summary: lineItemsSummary
-        });
+      return {
+        id: order.id,
+        name: order.name, 
+        // Usamos totalPriceSet para obtener el precio total, que es el estándar en GraphQL
+        total_price: parseFloat(order.totalPriceSet.presentmentMoney.amount),
+        currency: order.totalPriceSet.presentmentMoney.currencyCode,
+        financial_status: order.displayFinancialStatus,
+        fulfillment_status: order.displayFulfillmentStatus || 'unfulfilled', 
+        created_at: new Date(order.createdAt).toLocaleString('en-US'),
+        customer_email: order.customer?.email || 'N/A', // Usamos encadenamiento opcional para el cliente
+        line_items_summary: lineItemsSummary
+      };
     });
 
-    const message = `Found ${orders.length} orders with status "${status}":\n\n` +
-          formattedOrders.map((order: any) =>
-            `Order #${order.name} (ID: ${order.id}): Total: ${order.total_price} ${order.currency}, Financial Status: ${order.financial_status}, Fulfillment Status: ${order.fulfillment_status}, Created: ${order.created_at}. Items: ${order.line_items_summary}.`
-          ).join('\n\n');
+    // 6. Respuesta final
+    const message = `Found ${formattedOrders.length} orders with status "${status}":\n\n` +
+                     formattedOrders.map((order: any) =>
+                       `Order #${order.name} (ID: ${order.id}): Total: ${order.total_price} ${order.currency}, Financial Status: ${order.financial_status}, Fulfillment Status: ${order.fulfillment_status}, Created: ${order.created_at}. Items: ${order.line_items_summary}.`
+                     ).join('\n\n');
 
     return NextResponse.json({
       status: "success",
       message: message,
-      data: formattedOrders,
-      // Información de paginación útil para el frontend:
-      pagination: gqlResponse.data.orders.pageInfo 
+      data: formattedOrders
     }, { status: 200 });
 
   } catch (e: any) {
-    // 5. Manejo de errores (similar al checkConnection)
-    const errorMessage = e.message || 'Unknown error';
-    console.error(`Unexpected error fetching Shopify orders for user ${userId}:`, errorMessage);
-    
-    // Aquí puedes incluir la lógica para invalidar el token si el error es 401/Unauthorized.
-    
-    return NextResponse.json({ status: "error", message: `Unexpected error: ${errorMessage}. Could not retrieve Shopify orders.` }, { status: 200 });
+    // El cliente GraphQL maneja los errores HTTP y API, los relanzamos aquí.
+    console.error(`Unexpected error fetching Shopify orders for user ${userId}:`, e.message);
+    return NextResponse.json({ status: "error", message: `Unexpected error: ${e.message}. Could not retrieve Shopify orders.` }, { status: 200 });
   }
 }
 
+/**
+ * Maneja la solicitud POST para este endpoint (método no permitido).
+ */
 export async function POST() {
   return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
 }

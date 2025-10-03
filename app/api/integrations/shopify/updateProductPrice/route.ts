@@ -1,21 +1,22 @@
+// app/api/integrations/shopify/updateProductPrice/route.ts
 import { NextResponse } from 'next/server';
 import { db, supabase } from '@/lib/token-db';
-
-// Importamos el cliente GraphQL
+// Eliminamos la importación de SHOPIFY_API_VERSION
 import { getShopifyGqlClient } from '@/utils/shopifyGqlClient';
 
-// ⚠️ Usaremos una consulta GraphQL para obtener el GID de la primera variante y el título,
-// y luego una MUTACIÓN para actualizar el precio.
-const GET_VARIANT_GID_QUERY = `
-  query getProductVariant($id: ID!) {
+/**
+ * Consulta GraphQL para obtener el GID de la variante principal (primera) de un producto.
+ */
+const GET_VARIANT_ID_QUERY = `
+  query GetFirstVariant($id: ID!) {
     product(id: $id) {
       id
       title
       variants(first: 1) {
         edges {
           node {
-            id
-            title
+            id # ID GID de la variante
+            price # Precio actual para confirmación
           }
         }
       }
@@ -23,17 +24,16 @@ const GET_VARIANT_GID_QUERY = `
   }
 `;
 
-const UPDATE_VARIANT_PRICE_MUTATION = `
-  mutation priceUpdate($input: ProductVariantInput!) {
-    productVariantUpdate(input: $input) {
-      productVariant {
+/**
+ * Mutación GraphQL para actualizar el precio de una variante de producto.
+ * Usamos ProductVariantsBulkUpdate, el método recomendado por Shopify para actualizar variantes.
+ */
+const VARIANT_PRICE_UPDATE_MUTATION = `
+  mutation productVariantsBulkUpdate($variants: [ProductVariantsBulkInput!]!, $productId: ID!) {
+    productVariantsBulkUpdate(variants: $variants, productId: $productId) {
+      productVariants {
         id
         price
-        inventoryItem {
-          unitCost {
-            currencyCode
-          }
-        }
       }
       userErrors {
         field
@@ -43,7 +43,10 @@ const UPDATE_VARIANT_PRICE_MUTATION = `
   }
 `;
 
-export async function POST(req: Request) { // Usamos POST para acciones de modificación
+/**
+ * Maneja la solicitud POST para actualizar el precio de la primera variante de un producto en Shopify.
+ */
+export async function POST(req: Request) { 
   const userId = req.headers.get('X-User-Id');
   if (!userId) {
     return NextResponse.json({ status: "error", message: "User ID missing" }, { status: 401 });
@@ -51,14 +54,19 @@ export async function POST(req: Request) { // Usamos POST para acciones de modif
 
   const { productId, newPrice } = await req.json();
 
-  if (!productId || typeof productId !== 'string') {
-    return NextResponse.json({ status: "error", message: "The product ID is mandatory and must be a string." }, { status: 400 });
+  if (!productId || typeof productId !== 'string' || !/^\d+$/.test(productId)) {
+    // Validamos que sea un ID numérico (el formato REST que esperamos)
+    return NextResponse.json({ status: "error", message: "The product ID is mandatory and must be a numeric string." }, { status: 400 });
   }
   if (typeof newPrice !== 'number' || newPrice <= 0) {
     return NextResponse.json({ status: "error", message: "The new price must be a positive number." }, { status: 400 });
   }
 
+  // Convertimos el ID numérico REST a ID Global (GID) de GraphQL
+  const productGid = `gid://shopify/Product/${productId}`;
+
   try {
+    // 1. Obtener la conexión
     const { data: connectionData, error: fetchError } = await supabase
       .from('api_connections')
       .select('access_token, shop_domain')
@@ -66,89 +74,81 @@ export async function POST(req: Request) { // Usamos POST para acciones de modif
       .eq('service_type', 'shopify')
       .single();
 
-    if (fetchError || !connectionData || !connectionData.access_token || !connectionData.shop_domain) {
+    if (fetchError || !connectionData) {
       console.error(`Shopify connection not found for user ${userId}:`, fetchError?.message);
       return NextResponse.json({ status: "error", message: "No Shopify connection found for this user. Please connect your Shopify store." }, { status: 200 });
     }
 
     const { access_token, shop_domain } = connectionData;
-    
-    // 1. Inicializar el cliente GraphQL
-    const gqlClient = getShopifyGqlClient(shop_domain, access_token);
-    
-    // Convertimos el productId numérico a GID para la búsqueda
-    const productGid = `gid://shopify/Product/${productId}`;
-    
-    let productTitle = "Unknown Product";
-    let variantGid: string;
-
-    // 2. PASO 1 GQL: Obtener el GID de la variante principal (y el título)
-    try {
-        const queryResponse = await gqlClient(GET_VARIANT_GID_QUERY, { id: productGid });
-        const productData = queryResponse.data.product;
-
-        if (!productData) {
-            return NextResponse.json({ status: "error", message: `Product with ID ${productId} not found.` }, { status: 200 });
-        }
-        
-        productTitle = productData.title;
-
-        const variantEdge = productData.variants.edges[0];
-        if (!variantEdge) {
-            return NextResponse.json({ status: "error", message: `Product "${productTitle}" (ID: ${productId}) has no variants to update.` }, { status: 200 });
-        }
-        
-        variantGid = variantEdge.node.id;
-
-    } catch (e: any) {
-         console.error(`GraphQL Error fetching variant GID for product ${productId}:`, e.message);
-         return NextResponse.json({ status: "error", message: `Error fetching variant details: ${e.message}` }, { status: 200 });
+    if (!access_token || !shop_domain) {
+      return NextResponse.json({ status: "error", message: "Shopify access token or domain is missing in DB. Please reconnect your Shopify store." }, { status: 200 });
     }
     
-    // 3. PASO 2 GQL: Ejecutar la Mutación para actualizar el precio
-    const mutationVariables = {
-        input: {
-            id: variantGid,
-            price: newPrice.toFixed(2).toString() // Enviar como string
-        }
+    const shopifyGqlClient = getShopifyGqlClient(shop_domain, access_token);
+
+    // ----------------------------------------------------------------------
+    // --- PASO 1: OBTENER EL ID GID DE LA VARIANTE PRINCIPAL ---
+    // ----------------------------------------------------------------------
+    const variantQueryVariables = {
+      id: productGid,
     };
     
-    const mutationResponse = await gqlClient(UPDATE_VARIANT_PRICE_MUTATION, mutationVariables);
-    const updateResult = mutationResponse.data.productVariantUpdate;
+    const variantGqlResponse = await shopifyGqlClient(GET_VARIANT_ID_QUERY, variantQueryVariables);
+    const productData = variantGqlResponse.data.product;
 
-    // 4. Manejar Errores Específicos de la Lógica (userErrors)
-    if (updateResult.userErrors && updateResult.userErrors.length > 0) {
-        const errorMsg = updateResult.userErrors.map((e: any) => `${e.field}: ${e.message}`).join('; ');
-        console.error(`Shopify GraphQL user error updating price:`, errorMsg);
-        return NextResponse.json({ 
-            status: "error", 
-            message: `Error updating product price: ${errorMsg}` 
-        }, { status: 200 });
+    if (!productData) {
+      return NextResponse.json({ status: "error", message: `Product with ID ${productId} not found on Shopify.` }, { status: 200 });
     }
 
-    // 5. Devolver la respuesta de éxito
-    const updatedVariant = updateResult.productVariant;
-    const currency = updatedVariant.inventoryItem?.unitCost?.currencyCode || 'USD';
-    
+    const firstVariantNode = productData.variants.edges[0]?.node;
+
+    if (!firstVariantNode || !firstVariantNode.id) {
+      return NextResponse.json({ status: "error", message: `Product "${productData.title}" has no variants.` }, { status: 200 });
+    }
+
+    const variantId = firstVariantNode.id; // GID de la variante
+
+    console.log(`Updating price for Product GID: ${productGid}, Variant GID: ${variantId}`);
+
+    // ----------------------------------------------------------------------
+    // --- PASO 2: ACTUALIZAR EL PRECIO DE LA VARIANTE USANDO Bulk Update ---
+    // ----------------------------------------------------------------------
+
+    const updateVariables = {
+      productId: productGid,
+      variants: [{
+        id: variantId, // Usamos el GID de la variante
+        price: newPrice.toFixed(2), // Precio como string con 2 decimales
+      }],
+    };
+
+    const updateGqlResponse = await shopifyGqlClient(VARIANT_PRICE_UPDATE_MUTATION, updateVariables);
+    const updateResult = updateGqlResponse.data.productVariantsBulkUpdate;
+
+    if (updateResult.userErrors && updateResult.userErrors.length > 0) {
+      const errors = updateResult.userErrors.map((e: any) => `${e.field.join('. ')}: ${e.message}`).join(', ');
+      console.error(`Shopify GraphQL user errors updating price for variant ${variantId}:`, errors);
+      return NextResponse.json({ status: "error", message: `Error updating price for Product ID ${productId}: ${errors}` }, { status: 200 });
+    }
+
+    const updatedVariant = updateResult.productVariants[0];
+    const newVariantPrice = updatedVariant.price;
+
     return NextResponse.json({
       status: "success",
-      message: `The price of product "${productTitle}" (ID: ${productId}) was successfully updated to ${updatedVariant.price} ${currency}!`,
-      data: {
-        id: productId,
-        title: productTitle,
-        variant_id: updatedVariant.id.split('/').pop(),
-        new_price: parseFloat(updatedVariant.price),
-        currency: currency,
-      }
+      message: `Product ID "${productId}" price successfully updated to ${newVariantPrice} USD!`,
+      data: updatedVariant
     }, { status: 200 });
 
   } catch (e: any) {
-    // Manejo de errores inesperados
     console.error(`Unexpected error updating Shopify price for user ${userId}:`, e.message);
     return NextResponse.json({ status: "error", message: `Unexpected error: ${e.message}. Could not update the product price.` }, { status: 200 });
   }
 }
 
+/**
+ * Maneja la solicitud GET para este endpoint (método no permitido).
+ */
 export async function GET() {
   return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
 }
