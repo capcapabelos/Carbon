@@ -1,16 +1,16 @@
-import React, { useRef } from 'react'; 
-import Image from 'next/image'; // 👈 Importamos el componente Image
+import React, { useRef } from 'react';
+import Image from 'next/image';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import {
-  Folder, // Para la carpeta padre (se mantiene)
-  CheckCircle, // Para éxito
-  XCircle as ErrorCircle, // Para error
-  Info, // Para detalles
-  Link as LinkIcon, // Para el enlace de la carpeta
-  XCircle, // Para botón de cerrar
+  Folder,
+  CheckCircle,
+  XCircle as ErrorCircle,
+  Info,
+  Link as LinkIcon,
+  XCircle,
 } from 'lucide-react';
-import styles from '@/styles/modals/CalendarEventModal.module.css'; // Importa el CSS Module
+import styles from '@/styles/modals/CalendarEventModal.module.css';
 
 interface ActionDetails {
   folder_id: string;
@@ -19,7 +19,7 @@ interface ActionDetails {
   parent_folder_name?: string;
   status?: string;
   message?: string;
-  web_view_link?: string; // Enlace para ver la carpeta en Drive
+  web_view_link?: string;
 }
 
 interface InitialArgs {
@@ -35,8 +35,7 @@ interface GoogleDriveCreateFolderModalProps {
   initialArgs?: InitialArgs;
 }
 
-// 📌 Ruta estática de la imagen de Google Drive
-const DRIVE_ICON_PATH = '/logos/drive.png'; 
+const DRIVE_ICON_PATH = '/logos/drive.png';
 
 export default function GoogleDriveCreateFolderModal({
   isOpen,
@@ -54,12 +53,15 @@ export default function GoogleDriveCreateFolderModal({
 
   // === REPLICACIÓN DE VARIABLES DE ESTILO ===
   const textColor = darkMode ? '#ffffff' : '#222222';
-  const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5'; 
+  const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5';
   // ==========================================
+
+  // Lógica para obtener el nombre de la carpeta de forma robusta
+  const displayedFolderName = actionDetails.folder_name || initialArgs?.folder_name || t('No disponible');
 
   // La función onConfirm simplemente pasa los initialArgs originales
   const handleConfirm = () => {
-    onConfirm(initialArgs!); // Aseguramos que initialArgs no sea null
+    onConfirm(initialArgs!);
   };
 
   const statusIcon = actionDetails.status === 'success' ? (
@@ -79,12 +81,12 @@ export default function GoogleDriveCreateFolderModal({
         <div className={styles.modalHeader} style={{ justifyContent: 'center', textAlign: 'center' }}>
           {/* Contenedor con dimensiones explícitas y posición relativa para Image con 'fill' */}
           <div style={{ position: 'relative', width: '32px', height: '32px', marginRight: '0.5rem' }}>
-             <Image 
-                src={DRIVE_ICON_PATH} 
-                alt="Google Drive Icon" 
-                fill // Ocupa el 100% del contenedor padre
-                style={{ objectFit: 'contain' }} // 👈 CLAVE: Mantiene proporciones sin estirar
-                className={styles.headerIcon} 
+              <Image
+                src={DRIVE_ICON_PATH}
+                alt="Google Drive Icon"
+                fill
+                style={{ objectFit: 'contain' }}
+                className={styles.headerIcon}
                 sizes="32px"
             />
           </div>
@@ -94,13 +96,12 @@ export default function GoogleDriveCreateFolderModal({
         {/* Sección de detalles de la acción (no editable) */}
         <div className={styles.detailsSection}>
           <p className={styles.detailItem}>
-            {/* Se reemplaza FolderPlus por una imagen con Folder, ya que el icono principal ahora es Drive */}
-            <Folder size={16} className={styles.detailIcon} /> 
-            <strong>{t(' Nombre')}:</strong> {actionDetails.folder_name || t('No disponible')}
+            <Folder size={16} className={styles.detailIcon} />
+            <strong>{t(' Nombre')}:</strong> {displayedFolderName} {/* ✅ CORRECCIÓN APLICADA AQUÍ */}
           </p>
           <p className={styles.detailItem}>
             <Info size={16} className={styles.detailIcon} />
-            <strong>{t(' ID')}:</strong> {actionDetails.folder_id || t('No dsponible')}
+            <strong>{t(' ID')}:</strong> {actionDetails.folder_id || t('No disponible')} {/* ✅ CORRECCIÓN DE ERRATA AQUÍ */}
           </p>
           <p className={styles.detailItem}>
             <Folder size={16} className={styles.detailIcon} />
@@ -138,25 +139,25 @@ export default function GoogleDriveCreateFolderModal({
         </div>
 
         {/* Sección de acciones del modal (botones) MODIFICADA con estilos inline */}
-        <div 
-            style={{ 
-                display: 'flex', 
-                flexDirection: 'column', 
-                justifyContent: 'center', 
-                gap: '1rem', 
-                marginTop: '1.5rem', 
-                minHeight: '46px' 
+        <div
+            style={{
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+                gap: '1rem',
+                marginTop: '1.5rem',
+                minHeight: '46px'
             }}
         >
             {/* BOTÓN PRIMARIO: CONFIRMAR (Como SAVE) */}
             <button
                 onClick={handleConfirm}
                 style={{
-                    padding: '0.75rem 1.5rem', 
-                    background: saveButtonColor, 
-                    color: '#ffffff', 
+                    padding: '0.75rem 1.5rem',
+                    background: saveButtonColor,
+                    color: '#ffffff',
                     border: 'none',
-                    borderRadius: '0.5rem', 
+                    borderRadius: '0.5rem',
                     cursor: 'pointer',
                     transition: 'background 0.2s',
                     minWidth: '120px',
@@ -175,8 +176,8 @@ export default function GoogleDriveCreateFolderModal({
                 onClick={onCancel}
                 style={{
                     padding: '0.75rem 1.5rem',
-                    background: 'transparent', 
-                    color: textColor, 
+                    background: 'transparent',
+                    color: textColor,
                     border: 'none',
                     borderRadius: '0.5rem',
                     cursor: 'pointer',

@@ -180,21 +180,6 @@ export const gmailConnectTool: Tool = {
   }
 };
 
-export const linkedinConnectTool: Tool = {
-  type: "function",
-  function: {
-    name: "checkLinkedInConnection",
-    // ⚙️ Realineación Categórica: Se cambia a 'state:linkedin' para evitar el conflicto con 'action:linkedin'.
-    category: "connection:check",
-    // 📝 Endurecimiento Semántico: Se añade un identificador claro y se enfatiza su propósito único.
-    description: "HERRAMIENTA DE VERIFICACIÓN DE ESTADO. Confirma si el asistente tiene una conexión activa con LinkedIn. Su único propósito es chequear el estado de la conexión. Se activa con prompts que preguntan sobre el estado como 'chequea la conexión' o 'estás conectado a LinkedIn'.",
-    parameters: {
-      type: "object",
-      properties: {},
-      required: []
-    }
-  }
-};
 
 // --- DEFINICIONES DE HERRAMIENTAS DE ACCIÓN DE SHOPIFY ---
 
@@ -372,8 +357,7 @@ export const sendGmailEmailTool: Tool = {
     name: "sendGmailEmail",
     category: "action:gmail",
 
-   
-    description: " Herramienta exclusiva para enviar correos electrónicos a una o más direcciones de email. Se activa solo cuando la intención principal es una acción de envío, como 'envía un correo a...', 'manda un email a...', o 'escribe y envía un mensaje a...'. No se usa para redactar el contenido del correo, solo para ejecutar el envío",
+    description: "Herramienta para enviar correos electrónicos a una dirección. Se activa con comandos como 'envía un correo a...', 'manda un email a...', o 'escribe y envía un mensaje a...'. **Instrucción Crítica:** Si el usuario no proporciona explícitamente el 'subject' o el 'body' completo, el modelo DEBE utilizar su capacidad de razonamiento e inteligencia artificial para INFERIR y GENERAR un asunto (subject) apropiado y un cuerpo (body) completo, profesional y coherente con la intención del usuario. Siempre se requieren 'to', 'subject' y 'body'.",
     
     parameters: {
       type: "object",
@@ -381,15 +365,15 @@ export const sendGmailEmailTool: Tool = {
         to: {
           type: "array",
           items: { type: "string" },
-          description: "La dirección de correo electrónico del destinatario principal. Por ejemplo: ['ejemplo@gmail.com']"
+          description: "La dirección de correo electrónico del destinatario principal. Ejemplo: ['ejemplo@gmail.com']"
         },
         subject: {
           type: "string",
-          description: "El título o asunto del correo electrónico. Debe ser una línea corta y descriptiva."
+          description: "El título o asunto del correo electrónico. DEBE ser generado por el modelo si el usuario no lo especifica."
         },
         body: {
           type: "string",
-          description: "El contenido completo del mensaje que se va a enviar."
+          description: "El contenido COMPLETO y redactado del mensaje. DEBE ser generado y completado por el modelo si el usuario solo da una idea vaga."
         },
         cc: {
           type: "array",
@@ -407,14 +391,14 @@ export const sendGmailEmailTool: Tool = {
             type: "object",
             properties: {
               filename: { type: "string", description: "El nombre del archivo adjunto." },
-              content: { type: "string", description: "El contenido del archivo adjunto codificado en base64. El sistema lo gestiona si el usuario adjunta un archivo." },
+              content: { type: "string", description: "El contenido del archivo adjunto codificado en base64." },
             },
             required: ["filename", "content"],
           },
           description: "Opcional. Una lista de archivos para adjuntar al correo."
         },
       },
-      required: ["to", "subject", "body"],
+      required: ["to", "body"], 
     },
   },
 };
@@ -575,22 +559,23 @@ export const uploadGoogleDriveFileTool: Tool = {
   function: {
     name: "uploadGoogleDriveFile",
     category: "action:drive",
-    description: "Sube un **archivo (documento o imagen)** a tu Google Drive. Usa esta herramienta para **guardar documentos** o **subir imágenes** a tu Drive. Requiere el nombre del archivo y su tipo MIME. El contenido del archivo se obtiene directamente de los adjuntos del usuario.",
+    description: "Sube un **archivo (documento o imagen)** a tu Google Drive. Usa esta herramienta para **guardar documentos** o **subir imágenes** a tu Drive. Requiere el nombre del archivo y su tipo MIME. **El contenido del archivo se gestiona automáticamente desde los adjuntos del usuario.**",
     parameters: {
       type: "object",
       properties: {
         filename: {
           type: "string",
-          description: "El nombre que se le dará al archivo en Google Drive (ej: 'Reporte Mensual.pdf'). Si el usuario proporciona un archivo adjunto, este debe ser el nombre original del archivo adjunto o un nombre apropiado derivado."
+          description: "El nombre que se le dará al archivo en Google Drive (ej: 'Reporte Mensual.pdf'). Debe ser el nombre original del archivo adjunto o un nombre apropiado derivado."
         },
         mime_type: {
           type: "string",
-          description: "El tipo MIME del archivo (ej: 'application/pdf', 'image/png', 'text/plain'). Si el usuario proporciona un archivo adjunto, este debe ser el tipo MIME detectado del archivo adjunto. Ejemplos comunes: 'application/pdf', 'image/jpeg', 'image/png', 'text/plain', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' (para .docx), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' (para .xlsx)."
+          description: "El tipo MIME del archivo (ej: 'application/pdf', 'image/png'). Debe ser el tipo MIME detectado del archivo adjunto."
         },
         parent_folder_id: {
           type: "string",
           description: "El ID de la carpeta en Google Drive donde se subirá el archivo. Si no se proporciona, se subirá a la raíz de My Drive."
         },
+        // ⭐⭐⭐ ¡content_base64 ELIMINADO DE AQUÍ! ⭐⭐⭐
       },
       required: ["filename", "mime_type"]
     }
@@ -674,7 +659,8 @@ export const createGoogleDriveFolderTool: Tool = {
         },
         parent_folder_id: {
           type: "string",
-          description: "El ID de la carpeta padre donde se creará la nueva carpeta. Si no se proporciona, se creará en la raíz de My Drive."
+          // 🔄 CAMBIO CLAVE AQUÍ: Más énfasis en 'ID' y menos en el comportamiento por defecto.
+          description: "El **ID único de Google Drive** de la carpeta padre. **Solo debe proporcionarse** si el usuario indica explícitamente el ID o pide crear la carpeta en una ubicación específica."
         },
       },
       required: ["folder_name"]
@@ -2291,14 +2277,13 @@ export const tikTokWriterTool: Tool = {
  //podemos modifcar en el askcore para que  los modales se abran aunque falten parametros
 // ✅ Exporta un array con TODAS las herramientas disponibles     // icono izquierda esta en dev, icono derecha estado en prod, tres iconos significa tool optimizada y completa lista para prod en dev y prod
 export const allAvailableTools: Tool[] = [
-  notionConnectTool, 
-  shopifyConnectTool,  
-  instagramConnectTool,  
-  facebookConnectTool,  
-  googleDriveConnectTool, 
-  googleCalendarConnectTool,  
-  gmailConnectTool,  
-  linkedinConnectTool,  
+  notionConnectTool,  //✅
+  shopifyConnectTool,   //✅
+  instagramConnectTool,  //✅
+  facebookConnectTool,   //✅
+  googleDriveConnectTool,  //✅
+  googleCalendarConnectTool,   //✅ 
+  gmailConnectTool,   //✅  
   createShopifyProductTool,  //✅
   getShopifySalesSummaryTool,  
   getShopifyOrdersTool,  
@@ -2306,16 +2291,16 @@ export const allAvailableTools: Tool[] = [
   updateShopifyProductPriceTool,  
   getShopifyProductDetailsTool,   
   searchShopifyProductTool, 
-  sendGmailEmailTool,  //❌ ❌
+  sendGmailEmailTool,  //✅
   listGmailEmailsTool,    //✅
-  readGmailEmailTool, 
-  createGmailDraftTool, 
+  readGmailEmailTool, //❌ ❌
+  createGmailDraftTool, //✅
   replyToGmailEmailTool, //❌ ❌
   createGoogleCalendarEventTool,   //❌ ❌
-  uploadGoogleDriveFileTool,   
-  listGoogleDriveFilesTool,  
-  shareGoogleDriveFileTool, 
-  createGoogleDriveFolderTool,  
+  uploadGoogleDriveFileTool,   //  ✅  
+  listGoogleDriveFilesTool,   //✅
+  shareGoogleDriveFileTool, //✅
+  createGoogleDriveFolderTool, //✅ 
   getGoogleDriveFileDetailsTool,  
   createNotionPageTool,   //✅ falta pulido y video tutorial
   updateNotionPageTool,  

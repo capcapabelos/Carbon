@@ -48,7 +48,7 @@ export async function GET(req: Request) {
 
     const userData = await response.json();
     // If the call is successful, the connection is valid
-    return NextResponse.json({ status: "success", message: `Conexión con Facebook activa para el usuario: ${userData.name}.` }, { status: 200 });
+    return NextResponse.json({ status: "success", message: `Connexion with Facebook active for the user: ${userData.name}.` }, { status: 200 });
 
   } catch (e: any) {
     // Catch any unexpected error (e.g., network issues, server errors)

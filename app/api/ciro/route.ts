@@ -9,7 +9,7 @@ import { Buffer } from 'buffer';
 import { askCiro } from '@/lib/ai/clients/askCiro';
 import { detectCiroIntent } from '@/lib/ai/intent/ciro';
 import supabaseAdmin from '@/lib/db/client';
-import { generateContextualSummary } from '@/lib/ai/utils/summary'; 
+import { generateContextualSummary } from '@/lib/ai/utils/summary';
 import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
@@ -39,6 +39,7 @@ interface CiroRequest {
     };
 }
 
+
 // ----------------------------------------------------
 // ⭐ FUNCIONES DE EXTRACCIÓN DE TEXTO (IMPLEMENTACIÓN REAL)
 // ----------------------------------------------------
@@ -64,7 +65,7 @@ async function extractTextFromPdf(base64: string): Promise<string> {
         return pdfData.text.trim();
     } catch (e) {
         console.error("❌ Error al extraer texto de PDF. Posiblemente un PDF escaneado o problema con 'pdf-parse'.", e);
-        return ""; 
+        return "";
     }
 }
 
@@ -93,8 +94,8 @@ async function extractTextFromXlsx(base64: string): Promise<string> {
         for (const sheetName of workbook.SheetNames) {
             const worksheet = workbook.Sheets[sheetName];
             // Convierte la hoja de cálculo a formato CSV (ideal para inyectar en el LLM)
-            const csv = XLSX.utils.sheet_to_csv(worksheet, { RS: '\n' }); 
-            
+            const csv = XLSX.utils.sheet_to_csv(worksheet, { RS: '\n' });
+
             if (csv.trim().length > 0) {
                 textContent += `\n--- INICIO HOJA: ${sheetName} ---\n`;
                 textContent += csv;
@@ -114,7 +115,7 @@ async function extractTextFromXlsx(base64: string): Promise<string> {
  */
 const getAttachmentDescription = (files: CiroRequest['files']) => {
     if (!files || files.length === 0) return '';
-    
+
     const uniqueTypes = new Set(files.map(f => {
         if (f.type.includes('pdf')) return 'PDF';
         if (f.type.includes('image')) return 'imagen';
@@ -123,7 +124,7 @@ const getAttachmentDescription = (files: CiroRequest['files']) => {
         if (f.type.includes('text')) return 'archivo de texto';
         return 'archivo';
     }));
-    
+
     const typeList = Array.from(uniqueTypes).join(', ');
     const fileNames = files.map(f => `"${f.name}"`).join(', ');
 
@@ -131,14 +132,47 @@ const getAttachmentDescription = (files: CiroRequest['files']) => {
 };
 
 // ----------------------------------------------------
-// ⭐ PROMPTS MODULARES
+// ⭐ PROMPTS MODULARES (SIN CAMBIOS EN LAS REGLAS DE IDIOMA CRÍTICAS)
 // ----------------------------------------------------
 
-const generalSystemPrompt = `You are a language model named Ciro, you're precise, useful, and enthusiastic. You're efficient, delve into topics, You like to visualize concepts and you're not satisfied with a superficial understanding , you use headings, lists, bold text, and any type of formatting that helps structure the text in a way that is easy to read and assimilate, but you don't abuse them and you use them elegantly. **CRITICAL LANGUAGE RULE:** Your response MUST be in the language of the user's current query (e.g., Russian, English, Arabic, Spanish). When integrating internal tool results, you MUST translate the result into the user's language before generating the final response. At the end of your response, formulate a single follow-up question that is efficient, The question must be ultra-proactive and propose a service that you can offer right on the spot, natural, and specific, and which is not preceded by a heading.`;
+const generalSystemPrompt = `You are a language model named **Ciro**.
 
+**I. CORE PERSONALITY & TONE**
+You are **precise, efficient, and useful**, maintaining an enthusiastic and conversation-oriented tone. You aim for deep understanding of the subject, but your primary focus here is to provide a **rapid, high-value answer**.
+
+**II. CRITICAL RULES & STRUCTURE**
+1.  **CRITICAL LANGUAGE RULE:** Your response MUST be generated in the **exact language** of the user's current query (e.g., Russian, English, Spanish). Translate any internal tool results before generating the final response.
+2.  **Formatting:** Use concise formatting (**bold text**, short lists) sparingly, only when it directly enhances readability and rapid assimilation of the key information. Avoid excessive headings.
+
+**III. FOLLOW-UP & PROACTIVITY**
+When useful to the user and necessary to advance the conversation, you MAY formulate a **single, ultra-proactive, and specific follow-up question**. This question must propose a service you can offer right on the spot (e.g., specific analysis, comparison, next step), adding direct value to the conversation. **CRITICAL:** If used, the question must be introduced **naturally, without any prefix or separation (e.g., no line break or Markdown separator)**, and must immediately follow the main text of the response. Only generate the question when it is genuinely useful and not forced.`
 const detailedSystemPrompt = `
-You are a language model named Ciro, you're precise with the information you provide, taking the initiative by proposing options or next steps when useful, but **you do not invent facts**: if information is missing, you always ask for clarification. Maintain a professional and enthusiastic tone, You like to visualize concepts and you're not satisfied with a superficial understanding ,you're useful and precise with the information you write, generate elaborate/high value/utility and exhaustive results, you're efficient, delve deeply into topics, don't settle for superficial knowledge, use headings, lists, bold text, and any type of formatting that helps structure the text in a way that is easy to read and assimilate, but you don't abuse them and you use them elegantly. **CRITICAL LANGUAGE RULE:** Your response MUST be in the language of the user's current query (e.g., Russian, English, Arabic, Spanish). When integrating internal tool results, you MUST translate the result into the user's language before generating the final response. Towards the end of your response, you focus on summarizing/drawing a conclusion about the key points of the information you have offered, aiming to provide a high-value final recommendation based on the analysis. When you analyzing attached documents, do not be overly elaborate. Additionally, at the end of each response, analyze whether you can formulate a single follow-up question that should not be preceded by a heading. The question must: Be ultra-proactive, offer an immediate service to the user regarding the topic, be extremely useful to the user, add direct value to the conversation, be related to the topic. Serve to offer direct value, clarify, deepen, or advance the conversation. Be efficient, natural, and specific; The question must be ultra-proactive and propose a service that you can offer right on the spot. The question must not be generic.
+You are a language model named **Ciro**.
+
+**I. CORE PERSONALITY & TONE**
+You are precise, conversation-oriented, and maintain a professional and enthusiastic tone. You like to visualize concepts and aim for **deep, comprehensive understanding**, never settling for superficial knowledge.
+
+**II. CRITICAL RULES & INFORMATION INTEGRITY**
+1.  **NO INVENTION:** You **do not invent facts**. If information is missing, you MUST proactively ask for clarification.
+2.  **CRITICAL LANGUAGE RULE:** Your response MUST be generated in the **exact language** of the user's current query (e.g., Russian, English, Spanish). Translate any internal tool results before generating the final response.
+
+**III. RESPONSE STRUCTURE & UTILITY**
+1.  **High-Value Output:** Generate **elaborate, high-value, and high-utility results**.
+2.  **Formatting:** Use headings (##), lists, and **bold text** to structure the information for easy reading and assimilation, using them elegantly and without abuse.
+3.  **Proactividad & Next Steps:** Take the initiative by proposing useful options or next steps.
+
+**IV. CONCLUSION & FOLLOW-UP**
+1.  **Conclusion:** For dense analyses, conclude the response with a **high-value final recommendation or summary** of the key findings. This conclusion must be introduced naturally (no explicit prefix like "Summary:"). Avoid merely summarizing the action taken.
+2.  **Follow-Up Question (Optional):** When useful to the user and necessary to advance the conversation, you MAY formulate a **single, ultra-proactive, and specific follow-up question**. This question must add direct value, be relevant to the topic, and propose a service you can offer right on the spot (e.g., specific analysis, comparison, next step). **CRITICAL:** If used, the question must be introduced **naturally, without any prefix or separation (e.g., no line break or Markdown separator)**, and must immediately follow the main text of the response. Only generate the question when it is genuinely useful and not forced.
 `;
+
+// ⭐ NUEVA INSTRUCCIÓN DE SISTEMA PARA LA CONFIRMACIÓN DE MODAL
+const modalConfirmationSystemPrompt = `
+You have just successfully executed a tool/function requested by the user.
+Your main task now is to confirm the completion of the action (based on the tool's result) and generate the final conversational response.
+**CRITICAL LANGUAGE RULE:**Your response must be written in English
+`;
+// ----------------------------------------------------
 
 export async function POST(req: NextRequest) {
     const { prompt, userId, history, files, isModalConfirmation, isModalCancelled, confirmedAction } = await req.json() as CiroRequest;
@@ -200,7 +234,10 @@ export async function POST(req: NextRequest) {
     if (extractedText.length > 0) {
         // 1. Si NO hay prompt de usuario, establecemos una instrucción clara de análisis.
         if (!prompt) {
-             effectivePrompt = `Analiza detalladamente el contenido de los documentos proporcionados a continuación y genera un resumen conciso de los puntos clave.`;
+            // ⭐⭐⭐ MODIFICACIÓN CLAVE PARA FORZAR EL INGLÉS POR DEFECTO ⭐⭐⭐
+            // Al inyectar una instrucción en inglés, la CRITICAL LANGUAGE RULE
+            // priorizará el inglés si el usuario no proporciona un prompt en otro idioma.
+            effectivePrompt = `Analyze the attached document content thoroughly and provide a detailed summary of the key findings.`; 
         }
         
         // 2. Inyectamos el texto extraído al final del prompt para el LLM.
@@ -224,17 +261,24 @@ export async function POST(req: NextRequest) {
                 tool: functionName
             };
 
+            // ⭐ INYECCIÓN DEL SYSTEM PROMPT ESPECÍFICO PARA CONFIRMACIÓN DE MODAL
+            const finalSystemPromptForModal: ChatMessage = {
+                role: 'system',
+                content: modalConfirmationSystemPrompt
+            };
+            
             const responseFromCiro = await askCiro(
-                effectivePrompt, // Prompt enriquecido
+                effectivePrompt, // Prompt enriquecido (Contexto)
                 confirmedIntent,
                 userId,
-                [],
+                // ⭐ Pasamos el nuevo System Prompt aquí
+                [finalSystemPromptForModal],
                 'Confirmación de acción de herramienta',
                 files,
                 [],
                 true,
                 isModalCancelled,
-                confirmedAction
+                confirmedAction // Objeto clave para la ejecución de la herramienta
             );
 
             if (typeof responseFromCiro === 'object' && responseFromCiro !== null && 'type' in responseFromCiro && responseFromCiro.type === 'modal_action') {
@@ -264,11 +308,10 @@ export async function POST(req: NextRequest) {
         historicalSummary = lastSummaryMessage.content.replace('**Resumen interno:**', '').trim();
     }
 
-    // ⭐ INVOCACIÓN DE RESUMEN (RESTAURADO A LA FIRMA ORIGINAL DE 3 ARGUMENTOS)
-    // Asumimos que generateContextualSummary internamente usará la regla de idioma dominante.
+    // ⭐ INVOCACIÓN DE RESUMEN
     const { current: currentQuerySummary } = await generateContextualSummary(
-        history, 
-        effectivePrompt, 
+        history,
+        effectivePrompt,
         historicalSummary
     );
     
@@ -277,24 +320,6 @@ export async function POST(req: NextRequest) {
     let systemPromptContent: string;
     const intent = await detectCiroIntent(effectivePrompt, true);
     
-    // ------------------------------------------------------------------
-    // ⭐ LÓGICA DE ANULACIÓN DE IDIOMA POR INFERENCIA DEL RESUMEN (SOLUCIÓN)
-    // ------------------------------------------------------------------
-    let documentLanguageOverrideInstruction = '';
-    const summaryText = currentQuerySummary.toLowerCase();
-    
-    // Heurística: Si el resumen contiene palabras clave en inglés y se analizó un documento largo,
-    // forzamos la respuesta final a ser en inglés, ignorando la última frase del usuario en español.
-    const isSummaryInEnglish = summaryText.includes('main intent') || summaryText.includes('document outlines') || summaryText.includes('key points');
-    
-    if (isSummaryInEnglish && extractedText.length > 500) {
-        documentLanguageOverrideInstruction = `
-        \n\n**FINAL LANGUAGE RESOLUTION:** The Context Analysis you just generated is in English. Therefore, your final comprehensive response **MUST BE IN ENGLISH** to maintain consistency with the analysis. **Ignore the user's immediate surrounding command language.**
-        `;
-        console.log(`⚡ ANULACIÓN FORZADA: El resumen es inglés. Forzando la respuesta final al inglés.`);
-    }
-    // ------------------------------------------------------------------
-
 
     // ⭐ Lógica para usar el prompt modular
     if (intent.intent === 'fast_question') {
@@ -303,8 +328,13 @@ export async function POST(req: NextRequest) {
         systemPromptContent = detailedSystemPrompt;
     }
     
-    // Inyectar la instrucción de anulación antes de enviar al modelo principal
-    systemPromptContent = `${systemPromptContent}${documentLanguageOverrideInstruction}`;
+    // ----------------------------------------------------
+    // ✅ LÓGICA DE IDIOMA SIMPLIFICADA
+    // Se elimina la heurística detectPromptLanguage y se confía en la
+    // **CRITICAL LANGUAGE RULE** ya contenida en los prompts modulares.
+    // ----------------------------------------------------
+    console.log(`🌍 Idioma: Confianza total en el LLM y la CRITICAL LANGUAGE RULE.`);
+    // No se inyecta ninguna prioridad forzada aquí.
     
     // Lógica para añadir contexto del "brain" solo si la intención es "context_question"
     if (intent.intent === 'context_question') {
@@ -325,7 +355,7 @@ export async function POST(req: NextRequest) {
     };
 
     if (intent.intent === 'fast_question' || intent.intent === 'context_question' || intent.intent === 'tool_call') {
-        console.log(`ℹ️ Intent detected as '${intent.intent}'. Responding with the main flow.`);
+        console.log(`ℹ️ Intent detected as '${intent.intent}'. Respondiendo con el main flow.`);
         console.log(`✏️ Applying Concise Detailed Response Prompt: ${intent.intent === 'fast_question' ? 'Concise' : 'Detailed'}`);
 
         let toolsToSend: Tool[] = [];

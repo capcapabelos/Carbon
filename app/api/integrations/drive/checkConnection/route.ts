@@ -90,7 +90,7 @@ export async function GET(req: Request) {
     await drive.files.list({ pageSize: 1, fields: 'nextPageToken, files(id, name)' });
 
     // If the call is successful, the connection is valid
-    return NextResponse.json({ status: "success", message: "Conexión con Google Drive activa. ¡Listo para gestionar tus archivos!" }, { status: 200 });
+    return NextResponse.json({ status: "success", message: "Google Drive connection active. Ready to manage your files!" }, { status: 200 });
 
   } catch (e: any) {
     console.error(`Error checking Google Drive connection for user ${userId}:`, e.message);
