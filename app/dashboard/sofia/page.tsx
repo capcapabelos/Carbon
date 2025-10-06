@@ -384,18 +384,6 @@ export default function SofiaPage() {
     }
   }, [isLoaded, initialWelcomeMessage]);
 
-  useEffect(() => {
-    const scrollContainer = scrollRef.current;
-    if (scrollContainer && !isInputCentered) {
-      setTimeout(() => {
-        scrollContainer.scrollTo({
-          top: scrollContainer.scrollHeight,
-          behavior: "smooth",
-        });
-      }, 100);
-    }
-  }, [messages, isInputCentered]);
-
   const primaryColor = "#F97316";
   const sofiaGradient = "linear-gradient(135deg, #F97316, #FB923C)";
   const userBubbleBg = sofiaGradient;
@@ -443,6 +431,56 @@ export default function SofiaPage() {
       );
     }
   };
+
+  const [fillAvail, setFillAvail] = useState("0px");
+
+  // Lógica de scroll movida a una función independiente para ser invocada manualmente
+const scrollIntoView = useCallback(() => {
+    // Usamos un pequeño retraso para asegurar que React haya terminado de actualizar el DOM
+    setTimeout(() => {
+        const container = scrollRef.current;
+        // Obtenemos el último mensaje (o el spinner/stream si está activo)
+        const allMessages = messageRefs.map(ref => ref.current).filter(el => el);
+        const lastArticle = allMessages[allMessages.length - 1];
+        
+        if (container) {
+            
+            // 1. Determinamos si se necesita forzar un espacio de relleno (solo para el último mensaje del asistente)
+            // La lógica de `fillAvail` solo es útil para mantener la última *respuesta del asistente*
+            // visible justo por encima de la barra de entrada al finalizar el streaming.
+            // La restablecemos a 0 para los mensajes del usuario.
+            const isUserMessage = messages.length > 0 && messages[messages.length - 1].role === 'user';
+            const isAssistantMessage = messages.length > 0 && messages[messages.length - 1].role !== 'user';
+            
+            let calculatedFillAvail = "0px";
+            
+            if (lastArticle && isAssistantMessage) {
+                // Si es un mensaje del asistente, calculamos el espacio necesario 
+                // para que el mensaje no quede "escondido" detrás de la barra de entrada.
+                // Un valor fijo de margen (ej. 100px) es más predecible si la barra de entrada 
+                // tiene una altura más o menos constante.
+                const bottomMargin = 100; // Altura aproximada de SofiaBar + un poco de margen
+                const requiredSpace = container.clientHeight - lastArticle.offsetHeight - bottomMargin;
+                calculatedFillAvail = `${Math.max(0, requiredSpace)}px`;
+            }
+
+            setFillAvail(calculatedFillAvail);
+
+            // 2. Scroll Final: Hacemos scroll al final del contenedor con animación suave.
+            // Esto se debe ejecutar DESPUÉS de que React haya aplicado el nuevo fillAvail.
+            setTimeout(() => {
+                if (scrollRef.current) {
+                    scrollRef.current.scrollTo({
+                        top: scrollRef.current.scrollHeight,
+                        behavior: "smooth",
+                    });
+                }
+            }, 0); // Utilizamos setTimeout(0) o Promise.resolve().then() para garantizar el siguiente ciclo de eventos.
+
+        }
+    }, 100); 
+}, [messageRefs, messages.length]);
+
 
   const handleSubmit = async (value: string, files: File[]) => {
     const trimmedValue = value || "";
@@ -529,7 +567,16 @@ export default function SofiaPage() {
         messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
     };
 
+    // 1. Añadimos el mensaje del usuario al estado
     setMessages((prev) => [...prev, userMessage]);
+    
+    // 2. Ejecutamos el scroll **sólo después** de que el estado se actualice, 
+    // para llevar la vista al mensaje de usuario y al spinner de carga.
+    // Lo llamamos sin dependencias directas en `messages` para evitar el ciclo,
+    // confiando en el `setTimeout` interno de `scrollIntoView` para el render.
+    scrollIntoView(); 
+
+
     setLoading(true);
     setStreamingAssistantText(null);
     let accumulatedContent = "";
@@ -603,6 +650,7 @@ export default function SofiaPage() {
               const chunk = decoder.decode(value, { stream: true });
               accumulatedContent += chunk;
               setStreamingAssistantText(accumulatedContent);
+              // SCROLL NO SE EJECUTA DURANTE EL STREAMING
             }
           } catch (readError: any) {
             if (readError.name !== "AbortError") throw readError;
@@ -784,6 +832,7 @@ export default function SofiaPage() {
               const chunk = decoder.decode(value, { stream: true });
               accumulatedContent += chunk;
               setStreamingAssistantText(accumulatedContent);
+              // SCROLL NO SE EJECUTA DURANTE EL STREAMING
             }
           } catch (readError: any) {
             if (readError.name !== "AbortError") throw readError;
@@ -874,6 +923,10 @@ export default function SofiaPage() {
     setMessages((prev) =>
       prev.filter((_, idx) => idx !== messageId && idx !== userMessageIndex)
     );
+    
+    // Ejecutamos el scroll **sólo después** de que el estado se actualice, 
+    // para llevar la vista al mensaje de usuario original y al spinner de carga.
+    scrollIntoView(); 
 
     setLoading(true);
     setStreamingAssistantText(null);
@@ -949,6 +1002,7 @@ export default function SofiaPage() {
               const chunk = decoder.decode(value, { stream: true });
               accumulatedContent += chunk;
               setStreamingAssistantText(accumulatedContent);
+               // SCROLL NO SE EJECUTA DURANTE EL STREAMING
             }
           } catch (readError: any) {
             if (readError.name !== "AbortError") throw readError;
@@ -1044,47 +1098,6 @@ export default function SofiaPage() {
       isEphemeral: true,
     });
   }
-
-  const [fillAvail, setFillAvail] = useState("0px");
-
-  // Scroll into view whenever new prompt given
-  const scrollIntoView = () => {
-    const container = scrollRef.current;
-    const lastArticle = messageRefs[messageRefs.length - 1]?.current;
-
-    if (container && lastArticle) {
-      // Scroll into view whenever messages change
-
-      let availableSpace;
-
-      if (lastArticle.style.flexDirection === "row-reverse") {
-        availableSpace =
-          container.clientHeight - (lastArticle.offsetHeight + 130);
-        setFillAvail(`${availableSpace}px`);
-
-        lastArticle.scrollIntoView({ block: "start", behavior: "smooth" });
-      } else {
-        const secondLastArticle = messageRefs[messageRefs.length - 2]?.current;
-
-        // if (secondLastArticle.offsetTop - container.scrollTop > 50) {
-        availableSpace =
-          container.clientHeight -
-          (lastArticle.offsetHeight + secondLastArticle.offsetHeight + 50);
-        // }
-
-        setFillAvail(`${availableSpace}px`);
-
-        container.scrollTo({
-          top: container.scrollHeight,
-          behavior: "smooth",
-        });
-      }
-    }
-  };
-
-  useEffect(() => {
-    scrollIntoView();
-  }, [allMessagesToRender, regeneratingMessage]);
 
   const ephemeralMessageColor = darkMode ? "#7a7a7a" : "#999999";
 
@@ -1758,7 +1771,6 @@ export default function SofiaPage() {
                       }}
                       style={{
                         position: "absolute",
-                        zIndex: 3,
                       }}
                     >
                       <ImageNext

@@ -33,6 +33,14 @@ interface ChatMessageWithFile extends ChatMessage {
     originalContent?: string;
 }
 
+// Interfaz para la sesión de chat
+interface ChatSession {
+    id: string;
+    summary: string;
+    isPinned: boolean; 
+    // ... otras propiedades de la sesión
+}
+
 export default function CiroPage() {
     const { darkMode } = useDarkMode();
     const { user, isLoaded } = useUser();
@@ -42,7 +50,7 @@ export default function CiroPage() {
     const savedMessagesStoreKey = 'ciro';
 
     const [messages, setMessages] = useState<ChatMessageWithFile[]>([]);
-    const [chatSessions, setChatSessions] = useState<any[]>([]);
+    const [chatSessions, setChatSessions] = useState<ChatSession[]>([]); 
     const [loading, setLoading] = useState(false);
     const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -92,6 +100,63 @@ export default function CiroPage() {
         hasUnsavedMessages.current = true;
     }, [messages]);
 
+    // Función de ordenación para poner las sesiones fijadas primero
+    const sortChatSessions = (sessions: ChatSession[]) => {
+        // Ordena: si b.isPinned es true (1) y a.isPinned es false (0), b va antes de a.
+        // Si ambos son false, mantiene el orden relativo (asumiendo que el array ya está ordenado cronológicamente).
+        return sessions.sort((a, b) => (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0));
+    };
+
+    // FUNCIÓN CLAVE IMPLEMENTADA: Lógica para fijar/desfijar una sesión
+    const handlePinSession = async (sessionId: string, currentPinnedState: boolean) => {
+        if (!user || !user.id) return;
+
+        const newPinnedState = !currentPinnedState;
+
+        // 1. ACTUALIZA Y REORDENA EL ESTADO LOCAL INMEDIATAMENTE
+        setChatSessions(prevSessions => {
+            const updatedSessions = prevSessions.map(session => 
+                session.id === sessionId 
+                    ? { ...session, isPinned: newPinnedState } 
+                    : session
+            );
+            
+            // ¡ESTO GARANTIZA LA SUBIDA/BAJADA INMEDIATA EN LA UI!
+            return sortChatSessions(updatedSessions);
+        });
+
+        // 2. Lógica de persistencia (Llamada a la API para actualizar el estado en el backend)
+        try {
+            const res = await fetch(`/api/chat-sessions/pin`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    sessionId: sessionId,
+                    userId: user.id,
+                    isPinned: newPinnedState,
+                }),
+            });
+
+            if (!res.ok) {
+                // CORRECCIÓN PARA EL SYNTAXERROR: Leemos el cuerpo del stream una sola vez como texto.
+                const responseText = await res.text();
+                let errorData;
+                
+                try {
+                    // Intentamos parsear el texto como JSON.
+                    errorData = JSON.parse(responseText); 
+                } catch (jsonError) {
+                    // Si el parseo falla (porque no es JSON), usamos el texto simple.
+                    errorData = responseText; 
+                }
+                
+                console.error('❌ Error al actualizar el estado de pin (Status:', res.status, '):', errorData.error || errorData || 'Error desconocido del servidor');
+            }
+        } catch (err) {
+            console.error('❌ Error de red al fijar la sesión:', err);
+        }
+    };
+    
     // Nueva función para obtener las sesiones
     const fetchChatSessions = useCallback(async () => {
         if (!user || !user.id) {
@@ -106,7 +171,7 @@ export default function CiroPage() {
             if (!res.ok) {
                 console.error('Error al obtener sesiones:', result.error);
             } else {
-                setChatSessions(result.data || []);
+                setChatSessions(sortChatSessions(result.data || [])); // <-- Ordenar al cargar
             }
         } catch (err) {
             console.error('Error de red al obtener sesiones:', err);
@@ -146,6 +211,10 @@ export default function CiroPage() {
                 return;
             }
         }
+        
+        // Obtener el estado 'isPinned' actual para la sesión
+        const currentSession = chatSessions.find(s => s.id === currentSessionId);
+        const isPinned = currentSession ? currentSession.isPinned : false;
 
         try {
             const saveRes = await fetch('/api/chat-sessions', {
@@ -156,6 +225,7 @@ export default function CiroPage() {
                     userId: user.id,
                     assistantName: assistantName,
                     messages: messagesRef.current,
+                    isPinned: isPinned, // <-- Se incluye el estado del pin al guardar/actualizar
                     ...summaryPayload,
                 }),
             });
@@ -180,7 +250,7 @@ export default function CiroPage() {
         } catch (err) {
             console.error('Error de red al guardar la sesión:', err);
         }
-    }, [user, currentSessionId, assistantName]);
+    }, [user, currentSessionId, assistantName, chatSessions]); // Dependencia 'chatSessions' añadida
 
     // Nueva función para cargar una sesión específica
     const loadChatSession = async (sessionId: string) => {
@@ -237,6 +307,8 @@ export default function CiroPage() {
             console.error('Error de red al eliminar la sesión:', err);
         }
     };
+    
+    // ... (El resto de useEffects, loadUserName, fetchChatSessions, saveChatSession, etc., sin cambios) ...
 
     useEffect(() => {
         const loadUserName = async () => {
@@ -564,35 +636,40 @@ export default function CiroPage() {
                 setLoading(false);
             }
         } catch (error: any) {
-            // ... (manejo de errores) ...
+            if (error.name === 'AbortError') {
+                if (accumulatedContent.trim().length > 0) {
+                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
+                } else {
+                    // 🔥 Lógica de inserción del mensaje de pausa (si no hay contenido) - ÚNICO LUGAR
+                    setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
+                }
+            } else {
+                console.error('❌ Error generating assistant response:', error);
+                setMessages(prev => {
+                    const newMessages = [...prev];
+                    const errorContactKey = assistantName.toLowerCase() + 'Page.contactError';
+                    const errorPartialKey = assistantName.toLowerCase() + 'Page.processErrorPartial';
+                    if (!accumulatedContent.trim()) {
+                        newMessages.push({ role: assistantName.toLowerCase() as Role, content: t(errorContactKey), originalContent: t(errorContactKey) });
+                    } else {
+                        newMessages.push({ role: assistantName.toLowerCase() as Role, content: accumulatedContent + "\n\n" + t(errorPartialKey), originalContent: accumulatedContent + "\n\n" + t(errorPartialKey) });
+                    }
+                    return newMessages;
+                });
+            }
         } finally {
             abortControllerRef.current = null;
         }
     };
     
     // 🛠️ CORRECCIÓN APLICADA: Lógica para manejar la pausa del streaming
+    // Se elimina la inserción condicional del mensaje efímero (Causa #1 del duplicado).
     const handleCancelResponse = () => {
         if (abortControllerRef.current) {
             abortControllerRef.current.abort();
             
-            const content = streamingAssistantText || '';
-            const isEphemeral = content.trim().length === 0;
+            // ❌ ELIMINADO: Lógica de inserción duplicada (se deja que el `catch` de `handleSubmit` la maneje)
             
-            // 🛠️ CORRECCIÓN CLAVE: Agrega el mensaje efímero al historial solo si no hay contenido de streaming.
-            if (isEphemeral) {
-                setMessages(prev => [
-                    ...prev,
-                    {
-                        role: assistantName.toLowerCase() as Role,
-                        content: t('Has pausado la respuesta'),
-                        isEphemeral: true,
-                        originalContent: t('Has pausado la respuesta')
-                    }
-                ]);
-            }
-            // Si hay contenido parcial, se agregará al historial en la lógica de `try/catch` del `handleSubmit`
-            // o `handleModalCloseAndAssistantResponse`.
-    
             setLoading(false);
             setStreamingAssistantText(null);
         }
@@ -698,6 +775,7 @@ export default function CiroPage() {
                 if (accumulatedContent.trim().length > 0) {
                     setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
                 } else {
+                    // 🔥 Lógica de inserción del mensaje de pausa (si no hay contenido) - ÚNICO LUGAR
                     setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
                 }
             } else {
@@ -805,6 +883,7 @@ export default function CiroPage() {
                 if (accumulatedContent.trim().length > 0) {
                     setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
                 } else {
+                    // 🔥 Lógica de inserción del mensaje de pausa (si no hay contenido) - ÚNICO LUGAR
                     setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
                 }
             } else {
@@ -911,11 +990,12 @@ export default function CiroPage() {
                 )}
                 <CiroSidebar
                     assistantName={assistantName}
-                    chatSessions={chatSessions} // Cambiado para usar el nuevo estado
-                    isSessionLoading={isSessionLoading} // Prop de carga
+                    chatSessions={chatSessions} // Estado tipado y ordenado
+                    isSessionLoading={isSessionLoading}
                     handleNewChat={handleNewChat}
                     loadChatSession={loadChatSession}
                     onDeleteSession={handleDeleteSession}
+                    onPinSession={handlePinSession} // <-- FUNCIÓN DE PIN CORREGIDA AÑADIDA AQUÍ
                     isMobile={isMobile}
                     showMobileSidebar={showMobileSidebar}
                     setShowMobileSidebar={setShowMobileSidebar}
@@ -988,33 +1068,33 @@ export default function CiroPage() {
                     </div>
 
                     <ChatCiro
-    messages={messages}
-    streamingAssistantText={streamingAssistantText}
-    regeneratingMessage={regeneratingMessage}
-    loading={loading}
-    assistantName={assistantName}
-    isInputCentered={isInputCentered}
-    hasSentFirstMessage={hasSentFirstMessage}
-    isMobile={isMobile}
-    darkMode={darkMode}
-    ephemeralMessageColor={ephemeralMessageColor}
-    userBubbleBg={userBubbleBg}
-    userBubbleText={userBubbleText}
-    assistantBubbleText={assistantBubbleText}
-    userIconColor={userIconColor}
-    onRegenerate={handleRegenerateStream}
-    onShare={(contentToShare) => { /* ... */ }}
-    onSendFeedback={(id, feedback) => { /* ... */ }}
-    onSaveToBrain={saveToBrain}
-    setSelectedImage={setSelectedImage}
-    messageRefs={messageRefs}
-    scrollRef={scrollRef}
-    primaryColor={primaryColor}
-    t={t}
-    // ⭐ Add the missing props here
-    userId={user.id}
-    setMessages={setMessages}
-/>
+                        messages={messages}
+                        streamingAssistantText={streamingAssistantText}
+                        regeneratingMessage={regeneratingMessage}
+                        loading={loading}
+                        assistantName={assistantName}
+                        isInputCentered={isInputCentered}
+                        hasSentFirstMessage={hasSentFirstMessage}
+                        isMobile={isMobile}
+                        darkMode={darkMode}
+                        ephemeralMessageColor={ephemeralMessageColor}
+                        userBubbleBg={userBubbleBg}
+                        userBubbleText={userBubbleText}
+                        assistantBubbleText={assistantBubbleText}
+                        userIconColor={userIconColor}
+                        onRegenerate={handleRegenerateStream}
+                        onShare={(contentToShare) => { /* ... */ }}
+                        onSendFeedback={(id, feedback) => { /* ... */ }}
+                        onSaveToBrain={saveToBrain}
+                        setSelectedImage={setSelectedImage}
+                        messageRefs={messageRefs}
+                        scrollRef={scrollRef}
+                        primaryColor={primaryColor}
+                        t={t}
+                        // ⭐ Add the missing props here
+                        userId={user.id}
+                        setMessages={setMessages}
+                    />
                     
                     <CiroBar
                         loading={loading}

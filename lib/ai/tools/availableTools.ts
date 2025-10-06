@@ -673,8 +673,8 @@ export const getGoogleDriveFileDetailsTool: Tool = {
   type: "function",
   function: {
     name: "getGoogleDriveFileDetails",
-    category: "query:drive",
-    description: "Obtiene **detalles completos de un archivo o carpeta específica** en Google Drive, incluyendo su URL de visualización web. Usa esta herramienta para **conseguir el enlace de un documento** o **información sobre un archivo/carpeta**.",
+    category: "query:drive, analysis:content", // Se añade la categoría de análisis
+    description: "Obtiene los detalles (incluyendo el enlace) y **descarga el contenido del archivo para un análisis exhaustivo**. Usa esta herramienta para **resumir, desglosar o extraer los puntos clave** de un documento o carpeta específica. **CRÍTICO:** Solo debe usarse cuando el usuario pida entender o analizar el contenido, no solo ver la fecha de creación.",
     parameters: {
       type: "object",
       properties: {
@@ -2299,9 +2299,9 @@ export const allAvailableTools: Tool[] = [
   createGoogleCalendarEventTool,   //❌ ❌
   uploadGoogleDriveFileTool,   //  ✅  
   listGoogleDriveFilesTool,   //✅
-  shareGoogleDriveFileTool, //✅
+  shareGoogleDriveFileTool, //✅ se necesita id
   createGoogleDriveFolderTool, //✅ 
-  getGoogleDriveFileDetailsTool,  
+  getGoogleDriveFileDetailsTool,  //❌ ❌
   createNotionPageTool,   //✅ falta pulido y video tutorial
   updateNotionPageTool,  
   searchNotionTool,   

@@ -3,19 +3,28 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import ImageNext from 'next/image';
-import { Trash2, Menu, Sparkles, X, ArrowLeft } from 'lucide-react';
+import { Menu, Sparkles, X, ArrowLeft, MoreVertical, Trash2, Pin, PinOff } from 'lucide-react'; 
 import { motion, AnimatePresence } from 'framer-motion';
 
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import CiroImage from '@/public/avatars/azulcortado.png';
 
+// Interfaz para la sesión de chat
+interface ChatSession {
+    id: string;
+    summary: string;
+    isPinned: boolean;
+    // ... otras propiedades
+}
+
 interface CiroSidebarProps {
     assistantName: string;
-    chatSessions: any[];
+    chatSessions: ChatSession[];
     handleNewChat: () => void;
     loadChatSession: (sessionId: string) => void;
     onDeleteSession: (sessionId: string) => void;
+    onPinSession?: (sessionId: string, currentPinnedState: boolean) => void; 
     isSessionLoading: boolean;
     isMobile: boolean;
     showMobileSidebar: boolean;
@@ -30,6 +39,7 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
     handleNewChat,
     loadChatSession,
     onDeleteSession,
+    onPinSession,
     isSessionLoading,
     isMobile,
     showMobileSidebar,
@@ -42,13 +52,20 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
 
     const [isHoveringProTools, setIsHoveringProTools] = useState(false);
     const [isExpanded, setIsExpanded] = useState(false);
+    
+    const [activeMenuId, setActiveMenuId] = useState<string | null>(null); 
+    const [hoveredSessionId, setHoveredSessionId] = useState<string | null>(null); 
 
     const primaryColor = '#3B82F6';
-    const sidebarBg = darkMode ? '#171717' : '#F9FAFB';
+    // CORRECCIÓN: Usar solo backgroundColor en todas las variables
+    const sidebarBackgroundColor = darkMode ? '#171717' : '#F9FAFB'; 
     const textColor = darkMode ? '#E0E0E0' : '#374151';
     const borderColor = darkMode ? '#333333' : '#D1D5DB';
     const highlightColor = darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)';
     const newChatBtnHoverBg = darkMode ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.05)';
+    const menuBg = darkMode ? '#262626' : '#FFFFFF';
+    const menuShadow = darkMode ? '0 4px 12px rgba(0,0,0,0.5)' : '0 4px 12px rgba(0,0,0,0.2)';
+    const dangerColor = '#ff6b6b';
 
     if (!isLoaded || !user) {
         return null;
@@ -56,6 +73,35 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
 
     const sidebarWidth = isExpanded ? '300px' : '64px';
     const sidebarPadding = isExpanded ? '2rem 1.5rem' : '1.5rem 1rem';
+
+    // Función para manejar el clic fuera del menú
+    const handleOutsideClick = (e: MouseEvent) => {
+        const target = e.target as HTMLElement;
+        if (target.closest('.chat-options-menu') || target.closest('.menu-trigger-btn')) return;
+        setActiveMenuId(null);
+    };
+
+    useState(() => {
+        if (activeMenuId !== null) {
+            document.addEventListener('click', handleOutsideClick, true);
+        } else {
+            document.removeEventListener('click', handleOutsideClick, true);
+        }
+        return () => {
+            document.removeEventListener('click', handleOutsideClick, true);
+        };
+    }, [activeMenuId]);
+
+    // Función de acción unificada (para ser llamada desde el menú)
+    const handleMenuAction = (sessionId: string, action: 'pin' | 'delete', isPinned: boolean) => {
+        setActiveMenuId(null); 
+
+        if (action === 'delete') {
+            onDeleteSession(sessionId);
+        } else if (action === 'pin') {
+            onPinSession && onPinSession(sessionId, isPinned);
+        }
+    }
 
     return (
         <aside
@@ -66,7 +112,7 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                 position: isMobile ? 'fixed' : 'relative',
                 top: 0,
                 left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
-                background: sidebarBg,
+                backgroundColor: sidebarBackgroundColor, // CORREGIDO
                 padding: sidebarPadding,
                 display: 'flex',
                 flexDirection: 'column',
@@ -83,7 +129,7 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                     <button
                         onClick={() => setIsExpanded(!isExpanded)}
                         style={{
-                            background: 'none',
+                            backgroundColor: 'transparent',
                             border: 'none',
                             color: textColor,
                             cursor: 'pointer',
@@ -137,6 +183,7 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                 left: 0,
                                 width: '100%',
                                 height: '1px',
+                                // Mantener 'background' aquí ya que es un gradiente y no está en conflicto con 'backgroundColor' de los botones.
                                 background: darkMode ? `linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,0.6) 25%, rgba(255,255,255,0.9) 50%, rgba(255,255,255,0.6) 75%, rgba(255,255,255,0) 100%)` : `linear-gradient(to right, rgba(0,31,84,0) 0%, rgba(0,74,173,0.6) 25%, rgba(46,139,255,0.9) 50%, rgba(0,74,173,0.6) 75%, rgba(0,31,84,0) 100%)`,
                                 filter: 'blur(0.5px)',
                                 pointerEvents: 'none',
@@ -147,12 +194,11 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                     <h2 style={{ fontSize: '1.75rem', fontWeight: 800, marginBottom: '0.25rem' }}>{assistantName}</h2>
                     <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5, marginBottom: '2rem' }}>{t('Analista de Datos y Rentabilidad')}</p>
 
-                    {/* Botón de "New chat" con estilo más elegante */}
                     <button
                         onClick={handleNewChat}
                         style={{
                             padding: '0.8rem 1.25rem',
-                            background: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)',
+                            backgroundColor: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)',
                             color: darkMode ? '#fff' : textColor,
                             borderRadius: '0.75rem',
                             border: 'none',
@@ -183,7 +229,6 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                         {t('New chat') || 'New chat'}
                     </button>
                     
-                    {/* Contenedor de Pro Tools */}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2rem', marginBottom: '1rem' }}>
                         <h4 style={{ fontSize: '1rem', fontWeight: 700 }}>Ciro Pro Tools</h4>
                         <Link
@@ -224,56 +269,193 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                 </p>
                             ) : (
                                 chatSessions.length > 0 ? (
-                                    chatSessions.map((item) => (
-                                        <li key={item.id} style={{ marginBottom: '0.75rem', position: 'relative' }}>
-                                            <button
-                                                onClick={() => loadChatSession(item.id)}
-                                                style={{
-                                                    display: 'block',
-                                                    width: '100%',
-                                                    textAlign: 'left',
-                                                    padding: '0.6rem 0.75rem',
-                                                    paddingRight: '3rem',
-                                                    background: 'none',
-                                                    border: 'none',
-                                                    borderRadius: '0.5rem',
-                                                    fontSize: '0.875rem',
-                                                    cursor: 'pointer',
-                                                    whiteSpace: 'nowrap',
-                                                    overflow: 'hidden',
-                                                    textOverflow: 'ellipsis',
-                                                    transition: 'background-color 0.2s ease',
-                                                    color: textColor,
-                                                }}
-                                                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = highlightColor; }}
-                                                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
-                                            >
-                                                {item.summary}
-                                            </button>
-                                            <button
-                                                onClick={() => onDeleteSession(item.id)}
-                                                style={{
-                                                    position: 'absolute',
-                                                    right: '1rem',
-                                                    top: '50%',
-                                                    transform: 'translateY(-50%)',
-                                                    background: 'none',
-                                                    border: 'none',
-                                                    cursor: 'pointer',
-                                                    color: darkMode ? '#A0A0A0' : '#6B7280',
-                                                    transition: 'color 0.2s ease',
-                                                    zIndex: 10,
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    justifyContent: 'center',
-                                                }}
-                                                onMouseEnter={(e) => { e.currentTarget.style.color = '#ff6b6b'; }}
-                                                onMouseLeave={(e) => { e.currentTarget.style.color = darkMode ? '#A0A0A0' : '#6B7280'; }}
-                                            >
-                                                <Trash2 size={16} />
-                                            </button>
-                                        </li>
-                                    ))
+                                    chatSessions
+                                        .sort((a, b) => (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0)) 
+                                        .map((item) => {
+                                            const isMenuOpen = activeMenuId === item.id;
+                                            const isHovered = hoveredSessionId === item.id;
+                                            const showPin = item.isPinned && !isHovered && !isMenuOpen;
+                                            const showMenu = !item.isPinned || isHovered || isMenuOpen;
+                                            
+                                            // Calcula el color de fondo para evitar conflictos de style
+                                            const itemBackgroundColor = isHovered || isMenuOpen 
+                                                ? highlightColor 
+                                                : (item.isPinned ? highlightColor : 'transparent');
+
+                                            return (
+                                                <li 
+                                                    key={item.id} 
+                                                    style={{ marginBottom: '0.75rem', position: 'relative' }}
+                                                    onMouseEnter={() => setHoveredSessionId(item.id)} 
+                                                    onMouseLeave={() => setHoveredSessionId(null)} 
+                                                >
+                                                    {/* Botón principal (para cargar la sesión) - CORREGIDO*/}
+                                                    <button
+                                                        onClick={() => loadChatSession(item.id)}
+                                                        style={{
+                                                            display: 'block',
+                                                            width: '100%',
+                                                            textAlign: 'left',
+                                                            padding: '0.6rem 0.75rem',
+                                                            paddingRight: '3.5rem', 
+                                                            backgroundColor: itemBackgroundColor, 
+                                                            border: 'none',
+                                                            borderRadius: '0.5rem',
+                                                            fontSize: '0.875rem',
+                                                            cursor: 'pointer',
+                                                            whiteSpace: 'nowrap',
+                                                            overflow: 'hidden',
+                                                            textOverflow: 'ellipsis',
+                                                            transition: 'background-color 0.2s ease',
+                                                            color: textColor,
+                                                        }}
+                                                        onMouseEnter={(e) => { 
+                                                            e.currentTarget.style.backgroundColor = highlightColor; 
+                                                        }}
+                                                        onMouseLeave={(e) => { 
+                                                            // Al salir del hover, el color debe volver al estado calculado (pin o transparente)
+                                                            e.currentTarget.style.backgroundColor = item.isPinned ? highlightColor : 'transparent'; 
+                                                            if (isMenuOpen) {
+                                                                // Si el menú está abierto, mantén el color resaltado
+                                                                e.currentTarget.style.backgroundColor = highlightColor;
+                                                            }
+                                                        }}
+                                                    >
+                                                        {item.summary}
+                                                    </button>
+                                                    
+                                                    {/* CONTENEDOR DE ICONOS: Dinámico entre Pin y MoreVertical */}
+                                                    <div
+                                                        style={{
+                                                            position: 'absolute',
+                                                            right: '1rem', 
+                                                            top: '50%',
+                                                            transform: 'translateY(-50%)',
+                                                            zIndex: 11,
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            justifyContent: 'center',
+                                                            transition: 'opacity 0.2s ease',
+                                                        }}
+                                                    >
+                                                        
+                                                        {/* Icono de Pin (SOLO si está fijado y NO hay hover/menú) */}
+                                                        {showPin && (
+                                                            <Pin 
+                                                                size={18} 
+                                                                style={{ 
+                                                                    color: primaryColor, 
+                                                                    transform: 'rotate(45deg)', 
+                                                                    pointerEvents: 'none', 
+                                                                }} 
+                                                            />
+                                                        )}
+
+                                                        {/* Botón de Menú (MoreVertical) - Se muestra si NO está fijado O si hay hover O si el menú está abierto */}
+                                                        {showMenu && (
+                                                            <button
+                                                                className="menu-trigger-btn" 
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation(); 
+                                                                    setActiveMenuId(isMenuOpen ? null : item.id);
+                                                                }}
+                                                                aria-label="Opciones de conversación"
+                                                                style={{
+                                                                    backgroundColor: isMenuOpen ? highlightColor : 'transparent', 
+                                                                    border: 'none',
+                                                                    cursor: 'pointer',
+                                                                    color: isMenuOpen ? textColor : (darkMode ? '#A0A0A0' : '#6B7280'),
+                                                                    transition: 'color 0.2s ease, background-color 0.2s ease',
+                                                                    display: 'flex',
+                                                                    alignItems: 'center',
+                                                                    justifyContent: 'center',
+                                                                    padding: '0.3rem',
+                                                                    borderRadius: '50%',
+                                                                }}
+                                                                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = highlightColor; }}
+                                                                onMouseLeave={(e) => { if (!isMenuOpen) e.currentTarget.style.backgroundColor = 'transparent'; }}
+                                                            >
+                                                                <MoreVertical size={18} />
+                                                            </button>
+                                                        )}
+                                                    </div>
+
+                                                    {/* Menú Modal Flotante */}
+                                                    <AnimatePresence>
+                                                        {isMenuOpen && (
+                                                            <motion.div
+                                                                className="chat-options-menu" 
+                                                                initial={{ opacity: 0, scale: 0.9, x: 5 }}
+                                                                animate={{ opacity: 1, scale: 1, x: 0 }}
+                                                                exit={{ opacity: 0, scale: 0.9, x: 5 }}
+                                                                transition={{ duration: 0.15 }}
+                                                                style={{
+                                                                    position: 'absolute',
+                                                                    top: '100%', 
+                                                                    right: '0', 
+                                                                    marginTop: '0.25rem',
+                                                                    backgroundColor: menuBg, 
+                                                                    borderRadius: '0.5rem',
+                                                                    boxShadow: menuShadow,
+                                                                    padding: '0.5rem 0',
+                                                                    minWidth: '150px',
+                                                                    zIndex: 20, 
+                                                                }}
+                                                            >
+                                                                {/* Opción Fijar/Desfijar */}
+                                                                <button
+                                                                    onClick={() => handleMenuAction(item.id, 'pin', item.isPinned)}
+                                                                    style={{
+                                                                        width: '100%',
+                                                                        textAlign: 'left',
+                                                                        padding: '0.5rem 1rem',
+                                                                        backgroundColor: 'transparent',
+                                                                        border: 'none',
+                                                                        color: textColor,
+                                                                        cursor: 'pointer',
+                                                                        display: 'flex',
+                                                                        alignItems: 'center',
+                                                                        gap: '0.75rem',
+                                                                        fontSize: '0.875rem',
+                                                                    }}
+                                                                    onMouseEnter={(e) => e.currentTarget.style.backgroundColor = highlightColor}
+                                                                    onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
+                                                                >
+                                                                    {item.isPinned ? 
+                                                                        <PinOff size={16} style={{ color: dangerColor }} /> : 
+                                                                        <Pin size={16} style={{ color: primaryColor }} />
+                                                                    }
+                                                                    {item.isPinned ? t('Desfijar') : t('Fijar')}
+                                                                </button>
+
+                                                                {/* Opción Eliminar */}
+                                                                <button
+                                                                    onClick={() => handleMenuAction(item.id, 'delete', item.isPinned)}
+                                                                    style={{
+                                                                        width: '100%',
+                                                                        textAlign: 'left',
+                                                                        padding: '0.5rem 1rem',
+                                                                        backgroundColor: 'transparent',
+                                                                        border: 'none',
+                                                                        color: dangerColor, 
+                                                                        cursor: 'pointer',
+                                                                        display: 'flex',
+                                                                        alignItems: 'center',
+                                                                        gap: '0.75rem',
+                                                                        fontSize: '0.875rem',
+                                                                    }}
+                                                                    onMouseEnter={(e) => e.currentTarget.style.backgroundColor = highlightColor}
+                                                                    onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
+                                                                >
+                                                                    <Trash2 size={16} />
+                                                                    {t('Eliminar')}
+                                                                </button>
+                                                            </motion.div>
+                                                        )}
+                                                    </AnimatePresence>
+                                                </li>
+                                            );
+                                        })
                                 ) : (
                                     <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
                                         {t('No hay conversaciones guardadas.') || 'No chat history.'}

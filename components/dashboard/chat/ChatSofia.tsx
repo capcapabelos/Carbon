@@ -1,4 +1,4 @@
-import { useRef, useEffect } from 'react';
+import { useRef, useEffect, useCallback } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { AnimatePresence, motion } from 'framer-motion';
 import { User2, Paperclip } from 'lucide-react';
@@ -45,6 +45,8 @@ interface ChatSofiaProps {
     scrollRef: React.RefObject<HTMLDivElement | null>;
     primaryColor: string;
     t: (key: string) => string;
+    // Agregamos la prop para el scrollIntoView que asumimos viene del componente padre
+    scrollIntoView: () => void;
 }
 
 export default function ChatSofia({
@@ -71,19 +73,17 @@ export default function ChatSofia({
     scrollRef,
     primaryColor,
     t,
+    scrollIntoView,
 }: ChatSofiaProps) {
 
+    // Nota: Mantenemos el useEffect para el scroll inicial/general, aunque lo ideal
+    // es que el scroll sea manejado por la función 'scrollIntoView' que viene del padre.
+    // Si la función 'scrollIntoView' ya maneja toda la lógica, este useEffect es redundante.
     useEffect(() => {
-        const scrollContainer = scrollRef.current;
-        if (scrollContainer && !isInputCentered) {
-            setTimeout(() => {
-                scrollContainer.scrollTo({
-                    top: scrollContainer.scrollHeight,
-                    behavior: 'smooth',
-                });
-            }, 100);
+        if (!isInputCentered) {
+            scrollIntoView();
         }
-    }, [messages, isInputCentered]);
+    }, [messages, isInputCentered, scrollIntoView]);
 
     const allMessagesToRender = [...messages];
     if (regeneratingMessage) {
@@ -258,7 +258,28 @@ export default function ChatSofia({
                                             justifyContent: 'flex-end',
                                             alignItems: 'center',
                                         }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
-                                            {attachment.previewUrl && attachment.type.startsWith('image/') ? (<img src={attachment.previewUrl} alt={`Archivo adjunto: ${attachment.name}`} style={{ maxWidth: '100%', maxHeight: '180px', width: 'auto', height: 'auto', display: 'block', borderRadius: '0.4rem', objectFit: 'contain', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', border: 'none' }} />) : (<div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}><Paperclip size={24} color={primaryColor} /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span></div>)}
+                                            {attachment.previewUrl && attachment.type.startsWith('image/') ? (
+                                                <img 
+                                                    src={attachment.previewUrl} 
+                                                    alt={`Archivo adjunto: ${attachment.name}`} 
+                                                    style={{ 
+                                                        maxWidth: '100%', 
+                                                        // ELIMINAMOS maxHeight: '180px' para evitar el corte y forzamos el width: '100%'
+                                                        width: '100%', 
+                                                        height: 'auto', 
+                                                        display: 'block', 
+                                                        borderRadius: '0.4rem', 
+                                                        objectFit: 'contain', 
+                                                        boxShadow: '0 1px 3px rgba(0,0,0,0.08)', 
+                                                        border: 'none' 
+                                                    }} 
+                                                />
+                                            ) : (
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
+                                                    <Paperclip size={24} color={primaryColor} /> 
+                                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
+                                                </div>
+                                            )}
                                         </div>
                                     ))}
                                 </div>

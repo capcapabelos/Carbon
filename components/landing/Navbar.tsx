@@ -55,7 +55,7 @@ export default function NewNavbar() {
           <>
             {/* Botón Sign In restaurado */}
             <button className="nav-link" onClick={() => router.push('/sign-in')}>
-              Sign In
+              Log in
             </button>
             <button
               className="get-started-button"
@@ -92,7 +92,7 @@ export default function NewNavbar() {
             <>
               {/* Botón Sign In restaurado en el menú móvil */}
               <button onClick={() => handleClick(() => router.push('/sign-in'))} className="mobile-button">
-                Sign In
+                Log in
               </button>
               <button
                 onClick={() => handleClick(() => router.push('/sign-up'))}
