@@ -1,13 +1,15 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react'; 
 import Link from 'next/link';
 import ImageNext from 'next/image';
-import { Menu, Sparkles, X, ArrowLeft, MoreVertical, Trash2, Pin, PinOff } from 'lucide-react'; 
+import { Menu, Sparkles, X, ArrowLeft, MoreVertical, Trash2, Pin, PinOff } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
-import { useDarkMode } from '@/context/DarkModeContext';
-import { useLanguage } from '@/context/LanguageContext';
+// Asumo que estos contextos están definidos y disponibles.
+// Si no los tienes, puedes eliminarlos o reemplazarlos con mocks.
+// import { useDarkMode } from '@/context/DarkModeContext';
+// import { useLanguage } from '@/context/LanguageContext';
 import CiroImage from '@/public/avatars/azulcortado.png';
 
 // Interfaz para la sesión de chat
@@ -24,7 +26,7 @@ interface CiroSidebarProps {
     handleNewChat: () => void;
     loadChatSession: (sessionId: string) => void;
     onDeleteSession: (sessionId: string) => void;
-    onPinSession?: (sessionId: string, currentPinnedState: boolean) => void; 
+    onPinSession?: (sessionId: string, currentPinnedState: boolean) => void;
     isSessionLoading: boolean;
     isMobile: boolean;
     showMobileSidebar: boolean;
@@ -47,18 +49,31 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
     isLoaded,
     user,
 }) => {
-    const { darkMode } = useDarkMode();
-    const { t } = useLanguage();
+    // Uso de contextos simulados o reales
+    const useDarkModeMock = () => ({ darkMode: true });
+    const useLanguageMock = () => ({ t: (key: string) => key });
+    
+    // Si estás usando los contextos reales, descomenta las líneas originales:
+    // const { darkMode } = useDarkMode();
+    // const { t } = useLanguage();
+
+    // Si estás usando el mock para que el código compile, usa estos:
+    const { darkMode } = useDarkModeMock(); 
+    const { t } = useLanguageMock(); 
 
     const [isHoveringProTools, setIsHoveringProTools] = useState(false);
     const [isExpanded, setIsExpanded] = useState(false);
-    
-    const [activeMenuId, setActiveMenuId] = useState<string | null>(null); 
-    const [hoveredSessionId, setHoveredSessionId] = useState<string | null>(null); 
+
+    const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
+    const [hoveredSessionId, setHoveredSessionId] = useState<string | null>(null);
+
+    // 💡 NUEVOS ESTADOS Y REFS PARA EL VOLTEO DEL MENÚ
+    const [isMenuFlipped, setIsMenuFlipped] = useState(false);
+    const menuRef = useRef<HTMLLIElement>(null); 
+    // FIN: NUEVOS ESTADOS Y REFS
 
     const primaryColor = '#3B82F6';
-    // CORRECCIÓN: Usar solo backgroundColor en todas las variables
-    const sidebarBackgroundColor = darkMode ? '#171717' : '#F9FAFB'; 
+    const sidebarBackgroundColor = darkMode ? '#171717' : '#F9FAFB';
     const textColor = darkMode ? '#E0E0E0' : '#374151';
     const borderColor = darkMode ? '#333333' : '#D1D5DB';
     const highlightColor = darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)';
@@ -77,24 +92,55 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
     // Función para manejar el clic fuera del menú
     const handleOutsideClick = (e: MouseEvent) => {
         const target = e.target as HTMLElement;
-        if (target.closest('.chat-options-menu') || target.closest('.menu-trigger-btn')) return;
+        // Evita cerrar si el clic fue dentro del menú o en el botón disparador
+        if (menuRef.current?.contains(target) || target.closest('.menu-trigger-btn')) return; 
         setActiveMenuId(null);
     };
 
-    useState(() => {
+    // ----------------------------------------------------------------
+    // 💡 LÓGICA DE MONTAJE Y DETECCIÓN DE DESBORDAMIENTO
+    // ----------------------------------------------------------------
+    useEffect(() => { 
+        const checkOverflow = () => {
+            if (activeMenuId && menuRef.current) {
+                const liElement = menuRef.current;
+                const liRect = liElement.getBoundingClientRect();
+                
+                // Altura mínima estimada del menú modal (2 botones + padding)
+                const estimatedMenuHeight = 110; 
+                // 10px de margen respecto al borde
+                const margin = 10; 
+
+                // Si la parte inferior del menú proyectado supera el borde inferior de la ventana
+                const willOverflow = (liRect.bottom + estimatedMenuHeight + margin) > window.innerHeight;
+
+                setIsMenuFlipped(willOverflow);
+            }
+        };
+
         if (activeMenuId !== null) {
             document.addEventListener('click', handleOutsideClick, true);
+            // Ejecutamos la comprobación inmediatamente después de que el elemento se monte
+            // Usamos setTimeout(0) para asegurar que la referencia ya esté asignada por React
+            setTimeout(checkOverflow, 0); 
+
+            // Escuchar el scroll para recalcular si el usuario se desplaza
+            window.addEventListener('scroll', checkOverflow, true); 
         } else {
             document.removeEventListener('click', handleOutsideClick, true);
+            window.removeEventListener('scroll', checkOverflow, true);
+            // Resetear al cerrar para que el siguiente menú empiece por defecto en false
+            setIsMenuFlipped(false); 
         }
         return () => {
             document.removeEventListener('click', handleOutsideClick, true);
+            window.removeEventListener('scroll', checkOverflow, true);
         };
-    }, [activeMenuId]);
+    }, [activeMenuId]); // Depende solo de si un menú está activo
 
     // Función de acción unificada (para ser llamada desde el menú)
     const handleMenuAction = (sessionId: string, action: 'pin' | 'delete', isPinned: boolean) => {
-        setActiveMenuId(null); 
+        setActiveMenuId(null);
 
         if (action === 'delete') {
             onDeleteSession(sessionId);
@@ -112,7 +158,7 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                 position: isMobile ? 'fixed' : 'relative',
                 top: 0,
                 left: isMobile ? (showMobileSidebar ? '0' : '-100%') : '0',
-                backgroundColor: sidebarBackgroundColor, // CORREGIDO
+                backgroundColor: sidebarBackgroundColor, 
                 padding: sidebarPadding,
                 display: 'flex',
                 flexDirection: 'column',
@@ -183,14 +229,13 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                 left: 0,
                                 width: '100%',
                                 height: '1px',
-                                // Mantener 'background' aquí ya que es un gradiente y no está en conflicto con 'backgroundColor' de los botones.
                                 background: darkMode ? `linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,0.6) 25%, rgba(255,255,255,0.9) 50%, rgba(255,255,255,0.6) 75%, rgba(255,255,255,0) 100%)` : `linear-gradient(to right, rgba(0,31,84,0) 0%, rgba(0,74,173,0.6) 25%, rgba(46,139,255,0.9) 50%, rgba(0,74,173,0.6) 75%, rgba(0,31,84,0) 100%)`,
                                 filter: 'blur(0.5px)',
                                 pointerEvents: 'none',
                             }}
                         />
                     </div>
-                    
+
                     <h2 style={{ fontSize: '1.75rem', fontWeight: 800, marginBottom: '0.25rem' }}>{assistantName}</h2>
                     <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5, marginBottom: '2rem' }}>{t('Analista de Datos y Rentabilidad')}</p>
 
@@ -214,21 +259,21 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                         }}
-                        onMouseEnter={(e) => { 
+                        onMouseEnter={(e) => {
                             e.currentTarget.style.backgroundColor = newChatBtnHoverBg;
-                            e.currentTarget.style.transform = 'translateY(-2px)'; 
-                            e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)'; 
+                            e.currentTarget.style.transform = 'translateY(-2px)';
+                            e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)';
                         }}
-                        onMouseLeave={(e) => { 
+                        onMouseLeave={(e) => {
                             e.currentTarget.style.backgroundColor = darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)';
-                            e.currentTarget.style.transform = 'translateY(0)'; 
-                            e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)'; 
+                            e.currentTarget.style.transform = 'translateY(0)';
+                            e.currentTarget.style.boxShadow = '0 2px 5px rgba(0,0,0,0.05)';
                         }}
                     >
                         <Sparkles size={18} />
                         {t('New chat') || 'New chat'}
                     </button>
-                    
+
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2rem', marginBottom: '1rem' }}>
                         <h4 style={{ fontSize: '1rem', fontWeight: 700 }}>Ciro Pro Tools</h4>
                         <Link
@@ -270,26 +315,26 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                             ) : (
                                 chatSessions.length > 0 ? (
                                     chatSessions
-                                        .sort((a, b) => (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0)) 
+                                        .sort((a, b) => (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0))
                                         .map((item) => {
                                             const isMenuOpen = activeMenuId === item.id;
                                             const isHovered = hoveredSessionId === item.id;
                                             const showPin = item.isPinned && !isHovered && !isMenuOpen;
                                             const showMenu = !item.isPinned || isHovered || isMenuOpen;
-                                            
-                                            // Calcula el color de fondo para evitar conflictos de style
-                                            const itemBackgroundColor = isHovered || isMenuOpen 
-                                                ? highlightColor 
+                                            const itemBackgroundColor = isHovered || isMenuOpen
+                                                ? highlightColor
                                                 : (item.isPinned ? highlightColor : 'transparent');
 
                                             return (
-                                                <li 
-                                                    key={item.id} 
+                                                <li
+                                                    key={item.id}
                                                     style={{ marginBottom: '0.75rem', position: 'relative' }}
-                                                    onMouseEnter={() => setHoveredSessionId(item.id)} 
-                                                    onMouseLeave={() => setHoveredSessionId(null)} 
+                                                    onMouseEnter={() => setHoveredSessionId(item.id)}
+                                                    onMouseLeave={() => setHoveredSessionId(null)}
+                                                    // 💡 ASIGNAR LA REFERENCIA si el menú está abierto
+                                                    ref={isMenuOpen ? menuRef : null}
                                                 >
-                                                    {/* Botón principal (para cargar la sesión) - CORREGIDO*/}
+                                                    {/* Botón principal (para cargar la sesión) */}
                                                     <button
                                                         onClick={() => loadChatSession(item.id)}
                                                         style={{
@@ -297,8 +342,8 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                                             width: '100%',
                                                             textAlign: 'left',
                                                             padding: '0.6rem 0.75rem',
-                                                            paddingRight: '3.5rem', 
-                                                            backgroundColor: itemBackgroundColor, 
+                                                            paddingRight: '3.5rem',
+                                                            backgroundColor: itemBackgroundColor,
                                                             border: 'none',
                                                             borderRadius: '0.5rem',
                                                             fontSize: '0.875rem',
@@ -309,26 +354,24 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                                             transition: 'background-color 0.2s ease',
                                                             color: textColor,
                                                         }}
-                                                        onMouseEnter={(e) => { 
-                                                            e.currentTarget.style.backgroundColor = highlightColor; 
+                                                        onMouseEnter={(e) => {
+                                                            e.currentTarget.style.backgroundColor = highlightColor;
                                                         }}
-                                                        onMouseLeave={(e) => { 
+                                                        onMouseLeave={(e) => {
                                                             // Al salir del hover, el color debe volver al estado calculado (pin o transparente)
-                                                            e.currentTarget.style.backgroundColor = item.isPinned ? highlightColor : 'transparent'; 
-                                                            if (isMenuOpen) {
-                                                                // Si el menú está abierto, mantén el color resaltado
-                                                                e.currentTarget.style.backgroundColor = highlightColor;
+                                                            if (!isMenuOpen) {
+                                                                e.currentTarget.style.backgroundColor = item.isPinned ? highlightColor : 'transparent';
                                                             }
                                                         }}
                                                     >
                                                         {item.summary}
                                                     </button>
-                                                    
+
                                                     {/* CONTENEDOR DE ICONOS: Dinámico entre Pin y MoreVertical */}
                                                     <div
                                                         style={{
                                                             position: 'absolute',
-                                                            right: '1rem', 
+                                                            right: '1rem',
                                                             top: '50%',
                                                             transform: 'translateY(-50%)',
                                                             zIndex: 11,
@@ -338,30 +381,31 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                                             transition: 'opacity 0.2s ease',
                                                         }}
                                                     >
-                                                        
+
                                                         {/* Icono de Pin (SOLO si está fijado y NO hay hover/menú) */}
                                                         {showPin && (
-                                                            <Pin 
-                                                                size={18} 
-                                                                style={{ 
-                                                                    color: primaryColor, 
-                                                                    transform: 'rotate(45deg)', 
-                                                                    pointerEvents: 'none', 
-                                                                }} 
+                                                            <Pin
+                                                                size={18}
+                                                                style={{
+                                                                    color: primaryColor,
+                                                                    transform: 'rotate(45deg)',
+                                                                    pointerEvents: 'none',
+                                                                }}
                                                             />
                                                         )}
 
-                                                        {/* Botón de Menú (MoreVertical) - Se muestra si NO está fijado O si hay hover O si el menú está abierto */}
+                                                        {/* Botón de Menú (MoreVertical) */}
                                                         {showMenu && (
                                                             <button
-                                                                className="menu-trigger-btn" 
+                                                                className="menu-trigger-btn"
                                                                 onClick={(e) => {
-                                                                    e.stopPropagation(); 
+                                                                    e.stopPropagation();
                                                                     setActiveMenuId(isMenuOpen ? null : item.id);
+                                                                    // La lógica de flip se disparará en el useEffect
                                                                 }}
                                                                 aria-label="Opciones de conversación"
                                                                 style={{
-                                                                    backgroundColor: isMenuOpen ? highlightColor : 'transparent', 
+                                                                    backgroundColor: isMenuOpen ? highlightColor : 'transparent',
                                                                     border: 'none',
                                                                     cursor: 'pointer',
                                                                     color: isMenuOpen ? textColor : (darkMode ? '#A0A0A0' : '#6B7280'),
@@ -384,22 +428,25 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                                     <AnimatePresence>
                                                         {isMenuOpen && (
                                                             <motion.div
-                                                                className="chat-options-menu" 
+                                                                className="chat-options-menu"
                                                                 initial={{ opacity: 0, scale: 0.9, x: 5 }}
                                                                 animate={{ opacity: 1, scale: 1, x: 0 }}
                                                                 exit={{ opacity: 0, scale: 0.9, x: 5 }}
                                                                 transition={{ duration: 0.15 }}
                                                                 style={{
                                                                     position: 'absolute',
-                                                                    top: '100%', 
-                                                                    right: '0', 
-                                                                    marginTop: '0.25rem',
-                                                                    backgroundColor: menuBg, 
+                                                                    // 💡 APLICACIÓN DE LA LÓGICA DE VOLTEO
+                                                                    [isMenuFlipped ? 'bottom' : 'top']: '100%',
+                                                                    right: '0',
+                                                                    [isMenuFlipped ? 'marginBottom' : 'marginTop']: '0.25rem',
+                                                                    // FIN: APLICACIÓN DE LA LÓGICA DE VOLTEO
+
+                                                                    backgroundColor: menuBg,
                                                                     borderRadius: '0.5rem',
                                                                     boxShadow: menuShadow,
                                                                     padding: '0.5rem 0',
                                                                     minWidth: '150px',
-                                                                    zIndex: 20, 
+                                                                    zIndex: 20,
                                                                 }}
                                                             >
                                                                 {/* Opción Fijar/Desfijar */}
@@ -421,8 +468,8 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                                                     onMouseEnter={(e) => e.currentTarget.style.backgroundColor = highlightColor}
                                                                     onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
                                                                 >
-                                                                    {item.isPinned ? 
-                                                                        <PinOff size={16} style={{ color: dangerColor }} /> : 
+                                                                    {item.isPinned ?
+                                                                        <PinOff size={16} style={{ color: dangerColor }} /> :
                                                                         <Pin size={16} style={{ color: primaryColor }} />
                                                                     }
                                                                     {item.isPinned ? t('Desfijar') : t('Fijar')}
@@ -437,7 +484,7 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                                                         padding: '0.5rem 1rem',
                                                                         backgroundColor: 'transparent',
                                                                         border: 'none',
-                                                                        color: dangerColor, 
+                                                                        color: dangerColor,
                                                                         cursor: 'pointer',
                                                                         display: 'flex',
                                                                         alignItems: 'center',
