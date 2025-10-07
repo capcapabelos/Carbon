@@ -323,7 +323,11 @@ export async function POST(req: NextRequest) {
     console.log(`🧠 Análisis del Contexto: [${currentQuerySummary}]`);
     
     let systemPromptContent: string;
-    const intent = await detectCiroIntent(effectivePrompt, true);
+    // ❌ LÍNEA A CORREGIR: USABA effectivePrompt
+    // const intent = await detectCiroIntent(effectivePrompt, true);
+    
+    // ✅ CORRECCIÓN APLICADA: Usamos el resumen de contexto para la detección de intención
+    const intent = await detectCiroIntent(currentQuerySummary, true);
     
 
     // ⭐ Lógica para usar el prompt modular
@@ -365,7 +369,8 @@ export async function POST(req: NextRequest) {
 
         let toolsToSend: Tool[] = [];
         if (intent.intent === 'tool_call') {
-            toolsToSend = await intelligentToolSelector(currentQuerySummary, userId);
+            // Nota: Aquí se usa currentQuerySummary para seleccionar la herramienta, lo cual es correcto.
+            toolsToSend = await intelligentToolSelector(currentQuerySummary, userId); 
         }
         
         try {

@@ -112,19 +112,44 @@ const extractYoutubeId = (content: string): string | null => {
 // ====================================================================================================
 
 /**
- * Extrae la URL del tag Markdown de IMAGEN y elimina el tag del contenido.
+ * ⭐⭐ FUNCIÓN MEJORADA ⭐⭐
+ * Extrae la URL del tag Markdown de IMAGEN o una URL directa con extensión de imagen,
+ * y elimina el tag/URL del contenido.
  */
 const extractImageUrlAndCleanContent = (content: string): { cleanedContent: string; imageUrl: string | null; } => {
-    // Regex para encontrar el patrón de imagen Markdown: ![alt](url)
+    let imageUrl: string | null = null;
+    let cleanedContent: string = content;
+
+    // 1. Intentar encontrar el patrón de imagen Markdown: ![alt](url)
     const imageMarkdownRegex = /!\[.*?\]\((https?:\/\/[^\s)]+)\)/;
-    const match = content.match(imageMarkdownRegex);
+    let match = content.match(imageMarkdownRegex);
 
     if (match && match[1]) {
-        const imageUrl = match[1];
-        const cleanedContent = content.replace(imageMarkdownRegex, '').trim();
+        // Éxito: Encontró la imagen en formato Markdown
+        imageUrl = match[1];
+        cleanedContent = content.replace(imageMarkdownRegex, '').trim();
         return { cleanedContent, imageUrl };
     }
 
+    // 2. Fallback: Si no se encuentra Markdown, buscar URL directa de imagen
+    // Busca cualquier URL que termine en .png, .jpg, .jpeg, .gif, .webp, .bmp, .svg
+    const directImageUrlRegex = /(https?:\/\/[^\s)]+\.(?:png|jpe?g|gif|webp|bmp|svg))/gi; // La 'g' es importante para reemplazar TODAS las coincidencias
+    const directMatches = [...content.matchAll(directImageUrlRegex)];
+
+    if (directMatches.length > 0) {
+        // Usamos la primera URL encontrada para la imagen
+        imageUrl = directMatches[0][1]; 
+        
+        // Eliminamos todas las URLs directas encontradas del contenido
+        cleanedContent = content.replace(directImageUrlRegex, '').trim(); 
+        
+        // Limpiamos espacios extra después de la eliminación
+        cleanedContent = cleanedContent.replace(/\s{2,}/g, ' ').trim(); 
+
+        return { cleanedContent, imageUrl };
+    }
+
+    // Falla: No se encontró imagen ni en Markdown ni como URL directa.
     return { cleanedContent: content, imageUrl: null };
 }
 
@@ -489,7 +514,7 @@ export default function ChatCiro({
                                                             fontSize: '0.9rem',
                                                             minWidth: 0, 
                                                             width: '100%',
-                                                        }}>
+                                                            }}>
                                                             <ImageNext 
                                                                 src={logoSrc} 
                                                                 alt="Icono de archivo" 
@@ -503,7 +528,7 @@ export default function ChatCiro({
                                                                 whiteSpace: 'nowrap',
                                                                 minWidth: '0%', 
                                                                 flexGrow: 1, 
-                                                            }}>
+                                                                }}>
                                                                 {attachment.name}
                                                             </span>
                                                         </div>
@@ -519,7 +544,7 @@ export default function ChatCiro({
                                     </div>
                                 )}
                                 
-                                {/* Bloque de Renderizado de Imagen Generada (Asistente) (SIN CAMBIOS) */}
+                                {/* Bloque de Renderizado de Imagen Generada (Asistente) */}
                                 {isAssistantMessage && imageUrl && (
                                     <div 
                                         style={{ 
@@ -528,9 +553,9 @@ export default function ChatCiro({
                                             height: 'auto',
                                             padding: '0.5rem 0',
                                             alignSelf: 'flex-start',
-                                            cursor: 'pointer'
+                                            cursor: 'pointer' // Asegura que el cursor indique que es cliqueable
                                         }}
-                                        onClick={() => setSelectedImage(imageUrl)}
+                                        onClick={() => setSelectedImage(imageUrl)} // ESTO ACTIVA LA VISTA PREVIA
                                     >
                                         <ImageNext 
                                             src={imageUrl} 
