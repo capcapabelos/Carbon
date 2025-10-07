@@ -3,17 +3,24 @@ import type { NextConfig } from "next";
 
 // Define el dominio de DALL-E/Azure Blob Storage
 const DALL_E_IMAGE_HOST = 'oaidalleapiprodscus.blob.core.windows.net';
+// ⭐ NUEVOS DOMINIOS CRÍTICOS PARA YOUTUBE Y GOOGLE
+const YOUTUBE_HOSTS = 'https://www.youtube.com https://youtube.com https://youtu.be';
+const EMBED_HOSTS = 'https://www.youtube.com https://youtube.com'; // Necesario para iframes
+const YOUTUBE_IMAGE_HOSTS = 'https://i.ytimg.com https://yt3.ggpht.com'; // Para miniaturas
 
 const nextConfig: NextConfig = {
-    // 1. AÑADIR LA CONFIGURACIÓN DE DOMINIOS PARA next/image
+    // 1. AÑADIR LA CONFIGURACIÓN DE DOMINIOS PARA next/image (si usas ImageNext para miniaturas)
     images: {
         domains: [
             DALL_E_IMAGE_HOST,
-            // Agrega otros hosts de imágenes externos si los tienes (ej: 'lh3.googleusercontent.com')
-            'cdn.shopify.com', // Ya lo usas en el CSP
-            '*.clerk.accounts.dev', // Ya lo usas en el CSP
-            '*.clerk.com', // Ya lo usas en el CSP
-            'clerk.storely.ai', // Ya lo usas en el CSP
+            'cdn.shopify.com',
+            '*.clerk.accounts.dev',
+            '*.clerk.com',
+            'clerk.storely.ai',
+            // ⭐ AÑADIR HOSTS DE IMÁGENES DE YOUTUBE/GOOGLE
+            'i.ytimg.com', 
+            'yt3.ggpht.com',
+            'i.vimeocdn.com' // Un dominio común si se consideran otros videos
         ],
     },
     
@@ -36,9 +43,9 @@ const nextConfig: NextConfig = {
                                 process.env.NODE_ENV === "development" ? "'unsafe-eval'" : ""
                             };
                             connect-src 'self' https://www.googleapis.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://drive.google.com https://accounts.google.com;
-                            frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://docs.google.com https://*.googleusercontent.com;
+                            frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://docs.google.com https://*.googleusercontent.com ${EMBED_HOSTS};
                             frame-ancestors https://admin.shopify.com https://*.myshopify.com;
-                            img-src 'self' data: blob: https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://oaidalleapiprodscus.blob.core.windows.net;
+                            img-src 'self' data: blob: https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://oaidalleapiprodscus.blob.core.windows.net ${YOUTUBE_IMAGE_HOSTS};
                             style-src 'self' 'unsafe-inline';
                             font-src 'self';
                             object-src 'none';

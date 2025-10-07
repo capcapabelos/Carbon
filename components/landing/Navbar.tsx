@@ -20,11 +20,31 @@ export default function NewNavbar() {
 
   // The specified mist color (now applied to the new button color)
   const getStartedButtonMist = 'rgba(255, 255, 200, 0.35)';
+  
+  // COLORES DORADOS MÁS CLAROS para 'ly'
+  const startGold = '#DAA520'; // Goldenrod (Brillante)
+  const endGold = '#FFD700';   // Gold (Más claro y vibrante)
 
   return (
     <header className="navbar">
       <Link href="/">
-        <span className="logo">Storely</span>
+        <span className="logo">
+          <span className="logo-store">Store</span>
+          {/* CORRECCIÓN: Se reemplaza 'background' por 'backgroundImage' para evitar el conflicto. */}
+          <span 
+            className="logo-ly" 
+            style={{ 
+              // Se usa backgroundImage en lugar de background para ser más específico
+              backgroundImage: `linear-gradient(to right, ${startGold}, ${endGold})`, 
+              WebkitBackgroundClip: 'text',
+              WebkitTextFillColor: 'transparent',
+              backgroundClip: 'text',
+              textFillColor: 'transparent',
+            }}
+          >
+            ly
+          </span>
+        </span>
       </Link>
 
       <button
@@ -133,6 +153,21 @@ export default function NewNavbar() {
           text-decoration: none;
           letter-spacing: -1px;
           display: inline-block;
+          /* Corrección de la "y" cortada: Añadimos un pequeño padding al contenedor del logo para dar espacio */
+          padding-bottom: 3px; 
+        }
+        
+        .logo-store {
+          color: #fff; /* Explicitly ensure 'Store' is white */
+        }
+        
+        .logo-ly {
+          /* El gradiente se aplica inline */
+          display: inline;
+          font-weight: inherit; /* Maintain the bold style */
+          font-size: inherit; /* Maintain the font size */
+          /* Corrección de la "y" cortada: Se añade un pequeño padding a la derecha */
+          padding-right: 2px;
         }
 
         .nav-desktop {

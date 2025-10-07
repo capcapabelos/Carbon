@@ -35,22 +35,22 @@ async function findBestTools(userQuery: string, userId: string): Promise<Tool[]>
     try {
         // ⭐ PROMPT CORREGIDO: Extraer la acción principal con FIDELIDAD ABSOLUTA
         const actionExtractionPrompt = `
-    Basándote en el siguiente texto, extrae **la acción principal y más específica** que el usuario desea realizar.
+ **REGLAS CRÍTICAS DE FIDELIDAD:**
+    1. Sé extremadamente **conciso, directo e imperativo**, comenzando con un verbo de acción.
+    2. Es fundamental que **MANTENGAS la FIDELIDAD absoluta** a la intención funcional y a **TODOS** los parámetros críticos explícitos (ej. IDs, correos electrónicos, nombres, roles o fechas exactas).
+    3. **MÁXIMA PRIORIDAD: INCLUYE SIEMPRE Y DE FORMA EXPLÍCITA EN LA ACCIÓN las palabras clave funcionales como "internet" o "web"** si el texto original las menciona o si la acción implica claramente una búsqueda de información externa o actual. Esta regla **NO ES NEGOCIABLE**.
+    4. **NO REEMPLACES** valores específicos (como 'juan@ejemplo.com' o el ID '1NX6l...') por frases genéricas (ej. 'un correo electrónico' o 'el ID del archivo').
 
-    **REGLAS CRÍTICAS DE FIDELIDAD:** 1. Sé extremadamente conciso, directo e imperativo, comenzando con un verbo de acción.
-    2. Es fundamental que **MANTENGAS la FIDELIDAD absoluta** a la intención funcional y a **TODOS** los parámetros críticos explícitos (ej. IDs, correos electrónicos, nombres, roles o fechas exactas).
-    3. **NO REEMPLACES** valores específicos (como 'juan@ejemplo.com' o el ID '1NX6l...') por frases genéricas (ej. 'un correo electrónico' o 'el ID del archivo').
-
-    La respuesta debe ser una frase de acción corta, **extremadamente precisa** y sin explicaciones, contexto adicional o preámbulos.
-    
-    Texto: "${userQuery}"
-    
-    Ejemplo (Fidelidad de Parámetros): Si el texto contiene "...compartir con lunacorunaspain@gmail.com", la Acción debe contener explícitamente "compartir con lunacorunaspain@gmail.com".
-    Ejemplo (Precisión): "lista las ventas de este mes con IVA" -> "listar las ventas de este mes con IVA".
-    Ejemplo (Borrador): Si el texto es "crea un borrador de correo", la Acción debe ser "crear un borrador de correo".
-    
-    Acción:
-`;
+    La respuesta debe ser una frase de acción corta, **extremadamente precisa** y sin explicaciones, contexto adicional o preámbulos.
+    
+    Texto: "${userQuery}"
+    
+    Ejemplo (Fidelidad de Parámetros): Si el texto contiene "...compartir con lunacorunaspain@gmail.com", la Acción debe contener explícitamente "compartir con lunacorunaspain@gmail.com".
+    Ejemplo (Búsqueda en Internet): **"Busca en internet..."** -> **"buscar en internet ..."**.
+    Ejemplo (Precisión): "lista las ventas de este mes con IVA" -> "listar las ventas de este mes con IVA".
+    Ejemplo (Borrador): Si el texto es "crea un borrador de correo", la Acción debe ser "crear un borrador de correo".
+    
+    Acción:`
 
         const actionQueryResponse = await askCoreAI({
             messages: [{ role: 'user', content: actionExtractionPrompt }],

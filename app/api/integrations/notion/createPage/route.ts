@@ -4,56 +4,53 @@ import { Client as NotionClient } from '@notionhq/client';
 
 // ⚠️ IMPORTANTE: ESTA ES UNA SIMULACIÓN. 
 // Usted debe usar o implementar un conversor de Markdown a la estructura JSON de bloques de Notion.
-// Un conversor real debe manejar # (h1), ## (h2), *, 1., **, etc.
 const markdownToNotionBlocks = (markdownText: string): any[] => {
-    if (!markdownText || markdownText.trim() === '') return [];
+    if (!markdownText || markdownText.trim() === '') return [];
 
-    // Lógica de conversión rudimentaria para demostración (REEMPLAZAR CON LÓGICA COMPLETA):
-    const trimmedText = markdownText.trim();
-    
-    // 1. Encabezados (H1, H2, H3)
-    if (trimmedText.startsWith('### ')) {
-        return [{
-            object: 'block',
-            type: 'heading_3',
-            heading_3: { rich_text: [{ type: 'text', text: { content: trimmedText.substring(4) } }] },
-        }];
-    }
-    if (trimmedText.startsWith('## ')) {
-        return [{
-            object: 'block',
-            type: 'heading_2',
-            heading_2: { rich_text: [{ type: 'text', text: { content: trimmedText.substring(3) } }] },
-        }];
-    }
-    if (trimmedText.startsWith('# ')) {
-        return [{
-            object: 'block',
-            type: 'heading_1',
-            heading_1: { rich_text: [{ type: 'text', text: { content: trimmedText.substring(2) } }] },
-        }];
-    }
-    // 2. Listas con viñetas
-    if (trimmedText.startsWith('* ') || trimmedText.startsWith('- ')) {
-        return [{
-            object: 'block',
-            type: 'bulleted_list_item',
-            bulleted_list_item: { rich_text: [{ type: 'text', text: { content: trimmedText.substring(2) } }] },
-        }];
-    }
-    // 3. Párrafo por defecto (maneja negritas/cursivas simples, si el ML las genera como Rich Text)
-    return [{
-        object: 'block',
-        type: 'paragraph',
-        paragraph: { 
-            // NOTA: Para Markdown de negritas/cursivas DENTRO del texto, 
-            // necesitará una librería de conversión (ej: remark) para procesar rich_text.
-            rich_text: [{ 
-                type: 'text', 
-                text: { content: trimmedText } 
-            }], 
-        },
-    }];
+    // Lógica de conversión rudimentaria para demostración (REEMPLAZAR CON LÓGICA COMPLETA):
+    const trimmedText = markdownText.trim();
+    
+    // 1. Encabezados (H1, H2, H3)
+    if (trimmedText.startsWith('### ')) {
+        return [{
+            object: 'block',
+            type: 'heading_3',
+            heading_3: { rich_text: [{ type: 'text', text: { content: trimmedText.substring(4) } }] },
+        }];
+    }
+    if (trimmedText.startsWith('## ')) {
+        return [{
+            object: 'block',
+            type: 'heading_2',
+            heading_2: { rich_text: [{ type: 'text', text: { content: trimmedText.substring(3) } }] },
+        }];
+    }
+    if (trimmedText.startsWith('# ')) {
+        return [{
+            object: 'block',
+            type: 'heading_1',
+            heading_1: { rich_text: [{ type: 'text', text: { content: trimmedText.substring(2) } }] },
+        }];
+    }
+    // 2. Listas con viñetas
+    if (trimmedText.startsWith('* ') || trimmedText.startsWith('- ')) {
+        return [{
+            object: 'block',
+            type: 'bulleted_list_item',
+            bulleted_list_item: { rich_text: [{ type: 'text', text: { content: trimmedText.substring(2) } }] },
+        }];
+    }
+    // 3. Párrafo por defecto (maneja negritas/cursivas simples, si el ML las genera como Rich Text)
+    return [{
+        object: 'block',
+        type: 'paragraph',
+        paragraph: { 
+            rich_text: [{ 
+                type: 'text', 
+                text: { content: trimmedText } 
+            }], 
+        },
+    }];
 };
 
 
@@ -63,17 +60,17 @@ export async function POST(req: Request) {
     return NextResponse.json({ status: "error", message: "User ID missing" }, { status: 401 });
   }
 
+  // Aseguramos que parent_id puede ser null o undefined al desestructurar.
   const { title, content, parent_id, is_database_item = false, properties } = await req.json();
 
   if (!title || typeof title !== 'string' || title.trim() === '') {
     return NextResponse.json({ status: "error", message: "The page title is required." }, { status: 400 });
   }
-  
-  // 1. NORMALIZACIÓN DEL CONTENIDO: 
-  // Aseguramos que contentArray sea un array de strings, eliminando entradas vacías.
-  const contentArray: string[] = Array.isArray(content) 
-    ? content.filter(item => typeof item === 'string' && item.trim() !== '')
-    : (content && typeof content === 'string' ? [content] : []);
+  
+  // 1. NORMALIZACIÓN DEL CONTENIDO: 
+  const contentArray: string[] = Array.isArray(content) 
+    ? content.filter(item => typeof item === 'string' && item.trim() !== '')
+    : (content && typeof content === 'string' ? [content] : []);
 
 
   try {
@@ -94,24 +91,31 @@ export async function POST(req: Request) {
     });
 
     let parent: any;
-    if (parent_id) {
+    // 🔑 MEJORA CLAVE: Manejo del parent_id para permitir páginas raíz
+    if (parent_id && parent_id !== 'null') {
+      // Si se proporciona un ID, se crea una subpágina o un elemento de base de datos
       if (is_database_item) {
         parent = { database_id: parent_id };
       } else {
         parent = { page_id: parent_id };
       }
     } else {
-        return NextResponse.json({ status: "error", message: "To create a page in Notion, I need the ID of the parent page or database. Please specify where you want to create it." }, { status: 400 });
+      // Si NO se proporciona un ID, se crea una página en la raíz del espacio de trabajo
+      parent = { 
+        type: "workspace", 
+        workspace: true 
+      };
+      console.log("Creating page at workspace root level as parent_id was not provided.");
     }
+    // ---------------------------------------------------------------------------------
 
-    // 2. CONVERSIÓN A BLOQUES DE NOTION: 
-    // Usamos flatMap con el conversor para crear un array de bloques.
-    // flatMap es útil si un solo string de Markdown puede generar múltiples bloques (ej. una lista larga).
+
+    // 2. CONVERSIÓN A BLOQUES DE NOTION: 
     const children = contentArray.flatMap(markdownText => markdownToNotionBlocks(markdownText)); 
 
 
     const createPagePayload: any = {
-      parent: parent,
+      parent: parent, // El objeto 'parent' ahora está garantizado
       properties: {
         title: [
           {
@@ -124,7 +128,7 @@ export async function POST(req: Request) {
       children: children, // ✅ Usamos el array de bloques convertidos y formateados
     };
 
-    // ... (Lógica para manejar propiedades y items de base de datos)
+    // ... (Lógica para manejar propiedades y items de base de datos)
     if (is_database_item && properties) {
         createPagePayload.properties = properties;
     } else if (properties) {
@@ -134,14 +138,13 @@ export async function POST(req: Request) {
     if (is_database_item && properties && properties.title) {
         createPagePayload.properties.title = properties.title;
     }
-    // -----------------------------------------------------------------
+    // -----------------------------------------------------------------
 
     const response = await notion.pages.create(createPagePayload);
 
     console.log(`Notion page "${title}" created successfully for user ${userId}. ID: ${response.id}`);
 
-    // ⭐ SURGICAL CORRECTION: Build the page URL directly using the ID.
-    // The public Notion URL always follows this pattern.
+    // ⭐ CORRECCIÓN QUIRÚRGICA: Construir la URL de la página
     const pageUrl = `https://www.notion.so/${response.id.replace(/-/g, '')}`;
 
 

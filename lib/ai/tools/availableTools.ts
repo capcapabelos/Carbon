@@ -720,7 +720,7 @@ export const createNotionPageTool: Tool = {
                     description: "El ID de la base de datos o página padre donde se creará la nueva página. Si no lo tienes, debes preguntar al usuario."
                 },
             },
-            required: ["title", "parent_id", "content"]
+            required: ["title", "content"]
         }
     }
 };
@@ -738,11 +738,12 @@ export const updateNotionPageTool: Tool = {
       properties: {
         page_id: {
           type: "string",
-          description: "El ID de la página de Notion a actualizar."
+          // MEJORA ENFOCADA EN EL LLM: Instrucción estricta para extraer el UUID y confianza en el backend.
+          description: "El ID de la página de Notion a actualizar. **DEBE SER el UUID puro de 32 caracteres** (sin el nombre de la página). Si el usuario proporciona la URL completa (ej: https://www.notion.so/Nombre-ID_UUID), **DEBES** extraer la parte del ID y asignarla a este campo. El backend limpiará el formato si es necesario."
         },
         new_content: {
           type: "string",
-          description: "El nuevo contenido en formato Markdown o texto plano para la página. Sobrescribirá o se añadirá al contenido existente según la implementación. Opcional."
+          description: "El nuevo contenido en formato Markdown o texto plano para la página. Se **añadirá** (append) al final del contenido existente. Opcional."
         },
         properties_to_update: {
           type: "object",
@@ -2050,7 +2051,7 @@ export const internetSearchTool: Tool = {
   function: {
     name: "internetSearchTool",
     category: "utility:search",
-    description: "HERRAMIENTA EXCLUSIVA PARA BÚSQUEDA EN INTERNET. Realiza una búsqueda en la web para obtener información actualizada o específica. Se activa únicamente con instrucciones que soliciten una búsqueda directa, como 'busca en internet', 'busca en la web', 'qué es' o 'dime los últimos datos sobre'.",
+    description: "HERRAMIENTA PRIMARIA Y OBLIGATORIA** para obtener/encontrar **información externa, en tiempo real o datos actuales** que requieran buscar en la web. **Priorizar ESTA herramienta** sobre cualquier otra para consultas fácticas o de actualidad.", // OPTIMIZACIÓN 2: Descripción con alta prioridad",
     parameters: {
       type: "object",
       properties: {
@@ -2302,7 +2303,7 @@ export const allAvailableTools: Tool[] = [
   shareGoogleDriveFileTool, //✅ se necesita id
   createGoogleDriveFolderTool, //✅ 
   getGoogleDriveFileDetailsTool,  //❌ ❌
-  createNotionPageTool,   //✅ falta pulido y video tutorial
+  createNotionPageTool,   //✅ falta pulido 
   updateNotionPageTool,  
   searchNotionTool,   
   getNotionPageContentTool,      

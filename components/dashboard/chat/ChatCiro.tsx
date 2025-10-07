@@ -87,7 +87,32 @@ const getLogoSrc = (mimeType: string, fileName: string): string | null => {
 // ====================================================================================================
 
 /**
- * Extrae la URL del tag Markdown y elimina el tag del contenido.
+ * Extrae el ID del video de YouTube a partir de una URL presente en el contenido.
+ */
+const extractYoutubeId = (content: string): string | null => {
+    // Regex para detectar URLs de YouTube (watch?v= o youtu.be/ o embed/)
+    const youtubeRegex = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e|embed)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i;
+    
+    // Regex para encontrar el patrón de link Markdown: [texto](link)
+    const markdownLinkRegex = /\[.*?\]\((https?:\/\/[^\s)]+)\)/;
+    
+    let urlToScan = content;
+
+    const markdownMatch = content.match(markdownLinkRegex);
+    if (markdownMatch && markdownMatch[1]) {
+        // Si hay un link Markdown, priorizamos el contenido del link para la búsqueda del ID
+        urlToScan = markdownMatch[1];
+    }
+    
+    const finalMatch = urlToScan.match(youtubeRegex);
+
+    // Devuelve el ID de 11 caracteres si se encuentra
+    return finalMatch && finalMatch[1].length === 11 ? finalMatch[1] : null;
+};
+// ====================================================================================================
+
+/**
+ * Extrae la URL del tag Markdown de IMAGEN y elimina el tag del contenido.
  */
 const extractImageUrlAndCleanContent = (content: string): { cleanedContent: string; imageUrl: string | null; } => {
     // Regex para encontrar el patrón de imagen Markdown: ![alt](url)
@@ -244,7 +269,7 @@ export default function ChatCiro({
         }}>
             <style dangerouslySetInnerHTML={{ __html: animationStyleTag }} />
 
-            {/* Bloque de renderizado de mensajes mapeados (SIN CAMBIOS) */}
+            {/* Bloque de renderizado de mensajes mapeados */}
             {!isInputCentered && messages.map((msg, i) => {
                 if (msg.isInternalSummary) {
                     return null;
@@ -385,7 +410,6 @@ export default function ChatCiro({
                                                         width: '100%',
                                                         display: 'flex',
                                                         justifyContent: 'flex-end',
-                                                        alignItems: 'center',
                                                         maxWidth: '250px'
                                                     }} 
                                                     onClick={() => { if (isImageForPreview && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}
@@ -478,7 +502,52 @@ export default function ChatCiro({
                                         />
                                     </div>
                                 )}
+                                
+                                {/* ⭐ Bloque de Renderizado de Video de YouTube (ASISTENTE) (NUEVO) */}
+                                {isAssistantMessage && (() => {
+                                    // Aseguramos que solo se intente con contenido string
+                                    if (typeof msg.content !== 'string') return null;
 
+                                    const youtubeId = extractYoutubeId(msg.content);
+                                    
+                                    if (youtubeId) {
+                                        // La URL de embed de YouTube
+                                        const embedUrl = `https://www.youtube.com/embed/${youtubeId}?rel=0&showinfo=0&autoplay=0`;
+                                        
+                                        return (
+                                            <div 
+                                                key={`youtube-embed-${i}`}
+                                                style={{
+                                                    position: 'relative', 
+                                                    paddingTop: '56.25%', // Relación de aspecto 16:9
+                                                    width: '100%', 
+                                                    maxWidth: '480px', // Limite el tamaño
+                                                    alignSelf: 'flex-start',
+                                                    borderRadius: '0.75rem',
+                                                    overflow: 'hidden',
+                                                    boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
+                                                }}
+                                            >
+                                                <iframe
+                                                    style={{
+                                                        position: 'absolute', 
+                                                        top: 0, 
+                                                        left: 0, 
+                                                        width: '100%', 
+                                                        height: '100%',
+                                                        border: 0 
+                                                    }}
+                                                    src={embedUrl}
+                                                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                                    allowFullScreen
+                                                    title="Embedded YouTube Video"
+                                                ></iframe>
+                                            </div>
+                                        );
+                                    }
+                                    return null; // No hay ID de YouTube
+                                })()}
+                                
                                 {/* Bloque de renderizado para mensajes efímeros y normales (con contenido limpio) (SIN CAMBIOS) */}
                                 {msg.isEphemeral ? (
                                     <div
@@ -622,7 +691,7 @@ export default function ChatCiro({
                             </motion.div>
                         </div>
                         
-                         {/* Contenido del streaming o la animación de carga (BLOQUE MODIFICADO) */}
+                           {/* Contenido del streaming o la animación de carga (BLOQUE MODIFICADO) */}
                         <div style={{
                             padding: '0',
                             background: 'transparent',
