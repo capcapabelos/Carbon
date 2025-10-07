@@ -37,6 +37,7 @@ export async function generateContextualSummary(
         1. Your analysis must be concise.
         2. Incorporate "Context Information" only if relevant to the "Latest User Query".
         3. The analysis must start with the main intent of the latest query.
+        3. **CRITICAL FIDELITY RULE:** When summarizing the user's main intent, you MUST preserve the **MODALITY or ACTION TYPE**. If the user explicitly asks to **"Search"**, **"Look up"**, or **"Generate"** etc, you must include that verb or its equivalent in the analysis. **DO NOT** convert an action (e.g., "Search for a recipe") into a general intent (e.g., "finding a recipe")
         4. Do not mention topics unrelated to the current message.
         5. Be helpful and accurate with the information you write.
         6. Delve into topics effectively, drawing intelligent and valuable conclusions.

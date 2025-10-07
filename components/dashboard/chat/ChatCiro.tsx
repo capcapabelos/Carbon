@@ -112,44 +112,19 @@ const extractYoutubeId = (content: string): string | null => {
 // ====================================================================================================
 
 /**
- * ⭐⭐ FUNCIÓN MEJORADA ⭐⭐
- * Extrae la URL del tag Markdown de IMAGEN o una URL directa con extensión de imagen,
- * y elimina el tag/URL del contenido.
+ * Extrae la URL del tag Markdown de IMAGEN y elimina el tag del contenido.
  */
 const extractImageUrlAndCleanContent = (content: string): { cleanedContent: string; imageUrl: string | null; } => {
-    let imageUrl: string | null = null;
-    let cleanedContent: string = content;
-
-    // 1. Intentar encontrar el patrón de imagen Markdown: ![alt](url)
+    // Regex para encontrar el patrón de imagen Markdown: ![alt](url)
     const imageMarkdownRegex = /!\[.*?\]\((https?:\/\/[^\s)]+)\)/;
-    let match = content.match(imageMarkdownRegex);
+    const match = content.match(imageMarkdownRegex);
 
     if (match && match[1]) {
-        // Éxito: Encontró la imagen en formato Markdown
-        imageUrl = match[1];
-        cleanedContent = content.replace(imageMarkdownRegex, '').trim();
+        const imageUrl = match[1];
+        const cleanedContent = content.replace(imageMarkdownRegex, '').trim();
         return { cleanedContent, imageUrl };
     }
 
-    // 2. Fallback: Si no se encuentra Markdown, buscar URL directa de imagen
-    // Busca cualquier URL que termine en .png, .jpg, .jpeg, .gif, .webp, .bmp, .svg
-    const directImageUrlRegex = /(https?:\/\/[^\s)]+\.(?:png|jpe?g|gif|webp|bmp|svg))/gi; // La 'g' es importante para reemplazar TODAS las coincidencias
-    const directMatches = [...content.matchAll(directImageUrlRegex)];
-
-    if (directMatches.length > 0) {
-        // Usamos la primera URL encontrada para la imagen
-        imageUrl = directMatches[0][1]; 
-        
-        // Eliminamos todas las URLs directas encontradas del contenido
-        cleanedContent = content.replace(directImageUrlRegex, '').trim(); 
-        
-        // Limpiamos espacios extra después de la eliminación
-        cleanedContent = cleanedContent.replace(/\s{2,}/g, ' ').trim(); 
-
-        return { cleanedContent, imageUrl };
-    }
-
-    // Falla: No se encontró imagen ni en Markdown ni como URL directa.
     return { cleanedContent: content, imageUrl: null };
 }
 
@@ -194,12 +169,13 @@ export default function ChatCiro({
         }
     }, [messages, isInputCentered]);
 
-    // LÓGICA DE DETECCIÓN DE ESTADO DE CARGA ESPECÍFICO (Context Analysis)
+    // LÓGICA DE DETECCIÓN DE ESTADO DE CARGA ESPECÍFICO
     const lastUserMessage = messages.length > 0 ? messages[messages.length - 1] : null;
     let isGeneratingImage = false;
     let isSearching = false;
     let isContextAnalysis = false; 
 
+    // Determina el tipo de carga
     if (loading && streamingAssistantText === null && lastUserMessage && lastUserMessage.role === 'user') {
         const content = lastUserMessage.content;
         let textContent = '';
@@ -217,7 +193,7 @@ export default function ChatCiro({
         isGeneratingImage = lowerCaseContent.includes('genera una imagen');
         isSearching = lowerCaseContent.startsWith('busca en internet');
         
-        // LÓGICA DE INFERENCIA PARA 'CONTEXT_QUESTION'
+        // LÓGICA DE INFERENCIA PARA 'CONTEXT_QUESTION' (Si no es imagen o búsqueda)
         if (!isGeneratingImage && !isSearching) {
             const isFileAttached = (lastUserMessage as any).fileAttachments && (lastUserMessage as any).fileAttachments.length > 0;
             const isLongPrompt = textContent.length > 100;
@@ -227,85 +203,54 @@ export default function ChatCiro({
             }
         }
     }
-
-    // ====================================================================================================
-    // ⭐ LÓGICA DE GESTIÓN DEL MENSAJE DE ESTADO UNIFICADO (1s Delay + Animación)
-    // Este estado guarda el texto que debe mostrarse después del retraso y el chequeo de probabilidad.
-    const [animatedStatusText, setAnimatedStatusText] = useState<string | null>(null);
-    // Ref para manejar la decisión de probabilidad del 50% para 'Context Analysis' o el texto activo para otros.
-    const hasDecidedToShowRef = useRef<string | 'BLOCKED' | null>(null);
+    
+    // ⭐ LÓGICA UNIFICADA DE GESTIÓN DE MENSAJES DE ESTADO (DELAY DE 1 SEGUNDO)
+    // Este estado ahora controla cuál de los tres mensajes de estado debe mostrarse DESPUÉS del delay.
+    const [statusMessage, setStatusMessage] = useState<'image' | 'search' | 'context' | null>(null);
+    const delayTimerRef = useRef<NodeJS.Timeout | null>(null);
 
     useEffect(() => {
-        let pendingText: string | null = null;
-        let requiresRandomChance = false;
-
-        if (loading && streamingAssistantText === null) {
-            if (isGeneratingImage) {
-                pendingText = 'Generando imagen...';
-                requiresRandomChance = false;
-            } else if (isSearching) {
-                pendingText = 'Buscando en Internet...';
-                requiresRandomChance = false;
-            } else if (isContextAnalysis) {
-                pendingText = 'Pensando durante más tiempo para una mejor respuesta...';
-                requiresRandomChance = true;
-            }
-        }
-
-        // A. Condición de Salida (Carga terminada/streaming iniciado/no hay mensaje de estado)
-        if (!pendingText) {
-            setAnimatedStatusText(null);
-            hasDecidedToShowRef.current = null;
-            return;
-        }
-
-        // B. Lógica de Decisión (Determinar si el mensaje DEBE aparecer)
-        let shouldShowThisCycle = true;
+        // 1. Determinar si DEBERÍA aparecer un mensaje de estado
+        const shouldShowStatus = loading && streamingAssistantText === null && (isGeneratingImage || isSearching || isContextAnalysis);
         
-        if (requiresRandomChance) {
-            // Mantiene el 50% de probabilidad para Context Analysis (comportamiento original)
-            if (hasDecidedToShowRef.current === null) {
-                // Nueva decisión
-                const decidedToShow = Math.random() < 0.5;
-                hasDecidedToShowRef.current = decidedToShow ? pendingText : 'BLOCKED';
-            }
-            // Usa la decisión almacenada
-            shouldShowThisCycle = hasDecidedToShowRef.current !== 'BLOCKED';
+        // 2. Determinar qué mensaje es
+        let activeStatus: 'image' | 'search' | 'context' | null = null;
+        if (isGeneratingImage) activeStatus = 'image';
+        else if (isSearching) activeStatus = 'search';
+        else if (isContextAnalysis) activeStatus = 'context';
 
-        } else {
-            // Generando Imagen / Buscando Internet: 100% de probabilidad.
-            shouldShowThisCycle = true;
-            // Almacenamos el texto en la ref para bloquear futuras re-evaluaciones no deseadas
-            if (hasDecidedToShowRef.current !== pendingText) {
-                hasDecidedToShowRef.current = pendingText;
+
+        if (shouldShowStatus && activeStatus) {
+            // Si hay un mensaje de estado activo y es diferente al que se mostró por última vez,
+            // o si acabamos de empezar a cargar (loading es true), iniciamos el temporizador.
+            if (delayTimerRef.current) {
+                clearTimeout(delayTimerRef.current);
             }
+
+            // Aplicar el retraso de 1 segundo (1000ms)
+            delayTimerRef.current = setTimeout(() => {
+                setStatusMessage(activeStatus);
+            }, 1000);
+            
+        } else {
+            // Reinicia el estado y el temporizador cuando la carga se detiene o el streaming comienza
+            if (delayTimerRef.current) {
+                clearTimeout(delayTimerRef.current);
+            }
+            setStatusMessage(null);
         }
 
-        // C. Aplicar el Retraso de 1s y Mostrar
-        if (shouldShowThisCycle) {
-            // Ejecutar el retraso SÓLO si aún no se ha mostrado el texto correcto
-            if (animatedStatusText !== pendingText) {
-                const timer = setTimeout(() => {
-                    // Verificamos si la condición de carga sigue siendo válida antes de actualizar
-                    if (loading && streamingAssistantText === null && hasDecidedToShowRef.current === pendingText) { 
-                        setAnimatedStatusText(pendingText); // Esto activa la animación
-                    }
-                }, 1000); // Retraso de 1000ms (1 segundo)
-                return () => {
-                    clearTimeout(timer);
-                };
+        return () => {
+            // Limpieza al desmontar o antes de ejecutar un nuevo efecto
+            if (delayTimerRef.current) {
+                clearTimeout(delayTimerRef.current);
             }
-        } else {
-            // Si la decisión fue no mostrar (Context Analysis 50% fail)
-            setAnimatedStatusText(null);
-        }
+        };
 
-    // Dependencias
-    }, [loading, streamingAssistantText, isGeneratingImage, isSearching, isContextAnalysis, animatedStatusText]);
-    // ====================================================================================================
+    }, [loading, streamingAssistantText, isGeneratingImage, isSearching, isContextAnalysis]);
 
 
-    // Estilos para el efecto cromado animado
+    // Estilos para el efecto cromado animado (se mantienen igual)
     const chromeTextStyle = {
         background: 'linear-gradient(90deg, #555 0%, #aaa 20%, #555 40%, #888 60%, #555 80%, #aaa 100%)',
         backgroundSize: '200% auto',
@@ -322,6 +267,13 @@ export default function ChatCiro({
             }
         }
     `;
+
+    // ⭐ FUNCIÓN AUXILIAR PARA OBTENER EL TEXTO DE ESTADO
+    const getStatusText = (status: 'image' | 'search' | 'context'): string => {
+        if (status === 'image') return 'Generando imagen...';
+        if (status === 'search') return 'Buscando en Internet...';
+        return 'Pensando durante más tiempo para una mejor respuesta...'; // 'context'
+    };
 
     return (
         <div ref={scrollRef} style={{
@@ -342,7 +294,7 @@ export default function ChatCiro({
         }}>
             <style dangerouslySetInnerHTML={{ __html: animationStyleTag }} />
 
-            {/* Bloque de renderizado de mensajes mapeados */}
+            {/* Bloque de renderizado de mensajes mapeados (SIN CAMBIOS) */}
             {!isInputCentered && messages.map((msg, i) => {
                 if (msg.isInternalSummary) {
                     return null;
@@ -376,7 +328,7 @@ export default function ChatCiro({
                         }}
                     >
                         <div style={{ display: 'flex', flexDirection: msg.role === 'user' ? 'row-reverse' : 'row', gap: '0.75rem', maxWidth: '800px', width: '100%' }}>
-                            {/* Icono del usuario */}
+                            {/* Icono del usuario (SIN CAMBIOS) */}
                             {msg.role === 'user' && (
                                 <div style={{
                                     display: 'flex',
@@ -394,7 +346,7 @@ export default function ChatCiro({
                                 </div>
                             )}
 
-                            {/* Icono del asistente */}
+                            {/* Icono del asistente (SIN CAMBIOS) */}
                             {msg.role !== 'user' && (
                                 <div style={{
                                     width: '2.25rem',
@@ -514,7 +466,7 @@ export default function ChatCiro({
                                                             fontSize: '0.9rem',
                                                             minWidth: 0, 
                                                             width: '100%',
-                                                            }}>
+                                                        }}>
                                                             <ImageNext 
                                                                 src={logoSrc} 
                                                                 alt="Icono de archivo" 
@@ -528,7 +480,7 @@ export default function ChatCiro({
                                                                 whiteSpace: 'nowrap',
                                                                 minWidth: '0%', 
                                                                 flexGrow: 1, 
-                                                                }}>
+                                                            }}>
                                                                 {attachment.name}
                                                             </span>
                                                         </div>
@@ -544,7 +496,7 @@ export default function ChatCiro({
                                     </div>
                                 )}
                                 
-                                {/* Bloque de Renderizado de Imagen Generada (Asistente) */}
+                                {/* Bloque de Renderizado de Imagen Generada (Asistente) (SIN CAMBIOS) */}
                                 {isAssistantMessage && imageUrl && (
                                     <div 
                                         style={{ 
@@ -553,9 +505,9 @@ export default function ChatCiro({
                                             height: 'auto',
                                             padding: '0.5rem 0',
                                             alignSelf: 'flex-start',
-                                            cursor: 'pointer' // Asegura que el cursor indique que es cliqueable
+                                            cursor: 'pointer'
                                         }}
-                                        onClick={() => setSelectedImage(imageUrl)} // ESTO ACTIVA LA VISTA PREVIA
+                                        onClick={() => setSelectedImage(imageUrl)}
                                     >
                                         <ImageNext 
                                             src={imageUrl} 
@@ -576,7 +528,7 @@ export default function ChatCiro({
                                     </div>
                                 )}
                                 
-                                {/* ⭐ Bloque de Renderizado de Video de YouTube (ASISTENTE) (NUEVO) */}
+                                {/* Bloque de Renderizado de Video de YouTube (ASISTENTE) (SIN CAMBIOS) */}
                                 {isAssistantMessage && (() => {
                                     // Aseguramos que solo se intente con contenido string
                                     if (typeof msg.content !== 'string') return null;
@@ -764,7 +716,7 @@ export default function ChatCiro({
                             </motion.div>
                         </div>
                         
-                            {/* Contenido del streaming o la animación de carga (BLOQUE MODIFICADO) */}
+                        {/* Contenido del streaming o la animación de carga (BLOQUE MODIFICADO PARA USAR EL NUEVO ESTADO) */}
                         <div style={{
                             padding: '0',
                             background: 'transparent',
@@ -776,14 +728,15 @@ export default function ChatCiro({
                             display: 'flex',
                             alignItems: 'center',
                         }}>
-                            {/* PRIORIDAD DEL STREAMING: Muestra el texto si ya está fluyendo. */}
+                            {/* PRIORIDAD 1: Muestra el texto de streaming si está disponible. */}
                             {streamingAssistantText ? (
                                 <MarkdownMessage text={streamingAssistantText} />
                             ) : (
+                                // PRIORIDAD 2: Muestra el mensaje de estado con delay y animación.
                                 <AnimatePresence initial={false}>
-                                    {animatedStatusText && (
+                                    {statusMessage && (
                                         <motion.span
-                                            key="animated-status-message"
+                                            key={`status-message-ciro-${statusMessage}`}
                                             initial={{ opacity: 0, y: 10 }}
                                             animate={{ opacity: 1, y: 0 }}
                                             exit={{ opacity: 0, y: 10 }}
@@ -795,7 +748,7 @@ export default function ChatCiro({
                                                 display: 'block'
                                             }}
                                         >
-                                            {animatedStatusText}
+                                            {getStatusText(statusMessage)}
                                         </motion.span>
                                     )}
                                 </AnimatePresence>

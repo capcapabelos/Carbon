@@ -56,6 +56,20 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
     // Referencia al contenedor de la lista de conversaciones
     const scrollContainerRef = useRef<HTMLDivElement>(null);
 
+    // Uso de contextos
+    const { darkMode } = useDarkMode(); 
+    const { t } = useLanguage(); 
+
+    const [isHoveringProTools, setIsHoveringProTools] = useState(false);
+    const [isExpanded, setIsExpanded] = useState(false); 
+
+    const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
+    const [hoveredSessionId, setHoveredSessionId] = useState<string | null>(null);
+
+    // Lógica de Volteo de Menú
+    const [isMenuFlipped, setIsMenuFlipped] = useState(false);
+    const menuRef = useRef<HTMLLIElement>(null); 
+
     // Ordenar y limitar las sesiones visibles
     const sortedSessions = chatSessions.sort((a, b) => (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0));
     const visibleSessions = sortedSessions.slice(0, visibleCount);
@@ -72,21 +86,17 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
     // Manejador del evento de scroll optimizado
     const handleScroll = useCallback(() => {
         const container = scrollContainerRef.current;
-        if (container) {
+        // Solo verificamos si la barra está expandida, ya que de lo contrario las dimensiones son incorrectas.
+        if (container && isExpanded) { 
             // Umbral de 50px de distancia antes de llegar al final para empezar a cargar
             const scrollThreshold = 50; 
             
-            // container.scrollHeight: Altura total del contenido (incluyendo lo que no se ve)
-            // container.scrollTop: Cuánto se ha desplazado la barra desde arriba
-            // container.clientHeight: Altura visible del contenedor
-            
             // Condición: La posición actual del scroll + la altura visible es mayor o igual que la altura total - el umbral.
-            // Si es true, significa que el usuario está muy cerca del final.
             if (container.scrollHeight - container.scrollTop <= container.clientHeight + scrollThreshold) {
                 loadMoreSessions();
             }
         }
-    }, [loadMoreSessions]);
+    }, [loadMoreSessions, isExpanded]); // <<-- IMPORTANTE: Añadir isExpanded aquí
 
     // Hook para adjuntar y limpiar el listener de scroll
     useEffect(() => {
@@ -96,7 +106,24 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
             container.addEventListener('scroll', handleScroll);
             return () => container.removeEventListener('scroll', handleScroll);
         }
-    }, [handleScroll]);
+    }, [handleScroll]); // La dependencia handleScroll incluye a isExpanded
+
+    // **⭐ CORRECCIÓN CLAVE: Reevaluar el scroll al expandir el sidebar ⭐**
+    useEffect(() => {
+        // Al expandirse, restablecer el contador de visibilidad
+        // (Aunque esto ya lo maneja el otro useEffect con chatSessions.length)
+        // setVisibleCount(INITIAL_LOAD_COUNT); 
+        
+        // Lo más importante: Si la barra se acaba de expandir, forzamos un chequeo
+        // de scroll después de que el DOM tenga las dimensiones correctas.
+        if (isExpanded) {
+            const recheckTimeout = setTimeout(() => {
+                handleScroll();
+            }, 50); // Pequeño retraso para que el DOM se recalcule
+            
+            return () => clearTimeout(recheckTimeout);
+        }
+    }, [isExpanded, handleScroll]);
 
     // Reiniciar el contador de visibilidad cuando las sesiones de chat cambian
     useEffect(() => {
@@ -104,21 +131,6 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
     }, [chatSessions.length]);
     // ⭐ FIN: LÓGICA DE CARGA INCREMENTAL ⭐
 
-
-    // Uso de contextos
-    const { darkMode } = useDarkMode(); 
-    const { t } = useLanguage(); 
-
-    const [isHoveringProTools, setIsHoveringProTools] = useState(false);
-    const [isExpanded, setIsExpanded] = useState(true); // Dejo esto en true para testear mejor el scroll
-    // Si quieres que inicie colapsado en desktop, cambia a: useState(false);
-
-    const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
-    const [hoveredSessionId, setHoveredSessionId] = useState<string | null>(null);
-
-    // Lógica de Volteo de Menú
-    const [isMenuFlipped, setIsMenuFlipped] = useState(false);
-    const menuRef = useRef<HTMLLIElement>(null); 
 
     // Lógica de Colores
     const primaryColor = '#3B82F6';
@@ -216,9 +228,13 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                 color: textColor,
             }}
         >
-            {/* Botón de menú para abrir/cerrar */}
+            {/* Bloque que contiene el botón de menú para abrir/cerrar (MODIFICADO) */}
             {!isMobile && (
-                <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '2rem' }}>
+                <div style={{ 
+                    display: 'flex', 
+                    justifyContent: isExpanded ? 'flex-end' : 'center', 
+                    marginBottom: '2rem' 
+                }}>
                     <button
                         onClick={() => setIsExpanded(!isExpanded)}
                         style={{
@@ -236,7 +252,8 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                         onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = highlightColor; }}
                         onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
                     >
-                        {isExpanded ? <X size={24} /> : <Menu size={24} />}
+                        {/* 🎯 AQUÍ ESTÁ EL CAMBIO DE LA FLECHA IZQUIERDA */}
+                        {isExpanded ? <ArrowLeft size={24} /> : <Menu size={24} />} 
                     </button>
                 </div>
             )}
