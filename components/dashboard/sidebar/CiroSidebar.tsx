@@ -1,15 +1,14 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react'; 
+import { useState, useEffect, useRef, useCallback } from 'react'; 
 import Link from 'next/link';
 import ImageNext from 'next/image';
 import { Menu, Sparkles, X, ArrowLeft, MoreVertical, Trash2, Pin, PinOff } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
-// Asumo que estos contextos están definidos y disponibles.
-// Si no los tienes, puedes eliminarlos o reemplazarlos con mocks.
-// import { useDarkMode } from '@/context/DarkModeContext';
-// import { useLanguage } from '@/context/LanguageContext';
+import { useDarkMode } from '@/context/DarkModeContext';
+// Asumiendo que el contexto de idioma también es real
+const useLanguage = () => ({ t: (key: string) => key }); 
 import CiroImage from '@/public/avatars/azulcortado.png';
 
 // Interfaz para la sesión de chat
@@ -49,29 +48,79 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
     isLoaded,
     user,
 }) => {
-    // Uso de contextos simulados o reales
-    const useDarkModeMock = () => ({ darkMode: true });
-    const useLanguageMock = () => ({ t: (key: string) => key });
-    
-    // Si estás usando los contextos reales, descomenta las líneas originales:
-    // const { darkMode } = useDarkMode();
-    // const { t } = useLanguage();
+    // ⭐ LÓGICA DE CARGA INCREMENTAL (INFINITE SCROLL) ⭐
+    const INITIAL_LOAD_COUNT = 10;
+    const LOAD_INCREMENT = 10;
 
-    // Si estás usando el mock para que el código compile, usa estos:
-    const { darkMode } = useDarkModeMock(); 
-    const { t } = useLanguageMock(); 
+    const [visibleCount, setVisibleCount] = useState(INITIAL_LOAD_COUNT);
+    // Referencia al contenedor de la lista de conversaciones
+    const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+    // Ordenar y limitar las sesiones visibles
+    const sortedSessions = chatSessions.sort((a, b) => (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0));
+    const visibleSessions = sortedSessions.slice(0, visibleCount);
+
+    // Callback para cargar más sesiones
+    const loadMoreSessions = useCallback(() => {
+        // Solo cargar si no estamos en el final de la lista
+        if (visibleCount < chatSessions.length) {
+            setVisibleCount(prevCount => Math.min(prevCount + LOAD_INCREMENT, chatSessions.length));
+        }
+    }, [visibleCount, chatSessions.length]);
+
+
+    // Manejador del evento de scroll optimizado
+    const handleScroll = useCallback(() => {
+        const container = scrollContainerRef.current;
+        if (container) {
+            // Umbral de 50px de distancia antes de llegar al final para empezar a cargar
+            const scrollThreshold = 50; 
+            
+            // container.scrollHeight: Altura total del contenido (incluyendo lo que no se ve)
+            // container.scrollTop: Cuánto se ha desplazado la barra desde arriba
+            // container.clientHeight: Altura visible del contenedor
+            
+            // Condición: La posición actual del scroll + la altura visible es mayor o igual que la altura total - el umbral.
+            // Si es true, significa que el usuario está muy cerca del final.
+            if (container.scrollHeight - container.scrollTop <= container.clientHeight + scrollThreshold) {
+                loadMoreSessions();
+            }
+        }
+    }, [loadMoreSessions]);
+
+    // Hook para adjuntar y limpiar el listener de scroll
+    useEffect(() => {
+        const container = scrollContainerRef.current;
+        if (container) {
+            // Se adjunta el listener directamente al div de la lista
+            container.addEventListener('scroll', handleScroll);
+            return () => container.removeEventListener('scroll', handleScroll);
+        }
+    }, [handleScroll]);
+
+    // Reiniciar el contador de visibilidad cuando las sesiones de chat cambian
+    useEffect(() => {
+        setVisibleCount(INITIAL_LOAD_COUNT);
+    }, [chatSessions.length]);
+    // ⭐ FIN: LÓGICA DE CARGA INCREMENTAL ⭐
+
+
+    // Uso de contextos
+    const { darkMode } = useDarkMode(); 
+    const { t } = useLanguage(); 
 
     const [isHoveringProTools, setIsHoveringProTools] = useState(false);
-    const [isExpanded, setIsExpanded] = useState(false);
+    const [isExpanded, setIsExpanded] = useState(true); // Dejo esto en true para testear mejor el scroll
+    // Si quieres que inicie colapsado en desktop, cambia a: useState(false);
 
     const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
     const [hoveredSessionId, setHoveredSessionId] = useState<string | null>(null);
 
-    // 💡 NUEVOS ESTADOS Y REFS PARA EL VOLTEO DEL MENÚ
+    // Lógica de Volteo de Menú
     const [isMenuFlipped, setIsMenuFlipped] = useState(false);
     const menuRef = useRef<HTMLLIElement>(null); 
-    // FIN: NUEVOS ESTADOS Y REFS
 
+    // Lógica de Colores
     const primaryColor = '#3B82F6';
     const sidebarBackgroundColor = darkMode ? '#171717' : '#F9FAFB';
     const textColor = darkMode ? '#E0E0E0' : '#374151';
@@ -81,6 +130,7 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
     const menuBg = darkMode ? '#262626' : '#FFFFFF';
     const menuShadow = darkMode ? '0 4px 12px rgba(0,0,0,0.5)' : '0 4px 12px rgba(0,0,0,0.2)';
     const dangerColor = '#ff6b6b';
+    const scrollbarThumbColor = darkMode ? '#4A4A4A' : '#C4C4C4';
 
     if (!isLoaded || !user) {
         return null;
@@ -92,26 +142,23 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
     // Función para manejar el clic fuera del menú
     const handleOutsideClick = (e: MouseEvent) => {
         const target = e.target as HTMLElement;
-        // Evita cerrar si el clic fue dentro del menú o en el botón disparador
         if (menuRef.current?.contains(target) || target.closest('.menu-trigger-btn')) return; 
         setActiveMenuId(null);
     };
 
-    // ----------------------------------------------------------------
-    // 💡 LÓGICA DE MONTAJE Y DETECCIÓN DE DESBORDAMIENTO
-    // ----------------------------------------------------------------
+    // Lógica de Montaje y Detección de Desbordamiento (Volteo de menú)
     useEffect(() => { 
+        let scrollListener: (() => void) | null = null;
+        let clickListener: ((e: MouseEvent) => void) | null = null;
+
         const checkOverflow = () => {
             if (activeMenuId && menuRef.current) {
                 const liElement = menuRef.current;
                 const liRect = liElement.getBoundingClientRect();
                 
-                // Altura mínima estimada del menú modal (2 botones + padding)
-                const estimatedMenuHeight = 110; 
-                // 10px de margen respecto al borde
+                const estimatedMenuHeight = 150; 
                 const margin = 10; 
 
-                // Si la parte inferior del menú proyectado supera el borde inferior de la ventana
                 const willOverflow = (liRect.bottom + estimatedMenuHeight + margin) > window.innerHeight;
 
                 setIsMenuFlipped(willOverflow);
@@ -119,24 +166,23 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
         };
 
         if (activeMenuId !== null) {
-            document.addEventListener('click', handleOutsideClick, true);
-            // Ejecutamos la comprobación inmediatamente después de que el elemento se monte
-            // Usamos setTimeout(0) para asegurar que la referencia ya esté asignada por React
-            setTimeout(checkOverflow, 0); 
+            clickListener = handleOutsideClick;
+            document.addEventListener('click', clickListener, true);
+            
+            const timeout = setTimeout(checkOverflow, 0); 
 
-            // Escuchar el scroll para recalcular si el usuario se desplaza
-            window.addEventListener('scroll', checkOverflow, true); 
+            scrollListener = checkOverflow;
+            window.addEventListener('scroll', scrollListener, true); 
+            
+            return () => {
+                clearTimeout(timeout);
+                if (clickListener) document.removeEventListener('click', clickListener, true);
+                if (scrollListener) window.removeEventListener('scroll', scrollListener, true);
+            };
         } else {
-            document.removeEventListener('click', handleOutsideClick, true);
-            window.removeEventListener('scroll', checkOverflow, true);
-            // Resetear al cerrar para que el siguiente menú empiece por defecto en false
             setIsMenuFlipped(false); 
         }
-        return () => {
-            document.removeEventListener('click', handleOutsideClick, true);
-            window.removeEventListener('scroll', checkOverflow, true);
-        };
-    }, [activeMenuId]); // Depende solo de si un menú está activo
+    }, [activeMenuId]);
 
     // Función de acción unificada (para ser llamada desde el menú)
     const handleMenuAction = (sessionId: string, action: 'pin' | 'delete', isPinned: boolean) => {
@@ -167,6 +213,7 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                 zIndex: 100,
                 boxShadow: isMobile ? '0 0 20px rgba(0,0,0,0.3)' : 'none',
                 flexShrink: 0,
+                color: textColor,
             }}
         >
             {/* Botón de menú para abrir/cerrar */}
@@ -192,6 +239,26 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                         {isExpanded ? <X size={24} /> : <Menu size={24} />}
                     </button>
                 </div>
+            )}
+
+            {isMobile && showMobileSidebar && (
+                <button
+                    onClick={() => setShowMobileSidebar(false)}
+                    style={{
+                        position: 'absolute',
+                        top: '1.5rem',
+                        right: '1.5rem',
+                        backgroundColor: 'transparent',
+                        border: 'none',
+                        color: textColor,
+                        cursor: 'pointer',
+                        padding: '0.5rem',
+                        borderRadius: '50%',
+                        zIndex: 101,
+                    }}
+                >
+                    <ArrowLeft size={24} />
+                </button>
             )}
 
             {isExpanded && (
@@ -221,6 +288,7 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                 objectPosition: 'center bottom',
                             }}
                         />
+                        {/* Efecto de brillo inferior */}
                         <div
                             style={{
                                 content: '""',
@@ -229,7 +297,9 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                 left: 0,
                                 width: '100%',
                                 height: '1px',
-                                background: darkMode ? `linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,0.6) 25%, rgba(255,255,255,0.9) 50%, rgba(255,255,255,0.6) 75%, rgba(255,255,255,0) 100%)` : `linear-gradient(to right, rgba(0,31,84,0) 0%, rgba(0,74,173,0.6) 25%, rgba(46,139,255,0.9) 50%, rgba(0,74,173,0.6) 75%, rgba(0,31,84,0) 100%)`,
+                                background: darkMode ? 
+                                    `linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,0.6) 25%, rgba(255,255,255,0.9) 50%, rgba(255,255,255,0.6) 75%, rgba(255,255,255,0) 100%)` : 
+                                    `linear-gradient(to right, rgba(0,31,84,0) 0%, rgba(0,74,173,0.6) 25%, rgba(46,139,255,0.9) 50%, rgba(0,74,173,0.6) 75%, rgba(0,31,84,0) 100%)`,
                                 filter: 'blur(0.5px)',
                                 pointerEvents: 'none',
                             }}
@@ -237,7 +307,7 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                     </div>
 
                     <h2 style={{ fontSize: '1.75rem', fontWeight: 800, marginBottom: '0.25rem' }}>{assistantName}</h2>
-                    <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5, marginBottom: '2rem' }}>{t('Analista de Datos y Rentabilidad')}</p>
+                    <p style={{ fontSize: '0.95rem', opacity: 0.9, lineHeight: 1.5, marginBottom: '2rem', color: textColor }}>{t('Analista de Datos y Rentabilidad')}</p>
 
                     <button
                         onClick={handleNewChat}
@@ -274,7 +344,7 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                         {t('New chat') || 'New chat'}
                     </button>
 
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2rem', marginBottom: '1rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2rem', marginBottom: '1rem', color: textColor }}>
                         <h4 style={{ fontSize: '1rem', fontWeight: 700 }}>Ciro Pro Tools</h4>
                         <Link
                             href="/dashboard/ciro/protools"
@@ -296,26 +366,26 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                         </Link>
                     </div>
 
-                    {/* Contenedor de conversaciones desplazable */}
+                    {/* ⭐ CONTENEDOR DE CONVERSACIONES CON LOGICA DE SCROLL Y CARGA INCREMENTAL ⭐ */}
                     <div
+                        ref={scrollContainerRef} // ASIGNAMOS LA REFERENCIA
                         style={{
                             flex: 1,
                             overflowY: 'auto',
                             paddingRight: '0.5rem',
                             scrollbarWidth: 'thin',
-                            scrollbarColor: `${darkMode ? '#4A4A4A' : '#C4C4C4'} transparent`,
+                            scrollbarColor: `${scrollbarThumbColor} transparent`,
                         }}
                     >
-                        <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '0.75rem' }}>{t('Conversaciones guardadas')}</h4>
+                        <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '0.75rem' }}>{t('Conversaciones guardadas')} ({chatSessions.length})</h4>
                         <ul style={{ listStyle: 'none', padding: 0 }}>
                             {isSessionLoading ? (
                                 <p style={{ fontSize: '0.875rem', color: darkMode ? '#A0A0A0' : '#6B7280' }}>
                                     Cargando historial...
                                 </p>
                             ) : (
-                                chatSessions.length > 0 ? (
-                                    chatSessions
-                                        .sort((a, b) => (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0))
+                                visibleSessions.length > 0 ? (
+                                    visibleSessions
                                         .map((item) => {
                                             const isMenuOpen = activeMenuId === item.id;
                                             const isHovered = hoveredSessionId === item.id;
@@ -331,10 +401,8 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                                     style={{ marginBottom: '0.75rem', position: 'relative' }}
                                                     onMouseEnter={() => setHoveredSessionId(item.id)}
                                                     onMouseLeave={() => setHoveredSessionId(null)}
-                                                    // 💡 ASIGNAR LA REFERENCIA si el menú está abierto
                                                     ref={isMenuOpen ? menuRef : null}
                                                 >
-                                                    {/* Botón principal (para cargar la sesión) */}
                                                     <button
                                                         onClick={() => loadChatSession(item.id)}
                                                         style={{
@@ -354,11 +422,8 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                                             transition: 'background-color 0.2s ease',
                                                             color: textColor,
                                                         }}
-                                                        onMouseEnter={(e) => {
-                                                            e.currentTarget.style.backgroundColor = highlightColor;
-                                                        }}
+                                                        onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = highlightColor; }}
                                                         onMouseLeave={(e) => {
-                                                            // Al salir del hover, el color debe volver al estado calculado (pin o transparente)
                                                             if (!isMenuOpen) {
                                                                 e.currentTarget.style.backgroundColor = item.isPinned ? highlightColor : 'transparent';
                                                             }
@@ -367,7 +432,6 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                                         {item.summary}
                                                     </button>
 
-                                                    {/* CONTENEDOR DE ICONOS: Dinámico entre Pin y MoreVertical */}
                                                     <div
                                                         style={{
                                                             position: 'absolute',
@@ -382,7 +446,6 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                                         }}
                                                     >
 
-                                                        {/* Icono de Pin (SOLO si está fijado y NO hay hover/menú) */}
                                                         {showPin && (
                                                             <Pin
                                                                 size={18}
@@ -394,14 +457,12 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                                             />
                                                         )}
 
-                                                        {/* Botón de Menú (MoreVertical) */}
                                                         {showMenu && (
                                                             <button
                                                                 className="menu-trigger-btn"
                                                                 onClick={(e) => {
                                                                     e.stopPropagation();
                                                                     setActiveMenuId(isMenuOpen ? null : item.id);
-                                                                    // La lógica de flip se disparará en el useEffect
                                                                 }}
                                                                 aria-label="Opciones de conversación"
                                                                 style={{
@@ -435,18 +496,16 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                                                 transition={{ duration: 0.15 }}
                                                                 style={{
                                                                     position: 'absolute',
-                                                                    // 💡 APLICACIÓN DE LA LÓGICA DE VOLTEO
                                                                     [isMenuFlipped ? 'bottom' : 'top']: '100%',
                                                                     right: '0',
                                                                     [isMenuFlipped ? 'marginBottom' : 'marginTop']: '0.25rem',
-                                                                    // FIN: APLICACIÓN DE LA LÓGICA DE VOLTEO
-
                                                                     backgroundColor: menuBg,
                                                                     borderRadius: '0.5rem',
                                                                     boxShadow: menuShadow,
                                                                     padding: '0.5rem 0',
                                                                     minWidth: '150px',
                                                                     zIndex: 20,
+                                                                    color: textColor,
                                                                 }}
                                                             >
                                                                 {/* Opción Fijar/Desfijar */}
@@ -509,15 +568,22 @@ const CiroSidebar: React.FC<CiroSidebarProps> = ({
                                     </p>
                                 )
                             )}
+                            {/* Indicador de carga adicional (si hay más sesiones por cargar) */}
+                            {visibleCount < chatSessions.length && !isSessionLoading && (
+                                <li style={{ textAlign: 'center', margin: '1rem 0', fontSize: '0.8rem', opacity: 0.7, color: textColor }}>
+                                    Cargando más sesiones...
+                                </li>
+                            )}
                         </ul>
                     </div>
+                    {/* ⭐ FIN: LÓGICA DE CARGA INCREMENTAL ⭐ */}
                 </>
             )}
             {/* Contenido contraído */}
             {!isExpanded && (
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
                     <ImageNext src={CiroImage} alt="Ciro Avatar" width={32} height={32} style={{ filter: 'grayscale(1)', opacity: 0.7 }} />
-                    <span style={{ fontSize: '0.75rem', marginTop: '0.5rem', opacity: 0.5, writingMode: 'vertical-lr', textOrientation: 'mixed', transform: 'rotate(180deg)' }}>Ciro</span>
+                    <span style={{ fontSize: '0.75rem', marginTop: '0.5rem', opacity: 0.5, writingMode: 'vertical-lr', textOrientation: 'mixed', transform: 'rotate(180deg)', color: textColor }}>Ciro</span>
                 </div>
             )}
         </aside>

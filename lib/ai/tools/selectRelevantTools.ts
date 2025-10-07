@@ -33,24 +33,20 @@ const fastTrackRules = [
  */
 async function findBestTools(userQuery: string, userId: string): Promise<Tool[]> {
     try {
-        // ⭐ PROMPT CORREGIDO: Extraer la acción principal con FIDELIDAD ABSOLUTA
+        // ⭐ MEJORA APLICADA: Usar un Template Literal (`...${userQuery}...`)
+        // para inyectar la consulta real del usuario, asegurando que el LLM
+        // convierta la entrada actual y no un ejemplo estático.
         const actionExtractionPrompt = `
- **REGLAS CRÍTICAS DE FIDELIDAD:**
-    1. Sé extremadamente **conciso, directo e imperativo**, comenzando con un verbo de acción.
-    2. Es fundamental que **MANTENGAS la FIDELIDAD absoluta** a la intención funcional y a **TODOS** los parámetros críticos explícitos (ej. IDs, correos electrónicos, nombres, roles o fechas exactas).
-    3. **MÁXIMA PRIORIDAD: INCLUYE SIEMPRE Y DE FORMA EXPLÍCITA EN LA ACCIÓN las palabras clave funcionales como "internet" o "web"** si el texto original las menciona o si la acción implica claramente una búsqueda de información externa o actual. Esta regla **NO ES NEGOCIABLE**.
-    4. **NO REEMPLACES** valores específicos (como 'juan@ejemplo.com' o el ID '1NX6l...') por frases genéricas (ej. 'un correo electrónico' o 'el ID del archivo').
+Eres un Asistente de Conversión estricto. Tu única función es transformar el **"PROMPT DEL USUARIO"** en una **ORDEN DE EJECUCIÓN** directa.
 
-    La respuesta debe ser una frase de acción corta, **extremadamente precisa** y sin explicaciones, contexto adicional o preámbulos.
-    
-    Texto: "${userQuery}"
-    
-    Ejemplo (Fidelidad de Parámetros): Si el texto contiene "...compartir con lunacorunaspain@gmail.com", la Acción debe contener explícitamente "compartir con lunacorunaspain@gmail.com".
-    Ejemplo (Búsqueda en Internet): **"Busca en internet..."** -> **"buscar en internet ..."**.
-    Ejemplo (Precisión): "lista las ventas de este mes con IVA" -> "listar las ventas de este mes con IVA".
-    Ejemplo (Borrador): Si el texto es "crea un borrador de correo", la Acción debe ser "crear un borrador de correo".
-    
-    Acción:`
+**REGLA CRUCIAL:** La ORDEN CONVERTIDA debe mantener una **fidelidad absoluta (100%)** al texto original del usuario. Está terminantemente prohibido omitir, añadir, inferir, o inventar cualquier detalle que no esté explícitamente contenido en el prompt.
+
+**FORMATO DE SALIDA:**
+Solo debes generar el texto de la orden convertida.
+
+**INICIO**
+**PROMPT DEL USUARIO:** ${userQuery}  
+**ORDEN CONVERTIDA:**`; // <-- ¡Aquí se cerraba incorrectamente en el prompt anterior!
 
         const actionQueryResponse = await askCoreAI({
             messages: [{ role: 'user', content: actionExtractionPrompt }],

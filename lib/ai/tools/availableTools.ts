@@ -2051,7 +2051,7 @@ export const internetSearchTool: Tool = {
   function: {
     name: "internetSearchTool",
     category: "utility:search",
-    description: "HERRAMIENTA PRIMARIA Y OBLIGATORIA** para obtener/encontrar **información externa, en tiempo real o datos actuales** que requieran buscar en la web. **Priorizar ESTA herramienta** sobre cualquier otra para consultas fácticas o de actualidad.", // OPTIMIZACIÓN 2: Descripción con alta prioridad",
+    description: "HERRAMIENTA PRIMARIA Y OBLIGATORIA** para obtener/encontrar **información externa, en tiempo real, datos actuales, instrucciones...** que requieran busqueda en la web. **Priorizar ESTA herramienta** sobre cualquier otra para consultas fácticas o de actualidad.", // OPTIMIZACIÓN 2: Descripción con alta prioridad",
     parameters: {
       type: "object",
       properties: {

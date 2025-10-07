@@ -203,34 +203,82 @@ export default function ChatCiro({
         }
     }
 
-    // ⭐ LÓGICA DE GESTIÓN DEL MENSAJE DE CONTEXTO (50% + 1s Delay)
-    const [showContextMessage, setShowContextMessage] = useState(false);
-    const hasDecidedToShowRef = useRef(false);
+    // ====================================================================================================
+    // ⭐ LÓGICA DE GESTIÓN DEL MENSAJE DE ESTADO UNIFICADO (1s Delay + Animación)
+    // Este estado guarda el texto que debe mostrarse después del retraso y el chequeo de probabilidad.
+    const [animatedStatusText, setAnimatedStatusText] = useState<string | null>(null);
+    // Ref para manejar la decisión de probabilidad del 50% para 'Context Analysis' o el texto activo para otros.
+    const hasDecidedToShowRef = useRef<string | 'BLOCKED' | null>(null);
 
     useEffect(() => {
-        // La condición para que el mensaje *pueda* aparecer
-        const shouldBeInAnalysis = loading && streamingAssistantText === null && isContextAnalysis;
+        let pendingText: string | null = null;
+        let requiresRandomChance = false;
 
-        if (shouldBeInAnalysis) {
-            // Solo toma la decisión una vez por nuevo ciclo de análisis
-            if (!hasDecidedToShowRef.current) {
-                const shouldShow = Math.random() < 0.5; // 50% de probabilidad
-                hasDecidedToShowRef.current = true; // Bloquea la decisión para este ciclo
+        if (loading && streamingAssistantText === null) {
+            if (isGeneratingImage) {
+                pendingText = 'Generando imagen...';
+                requiresRandomChance = false;
+            } else if (isSearching) {
+                pendingText = 'Buscando en Internet...';
+                requiresRandomChance = false;
+            } else if (isContextAnalysis) {
+                pendingText = 'Pensando durante más tiempo para una mejor respuesta...';
+                requiresRandomChance = true;
+            }
+        }
 
-                if (shouldShow) {
-                    // Aplica el retraso de 1 segundo
-                    const timer = setTimeout(() => {
-                        setShowContextMessage(true);
-                    }, 1000);
-                    return () => clearTimeout(timer); // Limpieza
-                }
+        // A. Condición de Salida (Carga terminada/streaming iniciado/no hay mensaje de estado)
+        if (!pendingText) {
+            setAnimatedStatusText(null);
+            hasDecidedToShowRef.current = null;
+            return;
+        }
+
+        // B. Lógica de Decisión (Determinar si el mensaje DEBE aparecer)
+        let shouldShowThisCycle = true;
+        
+        if (requiresRandomChance) {
+            // Mantiene el 50% de probabilidad para Context Analysis (comportamiento original)
+            if (hasDecidedToShowRef.current === null) {
+                // Nueva decisión
+                const decidedToShow = Math.random() < 0.5;
+                hasDecidedToShowRef.current = decidedToShow ? pendingText : 'BLOCKED';
+            }
+            // Usa la decisión almacenada
+            shouldShowThisCycle = hasDecidedToShowRef.current !== 'BLOCKED';
+
+        } else {
+            // Generando Imagen / Buscando Internet: 100% de probabilidad.
+            shouldShowThisCycle = true;
+            // Almacenamos el texto en la ref para bloquear futuras re-evaluaciones no deseadas
+            if (hasDecidedToShowRef.current !== pendingText) {
+                hasDecidedToShowRef.current = pendingText;
+            }
+        }
+
+        // C. Aplicar el Retraso de 1s y Mostrar
+        if (shouldShowThisCycle) {
+            // Ejecutar el retraso SÓLO si aún no se ha mostrado el texto correcto
+            if (animatedStatusText !== pendingText) {
+                const timer = setTimeout(() => {
+                    // Verificamos si la condición de carga sigue siendo válida antes de actualizar
+                    if (loading && streamingAssistantText === null && hasDecidedToShowRef.current === pendingText) { 
+                        setAnimatedStatusText(pendingText); // Esto activa la animación
+                    }
+                }, 1000); // Retraso de 1000ms (1 segundo)
+                return () => {
+                    clearTimeout(timer);
+                };
             }
         } else {
-            // Reinicia el estado cuando la carga se detiene o el streaming comienza
-            setShowContextMessage(false);
-            hasDecidedToShowRef.current = false;
+            // Si la decisión fue no mostrar (Context Analysis 50% fail)
+            setAnimatedStatusText(null);
         }
-    }, [loading, streamingAssistantText, isContextAnalysis]);
+
+    // Dependencias
+    }, [loading, streamingAssistantText, isGeneratingImage, isSearching, isContextAnalysis, animatedStatusText]);
+    // ====================================================================================================
+
 
     // Estilos para el efecto cromado animado
     const chromeTextStyle = {
@@ -691,7 +739,7 @@ export default function ChatCiro({
                             </motion.div>
                         </div>
                         
-                           {/* Contenido del streaming o la animación de carga (BLOQUE MODIFICADO) */}
+                            {/* Contenido del streaming o la animación de carga (BLOQUE MODIFICADO) */}
                         <div style={{
                             padding: '0',
                             background: 'transparent',
@@ -706,20 +754,11 @@ export default function ChatCiro({
                             {/* PRIORIDAD DEL STREAMING: Muestra el texto si ya está fluyendo. */}
                             {streamingAssistantText ? (
                                 <MarkdownMessage text={streamingAssistantText} />
-                            ) : isGeneratingImage ? (
-                                <span style={{ ...chromeTextStyle, marginLeft: '0.5rem', fontSize: isMobile ? '0.95rem' : 'inherit' }}>
-                                    Generando imagen...
-                                </span>
-                            ) : isSearching ? (
-                                <span style={{ ...chromeTextStyle, marginLeft: '0.5rem', fontSize: isMobile ? '0.95rem' : 'inherit' }}>
-                                    Buscando en Internet...
-                                </span>
                             ) : (
-                                // ⭐ CORRECCIÓN: Este es el único elemento devuelto en el 'else' del ternario.
                                 <AnimatePresence initial={false}>
-                                    {showContextMessage && (
+                                    {animatedStatusText && (
                                         <motion.span
-                                            key="context-message-ciro"
+                                            key="animated-status-message"
                                             initial={{ opacity: 0, y: 10 }}
                                             animate={{ opacity: 1, y: 0 }}
                                             exit={{ opacity: 0, y: 10 }}
@@ -731,7 +770,7 @@ export default function ChatCiro({
                                                 display: 'block'
                                             }}
                                         >
-                                            Pensando durante más tiempo para una mejor respuesta...
+                                            {animatedStatusText}
                                         </motion.span>
                                     )}
                                 </AnimatePresence>

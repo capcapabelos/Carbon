@@ -23,7 +23,7 @@ export default function NewNavbar() {
   
   // COLORES DORADOS MÁS CLAROS para 'ly'
   const startGold = '#DAA520'; // Goldenrod (Brillante)
-  const endGold = '#FFD700';   // Gold (Más claro y vibrante)
+  const endGold = '#FFD700';    // Gold (Más claro y vibrante)
 
   return (
     <header className="navbar">
@@ -37,9 +37,9 @@ export default function NewNavbar() {
               // Se usa backgroundImage en lugar de background para ser más específico
               backgroundImage: `linear-gradient(to right, ${startGold}, ${endGold})`, 
               WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent',
+              WebkitTextFillColor: 'transparent', // This is the correct property
               backgroundClip: 'text',
-              textFillColor: 'transparent',
+              // textFillColor: 'transparent', <-- Removed this line
             }}
           >
             ly
