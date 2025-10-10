@@ -2066,34 +2066,6 @@ export const internetSearchTool: Tool = {
 };
 
 
-
-
-export const linkedInSenderTool: Tool = {
-  type: "function",
-  function: {
-    name: "linkedInSender",
-    // ⚙️ Realineación Categórica: Se cambia a 'action:linkedin'
-    category: "generation:social_media",
-    // 📝 Endurecimiento Semántico: Se añade un identificador claro al inicio y se enfatiza su propósito.
-    description: "HERRAMIENTA EXCLUSIVA PARA ENVÍO DE MENSAJES EN LINKEDIN. Envía un mensaje a una conexión. Se activa con prompts que solicitan una acción directa como 'envía un mensaje' o 'escribe a'. NO se usa para verificar el estado de la conexión.",
-    parameters: {
-      type: "object",
-      properties: {
-        connection_name: {
-          type: "string",
-          description: "El nombre de la conexión de LinkedIn que recibirá el mensaje."
-        },
-        message_body: {
-          type: "string",
-          description: "El contenido completo y final del mensaje que se va a enviar."
-        }
-      },
-      required: ["connection_name", "message_body"]
-    }
-  }
-};
-
-
 // Herramientas Financieras y de Cálculo
 export const marginCalculatorTool: Tool = {
   type: "function",
@@ -2275,6 +2247,95 @@ export const tikTokWriterTool: Tool = {
   }
 };
 
+// Outlook: 1. Enviar Email
+export const sendOutlookEmailTool: Tool = {
+    type: "function",
+    function: {
+        name: "sendOutlookEmail",
+        category: "action:outlook",
+        description: "Sends an email via the connected Outlook/Microsoft 365 account. It is activated with commands such as 'send an email to...', 'send an Outlook email...', or 'write and send a message to...'. Critical Instruction: If the user does not explicitly provide the complete 'subject' or 'body', the model MUST use its reasoning capability to INFER and GENERATE the subject and the message body. 'to', 'subject', and 'body' are always required.",
+        parameters: {
+            type: "object",
+            properties: {
+                to: {
+                    type: "string",
+                    description: "La dirección de correo electrónico del destinatario principal."
+                },
+                subject: {
+                    type: "string",
+                    description: "El título o asunto del correo electrónico. DEBE ser generado por el modelo si el usuario no lo especifica."
+                },
+                body: {
+                    type: "string",
+                    description: "El contenido COMPLETO y redactado del mensaje. DEBE ser generado y completado por el modelo si el usuario solo da una idea vaga."
+                },
+            },
+            required: ["to", "subject", "body"],
+        },
+    }
+};
+
+// Outlook: 2. Crear Evento de Calendario
+export const createOutlookCalendarEventTool: Tool = {
+    type: "function",
+    function: {
+        name: "createOutlookCalendarEvent",
+        category: "action:outlook",
+        description: "Crea un **nuevo evento, reunión o cita** en tu calendario de Outlook/Microsoft 365. Usa esta herramienta para **agendar reuniones** o **citas** con título, descripción, fecha, hora de inicio y fin, y asistentes.",
+        parameters: {
+            type: "object",
+            properties: {
+                subject: {
+                    type: "string",
+                    description: "El título o resumen del evento (ej: 'Reunión de planificación del Q4')."
+                },
+                content: {
+                    type: "string",
+                    description: "Una descripción detallada del evento para el cuerpo de la invitación."
+                },
+                startDateTime: {
+                    type: "string",
+                    description: "La fecha y hora de inicio del evento en formato ISO 8601 (ej: '2025-07-20T10:00:00-05:00'). Este campo es obligatorio."
+                },
+                endDateTime: {
+                    type: "string",
+                    description: "La fecha y hora de fin del evento en formato ISO 8601. Debe ser posterior a startDateTime. Este campo es obligatorio."
+                },
+                attendees: {
+                    type: "array",
+                    items: { type: "string" },
+                    description: "Lista de direcciones de correo electrónico de los asistentes al evento."
+                },
+            },
+            required: ["subject", "startDateTime", "endDateTime"],
+        }
+    }
+};
+
+// Outlook: 3. Listar Correos Recientes
+export const listOutlookEmailsTool: Tool = {
+    type: "function",
+    function: {
+        name: "listOutlookEmails",
+        category: "query:outlook",
+        description: "Lista **correos electrónicos** de tu bandeja de entrada de Outlook. Permite filtrar por estado ('isRead eq false' para no leídos) y limitar la cantidad. Útil para **ver emails recibidos** o para que el asistente pueda analizar rápidamente los mensajes más recientes.",
+        parameters: {
+            type: "object",
+            properties: {
+                filter: { 
+                    type: "string", 
+                    description: "Filtro OData para correos (ej. 'isRead eq false' o 'importance eq high'). Por defecto, se lista el inbox." 
+                },
+                top: { 
+                    type: "number", 
+                    description: "El número máximo de correos a devolver. Por defecto es 5." 
+                },
+            },
+            required: [],
+        },
+    }
+};
+
  //podemos modifcar en el askcore para que  los modales se abran aunque falten parametros
 // ✅ Exporta un array con TODAS las herramientas disponibles     // icono izquierda esta en dev, icono derecha estado en prod, tres iconos significa tool optimizada y completa lista para prod en dev y prod
 export const allAvailableTools: Tool[] = [
@@ -2351,9 +2412,11 @@ export const allAvailableTools: Tool[] = [
   marginCalculatorTool, //❌ ❌
   profitLossCalculatorTool,  
   roiCalculatorTool,   
-  salesForecasterTool, 
-  linkedInSenderTool,   
+  salesForecasterTool,  
   internetSearchTool, //❌ ❌
+  sendOutlookEmailTool,       // ✅ Nuevo
+  createOutlookCalendarEventTool, // ✅ Nuevo
+  listOutlookEmailsTool,      // ✅ Nuevo
 ];
 
 
@@ -2374,4 +2437,8 @@ export function getSummarizedTools(): SummarizedTool[] {
     });
   }
   return summarizedTools;
+}
+
+export function getToolNames(): string[] {
+    return allAvailableTools.map(tool => tool.function.name);
 }

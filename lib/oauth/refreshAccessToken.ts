@@ -1,16 +1,23 @@
 // lib/oauth/refreshAccessToken.ts
+
 import { google } from 'googleapis';
 
 type RefreshResult = {
     accessToken: string;
     expiresAt: Date;
+    // Opcional: Podrías devolver también un nuevo refresh_token si el proveedor lo rota
+    // newRefreshToken?: string; 
 };
+
+// Endpoint para el intercambio de tokens de Microsoft Graph
+const MICROSOFT_TOKEN_ENDPOINT = 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
 
 export async function refreshAccessToken(provider: string, refreshToken: string): Promise<RefreshResult> {
     switch (provider) {
         case 'calendar':
         case 'gmail':
         case 'drive':
+            // --- Lógica de Google (usando googleapis) ---
             let clientId: string | undefined;
             let clientSecret: string | undefined;
             let redirectUri: string | undefined;
@@ -18,7 +25,7 @@ export async function refreshAccessToken(provider: string, refreshToken: string)
             if (provider === 'gmail') {
                 clientId = process.env.GOOGLE_GMAIL_CLIENT_ID;
                 clientSecret = process.env.GOOGLE_GMAIL_CLIENT_SECRET;
-                redirectUri = process.env.GOOGLE_GMAIL_REDIRECT_URI; 
+                redirectUri = process.env.GOOGLE_GMAIL_REDIRECT_URI;
             } else if (provider === 'calendar') {
                 clientId = process.env.GOOGLE_CALENDAR_CLIENT_ID;
                 clientSecret = process.env.GOOGLE_CALENDAR_CLIENT_SECRET;
@@ -26,13 +33,7 @@ export async function refreshAccessToken(provider: string, refreshToken: string)
             } else if (provider === 'drive') {
                 clientId = process.env.GOOGLE_DRIVE_CLIENT_ID;
                 clientSecret = process.env.GOOGLE_DRIVE_CLIENT_SECRET;
-                // Importante: Asegúrate de que esta variable de entorno se llame GOOGLE_DRIVE_REDIRECT_URI
-                // en Vercel, o el nombre que hayas decidido para Drive.
-                // En tu configuración de Vercel actual la tienes como GOOGLE_REDIRECT_URI.
-                // Si la mantienes así, el código deberá ser:
-                // redirectUri = process.env.GOOGLE_REDIRECT_URI;
-                // Pero es más claro si la renombras a GOOGLE_DRIVE_REDIRECT_URI.
-                redirectUri = process.env.GOOGLE_DRIVE_REDIRECT_URI; // <-- Te recomiendo usar este nombre en Vercel
+                redirectUri = process.env.GOOGLE_DRIVE_REDIRECT_URI;
             }
 
             // Verificación crucial para asegurar que las variables existan
@@ -57,9 +58,52 @@ export async function refreshAccessToken(provider: string, refreshToken: string)
                 accessToken: credentials.access_token,
                 expiresAt: new Date(credentials.expiry_date),
             };
+        // --- FIN Lógica de Google ---
+            
+        case 'outlook':
+            // --- Lógica de Microsoft Graph (usando fetch) ---
+            const outlookClientId = process.env.OUTLOOK_CLIENT_ID;
+            const outlookClientSecret = process.env.OUTLOOK_CLIENT_SECRET;
+            
+            if (!outlookClientId || !outlookClientSecret) {
+                console.error('Missing Outlook OAuth environment variables.');
+                throw new Error('Missing Outlook OAuth environment variables.');
+            }
+
+            // 1. Solicitud POST al endpoint de tokens de Microsoft
+            const response = await fetch(MICROSOFT_TOKEN_ENDPOINT, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                },
+                body: new URLSearchParams({
+                    client_id: outlookClientId,
+                    client_secret: outlookClientSecret,
+                    refresh_token: refreshToken, // Usamos el token de refresco guardado en DB
+                    grant_type: 'refresh_token',
+                }).toString(),
+            });
+
+            const tokens = await response.json();
+
+            if (tokens.error || !response.ok || !tokens.access_token || !tokens.expires_in) {
+                console.error('Error refreshing Outlook token:', tokens);
+                throw new Error(tokens.error_description || 'Failed to refresh Outlook token.');
+            }
+            
+            // 2. Calcular la fecha de expiración
+            const newExpiryDate = new Date(Date.now() + tokens.expires_in * 1000);
+
+            // 3. Devolver el nuevo Access Token
+            return {
+                accessToken: tokens.access_token,
+                expiresAt: newExpiryDate,
+                // Si el refresh_token de Microsoft rotó y devolvió uno nuevo:
+                // newRefreshToken: tokens.refresh_token, 
+            };
+        // --- FIN Lógica de Microsoft ---
 
         // Aquí irían los casos para otros proveedores como Shopify, LinkedIn, Facebook, Instagram, Notion
-        // con sus propias lógicas de refresco, si no son Google OAuth.
 
         default:
             console.error(`Attempted to refresh token for unsupported provider: ${provider}`);

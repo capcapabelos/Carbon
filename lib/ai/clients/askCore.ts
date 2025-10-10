@@ -1074,6 +1074,45 @@ export async function askCoreAI({
                             { cost_price, selling_price }
                         );
                         break;
+                        case "sendOutlookEmail":
+        const { to: oeTo, subject: oeSubject, body: oeBody } = functionArgs;
+        toolResult = await callInternalIntegrationApi(
+            '/api/integrations/outlook/email/send',
+            userId,
+            'POST',
+            { userId, to: oeTo, subject: oeSubject, body: oeBody }
+        );
+        break;
+
+   case "createOutlookCalendarEvent":
+    // 🔑 Fix: Rename the desctructured variable to 'ocAttendees' to ensure uniqueness.
+    const { subject: ocSubject, content: ocContent, startDateTime, endDateTime, attendees: ocAttendees = [] } = functionArgs;
+
+    toolResult = await callInternalIntegrationApi(
+        '/api/integrations/outlook/calendar/create',
+        userId,
+        'POST',
+        { 
+            userId, 
+            subject: ocSubject, 
+            content: ocContent, 
+            startDateTime, 
+            endDateTime, 
+            // Pass the uniquely named variable to the API call payload
+            attendees: ocAttendees 
+        }
+    );
+    break;
+        
+    case "listOutlookEmails":
+        const { filter: olFilter, top: olTop } = functionArgs; // filter y top son opcionales
+        toolResult = await callInternalIntegrationApi(
+            // Nota: Usamos GET para listar datos y pasamos los argumentos como query params
+            `/api/integrations/outlook/email/list?userId=${userId}&filter=${olFilter || ''}&top=${olTop || ''}`,
+            userId,
+            'GET'
+        );
+        break;
                     case "profitLossCalculator":
                         const { total_revenue, total_expenses, period_description } = functionArgs;
                         toolResult = await callInternalIntegrationApi(

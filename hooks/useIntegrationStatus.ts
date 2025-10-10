@@ -1,4 +1,5 @@
 // hooks/useIntegrationStatus.ts
+
 import { useState, useEffect, useCallback } from 'react';
 
 // Define el tipo para el estado de una sola integración
@@ -7,11 +8,10 @@ export type IntegrationStatus = {
     workspace?: string;
     lastUsed?: Date | null;
     isLoading: boolean;
-    error?: string | null; // <--- CAMBIO AQUÍ: Añadir '| null'
+    error?: string | null;
 };
 
-// Interfaz para la respuesta esperada del nuevo endpoint /api/integrations/status/all
-// Las claves deben coincidir con tus 'id' de integración
+// --- MODIFICACIÓN 1: Actualizar la Interfaz AllIntegrationData ---
 interface AllIntegrationData {
     gmail: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
     shopify: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
@@ -19,39 +19,39 @@ interface AllIntegrationData {
     facebook: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
     drive: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
     instagram: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
-    linkedin: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
+    outlook: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string }; // ¡NUEVO!
     calendar: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
-    // ¡IMPORTANTE! Si tienes más integraciones, añádelas aquí para TypeScript
 }
+// ------------------------------------------------------------------
 
 
 export function useIntegrationStatus(userId: string) {
-    // Mantener los useState individuales como los tienes actualmente
+    // --- MODIFICACIÓN 2: Reemplazar el estado de 'linkedin' por 'outlook' ---
     const [gmail, setGmail] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
     const [shopify, setShopify] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
     const [notion, setNotion] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
     const [facebook, setFacebook] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
     const [drive, setDrive] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
     const [instagram, setInstagram] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
-    const [linkedin, setLinkedin] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
+    const [outlook, setOutlook] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true }); // ¡NUEVO ESTADO!
     const [calendar, setCalendar] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
-
-    const [refreshCount, setRefreshCount] = useState(0); // Para forzar el refresco
+    
+    const [refreshCount, setRefreshCount] = useState(0);
 
     const refetch = useCallback(() => {
-        setRefreshCount(prev => prev + 1); // Incrementa para disparar el useEffect
+        setRefreshCount(prev => prev + 1);
     }, []);
 
     useEffect(() => {
         if (!userId) {
-            // Si no hay userId, establece todos los estados a 'disconnected' y no 'isLoading'
+            // Si no hay userId, establece todos los estados a 'disconnected'
             setGmail({ connected: 'disconnected', isLoading: false });
             setShopify({ connected: 'disconnected', isLoading: false });
             setNotion({ connected: 'disconnected', isLoading: false });
             setFacebook({ connected: 'disconnected', isLoading: false });
             setDrive({ connected: 'disconnected', isLoading: false });
             setInstagram({ connected: 'disconnected', isLoading: false });
-            setLinkedin({ connected: 'disconnected', isLoading: false });
+            setOutlook({ connected: 'disconnected', isLoading: false }); // ¡Actualización!
             setCalendar({ connected: 'disconnected', isLoading: false });
             return;
         }
@@ -64,19 +64,17 @@ export function useIntegrationStatus(userId: string) {
             setFacebook(prev => ({ ...prev, connected: 'loading', isLoading: true }));
             setDrive(prev => ({ ...prev, connected: 'loading', isLoading: true }));
             setInstagram(prev => ({ ...prev, connected: 'loading', isLoading: true }));
-            setLinkedin(prev => ({ ...prev, connected: 'loading', isLoading: true }));
+            setOutlook(prev => ({ ...prev, connected: 'loading', isLoading: true })); // ¡Actualización!
             setCalendar(prev => ({ ...prev, connected: 'loading', isLoading: true }));
 
             try {
-                // Realiza una única petición al nuevo endpoint consolidado
                 const res = await fetch(`/api/integrations/status/all?userId=${userId}`);
                 if (!res.ok) {
                     throw new Error(`HTTP error! status: ${res.status}`);
                 }
-                const data: AllIntegrationData = await res.json(); // La respuesta esperada del backend
+                const data: AllIntegrationData = await res.json();
 
-                // Actualiza cada estado individualmente con los datos de la respuesta consolidada
-                // Se asume que 'data' siempre contendrá claves para todas las integraciones en 'AllIntegrationData'
+                // --- MODIFICACIÓN 3: Lógica de actualización de estados ---
                 setGmail({
                     connected: data.gmail.connected as IntegrationStatus['connected'],
                     lastUsed: data.gmail.lastUsed ? new Date(data.gmail.lastUsed) : null,
@@ -113,13 +111,15 @@ export function useIntegrationStatus(userId: string) {
                     error: data.instagram.error || null,
                     isLoading: false
                 });
-                console.log(data.linkedin);
-                setLinkedin({
-                    connected: data.linkedin.connected as IntegrationStatus['connected'],
-                    lastUsed: data.linkedin.lastUsed ? new Date(data.linkedin.lastUsed) : null,
-                    error: data.linkedin.error || null,
+                
+                // Actualización para Outlook
+                setOutlook({
+                    connected: data.outlook.connected as IntegrationStatus['connected'],
+                    lastUsed: data.outlook.lastUsed ? new Date(data.outlook.lastUsed) : null,
+                    error: data.outlook.error || null,
                     isLoading: false
                 });
+                
                 setCalendar({
                     connected: data.calendar.connected as IntegrationStatus['connected'],
                     lastUsed: data.calendar.lastUsed ? new Date(data.calendar.lastUsed) : null,
@@ -129,21 +129,24 @@ export function useIntegrationStatus(userId: string) {
 
             } catch (error: any) {
                 console.error('Error fetching all integration statuses:', error);
+                
                 // Si hay un error, actualiza todos los estados a 'error'
-                setGmail(prev => ({ ...prev, connected: 'error', isLoading: false, error: error.message || 'Error fetching status' }));
-                setShopify(prev => ({ ...prev, connected: 'error', isLoading: false, error: error.message || 'Error fetching status' }));
-                setNotion(prev => ({ ...prev, connected: 'error', isLoading: false, error: error.message || 'Error fetching status' }));
-                setFacebook(prev => ({ ...prev, connected: 'error', isLoading: false, error: error.message || 'Error fetching status' }));
-                setDrive(prev => ({ ...prev, connected: 'error', isLoading: false, error: error.message || 'Error fetching status' }));
-                setInstagram(prev => ({ ...prev, connected: 'error', isLoading: false, error: error.message || 'Error fetching status' }));
-                setLinkedin(prev => ({ ...prev, connected: 'error', isLoading: false, error: error.message || 'Error fetching status' }));
-                setCalendar(prev => ({ ...prev, connected: 'error', isLoading: false, error: error.message || 'Error fetching status' }));
+                const errorStatus: IntegrationStatus = { connected: 'error', isLoading: false, error: error.message || 'Error fetching status' };
+                
+                setGmail(errorStatus);
+                setShopify(errorStatus);
+                setNotion(errorStatus);
+                setFacebook(errorStatus);
+                setDrive(errorStatus);
+                setInstagram(errorStatus);
+                setOutlook(errorStatus); // ¡Actualización!
+                setCalendar(errorStatus);
             }
         };
 
         fetchAllIntegrationStatuses();
-    }, [userId, refreshCount]); // Las dependencias son userId y refreshCount
+    }, [userId, refreshCount]);
 
-    // Devuelve los estados individuales y la función de refetch
-    return { gmail, shopify, notion, facebook, drive, instagram, calendar, linkedin, refetch };
+    // --- MODIFICACIÓN 4: Actualizar el return del hook ---
+    return { gmail, shopify, notion, facebook, drive, instagram, calendar, outlook, refetch };
 }

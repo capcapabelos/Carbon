@@ -5,6 +5,9 @@ import { askCoreAI } from '@/lib/ai/clients/askCore';
 import { refineContext } from '@/lib/brain/refineContext';
 import OpenAI from 'openai'; // Importar OpenAI
 
+// 🔑 Importación del helper que debe analizar el cuerpo del correo de Outlook
+import { analyzeEmailForWorkflow } from '@/lib/outlook/analyzeEmailForWorkflow'; 
+
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
 // ⭐ MEJORA: Caché en memoria para los embeddings de consultas recientes.
@@ -29,24 +32,17 @@ const fastTrackRules = [
 
 /**
  * Función para encontrar las mejores herramientas candidatas usando búsqueda semántica.
- * Esta función ahora optimiza el texto de consulta antes de la búsqueda.
  */
 async function findBestTools(userQuery: string, userId: string): Promise<Tool[]> {
+    // ... (Tu lógica de optimización de consulta, embedding y búsqueda semántica se mantiene sin cambios) ...
     try {
-        // ⭐ MEJORA APLICADA: Usar un Template Literal (`...${userQuery}...`)
-        // para inyectar la consulta real del usuario, asegurando que el LLM
-        // convierta la entrada actual y no un ejemplo estático.
         const actionExtractionPrompt = `
 Eres un Asistente de Conversión estricto. Tu única función es transformar el **"PROMPT DEL USUARIO"** en una **ORDEN DE EJECUCIÓN** directa.
-
 **REGLA CRUCIAL:** La ORDEN CONVERTIDA debe mantener una **fidelidad absoluta (100%)** al texto original del usuario. Está terminantemente prohibido omitir, añadir, inferir, o inventar cualquier detalle que no esté explícitamente contenido en el prompt.
-
-**FORMATO DE SALIDA:**
-Solo debes generar el texto de la orden convertida.
-
+**FORMATO DE SALIDA:** Solo debes generar el texto de la orden convertida.
 **INICIO**
 **PROMPT DEL USUARIO:** ${userQuery}  
-**ORDEN CONVERTIDA:**`; // <-- ¡Aquí se cerraba incorrectamente en el prompt anterior!
+**ORDEN CONVERTIDA:**`; 
 
         const actionQueryResponse = await askCoreAI({
             messages: [{ role: 'user', content: actionExtractionPrompt }],
@@ -61,7 +57,7 @@ Solo debes generar el texto de la orden convertida.
         console.log(`✅ Consulta optimizada para búsqueda de herramientas: "${optimizedQuery}"`);
         
         let queryEmbedding: number[];
-        const cacheKey = optimizedQuery.toLowerCase().trim(); // Usar la consulta optimizada como clave
+        const cacheKey = optimizedQuery.toLowerCase().trim();
         const cachedEntry = queryEmbeddingCache.get(cacheKey);
         const now = Date.now();
 
@@ -69,7 +65,7 @@ Solo debes generar el texto de la orden convertida.
             queryEmbedding = cachedEntry.embedding;
             console.log('⚡️ Usando embedding de la caché.');
         } else {
-            queryEmbedding = await generateEmbeddings(optimizedQuery); // <-- Cambio clave aquí
+            queryEmbedding = await generateEmbeddings(optimizedQuery); 
             queryEmbeddingCache.set(cacheKey, { embedding: queryEmbedding, timestamp: now });
             console.log('🔍 Generado embedding para la búsqueda de herramientas.');
         }
@@ -77,7 +73,7 @@ Solo debes generar el texto de la orden convertida.
         const { chunks: relevantToolChunks } = await searchRelevantChunks({
             userId: 'system',
             assistantId: 'tool-selector',
-            query: optimizedQuery, // <-- Cambio clave aquí
+            query: optimizedQuery,
             queryEmbedding: queryEmbedding,
             topK: 5,
             similarityThreshold: 0.10,
@@ -97,34 +93,77 @@ Solo debes generar el texto de la orden convertida.
     }
 }
 
+
 // --- EL NUEVO ORQUESTADOR INTELIGENTE (FUNCIÓN PRINCIPAL) ---
 /**
  * Selecciona de forma inteligente la herramienta más relevante para una consulta del usuario,
  * priorizando las reglas de vía rápida para reducir la latencia.
+ * @param userQuery La consulta del usuario O el contexto enriquecido (con cuerpo de Outlook).
  */
 export async function intelligentToolSelector(userQuery: string, userId: string): Promise<Tool[]> {
-    console.log(`🚀 Iniciando selección inteligente para: "${userQuery}"`);
+    console.log(`🚀 Iniciando selección inteligente para: "${userQuery.substring(0, 50)}..."`);
 
-    // ⭐ PASO 1: PRIORIZAR REGLAS DE ACCESO RÁPIDO para consultas claras y ambiguas.
-    const ruleMatch = fastTrackRules.find(r => r.regex.test(userQuery));
-    if (ruleMatch) {
-        console.log(`✅ Regla rápida activada. Herramienta forzada: ${ruleMatch.toolName}`);
-        const tool = allAvailableTools.find(t => t.function.name === ruleMatch.toolName);
-        return tool ? [tool] : [];
+    // 🔑 Extracción de información clave para el análisis
+    const isProactiveWorkflow = userQuery.includes('[CONTENIDO COMPLETO DEL MENSAJE (LIMITADO');
+    const isExplicitCommand = !isProactiveWorkflow; // Si no es proactivo, asumimos que es un comando explícito del usuario.
+
+
+    // ⭐ PASO 1: PRIORIZAR REGLAS DE ACCESO RÁPIDO (Comando Explícito)
+    if (isExplicitCommand) {
+        const ruleMatch = fastTrackRules.find(r => r.regex.test(userQuery));
+        if (ruleMatch) {
+            console.log(`✅ Regla rápida activada. Herramienta forzada: ${ruleMatch.toolName}`);
+            const tool = allAvailableTools.find(t => t.function.name === ruleMatch.toolName);
+            return tool ? [tool] : [];
+        }
     }
     
-    // ⭐ PASO 2: REALIZAR LA BÚSQUEDA SEMÁNTICA DIRECTA para obtener candidatos.
+    // ⭐ PASO 2: ANÁLISIS DE WORKFLOW PROACTIVO (EL SALTO DE INTELIGENCIA)
+    if (isProactiveWorkflow) {
+        // En este punto, el userQuery contiene el cuerpo completo del correo.
+        
+        // Asumimos que podemos extraer el cuerpo para el LLM Orquestador
+        const bodyMatch = userQuery.match(/\[CONTENIDO COMPLETO DEL MENSAJE \(LIMITADO[^]*---*\s*(.*?)\s*---*/s);
+        const emailBodyForAnalysis = bodyMatch ? bodyMatch[1].trim() : userQuery;
+        
+        // Asumimos que la clasificación de valor y keywords se hizo en getOutlookContext
+        const classificationMatch = userQuery.match(/Clasificado:\s*([A-Z_]+)/);
+        const classificationType = classificationMatch ? classificationMatch[1] : 'ALTO_VALOR: PROCESOS';
+        
+        // Lógica de análisis de multi-tool
+        console.log(`🧠 WORKFLOW DETECTED: Iniciando análisis de multi-herramienta para ${classificationType}.`);
+
+        // 2a. Llamada a la nueva función de análisis de workflow
+        const llmResponseToolNames = await analyzeEmailForWorkflow('Asunto Desconocido', emailBodyForAnalysis, classificationType);
+
+        // Parseamos la respuesta del LLM (nombres separados por coma)
+        const toolNames = llmResponseToolNames.split(',').map(name => name.trim()).filter(name => name.length > 0);
+        
+        try {
+            // Filtramos las herramientas reales de tu lista
+            const selectedTools = allAvailableTools.filter(tool => toolNames.includes(tool.function.name));
+
+            if (selectedTools.length > 0) {
+                console.log(`✅ WORKFLOW PROPUESTO POR LLM: ${selectedTools.map(t => t.function.name).join(', ')}`);
+                return selectedTools; 
+            }
+        } catch (error) {
+            console.error("❌ Error en el análisis de Workflow por LLM:", error);
+            // Si el Orquestador falla, el LLM principal (Ciro) debe formular la pregunta sin tools.
+        }
+    }
+
+    // ⭐ PASO 3: REALIZAR LA BÚSQUEDA SEMÁNTICA DIRECTA (Fallback si no es proactivo o si falla el LLM Orquestador)
+    
+    // Si no hubo workflow proactivo o si falló, volvemos al modo reactivo normal.
     const candidateTools = await findBestTools(userQuery, userId);
 
-    // ⭐ PASO 3: AÑADIR CAPA DE VALIDACIÓN CON LLM SI HAY MÁS DE UNA HERRAMIENTA CANDIDATA
+    // ⭐ PASO 4: AÑADIR CAPA DE VALIDACIÓN CON LLM SI HAY MÁS DE UNA HERRAMIENTA CANDIDATA (Se mantiene)
     if (candidateTools.length > 1) {
         console.log(`⚙️ Se encontraron ${candidateTools.length} candidatas. Usando LLM para validar la mejor opción.`);
 
-        // Crea una lista de herramientas candidatas para que el LLM las elija.
-        const toolsForLLM = candidateTools.map(tool => ({
-            name: tool.function.name,
-            description: tool.function.description,
-        }));
+        // ... (Lógica de validación se mantiene) ...
+        const toolsForLLM = candidateTools.map(tool => ({ name: tool.function.name, description: tool.function.description }));
         
         const validationPrompt = `
             El usuario ha solicitado: "${userQuery}".
@@ -158,7 +197,7 @@ export async function intelligentToolSelector(userQuery: string, userId: string)
         }
     }
 
-    // ⭐ PASO 4: Devolver la única candidata o una lista vacía si la validación falla.
+    // ⭐ PASO 5: Devolver la única candidata o lista vacía.
     if (candidateTools.length > 0) {
       console.log(`✨ Se encontró una única herramienta candidata. Devolviendo:`, candidateTools.map(t => t.function.name));
       return [candidateTools[0]];
