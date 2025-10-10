@@ -1,7 +1,9 @@
+// app/api/integrations/slack/callback/route.ts
+
 import { NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 
-// --- Variables de Entorno de Slack ---
+// Nota: Asume que las siguientes variables de entorno están cargadas en Vercel
 if (!process.env.NEXT_PUBLIC_BASE_URL) { throw new Error('Missing NEXT_PUBLIC_BASE_URL environment variable.'); }
 // 🔑 CLAVES CRÍTICAS DE SLACK: Client ID y Client Secret
 if (!process.env.SLACK_CLIENT_ID) { throw new Error('Missing SLACK_CLIENT_ID environment variable.'); }
@@ -43,10 +45,11 @@ export async function GET(request: Request) {
             headers: {
                 'Content-Type': 'application/x-www-form-urlencoded',
             },
+            // 🔑 CORRECCIÓN: Usamos el operador '!' para aserción de existencia.
             body: new URLSearchParams({
-                client_id: process.env.SLACK_CLIENT_ID,
-                client_secret: process.env.SLACK_CLIENT_SECRET,
-                code: code,
+                client_id: process.env.SLACK_CLIENT_ID!,
+                client_secret: process.env.SLACK_CLIENT_SECRET!,
+                code: code!, // 'code' se verifica en la línea 40.
                 redirect_uri: SLACK_REDIRECT_URI,
             }).toString(),
         });
@@ -66,7 +69,6 @@ export async function GET(request: Request) {
                     user_id: userId,
                     service_type: 'slack', 
                     connection_status: 'connected',
-                    // Slack Bot Tokens (xoxb-...) son de larga duración y no usan refresh_token
                     access_token: tokens.access_token, 
                     slack_workspace_id: tokens.team.id, // Guardar el ID del Workspace
                     updated_at: new Date().toISOString(),
