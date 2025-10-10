@@ -46,10 +46,11 @@ export async function GET(request: Request) {
             headers: {
                 'Content-Type': 'application/x-www-form-urlencoded',
             },
+            // 🔑 CORRECCIÓN APLICADA: Usamos el operador de aserción '!' para tipado seguro.
             body: new URLSearchParams({
-                client_id: process.env.OUTLOOK_CLIENT_ID,
-                client_secret: process.env.OUTLOOK_CLIENT_SECRET,
-                code: code,
+                client_id: process.env.OUTLOOK_CLIENT_ID!,
+                client_secret: process.env.OUTLOOK_CLIENT_SECRET!,
+                code: code!,
                 redirect_uri: OUTLOOK_REDIRECT_URI,
                 grant_type: 'authorization_code',
             }).toString(),
@@ -90,8 +91,6 @@ export async function GET(request: Request) {
         }
 
         // 4. Disparar el endpoint de suscripción de Webhook (¡CLAVE!)
-        // Ejecutamos esto ASÍNCRONAMENTE para que la respuesta al usuario no se bloquee
-        // mientras esperamos la respuesta de la API de Microsoft Graph.
         fetch(`${process.env.NEXT_PUBLIC_BASE_URL}/api/outlook/webhooks/subscribe`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
