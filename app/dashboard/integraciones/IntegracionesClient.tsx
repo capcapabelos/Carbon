@@ -29,21 +29,21 @@ export default function IntegracionesClient() {
     const userId = user?.id;
     const searchParams = useSearchParams();
 
-    const router = useRouter(); 
+    const router = useRouter();
 
     // 🔑 ESTADO CLAVE: Captura el dominio de la tienda del input
     const [shop, setShop] = useState('');
     const [gmailLastUsed, setGmailLastUsed] = useState(null);
-    const [notionMessage, setNotionMessage] = useState(''); 
+    const [notionMessage, setNotionMessage] = useState('');
 
     // 🔐 Evita doble fetch para los callbacks de OAuth (Gmail y Notion)
     const codeProcessed = useRef(false);
 
-    // 🎯 CAMBIO 1: Reemplazar 'linkedin' por 'outlook'
-    const { gmail, shopify, facebook, notion, drive, instagram, outlook, calendar } = useIntegrationStatus(userId ?? '');
+    // 🎯 CAMBIO 1: Añadir 'slack' al hook
+    const { gmail, shopify, facebook, notion, drive, outlook, calendar, slack } = useIntegrationStatus(userId ?? '');
 
     // Nota: La lógica de manejo de Gmail/send y Gmail/disconnect/connect se mantiene inalterada.
-    
+
     const handleSendGmailEmail = async () => {
         if (!userId) {
             alert("User not authenticated.");
@@ -140,12 +140,23 @@ export default function IntegracionesClient() {
         }
     };
 
-    // 🎯 CAMBIO 2: Reemplazar la entrada de LinkedIn por Outlook en la lista de integraciones
+    // 🎯 CAMBIO 2: Lista consolidada de 8 integraciones (Slack incluido)
     const [integrations, setIntegrations] = useState<Integration[]>([
+        // 🆕 SLACK AÑADIDO en el primer slot libre
+        {
+            id: 'slack',
+            name: 'Slack',
+            description: 'Sincronización en tiempo real para mensajes y notificaciones.',
+            logo: '/logos/slack.png', // Asume que tienes un logo de slack
+            connected: slack.connected,
+            error: slack.error,
+            connectPath: '/api/integrations/slack/connect', // Ruta de conexión para Slack
+            loading: slack.isLoading
+        },
         {
             id: 'shopify',
             name: 'Shopify',
-            description: '',
+            description: 'Gestiona tu e-commerce y pedidos.',
             logo: '/logos/shopify-white.png',
             connected: shopify.connected,
             error: shopify.error,
@@ -153,9 +164,19 @@ export default function IntegracionesClient() {
             loading: shopify.isLoading
         },
         {
+            id: 'outlook',
+            name: 'Outlook',
+            description: 'Conecta servicios de Microsoft 365.',
+            logo: '/logos/outlook.png',
+            connected: outlook.connected,
+            error: outlook.error,
+            connectPath: '/api/integrations/outlook/connect',
+            loading: outlook.isLoading
+        },
+        {
             id: 'calendar',
-            name: 'Calendar',
-            description: '',
+            name: 'Google Calendar',
+            description: 'Sincroniza eventos y disponibilidad.',
             logo: '/logos/calendar.png',
             connected: calendar.connected,
             error: calendar.error,
@@ -163,39 +184,19 @@ export default function IntegracionesClient() {
             loading: calendar.isLoading
         },
         {
-            id: 'outlook', // Nuevo ID
-            name: 'Outlook (Mail & Calendar)', // Nuevo Nombre
-            description: '',
-            logo: '/logos/outlook.png', // Logo: Asegúrate de tener este logo en tu carpeta /public/logos
-            connected: outlook.connected, // Usa el nuevo estado 'outlook'
-            error: outlook.error,
-            connectPath: '/api/integrations/outlook/connect', // Ruta de conexión (como la definimos antes)
-            loading: outlook.isLoading // Usa el nuevo estado 'outlook'
-        },
-        {
             id: 'facebook',
-            name: 'Facebook Ads',
-            description: '',
-            logo: '/logos/facebook.png',
+            name: 'Meta',
+            description: 'Gestiona campañas de Facebook Ads y cuentas de Instagram.',
+            logo: '/logos/meta.png',
             connected: facebook.connected,
             error: facebook.error,
-            connectPath: '/api/facebookads/auth',
+            connectPath: '/api/facebookads/auth', // La ruta debe iniciar el OAuth de Meta
             loading: facebook.isLoading
-        },
-        {
-            id: 'instagram',
-            name: 'Instagram',
-            description: '',
-            logo: '/logos/instagram.png',
-            connected: instagram.connected,
-            error: instagram.error,
-            connectPath: '/api/instagram/auth',
-            loading: instagram.isLoading
         },
         {
             id: 'gmail',
             name: 'Gmail',
-            description: '',
+            description: 'Monitoriza y envía correos electrónicos.',
             logo: '/logos/gmail.png',
             connected: gmail.connected,
             error: gmail.error,
@@ -205,7 +206,7 @@ export default function IntegracionesClient() {
         {
             id: 'drive',
             name: 'Google Drive',
-            description: '',
+            description: 'Accede a tus documentos y archivos en la nube.',
             logo: '/logos/drive.png',
             connected: drive.connected,
             error: drive.error,
@@ -215,7 +216,7 @@ export default function IntegracionesClient() {
         {
             id: 'notion',
             name: 'Notion',
-            description: '',
+            description: 'Conecta con tus bases de datos y páginas.',
             logo: '/logos/notion.png',
             connected: notion.connected,
             error: notion.error,
@@ -224,41 +225,34 @@ export default function IntegracionesClient() {
         },
     ]);
 
-    // 🎯 CAMBIO 3: Actualizar el useEffect para manejar el nuevo estado 'outlook' y eliminar 'linkedin'
+    // 🎯 CAMBIO 3: Actualizar el useEffect para manejar el nuevo estado 'slack'
     useEffect(() => {
         setIntegrations(prevIntegrations =>
             prevIntegrations.map(integration => {
-                if (integration.id === 'gmail') {
-                    return { ...integration, connected: gmail.connected, loading: gmail.isLoading, error: gmail.error };
+                // Creamos un mapa de los datos del hook para una búsqueda más limpia
+                const hookDataMap = new Map<string, any>([
+                    ['gmail', gmail],
+                    ['drive', drive],
+                    ['notion', notion],
+                    ['shopify', shopify],
+                    ['facebook', facebook],
+                    ['calendar', calendar],
+                    ['outlook', outlook],
+                    ['slack', slack], // 🆕 Añadido
+                ]);
+
+                const statusData = hookDataMap.get(integration.id);
+
+                if (statusData) {
+                    return { ...integration, connected: statusData.connected, loading: statusData.isLoading, error: statusData.error };
                 }
-                if (integration.id === 'notion') { 
-                    return { ...integration, connected: notion.connected, loading: notion.isLoading, error: notion.error };
-                }
-                if (integration.id === 'facebook') { 
-                    return { ...integration, connected: facebook.connected, loading: facebook.isLoading, error: facebook.error };
-                }
-                if (integration.id === 'drive') { 
-                    return { ...integration, connected: drive.connected, loading: drive.isLoading, error: drive.error };
-                }
-                if (integration.id === 'shopify') { 
-                    return { ...integration, connected: shopify.connected, loading: shopify.isLoading, error: shopify.error };
-                }
-                if (integration.id === 'instagram') { 
-                    return { ...integration, connected: instagram.connected, loading: instagram.isLoading, error: instagram.error };
-                }
-                if (integration.id === 'outlook') { // ¡Nuevo rastreo!
-                    return { ...integration, connected: outlook.connected, error: outlook.error, loading: outlook.isLoading };
-                }
-                if (integration.id === 'calendar') { 
-                    return { ...integration, connected: calendar.connected, loading: calendar.isLoading, error: calendar.error };
-                }
-                // Se ignora 'linkedin'
+
                 return integration;
             })
         );
-    }, [gmail, notion, facebook, drive, shopify, instagram, calendar, outlook]); // Se eliminó 'linkedin' y se agregó 'outlook'
+    }, [gmail, notion, facebook, drive, shopify, calendar, outlook, slack]); // Dependencias de slack añadidas
 
-
+    // El resto de la lógica (handleConnectIntegration, etc.) se mantiene igual
     const handleConnectIntegration = async (integrationId: string) => {
         console.log(integrationId);
         const integration = integrations.find(int => int.id === integrationId);
@@ -285,8 +279,10 @@ export default function IntegracionesClient() {
             window.location.href = `/api/integrations/shopify/connect?userId=${userId}&shop=${shop}`;
             return;
         }
-        
-        // Lógica para otras integraciones (Google, Outlook, etc.) que usan POST
+
+        // La lógica de Slack no requiere input extra, usa la lógica de POST por defecto
+
+        // Lógica para otras integraciones (Google, Outlook, Meta/Facebook, Slack, etc.) que usan POST
         const response = await fetch(`/api/integrations/${integrationId}/connect`, {
             method: 'POST',
             headers: {
@@ -334,6 +330,7 @@ export default function IntegracionesClient() {
             <section className={styles.section}>
                 <h2 className={styles.sectionTitle}>Integraciones Destacadas</h2>
                 <div className={styles.featuredIntegrationsGrid}>
+                    {/* Se asume que quieres mostrar las 4 primeras integraciones, que ahora incluyen Slack */}
                     {integrations.slice(0, 4).map((integration) => (
                         <div
                             key={integration.id}
@@ -420,11 +417,11 @@ export default function IntegracionesClient() {
                                         <button
                                         onClick={() => handleConnectIntegration(integration.id)}
                                         className={`${styles.buttonSmall} ${styles.connectButtonSmall}`}
-                                    >
-                                        Conectar {integration.name}
-                                    </button>
+                                        >
+                                            Conectar {integration.name}
+                                        </button>
                                     </>
-                                    
+
                                 )}
                             </div>
                         </div>

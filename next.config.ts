@@ -9,21 +9,56 @@ const EMBED_HOSTS = 'https://www.youtube.com https://youtube.com'; // Necesario 
 const YOUTUBE_IMAGE_HOSTS = 'https://i.ytimg.com https://yt3.ggpht.com'; // Para miniaturas
 
 const nextConfig: NextConfig = {
-    // 1. AÑADIR LA CONFIGURACIÓN DE DOMINIOS PARA next/image (si usas ImageNext para miniaturas)
+    // 1. CORRECCIÓN QUIRÚRGICA: Reemplazar 'domains' por 'remotePatterns'
     images: {
-        domains: [
-            DALL_E_IMAGE_HOST,
-            'cdn.shopify.com',
-            '*.clerk.accounts.dev',
-            '*.clerk.com',
-            'clerk.storely.ai',
-            // ⭐ AÑADIR HOSTS DE IMÁGENES DE YOUTUBE/GOOGLE
-            'i.ytimg.com', 
-            'yt3.ggpht.com',
-            'i.vimeocdn.com' // Un dominio común si se consideran otros videos
+        // La configuración 'domains' es obsoleta y se reemplaza por 'remotePatterns'
+        remotePatterns: [
+            // Dominio de DALL-E/Azure Blob Storage
+            {
+                protocol: 'https',
+                hostname: DALL_E_IMAGE_HOST,
+            },
+            // Dominio de Shopify
+            {
+                protocol: 'https',
+                hostname: 'cdn.shopify.com',
+            },
+            // Dominios de Clerk (usando comodín en el subdominio)
+            {
+                protocol: 'https',
+                hostname: '*.clerk.accounts.dev',
+            },
+            {
+                protocol: 'https',
+                hostname: '*.clerk.com',
+            },
+            {
+                protocol: 'https',
+                hostname: 'clerk.storely.ai',
+            },
+            // Dominios de imágenes de YouTube/Google (Miniaturas)
+            {
+                protocol: 'https',
+                hostname: 'i.ytimg.com',
+            },
+            {
+                protocol: 'https',
+                hostname: 'yt3.ggpht.com',
+            },
+            // Dominio de Vimeo (si se usa para videos)
+            {
+                protocol: 'https',
+                hostname: 'i.vimeocdn.com',
+            },
         ],
     },
     
+    // Configuración de origen de desarrollo permitido para ngrok (si lo vuelves a usar)
+    allowedDevOrigins: [
+        'https://plaintive-nonsubliminally-keli.ngrok-free.dev', // Dominio de ngrok
+        // Agrega otros dominios de desarrollo si es necesario
+    ],
+
     serverExternalPackages: ["pdf-parse", "mammoth"],
     async headers() {
         return [
@@ -36,7 +71,7 @@ const nextConfig: NextConfig = {
                     },
                     {
                         key: "Content-Security-Policy",
-                        // 2. AÑADIR EL HOST DE DALL-E AL CSP img-src
+                        // El resto de la política CSP se mantuvo intacta ya que solo el 'domains' estaba obsoleto
                         value: `
                             default-src 'self';
                             script-src 'self' 'unsafe-inline' https://apis.google.com https://www.googleapis.com https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai ${

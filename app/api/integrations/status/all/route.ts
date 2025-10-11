@@ -1,21 +1,17 @@
-// app/api/integrations/status/all/route.ts
-// Este endpoint obtiene el estado de todas las integraciones para un usuario.
-// Implementa la lógica de refresco "Just-In-Time" (JIT) para tokens que expiran pronto.
-
 import { NextResponse } from 'next/server';
-import { db, supabase } from '@/lib/token-db'; 
-import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; 
+import { db, supabase } from '@/lib/token-db';
+import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken';
 
-// --- MODIFICACIÓN 1: Lista DEFINITIVA de servicios (incluye outlook, excluye linkedin) ---
+// --- MODIFICACIÓN 1: Lista DEFINITIVA de servicios (Slack AÑADIDO) ---
 const SERVICE_TYPES = [
     'shopify',
     'calendar',
-    'outlook', // ¡NUEVO SERVICIO!
-    'facebook',
-    'instagram',
+    'outlook',
+    'facebook', // ¡Representa Facebook e Instagram!
     'gmail',
     'drive',
     'notion',
+    'slack', // 🆕 AÑADIDO: Integración con Slack
 ];
 // -----------------------------------------------------------------------------------------
 
@@ -32,6 +28,7 @@ export async function GET(request: Request) {
         }
 
         // Objeto para almacenar los estados de todas las integraciones, inicializado para garantizar todas las claves.
+        // Incluye las 8 claves actuales (7 existentes + slack).
         const allIntegrationStatuses: { [key: string]: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string } } = {};
 
         // Inicializa todos los estados como 'disconnected' por defecto.
@@ -45,7 +42,7 @@ export async function GET(request: Request) {
 
         // Itera sobre cada tipo de servicio para obtener su estado desde Supabase.
         for (const serviceType of SERVICE_TYPES) {
-            
+
             const { data, error } = await supabase
                 .from('api_connections')
                 .select('*')
@@ -66,22 +63,22 @@ export async function GET(request: Request) {
                 continue;
             }
 
-            const connectionData = data; 
+            const connectionData = data;
             let expires_at = connectionData.expires_at ? new Date(connectionData.expires_at) : null;
             let connection_status = connectionData.connection_status;
 
-            // --- MODIFICACIÓN 2: Lógica de refresco de OAuth (Outlook incluido) ---
+            // --- Lógica de refresco de OAuth (Slack AÑADIDO) ---
             // Define qué servicios requieren refresco de tokens (todos los OAuth).
             const requiresOAuthRefresh = (
-                serviceType === 'calendar' || 
-                serviceType === 'gmail' || 
-                serviceType === 'drive' || 
-                serviceType === 'outlook' || // ¡AÑADIDO OUTLOOK!
-                serviceType === 'facebook' || 
-                serviceType === 'instagram'
-            ); 
+                serviceType === 'calendar' ||
+                serviceType === 'gmail' ||
+                serviceType === 'drive' ||
+                serviceType === 'outlook' ||
+                serviceType === 'facebook' || // Ahora maneja ambas plataformas!
+                serviceType === 'slack' // 🆕 AÑADIDO: Slack requiere refresh
+            );
 
-            // Un token necesita refrescarse si: 
+            // Un token necesita refrescarse si:
             // 1. Es un servicio OAuth.
             // 2. Tiene un refresh_token guardado.
             // 3. O bien no tiene fecha de expiración O expira en menos de 5 minutos O ya expiró.
@@ -97,20 +94,20 @@ export async function GET(request: Request) {
 
                     if (accessToken && expiresAt) {
                         // Refresco exitoso: actualizar Supabase
-                        const { error: updateError } = await db.collection('api_connections') 
+                        const { error: updateError } = await db.collection('api_connections')
                             .doc(`${userId}_${serviceType}`)
                             .update({
                                 access_token: accessToken,
-                                expires_at: expiresAt.toISOString(), 
+                                expires_at: expiresAt.toISOString(),
                                 connection_status: 'connected',
-                                updated_at: new Date().toISOString(), 
+                                updated_at: new Date().toISOString(),
                             });
 
-                        if (updateError) { 
+                        if (updateError) {
                             console.error(`[JIT Refresh] Error al actualizar Supabase para ${serviceType}:`, updateError);
                             connection_status = 'error';
                         } else {
-                            expires_at = expiresAt; 
+                            expires_at = expiresAt;
                             connection_status = 'connected';
                             console.log(`[JIT Refresh] Token de ${serviceType} refrescado exitosamente para usuario ${userId}.`);
                         }
@@ -126,7 +123,7 @@ export async function GET(request: Request) {
                                 error: 'Refresh failed: no new access token received',
                                 updated_at: new Date().toISOString(),
                             });
-                        connection_status = 'disconnected'; 
+                        connection_status = 'disconnected';
                         if (updateError) console.error("Error al actualizar Supabase después de fallo de refresco:", updateError);
                     }
                 } catch (refreshError: any) {
@@ -143,7 +140,7 @@ export async function GET(request: Request) {
                             error: errorMessage,
                             updated_at: new Date().toISOString(),
                         });
-                    connection_status = 'error'; 
+                    connection_status = 'error';
                     if (updateError) console.error("Error al actualizar Supabase después de error crítico de refresco:", updateError);
                 }
             }
@@ -155,9 +152,9 @@ export async function GET(request: Request) {
             allIntegrationStatuses[serviceType] = {
                 // Si expiró y no se pudo refrescar, el estado es 'pending' (requiere reconexión)
                 connected: isExpired ? 'pending' : (connectedStatus ? 'connected' : (connection_status || 'disconnected')),
-                lastUsed: connectionData.last_used_at ? new Date(connectionData.last_used_at).toISOString() : null, 
+                lastUsed: connectionData.last_used_at ? new Date(connectionData.last_used_at).toISOString() : null,
                 expiresAt: expires_at?.toISOString() ?? null,
-                error: connectionData.error || null 
+                error: connectionData.error || null
             };
         }
 

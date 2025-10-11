@@ -1610,33 +1610,7 @@ export const abandonedCartEmailGeneratorTool: Tool = {
   }
 };
 
-export const winBackFlowEmailGeneratorTool: Tool = {
-  type: "function",
-  function: {
-    name: "winBackFlowEmailGenerator",
-    category: "generation:marketing_email",
-    description: "Crea correos para reconectar con clientes pasados mediante temas y ofertas atractivas, buscando reactivar su engagement.",
-    parameters: {
-      type: "object",
-      properties: {
-        reason_for_inactivity: {
-          type: "string",
-          description: "Posible razón por la inactividad del cliente (ej: 'hace tiempo que no compra', 'no ha abierto emails')."
-        },
-        new_offer_or_feature: {
-          type: "string",
-          description: "Nueva oferta o característica atractiva para el cliente (ej: 'nuevo producto', 'descuento especial')."
-        },
-        num_emails_in_flow: {
-          type: "number",
-          description: "Número deseado de correos en la secuencia de reconexión. Por defecto es 3.",
-          default: 3
-        }
-      },
-      required: [] // La modificación clave para que el modal se ejecute siempre.
-    }
-  }
-};
+
 
 export const socialMediaPostWriterTool: Tool = {
   type: "function",
@@ -2336,6 +2310,101 @@ export const listOutlookEmailsTool: Tool = {
     }
 };
 
+// Slack: 1. Conexión Base
+export const slackConnectTool: Tool = {
+    type: "function",
+    function: {
+        name: "checkSlackConnection",
+        category: "connection:check",
+        description: "Verifica si la integración con Slack está activa. Útil para confirmar que el Bot @Storely está instalado en tu espacio de trabajo y puede enviar mensajes o acceder a canales.",
+        parameters: {
+            type: "object",
+            properties: {},
+            required: []
+        }
+    }
+};
+
+// Slack: 2. Enviar Mensaje (chat:write)
+export const sendSlackMessageTool: Tool = {
+    type: "function",
+    function: {
+        name: "sendSlackMessage",
+        category: "action:slack",
+        description: "ENVÍO DE MENSAJES SLACK: Envía un mensaje de texto a un canal, grupo privado o usuario directo. Usa esta herramienta para **enviar notificaciones, alertas o respuestas** automáticas a Slack. Requiere el ID del canal/usuario, el ID del Workspace y el texto del mensaje.",
+        parameters: {
+            type: "object",
+            properties: {
+                workspaceId: {
+                    type: "string",
+                    description: "El ID del Workspace de Slack (Team ID) del destino."
+                },
+                channel: {
+                    type: "string",
+                    description: "El ID del canal o el ID del usuario de Slack (ej: C12345678, U98765432) donde se publicará el mensaje."
+                },
+                text: {
+                    type: "string",
+                    description: "El contenido COMPLETO y redactado del mensaje a enviar."
+                },
+                thread_ts: {
+                    type: "string",
+                    description: "Opcional. El ID del mensaje padre (timestamp) para enviar la respuesta en un hilo."
+                }
+            },
+            required: ["workspaceId", "channel", "text"]
+        }
+    }
+};
+
+// Slack: 3. Obtener Perfil de Usuario (users:read)
+export const getSlackUserInfoTool: Tool = {
+    type: "function",
+    function: {
+        name: "getSlackUserInfo",
+        category: "query:slack",
+        description: "Consulta el perfil de un usuario de Slack por su ID para obtener **detalles de contexto** como nombre real, zona horaria o email (si está permitido). Útil antes de enviar una notificación o crear un evento.",
+        parameters: {
+            type: "object",
+            properties: {
+                workspaceId: {
+                    type: "string",
+                    description: "El ID del Workspace de Slack."
+                },
+                userId: {
+                    type: "string",
+                    description: "El ID único del usuario de Slack (ej: U98765432)."
+                }
+            },
+            required: ["workspaceId", "userId"]
+        }
+    }
+};
+
+// Slack: 4. Obtener Metadatos de Archivo (files:read)
+export const getSlackFileInfoTool: Tool = {
+    type: "function",
+    function: {
+        name: "getSlackFileInfo",
+        category: "query:slack",
+        description: "Obtiene los metadatos (nombre, tipo, URL) de un archivo específico de Slack por su ID. Útil para que la IA sepa qué tipo de archivo fue adjuntado antes de iniciar un proceso de análisis o guardado en Drive.",
+        parameters: {
+            type: "object",
+            properties: {
+                userId: {
+                    type: "string",
+                    description: "El ID del usuario que instaló la aplicación (necesario para obtener el token de usuario xoxp)."
+                },
+                fileId: {
+                    type: "string",
+                    description: "El ID único del archivo de Slack (ej: F12345678)."
+                }
+            },
+            required: ["userId", "fileId"]
+        }
+    }
+};
+
  //podemos modifcar en el askcore para que  los modales se abran aunque falten parametros
 // ✅ Exporta un array con TODAS las herramientas disponibles     // icono izquierda esta en dev, icono derecha estado en prod, tres iconos significa tool optimizada y completa lista para prod en dev y prod
 export const allAvailableTools: Tool[] = [
@@ -2394,8 +2463,7 @@ export const allAvailableTools: Tool[] = [
   contentEmailGeneratorTool,    //❌ ❌
   welcomeFlowEmailGeneratorTool,  
   postPurchaseFlowEmailGeneratorTool,   
-  abandonedCartEmailGeneratorTool, 
-  winBackFlowEmailGeneratorTool,  
+  abandonedCartEmailGeneratorTool,  
   facebookAdsWriterTool,  
   xPostGeneratorTool, 
   tikTokWriterTool,     //❌ ❌
@@ -2417,6 +2485,10 @@ export const allAvailableTools: Tool[] = [
   sendOutlookEmailTool,       // ✅ Nuevo
   createOutlookCalendarEventTool, // ✅ Nuevo
   listOutlookEmailsTool,      // ✅ Nuevo
+  slackConnectTool, 
+  sendSlackMessageTool,
+  getSlackUserInfoTool,
+  getSlackFileInfoTool
 ];
 
 

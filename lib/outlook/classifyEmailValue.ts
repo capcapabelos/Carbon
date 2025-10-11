@@ -37,19 +37,21 @@ JSON Format:
  * @returns Un objeto JSON con la clasificación y palabras clave.
  */
 export async function classifyEmailValue(subject: string, body: string): Promise<ClassificationResult> {
-    const userPrompt = `Subject: "${subject}"\n\nBody Preview: ${body.substring(0, 1000)}`; // Limita el cuerpo para ser eficiente
+    const userPrompt = `Subject: "${subject}"\n\nBody Preview: ${body.substring(0, 1000)}`;
 
     try {
+        // 🔑 CORRECTION: Removed the 'response_format' property which causes the TypeScript error.
+        // We rely on the CLASSIFICATION_SYSTEM_PROMPT instructing the model to output ONLY JSON.
         const responseText = await askCoreAI({
             messages: [
                 { role: 'system', content: CLASSIFICATION_SYSTEM_PROMPT },
                 { role: 'user', content: userPrompt }
             ],
-            model: 'gpt-3.5-turbo', // Usamos un modelo rápido para la clasificación
+            model: 'gpt-3.5-turbo',
             max_tokens: 150,
             stream: false,
             tools: [],
-            response_format: { type: "json_object" }, // Solicitamos la respuesta en JSON
+            // response_format: { type: "json_object" }, <-- REMOVED!
             userId: 'system-classifier'
         }) as string;
 
@@ -63,7 +65,6 @@ export async function classifyEmailValue(subject: string, body: string): Promise
 
     } catch (error) {
         console.error('❌ Error in AI classification. Assuming BANAL.', error);
-        // Fallback seguro: Si la IA falla o la respuesta no es JSON, asumimos que no es urgente.
         return {
             classification: 'BANAL',
             keywords: 'Error de clasificación AI'

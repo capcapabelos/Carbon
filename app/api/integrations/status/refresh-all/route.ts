@@ -1,25 +1,24 @@
-// api/integrations/status/refresh-all/route.ts
 import { NextResponse } from 'next/server';
-import { db, supabase } from '@/lib/token-db'; 
-import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; 
+import { db, supabase } from '@/lib/token-db';
+import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken';
 import { SupabaseClient } from '@supabase/supabase-js';
 
 // --- CONFIGURACIÓN Y CONSTANTES ---
 // URL base para renovar suscripciones de Microsoft Graph
 const GRAPH_SUBSCRIPTION_URL = 'https://graph.microsoft.com/v1.0/subscriptions/';
 // Renovaremos la suscripción para que expire en 48 horas (48 * 60 * 60 * 1000 ms)
-const RENEWAL_PERIOD_MS = 48 * 60 * 60 * 1000; 
+const RENEWAL_PERIOD_MS = 48 * 60 * 60 * 1000;
 
-// Lista DEFINITIVA de servicios (incluye outlook)
+// Lista DEFINITIVA de servicios (Slack AÑADIDO)
 const SERVICE_TYPES = [
     'shopify',
     'calendar',
-    'outlook', // ¡NUEVO SERVICIO!
-    'facebook',
-    'instagram',
+    'outlook',
+    'facebook', // ¡Representa Facebook e Instagram!
     'gmail',
     'drive',
     'notion',
+    'slack', // 🆕 AÑADIDO: Integración con Slack
 ];
 // ------------------------------------
 
@@ -32,7 +31,7 @@ const SERVICE_TYPES = [
 async function renewOutlookSubscription(userId: string, subscription: any, accessToken: string) {
     // La nueva expiración será la fecha actual más el periodo de renovación
     const expiresAt = new Date(Date.now() + RENEWAL_PERIOD_MS);
-    
+
     try {
         const response = await fetch(GRAPH_SUBSCRIPTION_URL + subscription.id, {
             method: 'PATCH',
@@ -42,7 +41,7 @@ async function renewOutlookSubscription(userId: string, subscription: any, acces
             },
             body: JSON.stringify({
                 // La API de Graph solo necesita la nueva fecha de expiración para renovar
-                expirationDateTime: expiresAt.toISOString(), 
+                expirationDateTime: expiresAt.toISOString(),
             })
         });
 
@@ -89,7 +88,7 @@ export async function GET() {
             console.error('Error fetching user_ids from Supabase:', allConnectionsError);
             throw new Error('Failed to fetch users for refresh.');
         }
-        
+
         const uniqueUserIdsSet = new Set<string>();
         allConnectionsRaw.forEach((row: any) => {
             if (row.user_id) {
@@ -115,7 +114,7 @@ export async function GET() {
             const { data: userConnections, error: userConnectionsError } = await supabase.from('api_connections')
                 .select('*')
                 .eq('user_id', userId)
-                .in('service_type', SERVICE_TYPES);
+                .in('service_type', SERVICE_TYPES); // Usamos la lista de servicios actualizada
 
             if (userConnectionsError) continue;
 
@@ -123,26 +122,26 @@ export async function GET() {
             userConnections.forEach((row: any) => { connectionsMap.set(row.service_type, row); });
 
             let outlookAccessToken: string | null = null; // Guardamos el token de Outlook aquí
-            
+
             for (const serviceType of SERVICE_TYPES) {
                 const connection = connectionsMap.get(serviceType);
 
                 // Define qué servicios requieren refresco de tokens (todos los OAuth).
                 const requiresOAuthRefresh = (
-                    serviceType === 'calendar' || 
-                    serviceType === 'gmail' || 
-                    serviceType === 'drive' || 
-                    serviceType === 'outlook' || 
-                    serviceType === 'facebook' || 
-                    serviceType === 'instagram'
+                    serviceType === 'calendar' ||
+                    serviceType === 'gmail' ||
+                    serviceType === 'drive' ||
+                    serviceType === 'outlook' ||
+                    serviceType === 'facebook' || // Ahora maneja ambas plataformas!
+                    serviceType === 'slack' // 🆕 AÑADIDO: Slack requiere refresh
                 );
-                
+
                 if (!connection || !connection.refresh_token || !requiresOAuthRefresh) continue;
 
                 let expires_at = connection.expires_at ? new Date(connection.expires_at) : null;
                 // Refrescar si expira en menos de 5 minutos O si ya ha expirado
                 const needsTokenRefresh = !expires_at || (expires_at.getTime() - Date.now() < 5 * 60 * 1000) || (expires_at.getTime() < Date.now());
-                
+
                 let currentAccessToken = connection.access_token;
                 let tokenFailed = false;
 
@@ -157,7 +156,7 @@ export async function GET() {
                                 .doc(`${userId}_${serviceType}`)
                                 .update({
                                     access_token: newAccess,
-                                    expires_at: newExpires.toISOString(), 
+                                    expires_at: newExpires.toISOString(),
                                     connection_status: 'connected',
                                     updated_at: new Date().toISOString(),
                                 });
@@ -193,7 +192,7 @@ export async function GET() {
                         refreshSummary[userId].failed.push(serviceType);
                     }
                 }
-                
+
                 // Si el token falló o no existe, no continuamos con la renovación de webhooks
                 if (!currentAccessToken || tokenFailed) continue;
 
@@ -202,14 +201,14 @@ export async function GET() {
                     outlookAccessToken = currentAccessToken;
                 }
             }
-            
+
             // --- LÓGICA DE RENOVACIÓN DE WEBHOOKS DE OUTLOOK (SEPARADA) ---
             if (connectionsMap.has('outlook') && outlookAccessToken) {
                 // 1. Buscar suscripciones activas del usuario en la tabla 'outlook_subscriptions'
                 const { data: subs, error: subsError } = await supabase.from('outlook_subscriptions')
                     .select('*')
                     .eq('user_id', userId);
-                
+
                 if (subsError) {
                     console.error(`[Cron - Outlook] Error fetching subscriptions for ${userId}:`, subsError);
                     continue;
@@ -219,7 +218,7 @@ export async function GET() {
                 for (const sub of subs) {
                     const subExpiresAt = new Date(sub.expiration_date);
                     // Renovamos si expira en menos de 24 horas (buffer de seguridad)
-                    const needsRenewal = subExpiresAt.getTime() - Date.now() < 24 * 60 * 60 * 1000; 
+                    const needsRenewal = subExpiresAt.getTime() - Date.now() < 24 * 60 * 60 * 1000;
 
                     if (needsRenewal) {
                         const result = await renewOutlookSubscription(userId, sub, outlookAccessToken);

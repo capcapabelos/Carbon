@@ -33,22 +33,30 @@ async function callInternalIntegrationApi(endpoint: string, userId: string, meth
         body: (method === 'POST' || method === 'PUT') && body ? JSON.stringify(body) : undefined,
     };
 
-    try {
+   try {
         const response = await fetch(fullUrl, options);
+        
+        // 🔑 CORRECCIÓN QUIRÚRGICA: Clonar la respuesta para permitir múltiples lecturas de stream
+        const clonedResponse = response.clone(); 
+        
         if (!response.ok) {
             let errorData;
             try {
-                errorData = await response.json();
+                // Intento 1: Leer el cuerpo de la respuesta clonada como JSON
+                errorData = await response.json(); 
             } catch (parseError) {
-                errorData = await response.text();
+                // Intento 2: Si el JSON falla (ej: la respuesta es HTML/texto), leer el cuerpo original como texto
+                // Usamos la respuesta ORIGINAL (response) para la lectura de texto porque la clonada podría ser innecesaria si JSON falla.
+                errorData = await clonedResponse.text();
             }
             console.error(`🚨 Error en la API interna ${fullUrl} (${response.status}):`, errorData);
             throw new Error(typeof errorData === 'object' && errorData.message ? errorData.message : `Error desconocido (${response.status}) de la API interna: ${JSON.stringify(errorData)}`);
         }
-        const data = await response.json();
+        // Si la respuesta es OK, leemos el cuerpo como JSON
+        const data = await response.json(); 
         console.log(`✅ Respuesta de la API interna ${fullUrl}:`, data);
         return data;
-    } catch (fetchError: any) {
+      } catch (fetchError: any) {
         console.error(`❌ Fallo en la llamada fetch a ${fullUrl}:`, fetchError);
         throw fetchError;
     }
@@ -726,6 +734,38 @@ export async function askCoreAI({
                             { email_content, response_tone, key_points_to_address }
                         );
                         break;
+                    case "checkSlackConnection":
+    toolResult = await callInternalIntegrationApi('/api/integrations/slack/checkConnection', userId);
+    break;
+case "sendSlackMessage":
+    const { workspaceId: smWorkspaceId, channel, text, thread_ts } = functionArgs;
+    toolResult = await callInternalIntegrationApi(
+        '/api/slack/actions/post-message-test', // <- Ruta del endpoint POST
+        userId,
+        'POST',
+        { workspaceId: smWorkspaceId, channel, text, thread_ts }
+    );
+    break;
+
+case "getSlackUserInfo":
+    const { workspaceId: suiWorkspaceId, userId: slackUserId } = functionArgs;
+    toolResult = await callInternalIntegrationApi(
+        // Nota: El endpoint real necesita ambos IDs, aunque el userId en la URL sea redundante con la cabecera
+        `/api/slack/actions/get-user-info?workspaceId=${suiWorkspaceId}&userId=${slackUserId}`, 
+        userId,
+        'GET'
+    );
+    break;
+
+case "getSlackFileInfo":
+    const { userId: sfiUserId, fileId } = functionArgs;
+    toolResult = await callInternalIntegrationApi(
+        // Este endpoint usa el token de usuario (xoxp), por eso pasamos el userId de la app
+        `/api/slack/actions/get-file-info?userId=${sfiUserId}&fileId=${fileId}`, 
+        userId,
+        'GET'
+    );
+    break;
                     case "supportReportCreator":
                         const { feedback_data, report_period, focus_areas } = functionArgs;
                         toolResult = await callInternalIntegrationApi(

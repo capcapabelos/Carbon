@@ -16,13 +16,13 @@ export default function IntegrationSection() {
 
           <div className="integration-logos-grid">
             <img src="/logos/shopify-white.png" alt="Shopify" />
-            <img src="/logos/linkedin.png" alt="Linkedin" />
+            <img src="/logos/slack.png" alt="Linkedin" />
             <img src="/logos/gmail.png" alt="Gmail" />
-            <img src="/logos/facebook.png" alt="Meta" />
+            <img src="/logos/meta.png" alt="Meta" />
             <img src="/logos/calendar.png" alt="Calendar" className="logo-lg" />
             <img src="/logos/notion.png" alt="Notion" className="logo-lg" />
             <img src="/logos/drive.png" alt="Google Drive" />
-            <img src="/logos/instagram.png" alt="Instagram" />
+            <img src="/logos/outlook.png" alt="Outlook" />
           </div>
         </div>
       </div>

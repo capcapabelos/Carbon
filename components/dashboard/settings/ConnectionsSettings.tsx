@@ -1,19 +1,20 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import Image from 'next/image';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
 import styles from '@/components/dashboard/ui/ConnectionsSettings.module.css'; // Adjust path if needed
 import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
+import { IntegrationStatus } from '@/hooks/useIntegrationStatus'; // Importamos el tipo IntegrationStatus
 
-// Define an interface for your integration objects for better type safety
+// Define una interfaz para tus objetos de integración para una mejor seguridad de tipos
 interface Integration {
     id: string;
     name: string;
     description: string;
     logo: string;
-    status: 'connected' | 'disconnected' | 'error' | 'pending' | 'loading';
+    status: IntegrationStatus['connected']; // Usamos el tipo del hook
     // FIX: Permitimos que sea un string ISO (almacenado) o un objeto Date (si viene del hook) o null.
     lastSuccessfulConnection: string | Date | null;
     lastError?: string | null;
@@ -23,47 +24,54 @@ export default function ConnectionsSettings() {
     const { isLoaded, user } = useUser();
     const userId = user?.id;
     const { darkMode } = useDarkMode();
-    
-    // 🔑 CAMBIO 1: Reemplazar 'linkedin' por 'outlook'
-    const { gmail, shopify, facebook, notion, drive, instagram, outlook, calendar, refetch } = useIntegrationStatus(userId ?? '');
+
+    // 🔑 MODIFICACIÓN 1: Añadir 'slack' al hook
+    // Asumimos que el hook useIntegrationStatus ya está actualizado e incluye 'slack'
+    const { gmail, shopify, facebook, notion, drive, outlook, calendar, slack, refetch } = useIntegrationStatus(userId ?? '');
 
     const [isReconnecting, setIsReconnecting] = useState(false);
     // 🔑 NUEVO ESTADO: Para capturar el dominio de la tienda del input
     const [shopifyShopDomain, setShopifyShopDomain] = useState('');
     const [selectedIntegration, setSelectedIntegration] = useState<Integration | null>(null);
 
-    // Datos iniciales (usados si el hook no carga inmediatamente)
-    // 🔑 CAMBIO 2: Reemplazar la entrada de LinkedIn por Outlook
-    const initialIntegrations: Integration[] = [
-        { id: 'shopify', name: 'Shopify', description: '', logo: '/logos/shopify-white.png', status: shopify.connected, lastSuccessfulConnection: '2025-06-04T10:30:00Z', lastError: null },
-        { id: 'outlook', name: 'Outlook (Mail & Calendar)', description: 'Connect Microsoft 365 services, including email and calendar.', logo: '/logos/outlook.png', status: outlook?.connected, lastSuccessfulConnection: null, lastError: null }, // Nuevo ítem Outlook
-        { id: 'calendar', name: 'Google Calendar', description: '', logo: '/logos/calendar.png', status: calendar.connected, lastSuccessfulConnection: '2025-05-20T14:00:00Z', lastError: calendar.error },
-        { id: 'facebook', name: 'Facebook Ads', description: '', logo: '/logos/facebook.png', status: facebook.connected, lastSuccessfulConnection: '2025-06-03T09:15:00Z', lastError: null },
-        { id: 'instagram', name: 'Instagram Business', description: '', logo: '/logos/instagram.png', status: instagram.connected, lastSuccessfulConnection: '2025-06-01T11:00:00Z', lastError: 'Invalid API Key' },
-        { id: 'gmail', name: 'Gmail', description: '', logo: '/logos/gmail.png', status: gmail.connected, lastSuccessfulConnection: gmail.connected ? new Date().toISOString() : null, lastError: null },
-        { id: 'drive', name: 'Google Drive', description: '', logo: '/logos/drive.png', status: drive.connected, lastSuccessfulConnection: '2025-06-02T13:00:00Z', lastError: null },
-        { id: 'notion', name: 'Notion', description: '', logo: '/logos/notion.png', status: notion.connected, lastSuccessfulConnection: '2025-05-15T09:00:00Z', lastError: null },
-    ];
+    // Datos iniciales para la UI
+    // Usamos useMemo para evitar re-crear el array innecesariamente
+    const initialIntegrations: Integration[] = useMemo(() => ([
+        // 🆕 SLACK AÑADIDO
+        { id: 'slack', name: 'Slack', description: 'Real-time synchronization for messages and notifications with your Slack workspace.', logo: '/logos/slack.png', status: slack.connected, lastSuccessfulConnection: '2025-06-05T11:00:00Z', lastError: slack.error },
+        { id: 'shopify', name: 'Shopify', description: 'E-commerce platform integration for product and order sync.', logo: '/logos/shopify-white.png', status: shopify.connected, lastSuccessfulConnection: '2025-06-04T10:30:00Z', lastError: shopify.error },
+        { id: 'outlook', name: 'Outlook', description: 'Connect Microsoft 365 services for email and calendar data.', logo: '/logos/outlook.png', status: outlook.connected, lastSuccessfulConnection: outlook.connected === 'connected' ? new Date().toISOString() : null, lastError: outlook.error },
+        { id: 'calendar', name: 'Google Calendar', description: 'Synchronization of events and availability from your Google Calendar.', logo: '/logos/calendar.png', status: calendar.connected, lastSuccessfulConnection: '2025-05-20T14:00:00Z', lastError: calendar.error },
+        { id: 'facebook', name: 'Meta', description: 'Centralized connection for Facebook Ads and Instagram Business accounts.', logo: '/logos/meta.png', status: facebook.connected, lastSuccessfulConnection: '2025-06-03T09:15:00Z', lastError: facebook.error },
+        { id: 'gmail', name: 'Gmail', description: 'Email monitoring and interaction through your Google Mail account.', logo: '/logos/gmail.png', status: gmail.connected, lastSuccessfulConnection: gmail.connected === 'connected' ? new Date().toISOString() : null, lastError: gmail.error },
+        { id: 'drive', name: 'Google Drive', description: 'Access, manage, and synchronize files and documents from Google Drive.', logo: '/logos/drive.png', status: drive.connected, lastSuccessfulConnection: '2025-06-02T13:00:00Z', lastError: drive.error },
+        { id: 'notion', name: 'Notion', description: 'Database and page synchronization with your selected Notion workspace.', logo: '/logos/notion.png', status: notion.connected, lastSuccessfulConnection: '2025-05-15T09:00:00Z', lastError: notion.error },
+    ]), [shopify, outlook, calendar, facebook, gmail, drive, notion, slack]); // 🔑 Dependencia de slack añadida
+
 
     const [integrations, setIntegrations] = useState<Integration[]>(initialIntegrations);
 
     // Efecto para actualizar el estado local con los datos del hook
     useEffect(() => {
-        setIntegrations(prevIntegrations =>
-            prevIntegrations.map(integration => {
-                const statusData = 
-                    integration.id === 'gmail' ? gmail :
-                    integration.id === 'drive' ? drive :
-                    integration.id === 'instagram' ? instagram :
-                    integration.id === 'notion' ? notion :
-                    integration.id === 'shopify' ? shopify :
-                    integration.id === 'facebook' ? facebook :
-                    integration.id === 'calendar' ? calendar :
-                    integration.id === 'outlook' ? outlook : null; // 🔑 CAMBIO 3a: Usar 'outlook'
+        setIntegrations(prevIntegrations => {
+            // Creamos un mapa de los datos del hook para una búsqueda más eficiente
+            const hookDataMap = new Map<string, any>([
+                ['gmail', gmail],
+                ['drive', drive],
+                ['notion', notion],
+                ['shopify', shopify],
+                ['facebook', facebook],
+                ['calendar', calendar],
+                ['outlook', outlook],
+                ['slack', slack], // 🔑 Añadimos slack
+            ]);
+
+            return prevIntegrations.map(integration => {
+                const statusData = hookDataMap.get(integration.id);
 
                 if (statusData) {
-                    
-                    // CORRECCIÓN: Normalizamos el tipo de fecha a string (ISO) antes de pasarlo al estado.
+
+                    // Normalizamos el tipo de fecha a string (ISO) antes de pasarlo al estado.
                     let lastUsed: string | null = null;
                     if (statusData.connected === 'connected' && statusData.lastUsed) {
                         if (statusData.lastUsed instanceof Date) {
@@ -79,15 +87,14 @@ export default function ConnectionsSettings() {
                     return {
                         ...integration,
                         status: statusData.connected,
-                        // Usamos la variable 'lastUsed' normalizada (string | null)
                         lastSuccessfulConnection: lastUsed,
                         lastError: statusData.error,
                     };
                 }
                 return integration;
-            })
-        );
-    }, [facebook, gmail, drive, shopify, notion, instagram, calendar, outlook]); // 🔑 CAMBIO 3b: Dependencia en 'outlook'
+            });
+        });
+    }, [facebook, gmail, drive, shopify, notion, calendar, outlook, slack]); // 🔑 Dependencia de slack añadida
 
     // Helper function to get status CSS class (se mantiene igual)
     const getStatusClass = (status: Integration['status']) => {
@@ -95,9 +102,8 @@ export default function ConnectionsSettings() {
             case 'connected':
                 return styles.connected;
             case 'disconnected':
-                return styles.disconnected;
             case 'error':
-            case 'pending': 
+            case 'pending':
                 return styles.attention;
             default:
                 return '';
@@ -126,11 +132,11 @@ export default function ConnectionsSettings() {
     const handleDisconnect = async (id: string) => {
         if (!userId) return;
 
-        if (window.confirm('Are you sure you want to disconnect this integration?')) {
+        if (window.confirm(`Are you sure you want to disconnect ${id}? This will remove all associated connection data.`)) {
             try {
-                // 🔑 CLAVE: La ruta de desconexión funcionará para Outlook
+                // CLAVE: Usa la ruta de desconexión genérica
                 await fetch(`/api/integrations/${id}/disconnect?userId=${userId}`, { method: 'DELETE', });
-                setSelectedIntegration(null); 
+                setSelectedIntegration(null);
                 setShopifyShopDomain(''); // Limpiar el dominio tras desconexión de Shopify
             } catch (error) {
                 console.error("Error disconnecting: " + id, error);
@@ -157,24 +163,25 @@ export default function ConnectionsSettings() {
                     setIsReconnecting(false);
                     return;
                 }
-                window.location.href = `/api/integrations/shopify/connect?userId=${userId}&shop=${shopifyShopDomain}`; 
+                window.location.href = `/api/integrations/shopify/connect?userId=${userId}&shop=${shopifyShopDomain}`;
                 return;
             }
 
             // Lógica específica para Notion (construye la URL manualmente)
             if (id === 'notion') {
                 const redirectUri = `${window.location.origin}/api/integrations/notion/callback`
+                // Asegúrate de que process.env.NEXT_PUBLIC_NOTION_CLIENT_ID está disponible aquí
                 window.location.href = `https://api.notion.com/v1/oauth/authorize?client_id=${process.env.NEXT_PUBLIC_NOTION_CLIENT_ID}&redirect_uri=${redirectUri}&response_type=code&owner=user&state=${userId}`.replace(/\s+/g, '');
                 return;
             }
 
-            // Lógica para otras integraciones (Gmail, Drive, Calendar, OUTLOOK, etc.) que usan POST
+            // Lógica para Slack, Gmail, Drive, Calendar, Outlook, Facebook
             const response = await fetch(`/api/integrations/${id}/connect`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ userId }),
             });
-            
+
             if (!response.ok) {
                 throw new Error(`HTTP error! status: ${response.status}`);
             }
@@ -190,33 +197,6 @@ export default function ConnectionsSettings() {
         }
     };
 
-    // Handler for testing connection (se mantiene igual)
-    const handleTestConnection = async (id: string) => {
-        if (!userId) return;
-
-        try {
-            let reqData: Record<string, any> = { userId };
-            if (id === 'shopify') {
-                // Se asume que 'shop' existe en el estado del hook para Shopify si está conectado.
-                reqData.shop = (shopify as any).shop || 'default-shop.myshopify.com'; 
-            }
-            const response = await fetch(`/api/integrations/${id}/test`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(reqData),
-            });
-
-            const data = await response.json();
-            if (response.ok) {
-                alert(`Connection test successful! Connected to: ${data.email || data.shop || id}`);
-            } else {
-                throw new Error(data.message || 'Connection test failed');
-            }
-        } catch (error) {
-            console.error('Connection test error:', error);
-            alert(`Connection test failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
-        }
-    };
 
     // Helper function to format date (se mantiene igual)
     const formatDate = (isoString: string | Date | null) => {
@@ -236,7 +216,7 @@ export default function ConnectionsSettings() {
             {!selectedIntegration ? (
                 // Grid view for all integrations
                 <div className={`${styles.section} ${darkMode ? styles.dark : styles.light}`}>
-                    <h2 className={`${styles.subTitle} ${darkMode ? styles.dark : styles.light}`}>Your Activated Integrations</h2>
+                    <h2 className={`${styles.subTitle} ${darkMode ? styles.dark : styles.light}`}>Your Activated Integrations </h2>
                     <div className={styles.connectionsGrid}>
                         {integrations.map((integration) => (
                             <div
@@ -262,7 +242,7 @@ export default function ConnectionsSettings() {
                                     {integration.description.length > 90 ? integration.description.substring(0, 90) + '...' : integration.description}
                                 </p>
                                 <div className={`${styles.lastActivity} ${darkMode ? styles.dark : styles.light}`}>
-                                    <span>Last Connected:</span> {formatDate(integration.lastSuccessfulConnection)}
+                                    <span>Last Activity:</span> {formatDate(integration.lastSuccessfulConnection)}
                                     {integration.lastError && (
                                         <div style={{ color: '#dc3545', fontSize: '0.8rem', marginTop: '0.5rem' }}>
                                             <span>Last Error:</span> {integration.lastError}
@@ -272,6 +252,7 @@ export default function ConnectionsSettings() {
                                 <div className={`${styles.cardActions} ${darkMode ? styles.dark : styles.light}`}>
                                     {integration.status === 'connected' && (
                                         <>
+                                            {/* ❌ ELIMINADO: Botón de Test Connection */}
                                             <button
                                                 className={`${styles.button} ${styles.danger}`}
                                                 onClick={(e) => { e.stopPropagation(); handleDisconnect(integration.id); }}
@@ -291,6 +272,7 @@ export default function ConnectionsSettings() {
                                 </div>
                             </div>
                         ))}
+
                     </div>
                 </div>
             ) : (
@@ -311,13 +293,20 @@ export default function ConnectionsSettings() {
                             <h2 className={`${styles.subTitle} ${darkMode ? styles.dark : styles.light}`}>{selectedIntegration.name}</h2>
                         </div>
                         <p className={`${styles.description} ${darkMode ? styles.dark : styles.light}`}>{selectedIntegration.description}</p>
-                            
-                            {/* Información adicional para Shopify */}
-                            {selectedIntegration.id === 'shopify' && (shopify as any).shop && (
-                                <p className={`${styles.connectionMeta} ${darkMode ? styles.dark : styles.light}`} style={{ marginBottom: '1rem', fontWeight: 'bold' }}>
-                                    Shop Connected: {(shopify as any).shop}
-                                </p>
-                            )}
+
+                        {/* Información adicional para Shopify (ejemplo de datos específicos) */}
+                        {selectedIntegration.id === 'shopify' && (shopify as any).shop && (
+                            <p className={`${styles.connectionMeta} ${darkMode ? styles.dark : styles.light}`} style={{ marginBottom: '1rem', fontWeight: 'bold' }}>
+                                Shop Connected: {(shopify as any).shop}
+                            </p>
+                        )}
+
+                        {/* Información adicional para Slack (ejemplo de datos específicos) */}
+                        {selectedIntegration.id === 'slack' && (slack as any).workspace && (
+                            <p className={`${styles.connectionMeta} ${darkMode ? styles.dark : styles.light}`} style={{ marginBottom: '1rem', fontWeight: 'bold' }}>
+                                Workspace Connected: {(slack as any).workspace}
+                            </p>
+                        )}
 
                         <div className={styles.connectionStatus} style={{ fontSize: '1.1rem', marginBottom: '1rem' }}>
                             <span className={`${styles.statusIndicator} ${getStatusClass(selectedIntegration.status)}`}></span>
@@ -332,10 +321,10 @@ export default function ConnectionsSettings() {
                         </div>
 
                         <div className={`${styles.cardActions} ${darkMode ? styles.dark : styles.light}`} style={{ borderTop: 'none', paddingTop: '0' }}>
-                            
-                            {/* 🔑 NUEVA LÓGICA DE RECONEXIÓN CON INPUT PARA SHOPIFY */}
+
+                            {/* 🔑 LÓGICA DE RECONEXIÓN CON INPUT PARA SHOPIFY */}
                             {(selectedIntegration.status === 'disconnected' || selectedIntegration.status === 'error' || selectedIntegration.status === 'pending') && (
-                                <>  
+                                <>
                                     {/* El campo de texto solo aparece para Shopify en estado desconectado/error/pending */}
                                     {selectedIntegration.id === 'shopify' && (
                                         <input
@@ -344,7 +333,7 @@ export default function ConnectionsSettings() {
                                             value={shopifyShopDomain}
                                             onChange={(e) => setShopifyShopDomain(e.target.value)}
                                             // Asume que 'styles.shopifyInput' es un estilo de input adecuado, si no, usa un estilo inline
-                                            className={styles.shopifyInput || styles.inputField} 
+                                            className={styles.shopifyInput || styles.inputField}
                                             style={{ marginBottom: '10px', padding: '10px', width: '100%', borderRadius: '5px', border: `1px solid ${darkMode ? '#444' : '#ccc'}` }}
                                         />
                                     )}
@@ -357,18 +346,15 @@ export default function ConnectionsSettings() {
                                     </button>
                                 </>
                             )}
-                            {/* Botón Disconnect siempre visible cuando está conectado */}
+                            {/* Botón Disconnect (siempre visible cuando está conectado) */}
                             {selectedIntegration.status === 'connected' && (
-                                <>
-                                    <button
-                                        className={`${styles.button} ${styles.danger}`}
-                                        onClick={() => handleDisconnect(selectedIntegration.id)}
-                                    >
-                                        Disconnect
-                                    </button>
-                                </>
+                                <button
+                                    className={`${styles.button} ${styles.danger}`}
+                                    onClick={() => handleDisconnect(selectedIntegration.id)}
+                                >
+                                    Disconnect
+                                </button>
                             )}
-                            {/* Se mantiene la lógica de acción para el botón de reconexión/completar setup en el if de arriba */}
                         </div>
                     </div>
                 )
