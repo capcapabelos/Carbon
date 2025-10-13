@@ -19,7 +19,7 @@ import SofiaSidebar from "@/components/dashboard/sidebar/SofiaSidebar";
 import SofiaBar from "@/components/dashboard/barchat/SofiaBar";
 import ActionModalManager from "@/components/dashboard/modals/ActionModalManager";
 import type { ModifiedToolArgs } from "@/components/dashboard/modals/ActionModalManager";
-import { relative } from "path";
+// import { relative } from "path"; // No usado.
 
 interface ChatMessageWithFile extends ChatMessage {
   fileAttachments?: {
@@ -446,9 +446,6 @@ const scrollIntoView = useCallback(() => {
         if (container) {
             
             // 1. Determinamos si se necesita forzar un espacio de relleno (solo para el último mensaje del asistente)
-            // La lógica de `fillAvail` solo es útil para mantener la última *respuesta del asistente*
-            // visible justo por encima de la barra de entrada al finalizar el streaming.
-            // La restablecemos a 0 para los mensajes del usuario.
             const isUserMessage = messages.length > 0 && messages[messages.length - 1].role === 'user';
             const isAssistantMessage = messages.length > 0 && messages[messages.length - 1].role !== 'user';
             
@@ -457,29 +454,41 @@ const scrollIntoView = useCallback(() => {
             if (lastArticle && isAssistantMessage) {
                 // Si es un mensaje del asistente, calculamos el espacio necesario 
                 // para que el mensaje no quede "escondido" detrás de la barra de entrada.
-                // Un valor fijo de margen (ej. 100px) es más predecible si la barra de entrada 
-                // tiene una altura más o menos constante.
-                const bottomMargin = 100; // Altura aproximada de SofiaBar + un poco de margen
+                const bottomMargin = 0; // Aumentado para más espacio de visibilidad del último mensaje.
                 const requiredSpace = container.clientHeight - lastArticle.offsetHeight - bottomMargin;
                 calculatedFillAvail = `${Math.max(0, requiredSpace)}px`;
             }
 
             setFillAvail(calculatedFillAvail);
 
-            // 2. Scroll Final: Hacemos scroll al final del contenedor con animación suave.
-            // Esto se debe ejecutar DESPUÉS de que React haya aplicado el nuevo fillAvail.
+            // 2. Scroll Final: Hacemos scroll DESPUÉS de que React haya aplicado el nuevo fillAvail.
             setTimeout(() => {
-                if (scrollRef.current) {
-                    scrollRef.current.scrollTo({
-                        top: scrollRef.current.scrollHeight,
-                        behavior: "smooth",
-                    });
+                if (scrollRef.current && lastArticle) {
+                    
+                    const isUserAction = loading; // Asumimos que si estamos cargando, es una acción reciente del usuario
+
+                    if (isUserAction) {
+                        // Usamos scrollIntoView al inicio (start) para que el mensaje del usuario + spinner
+                        // quede visible en la parte superior del contenedor.
+                        lastArticle.scrollIntoView({ 
+                            behavior: "smooth", 
+                            block: "start" 
+                        });
+                    } else {
+                        // Comportamiento por defecto para el asistente (scroll al final + relleno)
+                        // Esto solo se ejecutará si se hace una llamada a scrollIntoView() en otro lugar
+                        // o si es la carga inicial de una sesión.
+                        scrollRef.current.scrollTo({
+                            top: scrollRef.current.scrollHeight,
+                            behavior: "smooth",
+                        });
+                    }
                 }
-            }, 0); // Utilizamos setTimeout(0) o Promise.resolve().then() para garantizar el siguiente ciclo de eventos.
+            }, 0); 
 
         }
     }, 100); 
-}, [messageRefs, messages.length]);
+}, [messageRefs, messages.length, loading]);
 
 
   const handleSubmit = async (value: string, files: File[]) => {
@@ -570,10 +579,7 @@ const scrollIntoView = useCallback(() => {
     // 1. Añadimos el mensaje del usuario al estado
     setMessages((prev) => [...prev, userMessage]);
     
-    // 2. Ejecutamos el scroll **sólo después** de que el estado se actualice, 
-    // para llevar la vista al mensaje de usuario y al spinner de carga.
-    // Lo llamamos sin dependencias directas en `messages` para evitar el ciclo,
-    // confiando en el `setTimeout` interno de `scrollIntoView` para el render.
+    // 2. Ejecutamos el scroll para llevar la vista al nuevo mensaje del usuario y al spinner de carga.
     scrollIntoView(); 
 
 
@@ -666,6 +672,7 @@ const scrollIntoView = useCallback(() => {
           },
         ]);
         setStreamingAssistantText(null);
+        // NOTA IMPORTANTE: NO llamamos a scrollIntoView aquí.
         setLoading(false);
       }
     } catch (error: any) {
@@ -1144,7 +1151,7 @@ const scrollIntoView = useCallback(() => {
         }}
       >
         {t("sofiaPage.notAuthenticated")}
-      </div>
+        </div>
     );
   }
 
@@ -1331,6 +1338,7 @@ const scrollIntoView = useCallback(() => {
               allMessagesToRender.map((msg, i) => (
                 <div
                   key={`message-block-${i}`}
+                    aria-label={msg.role === 'user' ? 'user-message-' + i : 'assistant-message-' + i}
                   ref={messageRefs[i]}
                   style={{
                     display: "flex",
@@ -1518,8 +1526,9 @@ const scrollIntoView = useCallback(() => {
                                     alt={`Archivo adjunto: ${attachment.name}`}
                                     style={{
                                       maxWidth: "100%",
-                                      maxHeight: "180px",
-                                      width: "auto",
+                                      // MEJORA 1: Eliminamos la restricción de altura que cortaba la imagen.
+                                      maxHeight: "none", 
+                                      width: "100%",
                                       height: "auto",
                                       display: "block",
                                       borderRadius: "0.4rem",
