@@ -1,4 +1,4 @@
-// @/lib/gmail/webhook-processor.ts
+// @/lib/webhooks/gmail/webhook-processor.ts
 
 import { google } from 'googleapis';
 // Asume que este cliente de Supabase se ha inicializado con privilegios de administrador para el servidor
@@ -6,7 +6,6 @@ import supabaseAdmin from '@/lib/db/client';
 import { getAccessTokenForService } from '@/lib/oauth/tokenService'; 
 
 // 💡 Mock/Placeholder: Reemplaza esto con tu lógica real de clasificación de IA
-// Debe tomar el asunto, cuerpo y prioridad, y devolver una clasificación (ej: 'FACTURACION', 'VENTAS', 'BANAL').
 async function classifyEmailValue(subject: string, body: string, importance: string): Promise<{ classification: string, keywords: string }> {
     // Lógica de clasificación muy simplificada para el ejemplo
     if (subject.toLowerCase().includes('factura') || body.toLowerCase().includes('invoice')) {
@@ -34,9 +33,7 @@ async function processSingleMessage(gmailClient: any, messageId: string, userId:
         const messageDetails = await gmailClient.users.messages.get({
             userId: 'me',
             id: messageId,
-            // Utilizamos 'metadata' para evitar descargar el cuerpo completo (por defecto) y ahorrar recursos.
             format: 'metadata', 
-            // Pedimos los encabezados clave para la clasificación
             metadataHeaders: ['Subject', 'From', 'Importance'] 
         });
 
@@ -48,7 +45,6 @@ async function processSingleMessage(gmailClient: any, messageId: string, userId:
         const from = getHeaderValue('From');
         const importance = getHeaderValue('Importance');
 
-        // Nota: Por eficiencia, el cuerpo se deja vacío. 
         const emailBody = ''; 
         
         // 3. Clasificación IA: Criba de Ruido
@@ -62,7 +58,6 @@ async function processSingleMessage(gmailClient: any, messageId: string, userId:
         // 4. Orquestación de Alto Valor (Lógica de Ciro)
         console.log(`🚀 GMAIL PROCESADO: Alto Valor (${classification}). Keywords: ${keywords}. De: ${from}`);
         
-        // Aquí se dispararía la lógica de negocio real (ej: notificar a Slack, crear tarea en Notion, etc.)
         if (classification.includes('FACTURACION')) {
             console.log(`⚙️ Disparando Workflow de Finanzas para ${userId}.`);
         } else if (classification.includes('VENTAS')) {
@@ -71,16 +66,12 @@ async function processSingleMessage(gmailClient: any, messageId: string, userId:
 
     } catch (error) {
         console.error(`Error processing single Gmail message ${messageId} for user ${userId}:`, error);
-        // El error es interno y no debe propagarse al Listener principal.
     }
 }
 
 
 /**
  * 🔑 FUNCIÓN PRINCIPAL: Procesa la notificación de Gmail recibida del Listener (Pub/Sub).
- * Esta función es llamada sin 'await' por el Listener.
- * @param emailAddress El correo electrónico del usuario afectado, proporcionado por la notificación de Gmail.
- * @param newHistoryId El ID del historial más reciente notificado por Gmail.
  */
 export async function processGmailWebhookAsync(emailAddress: string, newHistoryId: string) {
 
@@ -113,13 +104,11 @@ export async function processGmailWebhookAsync(emailAddress: string, newHistoryI
         const gmail = google.gmail({ version: 'v1', auth: authClient });
         
         // 2. RECUPERAR EL HISTORIAL DE CAMBIOS
-        // 🚨 CORRECCIÓN: Se utilizan los tipos de eventos válidos por la API:
-        // messageAdded, labelAdded, y labelRemoved (que cubren la mayoría de las 'modificaciones').
+        // Se utilizan los tipos de eventos válidos por la API:
         const historyResponse = await gmail.users.history.list({
             userId: 'me',
             startHistoryId: lastCheckedHistoryId,
             historyTypes: ['messageAdded', 'labelAdded', 'labelRemoved'], 
-            // Importante: No incluir el historial del lastCheckedHistoryId (ya se procesó)
         });
 
         const history = historyResponse.data.history || [];
@@ -135,19 +124,28 @@ export async function processGmailWebhookAsync(emailAddress: string, newHistoryI
                 }
             }
 
-            // Opcional: Procesar mensajes modificados (cambios de etiquetas)
-            // Se debe revisar si hubo un cambio de label (leído, archivado, etc.)
-            const modifiedMessages = record.messagesModified || [];
-            for (const { message } of modifiedMessages) {
+            // 🛑 CORRECCIÓN: Procesar cambios de etiquetas (modificaciones)
+            
+            // Procesar etiquetas añadidas (ej: importante, mover a carpeta)
+            const addedLabels = record.labelsAdded || []; 
+            for (const { message } of addedLabels) {
                 if (message?.id) {
-                    // Lógica para manejar cambios de estado
-                    console.log(`[Modificado] Manejando actualización de estado para mensaje: ${message.id}`);
+                    console.log(`[Modificado: Etiqueta Añadida] Procesando cambio de estado para mensaje: ${message.id}`);
+                    // Aquí se puede agregar la lógica de negocio para la etiqueta añadida.
+                }
+            }
+            
+            // Procesar etiquetas eliminadas (ej: archivar, marcar como leído)
+            const removedLabels = record.labelsRemoved || [];
+            for (const { message } of removedLabels) {
+                if (message?.id) {
+                    console.log(`[Modificado: Etiqueta Eliminada] Procesando cambio de estado para mensaje: ${message.id}`);
+                    // Aquí se puede agregar la lógica de negocio para la etiqueta eliminada.
                 }
             }
         }
 
         // 4. ACTUALIZAR EL historyId
-        // Guardamos el historyId nuevo para que la próxima notificación sepa dónde empezar.
         const { error: updateError } = await supabaseAdmin
             .from('gmail_watch_channels')
             .update({ history_id: newHistoryId, last_updated: new Date().toISOString() })
@@ -155,13 +153,11 @@ export async function processGmailWebhookAsync(emailAddress: string, newHistoryI
 
         if (updateError) {
             console.error(`ERROR: Failed to update historyId for user ${userId}. THIS IS CRITICAL.`, updateError);
-            // El failure de historyId causará reprocesamiento en el siguiente webhook.
         }
 
         console.log(`✅ Gmail webhook processed for user ${userId}. ${history.length} history records checked.`);
 
     } catch (error) {
-        // Fallos irrecuperables (token expirado, error de red grave, etc.).
         console.error('FATAL ERROR during async Gmail webhook processing:', error);
     }
 }
