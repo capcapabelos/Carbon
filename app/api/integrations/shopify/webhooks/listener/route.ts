@@ -2,7 +2,7 @@
 
 import { NextResponse, type NextRequest } from 'next/server';
 // 🔑 IMPORTACIÓN CORREGIDA: Apunta a nuestro archivo de seguridad en lib/shopify
-import { verifyShopifyWebhook } from '@/lib/security/shopify/security'; 
+import { verifyShopifyWebhook } from '@/lib/webhooks/security/shopify/security'; 
 
 /**
  * Función auxiliar para manejar el evento de Shopify de forma ASÍNCRONA.

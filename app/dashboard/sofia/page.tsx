@@ -12,6 +12,11 @@ import { motion, AnimatePresence } from "framer-motion";
 import ImageNext from "next/image";
 import SofiaImage from "@/public/avatars/naranjacortado.png";
 
+// =================================================================
+// 🚨 MODIFICACIÓN CLAVE 1: Importamos el componente CollapsibleUserMessage
+// =================================================================
+import CollapsibleUserMessage from "@/components/dashboard/CollapsibleUserMessage";
+
 import MessageActions from "@/components/dashboard/MessageActions";
 import type { ActionModalState } from "@/lib/ai/types";
 import FidgetSpinner from "@/components/dashboard/FidgetSpinner";
@@ -435,60 +440,60 @@ export default function SofiaPage() {
   const [fillAvail, setFillAvail] = useState("0px");
 
   // Lógica de scroll movida a una función independiente para ser invocada manualmente
-const scrollIntoView = useCallback(() => {
+  const scrollIntoView = useCallback(() => {
     // Usamos un pequeño retraso para asegurar que React haya terminado de actualizar el DOM
     setTimeout(() => {
-        const container = scrollRef.current;
-        // Obtenemos el último mensaje (o el spinner/stream si está activo)
-        const allMessages = messageRefs.map(ref => ref.current).filter(el => el);
-        const lastArticle = allMessages[allMessages.length - 1];
+      const container = scrollRef.current;
+      // Obtenemos el último mensaje (o el spinner/stream si está activo)
+      const allMessages = messageRefs.map(ref => ref.current).filter(el => el);
+      const lastArticle = allMessages[allMessages.length - 1];
+      
+      if (container) {
         
-        if (container) {
-            
-            // 1. Determinamos si se necesita forzar un espacio de relleno (solo para el último mensaje del asistente)
-            const isUserMessage = messages.length > 0 && messages[messages.length - 1].role === 'user';
-            const isAssistantMessage = messages.length > 0 && messages[messages.length - 1].role !== 'user';
-            
-            let calculatedFillAvail = "0px";
-            
-            if (lastArticle && isAssistantMessage) {
-                // Si es un mensaje del asistente, calculamos el espacio necesario 
-                // para que el mensaje no quede "escondido" detrás de la barra de entrada.
-                const bottomMargin = 0; // Aumentado para más espacio de visibilidad del último mensaje.
-                const requiredSpace = container.clientHeight - lastArticle.offsetHeight - bottomMargin;
-                calculatedFillAvail = `${Math.max(0, requiredSpace)}px`;
-            }
-
-            setFillAvail(calculatedFillAvail);
-
-            // 2. Scroll Final: Hacemos scroll DESPUÉS de que React haya aplicado el nuevo fillAvail.
-            setTimeout(() => {
-                if (scrollRef.current && lastArticle) {
-                    
-                    const isUserAction = loading; // Asumimos que si estamos cargando, es una acción reciente del usuario
-
-                    if (isUserAction) {
-                        // Usamos scrollIntoView al inicio (start) para que el mensaje del usuario + spinner
-                        // quede visible en la parte superior del contenedor.
-                        lastArticle.scrollIntoView({ 
-                            behavior: "smooth", 
-                            block: "start" 
-                        });
-                    } else {
-                        // Comportamiento por defecto para el asistente (scroll al final + relleno)
-                        // Esto solo se ejecutará si se hace una llamada a scrollIntoView() en otro lugar
-                        // o si es la carga inicial de una sesión.
-                        scrollRef.current.scrollTo({
-                            top: scrollRef.current.scrollHeight,
-                            behavior: "smooth",
-                        });
-                    }
-                }
-            }, 0); 
-
+        // 1. Determinamos si se necesita forzar un espacio de relleno (solo para el último mensaje del asistente)
+        const isUserMessage = messages.length > 0 && messages[messages.length - 1].role === 'user';
+        const isAssistantMessage = messages.length > 0 && messages[messages.length - 1].role !== 'user';
+        
+        let calculatedFillAvail = "0px";
+        
+        if (lastArticle && isAssistantMessage) {
+          // Si es un mensaje del asistente, calculamos el espacio necesario 
+          // para que el mensaje no quede "escondido" detrás de la barra de entrada.
+          const bottomMargin = 100; // Aumentado para más espacio de visibilidad del último mensaje.
+          const requiredSpace = container.clientHeight - lastArticle.offsetHeight - bottomMargin;
+          calculatedFillAvail = `${Math.max(0, requiredSpace)}px`;
         }
+
+        setFillAvail(calculatedFillAvail);
+
+        // 2. Scroll Final: Hacemos scroll DESPUÉS de que React haya aplicado el nuevo fillAvail.
+        setTimeout(() => {
+          if (scrollRef.current && lastArticle) {
+            
+            const isUserAction = loading; // Asumimos que si estamos cargando, es una acción reciente del usuario
+
+            if (isUserAction) {
+              // Usamos scrollIntoView al inicio (start) para que el mensaje del usuario + spinner
+              // quede visible en la parte superior del contenedor.
+              lastArticle.scrollIntoView({ 
+                behavior: "smooth", 
+                block: "start" 
+              });
+            } else {
+              // Comportamiento por defecto para el asistente (scroll al final + relleno)
+              // Esto solo se ejecutará si se hace una llamada a scrollIntoView() en otro lugar
+              // o si es la carga inicial de una sesión.
+              scrollRef.current.scrollTo({
+                top: scrollRef.current.scrollHeight,
+                behavior: "smooth",
+              });
+            }
+          }
+        }, 0); 
+
+      }
     }, 100); 
-}, [messageRefs, messages.length, loading]);
+  }, [messageRefs, messages.length, loading]);
 
 
   const handleSubmit = async (value: string, files: File[]) => {
@@ -1592,52 +1597,56 @@ const scrollIntoView = useCallback(() => {
                               .map((part) => (part as { text: string }).text)
                               .join("")
                         ).trim().length > 0 && (
-                          <div
-                            style={
-                              msg.role === "user"
-                                ? {
-                                    background: userBubbleBg,
-                                    color: userBubbleText,
-                                    padding: "0.75rem 1rem",
-                                    borderRadius: "1.25rem",
-                                    borderTopLeftRadius: "1.25rem",
-                                    borderTopRightRadius: "0.5rem",
-                                    maxWidth: "100%",
-                                    boxShadow: "0 3px 8px rgba(0,0,0,0.1)",
-                                    position: "relative",
-                                    transition: "all 0.2s ease",
-                                    fontSize: isMobile ? "0.95rem" : "inherit",
-                                    wordBreak: "break-word",
-                                    alignSelf: "flex-end",
-                                  }
-                                : {
-                                    background: "none",
-                                    color: assistantBubbleText,
-                                    padding: "0",
-                                    borderRadius: "0",
-                                    maxWidth: "100%",
-                                    boxShadow: "none",
-                                    transition: "all 0.2s ease",
-                                    fontSize: isMobile ? "0.95rem" : "inherit",
-                                    wordBreak: "break-word",
-                                    alignSelf: "flex-start",
-                                  }
-                            }
-                          >
-                            <MarkdownMessage
-                              text={
+                          // =================================================================
+                          // 🚨 MODIFICACIÓN CLAVE 2: Reemplazo del div con estilos por CollapsibleUserMessage
+                          // =================================================================
+                          msg.role === "user" ? (
+                            <CollapsibleUserMessage
+                              content={
                                 typeof msg.content === "string"
                                   ? msg.content
                                   : msg.content
                                       .filter((part) => part.type === "text")
-                                      .map(
-                                        (part) =>
-                                          (part as { text: string }).text
-                                      )
+                                      .map((part) => (part as { text: string }).text)
                                       .join("")
                               }
+                              isMobile={isMobile}
+                              userBubbleBg={userBubbleBg}
+                              userBubbleText={userBubbleText}
                             />
-                          </div>
+                          ) : (
+                            // El rol de asistente (assistant) mantiene su estilo original de MarkdownMessage
+                            <div
+                              style={ {
+                                  background: "none",
+                                  color: assistantBubbleText,
+                                  padding: "0",
+                                  borderRadius: "0",
+                                  maxWidth: "100%",
+                                  boxShadow: "none",
+                                  transition: "all 0.2s ease",
+                                  fontSize: isMobile ? "0.95rem" : "inherit",
+                                  wordBreak: "break-word",
+                                  alignSelf: "flex-start",
+                                }
+                              }
+                            >
+                              <MarkdownMessage
+                                text={
+                                  typeof msg.content === "string"
+                                    ? msg.content
+                                    : msg.content
+                                        .filter((part) => part.type === "text")
+                                        .map(
+                                          (part) =>
+                                            (part as { text: string }).text
+                                        )
+                                        .join("")
+                                }
+                              />
+                            </div>
+                          )
+                          // =================================================================
                         )
                       )}
                       {msg.role !== "user" && !msg.isEphemeral && (
