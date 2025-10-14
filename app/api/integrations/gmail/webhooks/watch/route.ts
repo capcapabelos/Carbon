@@ -1,4 +1,4 @@
-// app/api/integrations/gmail/watch/route.ts
+// app/api/integrations/gmail/webhooks/watch/route.ts
 
 import { NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client'; 
@@ -45,8 +45,8 @@ export async function POST(request: Request) {
             userId: 'me', // Referencia al usuario autenticado por el token
             requestBody: {
                 topicName: topicName,
-                // El clientToken se utiliza para la verificación de autenticidad en el listener
-                clientToken: userId, // Simplificado. En producción, usa un UUID seguro.
+                // 🛑 CORRECCIÓN: Se elimina 'clientToken: userId' para resolver el error de tipado (TypeScript).
+                // La identificación del usuario se hará por el email en el listener.
                 // Etiquetas a monitorear: INBOX para correos nuevos/modificados
                 labelIds: ['INBOX'], 
             },
@@ -79,6 +79,7 @@ export async function POST(request: Request) {
                     email_address: userEmail, // Guardamos el email para buscar en el Listener
                     history_id: historyId,
                     last_updated: new Date().toISOString(),
+                    // Mantenemos client_token aquí ya que es campo de la DB
                     client_token: userId, 
                     watch_status: 'active'
                 },
