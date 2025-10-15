@@ -4,21 +4,20 @@ import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken';
 import { SupabaseClient } from '@supabase/supabase-js';
 
 // --- CONFIGURACIÓN Y CONSTANTES ---
-// URL base para renovar suscripciones de Microsoft Graph
 const GRAPH_SUBSCRIPTION_URL = 'https://graph.microsoft.com/v1.0/subscriptions/';
-// Renovaremos la suscripción para que expire en 48 horas (48 * 60 * 60 * 1000 ms)
 const RENEWAL_PERIOD_MS = 48 * 60 * 60 * 1000;
+const SIX_DAYS_MS = 6 * 24 * 60 * 60 * 1000; // 6 días de margen para Gmail (7 días de expiración)
 
-// Lista DEFINITIVA de servicios (Slack AÑADIDO)
+// Lista DEFINITIVA de servicios
 const SERVICE_TYPES = [
     'shopify',
     'calendar',
     'outlook',
-    'facebook', // ¡Representa Facebook e Instagram!
+    'facebook',
     'gmail',
     'drive',
     'notion',
-    'slack', // 🆕 AÑADIDO: Integración con Slack
+    'slack',
 ];
 // ------------------------------------
 
@@ -29,7 +28,6 @@ const SERVICE_TYPES = [
  * Llama a Microsoft Graph para renovar una suscripción de webhook y actualiza la DB.
  */
 async function renewOutlookSubscription(userId: string, subscription: any, accessToken: string) {
-    // La nueva expiración será la fecha actual más el periodo de renovación
     const expiresAt = new Date(Date.now() + RENEWAL_PERIOD_MS);
 
     try {
@@ -40,14 +38,12 @@ async function renewOutlookSubscription(userId: string, subscription: any, acces
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify({
-                // La API de Graph solo necesita la nueva fecha de expiración para renovar
                 expirationDateTime: expiresAt.toISOString(),
             })
         });
 
         if (!response.ok) {
             const errorData = await response.json();
-            // Si el error es 'Recurso no encontrado' o el ID de suscripción es inválido, eliminamos la suscripción de nuestra DB.
             if (errorData.error?.code === 'ResourceNotFound') {
                  console.warn(`[Cron - Outlook] Subscription ${subscription.id} not found in Graph, deleting from DB.`);
                  await supabase.from('outlook_subscriptions').delete().eq('id', subscription.id);
@@ -56,21 +52,19 @@ async function renewOutlookSubscription(userId: string, subscription: any, acces
             throw new Error(errorData.error?.message || `Failed to renew subscription ID: ${subscription.id}`);
         }
 
-        // Suscripción renovada con éxito, ahora actualizamos la tabla de suscripciones en Supabase.
         const { error: updateError } = await supabase.from('outlook_subscriptions')
             .update({ expiration_date: expiresAt.toISOString() })
             .eq('id', subscription.id);
 
         if (updateError) {
-            console.error(`[Cron - Outlook] Error updating DB after renewal for ${subscription.id}:`, updateError);
-            return { success: false, message: 'DB update failed.' };
+             console.error(`[Cron - Outlook] Error updating DB after renewal for ${subscription.id}:`, updateError);
+             return { success: false, message: 'DB update failed.' };
         }
 
         return { success: true, message: 'Subscription renewed successfully.' };
 
     } catch (error) {
         console.log(`[Cron - Outlook] Critical error renewing subscription ${subscription.id} for user ${userId}.`);
-        // No borramos la suscripción aquí, solo si Graph explícitamente dice que no existe.
         return { success: false, message: error instanceof Error ? error.message : 'Unknown renewal error.' };
     }
 }
@@ -78,6 +72,9 @@ async function renewOutlookSubscription(userId: string, subscription: any, acces
 // --- RUTA PRINCIPAL DE CRON JOB ---
 
 export async function GET() {
+    // Definimos la URL base aquí para la llamada interna a la ruta /watch
+    const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000';
+    
     try {
         // 1) Obtener todos los user_id únicos con integraciones activas desde Supabase
         const { data: allConnectionsRaw, error: allConnectionsError } = await supabase
@@ -101,7 +98,7 @@ export async function GET() {
             [userId: string]: {
                 refreshed: string[];
                 failed: string[];
-                renewed: string[]; // Añadir para rastrear la renovación de webhooks
+                renewed: string[];
             };
         } = {};
 
@@ -110,11 +107,10 @@ export async function GET() {
         for (const userId of users) {
             refreshSummary[userId] = { refreshed: [], failed: [], renewed: [] };
 
-            // 2) Para cada usuario, obtener sus conexiones
             const { data: userConnections, error: userConnectionsError } = await supabase.from('api_connections')
                 .select('*')
                 .eq('user_id', userId)
-                .in('service_type', SERVICE_TYPES); // Usamos la lista de servicios actualizada
+                .in('service_type', SERVICE_TYPES);
 
             if (userConnectionsError) continue;
 
@@ -126,20 +122,18 @@ export async function GET() {
             for (const serviceType of SERVICE_TYPES) {
                 const connection = connectionsMap.get(serviceType);
 
-                // Define qué servicios requieren refresco de tokens (todos los OAuth).
                 const requiresOAuthRefresh = (
                     serviceType === 'calendar' ||
                     serviceType === 'gmail' ||
                     serviceType === 'drive' ||
                     serviceType === 'outlook' ||
-                    serviceType === 'facebook' || // Ahora maneja ambas plataformas!
-                    serviceType === 'slack' // 🆕 AÑADIDO: Slack requiere refresh
+                    serviceType === 'facebook' ||
+                    serviceType === 'slack'
                 );
 
                 if (!connection || !connection.refresh_token || !requiresOAuthRefresh) continue;
 
                 let expires_at = connection.expires_at ? new Date(connection.expires_at) : null;
-                // Refrescar si expira en menos de 5 minutos O si ya ha expirado
                 const needsTokenRefresh = !expires_at || (expires_at.getTime() - Date.now() < 5 * 60 * 1000) || (expires_at.getTime() < Date.now());
 
                 let currentAccessToken = connection.access_token;
@@ -151,7 +145,6 @@ export async function GET() {
                         const { accessToken: newAccess, expiresAt: newExpires } = await refreshAccessToken(serviceType, connection.refresh_token);
 
                         if (newAccess && newExpires) {
-                            // Actualizar token en DB y variables locales
                             const { error: updateError } = await db.collection('api_connections')
                                 .doc(`${userId}_${serviceType}`)
                                 .update({
@@ -171,7 +164,7 @@ export async function GET() {
                             }
                         } else {
                             tokenFailed = true;
-                            // Lógica de fallo de token para actualizar DB con disconnected/error
+                            // Actualizar DB con disconnected/error
                             const { error: updateError } = await db.collection('api_connections')
                                 .doc(`${userId}_${serviceType}`)
                                 .update({
@@ -182,7 +175,7 @@ export async function GET() {
                         }
                     } catch (error) {
                         tokenFailed = true;
-                        // Lógica de error para actualizar DB con disconnected/error
+                        // Actualizar DB con disconnected/error
                         const errorMessage = error instanceof Error ? error.message : String(error);
                         const { error: updateError } = await db.collection('api_connections')
                             .doc(`${userId}_${serviceType}`)
@@ -193,18 +186,15 @@ export async function GET() {
                     }
                 }
 
-                // Si el token falló o no existe, no continuamos con la renovación de webhooks
                 if (!currentAccessToken || tokenFailed) continue;
 
-                // Si es Outlook, guardamos el access token para el webhook
                 if (serviceType === 'outlook') {
                     outlookAccessToken = currentAccessToken;
                 }
             }
 
-            // --- LÓGICA DE RENOVACIÓN DE WEBHOOKS DE OUTLOOK (SEPARADA) ---
+            // --- LÓGICA DE RENOVACIÓN DE WEBHOOKS DE OUTLOOK ---
             if (connectionsMap.has('outlook') && outlookAccessToken) {
-                // 1. Buscar suscripciones activas del usuario en la tabla 'outlook_subscriptions'
                 const { data: subs, error: subsError } = await supabase.from('outlook_subscriptions')
                     .select('*')
                     .eq('user_id', userId);
@@ -214,10 +204,8 @@ export async function GET() {
                     continue;
                 }
 
-                // 2. Revisar y renovar cada suscripción
                 for (const sub of subs) {
                     const subExpiresAt = new Date(sub.expiration_date);
-                    // Renovamos si expira en menos de 24 horas (buffer de seguridad)
                     const needsRenewal = subExpiresAt.getTime() - Date.now() < 24 * 60 * 60 * 1000;
 
                     if (needsRenewal) {
@@ -225,12 +213,54 @@ export async function GET() {
                         if (result.success) {
                             refreshSummary[userId].renewed.push(sub.resource);
                         } else {
-                            // Si falla la renovación, se marca como fallo para este usuario
                             refreshSummary[userId].failed.push(`outlook-webhook:${sub.resource}`);
                         }
                     }
                 }
             }
+            
+            // --- 🆕 LÓGICA DE RENOVACIÓN DE WEBHOOKS DE GMAIL (INTEGRADA) ---
+            if (connectionsMap.has('gmail')) {
+                // 1. Obtener la información del canal de watch
+                const { data: watchChannel, error: channelError } = await supabase
+                    .from('gmail_watch_channels')
+                    .select('last_updated')
+                    .eq('user_id', userId)
+                    .maybeSingle();
+
+                if (watchChannel && !channelError) {
+                    const lastUpdated = new Date(watchChannel.last_updated);
+                    // Renovamos si la última actualización fue hace más de 6 días.
+                    const needsRenewal = (Date.now() - lastUpdated.getTime()) > SIX_DAYS_MS; 
+
+                    if (needsRenewal) {
+                        console.log(`[Cron - Gmail] Renovando watch channel para usuario ${userId}.`);
+                        
+                        // 2. Llama a la ruta /watch internamente
+                        try {
+                            const renewResponse = await fetch(`${BASE_URL}/api/integrations/gmail/webhooks/watch`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ userId: userId })
+                            });
+
+                            const responseData = await renewResponse.json();
+                            
+                            if (renewResponse.ok && responseData.success) {
+                                refreshSummary[userId].renewed.push('gmail-watch');
+                                console.log(`✅ Renovación de Gmail exitosa para ${userId}.`);
+                            } else {
+                                refreshSummary[userId].failed.push(`gmail-watch: ${responseData.message || 'API error'}`);
+                                console.error(`❌ Fallo en la renovación de Gmail para ${userId}.`);
+                            }
+                        } catch (error) {
+                             console.error(`❌ Error de red/fetch al renovar Gmail para ${userId}:`, error);
+                             refreshSummary[userId].failed.push('gmail-watch-fetch-error');
+                        }
+                    }
+                }
+            }
+            // -------------------------------------------------------------------
         }
 
         console.log(`[Cron Refresh] Proceso completado.`);
