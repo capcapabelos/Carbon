@@ -1,0 +1,9 @@
+
+{
+  "crons": [
+    {
+      "path": "/api/integrations/outlook/webhooks/renew",
+      "schedule": "0 */12 * * *" 
+    }
+  ]
+}

@@ -27,12 +27,23 @@ function processNotificationsAsync(notifications: any[]) {
 
         try {
             // 1. Obtención de userId y Access Token (Proceso JIT)
-            // 🔑 NOTA: Aquí debes implementar la lógica de verificación de autenticidad 
-            // del clientState para obtener el userId. Por ahora, asumimos que obtienes el userId de forma segura.
-            // Ejemplo simplificado:
-            // const { data: subData } = await supabase.from('outlook_subscriptions').select('user_id').eq('client_state', clientState).single();
-            const userId = 'user_ID_obtenido_de_subData_o_clientState'; // 🔑 REEMPLAZAR con lógica real
             
+            // 🔑 LÓGICA DE VERIFICACIÓN: Buscar userId usando el clientState para autenticar la notificación.
+            const { data: subData, error: dbError } = await db.from('outlook_subscriptions') // Usando db (supabase)
+                .select('user_id')
+                .eq('client_state', clientState) // Buscar la suscripción usando el secreto (clientState)
+                .single();
+
+            if (dbError || !subData || !subData.user_id) {
+                console.error(`❌ Authentication Failed: Client state not found or DB error. State: ${clientState}. Error: ${dbError?.message || 'Not found'}`);
+                return; // 🛑 Error de autenticación/base de datos: Ignorar notificación.
+            }
+
+            const userId = subData.user_id; // ¡UserId obtenido de forma segura!
+            console.log(`✅ ClientState Verified. Processing for userId: ${userId}`);
+            
+            
+            // Obtener el Access Token (JIT Refresh si es necesario)
             const { accessToken, error: tokenError } = await getAccessTokenForService(userId, 'outlook');
             if (tokenError || !accessToken) {
                 console.error(`Failed to get Access Token for user ${userId}. Token error: ${tokenError}`);
@@ -49,7 +60,10 @@ function processNotificationsAsync(notifications: any[]) {
                 // Obtenemos los detalles necesarios para el clasificador (asunto, cuerpo, importancia)
                 const fullResourceUrl = `${GRAPH_API_BASE_URL}${resourcePath}/${resourceId}?$select=subject,from,body,importance`;
                 const resourceResponse = await fetch(fullResourceUrl, { headers });
-                if (!resourceResponse.ok) { return; }
+                if (!resourceResponse.ok) { 
+                    console.error(`Failed to fetch resource ${resourceId}: ${resourceResponse.status}`);
+                    return; 
+                }
                 
                 const resourceDetails = await resourceResponse.json();
                 const emailBody = resourceDetails.body?.content || '';
@@ -67,7 +81,7 @@ function processNotificationsAsync(notifications: any[]) {
                 
                 // Almacenar Notificación de Alto Valor para el Contexto Proactivo de Ciro
                 // EJEMPLO: (Aquí llamarías a tu DB para guardar la alerta de una sola vez)
-                // await supabase.from('proactive_alerts').upsert({ user_id: userId, type: classification, summary: keywords, email_id: resourceId });
+                // await db.from('proactive_alerts').upsert({ user_id: userId, type: classification, summary: keywords, email_id: resourceId });
 
                 if (classification.includes('FACTURACION')) {
                     console.log(`⚙️ Disparando Workflow de Finanzas. Iniciando descarga de adjuntos.`);
@@ -82,6 +96,7 @@ function processNotificationsAsync(notifications: any[]) {
                 if (changeType === 'created') {
                     const eventUrl = `${GRAPH_API_BASE_URL}${resourcePath}/${resourceId}`;
                     const eventResponse = await fetch(eventUrl, { headers });
+                    if (!eventResponse.ok) { return; }
                     const eventDetails = await eventResponse.json();
 
                     console.log(`📅 Nuevo evento agendado: "${eventDetails.subject}".`);
@@ -97,8 +112,9 @@ function processNotificationsAsync(notifications: any[]) {
                 
                 if (notification.changeType === 'updated') {
                     // Obtener detalles de la tarea para verificar el estado 'completed'
-                    const taskUrl = `${GRAPH_API_BASE_URL}${resourcePath}`;
+                    const taskUrl = `${GRAPH_API_BASE_URL}${resourcePath}/${resourceId}`; // Corregido: añadir resourceId aquí
                     const taskResponse = await fetch(taskUrl, { headers });
+                    if (!taskResponse.ok) { return; }
                     const taskDetails = await taskResponse.json();
 
                     const isCompleted = taskDetails.status === 'completed' || taskDetails.isCompleted;
@@ -148,7 +164,7 @@ export async function POST(request: Request) {
             processNotificationsAsync(data.value); 
         }
 
-        // 3. Respuesta Rápida CRÍTICA
+        // 3. Respuesta Rápida CRÍTICA (Debe ser enviada en 3 segundos)
         return new NextResponse(null, { status: 202 });
 
     } catch (error) {

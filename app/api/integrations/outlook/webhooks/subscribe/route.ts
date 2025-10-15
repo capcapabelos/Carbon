@@ -1,4 +1,4 @@
-// app/api/outlook/webhooks/subscribe/route.ts
+// app/api/integrations/outlook/webhooks/subscribe/route.ts
 
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/token-db'; // Cliente Supabase para el lado del servidor
@@ -46,7 +46,7 @@ export async function POST(request: Request) {
 
             const subscriptionPayload = {
                 changeType: 'created,updated,deleted',
-                notificationUrl: `${process.env.NEXT_PUBLIC_BASE_URL}/api/outlook/webhooks/listener`, // Tu URL Listener
+                notificationUrl: `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/outlook/webhooks/listener`, // Tu URL Listener
                 resource: resource, 
                 expirationDateTime: expirationDateTime,
                 clientState: clientState
