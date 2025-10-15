@@ -1,14 +1,13 @@
 // ./lib/webhooks/security/shopify/security.ts
 
 import * as crypto from 'crypto';
-// ❌ ELIMINADO: import { Request } from 'next/server';
-// ✅ USO DEL TIPO GLOBAL 'Request' (que es el mismo objeto que usa Next.js)
+// Ya no necesitamos la importación de NextRequest, el tipo global 'Request' funciona.
 
 const SHOPIFY_WEBHOOK_SECRET = process.env.SHOPIFY_API_SECRET; 
 
 /**
  * Verifica la firma HMAC-SHA256 de Shopify contenida en la cabecera 'x-shopify-hmac-sha256'.
- * @param request El objeto Request de Next.js (para la cabecera).
+ * @param request El objeto Request (para la cabecera).
  * @param rawBody El cuerpo RAW (String) de la petición.
  * @returns true si la petición es auténtica, false en caso contrario.
  */
@@ -25,21 +24,21 @@ export function verifyShopifyWebhook(request: Request, rawBody: string): boolean
         return false;
     }
 
-    // 💡 MEJORA 1: Eliminar posibles whitespace (espacios, saltos de línea) invisibles al inicio/final.
-    const cleanedRawBody = rawBody.trim();
+    // 2. Crear el Buffer del cuerpo crudo (sin intentar eliminar el whitespace aquí)
+    // Usamos el Buffer del cuerpo RAW que recibimos de request.text().
+    const bodyBuffer = Buffer.from(rawBody, 'utf8'); 
 
-    // 2. Crear el hash esperado (HMAC-SHA256) usando el cuerpo crudo limpio
-    // El 'rawBody' ya es un string que representa el cuerpo crudo.
+    // 3. Crear el hash esperado (HMAC-SHA256)
     const expectedBuffer = crypto
         .createHmac('sha256', SHOPIFY_WEBHOOK_SECRET)
-        .update(cleanedRawBody, 'utf8') 
+        .update(bodyBuffer) // Usamos el buffer directamente
         .digest(); 
 
-    // 3. Crear el Buffer del hash recibido
-    // Decodifica la cadena Base64 recibida de Shopify a su Buffer binario correspondiente
+    // 4. Crear el Buffer del hash recibido
+    // Decodifica la cadena Base64 recibida de Shopify a su Buffer binario
     const receivedBuffer = Buffer.from(hmacHeader, 'base64'); 
 
-    // 4. Comparar de forma segura (timing-safe)
+    // 5. Comparar de forma segura (timing-safe)
     
     if (receivedBuffer.length !== expectedBuffer.length) {
         console.warn('⚠️ [SHOPIFY_SECURITY] Longitud de la firma no coincide.');
@@ -50,7 +49,8 @@ export function verifyShopifyWebhook(request: Request, rawBody: string): boolean
         const isValid = crypto.timingSafeEqual(receivedBuffer, expectedBuffer); 
         
         if (!isValid) {
-            console.warn('❌ [SHOPIFY_SECURITY] FALLO DE FIRMA. El hash calculado no coincide con el recibido.');
+             // 🚨 DEBUG CRÍTICO: Si el secreto es correcto, el problema está aquí.
+             console.warn('❌ [SHOPIFY_SECURITY] FALLO DE FIRMA. El hash calculado NO coincide con el recibido.');
         }
         
         return isValid;
