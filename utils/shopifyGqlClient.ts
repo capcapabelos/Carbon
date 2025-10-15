@@ -59,4 +59,4 @@ export function getShopifyGqlClient(shopDomain: string, accessToken: string) {
             throw error; 
         }
     };
-}
+}//g
