@@ -94,8 +94,10 @@ const CollapsibleUserMessage: React.FC<CollapsibleUserMessageProps> = ({
       const actualHeight = tempDiv.offsetHeight;
       document.body.removeChild(tempDiv);
       
-      // La condición: Si es más largo que 1.5 veces una línea, se considera "demasiado largo"
-      const isLong = actualHeight > lineHeight * 1.5;
+      // !!! CORRECCIÓN APLICADA AQUÍ !!!
+      // La condición se eleva a 2.1 veces la altura de línea.
+      // Esto asegura que el mensaje solo se colapse si ocupa más de dos líneas completas.
+      const isLong = actualHeight > lineHeight * 2.1;
 
       setIsTooLong(isLong);
       
@@ -122,7 +124,7 @@ const CollapsibleUserMessage: React.FC<CollapsibleUserMessageProps> = ({
         {content}
       </div>
       
-      {isTooLong && ( // 3. El botón SOLO se muestra si es demasiado largo.
+      {isTooLong && ( // 3. El botón SOLO se muestra si es demasiado largo (gracias a la nueva condición).
         <button
           onClick={handleToggle}
           style={arrowButtonStyle}

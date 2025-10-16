@@ -440,60 +440,47 @@ export default function SofiaPage() {
   const [fillAvail, setFillAvail] = useState("0px");
 
   // Lógica de scroll movida a una función independiente para ser invocada manualmente
-  const scrollIntoView = useCallback(() => {
+const scrollIntoView = useCallback(() => {
     // Usamos un pequeño retraso para asegurar que React haya terminado de actualizar el DOM
     setTimeout(() => {
-      const container = scrollRef.current;
-      // Obtenemos el último mensaje (o el spinner/stream si está activo)
-      const allMessages = messageRefs.map(ref => ref.current).filter(el => el);
-      const lastArticle = allMessages[allMessages.length - 1];
-      
-      if (container) {
+        const container = scrollRef.current;
+        const allMessages = messageRefs.map(ref => ref.current).filter(el => el);
+        // El último elemento renderizado, que puede ser un mensaje o el spinner/streaming
+        const lastArticle = allMessages[allMessages.length - 1]; 
         
-        // 1. Determinamos si se necesita forzar un espacio de relleno (solo para el último mensaje del asistente)
-        const isUserMessage = messages.length > 0 && messages[messages.length - 1].role === 'user';
-        const isAssistantMessage = messages.length > 0 && messages[messages.length - 1].role !== 'user';
-        
-        let calculatedFillAvail = "0px";
-        
-        if (lastArticle && isAssistantMessage) {
-          // Si es un mensaje del asistente, calculamos el espacio necesario 
-          // para que el mensaje no quede "escondido" detrás de la barra de entrada.
-          const bottomMargin = 100; // Aumentado para más espacio de visibilidad del último mensaje.
-          const requiredSpace = container.clientHeight - lastArticle.offsetHeight - bottomMargin;
-          calculatedFillAvail = `${Math.max(0, requiredSpace)}px`;
-        }
-
-        setFillAvail(calculatedFillAvail);
-
-        // 2. Scroll Final: Hacemos scroll DESPUÉS de que React haya aplicado el nuevo fillAvail.
-        setTimeout(() => {
-          if (scrollRef.current && lastArticle) {
+        if (container) {
             
-            const isUserAction = loading; // Asumimos que si estamos cargando, es una acción reciente del usuario
-
-            if (isUserAction) {
-              // Usamos scrollIntoView al inicio (start) para que el mensaje del usuario + spinner
-              // quede visible en la parte superior del contenedor.
-              lastArticle.scrollIntoView({ 
-                behavior: "smooth", 
-                block: "start" 
-              });
-            } else {
-              // Comportamiento por defecto para el asistente (scroll al final + relleno)
-              // Esto solo se ejecutará si se hace una llamada a scrollIntoView() en otro lugar
-              // o si es la carga inicial de una sesión.
-              scrollRef.current.scrollTo({
-                top: scrollRef.current.scrollHeight,
-                behavior: "smooth",
-              });
+            let calculatedFillAvail = "0px";
+            
+            // *** 🔑 MODIFICACIÓN CLAVE: Aplicar cálculo de relleno al ÚLTIMO MENSAJE renderizado ***
+            // Verificamos si existe el último elemento visible (el que contiene la imagen cortada)
+            if (lastArticle) {
+                // Altura de la barra de entrada + un margen extra (por ejemplo, 120px)
+                const bottomMargin = isMobile ? 120 : 100; 
+                
+                // Calculamos el espacio necesario para que el elemento NO quede detrás del footer/barra de entrada.
+                // Esta es la altura total visible del contenedor - la altura del último elemento - el margen
+                const requiredSpace = container.clientHeight - lastArticle.offsetHeight - bottomMargin; 
+                
+                // Usamos Math.max(0, ...) para asegurarnos de que el relleno nunca sea negativo.
+                calculatedFillAvail = `${Math.max(0, requiredSpace)}px`;
             }
-          }
-        }, 0); 
 
-      }
+            setFillAvail(calculatedFillAvail);
+
+            // 2. Scroll Final: Hacemos scroll DESPUÉS de que React haya aplicado el nuevo fillAvail.
+            // Aseguramos que el scroll vaya siempre al final del contenido.
+            setTimeout(() => {
+                if (scrollRef.current) { // No necesitamos verificar lastArticle aquí, solo el contenedor de scroll
+                    scrollRef.current.scrollTo({
+                        top: scrollRef.current.scrollHeight,
+                        behavior: "smooth",
+                    });
+                }
+            }, 0); 
+        }
     }, 100); 
-  }, [messageRefs, messages.length, loading]);
+}, [messageRefs, isMobile, messages.length]);
 
 
   const handleSubmit = async (value: string, files: File[]) => {
