@@ -46,7 +46,7 @@ export async function refineContext({
 
     try {
       const response = await openai.chat.completions.create({
-        model: 'gpt-3.5-turbo',
+        model: 'gpt-4o',
         messages: [{ role: 'user', content: extractionPrompt }],
         temperature: 0.3,
         max_tokens: maxOutputTokens - currentEstimatedTokens,

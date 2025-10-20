@@ -18,7 +18,7 @@ type BotTokenResult = {
 
 /**
  * Obtiene un Access Token válido para un usuario y servicio, refrescándolo JIT si es necesario.
- * Esto se usa para tokens de usuario (ej: Outlook, donde el token expira).
+ * Esto se usa para tokens de usuario (ej: Gmail, Outlook, donde el token expira).
  */
 export async function getAccessTokenForService(userId: string, serviceType: string): Promise<TokenResult> {
     
@@ -93,7 +93,8 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
                 .eq('service_type', serviceType);
         }
         
-        return { accessToken: null, error: `Authentication failed. Please reconnect Outlook. Reason: ${error.message}` };
+        // 🚨 CORRECCIÓN: Usar serviceType en el mensaje de error
+        return { accessToken: null, error: `Authentication failed. Please reconnect ${serviceType.toUpperCase()}. Reason: ${error.message}` };
     }
 }
 

@@ -23,7 +23,7 @@ export async function searchRelevantChunks({
   query,
   queryEmbedding: providedQueryEmbedding,
   topK = 3,
-  similarityThreshold = 0.35,
+  similarityThreshold = 0.16,
   allowedTypes = ['text', 'link', 'file', 'tool_definition'],
 }: SearchInput): Promise<SearchResult> {
   if (!query || query.length < 3) {

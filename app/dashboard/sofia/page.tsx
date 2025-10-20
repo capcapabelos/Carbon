@@ -440,38 +440,31 @@ export default function SofiaPage() {
   const [fillAvail, setFillAvail] = useState("0px");
 
   // Lógica de scroll movida a una función independiente para ser invocada manualmente
-const scrollIntoView = useCallback(() => {
-    // Usamos un pequeño retraso para asegurar que React haya terminado de actualizar el DOM
-    setTimeout(() => {
+ const scrollIntoView = useCallback(() => {
+    // Usamos requestAnimationFrame para asegurar que la medición DOM se haga 
+    // después del próximo repintado y que el contenido haya tomado su altura final.
+    window.requestAnimationFrame(() => {
         const container = scrollRef.current;
         const allMessages = messageRefs.map(ref => ref.current).filter(el => el);
-        // El último elemento renderizado, que puede ser un mensaje o el spinner/streaming
         const lastArticle = allMessages[allMessages.length - 1]; 
         
         if (container) {
-            
             let calculatedFillAvail = "0px";
             
-            // *** 🔑 MODIFICACIÓN CLAVE: Aplicar cálculo de relleno al ÚLTIMO MENSAJE renderizado ***
-            // Verificamos si existe el último elemento visible (el que contiene la imagen cortada)
             if (lastArticle) {
-                // Altura de la barra de entrada + un margen extra (por ejemplo, 120px)
-                const bottomMargin = isMobile ? 120 : 100; 
-                
-                // Calculamos el espacio necesario para que el elemento NO quede detrás del footer/barra de entrada.
-                // Esta es la altura total visible del contenedor - la altura del último elemento - el margen
-                const requiredSpace = container.clientHeight - lastArticle.offsetHeight - bottomMargin; 
-                
-                // Usamos Math.max(0, ...) para asegurarnos de que el relleno nunca sea negativo.
+                // 1. Re-medición (más fiable después de requestAnimationFrame)
+                const bottomMargin = isMobile ? 119 : 99;  
+                const requiredSpace = container.clientHeight - lastArticle.offsetHeight - bottomMargin;  
                 calculatedFillAvail = `${Math.max(0, requiredSpace)}px`;
             }
 
+            // 2. Aplicar el relleno (Activa un re-render)
             setFillAvail(calculatedFillAvail);
 
-            // 2. Scroll Final: Hacemos scroll DESPUÉS de que React haya aplicado el nuevo fillAvail.
-            // Aseguramos que el scroll vaya siempre al final del contenido.
+            // 3. Scroll Final: Usamos un micro-delay para que el re-render de setFillAvail se aplique.
+            // Esto asegura que scrollHeight incluya el nuevo fillAvail.
             setTimeout(() => {
-                if (scrollRef.current) { // No necesitamos verificar lastArticle aquí, solo el contenedor de scroll
+                if (scrollRef.current) { 
                     scrollRef.current.scrollTo({
                         top: scrollRef.current.scrollHeight,
                         behavior: "smooth",
@@ -479,7 +472,8 @@ const scrollIntoView = useCallback(() => {
                 }
             }, 0); 
         }
-    }, 100); 
+    }); 
+// Mantenemos las dependencias sin cambios
 }, [messageRefs, isMobile, messages.length]);
 
 
@@ -572,6 +566,7 @@ const scrollIntoView = useCallback(() => {
     setMessages((prev) => [...prev, userMessage]);
     
     // 2. Ejecutamos el scroll para llevar la vista al nuevo mensaje del usuario y al spinner de carga.
+    // Esto es un scroll "provisional" antes de que las imágenes se carguen.
     scrollIntoView(); 
 
 
@@ -1330,7 +1325,7 @@ const scrollIntoView = useCallback(() => {
               allMessagesToRender.map((msg, i) => (
                 <div
                   key={`message-block-${i}`}
-                    aria-label={msg.role === 'user' ? 'user-message-' + i : 'assistant-message-' + i}
+                  aria-label={msg.role === 'user' ? 'user-message-' + i : 'assistant-message-' + i}
                   ref={messageRefs[i]}
                   style={{
                     display: "flex",
@@ -1513,23 +1508,25 @@ const scrollIntoView = useCallback(() => {
                               >
                                 {attachment.previewUrl &&
                                 attachment.type.startsWith("image/") ? (
-                                  <img
-                                    src={attachment.previewUrl}
-                                    alt={`Archivo adjunto: ${attachment.name}`}
-                                    style={{
-                                      maxWidth: "100%",
-                                      // MEJORA 1: Eliminamos la restricción de altura que cortaba la imagen.
-                                      maxHeight: "none", 
-                                      width: "100%",
-                                      height: "auto",
-                                      display: "block",
-                                      borderRadius: "0.4rem",
-                                      objectFit: "contain",
-                                      boxShadow: "0 1px 3px rgba(0,0,0,0.08)",
-                                      border: "none",
-                                    }}
-                                  />
-                                ) : (
+                                    <img
+                                      src={attachment.previewUrl}
+                                      alt={`Archivo adjunto: ${attachment.name}`}
+                                      // 🎯 MODIFICACIÓN QUIRÚRGICA APLICADA AQUÍ:
+                                      // Al cargarse la imagen, re-ejecuta el scroll para corregir la posición.
+                                      onLoad={scrollIntoView} 
+                                      style={{
+                                        maxWidth: "100%",
+                                        maxHeight: "none",  
+                                        width: "100%",
+                                        height: "auto",
+                                        display: "block",
+                                        borderRadius: "0.4rem",
+                                        objectFit: "contain",
+                                        boxShadow: "0 1px 3px rgba(0,0,0,0.08)",
+                                        border: "none",
+                                      }}
+                                    />
+                                  ) : (
                                   <div
                                     style={{
                                       display: "flex",

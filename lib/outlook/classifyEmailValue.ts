@@ -1,62 +1,74 @@
+// @/lib/ai/clients/classifyEmailValue.ts (SIN LISTA NEGRA DE DOMINIOS)
+
 import { askCoreAI } from '@/lib/ai/clients/askCore'; 
 
 // Definición de tipos para la salida del LLM
 interface ClassificationResult {
-    classification: 'ALTO_VALOR: FACTURACION' | 'ALTO_VALOR: SOPORTE' | 'ALTO_VALOR: VENTAS' | 'SPAM' | 'BANAL';
+    classification: 'ALTO_VALOR: FACTURACION' | 'ALTO_VALOR: SOPORTE' | 'ALTO_VALOR: VENTAS' | 'ALTO_VALOR: PROCESOS' | 'SPAM' | 'BANAL';
     keywords: string;
 }
 
+// 🚨 MEJORA: PROMPT DE SISTEMA CONCISO Y ESTRICTO (Énfasis en BANAL)
 const CLASSIFICATION_SYSTEM_PROMPT = `
-You are an extremely fast, strict, and action-oriented email classifier for a business. Your sole function is to determine if an email has **immediate business value or requires a workflow action**.
+You are a highly specialized and fast email classification engine. Your only output must be a single JSON object.
 
-CRITICAL GOAL: Classify content based on its **actionability** and **relevance** for the user's business workflows.
+Objective: Classify the email's content based on its **immediate business actionability**.
 
-Categories for Classification:
-- ALTO_VALOR: FACTURACION (Invoices, payments, contracts, legal, financial inquiries, deadlines.)
-- ALTO_VALOR: SOPORTE (Bugs, critical client problems, technical issues, urgent account access requests.)
-- ALTO_VALOR: VENTAS (New leads, pricing requests, demo requests, high-value sales follow-up. 🔑 CRITICAL: Includes any query mentioning volume, quotation, purchase, or order of product units.)
-- ALTO_VALOR: PROCESOS (Requests for scheduling, data analysis, content creation, document review, or any query that requires executing a structured tool or workflow.)
+Categories:
+1. ALTO_VALOR: FACTURACION (Invoices, payments, contracts, financial deadlines.)
+2. ALTO_VALOR: SOPORTE (Bugs, critical client problems, urgent access.)
+3. ALTO_VALOR: VENTAS (New leads, pricing, quotations, orders, high-value sales follow-up.)
+4. ALTO_VALOR: PROCESOS (Scheduling, data analysis, document review, tool execution requests.)
+5. SPAM (Junk, phishing, suspicious requests.)
+6. BANAL (Newsletters, automatic notifications, marketing emails, job alerts, simple internal chatter, and general mass mailings without a direct call to business action.)
 
-- SPAM (Obvious junk mail, phishing.)
-- BANAL (Newsletters, simple greetings, internal team chatter/memos without action.)
-
-CRITICAL RULE: Based on the content, output a single JSON object. DO NOT output any other text or explanation.
-
-JSON Format:
-{
-  "classification": "YOUR_CATEGORY",
-  "keywords": "A concise list of 3-5 keywords or entities (e.g., product units, client email, quotation deadline) found in the email, separated by commas."
-}
+JSON Format (DO NOT include any other text):
+{"classification": "YOUR_CATEGORY", "keywords": "3-5 concise, comma-separated keywords (e.g., client name, product, deadline)."}
 `;
-
 
 /**
  * Utiliza un LLM para clasificar el valor de un email y extraer keywords para workflows.
+ * 🚨 Nota: La criba de dominios manual ha sido ELIMINADA. La IA ahora es responsable de clasificar el ruido.
  * @param subject Asunto del correo.
+ * @param from Remitente del correo (No se usa en la criba rápida, solo en el LLM implícitamente).
  * @param body Cuerpo del correo.
  * @returns Un objeto JSON con la clasificación y palabras clave.
  */
-export async function classifyEmailValue(subject: string, body: string): Promise<ClassificationResult> {
-    const userPrompt = `Subject: "${subject}"\n\nBody Preview: ${body.substring(0, 1000)}`;
+export async function classifyEmailValue(subject: string, from: string, body: string): Promise<ClassificationResult> {
+    const subjectLower = subject.toLowerCase();
+    
+    // 🛑 ETAPA 1: CRIBA RÁPIDA (Solo por Asunto - Mínima interferencia)
+    // Mantenemos esta criba trivial, ya que es la más rápida para descartar promos evidentes.
+    if (subjectLower.includes('newsletter') || subjectLower.includes('promoción') || subjectLower.includes('oferta')) {
+         return { 
+            classification: 'BANAL', 
+            keywords: 'subject_filtered_promo' 
+        };
+    }
 
+    // 🚀 ETAPA 2: CLASIFICACIÓN POR LLM (Ahora maneja todo el ruido por patrón de contenido)
+    const userPrompt = `From: ${from}\nSubject: "${subject}"\n\nBody Preview: ${body.substring(0, 1000)}`;
+    
     try {
-        // 🔑 CORRECTION: Removed the 'response_format' property which causes the TypeScript error.
-        // We rely on the CLASSIFICATION_SYSTEM_PROMPT instructing the model to output ONLY JSON.
         const responseText = await askCoreAI({
             messages: [
                 { role: 'system', content: CLASSIFICATION_SYSTEM_PROMPT },
                 { role: 'user', content: userPrompt }
             ],
-            model: 'gpt-3.5-turbo',
+            model: 'gpt-3.5-turbo', // Puedes considerar un modelo más rápido y pequeño si la precisión es suficiente
             max_tokens: 150,
             stream: false,
             tools: [],
-            // response_format: { type: "json_object" }, <-- REMOVED!
             userId: 'system-classifier'
         }) as string;
 
-        // Parseamos la respuesta JSON
-        const classificationData = JSON.parse(responseText.trim());
+        // Limpiar y parsear la respuesta JSON
+        const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+        if (!jsonMatch) {
+             throw new Error("AI response was not valid JSON.");
+        }
+        
+        const classificationData = JSON.parse(jsonMatch[0].trim());
         
         return {
             classification: classificationData.classification as ClassificationResult['classification'],
@@ -64,6 +76,7 @@ export async function classifyEmailValue(subject: string, body: string): Promise
         };
 
     } catch (error) {
+        // En caso de error del LLM (ej. JSON inválido o timeout), asumimos BANAL.
         console.error('❌ Error in AI classification. Assuming BANAL.', error);
         return {
             classification: 'BANAL',
