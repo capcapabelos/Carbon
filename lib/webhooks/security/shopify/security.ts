@@ -49,7 +49,7 @@ export function verifyShopifyWebhook(request: Request, rawBody: string): boolean
         const isValid = crypto.timingSafeEqual(receivedBuffer, expectedBuffer);
         
         if (!isValid) {
-             // 🚨 DEBUG CRÍTICO: Si el secreto es correcto, el problema está aquí.
+             // 🚨 DEBUG CRÍTICO: Si el secreto es correcto, el problema está aquí.y
              console.warn('❌ [SHOPIFY_SECURITY] FALLO DE FIRMA. El hash calculado NO coincide con el recibido.');
         }
         
