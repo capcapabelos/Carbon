@@ -55,7 +55,7 @@ export function verifyShopifyWebhook(request: NextRequest, rawBody: string): boo
             
             // DEBUG TEMPORAL (Mantener solo si es necesario para el error 401)
             // console.log('HMAC Recibido (Shopify, Hex):', receivedBuffer.toString('hex'));
-            // console.log('HMAC Calculado (Tu Código, Hex):', expectedBuffer.toString('hex'));
+            // console.log('HMAC Calculado (Tu Código, Hex):', expectedBuffer.toString('hex'));a
         }
         
         return isValid;
