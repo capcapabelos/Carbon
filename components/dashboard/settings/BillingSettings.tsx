@@ -1,144 +1,195 @@
 'use client';
+// ⚠️ ASUME: useUser de Clerk para autenticación, useDarkMode para el tema
+import { useUser } from '@clerk/nextjs'; 
 import { useDarkMode } from '@/context/DarkModeContext';
-import { useState } from 'react';
-import styles from '@/components/dashboard/ui/BillingSettings.module.css'; // Import the CSS module
+import { useState, useEffect, useCallback } from 'react';
+import styles from '@/components/dashboard/ui/BillingSettings.module.css'; 
+
+// Definición de tipos para el plan
+interface PlanData {
+    id?: string;
+    name: string;
+    cost: string;
+    features: string[];
+    isTest: boolean;
+}
 
 export default function BillingSettings() {
-  const { darkMode } = useDarkMode();
-  // La variable themeClass ya no es tan crucial para la mayoría de los estilos
-  // porque el cambio de tema se gestiona principalmente a través de las variables CSS globales
-  // en globals.css y body[data-theme='dark'].
-  // Sin embargo, si tienes algún estilo condicional muy específico no basado en variables,
-  // aún podrías necesitarla, pero para colores y fondos, ya no.
+    // 🔑 CLAVE: Obtener el ID del usuario autenticado (necesario para buscar el token en Supabase)
+    const { user, isLoaded } = useUser();
+    const userId = user?.id; 
+    
+    const { darkMode } = useDarkMode();
+    
+    // Estado para la información del plan
+    const [currentPlan, setCurrentPlan] = useState<PlanData | null>(null); 
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+    const [buttonLoading, setButtonLoading] = useState(false);
+    
+    // Uso interno de la aplicación (Métricas de tu DB, PERMITIDO por Shopify)
+    const [appUsage] = useState({
+        aiTokens: { used: 150000, limit: 'Unlimited' },
+        activeAssistants: { used: 7, limit: 10 },
+    });
 
-  // Basic state for demonstration, you'd likely fetch this data from an API
-  const [currentPlan, setCurrentPlan] = useState({
-    name: 'Pro',
-    features: ['Unlimited AI tokens', '10 active assistants', 'Priority support'],
-    billingDate: 'July 5, 2025',
-    cost: '$49.99/month',
-    currentUsage: {
-      aiTokens: { used: 150000, limit: 'Unlimited' },
-      activeAssistants: { used: 7, limit: 10 },
-    },
-  });
+    // Función para obtener el plan actual desde el backend
+    const fetchCurrentPlan = useCallback(async () => {
+        // Detener si Clerk no ha cargado o el userId no está disponible
+        if (!isLoaded || !userId) {
+            setLoading(false);
+            return; 
+        }
 
-  const [paymentMethods, setPaymentMethods] = useState([
-    { id: 'card_1', type: 'Visa', last4: '4242', expiry: '12/26', default: true },
-    { id: 'card_2', type: 'Mastercard', last4: '1234', expiry: '10/25', default: false },
-  ]);
+        setLoading(true);
+        setError(null);
+        try {
+            // 🔑 Llamada al backend con el userId
+            const response = await fetch(`/api/shopify/billing/get-plan?userId=${userId}`);
+            
+            if (!response.ok) {
+                const errorData = await response.json();
+                throw new Error(errorData.error || 'Error desconocido al verificar el plan.');
+            }
 
-  const [invoices, setInvoices] = useState([
-    { id: 'INV-2025-001', date: 'June 5, 2025', amount: '$49.99', status: 'Paid', downloadUrl: '/invoices/INV-2025-001.pdf' },
-    { id: 'INV-2025-002', date: 'May 5, 2025', amount: '$49.99', status: 'Paid', downloadUrl: '/invoices/INV-2025-002.pdf' },
-  ]);
+            const data = await response.json();
+            
+            // Asigna el plan real o el fallback 'Basic/Trial'
+            setCurrentPlan(data.planData); 
 
-  const [billingInfo, setBillingInfo] = useState({
-    address: '123 Main St, Anytown, CA 90210',
-    vatId: 'ES12345678Z',
-    nameOnInvoice: 'Acme Corp',
-  });
+        } catch (err: any) {
+            console.error('Error fetching plan:', err);
+            setError(err.message.includes('unauthorized') 
+                     ? 'Tienda Shopify no conectada o autorización inválida. Reinstale la app.' 
+                     : err.message || 'No se pudo cargar la información del plan.'
+            );
+            setCurrentPlan(null);
+        } finally {
+            setLoading(false);
+        }
+    }, [userId, isLoaded]); 
 
-  return (
-    <div className={styles.container}>
-      {/* Ya no necesitamos themeClass aquí, el color lo gestiona --color-text-main */}
-      <h3 className={styles.title}>Billing Settings</h3>
-      {/* Ya no necesitamos themeClass aquí, el color lo gestiona --text-color-secondary */}
-      <p className={styles.description}>Manage your plan, view invoices, and update payment information.</p>
+    useEffect(() => {
+        fetchCurrentPlan();
+    }, [fetchCurrentPlan]);
 
-      {/* Current Plan Information */}
-      {/* La sección se adapta a dark/light a través de --card-bg-light y --shadow-default */}
-      <div className={styles.section}>
-        {/* El subtítulo se adapta a dark/light a través de --text-color-primary y --border-color-light */}
-        <h4 className={styles.subTitle}>Your Current Plan</h4>
-        {/* Los textos se adaptan a dark/light a través de --text-color-secondary */}
-        <p className={styles.text}>Plan Name: <strong>{currentPlan.name}</strong></p>
-        <p className={styles.text}>Features: {currentPlan.features.join(', ')}</p>
-        <p className={styles.text}>Next Billing Date: {currentPlan.billingDate}</p>
-        <p className={styles.text}>Cost: {currentPlan.cost}</p>
-        <div style={{ marginTop: '1rem' }}>
-          <p className={styles.text}><strong>Current Usage:</strong></p>
-          <p className={styles.text}>AI Tokens Used: {currentPlan.currentUsage.aiTokens.used} {currentPlan.currentUsage.aiTokens.limit !== 'Unlimited' && `of ${currentPlan.currentUsage.aiTokens.limit}`}</p>
-          <p className={styles.text}>Active Assistants: {currentPlan.currentUsage.activeAssistants.used} of {currentPlan.currentUsage.activeAssistants.limit}</p>
-          {/* El placeholder se adapta a dark/light a través de --border-color-light y --border-color-dark */}
-          <div className={styles.usageGraphPlaceholder}>
-            {/* El texto dentro del placeholder se adapta a dark/light a través de --text-color-secondary */}
-            <span className={styles.text}>[Placeholder for Usage Graphs]</span>
-          </div>
-        </div>
-        <button className={`${styles.button} ${styles.primary}`} style={{ marginTop: '1.5rem' }}>Change Plan</button>
-      </div>
+    // Función para iniciar el flujo de cambio de plan/suscripción
+    const handlePlanChange = async () => {
+        if (!userId) {
+            alert('Error: User ID no disponible para iniciar el pago.');
+            return;
+        }
+        
+        setButtonLoading(true);
+        
+        // 💡 Ajusta estos valores al plan que deseas que el usuario compre
+        const planToSubscribe = 'Premium Plan'; 
+        const priceToSubscribe = 49.99; 
 
-      {/* Payment Methods */}
-      <div className={styles.section}>
-        <h4 className={styles.subTitle}>Payment Methods</h4>
-        {paymentMethods.length > 0 ? (
-          paymentMethods.map((method) => (
-            // El item de método de pago se adapta a dark/light a través de --border-color-light
-            <div key={method.id} className={styles.paymentMethodItem}>
-              {/* El texto se adapta a dark/light a través de --text-color-secondary */}
-              <p className={styles.text}>{method.type} ending in {method.last4} {method.default && '(Default)'}</p>
-              <div>
-                <button className={`${styles.button} ${styles.primary} ${styles.small}`} style={{ marginRight: '0.5rem' }}>Edit</button>
-                {!method.default && (
-                  // Aquí aplicamos la clase ghostDanger para el botón Remove
-                  <button className={`${styles.button} ${styles.ghostDanger} ${styles.small}`}>Remove</button>
-                )}
-              </div>
+        try {
+            // 🔑 Llamada a la mutación de suscripción con el userId
+            const response = await fetch('/api/shopify/billing/create-subscription', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ 
+                    userId: userId, 
+                    planName: planToSubscribe, 
+                    planPrice: priceToSubscribe, 
+                }),
+            });
+
+            if (!response.ok) {
+                const errorData = await response.json();
+                throw new Error(errorData.error || 'Error de servidor al iniciar cobro.');
+            }
+
+            const data = await response.json();
+            const confirmationUrl = data.confirmationUrl;
+
+            // **PASO CRÍTICO: Redirección Obligatoria a Shopify**
+            if (confirmationUrl) {
+                // Redirecciona al checkout oficial de Shopify
+                window.location.href = confirmationUrl; 
+            } else {
+                alert('Error: No se recibió la URL de confirmación de Shopify.');
+            }
+
+        } catch (error: any) {
+            console.error('Error al cambiar de plan:', error);
+            alert(`Hubo un problema: ${error.message}. Revisa la consola.`);
+            setButtonLoading(false);
+        }
+    };
+
+    // --- Renderizado ---
+    
+    if (!isLoaded || loading) {
+        return (
+            <div className={styles.container}>
+                <p className={styles.description}>Cargando información de Shopify... Por favor, espera.</p>
             </div>
-          ))
-        ) : (
-          <p className={styles.text}>No payment methods added yet.</p>
-        )}
-        <button className={`${styles.button} ${styles.primary}`} style={{ marginTop: '1.5rem' }}>Add New Payment Method</button>
-      </div>
+        );
+    }
 
-      {/* Billing Information */}
-      <div className={styles.section}>
-        <h4 className={styles.subTitle}>Billing Information</h4>
-        <p className={styles.text}>Address: {billingInfo.address}</p>
-        <p className={styles.text}>VAT ID: {billingInfo.vatId}</p>
-        <p className={styles.text}>Name on Invoice: {billingInfo.nameOnInvoice}</p>
-        <button className={`${styles.button} ${styles.primary}`} style={{ marginTop: '1.5rem' }}>Update Billing Info</button>
-      </div>
+    // Fallback si no hay plan activo (o aún está cargando)
+    const activePlan: PlanData = currentPlan || { 
+        name: 'Basic/Trial', 
+        cost: 'Gratuito', 
+        features: ['10,000 AI tokens', '1 active assistant', 'Basic support'],
+        isTest: false,
+    };
+    
+    const buttonText = (activePlan.name !== 'Basic/Trial' && activePlan.name !== 'Free Trial') ? 
+        `Gestionar Suscripción` : 
+        'Activar Plan Premium';
 
-      {/* Payment History / Invoices */}
-      <div className={styles.section}>
-        <h4 className={styles.subTitle}>Payment History / Invoices</h4>
-        {invoices.length > 0 ? (
-          // La tabla y sus elementos se adaptan a dark/light a través de las variables
-          <table className={styles.invoiceTable}>
-            <thead>
-              {/* La fila de encabezado se adapta a dark/light a través de --border-color-light (usado como background) */}
-              <tr className={styles.headerRow}>
-                {/* Los th se adaptan a dark/light a través de --text-color-primary y --border-color-light (usado como background) */}
-                <th>Invoice ID</th>
-                <th>Date</th>
-                <th>Amount</th>
-                <th>Status</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {invoices.map((invoice) => (
-                // Las filas de la tabla y sus celdas se adaptan a dark/light a través de las variables
-                <tr key={invoice.id}>
-                  <td className={styles.text}>{invoice.id}</td>
-                  <td className={styles.text}>{invoice.date}</td>
-                  <td className={styles.text}>{invoice.amount}</td>
-                  <td className={styles.text}>{invoice.status}</td>
-                  <td>
-                    {/* El enlace se adapta a dark/light a través de --primary */}
-                    <a href={invoice.downloadUrl} target="_blank" rel="noopener noreferrer" className={styles.link}>Download PDF</a>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          <p className={styles.text}>No invoices found.</p>
-        )}
-      </div>
-    </div>
-  );
+    return (
+        <div className={styles.container}>
+            <h3 className={styles.title}>Ajustes de Facturación (Shopify Billing)</h3>
+            <p className={styles.description}>
+                Gestiona tu plan y revisa tu estado de uso. La facturación, pagos y facturas son 
+                administrados exclusivamente por **Shopify**.
+            </p>
+
+            {/* Tu Plan Actual (Muestra datos reales de Shopify) */}
+            <div className={styles.section}>
+                <h4 className={styles.subTitle}>Tu Plan Actual</h4>
+                
+                {error && <p className={styles.errorText}>**Error:** {error}</p>}
+
+                <p className={styles.text}>Plan Activo: <strong>{activePlan.name}</strong></p>
+                <p className={styles.text}>Coste: **{activePlan.cost}**</p>
+                <p className={styles.text}>Características Principales: {activePlan.features.join(', ')}</p>
+                {activePlan.isTest && <p className={styles.warningText}>**Modo de Prueba (Test):** Esta suscripción es de prueba y no genera cargos.</p>}
+                
+                <div style={{ marginTop: '1rem' }}>
+                    <p className={styles.text}><strong>Límites y Consumo del Servicio:</strong></p>
+                    <p className={styles.text}>Tokens de IA Usados: {appUsage.aiTokens.used} {appUsage.aiTokens.limit !== 'Unlimited' && `de ${appUsage.aiTokens.limit}`}</p>
+                    <p className={styles.text}>Asistentes Activos: {appUsage.activeAssistants.used} de {appUsage.activeAssistants.limit}</p>
+                    <div className={styles.usageGraphPlaceholder}>
+                        <span className={styles.text}>[Gráficos de Uso]</span>
+                    </div>
+                </div>
+                
+                <button 
+                    className={`${styles.button} ${styles.primary}`} 
+                    style={{ marginTop: '1.5rem' }}
+                    onClick={handlePlanChange}
+                    disabled={buttonLoading}
+                >
+                    {buttonLoading ? 'Redirigiendo...' : buttonText}
+                </button>
+            </div>
+
+            {/* 🛑 Sección que instruye al usuario sobre pagos (OBLIGATORIO) */}
+            <div className={`${styles.section} ${styles.infoSection}`}>
+                <h4 className={styles.subTitle}>Información de Pago y Facturación</h4>
+                <p className={styles.text}>
+                    Para **actualizar tu método de pago**, **cambiar tu dirección de facturación** o **descargar facturas/recibos**, 
+                    por favor accede a la sección de **Facturación** en tu **Panel de Administración de Shopify**.
+                </p>
+            </div>
+
+        </div>
+    );
 }

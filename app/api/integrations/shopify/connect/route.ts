@@ -1,12 +1,11 @@
 // app/api/integrations/shopify/connect/route.ts
 import { NextResponse } from 'next/server';
-// CAMBIO CLAVE: Importa el cliente de Supabase
-import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
+import supabaseAdmin from '@/lib/db/client'; 
 
 export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const userId = searchParams.get('userId');
-    const shop = searchParams.get('shop'); // Este es el dominio NUEVO que debe ingresar el usuario
+    const shop = searchParams.get('shop'); 
 
     if (!userId || !shop) {
         return NextResponse.json(
@@ -15,29 +14,33 @@ export async function GET(request: Request) {
         );
     }
 
-    // Shopify OAuth setup (NO CAMBIA)
+    // Scopes de Shopify, AHORA INCLUYENDO FACTURACIÓN
     const redirectUri = `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/shopify/callback`;
-    const scopes = ['read_products', 'write_products', 'read_orders', 'write_inventory']; // Ajusta los scopes
+    const scopes = [
+        'read_products', 'write_products', 
+        'read_orders', 'write_inventory',
+        'read_app_subscriptions', // ✅ NECESARIO para leer el plan
+        'write_own_subscription'  // ✅ NECESARIO para crear/cambiar el plan
+    ]; 
     const installUrl = `https://${shop}/admin/oauth/authorize?client_id=${process.env.NEXT_PUBLIC_SHOPIFY_API_KEY
         }&scope=${scopes.join(',')}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${userId}`;
 
-    // Store status in database: USANDO UPSERT PARA ESTABLECER EL NUEVO DOMINIO
-    // Si el registro existe, lo actualiza con el nuevo dominio y el estado 'pending'.
+    // Store status in database
     await supabaseAdmin
-        .from('api_connections') // Tu tabla de conexiones API
+        .from('api_connections')
         .upsert(
             {
                 user_id: userId,
                 service_type: 'shopify', 
-                connection_status: 'pending', // Siempre se pone en 'pending' al iniciar el flujo
-                shop_domain: shop, // 🔑 CLAVE: Se actualiza el dominio de la tienda a la nueva
-                access_token: null, // Borra el token anterior si existía (limpieza adicional)
-                scopes: null, // Limpia los scopes anteriores
+                connection_status: 'pending', 
+                shop_domain: shop, 
+                access_token: null, 
+                scopes: scopes.join(','), // Guardar los nuevos scopes
                 updated_at: new Date().toISOString(),
-                created_at: new Date().toISOString(), // Usado solo para nuevas inserciones
+                created_at: new Date().toISOString(), 
             },
             {
-                onConflict: 'user_id,service_type', // Columnas para detectar conflicto
+                onConflict: 'user_id,service_type', 
             }
         )
         .select(); 
@@ -46,7 +49,7 @@ export async function GET(request: Request) {
     return NextResponse.redirect(installUrl);
 }
 
-// Bloquea explícitamente otros métodos para mantener la seguridad.
+// Bloquea explícitamente otros métodos por seguridad
 export async function POST() {
     return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
 }
