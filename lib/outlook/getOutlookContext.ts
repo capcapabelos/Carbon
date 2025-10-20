@@ -70,8 +70,11 @@ export async function getOutlookContext(userId: string): Promise<string> {
 
                 const emailBody = mail.body?.content || '';
                 
+                // 🚨 CORRECCIÓN: Incluir el tercer argumento (el remitente)
+                const fromAddress = mail.from?.emailAddress?.address || mail.from?.emailAddress?.name || ''; 
+                
                 // Aplicamos la clasificación de IA
-                const { classification, keywords } = await classifyEmailValue(mail.subject, emailBody);
+                const { classification, keywords } = await classifyEmailValue(mail.subject, fromAddress, emailBody);
                 
                 if (classification.startsWith('ALTO_VALOR')) {
                     
