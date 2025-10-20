@@ -1,18 +1,21 @@
 // ./lib/webhooks/security/shopify/security.ts
 
 import * as crypto from 'crypto';
-import { Request } from 'next/server';
+// 🚨 CORRECCIÓN: Importamos el tipo NextRequest, que sí es exportado por 'next/server'.
+// Si solo usas las propiedades estándar, podrías no importar nada y usar el tipo global 'Request',
+// pero NextRequest es más preciso en el contexto de la App Router.
+import { NextRequest } from 'next/server'; 
 
 // Obtenemos la clave secreta de las variables de entorno
 const SHOPIFY_WEBHOOK_SECRET = process.env.SHOPIFY_API_SECRET; 
 
 /**
  * Verifica la firma HMAC-SHA256 de Shopify contenida en la cabecera 'x-shopify-hmac-sha256'.
- * @param request El objeto Request (para leer las cabeceras).
+ * @param request El objeto Request (usamos NextRequest para tipado).
  * @param rawBody El cuerpo RAW (String) de la petición HTTP.
  * @returns true si la petición es auténtica, false en caso contrario.
  */
-export function verifyShopifyWebhook(request: Request, rawBody: string): boolean {
+export function verifyShopifyWebhook(request: NextRequest, rawBody: string): boolean {
     if (!SHOPIFY_WEBHOOK_SECRET) {
         console.error('🚨 [SHOPIFY_SECURITY] ERROR: SHOPIFY_API_SECRET no configurado para la verificación del webhook.');
         return false; 
@@ -50,10 +53,9 @@ export function verifyShopifyWebhook(request: Request, rawBody: string): boolean
         if (!isValid) {
             console.warn('❌ [SHOPIFY_SECURITY] FALLO DE FIRMA. El hash calculado NO coincide con el recibido.');
             
-            // 🚨 DEBUG TEMPORAL: Muestra los hashes para la depuración
-            console.log('HMAC Recibido (Shopify, Hex):', receivedBuffer.toString('hex'));
-            console.log('HMAC Calculado (Tu Código, Hex):', expectedBuffer.toString('hex'));
-            console.log('HMAC Secreto Usado (Base64):', SHOPIFY_WEBHOOK_SECRET); // Verifica si hay espacios
+            // DEBUG TEMPORAL (Mantener solo si es necesario para el error 401)
+            // console.log('HMAC Recibido (Shopify, Hex):', receivedBuffer.toString('hex'));
+            // console.log('HMAC Calculado (Tu Código, Hex):', expectedBuffer.toString('hex'));
         }
         
         return isValid;
