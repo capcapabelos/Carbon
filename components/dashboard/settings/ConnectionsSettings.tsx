@@ -20,6 +20,9 @@ interface Integration {
     lastError?: string | null;
 }
 
+// 🔑 URL GENÉRICA PARA SHOPIFY (simula el enlace a la App Store)
+const SHOPIFY_APP_STORE_URL = 'https://apps.shopify.com/your-app-listing-url'; // Reemplazar con la URL real de la App Store
+
 export default function ConnectionsSettings() {
     const { isLoaded, user } = useUser();
     const userId = user?.id;
@@ -30,8 +33,8 @@ export default function ConnectionsSettings() {
     const { gmail, shopify, facebook, notion, drive, outlook, calendar, slack, refetch } = useIntegrationStatus(userId ?? '');
 
     const [isReconnecting, setIsReconnecting] = useState(false);
-    // 🔑 NUEVO ESTADO: Para capturar el dominio de la tienda del input
-    const [shopifyShopDomain, setShopifyShopDomain] = useState('');
+    // ❌ ELIMINADO: Se elimina el estado para el dominio de Shopify
+    // const [shopifyShopDomain, setShopifyShopDomain] = useState(''); 
     const [selectedIntegration, setSelectedIntegration] = useState<Integration | null>(null);
 
     // Datos iniciales para la UI
@@ -39,7 +42,7 @@ export default function ConnectionsSettings() {
     const initialIntegrations: Integration[] = useMemo(() => ([
         // 🆕 SLACK AÑADIDO
         { id: 'slack', name: 'Slack', description: 'Real-time synchronization for messages and notifications with your Slack workspace.', logo: '/logos/slack.png', status: slack.connected, lastSuccessfulConnection: '2025-06-05T11:00:00Z', lastError: slack.error },
-        { id: 'shopify', name: 'Shopify', description: 'E-commerce platform integration for product and order sync.', logo: '/logos/shopify-white.png', status: shopify.connected, lastSuccessfulConnection: '2025-06-04T10:30:00Z', lastError: shopify.error },
+        { id: 'shopify', name: 'Shopify', description: 'E-commerce platform integration for product and order sync. Install via the App Store.', logo: '/logos/shopify-white.png', status: shopify.connected, lastSuccessfulConnection: '2025-06-04T10:30:00Z', lastError: shopify.error },
         { id: 'outlook', name: 'Outlook', description: 'Connect Microsoft 365 services for email and calendar data.', logo: '/logos/outlook.png', status: outlook.connected, lastSuccessfulConnection: outlook.connected === 'connected' ? new Date().toISOString() : null, lastError: outlook.error },
         { id: 'calendar', name: 'Google Calendar', description: 'Synchronization of events and availability from your Google Calendar.', logo: '/logos/calendar.png', status: calendar.connected, lastSuccessfulConnection: '2025-05-20T14:00:00Z', lastError: calendar.error },
         { id: 'facebook', name: 'Meta', description: 'Centralized connection for Facebook Ads and Instagram Business accounts.', logo: '/logos/meta.png', status: facebook.connected, lastSuccessfulConnection: '2025-06-03T09:15:00Z', lastError: facebook.error },
@@ -137,7 +140,8 @@ export default function ConnectionsSettings() {
                 // CLAVE: Usa la ruta de desconexión genérica
                 await fetch(`/api/integrations/${id}/disconnect?userId=${userId}`, { method: 'DELETE', });
                 setSelectedIntegration(null);
-                setShopifyShopDomain(''); // Limpiar el dominio tras desconexión de Shopify
+                // ❌ ELIMINADO: Se elimina la limpieza del estado de dominio
+                // setShopifyShopDomain(''); // Limpiar el dominio tras desconexión de Shopify
             } catch (error) {
                 console.error("Error disconnecting: " + id, error);
             }
@@ -145,7 +149,7 @@ export default function ConnectionsSettings() {
         }
     };
 
-    // Manejador de reconexión
+    // 🔑 MODIFICACIÓN: Manejador de reconexión adaptado
     const handleReconnect = async (id: string) => {
         if (!userId) {
             console.warn("userId not available. Cannot initiate OAuth.");
@@ -156,14 +160,10 @@ export default function ConnectionsSettings() {
         try {
             setIsReconnecting(true);
 
+            // 🔑 MODIFICACIÓN: Lógica para Shopify ahora apunta a la App Store
             if (id === 'shopify') {
-                // Lógica específica de Shopify (requiere input de dominio)
-                if (!shopifyShopDomain) {
-                    alert('Please enter the Shopify store domain (e.g., your-store.myshopify.com) before connecting.');
-                    setIsReconnecting(false);
-                    return;
-                }
-                window.location.href = `/api/integrations/shopify/connect?userId=${userId}&shop=${shopifyShopDomain}`;
+                // Redirige al usuario a la App Store para instalar/re-instalar la aplicación
+                window.location.href = SHOPIFY_APP_STORE_URL;
                 return;
             }
 
@@ -264,9 +264,19 @@ export default function ConnectionsSettings() {
                                     {(integration.status === 'disconnected' || integration.status === 'error' || integration.status === 'pending') && (
                                         <button
                                             className={`${styles.button} ${styles.primary}`}
-                                            onClick={(e) => { e.stopPropagation(); setSelectedIntegration(integration); }} // Muestra la vista detallada
+                                            // 🔑 MODIFICACIÓN: Si es Shopify, redirige inmediatamente a la App Store, si no, muestra la vista detallada (como estaba)
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                if (integration.id === 'shopify') {
+                                                    // Redirige directamente para Shopify
+                                                    window.location.href = SHOPIFY_APP_STORE_URL;
+                                                } else {
+                                                    // Muestra la vista detallada para las demás
+                                                    setSelectedIntegration(integration);
+                                                }
+                                            }}
                                         >
-                                            {integration.status === 'pending' ? 'Complete Setup' : 'Reconnect'}
+                                            {integration.id === 'shopify' ? 'Go to App Store' : (integration.status === 'pending' ? 'Complete Setup' : 'Reconnect')}
                                         </button>
                                     )}
                                 </div>
@@ -322,27 +332,26 @@ export default function ConnectionsSettings() {
 
                         <div className={`${styles.cardActions} ${darkMode ? styles.dark : styles.light}`} style={{ borderTop: 'none', paddingTop: '0' }}>
 
-                            {/* 🔑 LÓGICA DE RECONEXIÓN CON INPUT PARA SHOPIFY */}
+                            {/* 🔑 LÓGICA DE RECONEXIÓN - Ahora sin input de Shopify */}
                             {(selectedIntegration.status === 'disconnected' || selectedIntegration.status === 'error' || selectedIntegration.status === 'pending') && (
                                 <>
-                                    {/* El campo de texto solo aparece para Shopify en estado desconectado/error/pending */}
-                                    {selectedIntegration.id === 'shopify' && (
-                                        <input
-                                            type="text"
-                                            placeholder="tienda-nueva.myshopify.com"
-                                            value={shopifyShopDomain}
-                                            onChange={(e) => setShopifyShopDomain(e.target.value)}
-                                            // Asume que 'styles.shopifyInput' es un estilo de input adecuado, si no, usa un estilo inline
-                                            className={styles.shopifyInput || styles.inputField}
-                                            style={{ marginBottom: '10px', padding: '10px', width: '100%', borderRadius: '5px', border: `1px solid ${darkMode ? '#444' : '#ccc'}` }}
-                                        />
-                                    )}
+                                    {/* ❌ ELIMINADO: Se elimina completamente el input de texto para Shopify */}
+                                    {/* {selectedIntegration.id === 'shopify' && (...) */}
+
                                     <button
                                         className={`${styles.button} ${styles.primary}`}
-                                        onClick={() => handleReconnect(selectedIntegration.id)}
-                                        disabled={isReconnecting}
+                                        onClick={() => {
+                                            if (selectedIntegration.id === 'shopify') {
+                                                // 🔑 MODIFICACIÓN: Redirige a la App Store
+                                                window.location.href = SHOPIFY_APP_STORE_URL;
+                                            } else {
+                                                // Lógica de reconexión normal para las demás integraciones
+                                                handleReconnect(selectedIntegration.id);
+                                            }
+                                        }}
+                                        disabled={isReconnecting && selectedIntegration.id !== 'shopify'} // Deshabilita solo si la integración no es Shopify
                                     >
-                                        {isReconnecting ? 'Connecting...' : (selectedIntegration.status === 'pending' ? 'Complete Setup' : 'Reconnect')}
+                                        {selectedIntegration.id === 'shopify' ? 'Go to App Store' : (isReconnecting ? 'Connecting...' : (selectedIntegration.status === 'pending' ? 'Complete Setup' : 'Reconnect'))}
                                     </button>
                                 </>
                             )}
