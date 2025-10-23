@@ -10,7 +10,8 @@ handle = "storelyai"
 api_version = "2025-04"
 
   [[webhooks.subscriptions]]
-  uri = "https://storelyai.vercel.app/api/shopify/webhooks"
+  # CORRECTED: Updated to match the actual listener endpoint
+  uri = "https://storelyai.vercel.app/api/integrations/shopify/webhooks/listener"
   compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
 
 [access_scopes]
