@@ -42,6 +42,7 @@ export default function IntegracionesClient() {
     const codeProcessed = useRef(false);
 
     // 🎯 Añadir 'slack' al hook
+    // Mantenemos 'facebook' aquí porque el hook useIntegrationStatus lo devuelve con esa clave
     const { gmail, shopify, facebook, notion, drive, outlook, calendar, slack } = useIntegrationStatus(userId ?? '');
 
     // NOTA: Se omiten las funciones de manejo de Gmail para concisión, ya que no se modifican.
@@ -97,14 +98,15 @@ export default function IntegracionesClient() {
             connectPath: '/api/calendar/auth',
             loading: calendar.isLoading
         },
+        // ⭐ CORRECCIÓN CRÍTICA: Cambiamos el ID de 'facebook' a 'meta' y la ruta de conexión a 'meta/connect'.
         {
-            id: 'facebook',
+            id: 'meta', // <--- CAMBIO CLAVE (ID de la integración)
             name: 'Meta',
             description: 'Gestiona campañas de Facebook Ads y cuentas de Instagram.',
             logo: '/logos/meta.png',
             connected: facebook.connected,
             error: facebook.error,
-            connectPath: '/api/facebookads/auth',
+            connectPath: '/api/integrations/meta/connect', // <--- CAMBIO CLAVE (Ruta de conexión)
             loading: facebook.isLoading
         },
         {
@@ -139,7 +141,7 @@ export default function IntegracionesClient() {
         },
     ]);
 
-    // 🎯 CAMBIO 3: Actualizar el useEffect para manejar el nuevo estado 'slack'
+    // 🎯 CAMBIO 3: Actualizar el useEffect para manejar el nuevo estado 'meta'
     useEffect(() => {
         setIntegrations(prevIntegrations =>
             prevIntegrations.map(integration => {
@@ -148,7 +150,7 @@ export default function IntegracionesClient() {
                     ['drive', drive],
                     ['notion', notion],
                     ['shopify', shopify],
-                    ['facebook', facebook],
+                    ['meta', facebook], // <--- Mapeamos 'meta' (ID de la tarjeta) a 'facebook' (estado del hook)
                     ['calendar', calendar],
                     ['outlook', outlook],
                     ['slack', slack], 
@@ -176,6 +178,7 @@ export default function IntegracionesClient() {
             return;
         }
 
+        // Lógica específica para Notion (construye la URL manualmente)
         if (integrationId === 'notion') {
             const redirectUri = `${window.location.origin}/api/integrations/notion/callback`
 
@@ -184,9 +187,10 @@ export default function IntegracionesClient() {
             return;
         }
 
-        // Lógica para otras integraciones (Google, Outlook, Meta/Facebook, Slack, etc.) que usan POST
+        // Lógica para otras integraciones (Google, Outlook, Meta, Slack, etc.) que usan POST
         try {
-            const response = await fetch(`/api/integrations/${integrationId}/connect`, {
+            // ⭐ USAMOS EL connectPath DEFINIDO EN LA LISTA DE INTEGRACIONES
+            const response = await fetch(integration.connectPath, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',

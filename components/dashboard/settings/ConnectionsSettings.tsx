@@ -28,28 +28,25 @@ export default function ConnectionsSettings() {
     const userId = user?.id;
     const { darkMode } = useDarkMode();
 
-    // 🔑 MODIFICACIÓN 1: Añadir 'slack' al hook
-    // Asumimos que el hook useIntegrationStatus ya está actualizado e incluye 'slack'
+    // Mantenemos 'facebook' aquí porque el hook useIntegrationStatus lo devuelve con esa clave
     const { gmail, shopify, facebook, notion, drive, outlook, calendar, slack, refetch } = useIntegrationStatus(userId ?? '');
 
     const [isReconnecting, setIsReconnecting] = useState(false);
-    // ❌ ELIMINADO: Se elimina el estado para el dominio de Shopify
-    // const [shopifyShopDomain, setShopifyShopDomain] = useState(''); 
     const [selectedIntegration, setSelectedIntegration] = useState<Integration | null>(null);
 
     // Datos iniciales para la UI
-    // Usamos useMemo para evitar re-crear el array innecesariamente
     const initialIntegrations: Integration[] = useMemo(() => ([
         // 🆕 SLACK AÑADIDO
         { id: 'slack', name: 'Slack', description: 'Real-time synchronization for messages and notifications with your Slack workspace.', logo: '/logos/slack.png', status: slack.connected, lastSuccessfulConnection: '2025-06-05T11:00:00Z', lastError: slack.error },
         { id: 'shopify', name: 'Shopify', description: 'E-commerce platform integration for product and order sync. Install via the App Store.', logo: '/logos/shopify-white.png', status: shopify.connected, lastSuccessfulConnection: '2025-06-04T10:30:00Z', lastError: shopify.error },
         { id: 'outlook', name: 'Outlook', description: 'Connect Microsoft 365 services for email and calendar data.', logo: '/logos/outlook.png', status: outlook.connected, lastSuccessfulConnection: outlook.connected === 'connected' ? new Date().toISOString() : null, lastError: outlook.error },
         { id: 'calendar', name: 'Google Calendar', description: 'Synchronization of events and availability from your Google Calendar.', logo: '/logos/calendar.png', status: calendar.connected, lastSuccessfulConnection: '2025-05-20T14:00:00Z', lastError: calendar.error },
-        { id: 'facebook', name: 'Meta', description: 'Centralized connection for Facebook Ads and Instagram Business accounts.', logo: '/logos/meta.png', status: facebook.connected, lastSuccessfulConnection: '2025-06-03T09:15:00Z', lastError: facebook.error },
+        // ⭐ CORRECCIÓN CRÍTICA: Cambiamos el ID de 'facebook' a 'meta'
+        { id: 'meta', name: 'Meta', description: 'Centralized connection for Facebook Ads and Instagram Business accounts.', logo: '/logos/meta.png', status: facebook.connected, lastSuccessfulConnection: '2025-06-03T09:15:00Z', lastError: facebook.error },
         { id: 'gmail', name: 'Gmail', description: 'Email monitoring and interaction through your Google Mail account.', logo: '/logos/gmail.png', status: gmail.connected, lastSuccessfulConnection: gmail.connected === 'connected' ? new Date().toISOString() : null, lastError: gmail.error },
         { id: 'drive', name: 'Google Drive', description: 'Access, manage, and synchronize files and documents from Google Drive.', logo: '/logos/drive.png', status: drive.connected, lastSuccessfulConnection: '2025-06-02T13:00:00Z', lastError: drive.error },
         { id: 'notion', name: 'Notion', description: 'Database and page synchronization with your selected Notion workspace.', logo: '/logos/notion.png', status: notion.connected, lastSuccessfulConnection: '2025-05-15T09:00:00Z', lastError: notion.error },
-    ]), [shopify, outlook, calendar, facebook, gmail, drive, notion, slack]); // 🔑 Dependencia de slack añadida
+    ]), [shopify, outlook, calendar, facebook, gmail, drive, notion, slack]); 
 
 
     const [integrations, setIntegrations] = useState<Integration[]>(initialIntegrations);
@@ -57,16 +54,16 @@ export default function ConnectionsSettings() {
     // Efecto para actualizar el estado local con los datos del hook
     useEffect(() => {
         setIntegrations(prevIntegrations => {
-            // Creamos un mapa de los datos del hook para una búsqueda más eficiente
+            // ⭐ CORRECCIÓN: Mapeamos el ID de la tarjeta ('meta') a la clave del estado del hook ('facebook').
             const hookDataMap = new Map<string, any>([
                 ['gmail', gmail],
                 ['drive', drive],
                 ['notion', notion],
                 ['shopify', shopify],
-                ['facebook', facebook],
+                ['meta', facebook], // <--- AHORA EL ID 'meta' OBTIENE DATOS DEL ESTADO 'facebook'
                 ['calendar', calendar],
                 ['outlook', outlook],
-                ['slack', slack], // 🔑 Añadimos slack
+                ['slack', slack], 
             ]);
 
             return prevIntegrations.map(integration => {
@@ -97,7 +94,7 @@ export default function ConnectionsSettings() {
                 return integration;
             });
         });
-    }, [facebook, gmail, drive, shopify, notion, calendar, outlook, slack]); // 🔑 Dependencia de slack añadida
+    }, [facebook, gmail, drive, shopify, notion, calendar, outlook, slack]); 
 
     // Helper function to get status CSS class (se mantiene igual)
     const getStatusClass = (status: Integration['status']) => {
@@ -135,13 +132,11 @@ export default function ConnectionsSettings() {
     const handleDisconnect = async (id: string) => {
         if (!userId) return;
 
+        // Ahora, si id es 'meta', la URL construida será /api/integrations/meta/disconnect
         if (window.confirm(`Are you sure you want to disconnect ${id}? This will remove all associated connection data.`)) {
             try {
-                // CLAVE: Usa la ruta de desconexión genérica
                 await fetch(`/api/integrations/${id}/disconnect?userId=${userId}`, { method: 'DELETE', });
                 setSelectedIntegration(null);
-                // ❌ ELIMINADO: Se elimina la limpieza del estado de dominio
-                // setShopifyShopDomain(''); // Limpiar el dominio tras desconexión de Shopify
             } catch (error) {
                 console.error("Error disconnecting: " + id, error);
             }
@@ -175,7 +170,7 @@ export default function ConnectionsSettings() {
                 return;
             }
 
-            // Lógica para Slack, Gmail, Drive, Calendar, Outlook, Facebook
+            // Lógica para Slack, Gmail, Drive, Calendar, Outlook, Meta (id='meta')
             const response = await fetch(`/api/integrations/${id}/connect`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },

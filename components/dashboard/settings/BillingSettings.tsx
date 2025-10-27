@@ -1,49 +1,67 @@
 'use client'; 
 // ⚠️ ASUME: useUser de Clerk para autenticación, useDarkMode para el tema
-// Se mantienen las importaciones que no rompen el componente, aunque su lógica interna se elimina.
+
 import { useUser } from '@clerk/nextjs'; 
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useState, useEffect, useCallback } from 'react';
 // Asumo que tienes un archivo CSS/Módulos para los estilos
 import styles from '@/components/dashboard/ui/BillingSettings.module.css'; 
-
-// ❌ Se elimina la interfaz PlanData ya que no se usa
+// ❌ Se elimina la URL externa ya que no se usa el botón.
+// const EXTERNAL_BILLING_URL = 'https://app.tudominio.com/billing'; 
 
 export default function BillingSettings() {
-    // ❌ Se eliminan todos los estados y hooks relacionados con la lógica de facturación anterior.
-    // const { user, isLoaded } = useUser(); 
-    // const userId = user?.id; 
-    // const { darkMode } = useDarkMode(); 
-    // const [currentPlan, setCurrentPlan] = useState<PlanData | null>(null); 
-    // const [loading, setLoading] = useState(true);
-    // const [error, setError] = useState<string | null>(null);
-    // const [buttonLoading, setButtonLoading] = useState(false);
-    // const [appUsage] = useState({...});
-
-    // ❌ Se eliminan las funciones fetchCurrentPlan, handlePlanChange y los useEffect.
-    
-    // --- Renderizado Modificado ---
-
-    // Usamos useDarkMode solo para el classname principal si lo necesitamos, aunque en este estado
-    // de "espera de apelación" no es crítico. Se mantiene para evitar errores de lint/context si es necesario.
+    // Hooks de contexto/autenticación mantenidos, pero no usados en el renderizado
+    const { user, isLoaded } = useUser(); 
     const { darkMode } = useDarkMode(); 
 
-    // ❌ Se elimina todo el renderizado condicional de carga y los fallbacks.
+    // --- Renderizado Modificado ---
+
+    // La clase para el contenedor podría depender de darkMode
+    const containerClass = darkMode ? `${styles.container} ${styles.darkMode}` : styles.container;
+    
+    // ❌ Se elimina la función handleManageBilling
 
     return (
-        // 🔑 CONTENEDOR MANTENIDO para estilos base (tema oscuro/claro)
-        <div className={styles.container}>
+        // 🔑 CONTENEDOR
+        <div className={containerClass}>
             
-            {/* 🔑 TÍTULO MANTENIDO */}
+            {/* 🔑 TÍTULO */}
             <h3 className={styles.title}>Ajustes de Facturación</h3>
             
-            {/* 🔑 CUERPO SOLICITADO */}
-            <p className={styles.description} style={{ textAlign: 'center', fontWeight: 'bold', fontSize: '1.2rem', marginTop: '30px' }}>
-                Esperando apelación en Shopify.
-            </p>
+            <div className={styles.card}>
+                <div className={styles.planHeader}>
+                    <span className={styles.currentPlanTitle}>Tu Plan en Shopify:</span>
+                    <h4 className={styles.planName}>Plan Conector (Gratuito)</h4>
+                </div>
 
-            {/* ❌ Se elimina todo el contenido de la sección de plan y límites */}
+                <div className={styles.planDetails}>
+                    <p className={styles.detailItem}>
+                        <span className={styles.detailLabel}>Costo en Shopify Billing:</span>
+                        <span className={styles.detailValue}>$0.00 / mes</span>
+                    </p>
+                    <p className={styles.detailDescription}>
+                        Esta aplicación funciona como un **conector gratuito** para sincronizar tu tienda con nuestra plataforma de servicio principal.
+                    </p>
+                </div>
 
+                <div className={styles.divider} />
+                
+                {/* 🔑 CUERPO SOLICITADO: Facturación Externa (Solo texto, sin botón) */}
+                <h4 className={styles.externalBillingTitle}>
+                    Gestión de Suscripción Principal
+                </h4>
+                <p className={styles.externalBillingDescription}>
+                    Esperando apelacion en Shopify
+                </p>
+                
+                {/* ❌ Se elimina el botón de redirección */}
+
+            </div>
         </div>
     );
 }
+
+// ⚠️ Recordatorio: Los estilos en BillingSettings.module.css deben definir:
+// .container, .darkMode, .title, .card, .planHeader, .currentPlanTitle, 
+// .planName, .planDetails, .detailItem, .detailLabel, .detailValue, 
+// .detailDescription, .divider, .externalBillingTitle, .externalBillingDescription.
