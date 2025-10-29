@@ -2,7 +2,8 @@
 
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { getBotTokenForWorkspace } from '@/lib/oauth/tokenService'; 
+import { getSlackWebhooksQueue } from '@/lib/queues/definitions';
+import { webhookLogger } from '@/lib/logger';
 
 // --- CONFIGURACIÓN PARA EVITAR 404 ---
 export const dynamic = 'force-dynamic';
@@ -19,16 +20,14 @@ function verifySlackSignature(request: Request, body: string): boolean {
     const signature = request.headers.get('x-slack-signature');
     const timestamp = request.headers.get('x-slack-request-timestamp');
 
-    // ... (El resto de la lógica de verificación se mantiene) ...
-
     if (!signature || !timestamp) {
-        console.error('Slack security check failed: Missing signature or timestamp.');
+        webhookLogger.error('Slack security check failed: Missing signature or timestamp.');
         return false;
     }
 
     const fiveMinutesAgo = Math.floor(Date.now() / 1000) - (60 * 5);
     if (parseInt(timestamp, 10) < fiveMinutesAgo) {
-        console.error('Slack security check failed: Timestamp too old.');
+        webhookLogger.error('Slack security check failed: Timestamp too old.');
         return false;
     }
 
@@ -41,112 +40,126 @@ function verifySlackSignature(request: Request, body: string): boolean {
         const received = Buffer.from(signature);
         const expected = Buffer.from(expectedSignature);
         
-        if (crypto.timingSafeEqual(received, expected)) {
-            return true;
-        } else {
-            console.error('🔴 SLACK SECURITY FAILED: Signatures do not match. Check SLACK_SIGNING_SECRET.');
-            return false;
-        }
+        return crypto.timingSafeEqual(received, expected);
     } catch (e) {
-        console.error('🔴 SLACK SECURITY FAILED: Signature comparison error or invalid format.', e);
+        webhookLogger.error('Slack security check failed: Signature comparison error.');
         return false;
     }
 }
 
-async function routeMessage(event: any, workspaceId: string) {
-    const { type, subtype, channel, user, text, ts } = event;
-    
-    if (subtype === 'bot_message' || user === undefined) { 
-        return; 
-    }
-
-    // El primer log de este camino
-    console.log(`💬 Mensaje de ${user} en ${channel} (${type}). Contenido: "${text ? text.substring(0, 50) + '...' : ''}"`);
-    
-    try {
-        const { accessToken: botToken, error: tokenError } = await getBotTokenForWorkspace(workspaceId, 'slack');
-
-        if (tokenError || !botToken) {
-            console.error(`❌ No se pudo obtener el Bot Token para el Workspace ${workspaceId}: ${tokenError}`);
-            return;
-        }
-
-        if ((channel.startsWith('D') || channel.startsWith('M')) && text && text.toLowerCase().includes('ayuda')) {
-            console.log('🤖 Respondiendo solicitud de ayuda en DM.');
-            
-            await fetch('https://slack.com/api/chat.postMessage', {
-                method: 'POST',
-                headers: { 
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${botToken}` 
-                },
-                body: JSON.stringify({
-                    channel: channel,
-                    text: `Hola <@${user}>! Veo que necesitas *ayuda*. ¿Podrías ser más específico?`,
-                    thread_ts: ts
-                }),
-            });
-        }
-    } catch (e: any) {
-        console.error('❌ Error en el enrutamiento y procesamiento del mensaje:', e.message);
-    }
-}
-
-function processSlackEventAsync(data: any) {
-    const { event, team_id, type } = data;
-
-    if (type === 'event_callback') {
-        const eventType = event.type;
-        const workspaceId = team_id;
-        
-        console.log(`🚀 Evento recibido: ${eventType} en Workspace: ${workspaceId}`);
-
-        switch (eventType) {
-            case 'message':
-            case 'app_mention':
-                routeMessage(event, workspaceId);
-                break;
-                
-            case 'reaction_added':
-                console.log(`⭐ Reacción detectada: ${event.reaction} en el canal ${event.item.channel}`);
-                break;
-                
-            default:
-                console.log(`ℹ️ Evento no manejado: ${eventType}`);
-        }
-    }
-}
-
-
 export async function POST(request: Request) {
+    const requestStartTime = Date.now();
+    
+    webhookLogger.info(
+        {
+            url: request.url,
+            headers: {
+                signature: request.headers.get('x-slack-signature'),
+                timestamp: request.headers.get('x-slack-request-timestamp'),
+                contentType: request.headers.get('content-type'),
+            },
+        },
+        'Slack webhook received'
+    );
+    
     const requestCloneForSecurity = request.clone();
     const bodyText = await requestCloneForSecurity.text();
     
     try {
+        // 1. VALIDACIÓN DE SEGURIDAD
         if (!verifySlackSignature(request, bodyText)) {
-            console.warn('❌ Solicitud rechazada por firma de Slack inválida.');
+            webhookLogger.warn('Solicitud rechazada por firma de Slack inválida.');
             return new NextResponse(null, { status: 403 });
         }
 
         const data = JSON.parse(bodyText);
         
-        // 🔑 LOG DE DIAGNÓSTICO CRUCIAL
-        console.log(`[SLACK INGRESS] Payload Type: ${data.type}`);
-        // ---------------------------------
+        webhookLogger.info({ eventType: data.type }, 'Slack event type received');
 
-
+        // 2. MANEJO DE LA VERIFICACIÓN DE URL
         if (data.type === 'url_verification') {
-            console.log('🤝 Manejando url_verification challenge.');
+            webhookLogger.info({ challenge: data.challenge }, 'URL verification challenge');
             return NextResponse.json({ challenge: data.challenge }, { status: 200 });
         }
-        
-        processSlackEventAsync(data); 
 
+        // 3. ENQUEUE EVENT FOR BACKGROUND PROCESSING
+        if (data.type === 'event_callback') {
+            const event = data.event;
+            const teamId = data.team_id;
+            const eventType = event.type;
+            
+            webhookLogger.info(
+                {
+                    teamId,
+                    eventType,
+                    eventSubtype: event.subtype,
+                    channel: event.channel,
+                    user: event.user,
+                },
+                'Event callback details'
+            );
+
+            // Enqueue the webhook for background processing
+            const queue = getSlackWebhooksQueue();
+            
+            const job = await queue.add(
+                `slack-webhook-${eventType}`,
+                {
+                    type: data.type,
+                    eventType: eventType,
+                    teamId: teamId,
+                    eventId: data.event_id || `${Date.now()}`,
+                    event: event,
+                    receivedAt: new Date().toISOString(),
+                    headers: {
+                        signature: request.headers.get('x-slack-signature') || '',
+                        timestamp: request.headers.get('x-slack-request-timestamp') || '',
+                    },
+                },
+                {
+                    jobId: `slack-${teamId}-${eventType}-${data.event_id || Date.now()}`,
+                    attempts: 3,
+                    backoff: {
+                        type: 'exponential',
+                        delay: 2000,
+                    },
+                    removeOnComplete: {
+                        age: 3600, // Keep completed jobs for 1 hour
+                        count: 100, // Keep last 100 completed jobs
+                    },
+                    removeOnFail: {
+                        age: 86400, // Keep failed jobs for 24 hours
+                        count: 1000,
+                    },
+                }
+            );
+
+            webhookLogger.info(
+                {
+                    jobId: job.id,
+                    eventType,
+                    teamId,
+                },
+                'Slack webhook enqueued'
+            );
+        }
+
+        // 4. RESPUESTA RÁPIDA CRÍTICA
+        const responseTime = Date.now() - requestStartTime;
+        webhookLogger.info({ responseTime }, 'Responding 200 OK');
         return new NextResponse(null, { status: 200 });
         
-
     } catch (error) {
-        console.error('FATAL ERROR during Slack webhook listener:', error);
+        const responseTime = Date.now() - requestStartTime;
+        
+        webhookLogger.error(
+            {
+                error: error instanceof Error ? error.message : String(error),
+                responseTime,
+            },
+            'Error handling Slack webhook'
+        );
+        
         return new NextResponse(null, { status: 200 }); 
     }
 }
