@@ -6,7 +6,7 @@
  */
 
 import { Command } from 'commander';
-import { getShopifyWebhooksQueue, getSlackWebhooksQueue, QUEUE_NAMES } from '@/lib/queues/definitions';
+import { getShopifyWebhooksQueue, getSlackWebhooksQueue, getGmailWebhooksQueue, getOutlookWebhooksQueue, QUEUE_NAMES } from '@/lib/queues/definitions';
 import {
   getFailedJobsDetails,
   replayFailedJob,
@@ -27,7 +27,7 @@ program
 program
   .command('list')
   .description('List failed jobs in a queue')
-  .option('-q, --queue <queue>', 'Queue name (shopify-webhooks or slack-webhooks)', 'shopify-webhooks')
+  .option('-q, --queue <queue>', 'Queue name (shopify-webhooks, slack-webhooks, gmail-webhooks, outlook-webhooks)', 'shopify-webhooks')
   .option('-s, --start <start>', 'Start index', '0')
   .option('-e, --end <end>', 'End index', '50')
   .option('--json', 'Output as JSON')
@@ -85,9 +85,23 @@ program
   .requiredOption('-j, --job <jobId>', 'Job ID')
   .action(async (options) => {
     try {
-      const queue = options.queue === QUEUE_NAMES.SHOPIFY_WEBHOOKS
-        ? getShopifyWebhooksQueue()
-        : getSlackWebhooksQueue();
+      let queue: Queue;
+      switch (options.queue) {
+        case QUEUE_NAMES.SHOPIFY_WEBHOOKS:
+          queue = getShopifyWebhooksQueue();
+          break;
+        case QUEUE_NAMES.SLACK_WEBHOOKS:
+          queue = getSlackWebhooksQueue();
+          break;
+        case QUEUE_NAMES.GMAIL_WEBHOOKS:
+          queue = getGmailWebhooksQueue();
+          break;
+        case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
+          queue = getOutlookWebhooksQueue();
+          break;
+        default:
+          throw new Error(`Unknown queue: ${options.queue}`);
+      }
 
       const job = await queue.getJob(options.job);
 

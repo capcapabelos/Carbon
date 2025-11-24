@@ -1,0 +1,90 @@
+# Prometheus Configuration for StorelyAI Webhook System
+# This file configures Prometheus to scrape metrics from the webhook system
+
+global:
+  scrape_interval: 15s # Scrape metrics every 15 seconds
+  evaluation_interval: 15s # Evaluate rules every 15 seconds
+  external_labels:
+    monitor: 'storelyai-webhooks'
+    environment: 'production'
+
+# Alertmanager configuration (optional)
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            # - 'alertmanager:9093'
+
+# Rule files (for alerting)
+rule_files:
+  - 'alerts.yml'
+
+# Scrape configurations
+scrape_configs:
+  # Scrape webhook metrics from the application
+  - job_name: 'storelyai-webhooks'
+    static_configs:
+      - targets:
+          - 'host.docker.internal:3000' # Use host.docker.internal to reach host machine
+    metrics_path: '/api/metrics'
+    scrape_interval: 15s
+    scrape_timeout: 10s
+
+  # Scrape worker metrics (each worker exposes its own metrics server)
+  - job_name: 'shopify-worker'
+    static_configs:
+      - targets:
+          - 'host.docker.internal:9100'
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+    scrape_timeout: 10s
+
+  - job_name: 'slack-worker'
+    static_configs:
+      - targets:
+          - 'host.docker.internal:9101'
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+    scrape_timeout: 10s
+
+  - job_name: 'gmail-worker'
+    static_configs:
+      - targets:
+          - 'host.docker.internal:9102'
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+    scrape_timeout: 10s
+
+  - job_name: 'outlook-worker'
+    static_configs:
+      - targets:
+          - 'host.docker.internal:9103'
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+    scrape_timeout: 10s
+
+  - job_name: 'meta-worker'
+    static_configs:
+      - targets:
+          - 'host.docker.internal:9104'
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+    scrape_timeout: 10s
+
+  # Scrape Prometheus itself
+  - job_name: 'prometheus'
+    static_configs:
+      - targets:
+          - 'localhost:9090'
+
+  # Scrape Node Exporter (if installed)
+  - job_name: 'node'
+    static_configs:
+      - targets:
+          # - 'localhost:9100'
+
+  # Scrape Redis Exporter
+  - job_name: 'redis'
+    static_configs:
+      - targets:
+          - 'redis-exporter:9121'

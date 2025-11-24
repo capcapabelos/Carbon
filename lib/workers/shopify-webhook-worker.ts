@@ -6,6 +6,7 @@
  * - Error handling
  * - Idempotency
  * - Comprehensive logging
+ * - Monitoring & Observability
  */
 
 import { Worker, Job, WorkerOptions } from 'bullmq';
@@ -17,6 +18,26 @@ import {
   generateShopifyIdempotencyKey,
 } from '@/lib/queues/idempotency';
 import { createClient } from '@supabase/supabase-js';
+import {
+  recordWebhookProcessed,
+  recordWebhookFailure,
+  recordDuplicateWebhook,
+  recordJobRetry,
+  recordJobWaitingTime,
+  updateWorkerHealth,
+  setWorkerConcurrency,
+  shopifyApiCallsTotal,
+  jobsProcessedCounter,
+  jobDurationHistogram,
+  workerActiveJobsGauge,
+  startMetricsServer,
+  stopMetricsServer,
+} from '@/lib/monitoring/metrics';
+import {
+  captureWebhookError,
+  captureWorkerError,
+  addBreadcrumb,
+} from '@/lib/monitoring/sentry';
 
 /**
  * Shopify webhook event data structure
@@ -36,12 +57,28 @@ interface ShopifyWebhookData {
 async function processShopifyWebhook(
   job: Job<ShopifyWebhookData>
 ): Promise<void> {
+  const startTime = Date.now();
   const endTimer = startTimer('shopify-webhook-processing', {
     jobId: job.id,
     topic: job.data.topic,
   });
 
   try {
+    // Increment active jobs gauge
+    workerActiveJobsGauge.inc({ integration: 'shopify' });
+    
+    // Add Sentry breadcrumb
+    addBreadcrumb(
+      `Processing Shopify webhook: ${job.data.topic}`,
+      'webhook',
+      'info',
+      {
+        jobId: job.id,
+        shopDomain: job.data.shopDomain,
+        attempt: job.attemptsMade,
+      }
+    );
+
     workerLogger.info(
       {
         jobId: job.id,
@@ -51,6 +88,16 @@ async function processShopifyWebhook(
       },
       'Processing Shopify webhook'
     );
+
+    // Record retry if applicable
+    if (job.attemptsMade > 0) {
+      recordJobRetry(QUEUE_NAMES.SHOPIFY_WEBHOOKS, job.data.topic);
+    }
+
+    // Calculate waiting time
+    const jobCreatedAt = job.timestamp;
+    const waitingTime = (Date.now() - jobCreatedAt) / 1000;
+    recordJobWaitingTime(QUEUE_NAMES.SHOPIFY_WEBHOOKS, waitingTime);
 
     // 1. Idempotency check
     const idempotencyKey = generateShopifyIdempotencyKey(
@@ -75,6 +122,10 @@ async function processShopifyWebhook(
         { jobId: job.id, idempotencyKey },
         'Duplicate Shopify webhook detected, skipping'
       );
+      
+      // Record duplicate metric
+      recordDuplicateWebhook('shopify', job.data.topic);
+      
       return;
     }
 
@@ -85,6 +136,15 @@ async function processShopifyWebhook(
     await job.updateProgress(100);
 
     const duration = endTimer();
+    const durationSeconds = (Date.now() - startTime) / 1000;
+    
+    // Record successful processing
+    recordWebhookProcessed('shopify', job.data.topic, 'success', durationSeconds);
+    
+    // Record worker-level metrics
+    jobsProcessedCounter.inc({ integration: 'shopify', status: 'success' });
+    jobDurationHistogram.observe({ integration: 'shopify' }, durationSeconds);
+    
     workerLogger.info(
       {
         jobId: job.id,
@@ -95,6 +155,31 @@ async function processShopifyWebhook(
     );
   } catch (error) {
     const duration = endTimer();
+    const durationSeconds = (Date.now() - startTime) / 1000;
+    
+    // Record failed processing
+    recordWebhookProcessed('shopify', job.data.topic, 'failed', durationSeconds);
+    recordWebhookFailure(
+      'shopify',
+      job.data.topic,
+      error instanceof Error ? error.name : 'UnknownError'
+    );
+    
+    // Record worker-level failure metrics
+    jobsProcessedCounter.inc({ integration: 'shopify', status: 'failed' });
+    jobDurationHistogram.observe({ integration: 'shopify' }, durationSeconds);
+    
+    // Capture error in Sentry
+    if (error instanceof Error) {
+      captureWebhookError(error, {
+        source: 'shopify',
+        topic: job.data.topic,
+        jobId: job.id,
+        attempt: job.attemptsMade,
+        webhookId: job.data.webhookId,
+        shopDomain: job.data.shopDomain,
+      });
+    }
     
     workerLogger.error(
       {
@@ -110,6 +195,9 @@ async function processShopifyWebhook(
 
     // Re-throw to trigger retry
     throw error;
+  } finally {
+    // Decrement active jobs gauge
+    workerActiveJobsGauge.dec({ integration: 'shopify' });
   }
 }
 
@@ -581,6 +669,12 @@ export const createShopifyWebhookWorker = (): Worker => {
     workerOptions
   );
 
+  // Set worker concurrency metric
+  setWorkerConcurrency('shopify-webhook-worker', workerOptions.concurrency || 5);
+  
+  // Set initial health status
+  updateWorkerHealth('shopify-webhook-worker', QUEUE_NAMES.SHOPIFY_WEBHOOKS, true);
+
   // Event handlers
   worker.on('completed', (job) => {
     workerLogger.info(
@@ -598,10 +692,28 @@ export const createShopifyWebhookWorker = (): Worker => {
       },
       'Job failed'
     );
+    
+    // Capture worker error in Sentry for persistent failures
+    if (job && job.attemptsMade >= (job.opts.attempts || 3)) {
+      captureWorkerError(err, {
+        workerName: 'shopify-webhook-worker',
+        queueName: QUEUE_NAMES.SHOPIFY_WEBHOOKS,
+        jobId: job.id,
+      });
+    }
   });
 
   worker.on('error', (err) => {
     workerLogger.error({ error: err.message }, 'Worker error');
+    
+    // Update health status on error
+    updateWorkerHealth('shopify-webhook-worker', QUEUE_NAMES.SHOPIFY_WEBHOOKS, false);
+    
+    // Capture in Sentry
+    captureWorkerError(err, {
+      workerName: 'shopify-webhook-worker',
+      queueName: QUEUE_NAMES.SHOPIFY_WEBHOOKS,
+    });
   });
 
   worker.on('stalled', (jobId) => {
@@ -613,6 +725,14 @@ export const createShopifyWebhookWorker = (): Worker => {
     'Shopify webhook worker started'
   );
 
+  // Start metrics server
+  const metricsPort = parseInt(process.env.METRICS_PORT || '9100', 10);
+  startMetricsServer({
+    port: metricsPort,
+    logger: workerLogger,
+    integrationName: 'shopify',
+  });
+
   return worker;
 };
 
@@ -623,6 +743,17 @@ export const shutdownShopifyWebhookWorker = async (
   worker: Worker
 ): Promise<void> => {
   workerLogger.info('Shutting down Shopify webhook worker...');
+  
+  // Update health status
+  updateWorkerHealth('shopify-webhook-worker', QUEUE_NAMES.SHOPIFY_WEBHOOKS, false);
+  
+  // Stop metrics server
+  try {
+    await stopMetricsServer('shopify');
+  } catch (error) {
+    workerLogger.warn({ error }, 'Error stopping metrics server');
+  }
+  
   await worker.close();
   workerLogger.info('Shopify webhook worker shut down');
 };

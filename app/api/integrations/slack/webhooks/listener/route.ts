@@ -4,6 +4,11 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getSlackWebhooksQueue } from '@/lib/queues/definitions';
 import { webhookLogger } from '@/lib/logger';
+import {
+  recordWebhookReceived,
+  recordWebhookEnqueued,
+  recordEnqueueLatency,
+} from '@/lib/monitoring/metrics';
 
 // 🔑 CLAVE: Necesitas tu Signing Secret de Slack en tus variables de entorno
 if (!process.env.SLACK_SIGNING_SECRET) { 
@@ -101,6 +106,10 @@ export async function POST(request: Request) {
         // 1. VALIDACIÓN DE SEGURIDAD
         if (!verifySlackSignature(request, bodyText)) {
             webhookLogger.warn('Solicitud rechazada por firma de Slack inválida.');
+            
+            // Record failed webhook
+            recordWebhookReceived('slack', 'unknown', 'failed');
+            
             return new NextResponse(null, { status: 403 });
         }
 
@@ -112,6 +121,10 @@ export async function POST(request: Request) {
         // 2. MANEJO DE LA VERIFICACIÓN DE URL
         if (data.type === 'url_verification') {
             webhookLogger.info({ challenge: data.challenge }, 'URL verification challenge');
+            
+            // Record URL verification
+            recordWebhookReceived('slack', 'url_verification', 'success');
+            
             return NextResponse.json({ challenge: data.challenge }, { status: 200 });
         }
 
@@ -120,6 +133,9 @@ export async function POST(request: Request) {
             const event = data.event;
             const teamId = data.team_id;
             const eventType = event.type;
+            
+            // Record successful webhook receipt
+            recordWebhookReceived('slack', eventType, 'success');
             
             webhookLogger.info(
                 {
@@ -135,6 +151,7 @@ export async function POST(request: Request) {
             // Enqueue the webhook for background processing
             const queue = getSlackWebhooksQueue();
             
+            const enqueueStartTime = Date.now();
             const job = await queue.add(
                 `slack-webhook-${eventType}`,
                 {
@@ -156,22 +173,24 @@ export async function POST(request: Request) {
                         type: 'exponential',
                         delay: 2000,
                     },
-                    removeOnComplete: {
-                        age: 3600, // Keep completed jobs for 1 hour
-                        count: 100, // Keep last 100 completed jobs
-                    },
-                    removeOnFail: {
-                        age: 86400, // Keep failed jobs for 24 hours
-                        count: 1000,
-                    },
+                    removeOnComplete: false, // Keep all completed jobs (for debugging)
+                    removeOnFail: false, // Keep all failed jobs (for debugging)
                 }
             );
+            
+            // Record enqueue latency
+            const enqueueLatency = Date.now() - enqueueStartTime;
+            recordEnqueueLatency('slack', enqueueLatency);
+            
+            // Record successful enqueue
+            recordWebhookEnqueued('slack', eventType);
 
             webhookLogger.info(
                 {
                     jobId: job.id,
                     eventType,
                     teamId,
+                    enqueueLatency,
                 },
                 'Slack webhook enqueued'
             );

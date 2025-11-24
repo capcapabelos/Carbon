@@ -6,6 +6,7 @@
  * - Error handling
  * - Idempotency
  * - Comprehensive logging
+ * - Monitoring & Observability
  */
 
 import { Worker, Job, WorkerOptions } from 'bullmq';
@@ -18,6 +19,25 @@ import {
 } from '@/lib/queues/idempotency';
 import { createClient } from '@supabase/supabase-js';
 import { getBotTokenForWorkspace } from '@/lib/oauth/tokenService';
+import {
+  recordWebhookProcessed,
+  recordWebhookFailure,
+  recordDuplicateWebhook,
+  recordJobRetry,
+  recordJobWaitingTime,
+  updateWorkerHealth,
+  setWorkerConcurrency,
+  jobsProcessedCounter,
+  jobDurationHistogram,
+  workerActiveJobsGauge,
+  startMetricsServer,
+  stopMetricsServer,
+} from '@/lib/monitoring/metrics';
+import {
+  captureWebhookError,
+  captureWorkerError,
+  addBreadcrumb,
+} from '@/lib/monitoring/sentry';
 
 /**
  * Slack webhook event data structure
@@ -40,8 +60,24 @@ async function processSlackWebhook(job: Job<SlackWebhookData>): Promise<void> {
     jobId: job.id,
     eventType: job.data.eventType,
   });
+  const startTime = Date.now();
 
   try {
+    // Increment active jobs gauge
+    workerActiveJobsGauge.inc({ integration: 'slack' });
+    
+    // Add Sentry breadcrumb
+    addBreadcrumb(
+      `Processing Slack webhook: ${job.data.eventType}`,
+      'webhook',
+      'info',
+      {
+        jobId: job.id,
+        teamId: job.data.teamId,
+        attempt: job.attemptsMade,
+      }
+    );
+    
     workerLogger.info(
       {
         jobId: job.id,
@@ -51,6 +87,15 @@ async function processSlackWebhook(job: Job<SlackWebhookData>): Promise<void> {
       },
       'Processing Slack webhook'
     );
+
+    // Record retry if applicable
+    if (job.attemptsMade > 0) {
+      recordJobRetry(QUEUE_NAMES.SLACK_WEBHOOKS, job.data.eventType);
+    }
+
+    // Calculate waiting time
+    const waitingTime = (Date.now() - job.timestamp) / 1000;
+    recordJobWaitingTime(QUEUE_NAMES.SLACK_WEBHOOKS, waitingTime);
 
     // 0. Validate event data exists
     if (!job.data.event) {
@@ -91,6 +136,10 @@ async function processSlackWebhook(job: Job<SlackWebhookData>): Promise<void> {
         { jobId: job.id, idempotencyKey },
         'Duplicate Slack webhook detected, skipping'
       );
+      
+      // Record duplicate metric
+      recordDuplicateWebhook('slack', job.data.eventType);
+      
       return;
     }
 
@@ -101,6 +150,15 @@ async function processSlackWebhook(job: Job<SlackWebhookData>): Promise<void> {
     await job.updateProgress(100);
 
     const duration = endTimer();
+    const durationSeconds = (Date.now() - startTime) / 1000;
+    
+    // Record successful processing
+    recordWebhookProcessed('slack', job.data.eventType, 'success', durationSeconds);
+    
+    // Record worker-level metrics
+    jobsProcessedCounter.inc({ integration: 'slack', status: 'success' });
+    jobDurationHistogram.observe({ integration: 'slack' }, durationSeconds);
+    
     workerLogger.info(
       {
         jobId: job.id,
@@ -111,6 +169,31 @@ async function processSlackWebhook(job: Job<SlackWebhookData>): Promise<void> {
     );
   } catch (error) {
     const duration = endTimer();
+    const durationSeconds = (Date.now() - startTime) / 1000;
+    
+    // Record failed processing
+    recordWebhookProcessed('slack', job.data.eventType, 'failed', durationSeconds);
+    recordWebhookFailure(
+      'slack',
+      job.data.eventType,
+      error instanceof Error ? error.name : 'UnknownError'
+    );
+    
+    // Record worker-level failure metrics
+    jobsProcessedCounter.inc({ integration: 'slack', status: 'failed' });
+    jobDurationHistogram.observe({ integration: 'slack' }, durationSeconds);
+    
+    // Capture error in Sentry
+    if (error instanceof Error) {
+      captureWebhookError(error, {
+        source: 'slack',
+        topic: job.data.eventType,
+        jobId: job.id,
+        attempt: job.attemptsMade,
+        teamId: job.data.teamId,
+        eventId: job.data.eventId,
+      });
+    }
 
     workerLogger.error(
       {
@@ -126,6 +209,9 @@ async function processSlackWebhook(job: Job<SlackWebhookData>): Promise<void> {
 
     // Re-throw to trigger retry
     throw error;
+  } finally {
+    // Decrement active jobs gauge
+    workerActiveJobsGauge.dec({ integration: 'slack' });
   }
 }
 
@@ -621,6 +707,15 @@ export const createSlackWebhookWorker = (): Worker => {
 
   worker.on('error', (err) => {
     workerLogger.error({ error: err.message }, 'Worker error');
+    
+    // Update health status on error
+    updateWorkerHealth('slack-webhook-worker', QUEUE_NAMES.SLACK_WEBHOOKS, false);
+    
+    // Capture in Sentry
+    captureWorkerError(err, {
+      workerName: 'slack-webhook-worker',
+      queueName: QUEUE_NAMES.SLACK_WEBHOOKS,
+    });
   });
 
   worker.on('stalled', (jobId) => {
@@ -632,6 +727,18 @@ export const createSlackWebhookWorker = (): Worker => {
     'Slack webhook worker started'
   );
 
+  // Update health status
+  updateWorkerHealth('slack-webhook-worker', QUEUE_NAMES.SLACK_WEBHOOKS, true);
+  setWorkerConcurrency('slack-webhook-worker', workerOptions.concurrency || 1);
+
+  // Start metrics server
+  const metricsPort = parseInt(process.env.METRICS_PORT || '9101', 10);
+  startMetricsServer({
+    port: metricsPort,
+    logger: workerLogger,
+    integrationName: 'slack',
+  });
+
   return worker;
 };
 
@@ -640,6 +747,17 @@ export const createSlackWebhookWorker = (): Worker => {
  */
 export const shutdownSlackWebhookWorker = async (worker: Worker): Promise<void> => {
   workerLogger.info('Shutting down Slack webhook worker...');
+  
+  // Update health status
+  updateWorkerHealth('slack-webhook-worker', QUEUE_NAMES.SLACK_WEBHOOKS, false);
+  
+  // Stop metrics server
+  try {
+    await stopMetricsServer('slack');
+  } catch (error) {
+    workerLogger.warn({ error }, 'Error stopping metrics server');
+  }
+  
   await worker.close();
   workerLogger.info('Slack webhook worker shut down');
 };

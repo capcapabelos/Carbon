@@ -25,6 +25,11 @@
     "load-test:stress": "dotenv -e .env.local -- tsx scripts/load-test.ts stress",
     "load-test:spike": "dotenv -e .env.local -- tsx scripts/load-test.ts spike",
     "load-test:endurance": "dotenv -e .env.local -- tsx scripts/load-test.ts endurance",
+    "monitoring:start": "docker-compose up -d prometheus grafana redis-exporter",
+    "monitoring:stop": "docker-compose stop prometheus grafana redis-exporter",
+    "monitoring:logs": "docker-compose logs -f prometheus grafana",
+    "monitoring:test": "dotenv -e .env.local -- tsx scripts/test-monitoring.ts",
+    "monitoring:test-workers": "tsx scripts/test-worker-metrics.ts",
     "index-tools": "cross-env NEXT_PUBLIC_SUPABASE_URL=https://tubgbhblwmarkyqrbqqx.supabase.co SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InR1YmdiaGJsd21hcmt5cXJicXF4Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc0OTYzNzExMywiZXhwIjoyMDY1MjEzMTEzfQ.r46cDwjrhAjVgzxIj17gjn0ebCHLa-gQg27XebwR5kU OPENAI_API_KEY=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 tsx scripts/index-tools.ts"
   },
   "dependencies": {
@@ -41,6 +46,8 @@
     "@radix-ui/react-dialog": "^1.1.14",
     "@react-three/drei": "^10.0.6",
     "@react-three/fiber": "^9.1.2",
+    "@sentry/node": "^8.55.0",
+    "@sentry/profiling-node": "^8.55.0",
     "@shopify/app-bridge": "^3.7.10",
     "@shopify/app-bridge-utils": "^3.5.1",
     "@stripe/stripe-js": "^7.2.0",
@@ -85,6 +92,7 @@
     "playwright": "^1.53.2",
     "postgres-array": "^3.0.4",
     "postinstall-postinstall": "^2.1.0",
+    "prom-client": "^15.1.3",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-icons": "^5.5.0",

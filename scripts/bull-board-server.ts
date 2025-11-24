@@ -26,9 +26,24 @@ serverAdapter.setBasePath('/');
 try {
   const queues = getAllQueues();
   
-  createBullBoard({
+  const { addQueue, removeQueue, setQueues, replaceQueues } = createBullBoard({
     queues: queues.map((queue) => new BullMQAdapter(queue)),
     serverAdapter: serverAdapter,
+    options: {
+      uiConfig: {
+        boardTitle: 'StorelyAI Webhook Queues',
+        boardLogo: {
+          path: '',
+          width: 0,
+          height: 0,
+        },
+        miscLinks: [],
+        favIcon: {
+          default: '',
+          alternative: '',
+        },
+      },
+    },
   });
 
   apiLogger.info(

@@ -287,6 +287,63 @@ export const generateSlackIdempotencyKey = (
 };
 
 /**
+ * Generate Gmail-specific idempotency key
+ */
+export const generateGmailIdempotencyKey = (
+  emailAddress: string,
+  historyId: string,
+  messageId?: string,
+  timestamp?: string
+): string => {
+  const integration = 'gmail' as 'shopify' | 'slack';
+  const eventType = messageId ? 'message' : 'history';
+  const eventId = messageId || historyId;
+  
+  return generateIdempotencyKey(integration, eventType, eventId, {
+    emailAddress,
+    historyId,
+    timestamp,
+  });
+};
+
+/**
+ * Generate Outlook-specific idempotency key
+ */
+export const generateOutlookIdempotencyKey = (
+  userId: string,
+  resourceId: string,
+  changeType: string,
+  timestamp?: string
+): string => {
+  const integration = 'outlook' as 'shopify' | 'slack';
+  const eventType = changeType; // 'created', 'updated', 'deleted'
+  const eventId = resourceId;
+  
+  return generateIdempotencyKey(integration, eventType, eventId, {
+    userId,
+    timestamp,
+  });
+};
+
+/**
+ * Generate Meta-specific idempotency key
+ */
+export const generateMetaIdempotencyKey = (
+  pageId: string,
+  eventType: string,
+  eventId: string,
+  timestamp?: string
+): string => {
+  const integration = 'meta' as 'shopify' | 'slack';
+  const eventIdFinal = eventId || `${timestamp || Date.now()}`;
+  
+  return generateIdempotencyKey(integration, eventType, eventIdFinal, {
+    pageId,
+    timestamp,
+  });
+};
+
+/**
  * Batch check for duplicate events
  */
 export const checkBatchDuplicates = async (
@@ -324,11 +381,14 @@ export const getIdempotencyStats = async (): Promise<{
   totalKeys: number;
   shopifyKeys: number;
   slackKeys: number;
+  gmailKeys: number;
+  outlookKeys: number;
+  metaKeys: number;
 }> => {
   try {
     const redis = getRedisConnection();
     
-    const [totalKeys, shopifyKeys, slackKeys] = await Promise.all([
+    const [totalKeys, shopifyKeys, slackKeys, gmailKeys, outlookKeys, metaKeys] = await Promise.all([
       redis.eval(
         `return #redis.call('keys', '${IDEMPOTENCY_PREFIX}*')`,
         0
@@ -341,15 +401,37 @@ export const getIdempotencyStats = async (): Promise<{
         `return #redis.call('keys', '${IDEMPOTENCY_PREFIX}slack:*')`,
         0
       ) as Promise<number>,
+      redis.eval(
+        `return #redis.call('keys', '${IDEMPOTENCY_PREFIX}gmail:*')`,
+        0
+      ) as Promise<number>,
+      redis.eval(
+        `return #redis.call('keys', '${IDEMPOTENCY_PREFIX}outlook:*')`,
+        0
+      ) as Promise<number>,
+      redis.eval(
+        `return #redis.call('keys', '${IDEMPOTENCY_PREFIX}meta:*')`,
+        0
+      ) as Promise<number>,
     ]);
     
     return {
       totalKeys: Number(totalKeys),
       shopifyKeys: Number(shopifyKeys),
       slackKeys: Number(slackKeys),
+      gmailKeys: Number(gmailKeys),
+      outlookKeys: Number(outlookKeys),
+      metaKeys: Number(metaKeys),
     };
   } catch (error) {
     queueLogger.error({ error }, 'Error getting idempotency stats');
-    return { totalKeys: 0, shopifyKeys: 0, slackKeys: 0 };
+    return {
+      totalKeys: 0,
+      shopifyKeys: 0,
+      slackKeys: 0,
+      gmailKeys: 0,
+      outlookKeys: 0,
+      metaKeys: 0,
+    };
   }
 };

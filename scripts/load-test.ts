@@ -5,7 +5,7 @@
  */
 
 import { Command } from 'commander';
-import { getShopifyWebhooksQueue, getSlackWebhooksQueue } from '@/lib/queues/definitions';
+import { getShopifyWebhooksQueue, getSlackWebhooksQueue, getGmailWebhooksQueue, getOutlookWebhooksQueue } from '@/lib/queues/definitions';
 import { v4 as uuidv4 } from 'uuid';
 
 const program = new Command();
@@ -14,7 +14,7 @@ const program = new Command();
 interface LoadTestConfig {
   totalEvents: number;
   concurrency: number;
-  eventType: 'shopify' | 'slack' | 'mixed';
+  eventType: 'shopify' | 'slack' | 'gmail' | 'outlook' | 'mixed';
   duration?: number; // milliseconds
   rampUp?: boolean;
 }
@@ -193,6 +193,51 @@ function generateSlackEvent() {
   };
 }
 
+// Gmail test data generator
+function generateGmailEvent() {
+  const emailAddress = `loadtest${Math.floor(Math.random() * 10)}@example.com`;
+  const historyId = `${Math.floor(Math.random() * 10000000)}`;
+  const messageId = `msg_${uuidv4()}`;
+
+  return {
+    emailAddress,
+    historyId,
+    receivedAt: new Date().toISOString(),
+    pubsubMessage: {
+      data: Buffer.from(
+        JSON.stringify({ emailAddress, historyId })
+      ).toString('base64'),
+      messageId: `${Date.now()}_${Math.random()}`,
+      publishTime: new Date().toISOString(),
+    },
+  };
+}
+
+// Outlook test data generator
+function generateOutlookEvent() {
+  const changeTypes = ['created', 'updated', 'deleted'];
+  const resourceTypes = ['/me/messages', '/me/events'];
+  const changeType = changeTypes[Math.floor(Math.random() * changeTypes.length)];
+  const resource = resourceTypes[Math.floor(Math.random() * resourceTypes.length)];
+  const resourceId = `AAMk${Math.random().toString(36).substring(2, 15)}`;
+  const clientState = `state_${uuidv4()}`;
+
+  return {
+    changeType,
+    clientState,
+    resource,
+    resourceData: {
+      id: resourceId,
+      '@odata.type': resource.includes('messages') ? '#Microsoft.Graph.Message' : '#Microsoft.Graph.Event',
+      '@odata.etag': `W/"${Math.random().toString(36).substring(2)}"`,
+    },
+    subscriptionId: `sub_${uuidv4()}`,
+    subscriptionExpirationDateTime: new Date(Date.now() + 86400000).toISOString(),
+    tenantId: `tenant_${Math.random().toString(36).substring(2, 10)}`,
+    receivedAt: new Date().toISOString(),
+  };
+}
+
 // Load test execution
 async function runLoadTest(config: LoadTestConfig) {
   console.log('\n🚀 Starting Load Test');
@@ -207,6 +252,8 @@ async function runLoadTest(config: LoadTestConfig) {
   const startTime = Date.now();
   const shopifyQueue = getShopifyWebhooksQueue();
   const slackQueue = getSlackWebhooksQueue();
+  const gmailQueue = getGmailWebhooksQueue();
+  const outlookQueue = getOutlookWebhooksQueue();
 
   let completed = 0;
   let failed = 0;
@@ -228,13 +275,22 @@ async function runLoadTest(config: LoadTestConfig) {
       events.push({ type: 'shopify', data: generateShopifyEvent() });
     } else if (config.eventType === 'slack') {
       events.push({ type: 'slack', data: generateSlackEvent() });
+    } else if (config.eventType === 'gmail') {
+      events.push({ type: 'gmail', data: generateGmailEvent() });
+    } else if (config.eventType === 'outlook') {
+      events.push({ type: 'outlook', data: generateOutlookEvent() });
     } else {
-      // Mixed: 50/50 split
-      const isShopify = Math.random() > 0.5;
-      events.push({
-        type: isShopify ? 'shopify' : 'slack',
-        data: isShopify ? generateShopifyEvent() : generateSlackEvent(),
-      });
+      // Mixed: 25% each type
+      const rand = Math.random();
+      if (rand < 0.25) {
+        events.push({ type: 'shopify', data: generateShopifyEvent() });
+      } else if (rand < 0.5) {
+        events.push({ type: 'slack', data: generateSlackEvent() });
+      } else if (rand < 0.75) {
+        events.push({ type: 'gmail', data: generateGmailEvent() });
+      } else {
+        events.push({ type: 'outlook', data: generateOutlookEvent() });
+      }
     }
   }
 
@@ -256,18 +312,31 @@ async function runLoadTest(config: LoadTestConfig) {
     // Process chunk
     const promises = chunk.map(async (event) => {
       try {
-        const queue = event.type === 'shopify' ? shopifyQueue : slackQueue;
+        let queue;
         let jobName: string;
         let jobId: string;
         
         if (event.type === 'shopify') {
+          queue = shopifyQueue;
           const shopifyData = event.data as any;
           jobName = shopifyData.type;
           jobId = shopifyData.id;
-        } else {
+        } else if (event.type === 'slack') {
+          queue = slackQueue;
           const slackData = event.data as any;
           jobName = `slack-webhook-${slackData.eventType}`;
           jobId = `slack-${slackData.teamId}-${slackData.eventType}-${slackData.eventId}`;
+        } else if (event.type === 'gmail') {
+          queue = gmailQueue;
+          const gmailData = event.data as any;
+          jobName = `gmail-webhook-${gmailData.emailAddress}`;
+          jobId = `gmail-${gmailData.emailAddress}-${gmailData.historyId}-${Date.now()}`;
+        } else {
+          // outlook
+          queue = outlookQueue;
+          const outlookData = event.data as any;
+          jobName = `outlook-webhook-${outlookData.changeType}`;
+          jobId = `outlook-${outlookData.clientState}-${outlookData.resourceData.id}-${Date.now()}`;
         }
         
         await queue.add(jobName, event.data, {
@@ -329,16 +398,31 @@ async function runLoadTest(config: LoadTestConfig) {
   console.log('='.repeat(80) + '\n');
 
   // Queue stats
-  const [shopifyWaiting, shopifyActive, slackWaiting, slackActive] = await Promise.all([
+  const [
+    shopifyWaiting, 
+    shopifyActive, 
+    slackWaiting, 
+    slackActive,
+    gmailWaiting,
+    gmailActive,
+    outlookWaiting,
+    outlookActive,
+  ] = await Promise.all([
     shopifyQueue.getWaitingCount(),
     shopifyQueue.getActiveCount(),
     slackQueue.getWaitingCount(),
     slackQueue.getActiveCount(),
+    gmailQueue.getWaitingCount(),
+    gmailQueue.getActiveCount(),
+    outlookQueue.getWaitingCount(),
+    outlookQueue.getActiveCount(),
   ]);
 
   console.log('📊 Current Queue Status:');
   console.log(`   Shopify: ${shopifyWaiting} waiting, ${shopifyActive} active`);
-  console.log(`   Slack: ${slackWaiting} waiting, ${slackActive} active\n`);
+  console.log(`   Slack: ${slackWaiting} waiting, ${slackActive} active`);
+  console.log(`   Gmail: ${gmailWaiting} waiting, ${gmailActive} active`);
+  console.log(`   Outlook: ${outlookWaiting} waiting, ${outlookActive} active\n`);
 
   process.exit(failed > 0 ? 1 : 0);
 }

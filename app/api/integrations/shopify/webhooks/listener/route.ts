@@ -4,6 +4,11 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { verifyShopifyWebhook } from '@/lib/webhooks/security/shopify/security'; 
 import { getShopifyWebhooksQueue } from '@/lib/queues/definitions';
 import { webhookLogger } from '@/lib/logger';
+import {
+  recordWebhookReceived,
+  recordWebhookEnqueued,
+  recordEnqueueLatency,
+} from '@/lib/monitoring/metrics';
 
 /**
  * Endpoint del Webhook Listener de Shopify.
@@ -37,14 +42,22 @@ export async function POST(request: NextRequest) {
                 { topic, shopDomain },
                 'Invalid HMAC signature'
             );
+            
+            // Record failed webhook
+            recordWebhookReceived('shopify', topic, 'failed');
+            
             return new NextResponse('Invalid signature', { status: 401 });
         }
+
+        // Record successful webhook receipt
+        recordWebhookReceived('shopify', topic, 'success');
 
         const body = JSON.parse(bodyText);
 
         // Enqueue the webhook for background processing
         const queue = getShopifyWebhooksQueue();
         
+        const enqueueStartTime = Date.now();
         const job = await queue.add(
             `shopify-webhook-${topic}`,
             {
@@ -65,18 +78,17 @@ export async function POST(request: NextRequest) {
                     type: 'exponential',
                     delay: 2000,
                 },
-                removeOnComplete: {
-                    age: 3600, // Keep completed jobs for 1 hour
-                    count: 100, // Keep last 100 completed jobs
-                },
-                removeOnFail: {
-                    age: 86400, // Keep failed jobs for 24 hours
-                    count: 1000,
-                },
+                removeOnComplete: false, // Keep all completed jobs (for debugging)
+                removeOnFail: false, // Keep all failed jobs (for debugging)
             }
         );
 
         const processingTime = Date.now() - startTime;
+        const enqueueTime = (Date.now() - enqueueStartTime) / 1000;
+        
+        // Record successful enqueue
+        recordWebhookEnqueued('shopify', topic);
+        recordEnqueueLatency('shopify', enqueueTime);
         
         webhookLogger.info(
             {
@@ -91,6 +103,10 @@ export async function POST(request: NextRequest) {
         return new NextResponse('Webhook received', { status: 200 });
     } catch (error) {
         const processingTime = Date.now() - startTime;
+        
+        // Record failed webhook
+        const topic = request.headers.get('x-shopify-topic') || 'unknown-topic';
+        recordWebhookReceived('shopify', topic, 'failed');
         
         webhookLogger.error(
             {

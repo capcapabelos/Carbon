@@ -14,6 +14,9 @@ import { queueLogger } from '@/lib/logger';
 export const QUEUE_NAMES = {
   SHOPIFY_WEBHOOKS: 'shopify-webhooks',
   SLACK_WEBHOOKS: 'slack-webhooks',
+  GMAIL_WEBHOOKS: 'gmail-webhooks',
+  OUTLOOK_WEBHOOKS: 'outlook-webhooks',
+  META_WEBHOOKS: 'meta-webhooks',
 } as const;
 
 /**
@@ -86,10 +89,61 @@ const slackQueueConfig: QueueOptions = {
 };
 
 /**
+ * Gmail Webhooks Queue Configuration
+ */
+const gmailQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.GMAIL_WEBHOOKS),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.GMAIL_WEBHOOKS).defaultJobOptions,
+    attempts: 4,
+    backoff: {
+      type: 'exponential',
+      delay: 2000,
+    },
+    priority: JobPriority.NORMAL,
+  },
+};
+
+/**
+ * Outlook Webhooks Queue Configuration
+ */
+const outlookQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.OUTLOOK_WEBHOOKS),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.OUTLOOK_WEBHOOKS).defaultJobOptions,
+    attempts: 4,
+    backoff: {
+      type: 'exponential',
+      delay: 2000,
+    },
+    priority: JobPriority.NORMAL,
+  },
+};
+
+/**
+ * Meta Webhooks Queue Configuration
+ */
+const metaQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.META_WEBHOOKS),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.META_WEBHOOKS).defaultJobOptions,
+    attempts: 4,
+    backoff: {
+      type: 'exponential',
+      delay: 2000,
+    },
+    priority: JobPriority.NORMAL,
+  },
+};
+
+/**
  * Queue instances (singletons)
  */
 let shopifyWebhooksQueue: Queue | null = null;
 let slackWebhooksQueue: Queue | null = null;
+let gmailWebhooksQueue: Queue | null = null;
+let outlookWebhooksQueue: Queue | null = null;
+let metaWebhooksQueue: Queue | null = null;
 
 /**
  * Get or create Shopify Webhooks Queue
@@ -160,19 +214,131 @@ export const getSlackWebhooksQueue = (): Queue => {
 };
 
 /**
+ * Get or create Gmail Webhooks Queue
+ */
+export const getGmailWebhooksQueue = (): Queue => {
+  if (!gmailWebhooksQueue) {
+    gmailWebhooksQueue = new Queue(
+      QUEUE_NAMES.GMAIL_WEBHOOKS,
+      gmailQueueConfig
+    );
+
+    // Event handlers for monitoring
+    gmailWebhooksQueue.on('error', (error) => {
+      queueLogger.error(
+        { error: error.message, queue: QUEUE_NAMES.GMAIL_WEBHOOKS },
+        'Queue error'
+      );
+    });
+
+    gmailWebhooksQueue.on('waiting', (jobId) => {
+      queueLogger.debug(
+        { jobId, queue: QUEUE_NAMES.GMAIL_WEBHOOKS },
+        'Job waiting'
+      );
+    });
+
+    queueLogger.info(
+      { queue: QUEUE_NAMES.GMAIL_WEBHOOKS },
+      'Queue initialized'
+    );
+  }
+
+  return gmailWebhooksQueue;
+};
+
+/**
+ * Get or create Outlook Webhooks Queue
+ */
+export const getOutlookWebhooksQueue = (): Queue => {
+  if (!outlookWebhooksQueue) {
+    outlookWebhooksQueue = new Queue(
+      QUEUE_NAMES.OUTLOOK_WEBHOOKS,
+      outlookQueueConfig
+    );
+
+    // Event handlers for monitoring
+    outlookWebhooksQueue.on('error', (error) => {
+      queueLogger.error(
+        { error: error.message, queue: QUEUE_NAMES.OUTLOOK_WEBHOOKS },
+        'Queue error'
+      );
+    });
+
+    outlookWebhooksQueue.on('waiting', (jobId) => {
+      queueLogger.debug(
+        { jobId, queue: QUEUE_NAMES.OUTLOOK_WEBHOOKS },
+        'Job waiting'
+      );
+    });
+
+    queueLogger.info(
+      { queue: QUEUE_NAMES.OUTLOOK_WEBHOOKS },
+      'Queue initialized'
+    );
+  }
+
+  return outlookWebhooksQueue;
+};
+
+/**
+ * Get or create Meta Webhooks Queue
+ */
+export const getMetaWebhooksQueue = (): Queue => {
+  if (!metaWebhooksQueue) {
+    metaWebhooksQueue = new Queue(
+      QUEUE_NAMES.META_WEBHOOKS,
+      metaQueueConfig
+    );
+
+    // Event handlers for monitoring
+    metaWebhooksQueue.on('error', (error) => {
+      queueLogger.error(
+        { error: error.message, queue: QUEUE_NAMES.META_WEBHOOKS },
+        'Queue error'
+      );
+    });
+
+    metaWebhooksQueue.on('waiting', (jobId) => {
+      queueLogger.debug(
+        { jobId, queue: QUEUE_NAMES.META_WEBHOOKS },
+        'Job waiting'
+      );
+    });
+
+    queueLogger.info(
+      { queue: QUEUE_NAMES.META_WEBHOOKS },
+      'Queue initialized'
+    );
+  }
+
+  return metaWebhooksQueue;
+};
+
+/**
  * Get all queues
  */
 export const getAllQueues = (): Queue[] => {
-  return [getShopifyWebhooksQueue(), getSlackWebhooksQueue()];
+  return [
+    getShopifyWebhooksQueue(),
+    getSlackWebhooksQueue(),
+    getGmailWebhooksQueue(),
+    getOutlookWebhooksQueue(),
+    getMetaWebhooksQueue(),
+  ];
 };
 
 /**
  * Close all queues gracefully
  */
 export const closeAllQueues = async (): Promise<void> => {
-  const queues = [shopifyWebhooksQueue, slackWebhooksQueue].filter(
-    (q): q is Queue => q !== null
-  );
+  const queues = [
+    shopifyWebhooksQueue,
+    slackWebhooksQueue,
+    gmailWebhooksQueue,
+    outlookWebhooksQueue,
+    metaWebhooksQueue,
+  ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
 
@@ -192,6 +358,8 @@ export const closeAllQueues = async (): Promise<void> => {
 
   shopifyWebhooksQueue = null;
   slackWebhooksQueue = null;
+  gmailWebhooksQueue = null;
+  outlookWebhooksQueue = null;
 };
 
 /**
@@ -200,10 +368,24 @@ export const closeAllQueues = async (): Promise<void> => {
 export const getQueueMetrics = async (
   queueName: string
 ): Promise<Record<string, number>> => {
-  const queue =
-    queueName === QUEUE_NAMES.SHOPIFY_WEBHOOKS
-      ? getShopifyWebhooksQueue()
-      : getSlackWebhooksQueue();
+  let queue: Queue;
+
+  switch (queueName) {
+    case QUEUE_NAMES.SHOPIFY_WEBHOOKS:
+      queue = getShopifyWebhooksQueue();
+      break;
+    case QUEUE_NAMES.SLACK_WEBHOOKS:
+      queue = getSlackWebhooksQueue();
+      break;
+    case QUEUE_NAMES.GMAIL_WEBHOOKS:
+      queue = getGmailWebhooksQueue();
+      break;
+    case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
+      queue = getOutlookWebhooksQueue();
+      break;
+    default:
+      throw new Error(`Unknown queue: ${queueName}`);
+  }
 
   const [waiting, active, completed, failed, delayed] = await Promise.all([
     queue.getWaitingCount(),
@@ -227,10 +409,24 @@ export const getQueueMetrics = async (
  * Pause a queue
  */
 export const pauseQueue = async (queueName: string): Promise<void> => {
-  const queue =
-    queueName === QUEUE_NAMES.SHOPIFY_WEBHOOKS
-      ? getShopifyWebhooksQueue()
-      : getSlackWebhooksQueue();
+  let queue: Queue;
+
+  switch (queueName) {
+    case QUEUE_NAMES.SHOPIFY_WEBHOOKS:
+      queue = getShopifyWebhooksQueue();
+      break;
+    case QUEUE_NAMES.SLACK_WEBHOOKS:
+      queue = getSlackWebhooksQueue();
+      break;
+    case QUEUE_NAMES.GMAIL_WEBHOOKS:
+      queue = getGmailWebhooksQueue();
+      break;
+    case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
+      queue = getOutlookWebhooksQueue();
+      break;
+    default:
+      throw new Error(`Unknown queue: ${queueName}`);
+  }
 
   await queue.pause();
   queueLogger.info({ queue: queueName }, 'Queue paused');
@@ -240,10 +436,24 @@ export const pauseQueue = async (queueName: string): Promise<void> => {
  * Resume a queue
  */
 export const resumeQueue = async (queueName: string): Promise<void> => {
-  const queue =
-    queueName === QUEUE_NAMES.SHOPIFY_WEBHOOKS
-      ? getShopifyWebhooksQueue()
-      : getSlackWebhooksQueue();
+  let queue: Queue;
+
+  switch (queueName) {
+    case QUEUE_NAMES.SHOPIFY_WEBHOOKS:
+      queue = getShopifyWebhooksQueue();
+      break;
+    case QUEUE_NAMES.SLACK_WEBHOOKS:
+      queue = getSlackWebhooksQueue();
+      break;
+    case QUEUE_NAMES.GMAIL_WEBHOOKS:
+      queue = getGmailWebhooksQueue();
+      break;
+    case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
+      queue = getOutlookWebhooksQueue();
+      break;
+    default:
+      throw new Error(`Unknown queue: ${queueName}`);
+  }
 
   await queue.resume();
   queueLogger.info({ queue: queueName }, 'Queue resumed');
@@ -256,10 +466,24 @@ export const cleanQueue = async (
   queueName: string,
   grace: number = 24 * 3600 * 1000 // 24 hours
 ): Promise<void> => {
-  const queue =
-    queueName === QUEUE_NAMES.SHOPIFY_WEBHOOKS
-      ? getShopifyWebhooksQueue()
-      : getSlackWebhooksQueue();
+  let queue: Queue;
+
+  switch (queueName) {
+    case QUEUE_NAMES.SHOPIFY_WEBHOOKS:
+      queue = getShopifyWebhooksQueue();
+      break;
+    case QUEUE_NAMES.SLACK_WEBHOOKS:
+      queue = getSlackWebhooksQueue();
+      break;
+    case QUEUE_NAMES.GMAIL_WEBHOOKS:
+      queue = getGmailWebhooksQueue();
+      break;
+    case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
+      queue = getOutlookWebhooksQueue();
+      break;
+    default:
+      throw new Error(`Unknown queue: ${queueName}`);
+  }
 
   await Promise.all([
     queue.clean(grace, 100, 'completed'),
