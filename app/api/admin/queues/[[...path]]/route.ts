@@ -1,8 +1,8 @@
 // app/api/admin/queues/[[...path]]/route.ts
 /**
  * Bull Board - Queue Monitoring Dashboard
- * Provides a web UI for monitoring queues, jobs, and metrics
- * Access at: /api/admin/queues
+ * Proporciona una interfaz web para monitorear colas, trabajos y métricas.
+ * Acceso en: /api/admin/queues
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -12,17 +12,16 @@ import { ExpressAdapter } from '@bull-board/express';
 import { getAllQueues } from '@/lib/queues/definitions';
 import { apiLogger } from '@/lib/logger';
 
-// Create Express adapter for Bull Board
+// --- Configuración de Bull Board ---
 const serverAdapter = new ExpressAdapter();
 serverAdapter.setBasePath('/api/admin/queues');
 
-// Initialize Bull Board with all queues
 let bullBoard: ReturnType<typeof createBullBoard> | null = null;
 
 function initializeBullBoard() {
   if (!bullBoard) {
     const queues = getAllQueues();
-    
+
     bullBoard = createBullBoard({
       queues: queues.map((queue) => new BullMQAdapter(queue)),
       serverAdapter: serverAdapter,
@@ -30,101 +29,112 @@ function initializeBullBoard() {
 
     apiLogger.info(
       { queueCount: queues.length },
-      'Bull Board initialized'
+      'Bull Board inicializado'
     );
   }
-  
+
   return bullBoard;
 }
 
-/**
- * Authentication middleware
- * TODO: Implement proper authentication (e.g., check admin role)
- */
+// --- Middleware de Autenticación ---
 function isAuthenticated(req: NextRequest): boolean {
-  // For development, you can temporarily allow all requests
-  // In production, implement proper authentication
   const authHeader = req.headers.get('authorization');
   const adminKey = process.env.ADMIN_API_KEY;
 
   if (!adminKey) {
-    apiLogger.warn('ADMIN_API_KEY not set, Bull Board access restricted');
+    apiLogger.warn('ADMIN_API_KEY no está configurada, acceso a Bull Board restringido');
     return false;
   }
 
   return authHeader === `Bearer ${adminKey}`;
 }
 
+// --- Tipado de Parámetros para Rutas Catch-All Opcionales ---
+
 /**
- * GET handler - Serve Bull Board UI
+ * Define el tipo correcto para los parámetros de ruta en [[...path]]
+ * En una ruta catch-all opcional, 'path' puede ser string[] o undefined.
+ */
+interface RouteParams {
+  params: {
+    // 💡 SOLUCIÓN: Usar 'string[] | undefined' es el tipo correcto
+    // para rutas Next.js App Router con [[...path]].
+    path: string[] | undefined; 
+  };
+}
+
+// --- Handlers de Ruta ---
+
+/**
+ * GET handler - Sirve la interfaz de usuario de Bull Board (o datos simulados)
  */
 export async function GET(
   req: NextRequest,
-  { params }: { params: { path?: string[] } }
+  { params }: RouteParams // 💡 Uso del tipo corregido
 ) {
   try {
-    // Check authentication
+    // 1. Verificar autenticación
     if (!isAuthenticated(req)) {
       return NextResponse.json(
-        { error: 'Unauthorized' },
+        { error: 'No autorizado' },
         { status: 401 }
       );
     }
 
-    // Initialize Bull Board
+    // 2. Inicializar Bull Board
     initializeBullBoard();
 
-    // Get the path segments
+    // 3. Procesar los segmentos de la ruta
     const path = params.path ? params.path.join('/') : '';
     const fullPath = `/api/admin/queues${path ? `/${path}` : ''}`;
 
-    apiLogger.debug({ path: fullPath }, 'Bull Board request');
+    apiLogger.debug({ path: fullPath }, 'Solicitud a Bull Board');
 
-    // Note: Bull Board with Express adapter needs special handling in Next.js
-    // This is a simplified version. For full functionality, consider:
-    // 1. Running Bull Board on a separate Express server
-    // 2. Using a Next.js API route proxy
-    // 3. Using Bull Board's React components directly
-
+    // Nota: Dado que Bull Board usa un adaptador Express, devolver directamente
+    // los datos aquí es una solución simplificada para Next.js Route Handlers.
+    // Para la UI completa, se requiere una configuración de proxy o un servidor Express separado.
     return NextResponse.json({
-      message: 'Bull Board endpoint',
-      note: 'For full UI functionality, run Bull Board on a separate port',
+      message: 'Endpoint de Bull Board (datos simulados/proxy)',
+      note: 'Para la funcionalidad completa de la UI, considere el proxy o el componente React de Bull Board',
       queues: getAllQueues().map((q) => q.name),
-      endpoint: '/api/admin/queues',
+      endpoint: fullPath,
     });
   } catch (error) {
-    apiLogger.error({ error }, 'Error in Bull Board endpoint');
+    apiLogger.error({ error }, 'Error en el endpoint de Bull Board (GET)');
     return NextResponse.json(
-      { error: 'Internal server error' },
+      { error: 'Error interno del servidor' },
       { status: 500 }
     );
   }
 }
 
 /**
- * POST handler - Handle Bull Board actions
+ * POST handler - Maneja las acciones de Bull Board
  */
-export async function POST(req: NextRequest) {
+export async function POST(
+  req: NextRequest,
+  { params }: RouteParams // 💡 Uso del tipo corregido
+) {
   try {
-    // Check authentication
+    // 1. Verificar autenticación
     if (!isAuthenticated(req)) {
       return NextResponse.json(
-        { error: 'Unauthorized' },
+        { error: 'No autorizado' },
         { status: 401 }
       );
     }
 
+    // 2. Manejar la acción (simulado)
     const body = await req.json();
-    apiLogger.info({ action: body.action }, 'Bull Board action');
+    
+    // Aquí es donde se integrarían las acciones reales de Bull Board
+    apiLogger.info({ action: body.action, path: params.path?.join('/') }, 'Acción de Bull Board recibida');
 
-    // Handle specific actions
-    // Bull Board actions would be processed here
-
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, action: body.action });
   } catch (error) {
-    apiLogger.error({ error }, 'Error handling Bull Board action');
+    apiLogger.error({ error }, 'Error al manejar la acción de Bull Board (POST)');
     return NextResponse.json(
-      { error: 'Internal server error' },
+      { error: 'Error interno del servidor' },
       { status: 500 }
     );
   }
