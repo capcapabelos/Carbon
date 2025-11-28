@@ -11,23 +11,17 @@ import {
 } from '@/lib/monitoring/metrics';
 
 // --- CONFIGURACIÓN DE NEXT.JS APP ROUTER ---
-// Forzar la ruta a ser dinámica para evitar problemas de caché
 export const dynamic = 'force-dynamic';
 
-// Opcional pero recomendado para App Router:
-// Desactivar el Body Parser automático si encuentras problemas para leer el cuerpo crudo (raw body).
 export const config = {
   api: {
     bodyParser: false,
   },
 };
-// ---------------------------------------------
 
 // --- CONSTANTES DE SEGURIDAD Y TOKEN ---
-const FACEBOOK_APP_SECRET = process.env.FACEBOOK_APP_SECRET; 
-const FACEBOOK_VERIFY_TOKEN = process.env.FACEBOOK_WEBHOOK_VERIFY_TOKEN; 
-// ---------------------------------------------
-
+const FACEBOOK_APP_SECRET = process.env.FACEBOOK_APP_SECRET;
+const FACEBOOK_VERIFY_TOKEN = process.env.FACEBOOK_WEBHOOK_VERIFY_TOKEN;
 
 /**
  * Función CRÍTICA para verificar que la solicitud POST proviene realmente de Meta.
@@ -71,9 +65,8 @@ function verifySignature(request: Request, body: Buffer): boolean {
     }
 }
 
-
 // -------------------------------------------------------------
-// 1. GET: Maneja el Desafío de Verificación de URL de Meta.
+// GET: Verificación de URL
 // -------------------------------------------------------------
 export async function GET(request: Request) {
     console.log('🔔 Meta webhook GET received (URL Verification) at:', new Date().toISOString());
@@ -110,9 +103,8 @@ export async function GET(request: Request) {
     }
 }
 
-
 // -------------------------------------------------------------
-// 2. POST: Maneja los Eventos de Cambio (DMs, Comentarios, Leads).
+// POST: Procesamiento de eventos
 // -------------------------------------------------------------
 export async function POST(request: Request) {
     const requestStartTime = Date.now();

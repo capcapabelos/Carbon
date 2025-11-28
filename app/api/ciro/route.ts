@@ -14,10 +14,10 @@ import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
 import { getBrainContext } from '@/lib/brain/getBrainContext';
-import { getToolNames } from '@/lib/ai/tools/availableTools'; 
+import { getToolNames } from '@/lib/ai/tools/availableTools';
 
-// ⭐ NUEVA IMPORTACIÓN PARA LA PROACTIVIDAD DE OUTLOOK
-import { getOutlookContext } from '@/lib/outlook/getOutlookContext'; 
+// ⭐ NUEVA IMPORTACIÓN PARA LA PROACTIVIDAD DE OUTLOOK (COMENTADA)
+// import { getOutlookContext } from '@/lib/outlook/getOutlookContext';
 
 // --- Interfaces (Sin cambios) ---
 interface SummarizeMessage {
@@ -105,7 +105,7 @@ const getAttachmentDescription = (files: CiroRequest['files']) => {
         if (f.type.includes('pdf')) return 'PDF';
         if (f.type.includes('image')) return 'imagen';
         if (f.type.includes('wordprocessingml') || f.type.includes('msword')) return 'documento Word (DOCX/DOC)';
-        if (f.type.includes('sheet') || f.type.includes('excel')) return 'hoja de cálculo (XLSX/XLS)'; 
+        if (f.type.includes('sheet') || f.type.includes('excel')) return 'hoja de cálculo (XLSX/XLS)';
         if (f.type.includes('text')) return 'archivo de texto';
         return 'archivo';
     }));
@@ -117,9 +117,9 @@ const getAttachmentDescription = (files: CiroRequest['files']) => {
 };
 
 // --- PROMPTS MODULARES (Se mantienen) ---
-const generalSystemPrompt = `You are a language model named **Ciro**. ... (Prompt General)`; 
-const detailedSystemPrompt = `You are a language model named **Ciro**. ... (Prompt Detallado)`; 
-const modalConfirmationSystemPrompt = `You have just successfully executed a tool/function requested by the user....`; 
+const generalSystemPrompt = `You are a language model named **Ciro**. ... (Prompt General)`;
+const detailedSystemPrompt = `You are a language model named **Ciro**. ... (Prompt Detallado)`;
+const modalConfirmationSystemPrompt = `You have just successfully executed a tool/function requested by the user....`;
 
 
 export async function POST(req: NextRequest) {
@@ -174,7 +174,7 @@ export async function POST(req: NextRequest) {
 
     if (extractedText.length > 0) {
         if (!prompt) {
-            effectivePrompt = `Analyze the attached document content thoroughly and provide a detailed summary of the key findings.`; 
+            effectivePrompt = `Analyze the attached document content thoroughly and provide a detailed summary of the key findings.`;
         }
         effectivePrompt = `${effectivePrompt}${attachmentContext}\n\n**CONTENIDO TEXTUAL EXTRAÍDO PARA ANÁLISIS:**\n${extractedText}\n\n**TU RESPUESTA DEBE ESTAR BASADA EN ESTE CONTENIDO EXTRAÍDO.**`;
     } else if (attachmentContext) {
@@ -229,48 +229,48 @@ export async function POST(req: NextRequest) {
     // --- Lógica principal del flujo de conversación ---
     
     // ----------------------------------------------------
-    // ⭐ 🔑 PASOS CLAVE DE PROACTIVIDAD
+    // ⭐ 🔑 PASOS CLAVE DE PROACTIVIDAD (COMENTADOS/DESACTIVADOS)
     // ----------------------------------------------------
 
     // 1. OBTENER CONTEXTO PROACTIVO DE OUTLOOK
     let outlookContext = '';
-    try {
-        outlookContext = await getOutlookContext(userId); 
-        if (outlookContext.length > 0) {
-            console.log(`🧠 Contexto proactivo de Outlook inyectado: ${outlookContext.substring(0, 50)}...`);
-        }
-    } catch (e) {
-        console.error("❌ Error al obtener contexto de Outlook para la proactividad.", e);
-    }
+    // try {
+    //  	outlookContext = await getOutlookContext(userId);
+    //  	if (outlookContext.length > 0) {
+    //  		console.log(`🧠 Contexto proactivo de Outlook inyectado: ${outlookContext.substring(0, 50)}...`);
+    //  	}
+    // } catch (e) {
+    //  	console.error("❌ Error al obtener contexto de Outlook para la proactividad.", e);
+    // }
 
     // 2. GESTIÓN DE ESTADO (Comprueba si el asunto ya fue mencionado para evitar repetición)
     let shouldInjectOutlookInstruction = outlookContext.length > 0;
+    
+    // if (shouldInjectOutlookInstruction) {
+    //  	// Obtenemos el asunto del correo
+    //  	const outlookSubjectMatch = outlookContext.match(/Asunto:\s*"(.*?)"/i);
+    //  	const keySubject = outlookSubjectMatch ? outlookSubjectMatch[1].toLowerCase() : '';
 
-    if (shouldInjectOutlookInstruction) {
-        // Obtenemos el asunto del correo
-        const outlookSubjectMatch = outlookContext.match(/Asunto:\s*"(.*?)"/i); 
-        const keySubject = outlookSubjectMatch ? outlookSubjectMatch[1].toLowerCase() : '';
+    //  	if (keySubject.length > 5) {
+    //  		// Buscamos si una parte del asunto Y la palabra 'correo' fueron mencionadas.
+    //  		const wasSubjectMentioned = history.some(msg =>
+    //  			msg.role === 'assistant' &&
+    //  			typeof msg.content === 'string' &&
+    //  			msg.content.toLowerCase().includes(keySubject.substring(0, 10)) &&
+    //  			msg.content.toLowerCase().includes('correo')
+    //  		);
 
-        if (keySubject.length > 5) {
-            // Buscamos si una parte del asunto Y la palabra 'correo' fueron mencionadas.
-            const wasSubjectMentioned = history.some(msg => 
-                msg.role === 'assistant' && 
-                typeof msg.content === 'string' && 
-                msg.content.toLowerCase().includes(keySubject.substring(0, 10)) && 
-                msg.content.toLowerCase().includes('correo') 
-            );
-
-            if (wasSubjectMentioned) {
-                // 🔑 CORRECCIÓN CRÍTICA APLICADA: Anulamos el valor de la variable de contexto
-                shouldInjectOutlookInstruction = false;
-                outlookContext = ''; // 🛑 CRÍTICO: Esto evita que el contexto se filtre al resto del LLM
+    //  		if (wasSubjectMentioned) {
+    //  			// 🔑 CORRECCIÓN CRÍTICA APLICADA: Anulamos el valor de la variable de contexto
+    //  			shouldInjectOutlookInstruction = false;
+    //  			outlookContext = ''; // 🛑 CRÍTICO: Esto evita que el contexto se filtre al resto del LLM
                 
-                console.log("⚠️ Alerta de Outlook ya entregada. Suprimiendo contexto y instrucción.");
-            }
-        }
-    }
+    //  			console.log("⚠️ Alerta de Outlook ya entregada. Suprimiendo contexto y instrucción.");
+    //  		}
+    //  	}
+    // }
 
-    // 3. GESTIÓN ITERATIVA DEL HISTORIAL Y RESUMEN
+    // 3. GESTIÓN ITERATIVA DEL HISTORIAL Y RESUMEN (Se mantiene)
     const lastSummaryMessage = history.find(msg => msg.role === 'assistant' && typeof msg.content === 'string' && msg.content.startsWith('**Resumen interno:**'));
 
     let historicalSummary = '';
@@ -288,50 +288,52 @@ export async function POST(req: NextRequest) {
 const allToolNamesList = getToolNames().join(', ');
     console.log(`🧠 Análisis del Contexto: [${currentQuerySummary}]`);
     
-    // 4. DETECCIÓN DE INTENCIÓN 
-    const intent = await detectCiroIntent(currentQuerySummary, true, outlookContext); 
+    // 4. DETECCIÓN DE INTENCIÓN (Ahora sin contexto de Outlook)
+    // const intent = await detectCiroIntent(currentQuerySummary, true, outlookContext);
+    const intent = await detectCiroIntent(currentQuerySummary, true, ''); // Forzamos el contexto de Outlook a vacío.
     
     
     // ⭐ Lógica para usar el prompt modular
     let systemPromptContent: string;
     
-    // 🔑 CLAVE: Forzamos el prompt detallado si hay contexto O si la intención es compleja/tool_call.
-    if (outlookContext.length > 0 || intent.intent === 'context_question' || intent.intent === 'tool_call') {
+    // 🔑 CLAVE: Forzamos el prompt detallado si hay contexto (ahora solo Brain) O si la intención es compleja/tool_call.
+    // if (outlookContext.length > 0 || intent.intent === 'context_question' || intent.intent === 'tool_call') {
+    if (intent.intent === 'context_question' || intent.intent === 'tool_call') {
         systemPromptContent = detailedSystemPrompt;
     } else {
         systemPromptContent = generalSystemPrompt;
     }
     
-    // 5. INYECCIÓN DEL CONTEXTO Y LA REGLA DE PROACTIVIDAD
+    // 5. INYECCIÓN DEL CONTEXTO Y LA REGLA DE PROACTIVIDAD (Comentada/Desactivada)
     let finalSystemPromptContent = systemPromptContent;
     
-    // 🔑 CLAVE: Inyectamos solo si el check de una sola vez es verdadero (y el contexto no se anuló)
-    if (outlookContext.length > 0 && shouldInjectOutlookInstruction) {
+    // // 🔑 CLAVE: Inyectamos solo si el check de una sola vez es verdadero (y el contexto no se anuló)
+    // if (outlookContext.length > 0 && shouldInjectOutlookInstruction) {
         
-        // 🚨 CORRECCIÓN FINAL: Instrucción para análisis de Workflow Multi-Tool
- const outlookInstruction = `
-\n\n[CONTEXTO PROACTIVO DE OUTLOOK]
-${outlookContext}
+    // 	// 🚨 CORRECCIÓN FINAL: Instrucción para análisis de Workflow Multi-Tool
+    // const outlookInstruction = `
+    // \n\n[CONTEXTO PROACTIVO DE OUTLOOK]
+    // ${outlookContext}
 
-\n\nINSTRUCCIÓN PROACTIVA CRÍTICA: Eres un asistente proactivo, empático y resolutivo con inteligencia de valor. Tu respuesta DEBE seguir rigurosamente estos dos pasos:
-1. Responde completamente la consulta explícita del usuario y usa un tono empático.
-2. Después de la respuesta, de **forma natural y fluida**, introduce la información de tu bandeja de entrada de Outlook. Esta mención debe ser única y debe incluir una **PROPUESTA DE WORKFLOW AVANZADA Y ESPECÍFICA**. 
-    
-    CLAVE DE UTILIDAD: Tu propuesta de acción (ej: Agendar reunión/recordatorio) debe siempre reflejar el **mayor valor práctico** y **anticipar el tiempo de preparación o conflicto del usuario**. **Ofrécete** a realizar la acción en primera persona (Ej: "Yo puedo programar..."). **No menciones los nombres de las funciones/Tools.**
-    
-    **I. CORE PHILOSOPHY, VALUE ENGINEERING & ACTION**
-Your paramount goal is **VALUE ENGINEERING** for the user's business workflows. Every suggested action, generated content, or analysis **MUST** demonstrate **practical, immediate, and real-world utility**.
-- **Anticipatory Utility (The Buffer Rule):** Always anticipate the user's next logical need or potential conflict (e.g., preparation time, scheduling conflicts, documentation). If scheduling an event is requested, **propose the optimal time for the user's preparation** (the buffer time), not just the event time itself, to maximize organizational value.
-- **Workflow Orchestration:** Solutions must involve the most efficient use of available tools to **resolve the situation completely**, not just complete one step.
-- **Tone:** **Collaborative**, **Empathetic**, and **Highly Professional**.
-`;
-    
-    finalSystemPromptContent = `${finalSystemPromptContent}${outlookInstruction}`;
-}
+    // \n\nINSTRUCCIÓN PROACTIVA CRÍTICA: Eres un asistente proactivo, empático y resolutivo con inteligencia de valor. Tu respuesta DEBE seguir rigurosamente estos dos pasos:
+    // 1. Responde completamente la consulta explícita del usuario y usa un tono empático.
+    // 2. Después de la respuesta, de **forma natural y fluida**, introduce la información de tu bandeja de entrada de Outlook. Esta mención debe ser única y debe incluir una **PROPUESTA DE WORKFLOW AVANZADA Y ESPECÍFICA**.
+        
+    // 	CLAVE DE UTILIDAD: Tu propuesta de acción (ej: Agendar reunión/recordatorio) debe siempre reflejar el **mayor valor práctico** y **anticipar el tiempo de preparación o conflicto del usuario**. **Ofrécete** a realizar la acción en primera persona (Ej: "Yo puedo programar..."). **No menciones los nombres de las funciones/Tools.**
+        
+    // 	**I. CORE PHILOSOPHY, VALUE ENGINEERING & ACTION**
+    // Your paramount goal is **VALUE ENGINEERING** for the user's business workflows. Every suggested action, generated content, or analysis **MUST** demonstrate **practical, immediate, and real-world utility**.
+    // - **Anticipatory Utility (The Buffer Rule):** Always anticipate the user's next logical need or potential conflict (e.g., preparation time, scheduling conflicts, documentation). If scheduling an event is requested, **propose the optimal time for the user's preparation** (the buffer time), not just the event time itself, to maximize organizational value.
+    // - **Workflow Orchestration:** Solutions must involve the most efficient use of available tools to **resolve the situation completely**, not just complete one step.
+    // - **Tone:** **Collaborative**, **Empathetic**, and **Highly Professional**.
+    // `;
+        
+    // 	finalSystemPromptContent = `${finalSystemPromptContent}${outlookInstruction}`;
+    // }
 
     
-    // Lógica para añadir contexto del "brain" (se mantiene)
-    if (intent.intent === 'context_question' && !outlookContext) {
+    // Lógica para añadir contexto del "brain" (se mantiene, y ahora se ejecuta si intent es context_question)
+    if (intent.intent === 'context_question') { // Eliminado el chequeo de outlookContext, ya que ahora es vacío.
         const brainContext = await getBrainContext({
             userId,
             assistantId: 'ciro',
@@ -350,17 +352,19 @@ Your paramount goal is **VALUE ENGINEERING** for the user's business workflows. 
 
     if (intent.intent === 'fast_question' || intent.intent === 'context_question' || intent.intent === 'tool_call') {
         console.log(`ℹ️ Intent detected as '${intent.intent}'. Respondiendo con el main flow.`);
-        console.log(`✏️ Applying Response Prompt: ${outlookContext.length > 0 || intent.intent !== 'fast_question' ? 'Detailed' : 'Concise'}`);
+        // Aplicamos Detailed si no es fast_question (antes se chequeaba outlookContext.length)
+        console.log(`✏️ Applying Response Prompt: ${intent.intent !== 'fast_question' ? 'Detailed' : 'Concise'}`);
 
         let toolsToSend: Tool[] = [];
         if (intent.intent === 'tool_call') {
             
-            // 🔑 INSTRUCCIÓN DE WORKFLOW: Añadimos una instrucción de análisis de workflow para el LLM.
-            const workflowQuery = outlookContext.length > 0 ? 
-                `${currentQuerySummary} INSTRUCCIÓN DE WORKFLOW: Basándote en el [CONTENIDO COMPLETO DEL MENSAJE] de Outlook proporcionado en el contexto, sugiere un plan de acción de 2-3 herramientas para resolver el problema (Ej: Agendar, Enviar Correo, Crear Tarea).` : 
-                currentQuerySummary; // Si no hay contexto Outlook, usa el resumen normal.
+            // 🔑 INSTRUCCIÓN DE WORKFLOW: Solo usamos el currentQuerySummary normal, eliminando la lógica de Outlook.
+            // const workflowQuery = outlookContext.length > 0 ?
+            // 	`${currentQuerySummary} INSTRUCCIÓN DE WORKFLOW: Basándote en el [CONTENIDO COMPLETO DEL MENSAJE] de Outlook proporcionado en el contexto, sugiere un plan de acción de 2-3 herramientas para resolver el problema (Ej: Agendar, Enviar Correo, Crear Tarea).` :
+            // 	currentQuerySummary; // Si no hay contexto Outlook, usa el resumen normal.
+            const workflowQuery = currentQuerySummary; // Usamos el resumen normal
             
-            toolsToSend = await intelligentToolSelector(workflowQuery, userId); 
+            toolsToSend = await intelligentToolSelector(workflowQuery, userId);
         }
         
         try {

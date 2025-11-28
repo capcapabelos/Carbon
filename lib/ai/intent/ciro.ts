@@ -17,9 +17,9 @@ async function classifyIntentWithAI(prompt: string, outlookContext: string): Pro
         Analyze the following user query, which may be in any language (English, Spanish, Russian, etc.), AND the provided Outlook Context. Classify the overall intent into one of the three categories below.
 
         Categories:
-        1. 'tool_call': The user wants an action to be performed, such as sending an email, uploading a file, creating a plan, Generate structured output, verify connection, accessing real-time or external information (e.g., Google search), or listing data that requires a defined function.
+        1. 'tool_call': The user wants an action to be performed, such as sending an email, uploading a file, generating a post, Generate structured output, verify connection, accessing real-time or external information (e.g., Google search), or listing data that requires a defined function.
         2. 'fast_question': The user has a simple, direct question that does not require complex analysis, context, or external knowledge (e.g., greetings, simple definitions, quick facts).
-        3. 'context_question': The user has a complex, ambiguous, or analytical question, or a request that requires gathering context from the history, knowledge base, or detailed, elaborated reasoning. This includes complex content generation.
+        3. 'context_question': The user has a complex, ambiguous, or analytical question, or a request that requires gathering context from the history, knowledge base, or detailed, elaborated reasoning. 
 
         Respond **ONLY** with the category name (tool_call, fast_question, or context_question), with no explanations or additional text.
 
