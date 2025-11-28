@@ -12,6 +12,21 @@ import { ExpressAdapter } from '@bull-board/express';
 import { getAllQueues } from '@/lib/queues/definitions';
 import { apiLogger } from '@/lib/logger';
 
+// --- Corrección Aplicada: Definición del Contexto de Ruta ---
+
+/**
+ * Define la estructura del objeto de contexto para rutas dinámicas.
+ * Requerido para rutas catch-all como [[...path]].
+ */
+interface RouteContext {
+  params: {
+    // La clave 'path' debe coincidir con el nombre de la ruta dinámica
+    path?: string[]; 
+  };
+}
+
+// -------------------------------------------------------------
+
 // Create Express adapter for Bull Board
 const serverAdapter = new ExpressAdapter();
 serverAdapter.setBasePath('/api/admin/queues');
@@ -60,7 +75,7 @@ function isAuthenticated(req: NextRequest): boolean {
  */
 export async function GET(
   req: NextRequest,
-  { params }: { params: { path?: string[] } }
+  context: RouteContext // <--- CORRECCIÓN: Uso de la interfaz explícita
 ) {
   try {
     // Check authentication
@@ -75,7 +90,8 @@ export async function GET(
     initializeBullBoard();
 
     // Get the path segments
-    const path = params.path ? params.path.join('/') : '';
+    // Accedemos a los parámetros a través del objeto context
+    const path = context.params.path ? context.params.path.join('/') : '';
     const fullPath = `/api/admin/queues${path ? `/${path}` : ''}`;
 
     apiLogger.debug({ path: fullPath }, 'Bull Board request');
