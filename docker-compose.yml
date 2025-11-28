@@ -1,0 +1,147 @@
+# # Docker Compose Configuration for StorelyAI
+# # Redis and supporting services for webhook processing
+
+# version: '3.8'
+
+# services:
+#   # Redis - Queue and Cache
+#   redis:
+#     image: redis:7-alpine
+#     container_name: storelyai-redis
+#     ports:
+#       - "${REDIS_PORT:-6379}:6379"
+#     command: >
+#       redis-server
+#       --appendonly yes
+#       --appendfsync everysec
+#       --maxmemory 512mb
+#       --maxmemory-policy allkeys-lru
+#       ${REDIS_PASSWORD:+--requirepass $REDIS_PASSWORD}
+#     volumes:
+#       - redis-data:/data
+#     healthcheck:
+#       test: ["CMD", "redis-cli", "ping"]
+#       interval: 10s
+#       timeout: 3s
+#       retries: 3
+#     restart: unless-stopped
+#     networks:
+#       - storelyai-network
+
+#   # Redis Commander - Redis GUI (optional)
+#   redis-commander:
+#     image: ghcr.io/joeferner/redis-commander:latest
+#     container_name: storelyai-redis-commander
+#     environment:
+#       - REDIS_HOSTS=local:redis:6379${REDIS_PASSWORD:+:$REDIS_PASSWORD}
+#     ports:
+#       - "8081:8081"
+#     depends_on:
+#       - redis
+#     restart: unless-stopped
+#     networks:
+#       - storelyai-network
+
+#   # PostgreSQL - Main Database (if needed)
+#   # Uncomment if you want to run Postgres locally
+#   # postgres:
+#   #   image: postgres:15-alpine
+#   #   container_name: storelyai-postgres
+#   #   environment:
+#   #     POSTGRES_DB: ${POSTGRES_DB:-storelyai}
+#   #     POSTGRES_USER: ${POSTGRES_USER:-postgres}
+#   #     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+#   #   ports:
+#   #     - "${POSTGRES_PORT:-5432}:5432"
+#   #   volumes:
+#   #     - postgres-data:/var/lib/postgresql/data
+#   #   healthcheck:
+#   #     test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+#   #     interval: 10s
+#   #     timeout: 5s
+#   #     retries: 5
+#   #   restart: unless-stopped
+#   #   networks:
+#   #     - storelyai-network
+
+# volumes:
+#   redis-data:
+#     driver: local
+#   # postgres-data:
+#   #   driver: local
+
+# networks:
+#   storelyai-network:
+#     driver: bridge
+
+
+services:
+  redis:
+    image: redis:latest
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: always
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # Prometheus - Metrics Collection
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: storelyai-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+      - '--storage.tsdb.retention.time=30d'
+    restart: unless-stopped
+    depends_on:
+      - redis
+
+  # Grafana - Metrics Visualization
+  grafana:
+    image: grafana/grafana:latest
+    container_name: storelyai-grafana
+    ports:
+      - "3003:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana-dashboard.json:/etc/grafana/provisioning/dashboards/storelyai.json
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+
+  # Redis Exporter - Export Redis metrics to Prometheus (optional)
+  redis-exporter:
+    image: oliver006/redis_exporter:latest
+    container_name: storelyai-redis-exporter
+    ports:
+      - "9121:9121"
+    environment:
+      - REDIS_ADDR=redis:6379
+    restart: unless-stopped
+    depends_on:
+      - redis
+
+volumes:
+  redis_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local

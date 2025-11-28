@@ -1,0 +1,115 @@
+# Prometheus Alert Rules for StorelyAI Webhook System
+
+groups:
+  - name: webhook_alerts
+    interval: 30s
+    rules:
+      # High number of failed webhooks
+      - alert: HighWebhookFailureRate
+        expr: rate(webhook_processing_failures_total[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          component: webhooks
+        annotations:
+          summary: "High webhook failure rate detected"
+          description: "Webhook failure rate is {{ $value }} per second for source {{ $labels.source }}"
+
+      # Queue size growing
+      - alert: QueueSizeGrowing
+        expr: queue_size > 500
+        for: 10m
+        labels:
+          severity: warning
+          component: queue
+        annotations:
+          summary: "Queue size is growing"
+          description: "Queue {{ $labels.queue_name }} has {{ $value }} waiting jobs"
+
+      # Too many failed jobs
+      - alert: HighFailedJobCount
+        expr: queue_failed_jobs > 100
+        for: 5m
+        labels:
+          severity: critical
+          component: queue
+        annotations:
+          summary: "High number of failed jobs"
+          description: "Queue {{ $labels.queue_name }} has {{ $value }} failed jobs"
+
+      # Worker unhealthy
+      - alert: WorkerUnhealthy
+        expr: worker_health == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: worker
+        annotations:
+          summary: "Worker is unhealthy"
+          description: "Worker {{ $labels.worker_name }} for queue {{ $labels.queue_name }} is unhealthy"
+
+      # Redis connection issues
+      - alert: RedisConnectionErrors
+        expr: rate(redis_connection_errors_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: critical
+          component: redis
+        annotations:
+          summary: "Redis connection errors detected"
+          description: "Redis is experiencing connection errors: {{ $value }} errors per second"
+
+      # Slow webhook processing
+      - alert: SlowWebhookProcessing
+        expr: histogram_quantile(0.95, rate(webhook_processing_duration_seconds_bucket[5m])) > 30
+        for: 10m
+        labels:
+          severity: warning
+          component: webhooks
+        annotations:
+          summary: "Webhook processing is slow"
+          description: "95th percentile processing time is {{ $value }}s for {{ $labels.source }}"
+
+      # High job retry rate
+      - alert: HighJobRetryRate
+        expr: rate(job_retries_total[5m]) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+          component: queue
+        annotations:
+          summary: "High job retry rate"
+          description: "Job retry rate is {{ $value }} per second for queue {{ $labels.queue_name }}"
+
+      # Redis memory usage high
+      - alert: RedisMemoryHigh
+        expr: redis_memory_usage_bytes > 1073741824 # 1GB
+        for: 5m
+        labels:
+          severity: warning
+          component: redis
+        annotations:
+          summary: "Redis memory usage is high"
+          description: "Redis is using {{ $value | humanize }}B of memory"
+
+      # Long job waiting time
+      - alert: LongJobWaitingTime
+        expr: histogram_quantile(0.95, rate(job_waiting_time_seconds_bucket[5m])) > 300
+        for: 10m
+        labels:
+          severity: warning
+          component: queue
+        annotations:
+          summary: "Jobs waiting too long in queue"
+          description: "95th percentile waiting time is {{ $value }}s for queue {{ $labels.queue_name }}"
+
+      # Worker restarts frequent
+      - alert: FrequentWorkerRestarts
+        expr: rate(worker_restarts_total[10m]) > 0.1
+        for: 15m
+        labels:
+          severity: warning
+          component: worker
+        annotations:
+          summary: "Worker restarting frequently"
+          description: "Worker {{ $labels.worker_name }} is restarting at {{ $value }} per second"

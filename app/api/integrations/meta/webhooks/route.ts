@@ -2,6 +2,13 @@
 
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
+import { getMetaWebhooksQueue } from '@/lib/queues/definitions';
+import { webhookLogger } from '@/lib/logger';
+import {
+  recordWebhookReceived,
+  recordWebhookEnqueued,
+  recordEnqueueLatency,
+} from '@/lib/monitoring/metrics';
 
 // --- CONFIGURACIÓN DE NEXT.JS APP ROUTER ---
 export const dynamic = 'force-dynamic';
@@ -16,126 +23,211 @@ export const config = {
 const FACEBOOK_APP_SECRET = process.env.FACEBOOK_APP_SECRET;
 const FACEBOOK_VERIFY_TOKEN = process.env.FACEBOOK_WEBHOOK_VERIFY_TOKEN;
 
-// -------------------------------------------------------------
-// Función de procesamiento asíncrono
-// -------------------------------------------------------------
-function processFacebookWebhookAsync(eventData: any) {
-  const entry = eventData.entry ? eventData.entry[0] : null;
-  if (!entry) return;
-
-  const pageId = entry.id;
-  const eventType = entry.changes ? entry.changes[0]?.field :
-                    entry.messaging ? 'messages' :
-                    'N/A';
-
-  console.log(`[Facebook Processor] 🚀 INICIANDO Procesamiento Asíncrono: Tipo ${eventType} para Page ID: ${pageId}`);
-
-  if (eventType === 'messages') {
-    console.log(`💬 Nuevo Mensaje/DM. Disparando flujo de respuesta de Chatbot...`);
-  } else if (eventType === 'feed') {
-    console.log(`📣 Evento de Feed/Publicación detectado.`);
-  } else {
-    console.log(`ℹ️ Evento de tipo ${eventType} recibido.`);
-  }
-}
-
-// -------------------------------------------------------------
-// Verificación de firma
-// -------------------------------------------------------------
+/**
+ * Función CRÍTICA para verificar que la solicitud POST proviene realmente de Meta.
+ */
 function verifySignature(request: Request, body: Buffer): boolean {
-  const signature = request.headers.get('x-hub-signature-256');
+    const signature = request.headers.get('x-hub-signature-256');
+    
+    // 1. Verificar la existencia del secreto
+    if (!FACEBOOK_APP_SECRET || typeof FACEBOOK_APP_SECRET !== 'string') {
+        webhookLogger.error('CRÍTICO: FACEBOOK_APP_SECRET no está definido/es inválido.');
+        return false;
+    }
+    
+    if (!signature) {
+        webhookLogger.warn('Advertencia: Falta el encabezado X-Hub-Signature-256 (puede ser un reintento no seguro).');
+        return false;
+    }
 
-  if (!FACEBOOK_APP_SECRET) {
-    console.error('[Meta Security] CRÍTICO: FACEBOOK_APP_SECRET no definido.');
-    return false;
-  }
+    const [algorithm, hash] = signature.split('=');
+    if (algorithm !== 'sha256') {
+        webhookLogger.warn('Algoritmo de firma inválido.');
+        return false;
+    }
 
-  if (!signature) {
-    console.warn('[Meta Security] Falta el encabezado X-Hub-Signature-256.');
-    return false;
-  }
+    // 2. Generar el Hash local
+    try {
+        const hmac = crypto.createHmac('sha256', FACEBOOK_APP_SECRET);
+        hmac.update(body);
+        const expectedHash = hmac.digest('hex');
 
-  const [algorithm, hash] = signature.split('=');
-  if (algorithm !== 'sha256') {
-    console.warn('[Meta Security] Algoritmo de firma inválido.');
-    return false;
-  }
-
-  try {
-    const hmac = crypto.createHmac('sha256', FACEBOOK_APP_SECRET);
-    hmac.update(body);
-    const expectedHash = hmac.digest('hex');
-
-    if (expectedHash === hash) return true;
-
-    console.error(`[Meta Security] ❌ FALLO DE FIRMA: Hashes no coinciden.`);
-    console.error(`Local: ${expectedHash}, Recibido: ${hash}`);
-    return false;
-
-  } catch (e) {
-    console.error('[Meta Security] Error en crypto:', e);
-    return false;
-  }
+        // 3. Comparar
+        if (expectedHash === hash) {
+            return true;
+        } else {
+            webhookLogger.error('❌ FALLO DE FIRMA: Hashes no coinciden. Revisa tu FACEBOOK_APP_SECRET.');
+            return false;
+        }
+    } catch (e) {
+        webhookLogger.error({ error: e }, 'Error CRÍTICO en la librería crypto');
+        return false;
+    }
 }
 
 // -------------------------------------------------------------
 // GET: Verificación de URL
 // -------------------------------------------------------------
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
+    console.log('🔔 Meta webhook GET received (URL Verification) at:', new Date().toISOString());
+    
+    const { searchParams } = new URL(request.url);
+    
+    const mode = searchParams.get('hub.mode');
+    const token = searchParams.get('hub.verify_token');
+    const challenge = searchParams.get('hub.challenge');
+    
+    console.log('GET params:', { mode, token: token?.substring(0, 5) + '...', challenge });
 
-  const mode = searchParams.get('hub.mode');
-  const token = searchParams.get('hub.verify_token');
-  const challenge = searchParams.get('hub.challenge');
+    if (!FACEBOOK_VERIFY_TOKEN) {
+        webhookLogger.error('CRÍTICO: FACEBOOK_WEBHOOK_VERIFY_TOKEN no está definido.');
+        return NextResponse.json({ message: 'Internal Server Error: Missing verification token.' }, { status: 500 });
+    }
 
-  console.log('[Meta Webhook] GET recibido', { mode, token, challenge });
-
-  if (!FACEBOOK_VERIFY_TOKEN) {
-    console.error('[Meta Webhook] CRÍTICO: FACEBOOK_WEBHOOK_VERIFY_TOKEN no definido.');
-    return NextResponse.json({ message: 'Internal Server Error: Missing verification token.' }, { status: 500 });
-  }
-
-  if (mode === 'subscribe' && token === FACEBOOK_VERIFY_TOKEN) {
-    console.log('[Facebook Webhook] ✅ URL verificada exitosamente.');
-    return new NextResponse(challenge, { status: 200, headers: { 'Content-Type': 'text/plain' } });
-  } else {
-    console.warn(`[Facebook Webhook] ❌ Verificación fallida. Token ${token} vs ${FACEBOOK_VERIFY_TOKEN} o modo inválido: ${mode}`);
-    return NextResponse.json({ message: 'Verification failed. Invalid token or mode.' }, { status: 403 });
-  }
+    if (mode === 'subscribe' && token === FACEBOOK_VERIFY_TOKEN) {
+        console.log('✅ Meta URL verification successful');
+        webhookLogger.info('✅ URL verificada exitosamente.');
+        
+        // Record verification success
+        recordWebhookReceived('meta', 'verification', 'success');
+        
+        return new NextResponse(challenge, { status: 200, headers: { 'Content-Type': 'text/plain' } });
+    } else {
+        console.log('❌ Meta URL verification failed');
+        webhookLogger.warn({ token, mode }, `❌ Verificación fallida. Token inválido o modo inválido.`);
+        
+        // Record verification failure
+        recordWebhookReceived('meta', 'verification', 'failed');
+        
+        return NextResponse.json({ message: 'Verification failed. Invalid token or mode.' }, { status: 403 });
+    }
 }
 
 // -------------------------------------------------------------
 // POST: Procesamiento de eventos
 // -------------------------------------------------------------
 export async function POST(request: Request) {
-  console.log('--- 🟢 INICIANDO POST ---');
+    const requestStartTime = Date.now();
+    
+    console.log('🔔 Meta webhook POST received at:', new Date().toISOString());
+    
+    webhookLogger.info(
+        {
+            url: request.url,
+            headers: {
+                signature: request.headers.get('x-hub-signature-256'),
+                contentType: request.headers.get('content-type'),
+            },
+        },
+        'Meta webhook received'
+    );
 
-  // Log headers
-  console.log('Headers:', Object.fromEntries(request.headers.entries()));
+    // Necesitamos leer el cuerpo como Buffer (raw body) para verificar la firma
+    const rawBody = await request.clone().arrayBuffer();
+    const bodyBuffer = Buffer.from(rawBody);
 
-  // Leer cuerpo crudo
-  const rawBody = await request.clone().arrayBuffer();
-  const bodyBuffer = Buffer.from(rawBody);
+    // 1. VERIFICACIÓN DE SEGURIDAD (CRÍTICO)
+    if (!verifySignature(request, bodyBuffer)) {
+         console.log('❌ Meta webhook REJECTED - Signature verification failed');
+         webhookLogger.warn('🚨 Solicitud POST bloqueada debido a fallo en la verificación de firma.');
+         
+         // Record failed signature verification
+         recordWebhookReceived('meta', 'unknown', 'failed');
+         
+         // Si la firma es inválida, respondemos 403.
+         return new NextResponse(null, { status: 403 }); 
+    }
+    
+    console.log('✅ Meta webhook signature verified');
+    webhookLogger.debug('✅ Seguridad PASADA - Firma válida');
+    
+    try {
+        // 2. Parsear el cuerpo JSON
+        const data = JSON.parse(bodyBuffer.toString('utf8'));
+        
+        console.log('📦 Meta webhook data:', JSON.stringify(data, null, 2));
+        
+        webhookLogger.info(
+            {
+                object: data.object,
+                entryCount: data.entry?.length || 0,
+            },
+            'Meta webhook data parsed'
+        );
 
-  console.log('Body length:', bodyBuffer.length);
+        // 3. ENQUEUE EVENT FOR BACKGROUND PROCESSING
+        const queue = getMetaWebhooksQueue();
+        
+        const firstEntry = data.entry?.[0];
+        const pageId = firstEntry?.id || 'unknown';
+        const eventType = firstEntry?.changes
+            ? firstEntry.changes[0]?.field
+            : firstEntry?.messaging
+            ? 'messaging'
+            : 'unknown';
+        
+        // Record successful webhook receipt
+        recordWebhookReceived('meta', eventType, 'success');
+        
+        const enqueueStartTime = Date.now();
+        const job = await queue.add(
+            `meta-webhook-${eventType}`,
+            {
+                object: data.object,
+                entry: data.entry || [],
+                receivedAt: new Date().toISOString(),
+                headers: {
+                    signature: request.headers.get('x-hub-signature-256') || '',
+                },
+            },
+            {
+                jobId: `meta-${pageId}-${eventType}-${Date.now()}`,
+                attempts: 4,
+                backoff: {
+                    type: 'exponential',
+                    delay: 2000,
+                },
+                removeOnComplete: false, // Keep completed jobs for debugging
+                removeOnFail: false, // Keep failed jobs for debugging
+            }
+        );
+        
+        // Record enqueue latency
+        const enqueueLatency = Date.now() - enqueueStartTime;
+        recordEnqueueLatency('meta', enqueueLatency);
+        
+        // Record successful enqueue
+        recordWebhookEnqueued('meta', eventType);
 
-  // Verificar firma
-  if (!verifySignature(request, bodyBuffer)) {
-    console.warn("🚨 Firma inválida. POST bloqueado.");
-    return new NextResponse(null, { status: 403 });
-  }
+        console.log('✅ Meta webhook enqueued:', job.id, 'Event:', eventType);
+        webhookLogger.info(
+            {
+                jobId: job.id,
+                pageId,
+                eventType,
+                enqueueLatency,
+            },
+            'Meta webhook enqueued'
+        );
 
-  console.log('--- ✅ Seguridad PASADA ---');
+        // 4. Respuesta Rápida CRÍTICA
+        // Devolver 200 OK inmediatamente para evitar reintentos de Meta.
+        const responseTime = Date.now() - requestStartTime;
+        webhookLogger.info({ responseTime }, 'Responding 200 OK');
+        return new NextResponse(null, { status: 200 });
 
-  try {
-    const data = JSON.parse(bodyBuffer.toString('utf8'));
-    console.log('[Meta Webhook] ✅ Evento Verificado Recibido:', JSON.stringify(data, null, 2));
-
-    processFacebookWebhookAsync(data);
-
-    return new NextResponse(null, { status: 200 });
-  } catch (error) {
-    console.error('[Meta Webhook] ⚠️ Error al procesar evento:', error);
-    return new NextResponse(null, { status: 200 });
-  }
+    } catch (error) {
+        const responseTime = Date.now() - requestStartTime;
+        
+        webhookLogger.error(
+            {
+                error: error instanceof Error ? error.message : String(error),
+                responseTime,
+            },
+            'Error handling Meta webhook'
+        );
+        
+        // CRÍTICO: Siempre devolver 200 para evitar loops de reintento.
+        return new NextResponse(null, { status: 200 });
+    }
 }

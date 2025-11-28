@@ -1,74 +1,126 @@
 // app/api/integrations/shopify/webhooks/listener/route.ts
-import { NextResponse } from 'next/server'
-import crypto from 'crypto'
 
-const SHOPIFY_SECRET = process.env.SHOPIFY_API_SECRET || ''
-
-/**
- * 🧠 Shopify firma el body EXACTO en bytes (no el string convertido)
- * Por eso usamos getReader() para reconstruir el raw body tal cual.
- */
-async function readRawBody(request: Request): Promise<Buffer> {
-  const reader = request.body?.getReader()
-  const chunks: Uint8Array[] = []
-
-  if (!reader) return Buffer.from('')
-
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    if (value) chunks.push(value)
-  }
-
-  return Buffer.concat(chunks)
-}
+import { NextResponse, type NextRequest } from 'next/server';
+import { verifyShopifyWebhook } from '@/lib/webhooks/security/shopify/security'; 
+import { getShopifyWebhooksQueue } from '@/lib/queues/definitions';
+import { webhookLogger } from '@/lib/logger';
+import {
+  recordWebhookReceived,
+  recordWebhookEnqueued,
+  recordEnqueueLatency,
+} from '@/lib/monitoring/metrics';
 
 /**
- * 🔐 Verifica la firma del webhook
+ * Endpoint del Webhook Listener de Shopify.
+ * Enqueues webhooks for background processing with BullMQ
  */
-function verifyShopifySignature(rawBody: Buffer, hmacHeader: string | null): boolean {
-  if (!SHOPIFY_SECRET || !hmacHeader) return false
+export async function POST(request: NextRequest) {
+    const startTime = Date.now();
+    
+    try {
+        const shopDomain = request.headers.get('x-shopify-shop-domain') || 'unknown-shop';
+        const topic = request.headers.get('x-shopify-topic') || 'unknown-topic';
+        const webhookId = request.headers.get('x-shopify-webhook-id') || `${Date.now()}`;
+        const hmacHeader = request.headers.get('x-shopify-hmac-sha256');
+        
+        // Read body as text for HMAC verification
+        const bodyText = await request.text();
 
-  const digest = crypto
-    .createHmac('sha256', SHOPIFY_SECRET)
-    .update(rawBody)
-    .digest('base64')
+        webhookLogger.info(
+            {
+                topic,
+                shopDomain,
+                webhookId,
+                bodyLength: bodyText.length,
+            },
+            'Shopify webhook received'
+        );
 
-  try {
-    return crypto.timingSafeEqual(Buffer.from(digest), Buffer.from(hmacHeader))
-  } catch {
-    return false
-  }
+        // HMAC Verification
+        if (!verifyShopifyWebhook(request, bodyText)) {
+            webhookLogger.warn(
+                { topic, shopDomain },
+                'Invalid HMAC signature'
+            );
+            
+            // Record failed webhook
+            recordWebhookReceived('shopify', topic, 'failed');
+            
+            return new NextResponse('Invalid signature', { status: 401 });
+        }
+
+        // Record successful webhook receipt
+        recordWebhookReceived('shopify', topic, 'success');
+
+        const body = JSON.parse(bodyText);
+
+        // Enqueue the webhook for background processing
+        const queue = getShopifyWebhooksQueue();
+        
+        const enqueueStartTime = Date.now();
+        const job = await queue.add(
+            `shopify-webhook-${topic}`,
+            {
+                topic: topic,
+                shopDomain: shopDomain,
+                webhookId: webhookId,
+                body,
+                receivedAt: new Date().toISOString(),
+                headers: {
+                    hmac: hmacHeader || '',
+                    shopDomain: shopDomain,
+                },
+            },
+            {
+                jobId: `shopify-${shopDomain}-${topic}-${webhookId}`,
+                attempts: 3,
+                backoff: {
+                    type: 'exponential',
+                    delay: 2000,
+                },
+                removeOnComplete: false, // Keep all completed jobs (for debugging)
+                removeOnFail: false, // Keep all failed jobs (for debugging)
+            }
+        );
+
+        const processingTime = Date.now() - startTime;
+        const enqueueTime = (Date.now() - enqueueStartTime) / 1000;
+        
+        // Record successful enqueue
+        recordWebhookEnqueued('shopify', topic);
+        recordEnqueueLatency('shopify', enqueueTime);
+        
+        webhookLogger.info(
+            {
+                jobId: job.id,
+                topic,
+                shopDomain,
+                processingTime,
+            },
+            'Shopify webhook enqueued'
+        );
+
+        return new NextResponse('Webhook received', { status: 200 });
+    } catch (error) {
+        const processingTime = Date.now() - startTime;
+        
+        // Record failed webhook
+        const topic = request.headers.get('x-shopify-topic') || 'unknown-topic';
+        recordWebhookReceived('shopify', topic, 'failed');
+        
+        webhookLogger.error(
+            {
+                error: error instanceof Error ? error.message : String(error),
+                processingTime,
+            },
+            'Error handling Shopify webhook'
+        );
+
+        // Return 200 to prevent Shopify from retrying immediately
+        return new NextResponse('Webhook received with errors', { status: 200 });
+    }
 }
 
-/**
- * 📬 Listener principal
- */
-export async function POST(request: Request) {
-  const shopDomain = request.headers.get('x-shopify-shop-domain') || 'unknown'
-  const topic = request.headers.get('x-shopify-topic') || 'unknown'
-  const hmacHeader = request.headers.get('x-shopify-hmac-sha256')
-
-  // Leer cuerpo RAW
-  const rawBody = await readRawBody(request)
-
-  // Verificar firma
-  const valid = verifyShopifySignature(rawBody, hmacHeader)
-  if (!valid) {
-    console.error(`❌ Firma inválida para ${shopDomain}, topic: ${topic}`)
-    return new NextResponse('Invalid signature', { status: 401 })
-  }
-
-  // Parsear JSON solo si la firma es válida
-  const data = JSON.parse(rawBody.toString('utf8'))
-
-  console.log(`✅ Webhook verificado: ${topic} de ${shopDomain}`)
-  console.log('Contenido:', data)
-
-  // Respuesta rápida
-  return new NextResponse(null, { status: 200 })
-}
-
-export async function GET() {
-  return NextResponse.json({ message: 'Use POST' }, { status: 405 })
+export async function GET() { 
+    return NextResponse.json({ message: 'Method not allowed (Use POST)' }, { status: 405 }); 
 }
