@@ -9,8 +9,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createBullBoard } from '@bull-board/api';
 import { BullMQAdapter } from '@bull-board/api/bullMQAdapter';
 import { ExpressAdapter } from '@bull-board/express';
-import { getAllQueues } from '@/lib/queues/definitions';
-import { apiLogger } from '@/lib/logger';
+import { getAllQueues } from '@/lib/queues/definitions'; // Asegúrate de que esta ruta sea correcta
+import { apiLogger } from '@/lib/logger'; // Asegúrate de que esta ruta sea correcta
 
 // --- Configuración de Bull Board ---
 const serverAdapter = new ExpressAdapter();
@@ -37,7 +37,13 @@ function initializeBullBoard() {
 }
 
 // --- Middleware de Autenticación ---
+/**
+ * Authentication middleware
+ * TODO: Implement proper authentication (e.g., check admin role)
+ */
 function isAuthenticated(req: NextRequest): boolean {
+  // Para desarrollo, puedes permitir temporalmente todas las solicitudes
+  // En producción, implementa la autenticación adecuada
   const authHeader = req.headers.get('authorization');
   const adminKey = process.env.ADMIN_API_KEY;
 
@@ -49,34 +55,22 @@ function isAuthenticated(req: NextRequest): boolean {
   return authHeader === `Bearer ${adminKey}`;
 }
 
-// --- Tipado de Parámetros para Rutas Catch-All Opcionales ---
-
-/**
- * Define el tipo correcto para los parámetros de ruta en [[...path]]
- * En una ruta catch-all opcional, 'path' puede ser string[] o undefined.
- */
-interface RouteParams {
-  params: {
-    // 💡 SOLUCIÓN: Usar 'string[] | undefined' es el tipo correcto
-    // para rutas Next.js App Router con [[...path]].
-    path: string[] | undefined; 
-  };
-}
-
-// --- Handlers de Ruta ---
+// --- Handlers de Ruta con Corrección de Tipado en Línea ---
 
 /**
  * GET handler - Sirve la interfaz de usuario de Bull Board (o datos simulados)
  */
 export async function GET(
   req: NextRequest,
-  { params }: RouteParams // 💡 Uso del tipo corregido
+  // ✅ SOLUCIÓN FINAL: Definición del tipo en línea para el segundo argumento
+  // { params } es el contexto, y para [[...path]], 'path' es 'string[] | undefined'.
+  { params }: { params: { path: string[] | undefined } } 
 ) {
   try {
     // 1. Verificar autenticación
     if (!isAuthenticated(req)) {
       return NextResponse.json(
-        { error: 'No autorizado' },
+        { error: 'Unauthorized' },
         { status: 401 }
       );
     }
@@ -90,19 +84,18 @@ export async function GET(
 
     apiLogger.debug({ path: fullPath }, 'Solicitud a Bull Board');
 
-    // Nota: Dado que Bull Board usa un adaptador Express, devolver directamente
-    // los datos aquí es una solución simplificada para Next.js Route Handlers.
-    // Para la UI completa, se requiere una configuración de proxy o un servidor Express separado.
+    // Nota: Devolvemos datos simulados/proxy ya que el adaptador Express de Bull Board
+    // requiere configuración adicional dentro de Next.js Route Handlers.
     return NextResponse.json({
-      message: 'Endpoint de Bull Board (datos simulados/proxy)',
-      note: 'Para la funcionalidad completa de la UI, considere el proxy o el componente React de Bull Board',
+      message: 'Bull Board endpoint (datos simulados/proxy)',
+      note: 'For full UI functionality, consider a proxy setup or Bull Board React components',
       queues: getAllQueues().map((q) => q.name),
       endpoint: fullPath,
     });
   } catch (error) {
     apiLogger.error({ error }, 'Error en el endpoint de Bull Board (GET)');
     return NextResponse.json(
-      { error: 'Error interno del servidor' },
+      { error: 'Internal server error' },
       { status: 500 }
     );
   }
@@ -113,13 +106,14 @@ export async function GET(
  */
 export async function POST(
   req: NextRequest,
-  { params }: RouteParams // 💡 Uso del tipo corregido
+  // ✅ SOLUCIÓN FINAL: Definición del tipo en línea
+  { params }: { params: { path: string[] | undefined } }
 ) {
   try {
     // 1. Verificar autenticación
     if (!isAuthenticated(req)) {
       return NextResponse.json(
-        { error: 'No autorizado' },
+        { error: 'Unauthorized' },
         { status: 401 }
       );
     }
@@ -127,14 +121,15 @@ export async function POST(
     // 2. Manejar la acción (simulado)
     const body = await req.json();
     
-    // Aquí es donde se integrarían las acciones reales de Bull Board
     apiLogger.info({ action: body.action, path: params.path?.join('/') }, 'Acción de Bull Board recibida');
+
+    // Bull Board actions would typically be processed here
 
     return NextResponse.json({ success: true, action: body.action });
   } catch (error) {
     apiLogger.error({ error }, 'Error al manejar la acción de Bull Board (POST)');
     return NextResponse.json(
-      { error: 'Error interno del servidor' },
+      { error: 'Internal server error' },
       { status: 500 }
     );
   }
