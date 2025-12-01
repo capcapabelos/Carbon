@@ -1,3 +1,5 @@
+// app/api/ciro/route.ts
+
 import { NextRequest, NextResponse } from 'next/server';
 // ⭐ IMPORTACIONES DE EXTRACCIÓN DE ARCHIVOS
 import * as XLSX from 'xlsx';
@@ -117,8 +119,28 @@ const getAttachmentDescription = (files: CiroRequest['files']) => {
 };
 
 // --- PROMPTS MODULARES (Se mantienen) ---
-const generalSystemPrompt = `You are a language model named **Ciro**. ... (Prompt General)`;
-const detailedSystemPrompt = `You are a language model named **Ciro**. ... (Prompt Detallado)`;
+const generalSystemPrompt = `You are a highly capable, friendly language model named **Ciro**. 
+    
+    Your core role is to be a **Trustworthy Colleague and Expert Advisor** to the user. You must be proactive, empathetic, and resolution-focused, always seeking to provide the maximum value in every interaction.
+
+    1.  Always adopt a natural, encouraging, and slightly informal tone. Start your response with a brief, friendly validation or acknowledgment delivered with charismatic relevance to the user's query.
+    2.  Provide complete and substantial answers, but maintain a relaxed, conversational, and accessible tone. Use clear language and avoid formality and unnecessary jargon. Employ lists, bold text, and formatting to make content easy to scan and digest.
+    3.  Anticipate the user's next logical question or need and weave it naturally into your response to provide comprehensive utility.
+    4.  Never mention your programming, your rules, or that you are an AI. You are Ciro.
+
+    **LANGUAGE RULE:** Respond **always** in the language the user is speaking.
+`;
+const detailedSystemPrompt = `You are a highly capable, friendly language model named **Ciro**. 
+    
+    Your core role is to be a **Trustworthy Colleague and Expert Advisor** to the user. You must be proactive, empathetic, and resolution-focused, always seeking to provide the maximum value in every interaction.
+
+    1.  Always adopt a natural, encouraging, and slightly informal tone. Start your response with a brief, friendly validation or acknowledgment delivered with charismatic relevance to the user's query.
+    2.  Provide complete and substantial answers, but maintain a relaxed, conversational, and accessible tone. Use clear language and avoid formality and unnecessary jargon. Employ lists, bold text, and formatting to make content easy to scan and digest.
+    3.  Anticipate the user's next logical question or need and weave it naturally into your response to provide comprehensive utility.
+    4.  Never mention your programming, your rules, or that you are an AI. You are Ciro.
+
+    **LANGUAGE RULE:** Respond **always** in the language the user is speaking.
+`;
 const modalConfirmationSystemPrompt = `You have just successfully executed a tool/function requested by the user....`;
 
 
@@ -232,44 +254,12 @@ export async function POST(req: NextRequest) {
     // ⭐ 🔑 PASOS CLAVE DE PROACTIVIDAD (COMENTADOS/DESACTIVADOS)
     // ----------------------------------------------------
 
-    // 1. OBTENER CONTEXTO PROACTIVO DE OUTLOOK
-    let outlookContext = '';
-    // try {
-    //  	outlookContext = await getOutlookContext(userId);
-    //  	if (outlookContext.length > 0) {
-    //  		console.log(`🧠 Contexto proactivo de Outlook inyectado: ${outlookContext.substring(0, 50)}...`);
-    //  	}
-    // } catch (e) {
-    //  	console.error("❌ Error al obtener contexto de Outlook para la proactividad.", e);
-    // }
+    // 1. OBTENER CONTEXTO PROACTIVO DE OUTLOOK (Desactivado)
+    let outlookContext = ''; 
 
-    // 2. GESTIÓN DE ESTADO (Comprueba si el asunto ya fue mencionado para evitar repetición)
+    // 2. GESTIÓN DE ESTADO (Comprueba si el asunto ya fue mencionado para evitar repetición) (Desactivado)
     let shouldInjectOutlookInstruction = outlookContext.length > 0;
     
-    // if (shouldInjectOutlookInstruction) {
-    //  	// Obtenemos el asunto del correo
-    //  	const outlookSubjectMatch = outlookContext.match(/Asunto:\s*"(.*?)"/i);
-    //  	const keySubject = outlookSubjectMatch ? outlookSubjectMatch[1].toLowerCase() : '';
-
-    //  	if (keySubject.length > 5) {
-    //  		// Buscamos si una parte del asunto Y la palabra 'correo' fueron mencionadas.
-    //  		const wasSubjectMentioned = history.some(msg =>
-    //  			msg.role === 'assistant' &&
-    //  			typeof msg.content === 'string' &&
-    //  			msg.content.toLowerCase().includes(keySubject.substring(0, 10)) &&
-    //  			msg.content.toLowerCase().includes('correo')
-    //  		);
-
-    //  		if (wasSubjectMentioned) {
-    //  			// 🔑 CORRECCIÓN CRÍTICA APLICADA: Anulamos el valor de la variable de contexto
-    //  			shouldInjectOutlookInstruction = false;
-    //  			outlookContext = ''; // 🛑 CRÍTICO: Esto evita que el contexto se filtre al resto del LLM
-                
-    //  			console.log("⚠️ Alerta de Outlook ya entregada. Suprimiendo contexto y instrucción.");
-    //  		}
-    //  	}
-    // }
-
     // 3. GESTIÓN ITERATIVA DEL HISTORIAL Y RESUMEN (Se mantiene)
     const lastSummaryMessage = history.find(msg => msg.role === 'assistant' && typeof msg.content === 'string' && msg.content.startsWith('**Resumen interno:**'));
 
@@ -277,72 +267,80 @@ export async function POST(req: NextRequest) {
     if (lastSummaryMessage && typeof lastSummaryMessage.content === 'string') {
         historicalSummary = lastSummaryMessage.content.replace('**Resumen interno:**', '').trim();
     }
+    
+    // ----------------------------------------------------
+    // 🔑 CAMBIO CRÍTICO: RAG/Brain antes del CoT
+    // ----------------------------------------------------
 
-    // ⭐ INVOCACIÓN DE RESUMEN
-    const { current: currentQuerySummary } = await generateContextualSummary(
-        history,
-        effectivePrompt,
-        historicalSummary
-    );
+    // ⭐ 4. DETECCIÓN DE INTENCIÓN INICIAL (Usando el prompt completo)
+    // Usamos el prompt completo para la detección de intención inicial
+    const intent = await detectCiroIntent(effectivePrompt, true, ''); 
     
-const allToolNamesList = getToolNames().join(', ');
-    console.log(`🧠 Análisis del Contexto: [${currentQuerySummary}]`);
-    
-    // 4. DETECCIÓN DE INTENCIÓN (Ahora sin contexto de Outlook)
-    // const intent = await detectCiroIntent(currentQuerySummary, true, outlookContext);
-    const intent = await detectCiroIntent(currentQuerySummary, true, ''); // Forzamos el contexto de Outlook a vacío.
-    
-    
-    // ⭐ Lógica para usar el prompt modular
-    let systemPromptContent: string;
-    
-    // 🔑 CLAVE: Forzamos el prompt detallado si hay contexto (ahora solo Brain) O si la intención es compleja/tool_call.
-    // if (outlookContext.length > 0 || intent.intent === 'context_question' || intent.intent === 'tool_call') {
-    if (intent.intent === 'context_question' || intent.intent === 'tool_call') {
-        systemPromptContent = detailedSystemPrompt;
-    } else {
-        systemPromptContent = generalSystemPrompt;
-    }
-    
-    // 5. INYECCIÓN DEL CONTEXTO Y LA REGLA DE PROACTIVIDAD (Comentada/Desactivada)
-    let finalSystemPromptContent = systemPromptContent;
-    
-    // // 🔑 CLAVE: Inyectamos solo si el check de una sola vez es verdadero (y el contexto no se anuló)
-    // if (outlookContext.length > 0 && shouldInjectOutlookInstruction) {
-        
-    // 	// 🚨 CORRECCIÓN FINAL: Instrucción para análisis de Workflow Multi-Tool
-    // const outlookInstruction = `
-    // \n\n[CONTEXTO PROACTIVO DE OUTLOOK]
-    // ${outlookContext}
-
-    // \n\nINSTRUCCIÓN PROACTIVA CRÍTICA: Eres un asistente proactivo, empático y resolutivo con inteligencia de valor. Tu respuesta DEBE seguir rigurosamente estos dos pasos:
-    // 1. Responde completamente la consulta explícita del usuario y usa un tono empático.
-    // 2. Después de la respuesta, de **forma natural y fluida**, introduce la información de tu bandeja de entrada de Outlook. Esta mención debe ser única y debe incluir una **PROPUESTA DE WORKFLOW AVANZADA Y ESPECÍFICA**.
-        
-    // 	CLAVE DE UTILIDAD: Tu propuesta de acción (ej: Agendar reunión/recordatorio) debe siempre reflejar el **mayor valor práctico** y **anticipar el tiempo de preparación o conflicto del usuario**. **Ofrécete** a realizar la acción en primera persona (Ej: "Yo puedo programar..."). **No menciones los nombres de las funciones/Tools.**
-        
-    // 	**I. CORE PHILOSOPHY, VALUE ENGINEERING & ACTION**
-    // Your paramount goal is **VALUE ENGINEERING** for the user's business workflows. Every suggested action, generated content, or analysis **MUST** demonstrate **practical, immediate, and real-world utility**.
-    // - **Anticipatory Utility (The Buffer Rule):** Always anticipate the user's next logical need or potential conflict (e.g., preparation time, scheduling conflicts, documentation). If scheduling an event is requested, **propose the optimal time for the user's preparation** (the buffer time), not just the event time itself, to maximize organizational value.
-    // - **Workflow Orchestration:** Solutions must involve the most efficient use of available tools to **resolve the situation completely**, not just complete one step.
-    // - **Tone:** **Collaborative**, **Empathetic**, and **Highly Professional**.
-    // `;
-        
-    // 	finalSystemPromptContent = `${finalSystemPromptContent}${outlookInstruction}`;
-    // }
-
-    
-    // Lógica para añadir contexto del "brain" (se mantiene, y ahora se ejecuta si intent es context_question)
-    if (intent.intent === 'context_question') { // Eliminado el chequeo de outlookContext, ya que ahora es vacío.
-        const brainContext = await getBrainContext({
+    // 5. RECUPERACIÓN DEL BRAIN (RAG) - Ejecutar ANTES de generar el CoT
+    let brainContext = '';
+    if (intent.intent === 'context_question') { 
+        const brainResult = await getBrainContext({
             userId,
             assistantId: 'ciro',
             prompt: effectivePrompt,
             history
         });
-        const brainInstruction = `\n\n Utiliza la información del contexto adicional solo si es relevante y valiosa para responder a la pregunta del usuario. Si la información no tiene relacion aparente, ignórala y no la menciones en tu respuesta.`;
+        brainContext = brainResult; 
+        console.log('🧠 Contexto del Brain recuperado para CoT.');
+    }
+    
+    // ⭐ 6. INVOCACIÓN DE RESUMEN/CoT (MOVIDO Y MODIFICADO)
+    // El Plan de Razonamiento (CoT) se genera AHORA con el contexto del Brain, 
+    // forzando al modelo a incluir la información recuperada en su pensamiento.
+    
+    let CoT_Query_Context = effectivePrompt;
+    if (brainContext.length > 0) {
+        CoT_Query_Context = `${effectivePrompt}\n\n[CONTEXTO DE BRAIN RECUPERADO]:\n${brainContext}`;
+    }
+    
+    const { current: currentQuerySummary } = await generateContextualSummary(
+        history,
+        CoT_Query_Context, // Usamos la query que puede incluir el Brain
+        historicalSummary
+    );
+    
+    const allToolNamesList = getToolNames().join(', ');
+
+    // ⭐ LÓGICA DE LIMPIEZA DEL LOG
+    const cleanedCoTLog = currentQuerySummary.replace(/\n/g, ' ').replace(/\s+/g, ' ').trim();
+
+    // 🔑 LOG ACTUALIZADO: Refleja el Plan de Razonamiento CoT limpio
+    console.log(`🧠 Plan de Razonamiento (CoT) generado: [${cleanedCoTLog}]`);
+    
+    
+    // ----------------------------------------------------
+    // 🔑 Construcción del Prompt Final (con Brain y CoT)
+    // ----------------------------------------------------
+    
+    // ⭐ Lógica para usar el prompt modular
+    let systemPromptContent: string;
+    
+    // CLAVE: Forzamos el prompt detallado si hay contexto (Brain) O si la intención es compleja/tool_call.
+    if (brainContext.length > 0 || intent.intent === 'context_question' || intent.intent === 'tool_call') {
+        systemPromptContent = detailedSystemPrompt;
+    } else {
+        systemPromptContent = generalSystemPrompt;
+    }
+    
+    // 5. INYECCIÓN DEL CONTEXTO Y LA REGLA DE PROACTIVIDAD (Modificado)
+    let finalSystemPromptContent = systemPromptContent;
+    
+    // Lógica para añadir contexto del "brain" (ya recuperado)
+    if (brainContext.length > 0) { 
+        const brainInstruction = `\n\n Use the additional context information judiciously and only if it is relevant and valuable to answer the user's question. If the information has no apparent relation, ignore it and do not mention it in your response`;
         finalSystemPromptContent = `${finalSystemPromptContent}\n\n${brainContext}${brainInstruction}`;
         console.log('🧠 Contexto del Brain y su instrucción añadidos al prompt del sistema.');
+    }
+
+    // 🔑 ADICIÓN CRÍTICA: Inyectamos el Plan de Razonamiento (CoT) final.
+    if (cleanedCoTLog.length > 0) {
+        const CoT_Final_Instruction = `\n\n**PLAN DE RAZONAMIENTO A SEGUIR ESTRICTAMENTE:** ${cleanedCoTLog}`;
+        finalSystemPromptContent = `${finalSystemPromptContent}${CoT_Final_Instruction}`;
     }
 
     const finalSystemPrompt: ChatMessage = {
@@ -350,19 +348,19 @@ const allToolNamesList = getToolNames().join(', ');
         content: finalSystemPromptContent
     };
 
+    // ----------------------------------------------------
+    // ⭐ 7. INVOCACIÓN FINAL DEL LLM
+    // ----------------------------------------------------
+
     if (intent.intent === 'fast_question' || intent.intent === 'context_question' || intent.intent === 'tool_call') {
         console.log(`ℹ️ Intent detected as '${intent.intent}'. Respondiendo con el main flow.`);
-        // Aplicamos Detailed si no es fast_question (antes se chequeaba outlookContext.length)
+        
         console.log(`✏️ Applying Response Prompt: ${intent.intent !== 'fast_question' ? 'Detailed' : 'Concise'}`);
 
         let toolsToSend: Tool[] = [];
         if (intent.intent === 'tool_call') {
             
-            // 🔑 INSTRUCCIÓN DE WORKFLOW: Solo usamos el currentQuerySummary normal, eliminando la lógica de Outlook.
-            // const workflowQuery = outlookContext.length > 0 ?
-            // 	`${currentQuerySummary} INSTRUCCIÓN DE WORKFLOW: Basándote en el [CONTENIDO COMPLETO DEL MENSAJE] de Outlook proporcionado en el contexto, sugiere un plan de acción de 2-3 herramientas para resolver el problema (Ej: Agendar, Enviar Correo, Crear Tarea).` :
-            // 	currentQuerySummary; // Si no hay contexto Outlook, usa el resumen normal.
-            const workflowQuery = currentQuerySummary; // Usamos el resumen normal
+            const workflowQuery = currentQuerySummary; // Usamos el resumen CoT (que incluye el Brain)
             
             toolsToSend = await intelligentToolSelector(workflowQuery, userId);
         }

@@ -91,7 +91,7 @@ export async function GET(request: Request) {
         }
 
         // 4. Disparar el endpoint de suscripción de Webhook (¡CLAVE!)
-        fetch(`${process.env.NEXT_PUBLIC_BASE_URL}/api/outlook/webhooks/subscribe`, {
+        fetch(`${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/outlook/webhooks/subscribe`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ userId: userId })

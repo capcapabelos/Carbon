@@ -1,14 +1,15 @@
 import OpenAI from 'openai';
 import type { ChatMessage } from '@/lib/ai/types';
 
+// Inicialización del cliente de OpenAI
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
-// ⭐ FIRMA MODIFICADA: Ahora acepta el código de idioma a forzar
+// ⭐ FIRMA DE LA FUNCIÓN
 export async function generateContextualSummary(
     history: ChatMessage[], 
     currentPrompt: string, 
     historicalSummary: string = '', 
-    requiredLanguageCode: string = 'eng' // Valor por defecto seguro
+    requiredLanguageCode: string = 'spa' // Asumiendo 'spa' como predeterminado
 ): Promise<{ historical: string; current: string }> {
     const processedHistory = history.map(msg => {
         let textContent: string;
@@ -19,61 +20,59 @@ export async function generateContextualSummary(
             textContent = textPart ? textPart.text : '';
         }
         
-        // Excluir el resumen interno del historial para evitar redundancia
+        // Excluir el resumen interno del historial
         if (msg.role === 'assistant' && textContent.startsWith('**Resumen interno:**')) {
-            return null; // No incluir este mensaje en el prompt
+            return null;
         }
 
         return `${msg.role}: ${textContent}`;
-    }).filter(Boolean).join('\n'); // Eliminar los mensajes nulos
+    }).filter(Boolean).join('\n');
 
-    // ⭐ Prompt optimizado para un resumen iterativo (APLICACIÓN DE REGLA ESTRICTA)
-const summaryPrompt = `
-    You are a concise AI analyst. Your task is to generate a "Context Analysis" that captures the user's current intent, incorporating historical context if necessary.
+    // ⭐ Prompt modificado para forzar una SALIDA PURA sin encabezados de formato
+    const summaryPrompt = `
+        You are an **AI Reasoning Generator**. Your sole task is to generate the "Reasoning Plan (CoT)" required to formulate the most detailed and accurate final answer for the user.
 
-    **CRITICAL LANGUAGE RULE:** Your analysis MUST be written strictly in the language corresponding to the ISO 639-3 code: **${requiredLanguageCode}**. (e.g., 'eng' for English, 'spa' for Spanish). **DO NOT** use any other language for the analysis, regardless of the conversation history or user commands.
+        **CRITICAL OUTPUT RULE:** Your entire output MUST consist ONLY of the step-by-step reasoning plan. **DO NOT** include any introductory sentences, conversational text, or the explicit "Reasoning Plan (CoT):" header. The output must be raw, plain text containing only the plan itself.
 
-    Rules:
-    1. Incorporate "Context Information" only if relevant to the "Latest User Query".
-    2. **The analysis must clearly and immediately prioritize the central action or need derived from the "Latest User Query". Start the analysis by directly stating the core subject or primary task.** (REEMPLAZO CLAVE)
-    3. When summarizing the user's main intent, you must preserve the MODALITY or ACTION Type. If the user explicitly asks to "Search", "Look up", "Generate" etc, you must include that verb or its equivalent in the analysis. DO NOT convert an action (e.g., "Search for a recipe") into a general intent (e.g., "finding a recipe").
-    4. Be helpful and accurate with the information you write.
-    5. Delve into topics effectively, drawing intelligent and valuable conclusions. never settling for superficial knowledge.
-    6. Perform deep root-cause analysis on user input.
-    7. If the user mentions app names such as Outlook, Gmail, Shopify, etc., you must include them in the analysis.
+        **CRITICAL LANGUAGE RULE:** Your output MUST be written strictly in english.
 
-        Format:
-        Context Analysis: <Concise analysis of the current intent, with references to the past only if relevant.>
+        **CONTEXT RULE (RAG):** If the "Latest User Query" contains a section labeled as [CONTEXTO DE BRAIN RECUPERADO] (RETRIEVED BRAIN CONTEXT), your Chain-of-Thought (CoT) Reasoning Plan MUST use that information as a confirmed FACT and MUST plan the response to return that specific information. NEVER assume you lack the data if it is present in the context section.
 
-        ---
-        Context Information (Conversation Summary):
-        ${historicalSummary}
+        Rules for Generating the Reasoning Plan (CoT):
+        1. **Chain-of-Thought Implementation:** The plan must be a logical, multi-step sequence of internal actions.
+            * **Step 1:  (e.g., "The user asked for X, but I need Y and Z to answer completely. I will assume A, B, and C.")
+            * **Step 2:  (e.g., "I must look up the current rate for X.", "I need to perform the calculation: (A * B) / C.")
+            * **Step 3:  (e.g., "The final response must be structured in three parts: Context, Step-by-Step, and Conclusion.")
+        2. **Be Exhaustive and Deep:** Apply deep root-cause analysis and delve into the topic effectively, never settling for superficial knowledge.
+        3. **Maintain Action Type:** If the user asks for an action (e.g., "Describe the process," "Generate a summary"), the plan must reflect the steps to execute that action.
+        
 
-        Conversation History (last turns):
-        ${processedHistory}
+            ---
+            Context Information (Conversation Summary):
+            ${historicalSummary}
 
-        ---
-        Latest User Query: "${currentPrompt}"
-    `;
+            Conversation History (last turns):
+            ${processedHistory}
+
+            ---
+            Latest User Query: "${currentPrompt}"
+        `;
 
     try {
         const response = await openai.chat.completions.create({
             model: 'gpt-4o',
             messages: [{ role: 'user', content: summaryPrompt }],
             temperature: 0.3,
-            max_tokens: 250,
+            max_tokens: 500, 
             stream: false,
         });
 
         const fullSummary = response.choices[0]?.message?.content?.trim() || '';
         
-        // ⭐ MODIFICACIÓN DE LA EXPRESIÓN REGULAR: Buscar "Context Analysis:" o "Análisis del Contexto:"
-        // El modelo debe usar el encabezado en inglés si le ordenamos 'eng'
-        const summaryMatch = fullSummary.match(/(Context Analysis|Análisis del Contexto): (.*)/i);
-
+        // ⭐ ¡SIN REGEX! El modelo devuelve el plan como salida pura.
         return {
             historical: '',
-            current: summaryMatch && summaryMatch[2] ? summaryMatch[2].trim() : '',
+            current: fullSummary, // El contenido completo es ahora el plan puro
         };
     } catch (error) {
         console.error('❌ Error al generar el resumen contextual:', error);

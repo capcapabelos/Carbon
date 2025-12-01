@@ -5,9 +5,9 @@ import { verifyShopifyWebhook } from '@/lib/webhooks/security/shopify/security';
 import { getShopifyWebhooksQueue } from '@/lib/queues/definitions';
 import { webhookLogger } from '@/lib/logger';
 import {
-  recordWebhookReceived,
-  recordWebhookEnqueued,
-  recordEnqueueLatency,
+    recordWebhookReceived,
+    recordWebhookEnqueued,
+    recordEnqueueLatency,
 } from '@/lib/monitoring/metrics';
 
 /**
@@ -23,8 +23,8 @@ export async function POST(request: NextRequest) {
         const webhookId = request.headers.get('x-shopify-webhook-id') || `${Date.now()}`;
         const hmacHeader = request.headers.get('x-shopify-hmac-sha256');
         
-        // Read body as text for HMAC verification
-        const bodyText = await request.text();
+        // 🔑 PASO CRÍTICO: Leer el cuerpo como texto (RAW BODY) para la verificación HMAC
+        const bodyText = await request.text(); 
 
         webhookLogger.info(
             {
@@ -36,11 +36,11 @@ export async function POST(request: NextRequest) {
             'Shopify webhook received'
         );
 
-        // HMAC Verification
+        // HMAC Verification (usando el body en bruto)
         if (!verifyShopifyWebhook(request, bodyText)) {
             webhookLogger.warn(
-                { topic, shopDomain },
-                'Invalid HMAC signature'
+                { topic, shopDomain, hmacHeader },
+                'Invalid HMAC signature - Returning 401'
             );
             
             // Record failed webhook
@@ -52,6 +52,7 @@ export async function POST(request: NextRequest) {
         // Record successful webhook receipt
         recordWebhookReceived('shopify', topic, 'success');
 
+        // Solo parseamos el cuerpo DESPUÉS de la verificación
         const body = JSON.parse(bodyText);
 
         // Enqueue the webhook for background processing
@@ -116,7 +117,7 @@ export async function POST(request: NextRequest) {
             'Error handling Shopify webhook'
         );
 
-        // Return 200 to prevent Shopify from retrying immediately
+        // Return 200 to prevent Shopify from retrying immediately (buena práctica si el error no es de seguridad)
         return new NextResponse('Webhook received with errors', { status: 200 });
     }
 }

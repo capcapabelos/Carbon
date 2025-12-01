@@ -124,6 +124,7 @@
     "@types/slick-carousel": "^1.6.40",
     "@types/uuid": "^10.0.0",
     "autoprefixer": "^10.4.21",
+    "concurrently": "^9.2.1",
     "cross-env": "^7.0.3",
     "dotenv-cli": "^10.0.0",
     "express": "^5.1.0",

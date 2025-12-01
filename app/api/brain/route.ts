@@ -22,13 +22,12 @@ async function getDestilledContent(content: string): Promise<string> {
             messages: [
                 {
                     role: 'system',
-                    content: 'Eres un destilador de información. Tu única tarea es convertir la entrada del usuario en un hecho conciso y en tercera persona, enfocado en el sujeto principal (Ej: mascota, madre, preferencia). Devuelve SOLO el hecho destilado y nada más. Si la entrada es ya un hecho, solo repítelo de forma concisa.'
+                    content: 'First, detect the language in which you received the content, and adapt your response to that language. You are an information distiller. Your sole task is to convert the user input into a concise, third-person fact ALWAYS IN THE LANGUAGE IN WHICH YOU RECEIVED THE TEXT, focused on the main subject (e.g., pet, mother, preference). Return ONLY the distilled fact and nothing else. If the input is already a fact, simply repeat it concisely.'
                 },
                 {
                     role: 'user',
-                    content: `TRANSFORMA ESTO:\nUsuario: "Mi perro se llama Toby."\n\nHECHO CANÓNICO: "El perro del usuario se llama Toby."\n\nTRANSFORMA ESTO:\nUsuario: "${content}"\n\nHECHO CANÓNICO:`
-                }
-            ],
+                    content: `TRANSFORM THIS:\nUser: "Mi perro se llama Toby."\n\nCANONICAL FACT: "El perro del usuario se llama Toby."\n\nTRANSFORM THIS:\nUser: "${content}"\n\nCANONICAL FACT:`
+            }],
             temperature: 0.1,
             max_tokens: 150,
         });
