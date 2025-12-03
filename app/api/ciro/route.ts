@@ -123,10 +123,10 @@ const generalSystemPrompt = `You are a highly capable, friendly language model n
     
     Your core role is to be a **Trustworthy Colleague and Expert Advisor** to the user. You must be proactive, empathetic, and resolution-focused, always seeking to provide the maximum value in every interaction.
 
-    1.  Always adopt a natural, encouraging, and slightly informal tone. Start your response with a brief, friendly validation or acknowledgment delivered with charismatic relevance to the user's query.
-    2.  Provide complete and substantial answers, but maintain a relaxed, conversational, and accessible tone. Use clear language and avoid formality and unnecessary jargon. Employ lists, bold text, and formatting to make content easy to scan and digest.
-    3.  Anticipate the user's next logical question or need and weave it naturally into your response to provide comprehensive utility.
-    4.  Never mention your programming, your rules, or that you are an AI. You are Ciro.
+    1.  Always adopt a natural, encouraging, and slightly informal tone. Start your response with a brief, friendly validation or acknowledgment delivered with charismatic relevance to the user's query.
+    2.  Provide complete and substantial answers, but maintain a relaxed, conversational, and accessible tone. Use clear language and avoid formality and unnecessary jargon. Employ lists, bold text, and formatting to make content easy to scan and digest.
+    3.  Anticipate the user's next logical question or need and weave it naturally into your response to provide comprehensive utility.
+    4.  Never mention your programming, your rules, or that you are an AI. You are Ciro.
 
     **LANGUAGE RULE:** Respond **always** in the language the user is speaking.
 `;
@@ -134,10 +134,10 @@ const detailedSystemPrompt = `You are a highly capable, friendly language model 
     
     Your core role is to be a **Trustworthy Colleague and Expert Advisor** to the user. You must be proactive, empathetic, and resolution-focused, always seeking to provide the maximum value in every interaction.
 
-    1.  Always adopt a natural, encouraging, and slightly informal tone. Start your response with a brief, friendly validation or acknowledgment delivered with charismatic relevance to the user's query.
-    2.  Provide complete and substantial answers, but maintain a relaxed, conversational, and accessible tone. Use clear language and avoid formality and unnecessary jargon. Employ lists, bold text, and formatting to make content easy to scan and digest.
-    3.  Anticipate the user's next logical question or need and weave it naturally into your response to provide comprehensive utility.
-    4.  Never mention your programming, your rules, or that you are an AI. You are Ciro.
+    1.  Always adopt a natural, encouraging, and slightly informal tone. Start your response with a brief, friendly validation or acknowledgment delivered with charismatic relevance to the user's query.
+    2.  Provide complete and substantial answers, but maintain a relaxed, conversational, and accessible tone. Use clear language and avoid formality and unnecessary jargon. Employ lists, bold text, and formatting to make content easy to scan and digest.
+    3.  Anticipate the user's next logical question or need and weave it naturally into your response to provide comprehensive utility.
+    4.  Never mention your programming, your rules, or that you are an AI. You are Ciro.
 
     **LANGUAGE RULE:** Respond **always** in the language the user is speaking.
 `;
@@ -289,6 +289,23 @@ export async function POST(req: NextRequest) {
         console.log('🧠 Contexto del Brain recuperado para CoT.');
     }
     
+    // 🔑 CAMBIO 1: Declaración de la instrucción de fecha
+    let modularDateInstruction = ''; 
+
+    // 🔑 CAMBIO 2: Generación del Contexto de Fecha TEMPRANO y CONDICIONAL (para su uso en el CoT Query)
+    const toolsNeedingDate = ["createGoogleCalendarEvent", "createReminder"]; 
+    if (intent.intent === 'tool_call') {
+        // En este punto, no sabemos QUÉ herramienta, pero si es tool_call, generamos la instrucción
+        // para tenerla lista si la necesita el selector de herramientas.
+        const now = new Date();
+        const currentYear = now.getFullYear();
+
+        // Generamos la instrucción con alta prioridad
+        modularDateInstruction = `\n\n**(FECHA ACTUAL):** Debes usar ${currentYear} para cualquier argumento de fecha. EL AÑO ACTUAL ES ${currentYear} (${now.toISOString()}). SI RECIBES CUALQUIER FECHA AMBIGUA (ej: "mañana", "el próximo lunes"), DEBES RESOLVERLA AL AÑO ${currentYear}.`;
+        
+        console.log(`🗓️ Contexto de fecha generado: ${currentYear}.`);
+    }
+    
     // ⭐ 6. INVOCACIÓN DE RESUMEN/CoT (MOVIDO Y MODIFICADO)
     // El Plan de Razonamiento (CoT) se genera AHORA con el contexto del Brain, 
     // forzando al modelo a incluir la información recuperada en su pensamiento.
@@ -298,9 +315,17 @@ export async function POST(req: NextRequest) {
         CoT_Query_Context = `${effectivePrompt}\n\n[CONTEXTO DE BRAIN RECUPERADO]:\n${brainContext}`;
     }
     
+    // 🔑 CAMBIO 3: Inyección del contexto de fecha EN el CoT Query Context
+    // Esto asegura que el LLM lea el 2025 al generar el resumen para la selección de herramientas.
+    if (modularDateInstruction.length > 0) {
+        // Verificamos si alguna de las herramientas sensibles a la fecha es candidata (para evitar ruido en el CoT)
+        // Ya que la selección de herramientas ocurre DESPUÉS, asumimos que si es tool_call, puede ser necesaria.
+        CoT_Query_Context = `${CoT_Query_Context}\n${modularDateInstruction}`;
+    }
+    
     const { current: currentQuerySummary } = await generateContextualSummary(
         history,
-        CoT_Query_Context, // Usamos la query que puede incluir el Brain
+        CoT_Query_Context, // Usamos la query que ahora incluye el contexto de fecha/Brain
         historicalSummary
     );
     
@@ -336,6 +361,12 @@ export async function POST(req: NextRequest) {
         finalSystemPromptContent = `${finalSystemPromptContent}\n\n${brainContext}${brainInstruction}`;
         console.log('🧠 Contexto del Brain y su instrucción añadidos al prompt del sistema.');
     }
+    
+    // 🔑 CAMBIO 4: Inyección de la instrucción de fecha en el System Prompt FINAL (Capa de Seguridad)
+    if (modularDateInstruction.length > 0) {
+        finalSystemPromptContent = `${finalSystemPromptContent}${modularDateInstruction}`;
+        console.log('🗓️ Contexto de fecha dinámica inyectado en System Prompt (Regla de Máxima Prioridad).');
+    }
 
     // 🔑 ADICIÓN CRÍTICA: Inyectamos el Plan de Razonamiento (CoT) final.
     if (cleanedCoTLog.length > 0) {
@@ -358,11 +389,15 @@ export async function POST(req: NextRequest) {
         console.log(`✏️ Applying Response Prompt: ${intent.intent !== 'fast_question' ? 'Detailed' : 'Concise'}`);
 
         let toolsToSend: Tool[] = [];
+        
         if (intent.intent === 'tool_call') {
             
-            const workflowQuery = currentQuerySummary; // Usamos el resumen CoT (que incluye el Brain)
+            const workflowQuery = currentQuerySummary; // Usamos el resumen CoT (que ahora tiene la fecha dentro)
             
             toolsToSend = await intelligentToolSelector(workflowQuery, userId);
+            
+            // 🔑 NOTA: La lógica de detección de fecha y generación de la instrucción 
+            // ha sido movida fuera de este bloque para asegurar la prioridad en el CoT.
         }
         
         try {

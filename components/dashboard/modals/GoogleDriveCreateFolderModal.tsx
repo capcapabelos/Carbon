@@ -1,3 +1,5 @@
+'use client';
+
 import React, { useRef } from 'react';
 import Image from 'next/image';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -77,19 +79,27 @@ export default function GoogleDriveCreateFolderModal({
           <XCircle size={20} />
         </button>
 
-        {/* MODIFICACIÓN: Se reemplaza FolderPlus por el logo de Drive */}
-        <div className={styles.modalHeader} style={{ justifyContent: 'center', textAlign: 'center' }}>
-          {/* Contenedor con dimensiones explícitas y posición relativa para Image con 'fill' */}
-          <div style={{ position: 'relative', width: '32px', height: '32px', marginRight: '0.5rem' }}>
-              <Image
-                src={DRIVE_ICON_PATH}
-                alt="Google Drive Icon"
-                fill
-                style={{ objectFit: 'contain' }}
-                className={styles.headerIcon}
-                sizes="32px"
-            />
-          </div>
+        {/* 🚨 MODIFICACIÓN DEL ENCABEZADO PARA CENTRADO ELEGANTE Y TAMAÑO GRANDE 🚨 */}
+        <div 
+            className={styles.modalHeader} 
+            style={{ 
+              display: 'flex', 
+              flexDirection: 'column', // Apilar verticalmente icono y título
+              alignItems: 'center', // Centrado horizontal
+              justifyContent: 'center', 
+              textAlign: 'center',
+              paddingBottom: '1rem', // Añadir padding inferior para separación sutil
+            }}
+        >
+          {/* Uso directo de Image con width/height y margin-bottom para elegancia */}
+          <Image
+            src={DRIVE_ICON_PATH}
+            alt="Google Drive Icon"
+            width={48} // 👈 Aumentado a 48px
+            height={48} // 👈 Aumentado a 48px
+            className={styles.headerIcon}
+            style={{ marginBottom: '0.5rem' }} // Separación sutil
+          />
           <h2 className={styles.modalTitle}>{t('Crear carpeta')}</h2>
         </div>
 
@@ -97,11 +107,11 @@ export default function GoogleDriveCreateFolderModal({
         <div className={styles.detailsSection}>
           <p className={styles.detailItem}>
             <Folder size={16} className={styles.detailIcon} />
-            <strong>{t(' Nombre')}:</strong> {displayedFolderName} {/* ✅ CORRECCIÓN APLICADA AQUÍ */}
+            <strong>{t(' Nombre')}:</strong> {displayedFolderName}
           </p>
           <p className={styles.detailItem}>
             <Info size={16} className={styles.detailIcon} />
-            <strong>{t(' ID')}:</strong> {actionDetails.folder_id || t('No disponible')} {/* ✅ CORRECCIÓN DE ERRATA AQUÍ */}
+            <strong>{t(' ID')}:</strong> {actionDetails.folder_id || t('No disponible')}
           </p>
           <p className={styles.detailItem}>
             <Folder size={16} className={styles.detailIcon} />
@@ -141,53 +151,53 @@ export default function GoogleDriveCreateFolderModal({
         {/* Sección de acciones del modal (botones) MODIFICADA con estilos inline */}
         <div
             style={{
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'center',
-                gap: '1rem',
-                marginTop: '1.5rem',
-                minHeight: '46px'
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'center',
+              gap: '1rem',
+              marginTop: '1.5rem',
+              minHeight: '46px'
             }}
         >
-            {/* BOTÓN PRIMARIO: CONFIRMAR (Como SAVE) */}
-            <button
-                onClick={handleConfirm}
-                style={{
-                    padding: '0.75rem 1.5rem',
-                    background: saveButtonColor,
-                    color: '#ffffff',
-                    border: 'none',
-                    borderRadius: '0.5rem',
-                    cursor: 'pointer',
-                    transition: 'background 0.2s',
-                    minWidth: '120px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontWeight: '600',
-                    fontSize: '1rem',
-                }}
-            >
-                {t('Confirmar')}
-            </button>
+          {/* BOTÓN PRIMARIO: CONFIRMAR (Como SAVE) */}
+          <button
+            onClick={handleConfirm}
+            style={{
+              padding: '0.75rem 1.5rem',
+              background: saveButtonColor,
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: '0.5rem',
+              cursor: 'pointer',
+              transition: 'background 0.2s',
+              minWidth: '120px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontWeight: '600',
+              fontSize: '1rem',
+            }}
+          >
+            {t('Confirmar')}
+          </button>
 
-            {/* BOTÓN SECUNDARIO: CANCELAR (Como SKIP) */}
-            <button
-                onClick={onCancel}
-                style={{
-                    padding: '0.75rem 1.5rem',
-                    background: 'transparent',
-                    color: textColor,
-                    border: 'none',
-                    borderRadius: '0.5rem',
-                    cursor: 'pointer',
-                    transition: 'background 0.2s',
-                    fontWeight: '600',
-                    fontSize: '1rem',
-                }}
-            >
-                {t('Cancelar')}
-            </button>
+          {/* BOTÓN SECUNDARIO: CANCELAR (Como SKIP) */}
+          <button
+            onClick={onCancel}
+            style={{
+              padding: '0.75rem 1.5rem',
+              background: 'transparent',
+              color: textColor,
+              border: 'none',
+              borderRadius: '0.5rem',
+              cursor: 'pointer',
+              transition: 'background 0.2s',
+              fontWeight: '600',
+              fontSize: '1rem',
+            }}
+          >
+            {t('Cancelar')}
+          </button>
         </div>
       </div>
     </div>

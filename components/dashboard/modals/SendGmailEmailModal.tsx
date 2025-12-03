@@ -126,19 +126,27 @@ export default function SendGmailEmailModal({
                     <XCircle size={20} />
                 </button>
 
-                {/* MODIFICACIÓN: Centrar título y usar logo de Gmail */}
-                <div className={styles.modalHeader} style={{ justifyContent: 'center', textAlign: 'center' }}>
-                    {/* Contenedor con dimensiones explícitas y posición relativa para Image con 'fill' */}
-                    <div style={{ position: 'relative', width: '32px', height: '32px', marginRight: '0.5rem' }}>
-                        <Image 
-                            src={GMAIL_ICON_PATH} 
-                            alt="Icono de Gmail" 
-                            fill 
-                            style={{ objectFit: 'contain' }} 
-                            className={styles.headerIcon} 
-                            sizes="32px"
-                        />
-                    </div>
+                {/* 🚨 MODIFICACIÓN DEL ENCABEZADO PARA CENTRADO ELEGANTE Y TAMAÑO GRANDE 🚨 */}
+                <div 
+                    className={styles.modalHeader} 
+                    style={{ 
+                        display: 'flex', 
+                        flexDirection: 'column', // Apilar verticalmente icono y título
+                        alignItems: 'center', // Centrado horizontal
+                        justifyContent: 'center', 
+                        textAlign: 'center',
+                        paddingBottom: '1rem', // Añadir padding inferior para separación sutil
+                    }}
+                >
+                    {/* Uso directo de Image con width/height y margin-bottom para elegancia */}
+                    <Image 
+                        src={GMAIL_ICON_PATH} 
+                        alt="Icono de Gmail" 
+                        width={48} // 👈 Aumentado a 48px
+                        height={48} // 👈 Aumentado a 48px
+                        className={styles.headerIcon}
+                        style={{ marginBottom: '0.5rem' }} // Separación sutil
+                    />
                     <h2 className={styles.modalTitle}>{T_TITULO}</h2>
                 </div>
 

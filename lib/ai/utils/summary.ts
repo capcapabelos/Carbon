@@ -46,6 +46,7 @@ export async function generateContextualSummary(
         2. **Be Exhaustive and Deep:** Apply deep root-cause analysis and delve into the topic effectively, never settling for superficial knowledge.
         3. **Maintain Action Type:** If the user asks for an action (e.g., "Describe the process," "Generate a summary"), the plan must reflect the steps to execute that action.
         
+        
 
             ---
             Context Information (Conversation Summary):

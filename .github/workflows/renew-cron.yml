@@ -1,0 +1,32 @@
+name: Ejecutar Renovación Diaria de Suscripciones Outlook
+
+# 1. Definición del Disparador
+on:
+  schedule:
+    # Sintaxis cron: 'minuto hora dia_del_mes mes dia_de_la_semana'
+    # Ejecución: Todos los días a la 01:00 AM UTC.
+    # Es recomendable usar una hora poco concurrida para tareas de mantenimiento.
+    - cron: '0 1 * * *' 
+
+# Permite ejecutar el workflow manualmente desde la interfaz de GitHub (útil para debug)
+  workflow_dispatch: 
+
+jobs:
+  renew-subscriptions:
+    # El entorno de ejecución
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Llamada POST al Endpoint de Renovación de storely.ai
+        run: |
+          # El comando 'curl' realiza la petición HTTP al endpoint de Vercel.
+          # -X POST: Especifica el método POST.
+          # -H "X-Cron-Secret: ...": Pasa la clave secreta almacenada en GitHub Secrets.
+          # "https://...": La URL pública de tu endpoint de renovación.
+          curl -X POST \
+          -H "X-Cron-Secret: ${{ secrets.VERCEL_CRON_SECRET }}" \
+          "https://storely.ai/api/integrations/outlook/webhooks/renew-outlook"
+        
+        # Opcional: Define una variable de entorno para la URL si el código la necesitara.
+        env:
+          VERCEL_URL: https://storely.ai

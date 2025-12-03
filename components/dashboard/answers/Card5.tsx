@@ -100,7 +100,9 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
       transition={{ duration: 0.3 }}
       className={styles.modalContent}
       style={{
-        background: endCardColor, // Fondo base sólido para el card
+        // === SOLUCIÓN APLICADA AQUÍ ===
+        // Si NO es modo oscuro, el fondo es transparente, revelando el gradiente con zIndex: -1.
+        background: darkMode ? endCardColor : 'transparent', 
         color: textColor,
         padding: '2rem',
         paddingTop: '6rem',
