@@ -1,9 +1,9 @@
 import { NextResponse, NextRequest } from 'next/server';
-import { supabase } from '@/lib/token-db'; // Cliente Supabase para el lado del servidor (asumimos que usa Supabase Admin Key)
+import { supabase } from '@/lib/token-db'; // Cliente Supabase para el lado del servidor
 import { getAccessTokenForService } from '@/lib/oauth/tokenService'; // Función para JIT Refresh
 
 // --- Configuración de Renovación ---
-const RENEWAL_DAYS = 3; // Outlook permite máximo 3 días (4320 minutos)
+const RENEWAL_DAYS = 3; 
 const MS_IN_DAY = 24 * 60 * 60 * 1000;
 const GRAPH_SUBSCRIPTION_URL = 'https://graph.microsoft.com/v1.0/subscriptions';
 // --- Fin Configuración ---
@@ -11,9 +11,7 @@ const GRAPH_SUBSCRIPTION_URL = 'https://graph.microsoft.com/v1.0/subscriptions';
 
 /**
  * Función que realiza la renovación de la suscripción en Microsoft Graph.
- * @param subscriptionId ID de la suscripción de Graph a renovar.
- * @param accessToken Token de acceso válido y fresco.
- * @returns La nueva fecha de expiración.
+ * El ID de suscripción de Graph es el mismo que el ID de fila en Supabase (columna 'id').
  */
 async function renewSubscriptionInGraph(subscriptionId: string, accessToken: string): Promise<string> {
     // Calcula la nueva fecha de expiración, 3 días a partir de ahora.
@@ -21,7 +19,7 @@ async function renewSubscriptionInGraph(subscriptionId: string, accessToken: str
     
     // Realiza la llamada PATCH a Graph API
     const response = await fetch(
-        `${GRAPH_SUBSCRIPTION_URL}/${subscriptionId}`,
+        `${GRAPH_SUBSCRIPTION_URL}/${subscriptionId}`, // subscriptionId es la columna 'id' de Supabase
         {
             method: 'PATCH',
             headers: {
@@ -29,13 +27,11 @@ async function renewSubscriptionInGraph(subscriptionId: string, accessToken: str
                 'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-                // La propiedad para extender es 'expirationDateTime'
                 expirationDateTime: newExpirationDate,
             }),
         }
     );
     
-    // 🎯 MEJORA: Lanzamos errores detallados (404, 403) para diagnóstico en los logs de producción
     if (!response.ok) {
         const errorData = await response.json();
         const errorMessage = errorData.error?.message || response.statusText;
@@ -52,25 +48,22 @@ export async function POST(request: NextRequest) {
     try {
         // 1. Verificación de Seguridad (CRUCIAL)
         const secret = request.headers.get('X-Cron-Secret');
-        // Usamos el operador ! para asegurar que la variable existe (verificada en la línea 15)
         if (secret !== process.env.CRON_SECRET_TOKEN) { 
             return new NextResponse('Unauthorized: Invalid secret token', { status: 401 });
         }
 
-        // 2. Definir el umbral de expiración
-        // Buscamos suscripciones que expiren en menos de 24 horas (para renovarlas por 3 días más)
+        // 2. Definir el umbral de expiración (24 horas)
         const expirationThreshold = new Date(Date.now() + 1 * MS_IN_DAY).toISOString();
 
         // 3. Consultar la DB por suscripciones a renovar
         const { data: subscriptions, error: dbError } = await supabase
             .from('outlook_subscriptions')
-            // 🎯 OPTIMIZACIÓN: Asegúrate de que las columnas coincidan con tu esquema DB
-            .select('id, user_id, subscription_id, expiration_date, resource') 
-            .lt('expiration_date', expirationThreshold); // Filtra las que expiran pronto
+            // 🎯 CORRECCIÓN: Seleccionamos la columna 'id' (que contiene el Subscription ID de Graph)
+            .select('id, user_id, expiration_date, resource') 
+            .lt('expiration_date', expirationThreshold); 
 
         if (dbError) {
             console.error('Database query error:', dbError);
-            // Devolvemos 500 si la base de datos falla
             return new NextResponse(`Database query failed: ${dbError.message}`, { status: 500 });
         }
 
@@ -84,7 +77,10 @@ export async function POST(request: NextRequest) {
         console.log(`Found ${subscriptionsFound} subscriptions to renew.`);
 
         const renewalPromises = subscriptions!.map(async (sub) => {
-            const { user_id, subscription_id, id: dbRecordId, resource } = sub;
+            // 🎯 CORRECCIÓN: 'subscriptionId' de Graph se obtiene directamente de la columna 'id'
+            const outlookSubscriptionId = sub.id; 
+            const user_id = sub.user_id;
+
             try {
                 // Obtener un Access Token fresco (JIT Refresh)
                 const { accessToken, error: tokenError } = await getAccessTokenForService(user_id, 'outlook');
@@ -93,26 +89,24 @@ export async function POST(request: NextRequest) {
                 }
                 
                 // Renovar en Microsoft Graph
-                const newDate = await renewSubscriptionInGraph(subscription_id, accessToken);
+                const newDate = await renewSubscriptionInGraph(outlookSubscriptionId, accessToken);
                 
                 // Actualizar la fecha de expiración en tu DB (Supabase)
                 const { error: updateError } = await supabase
                     .from('outlook_subscriptions')
                     .update({ expiration_date: newDate })
-                    .eq('id', dbRecordId);
+                    .eq('id', outlookSubscriptionId); // Usamos el ID de Supabase para la actualización
                 
                 if (updateError) {
-                    throw new Error(`DB update failed for ${subscription_id}: ${updateError.message}`);
+                    throw new Error(`DB update failed for ${outlookSubscriptionId}: ${updateError.message}`);
                 }
                 
-                console.log(`Successfully renewed ${resource} for user ${user_id}. New expiration: ${newDate}`);
-                return { success: true, subscriptionId: subscription_id, resource: resource };
+                console.log(`Successfully renewed ${sub.resource} for user ${user_id}. New expiration: ${newDate}`);
+                return { success: true, subscriptionId: outlookSubscriptionId, resource: sub.resource };
 
             } catch (e: any) {
-                // Dejamos un log detallado para el diagnóstico del 500
-                console.error(`Renewal failed for ${subscription_id} (User ${user_id}): ${e.message}`);
-                // Devolvemos el error en el resultado, pero no fallamos toda la ejecución
-                return { success: false, subscriptionId: subscription_id, error: e.message, resource: resource };
+                console.error(`Renewal failed for ${outlookSubscriptionId} (User ${user_id}): ${e.message}`);
+                return { success: false, subscriptionId: outlookSubscriptionId, error: e.message, resource: sub.resource };
             }
         });
 
@@ -128,7 +122,6 @@ export async function POST(request: NextRequest) {
         });
 
     } catch (error) {
-        // 🎯 MEJORA: Este catch es solo para errores fatales (ej. fallo de la verificación inicial del secreto).
         console.error('Fatal error during cron job:', error);
         return new NextResponse(`Fatal Internal Server Error: ${error instanceof Error ? error.message : 'Unknown'}`, { status: 500 });
     }
