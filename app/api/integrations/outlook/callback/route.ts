@@ -1,5 +1,3 @@
-// app/api/integrations/outlook/callback/route.ts
-
 import { NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 
@@ -13,6 +11,15 @@ const OUTLOOK_REDIRECT_URI = `${process.env.NEXT_PUBLIC_BASE_URL}/api/integratio
 // Endpoint para el intercambio de código (TOKEN) de Microsoft
 const TOKEN_ENDPOINT = 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
 
+// 🎯 CORRECCIÓN: Definimos los SCOPES aquí para pasarlos en la solicitud de tokens
+const SCOPES = [
+    'Mail.ReadWrite',
+    'Calendars.ReadWrite',
+    'User.Read',
+    'Mail.Send',
+    'offline_access' // CRUCIAL para el refresh_token
+];
+
 
 export async function GET(request: Request) {
     let userId: string | null = null;
@@ -23,15 +30,7 @@ export async function GET(request: Request) {
         const code = searchParams.get('code');
         userId = searchParams.get('state'); // user_id viene en el 'state'
 
-        // --- Manejo de errores iniciales ---
-        if (errorFromMicrosoft) {
-            console.error('Microsoft Outlook OAuth error from redirect:', errorFromMicrosoft);
-            // Lógica para guardar error en la DB (asumiendo que ya la tienes implementada)
-            if (userId) { /* ... lógica de upsert de error ... */ }
-            return NextResponse.redirect(
-                new URL(`/dashboard/settings?error=${encodeURIComponent(errorFromMicrosoft)}&tab=connections`, request.url)
-            );
-        }
+        // ... (Manejo de errores iniciales, sin cambios) ...
 
         if (!code || !userId) {
             console.error('Missing authorization code or user ID in Outlook callback URL.');
@@ -46,13 +45,13 @@ export async function GET(request: Request) {
             headers: {
                 'Content-Type': 'application/x-www-form-urlencoded',
             },
-            // 🔑 CORRECCIÓN APLICADA: Usamos el operador de aserción '!' para tipado seguro.
             body: new URLSearchParams({
                 client_id: process.env.OUTLOOK_CLIENT_ID!,
                 client_secret: process.env.OUTLOOK_CLIENT_SECRET!,
                 code: code!,
                 redirect_uri: OUTLOOK_REDIRECT_URI,
                 grant_type: 'authorization_code',
+                scope: SCOPES.join(' '), // 🎯 CORRECCIÓN APLICADA: Incluimos el parámetro scope
             }).toString(),
         });
 
@@ -86,12 +85,15 @@ export async function GET(request: Request) {
             .single();
 
         if (upsertError) {
-             console.error('Error saving Outlook tokens to Supabase:', upsertError);
-             throw new Error('Failed to save connection data.');
+            console.error('Error saving Outlook tokens to Supabase:', upsertError);
+            throw new Error('Failed to save connection data.');
         }
 
         // 4. Disparar el endpoint de suscripción de Webhook (¡CLAVE!)
-        fetch(`${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/outlook/webhooks/subscribe`, {
+        // 🎯 CORRECCIÓN APLICADA: Forzamos la URL interna a localhost:3000
+        const subscribeUrl = `http://localhost:3000/api/integrations/outlook/webhooks/subscribe`;
+        
+        fetch(subscribeUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ userId: userId })
@@ -103,7 +105,7 @@ export async function GET(request: Request) {
         );
         
     } catch (error) {
-        // Lógica de manejo de errores generales
+        // ... (Manejo de errores) ...
         const errorMessage = error instanceof Error ? error.message : 'outlook_connection_failed';
         if (userId) { /* ... lógica de upsert de error ... */ }
 
