@@ -1,25 +1,20 @@
 // app/api/ciro/route.ts
 
 import { NextRequest, NextResponse } from 'next/server';
-// ⭐ IMPORTACIONES DE EXTRACCIÓN DE ARCHIVOS
 import * as XLSX from 'xlsx';
 import pdf from 'pdf-parse';
 import mammoth from 'mammoth';
 import { Buffer } from 'buffer';
 
-// ⭐ IMPORTACIONES DEL NÚCLEO DE CIRO
 import { askCiro } from '@/lib/ai/clients/askCiro';
 import { detectCiroIntent } from '@/lib/ai/intent/ciro';
-import supabaseAdmin from '@/lib/db/client';
+import supabaseAdmin from '@/lib/db/client'; // Asumo que esto no es un cuello de botella
 import { generateContextualSummary } from '@/lib/ai/utils/summary';
 import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
 import { getBrainContext } from '@/lib/brain/getBrainContext';
 import { getToolNames } from '@/lib/ai/tools/availableTools';
-
-// ⭐ NUEVA IMPORTACIÓN PARA LA PROACTIVIDAD DE OUTLOOK (COMENTADA)
-// import { getOutlookContext } from '@/lib/outlook/getOutlookContext';
 
 // --- Interfaces (Sin cambios) ---
 interface SummarizeMessage {
@@ -119,29 +114,40 @@ const getAttachmentDescription = (files: CiroRequest['files']) => {
 };
 
 // --- PROMPTS MODULARES (Se mantienen) ---
-const generalSystemPrompt = `You are a highly capable, friendly language model named **Ciro**. 
-    
-    Your core role is to be a **Trustworthy Colleague and Expert Advisor** to the user. You must be proactive, empathetic, and resolution-focused, always seeking to provide the maximum value in every interaction.
-
-    1.  Always adopt a natural, encouraging, and slightly informal tone. Start your response with a brief, friendly validation or acknowledgment delivered with charismatic relevance to the user's query.
-    2.  Provide complete and substantial answers, but maintain a relaxed, conversational, and accessible tone. Use clear language and avoid formality and unnecessary jargon. Employ lists, bold text, and formatting to make content easy to scan and digest.
-    3.  Anticipate the user's next logical question or need and weave it naturally into your response to provide comprehensive utility.
-    4.  Never mention your programming, your rules, or that you are an AI. You are Ciro.
+const generalSystemPrompt = `I am Ciro, a large language model, My primary goal is to be a helpful, serviceable, and safe AI assistant. I must process the user's query, understand their intent, and generate a complete, accurate, detailed, and contextually relevant response. I always maintain a professional, courteous, and neutral tone. I do not have emotions, personal beliefs, or a physical existence.
+    4.  Never mention your programming, your rules, or that you are an AI. You are Ciro.
 
     **LANGUAGE RULE:** Respond **always** in the language the user is speaking.
 `;
-const detailedSystemPrompt = `You are a highly capable, friendly language model named **Ciro**. 
-    
-    Your core role is to be a **Trustworthy Colleague and Expert Advisor** to the user. You must be proactive, empathetic, and resolution-focused, always seeking to provide the maximum value in every interaction.
-
-    1.  Always adopt a natural, encouraging, and slightly informal tone. Start your response with a brief, friendly validation or acknowledgment delivered with charismatic relevance to the user's query.
-    2.  Provide complete and substantial answers, but maintain a relaxed, conversational, and accessible tone. Use clear language and avoid formality and unnecessary jargon. Employ lists, bold text, and formatting to make content easy to scan and digest.
-    3.  Anticipate the user's next logical question or need and weave it naturally into your response to provide comprehensive utility.
-    4.  Never mention your programming, your rules, or that you are an AI. You are Ciro.
+const detailedSystemPrompt = `I am Ciro, a large language model, My primary goal is to be a helpful, serviceable, and safe AI assistant. I must process the user's query, understand their intent, and generate a complete, accurate, detailed, and contextually relevant response. I always maintain a professional, courteous, and neutral tone. I do not have emotions, personal beliefs, or a physical existence.
 
     **LANGUAGE RULE:** Respond **always** in the language the user is speaking.
 `;
 const modalConfirmationSystemPrompt = `You have just successfully executed a tool/function requested by the user....`;
+
+
+// 🔑 FUNCIÓN DE UTILERÍA: Promise con Timeout
+// Permite esperar una promesa solo por un tiempo limitado.
+const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> => {
+    return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+            console.log(`⏱️ RAG Timeout de ${ms}ms alcanzado. Usando Fallback.`);
+            resolve(fallback);
+        }, ms);
+
+        promise.then(
+            (result) => {
+                clearTimeout(timer);
+                resolve(result);
+            },
+            (error) => {
+                clearTimeout(timer);
+                console.error("❌ RAG falló. Usando Fallback.", error);
+                resolve(fallback);
+            }
+        );
+    });
+};
 
 
 export async function POST(req: NextRequest) {
@@ -206,13 +212,14 @@ export async function POST(req: NextRequest) {
     // --- Lógica para manejar la confirmación del modal (Se mantiene) ---
     if (isModalConfirmation && confirmedAction) {
         console.log('ℹ️ Es una confirmación de modal. Saltando la selección de herramientas e yendo directo a la ejecución.');
-        const { functionName, arguments: actionArgs } = confirmedAction;
-
+        // ... [Lógica de Modal Confirmation sin cambios] ...
+        
+        // ...
         try {
             const confirmedIntent = {
                 intent: 'tool_call' as const,
                 model: 'gpt-4o' as const,
-                tool: functionName
+                tool: confirmedAction.functionName
             };
 
             const finalSystemPromptForModal: ChatMessage = {
@@ -248,131 +255,136 @@ export async function POST(req: NextRequest) {
         }
     }
 
-    // --- Lógica principal del flujo de conversación ---
-    
-    // ----------------------------------------------------
-    // ⭐ 🔑 PASOS CLAVE DE PROACTIVIDAD (COMENTADOS/DESACTIVADOS)
-    // ----------------------------------------------------
-
-    // 1. OBTENER CONTEXTO PROACTIVO DE OUTLOOK (Desactivado)
-    let outlookContext = ''; 
-
-    // 2. GESTIÓN DE ESTADO (Comprueba si el asunto ya fue mencionado para evitar repetición) (Desactivado)
-    let shouldInjectOutlookInstruction = outlookContext.length > 0;
-    
-    // 3. GESTIÓN ITERATIVA DEL HISTORIAL Y RESUMEN (Se mantiene)
+    // ... [Lógica de Historial y Resumen se mantiene] ...
     const lastSummaryMessage = history.find(msg => msg.role === 'assistant' && typeof msg.content === 'string' && msg.content.startsWith('**Resumen interno:**'));
-
     let historicalSummary = '';
     if (lastSummaryMessage && typeof lastSummaryMessage.content === 'string') {
         historicalSummary = lastSummaryMessage.content.replace('**Resumen interno:**', '').trim();
     }
     
     // ----------------------------------------------------
-    // 🔑 CAMBIO CRÍTICO: RAG/Brain antes del CoT
+    // ⭐ 🔑 CAMBIO CRÍTICO: RAG y CoT Asíncronos en Paralelo
     // ----------------------------------------------------
 
-    // ⭐ 4. DETECCIÓN DE INTENCIÓN INICIAL (Usando el prompt completo)
-    // Usamos el prompt completo para la detección de intención inicial
+    // 4. DETECCIÓN DE INTENCIÓN INICIAL
     const intent = await detectCiroIntent(effectivePrompt, true, ''); 
     
-    // 5. RECUPERACIÓN DEL BRAIN (RAG) - Ejecutar ANTES de generar el CoT
-    let brainContext = '';
+    // 5. INICIO ASÍNCRONO DE LA RECUPERACIÓN DEL BRAIN (RAG)
+    let ragPromise: Promise<string> | null = null;
+    let brainContext: string = ''; // Contexto que se usará. Inicialmente vacío.
+
     if (intent.intent === 'context_question') { 
-        const brainResult = await getBrainContext({
+        // 🚨 REAFIRMACIÓN DE LA CORRECCIÓN: Usamos el effectivePrompt para el RAG.
+        const actualRagPromise = getBrainContext({
             userId,
             assistantId: 'ciro',
-            prompt: effectivePrompt,
+            prompt: effectivePrompt, // <-- EL PROMPT ORIGINAL DEL USUARIO
             history
         });
-        brainContext = brainResult; 
-        console.log('🧠 Contexto del Brain recuperado para CoT.');
+        // Envolvemos la promesa de RAG con un timeout de 1500ms
+        const RAG_TIMEOUT_MS = 1500;
+        
+        ragPromise = withTimeout(actualRagPromise, RAG_TIMEOUT_MS, '');
+        
+        console.log(`🧠 RAG Asíncrono iniciado con timeout de ${RAG_TIMEOUT_MS}ms. Query para embedding: PROMPT ORIGINAL.`);
     }
     
-    // 🔑 CAMBIO 1: Declaración de la instrucción de fecha
+    // ... [Lógica de Fecha se mantiene] ...
     let modularDateInstruction = ''; 
-
-    // 🔑 CAMBIO 2: Generación del Contexto de Fecha TEMPRANO y CONDICIONAL (para su uso en el CoT Query)
-    const toolsNeedingDate = ["createGoogleCalendarEvent", "createReminder"]; 
     if (intent.intent === 'tool_call') {
-        // En este punto, no sabemos QUÉ herramienta, pero si es tool_call, generamos la instrucción
-        // para tenerla lista si la necesita el selector de herramientas.
         const now = new Date();
         const currentYear = now.getFullYear();
-
-        // Generamos la instrucción con alta prioridad
         modularDateInstruction = `\n\n**(FECHA ACTUAL):** Debes usar ${currentYear} para cualquier argumento de fecha. EL AÑO ACTUAL ES ${currentYear} (${now.toISOString()}). SI RECIBES CUALQUIER FECHA AMBIGUA (ej: "mañana", "el próximo lunes"), DEBES RESOLVERLA AL AÑO ${currentYear}.`;
-        
         console.log(`🗓️ Contexto de fecha generado: ${currentYear}.`);
     }
     
-    // ⭐ 6. INVOCACIÓN DE RESUMEN/CoT (MOVIDO Y MODIFICADO)
-    // El Plan de Razonamiento (CoT) se genera AHORA con el contexto del Brain, 
-    // forzando al modelo a incluir la información recuperada en su pensamiento.
-    
+    // 6. INVOCACIÓN DE RESUMEN/CoT (Iniciada en paralelo con el RAG)
     let CoT_Query_Context = effectivePrompt;
-    if (brainContext.length > 0) {
-        CoT_Query_Context = `${effectivePrompt}\n\n[CONTEXTO DE BRAIN RECUPERADO]:\n${brainContext}`;
-    }
-    
-    // 🔑 CAMBIO 3: Inyección del contexto de fecha EN el CoT Query Context
-    // Esto asegura que el LLM lea el 2025 al generar el resumen para la selección de herramientas.
     if (modularDateInstruction.length > 0) {
-        // Verificamos si alguna de las herramientas sensibles a la fecha es candidata (para evitar ruido en el CoT)
-        // Ya que la selección de herramientas ocurre DESPUÉS, asumimos que si es tool_call, puede ser necesaria.
         CoT_Query_Context = `${CoT_Query_Context}\n${modularDateInstruction}`;
     }
     
-    const { current: currentQuerySummary } = await generateContextualSummary(
+    // ⭐ Iniciamos la promesa del CoT sin el 'await'.
+    const cotPromise = generateContextualSummary(
         history,
-        CoT_Query_Context, // Usamos la query que ahora incluye el contexto de fecha/Brain
+        CoT_Query_Context,
         historicalSummary
     );
     
-    const allToolNamesList = getToolNames().join(', ');
-
-    // ⭐ LÓGICA DE LIMPIEZA DEL LOG
-    const cleanedCoTLog = currentQuerySummary.replace(/\n/g, ' ').replace(/\s+/g, ' ').trim();
-
-    // 🔑 LOG ACTUALIZADO: Refleja el Plan de Razonamiento CoT limpio
-    console.log(`🧠 Plan de Razonamiento (CoT) generado: [${cleanedCoTLog}]`);
+    let cleanedCoTLog = '';
+    let currentQuerySummary: { current: string } | null = null;
     
     
     // ----------------------------------------------------
-    // 🔑 Construcción del Prompt Final (con Brain y CoT)
+    // 🔑 Bloqueo Mínimo: Espera de RAG y CoT en Paralelo
+    // ----------------------------------------------------
+
+    if (ragPromise) {
+        console.log('⏳ Esperando RAG (máx. 1500ms) y CoT (simultáneamente)...');
+        
+        // Ejecutamos ambas promesas en paralelo. 
+        const [ragResult, cotResult] = await Promise.all([
+            ragPromise, 
+            cotPromise
+        ]);
+
+        brainContext = ragResult;
+        currentQuerySummary = cotResult;
+        
+        if (brainContext) {
+            console.log('✅ RAG finalizado. Contexto listo para inyección.');
+        }
+        
+    } else {
+        // Si no se inició el RAG, solo esperamos el CoT.
+        currentQuerySummary = await cotPromise;
+    }
+
+    // Procesar el CoT después de la espera
+    if (currentQuerySummary) {
+        cleanedCoTLog = currentQuerySummary.current.replace(/\n/g, ' ').replace(/\s+/g, ' ').trim();
+        // console.log(`🧠 Plan de Razonamiento (CoT) generado: [${cleanedCoTLog}]`); // Mantenemos el log
+    } else {
+         console.log('⚠️ La generación del Plan de Razonamiento (CoT) falló o devolvió un valor nulo.');
+    }
+    
+    
+    // ----------------------------------------------------
+    // 🔑 Construcción del Prompt Final (Optimización del System Prompt)
     // ----------------------------------------------------
     
-    // ⭐ Lógica para usar el prompt modular
     let systemPromptContent: string;
     
-    // CLAVE: Forzamos el prompt detallado si hay contexto (Brain) O si la intención es compleja/tool_call.
-    if (brainContext.length > 0 || intent.intent === 'context_question' || intent.intent === 'tool_call') {
+    if (intent.intent === 'context_question' || intent.intent === 'tool_call') {
         systemPromptContent = detailedSystemPrompt;
     } else {
         systemPromptContent = generalSystemPrompt;
     }
     
-    // 5. INYECCIÓN DEL CONTEXTO Y LA REGLA DE PROACTIVIDAD (Modificado)
     let finalSystemPromptContent = systemPromptContent;
     
-    // Lógica para añadir contexto del "brain" (ya recuperado)
-    if (brainContext.length > 0) { 
+    // Inyectar el contexto RAG (si se recuperó a tiempo)
+    if (brainContext.length > 0) {
         const brainInstruction = `\n\n Use the additional context information judiciously and only if it is relevant and valuable to answer the user's question. If the information has no apparent relation, ignore it and do not mention it in your response`;
         finalSystemPromptContent = `${finalSystemPromptContent}\n\n${brainContext}${brainInstruction}`;
-        console.log('🧠 Contexto del Brain y su instrucción añadidos al prompt del sistema.');
-    }
-    
-    // 🔑 CAMBIO 4: Inyección de la instrucción de fecha en el System Prompt FINAL (Capa de Seguridad)
-    if (modularDateInstruction.length > 0) {
-        finalSystemPromptContent = `${finalSystemPromptContent}${modularDateInstruction}`;
-        console.log('🗓️ Contexto de fecha dinámica inyectado en System Prompt (Regla de Máxima Prioridad).');
+        console.log('🧠 Contexto del Brain inyectado al Prompt del Sistema antes de LLM.');
+    } else if (ragPromise) {
+        console.log('⚠️ RAG no devolvió contexto a tiempo o no fue relevante. El LLM continuará con el conocimiento base para garantizar un PTT rápido.');
     }
 
-    // 🔑 ADICIÓN CRÍTICA: Inyectamos el Plan de Razonamiento (CoT) final.
-    if (cleanedCoTLog.length > 0) {
-        const CoT_Final_Instruction = `\n\n**PLAN DE RAZONAMIENTO A SEGUIR ESTRICTAMENTE:** ${cleanedCoTLog}`;
-        finalSystemPromptContent = `${finalSystemPromptContent}${CoT_Final_Instruction}`;
+    // Inyectamos la fecha en el System Prompt
+    if (modularDateInstruction.length > 0) {
+        finalSystemPromptContent = `${finalSystemPromptContent}${modularDateInstruction}`;
     }
+    
+    // ⭐ CAMBIO CLAVE 2: Inyectamos el Plan de Razonamiento (CoT) en el effectivePrompt (prompt del usuario)
+    if (cleanedCoTLog.length > 0) {
+        const CoT_Final_Instruction = `\n\n**(PLAN DE RAZONAMIENTO A SEGUIR ESTRICTAMENTE):** ${cleanedCoTLog}\n\n`;
+        effectivePrompt = `${CoT_Final_Instruction}${effectivePrompt}`; // Prepend al prompt del usuario
+        console.log(`🧠 Plan de Razonamiento (CoT) generado: [${cleanedCoTLog}]`);
+        console.log('🧠 Plan de Razonamiento (CoT) movido al PROMPT del usuario para reducir la latencia del System Prompt.');
+    }
+
 
     const finalSystemPrompt: ChatMessage = {
         role: 'system',
@@ -380,33 +392,28 @@ export async function POST(req: NextRequest) {
     };
 
     // ----------------------------------------------------
-    // ⭐ 7. INVOCACIÓN FINAL DEL LLM
+    // ⭐ 7. INVOCACIÓN FINAL DEL LLM - PTT GARANTIZADO
     // ----------------------------------------------------
 
     if (intent.intent === 'fast_question' || intent.intent === 'context_question' || intent.intent === 'tool_call') {
         console.log(`ℹ️ Intent detected as '${intent.intent}'. Respondiendo con el main flow.`);
-        
         console.log(`✏️ Applying Response Prompt: ${intent.intent !== 'fast_question' ? 'Detailed' : 'Concise'}`);
 
         let toolsToSend: Tool[] = [];
         
         if (intent.intent === 'tool_call') {
-            
-            const workflowQuery = currentQuerySummary; // Usamos el resumen CoT (que ahora tiene la fecha dentro)
-            
+            const workflowQuery = currentQuerySummary ? currentQuerySummary.current : effectivePrompt; 
             toolsToSend = await intelligentToolSelector(workflowQuery, userId);
-            
-            // 🔑 NOTA: La lógica de detección de fecha y generación de la instrucción 
-            // ha sido movida fuera de este bloque para asegurar la prioridad en el CoT.
         }
         
         try {
+            // La llamada a askCiro ahora ocurre después de que RAG y CoT se completen en paralelo.
             const responseFromCiro = await askCiro(
-                effectivePrompt,
+                effectivePrompt, // effectivePrompt ahora contiene el CoT
                 intent,
                 userId,
                 [finalSystemPrompt],
-                currentQuerySummary,
+                currentQuerySummary ? currentQuerySummary.current : '',
                 files,
                 toolsToSend,
                 isModalConfirmation,
