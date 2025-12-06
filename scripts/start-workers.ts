@@ -26,6 +26,10 @@ import {
   createMetaWebhookWorker,
   shutdownMetaWebhookWorker,
 } from '../lib/workers/meta-webhook-worker';
+import {
+  createPersistenceWorker,
+  shutdownPersistenceWorker,
+} from '../lib/workers/persistence-worker';
 import { closeAllQueues } from '../lib/queues/definitions';
 import { closeRedisConnection, checkRedisHealth } from '../lib/queues/redis';
 import { workerLogger } from '../lib/logger';
@@ -84,6 +88,11 @@ async function startWorkers(): Promise<void> {
     const metaWorker = createMetaWebhookWorker();
     workers.push(metaWorker);
 
+    // Start Persistence (low-priority) worker
+    workerLogger.info('Starting Persistence worker (low-priority)...');
+    const persistenceWorker = createPersistenceWorker();
+    workers.push(persistenceWorker);
+
     workerLogger.info(
       { workerCount: workers.length },
       'All workers started successfully'
@@ -139,6 +148,8 @@ async function shutdown(): Promise<void> {
           await shutdownSlackWebhookWorker(worker);
         } else if (worker.name.includes('meta')) {
           await shutdownMetaWebhookWorker(worker);
+        } else if (worker.name.includes('persistence')) {
+          await shutdownPersistenceWorker(worker);
         } else {
           // Gmail and Outlook workers use standard close
           await worker.close();
