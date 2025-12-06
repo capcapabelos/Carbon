@@ -1,5 +1,6 @@
 // next.config.js
 import type { NextConfig } from "next";
+import { IgnorePlugin } from "webpack"; // Importar IgnorePlugin para la corrección
 
 // Define el dominio de DALL-E/Azure Blob Storage
 const DALL_E_IMAGE_HOST = 'oaidalleapiprodscus.blob.core.windows.net';
@@ -60,6 +61,28 @@ const nextConfig: NextConfig = {
     ],
 
     serverExternalPackages: ["pdf-parse", "mammoth"],
+
+    // ⭐ NUEVA SECCIÓN DE CONFIGURACIÓN DE WEBPACK PARA RESOLVER EL ERROR
+    webpack: (config, { isServer }) => {
+        // Corrección del error 'Module not found: Can't resolve 'why-is-node-running'' 
+        // Agregamos un IgnorePlugin para prevenir que Webpack analice los archivos de prueba 
+        // que hacen referencia a este módulo dentro de 'node_modules/thread-stream'.
+        config.plugins.push(
+            new IgnorePlugin({
+                resourceRegExp: /thread-stream\/test\//,
+            })
+        );
+        
+        // Esto es una medida de seguridad adicional: asegurar que este paquete no se intente 
+        // incluir en el bundle del cliente si es que se cuela por error.
+        if (!isServer) {
+            config.externals.push('why-is-node-running');
+        }
+
+        return config;
+    },
+    // ⭐ FIN DE LA NUEVA SECCIÓN WEBPACK
+
     async headers() {
         return [
             {
