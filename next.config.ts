@@ -2,7 +2,7 @@
 
 import type { NextConfig } from "next";
 
-// Define el dominio de DALL-E/Azure Blob Storage
+// Define el dominio de DALL-E/Azure Blob Storage.
 const DALL_E_IMAGE_HOST = 'oaidalleapiprodscus.blob.core.windows.net';
 
 // ⭐ NUEVOS DOMINIOS CRÍTICOS PARA YOUTUBE Y GOOGLE
@@ -62,6 +62,16 @@ const nextConfig: NextConfig = {
     ],
 
     serverExternalPackages: ["pdf-parse", "mammoth"],
+
+    // 🔥 FIX QUIRÚRGICO: ignorar archivos de test dentro de node_modules (pino/thread-stream)
+    webpack: (config) => {
+        config.module.rules.push({
+            test: /test\/.*\.js$/,
+            use: 'null-loader',
+        });
+
+        return config;
+    },
 
     async headers() {
         return [
