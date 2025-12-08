@@ -93,4 +93,3 @@ export async function POST(req: NextRequest) {
     return new NextResponse('Webhook received with errors', { status: 200 });
   }
 }
-

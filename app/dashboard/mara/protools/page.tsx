@@ -21,7 +21,6 @@ import ShopifyProductModal from '@/components/dashboard/modals/ShopifyProductMod
 import GoogleDriveUploadModal from '@/components/dashboard/modals/GoogleDriveUploadModal';
 import InstagramPostModal from '@/components/dashboard/modals/InstagramPostModal';
 import FacebookPagePostModal from '@/components/dashboard/modals/FacebookPagePostModal';
-import LinkedInPostModal from '@/components/dashboard/modals/LinkedInPostModal';
 import NotionPageModal from '@/components/dashboard/modals/NotionPageModal';
 import SendGmailEmailModal from '@/components/dashboard/modals/SendGmailEmailModal';
 import ShopifyProductStockModal from '@/components/dashboard/modals/ShopifyProductStockModal';
@@ -110,7 +109,6 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
         uploadGoogleDriveFile: GoogleDriveUploadModal,
         createInstagramPost: InstagramPostModal,
         createFacebookPagePost: FacebookPagePostModal,
-        createLinkedInPost: LinkedInPostModal,
         createNotionPage: NotionPageModal,
         sendGmailEmail: SendGmailEmailModal,
         updateShopifyProductStock: ShopifyProductStockModal,

@@ -99,14 +99,29 @@ export default function FacebookPagePostModal({
           <XCircle size={20} />
         </button>
 
-        {/* MODIFICADO: Aplicado centrado y reemplazado el icono por la imagen */}
-        <div className={styles.modalHeader} style={{ justifyContent: 'center', textAlign: 'center' }}>
+        {/* 🚨 MODIFICACIÓN DEL ENCABEZADO PARA CENTRADO ELEGANTE Y TAMAÑO GRANDE 🚨 */}
+        <div 
+            className={styles.modalHeader} 
+            style={{ 
+              display: 'flex', 
+              flexDirection: 'column', // Apilar verticalmente icono y título
+              alignItems: 'center', // Centrado horizontal
+              justifyContent: 'center', 
+              textAlign: 'center',
+              paddingBottom: '1rem', // Añadir padding inferior para separación sutil
+            }}
+        >
           {/* Reemplazamos FacebookIcon por una etiqueta <img> */}
           <img
             src="/logos/facebook.png"
             alt="Facebook Logo"
-            // Usamos estilos inline para asegurar el tamaño consistente
-            style={{ width: '32px', height: '32px', marginRight: '8px', flexShrink: 0 }}
+            // Estilos inline para el tamaño mayor y el margen
+            style={{ 
+              width: '48px', // ¡Más grande!
+              height: '48px', // ¡Más grande!
+              marginBottom: '0.5rem', // Separación sutil entre el icono y el título
+              flexShrink: 0 
+            }}
           />
           <h2 className={styles.modalTitle}>{t('Crear publicación')}</h2>
         </div>
@@ -202,53 +217,53 @@ export default function FacebookPagePostModal({
         <div 
             // NO USAMOS styles.modalActions
             style={{ 
-                display: 'flex', 
-                flexDirection: 'column', // FUERZA LA PILA VERTICAL
-                justifyContent: 'center', 
-                gap: '1rem', 
-                marginTop: '1.5rem', 
-                minHeight: '46px' 
+              display: 'flex', 
+              flexDirection: 'column', // FUERZA LA PILA VERTICAL
+              justifyContent: 'center', 
+              gap: '1rem', 
+              marginTop: '1.5rem', 
+              minHeight: '46px' 
             }}
         >
-            {/* BOTÓN PRIMARIO: CONFIRMAR (Como SAVE) */}
-            <button
-                onClick={handleConfirm}
-                style={{
-                    padding: '0.75rem 1.5rem', 
-                    background: saveButtonColor, // Color primario
-                    color: '#ffffff', 
-                    border: 'none',
-                    borderRadius: '0.5rem', 
-                    cursor: 'pointer',
-                    transition: 'background 0.2s',
-                    minWidth: '120px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontWeight: '600',
-                    fontSize: '1rem',
-                }}
-            >
-                {t('Confirmar')}
-            </button>
+          {/* BOTÓN PRIMARIO: CONFIRMAR (Como SAVE) */}
+          <button
+            onClick={handleConfirm}
+            style={{
+              padding: '0.75rem 1.5rem', 
+              background: saveButtonColor, // Color primario
+              color: '#ffffff', 
+              border: 'none',
+              borderRadius: '0.5rem', 
+              cursor: 'pointer',
+              transition: 'background 0.2s',
+              minWidth: '120px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontWeight: '600',
+              fontSize: '1rem',
+            }}
+          >
+            {t('Confirmar')}
+          </button>
 
-            {/* BOTÓN SECUNDARIO: CANCELAR (Como SKIP) */}
-            <button
-                onClick={onCancel}
-                style={{
-                    padding: '0.75rem 1.5rem',
-                    background: 'transparent', // Fondo transparente
-                    color: textColor, // Color de texto dinámico
-                    border: 'none',
-                    borderRadius: '0.5rem',
-                    cursor: 'pointer',
-                    transition: 'background 0.2s',
-                    fontWeight: '600',
-                    fontSize: '1rem',
-                }}
-            >
-                {t('Cancelar')}
-            </button>
+          {/* BOTÓN SECUNDARIO: CANCELAR (Como SKIP) */}
+          <button
+            onClick={onCancel}
+            style={{
+              padding: '0.75rem 1.5rem',
+              background: 'transparent', // Fondo transparente
+              color: textColor, // Color de texto dinámico
+              border: 'none',
+              borderRadius: '0.5rem',
+              cursor: 'pointer',
+              transition: 'background 0.2s',
+              fontWeight: '600',
+              fontSize: '1rem',
+            }}
+          >
+            {t('Cancelar')}
+          </button>
         </div>
       </div>
     </div>

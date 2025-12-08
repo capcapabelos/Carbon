@@ -1,5 +1,4 @@
 // lib/oauth/tokenService.ts
-
 import { supabase } from '@/lib/token-db'; // 🔑 Importamos el cliente directo de Supabase
 import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; // Asumimos esta función ya existe
 
@@ -93,7 +92,6 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
                 .eq('service_type', serviceType);
         }
         
-        // 🚨 CORRECCIÓN: Usar serviceType en el mensaje de error
         return { accessToken: null, error: `Authentication failed. Please reconnect ${serviceType.toUpperCase()}. Reason: ${error.message}` };
     }
 }
@@ -107,21 +105,27 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
 export async function getBotTokenForWorkspace(workspaceId: string, serviceType: string = 'slack'): Promise<BotTokenResult> {
     
     try {
-        // Buscamos el token del bot (xoxb) guardado en 'access_token' usando el ID del Workspace
-        const { data: connectionData, error: fetchError } = await supabase
+        // 1. Buscamos el token, pero usamos LIMIT(1) para evitar el error de duplicados (PGRST116)
+        const { data: tokens, error: fetchError } = await supabase
             .from('api_connections')
             .select('access_token') // El Bot Token está aquí
             .eq('slack_workspace_id', workspaceId) // 🔑 Buscamos por el ID del Workspace
             .eq('service_type', serviceType)
-            .maybeSingle();
+            .limit(1); // ✅ CORRECCIÓN CLAVE: Fuerza la devolución de un array con 0 o 1 elemento
 
-        if (fetchError || !connectionData || !connectionData.access_token) {
-            console.error(`Error fetching bot token for workspace ${workspaceId}:`, fetchError);
+        if (fetchError) {
+            console.error(`Error de fetch del Bot Token para workspace ${workspaceId}:`, fetchError);
+            return { accessToken: null, error: `Bot token fetch failed. Reason: ${fetchError.message}` };
+        }
+        
+        // 2. Comprobamos si se encontró el token (tokens es un array)
+        if (!tokens || tokens.length === 0 || !tokens[0].access_token) {
+            console.error(`Error: Bot token no encontrado o vacío para workspace ${workspaceId}.`);
             return { accessToken: null, error: `Bot token not found for workspace ${workspaceId}.` };
         }
 
-        // Devolvemos el token, no hay refresh necesario
-        return { accessToken: connectionData.access_token, error: null };
+        // 3. Devolvemos el primer token del array.
+        return { accessToken: tokens[0].access_token, error: null };
 
     } catch (error: any) {
         console.error(`Internal error in getBotTokenForWorkspace for ${workspaceId}:`, error.message);

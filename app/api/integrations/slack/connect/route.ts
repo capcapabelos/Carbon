@@ -1,16 +1,21 @@
+
+// app/api/integrations/slack/connect/route.ts
+
 import { NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client'; // Importamos tu cliente de Supabase
 
 // --- Variables de Entorno de Slack ---
-// Asegúrate de que estas variables estén configuradas en Vercel con los valores que proporcionaste.
 if (!process.env.NEXT_PUBLIC_BASE_URL) {
     throw new Error('Missing NEXT_PUBLIC_BASE_URL environment variable.');
 }
 if (!process.env.SLACK_CLIENT_ID) {
     throw new Error('Missing SLACK_CLIENT_ID environment variable.');
 }
-// 🔑 NOTA: Usaremos la variable NEXT_PUBLIC_BASE_URL para construir la URI,
-// pero debes usar Ngrok o una URL HTTPS en desarrollo.
+if (!process.env.SLACK_CLIENT_SECRET) {
+    // Es bueno verificar también el secreto, aunque el error actual es sobre el ID.
+    throw new Error('Missing SLACK_CLIENT_SECRET environment variable.');
+}
+// ------------------------------------
 
 const SLACK_REDIRECT_URI = `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/slack/callback`;
 const SLACK_AUTH_URL = 'https://slack.com/oauth/v2/authorize';
@@ -37,6 +42,15 @@ export async function POST(request: Request) {
                 { status: 400 }
             );
         }
+        
+        // 🚨 DEBUG CRÍTICO: Loguea el Client ID antes de usarlo
+        // Esto confirmará si la variable de entorno se está cargando correctamente.
+        console.log('--- SLACK DEBUG INFO ---');
+        console.log(`SLACK_CLIENT_ID usado: ${process.env.SLACK_CLIENT_ID}`);
+        console.log(`SLACK_REDIRECT_URI: ${SLACK_REDIRECT_URI}`);
+        console.log('------------------------');
+        // ----------------------------------------
+
 
         // Construir la URL de autorización de Slack
         const authUrl = `${SLACK_AUTH_URL}?` +

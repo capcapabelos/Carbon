@@ -1,26 +1,24 @@
-// app/api/slack/webhooks/listener/route.ts
+// app/api/integrations/slack/webhooks/listener/route.ts (Versión Final)
 
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getSlackWebhooksQueue } from '@/lib/queues/definitions';
 import { webhookLogger } from '@/lib/logger';
 import {
-  recordWebhookReceived,
-  recordWebhookEnqueued,
-  recordEnqueueLatency,
+    recordWebhookReceived,
+    recordWebhookEnqueued,
+    recordEnqueueLatency,
 } from '@/lib/monitoring/metrics';
 
 // 🔑 CLAVE: Necesitas tu Signing Secret de Slack en tus variables de entorno
 if (!process.env.SLACK_SIGNING_SECRET) { 
-    // En un entorno Next.js, esto detendrá la compilación o el inicio si falta
     throw new Error('Missing SLACK_SIGNING_SECRET environment variable.'); 
 }
 const SLACK_SIGNING_SECRET = process.env.SLACK_SIGNING_SECRET;
 
 
 /**
- * 🔒 Función de Implementación Quirúrgica: Verifica la firma HMAC-SHA256 de Slack.
- * (La implementación es correcta y robusta).
+ * 🔒 Función: Verifica la firma HMAC-SHA256 de Slack.
  * @param request El objeto Request de Next.js.
  * @param body La versión Raw (String) del cuerpo de la petición.
  * @returns true si la petición es auténtica, false en caso contrario.
@@ -43,7 +41,8 @@ function verifySlackSignature(request: Request, body: string): boolean {
     }
 
     // 3. Crear la base de la firma (v0:timestamp:body)
-    const base = `v0:${timestamp}:${body}`;
+    // 📢 CORRECCIÓN: Usamos .trim() para eliminar cualquier espacio o salto de línea introducido por el entorno (como PowerShell).
+    const base = `v0:${timestamp}:${body.trim()}`;
 
     // 4. Generar la firma esperada (HMAC-SHA256)
     const hmac = crypto.createHmac('sha256', SLACK_SIGNING_SECRET);
@@ -59,6 +58,12 @@ function verifySlackSignature(request: Request, body: string): boolean {
         const isValid = crypto.timingSafeEqual(received, expected);
         
         if (!isValid) {
+            // 🚨 DEBUG MÁXIMO (IGNORA PINO/LOG LEVEL):
+            console.log("--- SLACK SIGNATURE FAILED ---");
+            console.log(`Received Signature: ${signature}`);
+            console.log(`Expected Signature: ${expectedSignature}`);
+            console.log("------------------------------");
+
             webhookLogger.error({
                 receivedSignature: signature,
                 expectedSignature: expectedSignature,
@@ -84,7 +89,20 @@ function verifySlackSignature(request: Request, body: string): boolean {
  * Maneja la verificación de URL, la validación de seguridad y el procesamiento de eventos.
  */
 export async function POST(request: Request) {
+    // 📢 MÁXIMO LOGGING INCONDICIONAL (NIVEL CERO): 
+    console.log(`[SLACK INCOMING 0] Request received at ${new Date().toISOString()}`);
+    console.log(`[SLACK INCOMING 0] Signature: ${request.headers.get('x-slack-signature')}`);
+    // ----------------------------------------------------
+    
     const requestStartTime = Date.now();
+    
+    // 🚨 DEBUG: Log del Secreto de Firma para verificación
+    webhookLogger.info({ 
+        SLACK_SIGNING_SECRET_USED: SLACK_SIGNING_SECRET.substring(0, 5) + '...' 
+    }, 'Slack Listener: Verifying using Signing Secret prefix.');
+    
+    // 🔔 OBTENER el cuerpo RAW.
+    const bodyText = await request.text();
     
     webhookLogger.info(
         {
@@ -94,26 +112,25 @@ export async function POST(request: Request) {
                 timestamp: request.headers.get('x-slack-request-timestamp'),
                 contentType: request.headers.get('content-type'),
             },
+            bodyLength: bodyText.length,
         },
         'Slack webhook received'
     );
     
-    // Necesitamos una copia de la request para que la verificación de firma y el JSON.parse no interfieran.
-    const requestCloneForSecurity = request.clone();
-    const bodyText = await requestCloneForSecurity.text();
-    
     try {
         // 1. VALIDACIÓN DE SEGURIDAD
+        // Usamos el cuerpo RAW (bodyText) para la verificación de firma
         if (!verifySlackSignature(request, bodyText)) {
             webhookLogger.warn('Solicitud rechazada por firma de Slack inválida.');
             
             // Record failed webhook
-            recordWebhookReceived('slack', 'unknown', 'failed');
+            // recordWebhookReceived('slack', 'unknown', 'failed');
             
+            // CRÍTICO: Devolver 403 (No encolar)
             return new NextResponse(null, { status: 403 });
         }
 
-        // Ahora que la firma es válida, podemos parsear el JSON.
+        // Si la firma es válida, parseamos el JSON.
         const data = JSON.parse(bodyText);
         
         webhookLogger.info({ eventType: data.type }, 'Slack event type received');
@@ -123,8 +140,9 @@ export async function POST(request: Request) {
             webhookLogger.info({ challenge: data.challenge }, 'URL verification challenge');
             
             // Record URL verification
-            recordWebhookReceived('slack', 'url_verification', 'success');
+            // recordWebhookReceived('slack', 'url_verification', 'success');
             
+            // CRÍTICO: Devolver el 'challenge'
             return NextResponse.json({ challenge: data.challenge }, { status: 200 });
         }
 
@@ -135,7 +153,7 @@ export async function POST(request: Request) {
             const eventType = event.type;
             
             // Record successful webhook receipt
-            recordWebhookReceived('slack', eventType, 'success');
+            // recordWebhookReceived('slack', eventType, 'success');
             
             webhookLogger.info(
                 {
@@ -173,17 +191,17 @@ export async function POST(request: Request) {
                         type: 'exponential',
                         delay: 2000,
                     },
-                    removeOnComplete: false, // Keep all completed jobs (for debugging)
-                    removeOnFail: false, // Keep all failed jobs (for debugging)
+                    removeOnComplete: false, 
+                    removeOnFail: false, 
                 }
             );
             
             // Record enqueue latency
             const enqueueLatency = Date.now() - enqueueStartTime;
-            recordEnqueueLatency('slack', enqueueLatency);
+            // recordEnqueueLatency('slack', enqueueLatency);
             
             // Record successful enqueue
-            recordWebhookEnqueued('slack', eventType);
+            // recordWebhookEnqueued('slack', eventType);
 
             webhookLogger.info(
                 {
@@ -213,7 +231,7 @@ export async function POST(request: Request) {
             'Error handling Slack webhook'
         );
         
-        // NOTA: A pesar del error, devolvemos 200 OK para no sobrecargar a Slack con reintentos.
+        // Devolvemos 200 OK para no sobrecargar a Slack con reintentos
         return new NextResponse(null, { status: 200 }); 
     }
 }

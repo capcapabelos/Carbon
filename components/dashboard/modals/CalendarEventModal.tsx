@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import Image from 'next/image'; 
 import { useDarkMode } from '@/context/DarkModeContext';
 import {
-  Calendar as CalendarIcon,
   MapPin,
   Users,
   Info,
@@ -11,6 +11,7 @@ import {
   AlignLeft,
   ChevronDown,
   XCircle,
+  Calendar as LucideCalendar,
 } from 'lucide-react';
 import styles from '@/styles/modals/CalendarEventModal.module.css';
 
@@ -127,9 +128,27 @@ export default function CalendarEventModal({
           <XCircle size={20} />
         </button>
 
-        {/* Encabezado del modal */}
-        <div className={styles.modalHeader} style={{ justifyContent: 'center', textAlign: 'center' }}>
-          <CalendarIcon size={32} className={styles.headerIcon} />
+        {/* 🚨 Encabezado del modal MODIFICADO PARA CENTRADO ELEGANTE Y TAMAÑO MAYOR 🚨 */}
+        <div 
+            className={styles.modalHeader} 
+            style={{ 
+                display: 'flex', 
+                flexDirection: 'column', // Apilar verticalmente icono y título
+                alignItems: 'center', // Centrado horizontal
+                justifyContent: 'center', 
+                textAlign: 'center',
+                paddingBottom: '1rem', // Añadir padding inferior para separación sutil
+            }}
+        >
+          <Image 
+            src="/logos/calendar.png" 
+            alt={t('calendarIconAltText') || 'Icono de Calendario'} 
+            width={48} // 👈 Aumentado a 48px
+            height={48} // 👈 Aumentado a 48px
+            className={styles.headerIcon} 
+            // Para una colocación más elegante, podemos añadir un margen inferior al icono si el CSS original no lo tiene
+            style={{ marginBottom: '0.5rem' }} 
+          />
           <h2 className={styles.modalTitle}>{t('Crear evento')}</h2>
         </div>
 
@@ -138,7 +157,7 @@ export default function CalendarEventModal({
           {/* Campo para el resumen del evento */}
           <label className={styles.formLabel}>
             <span className={styles.labelTitle}>
-              <CalendarIcon size={16} /> {t('Título')}
+              <LucideCalendar size={16} /> {t('Título')} 
             </span>
             <input type="text" value={editedSummary} onChange={(e) => setEditedSummary(e.target.value)} className={styles.inputField} />
           </label>

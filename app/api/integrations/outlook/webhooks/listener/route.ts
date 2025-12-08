@@ -1,10 +1,12 @@
+// app/api/integrations/outlook/webhooks/listener/route.ts
+
 import { NextResponse } from 'next/server';
 import { getOutlookWebhooksQueue } from '@/lib/queues/definitions';
 import { webhookLogger } from '@/lib/logger';
 import {
-  recordWebhookReceived,
-  recordWebhookEnqueued,
-  recordEnqueueLatency,
+    recordWebhookReceived,
+    recordWebhookEnqueued,
+    recordEnqueueLatency,
 } from '@/lib/monitoring/metrics';
 
 /**
@@ -13,6 +15,17 @@ import {
 export async function POST(request: Request) {
     const requestStartTime = Date.now();
     const requestUrl = new URL(request.url);
+
+    // 💡 LOG DE INICIO - CLAVE PARA VER SI LLEGA AL LISTENER (AÑADIDO PARA DEBUG)
+    webhookLogger.info(
+        {
+            url: requestUrl.toString(),
+            method: request.method,
+            isValidationAttempt: requestUrl.searchParams.has('validationToken')
+        },
+        'Outlook Listener: Incoming Request Logged'
+    );
+    // -----------------------------------------------------------
 
     // 1. Manejo de la Solicitud de Validación (Validation Request)
     if (requestUrl.searchParams.has('validationToken')) {

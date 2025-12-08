@@ -39,7 +39,7 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
   const startGradientColor = '#B7F0E8'; // Un turquesa muy claro
   const midGradientColor = '#D5F5F0'; // Un color aún más claro para la transición
   const endCardColor = darkMode ? '#1A1A1A' : '#ffffff'; // Color del fondo del card (blanco o negro)
-  
+
   const textColor = darkMode ? '#ffffff' : '#222222';
   const inputBackground = darkMode ? '#222222' : '#f0f0f0';
   const inputBorder = darkMode ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(0,0,0,0.1)';
@@ -55,10 +55,10 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
         onSkip();
         return;
       }
-  
+
       setIsLoading(true);
       setIsSuccess(false);
-  
+
       try {
         const payload = {
           userId: user.id,
@@ -66,24 +66,24 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
           question: question,
           answer: answer.trim(),
         };
-  
+
         const response = await fetch('/api/brain-processor', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-  
+
         if (!response.ok) {
           throw new Error(`HTTP error! status: ${response.status}`);
         }
-  
+
         setIsLoading(false);
         setIsSuccess(true);
-        
+
         setTimeout(() => {
           onSkip();
         }, 1000);
-  
+
       } catch (error) {
         console.error('Error al guardar la respuesta:', error);
         setIsLoading(false);
@@ -100,7 +100,10 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
       transition={{ duration: 0.3 }}
       className={styles.modalContent}
       style={{
-        background: endCardColor, // Fondo sólido
+        // === SOLUCIÓN APLICADA AQUÍ ===
+        // Si no es modo oscuro, el fondo del padre es transparente para ver el gradiente.
+        // Si es modo oscuro, usa el color sólido oscuro.
+        background: darkMode ? endCardColor : 'transparent', 
         color: textColor,
         padding: '2rem',
         paddingTop: '6rem',
@@ -129,13 +132,14 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
             left: 0,
             width: '100%',
             height: '100%',
+            // El gradiente va del color inicial hasta el color final del card (blanco en modo claro)
             background: `linear-gradient(to bottom, ${startGradientColor} 0%, ${midGradientColor} 10%, ${endCardColor} 30%)`,
             zIndex: -1,
             borderRadius: '1rem',
           }}
         />
       )}
-      
+
       {/* Contenido del card */}
       <div style={{ position: 'absolute', top: '1rem', left: '1rem', right: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <button
@@ -161,7 +165,7 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
           {thaliaPhrase}
         </div>
       </div>
-      
+
       <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
         <p style={{ fontStyle: 'italic', fontSize: '1.1rem' }}>
           {question}

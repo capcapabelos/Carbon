@@ -149,19 +149,27 @@ export default function NotionPageModal({
                     <XCircle size={20} />
                 </button>
 
-                {/* MODIFICACIÓN: Aumento del tamaño del icono a 48px */}
-                <div className={styles.modalHeader} style={{ justifyContent: 'center', textAlign: 'center' }}>
-                    {/* Contenedor con dimensiones explícitas (48px) y posición relativa */}
-                    <div style={{ position: 'relative', width: '48px', height: '48px', marginRight: '0.75rem' }}>
-                        <Image
-                            src={NOTION_ICON_PATH}
-                            alt="Icono de Notion"
-                            fill
-                            style={{ objectFit: 'contain' }}
-                            className={styles.headerIcon}
-                            sizes="48px"
-                        />
-                    </div>
+                {/* 🚨 MODIFICACIÓN DEL ENCABEZADO PARA CENTRADO ELEGANTE Y TAMAÑO GRANDE 🚨 */}
+                <div 
+                    className={styles.modalHeader} 
+                    style={{ 
+                        display: 'flex', 
+                        flexDirection: 'column', // Apilar verticalmente icono y título
+                        alignItems: 'center', // Centrado horizontal
+                        justifyContent: 'center', 
+                        textAlign: 'center',
+                        paddingBottom: '1rem', // Añadir padding inferior para separación sutil
+                    }}
+                >
+                    {/* Uso directo de Image con width/height y margin-bottom para elegancia */}
+                    <Image
+                        src={NOTION_ICON_PATH}
+                        alt="Icono de Notion"
+                        width={48} // 👈 Aumentado a 48px
+                        height={48} // 👈 Aumentado a 48px
+                        className={styles.headerIcon}
+                        style={{ marginBottom: '0.5rem' }} // Separación sutil
+                    />
                     <h2 className={styles.modalTitle}>{T_TITULO}</h2>
                 </div>
 
