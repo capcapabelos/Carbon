@@ -1,32 +1,23 @@
+// lib/brain/getBrainContext.ts (Versión Corregida)
+
 import { searchRelevantChunks } from './searchRelevantChunks';
 import { refineContext } from './refineContext';
 import supabaseAdmin from '@/lib/db/client';
 import { ContentPart, ChatMessage } from '@/lib/ai/types';
-import { generateContextualSummary } from '@/lib/ai/utils/summary';
+// import { generateContextualSummary } from '@/lib/ai/utils/summary'; // 🗑️ Esta función se mueve al route.ts para ejecución paralela
 
 // Caché en memoria para los chunks del brain
 const brainCache = new Map<string, { chunks: any[]; timestamp: number }>();
 const CACHE_EXPIRY_SECONDS = 300; // 5 minutos de validez para el caché
 
-/**
- * Función central para buscar y preparar el contexto relevante del "Brain".
- *
- * @param {object} params - Parámetros de la función.
- * @param {string} params.userId - ID del usuario.
- * @param {string} params.assistantId - ID del asistente.
- * @param {string | ContentPart[]} params.prompt - La consulta del usuario.
- * @param {number} [params.topK=3] - Número de chunks más relevantes a buscar.
- * @param {number} [params.maxCharPerChunk=540] - Máximo de caracteres por chunk refinado.
- * @param {ChatMessage[]} [params.history=[]] - Historial de la conversación.
- * @returns {Promise<string>} El contexto refinado del "Brain" para el prompt del sistema.
- */
+// ... [Comentarios JSDoc se mantienen] ...
 export async function getBrainContext({
     userId,
     assistantId,
     prompt,
     topK = 3,
     maxCharPerChunk = 540,
-    history = [],
+    history = [], // El historial ya no se necesita para generar el summary aquí.
 }: {
     userId: string;
     assistantId: string;
@@ -68,16 +59,22 @@ export async function getBrainContext({
         textOnlyPromptForEmbedding = textOnlyPromptForEmbedding.substring(0, EMBEDDING_MAX_CHARS);
     }
 
-    const { historical: conversationSummary, current: currentQuerySummary } = await generateContextualSummary(history, textOnlyPromptForEmbedding);
-
-    const effectivePromptForEmbedding = currentQuerySummary.length > 0
-        ? currentQuerySummary
-        : (textOnlyPromptForEmbedding.length < 3
-            ? conversationSummary || textOnlyPromptForEmbedding
-            : textOnlyPromptForEmbedding);
+    // ----------------------------------------------------
+    // ⭐ CAMBIO CRÍTICO: USAR EL PROMPT PURO PARA LA BÚSQUEDA
+    // ----------------------------------------------------
+    // 1. Eliminamos la llamada a generateContextualSummary que creaba el CoT aquí.
+    // 2. Definimos la query efectiva como la consulta limpia del usuario.
+    const effectivePromptForEmbedding = textOnlyPromptForEmbedding;
+    
+    // El CoT (currentQuerySummary) se sigue ejecutando en paralelo en route.ts
 
     if (effectivePromptForEmbedding.length < 3) {
-        return 'Contexto relevante sobre el usuario y su negocio:\n(No hay información adicional relevante del "Brain" disponible para esta consulta).';
+        // En este punto, 'prompt' puede ser el 'effectivePrompt' del route.ts
+        // que incluye todo el contexto del archivo.
+        if (effectivePromptForEmbedding.length < 3) {
+            console.log('⚠️ Prompt demasiado corto para RAG. Saltando búsqueda.');
+            return ''; // Devolvemos cadena vacía para que el LLM no la inyecte.
+        }
     }
 
     const cacheKey = `${userId}:${assistantId}:${effectivePromptForEmbedding.toLowerCase()}`;
@@ -86,14 +83,15 @@ export async function getBrainContext({
 
     let brainChunks;
     if (cachedResult && (now - cachedResult.timestamp) < CACHE_EXPIRY_SECONDS * 1000) {
-        console.log(`⚡️ Usando resultados de la caché para la consulta: "${effectivePromptForEmbedding}"`);
+        console.log(`⚡️ Usando resultados de la caché para la consulta: "${effectivePromptForEmbedding.substring(0, 50)}..."`);
         brainChunks = cachedResult.chunks;
     } else {
-        console.log(`🧠 Buscando nuevos chunks para la consulta: "${effectivePromptForEmbedding}"`);
+        // Ahora, esta query será la consulta original del usuario, no el CoT.
+        console.log(`🧠 Buscando nuevos chunks para la consulta: "${effectivePromptForEmbedding.substring(0, 50)}..."`); 
         const { chunks } = await searchRelevantChunks({
             userId,
             assistantId,
-            query: effectivePromptForEmbedding,
+            query: effectivePromptForEmbedding, // ⭐ Uso directo del prompt
             topK,
         });
         brainChunks = chunks;
@@ -105,8 +103,9 @@ export async function getBrainContext({
     });
     console.log(`Chunks de Brain encontrados: ${brainChunks.length}. Chunks filtrados por permisos: ${filteredBrainChunks.length}`);
 
+    // La refinación también debe usar la consulta original.
     const refinedBrainContext = await refineContext({
-        query: effectivePromptForEmbedding,
+        query: effectivePromptForEmbedding, 
         chunks: filteredBrainChunks,
         maxOutputTokens: maxCharPerChunk / 4,
     });

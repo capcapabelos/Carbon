@@ -15,7 +15,7 @@ import type { ActionModalState } from '@/lib/ai/types';
 // NO DEFINIR interface Tool {} AQUÍ. DEBE SER IMPORTADA.
 
 // ⭐ CAMBIO CLAVE: Añadir isModalCancelled y confirmedAction a las sobrecargas y al tipo de entrada ⭐
-// La primera sobrecarga para cuando se pide streaming explícitamente
+// La primera sobrecarga para cuando se pide streaming explícitamente.
 export async function askBaseAI(input: {
   prompt: string;
   intent: AiIntent;

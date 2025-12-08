@@ -54,10 +54,10 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
       onSkip();
       return;
     }
-  
+
     setIsLoading(true);
     setIsSuccess(false);
-  
+
     try {
       const payload = {
         userId: user.id,
@@ -65,24 +65,24 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
         question: question,
         answer: answer.trim(),
       };
-  
+
       const response = await fetch('/api/brain-processor', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-  
+
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
       }
-  
+
       setIsLoading(false);
       setIsSuccess(true);
-      
+
       setTimeout(() => {
         onSkip();
       }, 1000);
-  
+
     } catch (error) {
       console.error('Error al guardar la respuesta:', error);
       setIsLoading(false);
@@ -99,7 +99,9 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
       transition={{ duration: 0.3 }}
       className={styles.modalContent}
       style={{
-        background: endCardColor, // ¡Importante! El fondo base ahora es un color sólido
+        // === SOLUCIÓN APLICADA AQUÍ ===
+        // Usar transparente en modo claro para que el gradiente (con zIndex: -1) se muestre.
+        background: darkMode ? endCardColor : 'transparent', 
         color: textColor,
         padding: '2rem',
         paddingTop: '6rem',

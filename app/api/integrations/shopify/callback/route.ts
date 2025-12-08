@@ -1,101 +1,229 @@
-// app/api/integrations/shopify/webhooks/listener/route.ts
+import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
+import axios from 'axios';
+import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que este path es correcto
 
-import { NextResponse, type NextRequest } from 'next/server';
-// 🔑 IMPORTACIÓN CORREGIDA: Apunta a nuestro archivo de seguridad en lib/shopify
-import { verifyShopifyWebhook } from '@/lib/webhooks/security/shopify/security'; 
+// --- Configuración Global ---
+const TABLE_NAME = 'api_connections';
+const SHOPIFY_API_VERSION = '2025-04'; 
+
+// 📦 LISTA CENTRALIZADA DE TODOS LOS TÓPICOS DE WEBHOOKS NECESARIOS
+const WEBHOOK_TOPICS = [
+    // Productos e Inventario
+    "products/create",
+    "products/update",
+    "products/delete",
+    "inventory_levels/update",
+    
+    // Órdenes y Transacciones
+    "orders/create",
+    "orders/updated",
+    "orders/paid",
+    "orders/cancelled",
+    "checkouts/create",
+    
+    // Clientes
+    "customers/create",
+    "customers/update",
+    
+    // Desinstalación de la App (CRÍTICO para limpiar datos)
+    "app/uninstalled"
+];
+
+// Rutas de Redirección (Usadas en caso de éxito o fallo)
+const SUCCESS_REDIRECT_PATH = '/dashboard/integraciones?integration_status=shopify_connected';
+const ERROR_REDIRECT_PATH = '/dashboard/integraciones?integration_status=shopify_error';
+// ----------------------------
 
 /**
- * Función auxiliar para manejar el evento de Shopify de forma ASÍNCRONA.
- * Esto asegura que la respuesta HTTP 200 OK a Shopify sea rápida.
- * * @param topic El tipo de evento (ej: 'orders/create').
- * @param shopDomain El dominio de la tienda que envía el evento.
- * @param payload Los datos del evento (ej: detalles del pedido).
+ * Función de utilidad CRÍTICA para la seguridad: verifica la firma HMAC de Shopify.
+ * @param query Objeto de la cadena de consulta (query string) sin el hmac.
+ * @param hmac La firma HMAC proporcionada por Shopify.
+ * @param secret La clave secreta de la aplicación.
+ * @returns {boolean} True si la firma es válida.
  */
-function processShopifyWebhookAsync(topic: string, shopDomain: string, payload: any) {
+function verifyHmac(query: Record<string, string>, hmac: string, secret: string): boolean {
+    const keys = Object.keys(query).sort();
     
-    // ⚠️ CLAVE: Toda la lógica de negocio que lleve tiempo (DB, AI, llamadas a Slack)
-    // debe ejecutarse aquí, sin usar 'await' en la función POST principal.
+    // 1. Construir el mensaje serializado (key=value&...)
+    const message = keys
+        .filter(key => key !== 'hmac') // Asegurarse de que hmac no se incluya en el mensaje
+        .map(key => {
+            const value = query[key];
+            // Construye el mensaje con los valores sin codificar
+            return `${key}=${value}`; 
+        })
+        .join('&');
 
-    console.log(`🛒 Webhook Shopify recibido: TOPIC: ${topic}, Tienda: ${shopDomain}`);
-    
-    // Aquí implementaría su lógica de negocio y enrutamiento de workflows:
-    // 1. Obtener el UserId asociado al shopDomain para saber de qué usuario es.
-    // 2. Ejecutar las acciones necesarias basadas en el 'topic'.
+    // 2. Calcular el HMAC usando la clave secreta
+    const calculatedHmac = crypto
+        .createHmac('sha256', secret)
+        .update(message)
+        .digest('hex');
 
-    switch (topic) {
-        case 'orders/create':
-            console.log(`⭐ Nuevo Pedido Creado: #${payload.order_number}. Iniciando workflow de bienvenida/procesamiento.`);
-            // Ejemplo: llamar a un servicio que notifica a Slack y crea la orden en un CRM.
-            break;
-            
-        case 'products/update':
-            console.log(`📦 Producto Actualizado: ${payload.title}. Verificando cambios de precio/descripción.`);
-            // Ejemplo: reindexar el producto en un motor de búsqueda o clasificar el nuevo título con IA.
-            break;
+    // 3. Comparación segura contra ataques de temporización
+    return crypto.timingSafeEqual(Buffer.from(calculatedHmac), Buffer.from(hmac));
+}
 
-        case 'inventory_levels/update':
-            console.log(`📉 Nivel de Inventario Actualizado para location ${payload.location_id}. Chequeando alertas de bajo stock.`);
-            // Ejemplo: disparar alertas si el inventario < 5.
-            break;
-            
-        default:
-            console.log(`ℹ️ Webhook Topic no manejado: ${topic}`);
+/**
+ * Función auxiliar para suscribir un único webhook.
+ * @param shop El dominio de la tienda Shopify.
+ * @param accessToken El token de acceso OAuth.
+ * @param topic El tópico del webhook (e.g., "products/create").
+ * @returns Una promesa que resuelve con el resultado del fetch.
+ */
+async function subscribeWebhook(shop: string, accessToken: string, topic: string) {
+    const webhookSubscription = {
+        webhook: {
+            topic: topic,
+            // Usamos una variable de entorno para la URL de entrega
+            address: `${process.env.WEBHOOK_BASE_URL}/api/integrations/shopify/webhooks/listener`, 
+            format: "json",
+        }
+    };
+
+    const shopifyWebhookUrl = `https://${shop}/admin/api/${SHOPIFY_API_VERSION}/webhooks.json`;
+
+    const response = await axios.post(shopifyWebhookUrl, webhookSubscription, {
+        headers: {
+            'X-Shopify-Access-Token': accessToken,
+            'Content-Type': 'application/json',
+        },
+    });
+
+    if (response.status !== 201) {
+        throw new Error(`Fallo al suscribir ${topic}: ${JSON.stringify(response.data?.errors || response.data || response)}`);
     }
+
+    return { topic, success: true, id: response.data.webhook.id };
 }
 
 
-/**
- * CRITICAL: Disable Next.js body parsing for this route to get raw body
- * This is necessary for HMAC signature verification
- */
-export const runtime = 'nodejs';
-export const dynamic = 'force-dynamic';
+export async function GET(req: NextRequest) {
+    const searchParams = req.nextUrl.searchParams;
+    const params = Object.fromEntries(searchParams.entries());
 
-/**
- * Endpoint del Webhook Listener de Shopify.
- * Maneja la validación de seguridad y responde rápidamente.
- */
-export async function POST(request: NextRequest) {
-    // 1. Obtener datos cruciales de las cabeceras de Shopify
-    const shopDomain = request.headers.get('x-shopify-shop-domain') || 'unknown-shop';
-    const topic = request.headers.get('x-shopify-topic') || 'unknown-topic';
-    
-    console.log(`🛒 [WEBHOOK_LISTENER] Incoming webhook from ${shopDomain}, topic: ${topic}`);
-    
-    // 2. Leer el cuerpo como texto plano (NECESARIO para la verificación del hash)
-    // CRITICAL: Must read the body exactly as received without any parsing
-    const bodyText = await request.text();
+    const { code, shop, host, state, hmac } = params; // state contiene el userId
+    const userId = state;
+    const apiSecret = process.env.SHOPIFY_API_SECRET;
+    const apiKey = process.env.SHOPIFY_API_KEY; 
+
+    // --- Validación Inicial ---
+    if (!shop || !code || !userId || !hmac || !apiKey || !apiSecret) {
+        console.error('Faltan parámetros de callback o secretos de API.');
+        const errorRedirectUrl = new URL(`${process.env.NEXT_PUBLIC_BASE_URL}${ERROR_REDIRECT_PATH}`);
+        errorRedirectUrl.searchParams.set('message', 'Parametros_incompletos_o_no_seguros');
+        return NextResponse.redirect(errorRedirectUrl);
+    }
+
+    // 1. 🚨 VERIFICACIÓN DE SEGURIDAD (HMAC) 🚨
+    if (!verifyHmac(params as Record<string, string>, hmac, apiSecret)) {
+        console.error(`❌ Fallo de verificación HMAC para la tienda: ${shop}. Posible manipulación.`);
+        const errorRedirectUrl = new URL(`${process.env.NEXT_PUBLIC_BASE_URL}${ERROR_REDIRECT_PATH}`);
+        errorRedirectUrl.searchParams.set('message', 'Fallo_de_seguridad_HMAC');
+        return NextResponse.redirect(errorRedirectUrl);
+    }
+    // --- Seguridad pasada ---
 
     try {
-        // 3. VALIDACIÓN DE SEGURIDAD
-        // Pasamos el request original ya que solo leemos headers (que pueden leerse múltiples veces)
-        if (!verifyShopifyWebhook(request, bodyText)) {
-            console.warn(`❌ Solicitud de Shopify rechazada para ${shopDomain}: Firma inválida. Tópico: ${topic}`);
-            // Devolver 401 para evitar que Shopify siga enviando solicitudes maliciosas o fallidas.
-            return new NextResponse('Invalid signature', { status: 401 }); 
+        // 2. Intercambiar el código de autorización por el access token
+        const tokenResponse = await axios.post(
+            `https://${shop}/admin/oauth/access_token`,
+            {
+                client_id: apiKey,
+                client_secret: apiSecret,
+                code,
+            },
+            {
+                headers: { 'Content-Type': 'application/json' },
+            }
+        );
+
+        const accessToken = tokenResponse.data.access_token;
+        const scopes = tokenResponse.data.scope;
+
+        // 3. 💾 Guardar o Actualizar el Access Token en Supabase
+        const { error: dbError } = await supabaseAdmin
+            .from(TABLE_NAME)
+            .upsert(
+                {
+                    user_id: userId,
+                    service_type: 'shopify',
+                    shop_domain: shop,
+                    access_token: accessToken,
+                    refresh_token: tokenResponse.data.refresh_token || null, 
+                    connection_status: 'connected',
+                    scopes: scopes,
+                    updated_at: new Date().toISOString(),
+                },
+                { onConflict: 'user_id,service_type' }
+            );
+
+        if (dbError) {
+            console.error('Error al guardar tokens en Supabase:', dbError);
+            throw new Error(`DB Error: ${dbError.message}`);
         }
         
-        // 4. Parsear el JSON (solo después de la verificación de seguridad)
-        const data = JSON.parse(bodyText);
+        // 4. INSTALACIÓN DE WEBHOOKS usando Promise.all
+        console.log(`Iniciando la suscripción a ${WEBHOOK_TOPICS.length} webhooks para ${shop}...`);
+        
+        const webhookPromises = WEBHOOK_TOPICS.map(topic => 
+            subscribeWebhook(shop, accessToken, topic)
+                .catch(e => {
+                    console.error(`❌ Falló la suscripción para el tópico ${topic}:`, e.message);
+                    return { topic, success: false, error: e.message };
+                })
+        );
 
-        // 5. PROCESAMIENTO ASÍNCRONO
-        // Ejecutamos la lógica de negocio sin 'await' para responder 200 OK inmediatamente.
-        processShopifyWebhookAsync(topic, shopDomain, data); 
-
-        // 6. RESPUESTA RÁPIDA CRÍTICA (200 OK)
-        // Esto le dice a Shopify que el evento fue recibido correctamente.
-        return new NextResponse(null, { status: 200 });
+        await Promise.all(webhookPromises);
+        
+        // 5. Redireccionar al usuario a la página de integraciones con éxito
+        const redirectUrl = new URL(`${process.env.NEXT_PUBLIC_BASE_URL}${SUCCESS_REDIRECT_PATH}`);
+        return NextResponse.redirect(redirectUrl);
 
     } catch (error) {
-        // Manejar errores de JSON parsing, lectura de cabeceras, o errores inesperados en el proceso síncrono.
-        console.error(`FATAL ERROR during Shopify webhook listener for ${shopDomain}:`, error);
+        console.error('❌ Error general en callback OAuth de Shopify:', error);
         
-        // Aunque hubo un error interno, devolvemos 200 OK si no fue un error de seguridad (401),
-        // para evitar que Shopify deshabilite el webhook por fallos constantes.
-        return new NextResponse(null, { status: 200 }); 
+        const errorMessage = error instanceof Error ? error.message : 'shopify_connection_failed';
+
+        // Intenta guardar estado de error en la base de datos
+        if (userId) {
+            try {
+                await supabaseAdmin
+                    .from(TABLE_NAME)
+                    .upsert(
+                        {
+                            user_id: userId,
+                            service_type: 'shopify',
+                            shop_domain: shop || 'unknown',
+                            connection_status: 'error',
+                            error: errorMessage,
+                            updated_at: new Date().toISOString(),
+                        },
+                        { onConflict: 'user_id,service_type' }
+                    );
+            } catch (dbError) {
+                console.error('Failed to save error to Supabase during Shopify callback:', dbError);
+            }
+        }
+
+        // 6. Redireccionar en caso de error
+        const errorRedirectUrl = new URL(`${process.env.NEXT_PUBLIC_BASE_URL}${ERROR_REDIRECT_PATH}`);
+        errorRedirectUrl.searchParams.set('message', encodeURIComponent(errorMessage));
+
+        return NextResponse.redirect(errorRedirectUrl);
     }
 }
 
-export async function GET() { 
-    return NextResponse.json({ message: 'Method not allowed (Use POST)' }, { status: 405 }); 
+// Métodos HTTP no soportados
+export async function POST() {
+    return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
+}
+
+export async function PUT() {
+    return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
+}
+
+export async function DELETE() {
+    return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
 }

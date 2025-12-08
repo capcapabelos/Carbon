@@ -8,7 +8,6 @@ import ShopifyProductModal from '@/components/dashboard/modals/ShopifyProductMod
 import GoogleDriveUploadModal from '@/components/dashboard/modals/GoogleDriveUploadModal';
 import InstagramPostModal from '@/components/dashboard/modals/InstagramPostModal';
 import FacebookPagePostModal from '@/components/dashboard/modals/FacebookPagePostModal';
-import LinkedInPostModal from '@/components/dashboard/modals/LinkedInPostModal';
 import NotionPageModal from '@/components/dashboard/modals/NotionPageModal';
 import SendGmailEmailModal from '@/components/dashboard/modals/SendGmailEmailModal';
 import ShopifyProductStockModal from '@/components/dashboard/modals/ShopifyProductStockModal';
@@ -26,7 +25,7 @@ import MarketingStrategyModal from '@/components/dashboard/modals/MarketingStrat
 import BusinessDocumentGeneratorModal from '@/components/dashboard/modals/BusinessDocumentGeneratorModal';
 import FinancialReportGeneratorModal from '@/components/dashboard/modals/FinancialReportGeneratorModal';
 import FinancialReporterModal from '@/components/dashboard/modals/FinancialReporterModal';
-import LinkedInSenderModal from '@/components/dashboard/modals/LinkedInSenderModal';
+
 
 // Se agrega 'export' para que pueda ser importada.
 export interface ModifiedToolArgs {
@@ -119,7 +118,6 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
         uploadGoogleDriveFile: GoogleDriveUploadModal,
         createInstagramPost: InstagramPostModal,
         createFacebookPagePost: FacebookPagePostModal,
-        createLinkedInPost: LinkedInPostModal,
         createNotionPage: NotionPageModal,
         sendGmailEmail: SendGmailEmailModal,
         updateShopifyProductStock: ShopifyProductStockModal,
@@ -144,7 +142,6 @@ const ActionModalManager: React.FC<ActionModalManagerProps> = ({ modalState, onM
         marketingStrategyGenerator: MarketingStrategyModal,
         socialMediaStrategy: MarketingStrategyModal,
         salesContractGenerator: BusinessDocumentGeneratorModal,
-        linkedInSender: LinkedInSenderModal,
         reelsScriptWriter: SocialMediaPostModal,
         tikTokWriter: SocialMediaPostModal,
         marketingBuddy: PlannerModal,
