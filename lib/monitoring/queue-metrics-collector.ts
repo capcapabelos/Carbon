@@ -10,6 +10,7 @@ import {
   getGmailWebhooksQueue,
   getOutlookWebhooksQueue,
   getMetaWebhooksQueue,
+  getPersistenceQueue,
   QUEUE_NAMES,
 } from '@/lib/queues/definitions';
 import { updateQueueMetrics, updateRedisMemoryUsage } from './metrics';
@@ -92,6 +93,10 @@ export async function collectAllQueueMetrics() {
         getMetaWebhooksQueue(),
         QUEUE_NAMES.META_WEBHOOKS
       ),
+          collectQueueMetrics(
+            getPersistenceQueue(),
+            QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY
+          ),
     ]);
     
     // Collect Redis metrics

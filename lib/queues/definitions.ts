@@ -17,6 +17,7 @@ export const QUEUE_NAMES = {
   GMAIL_WEBHOOKS: 'gmail-webhooks',
   OUTLOOK_WEBHOOKS: 'outlook-webhooks',
   META_WEBHOOKS: 'meta-webhooks',
+  PERSISTENCE_LOW_PRIORITY: 'persistence-low-priority',
 } as const;
 
 /**
@@ -137,6 +138,23 @@ const metaQueueConfig: QueueOptions = {
 };
 
 /**
+ * Persistence (low priority) Queue Configuration
+ * Used to offload DB writes / persistence operations asynchronously
+ */
+const persistenceQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY).defaultJobOptions,
+    attempts: 2,
+    backoff: {
+      type: 'exponential',
+      delay: 2000,
+    },
+    priority: JobPriority.LOW,
+  },
+};
+
+/**
  * Queue instances (singletons)
  */
 let shopifyWebhooksQueue: Queue | null = null;
@@ -144,6 +162,7 @@ let slackWebhooksQueue: Queue | null = null;
 let gmailWebhooksQueue: Queue | null = null;
 let outlookWebhooksQueue: Queue | null = null;
 let metaWebhooksQueue: Queue | null = null;
+let persistenceQueue: Queue | null = null;
 
 /**
  * Get or create Shopify Webhooks Queue
@@ -316,6 +335,36 @@ export const getMetaWebhooksQueue = (): Queue => {
 };
 
 /**
+ * Get or create Persistence Queue
+ */
+export const getPersistenceQueue = (): Queue => {
+  if (!persistenceQueue) {
+    persistenceQueue = new Queue(
+      QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY,
+      persistenceQueueConfig
+    );
+
+    persistenceQueue.on('error', (error) => {
+      queueLogger.error(
+        { error: error.message, queue: QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY },
+        'Queue error'
+      );
+    });
+
+    persistenceQueue.on('waiting', (jobId) => {
+      queueLogger.debug(
+        { jobId, queue: QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY },
+        'Job waiting'
+      );
+    });
+
+    queueLogger.info({ queue: QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY }, 'Queue initialized');
+  }
+
+  return persistenceQueue;
+};
+
+/**
  * Get all queues
  */
 export const getAllQueues = (): Queue[] => {
@@ -325,6 +374,7 @@ export const getAllQueues = (): Queue[] => {
     getGmailWebhooksQueue(),
     getOutlookWebhooksQueue(),
     getMetaWebhooksQueue(),
+    getPersistenceQueue(),
   ];
 };
 
@@ -338,6 +388,7 @@ export const closeAllQueues = async (): Promise<void> => {
     gmailWebhooksQueue,
     outlookWebhooksQueue,
     metaWebhooksQueue,
+    persistenceQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -360,6 +411,8 @@ export const closeAllQueues = async (): Promise<void> => {
   slackWebhooksQueue = null;
   gmailWebhooksQueue = null;
   outlookWebhooksQueue = null;
+  metaWebhooksQueue = null;
+  persistenceQueue = null;
 };
 
 /**
@@ -382,6 +435,9 @@ export const getQueueMetrics = async (
       break;
     case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
       queue = getOutlookWebhooksQueue();
+      break;
+    case QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY:
+      queue = getPersistenceQueue();
       break;
     default:
       throw new Error(`Unknown queue: ${queueName}`);
@@ -424,6 +480,9 @@ export const pauseQueue = async (queueName: string): Promise<void> => {
     case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
       queue = getOutlookWebhooksQueue();
       break;
+    case QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY:
+      queue = getPersistenceQueue();
+      break;
     default:
       throw new Error(`Unknown queue: ${queueName}`);
   }
@@ -450,6 +509,9 @@ export const resumeQueue = async (queueName: string): Promise<void> => {
       break;
     case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
       queue = getOutlookWebhooksQueue();
+      break;
+    case QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY:
+      queue = getPersistenceQueue();
       break;
     default:
       throw new Error(`Unknown queue: ${queueName}`);
@@ -480,6 +542,9 @@ export const cleanQueue = async (
       break;
     case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
       queue = getOutlookWebhooksQueue();
+      break;
+    case QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY:
+      queue = getPersistenceQueue();
       break;
     default:
       throw new Error(`Unknown queue: ${queueName}`);
