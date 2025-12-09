@@ -1,3 +1,5 @@
+// app/api/chat-sessions/[sessionId]/route.ts
+
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 
@@ -5,7 +7,9 @@ export async function GET(
   req: NextRequest, 
   context: { params: any }
 ) {
-  const { sessionId } = context.params;
+  // 🟢 CORRECCIÓN APLICADA: Usar await para resolver los parámetros de la ruta
+  const { sessionId } = await context.params; 
+  
   const { searchParams } = new URL(req.url);
   const userId = searchParams.get('userId');
 
@@ -22,7 +26,7 @@ export async function GET(
       .single();
 
     if (error) {
-      if (error.code === 'PGRST116') {
+      if (error.code === 'PGRST116') { // PGRST116: No rows returned by the query
         return NextResponse.json({ error: 'Chat session not found.' }, { status: 404 });
       }
       console.error('Error fetching single chat session from Supabase:', error);
@@ -44,7 +48,9 @@ export async function DELETE(
   req: NextRequest,
   context: { params: any }
 ) {
-  const { sessionId } = context.params;
+  // 🟢 CORRECCIÓN APLICADA: Usar await para resolver los parámetros de la ruta
+  const { sessionId } = await context.params;
+  
   const { searchParams } = new URL(req.url);
   const userId = searchParams.get('userId');
 

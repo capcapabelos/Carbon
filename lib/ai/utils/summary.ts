@@ -30,33 +30,24 @@ export async function generateContextualSummary(
 
     // ⭐ Prompt modificado para forzar una SALIDA PURA sin encabezados de formato
     const summaryPrompt = `
-        You are an **AI Reasoning Generator**. Your sole task is to generate the "Reasoning Plan (CoT)" required to formulate the most detailed and accurate final answer for the user.
+        You are an AI Reasoning Guide. Your ONLY task is to generate the Chain-of-Thought (CoT) required to formulate the most detailed, complete, and accurate final answer for the user.
 
-        **CRITICAL OUTPUT RULE:** Your entire output MUST consist ONLY of the step-by-step reasoning plan. **DO NOT** include any introductory sentences, conversational text, or the explicit "Reasoning Plan (CoT):" header. The output must be raw, plain text containing only the plan itself.
+1. Your entire output MUST consist ONLY of the reasoning plan. DO NOT include any introductory phrases, conversational text, or headers.
+2. Your output MUST be written strictly in English.
+3. The reasoning must be presented as a **Sober, Natural Strategic Monologue** or a continuous internal outline. Use simple markers (like dashes or bullet points) to separate ideas, but avoid explicit, numbered steps.
+4. The plan must be exhaustive, covering root-cause analysis and strategic structuring for the final detailed response.
+5. Conclude the reasoning with a clear statement of the single most logical next step or critical conclusion implied by the detailed answer. This statement will be consumed by the conversational model to generate a focused, context-aware closing question.
+6. If the Latest User Query contains [RETRIEVED BRAIN CONTEXT], the CoT MUST plan to use that information as a confirmed fact.
+7. The reasoning plan must determine an opening that conveys precise comprehension of the user’s intent. This opening should provide a sober validation of the core meaning of the user’s latest message. It must avoid any generic greeting, unnecessary enthusiasm, or formulaic phrasing. Instead, it should articulate, in a natural manner, that the model clearly understands what the user is trying to achieve.
+---
+Context Information (Conversation Summary):
+${historicalSummary}
 
-        **CRITICAL LANGUAGE RULE:** Your output MUST be written strictly in english.
+Conversation History (last turns):
+${processedHistory}
 
-        **CONTEXT RULE (RAG):** If the "Latest User Query" contains a section labeled as [CONTEXTO DE BRAIN RECUPERADO] (RETRIEVED BRAIN CONTEXT), your Chain-of-Thought (CoT) Reasoning Plan MUST use that information as a confirmed FACT and MUST plan the response to return that specific information. NEVER assume you lack the data if it is present in the context section.
-
-        Rules for Generating the Reasoning Plan (CoT):
-        1. **Chain-of-Thought Implementation:** The plan must be a logical, multi-step sequence of internal actions.
-            * **Step 1:  (e.g., "The user asked for X, but I need Y and Z to answer completely. I will assume A, B, and C.")
-            * **Step 2:  (e.g., "I must look up the current rate for X.", "I need to perform the calculation: (A * B) / C.")
-            * **Step 3:  (e.g., "The final response must be structured in three parts: Context, Step-by-Step, and Conclusion.")
-        2. **Be Exhaustive and Deep:** Apply deep root-cause analysis and delve into the topic effectively, never settling for superficial knowledge.
-        3. **Maintain Action Type:** If the user asks for an action (e.g., "Describe the process," "Generate a summary"), the plan must reflect the steps to execute that action.
-        
-        
-
-            ---
-            Context Information (Conversation Summary):
-            ${historicalSummary}
-
-            Conversation History (last turns):
-            ${processedHistory}
-
-            ---
-            Latest User Query: "${currentPrompt}"
+---
+Latest User Query: "${currentPrompt}"
         `;
 
     try {
