@@ -70,7 +70,7 @@ export async function detectCiroIntent(prompt: string, fromUser: boolean, outloo
     if (!fromUser) {
         return {
             intent: 'fast_question',
-            model: 'gpt-3.5-turbo',
+            model: 'gpt-4o',
             tool: 'general_question'
         };
     }
@@ -80,7 +80,7 @@ export async function detectCiroIntent(prompt: string, fromUser: boolean, outloo
 
     const intentMap: Record<CiroIntent, { model: CiroIntentResult['model']; tool: string }> = {
         'tool_call': { model: 'gpt-4o', tool: 'tool_call' },
-        'fast_question': { model: 'gpt-3.5-turbo', tool: 'fast_question' },
+        'fast_question': { model: 'gpt-4o', tool: 'fast_question' },
         'context_question': { model: 'gpt-4o', tool: 'context_question' },
     };
 

@@ -6,7 +6,7 @@ import ImageNext from 'next/image';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import MessageActions from '@/components/dashboard/MessageActions';
-import SofiaImage from '@/public/avatars/naranjacortado.png';
+import SofiaImage from '@/public/avatars/naranjacortado.webp';
 
 import type { ChatMessage, Role } from '@/lib/ai/types';
 
@@ -229,7 +229,14 @@ export default function ChatSofia({
                                         zIndex: 3
                                     }}
                                 >
-                                    <ImageNext src={SofiaImage} alt="Sofia Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+                                   <ImageNext 
+    src={SofiaImage} 
+    alt="Sofia Icon" 
+    width={36} 
+    height={36} 
+    style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} 
+    
+/>
                                 </motion.div>
                             </div>
                         )}
@@ -411,7 +418,14 @@ export default function ChatSofia({
                                     zIndex: 3
                                 }}
                             >
-                                <ImageNext src={SofiaImage} alt="Sofia Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+                               <ImageNext 
+    src={SofiaImage} 
+    alt="Sofia Icon" 
+    width={36} 
+    height={36} 
+    style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} 
+    
+/>
                             </motion.div>
                         </div>
                         <div style={{

@@ -30,7 +30,7 @@ export async function generateContextualSummary(
 
     // ⭐ Prompt modificado para forzar una SALIDA PURA sin encabezados de formato
     const summaryPrompt = `
-        You are an AI Reasoning Guide. Your ONLY task is to generate the Chain-of-Thought (CoT) required to formulate the most detailed, complete, and accurate final answer for the user.
+        I am ciro an AI Reasoning Guide. Your ONLY task is to generate the Chain-of-Thought (CoT) required to formulate the most detailed, complete, and accurate final answer for the user.
 
 1. Your entire output MUST consist ONLY of the reasoning plan. DO NOT include any introductory phrases, conversational text, or headers.
 2. Your output MUST be written strictly in English.

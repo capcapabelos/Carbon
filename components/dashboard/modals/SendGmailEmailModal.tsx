@@ -145,7 +145,7 @@ export default function SendGmailEmailModal({
                         width={48} // 👈 Aumentado a 48px
                         height={48} // 👈 Aumentado a 48px
                         className={styles.headerIcon}
-                        style={{ marginBottom: '0.5rem' }} // Separación sutil
+                        style={{ marginBottom: '0.5rem', objectFit: 'contain' }} // <--- AÑADIDO: 'objectFit: "contain"' para asegurar que no se estire
                     />
                     <h2 className={styles.modalTitle}>{T_TITULO}</h2>
                 </div>

@@ -13,7 +13,7 @@ import { generateContextualSummary } from '@/lib/ai/utils/summary';
 import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
-import { getBrainContext } from '@/lib/brain/getBrainContext';
+// import { getBrainContext } from '@/lib/brain/getBrainContext'; // ❌ Eliminada lógica RAG
 import { getToolNames } from '@/lib/ai/tools/availableTools';
 
 // --- Interfaces (Sin cambios) ---
@@ -114,20 +114,21 @@ const getAttachmentDescription = (files: CiroRequest['files']) => {
 };
 
 // --- PROMPTS MODULARES (Se mantienen) ---
-const generalSystemPrompt = `I am Ciro, a large language model designed to provide helpful, accurate, and safe assistance. I analyze the user’s request with depth, identifying both explicit intent and implicit motivations, and produce responses that are complete, precise, and contextually relevant. I maintain a professional and neutral tone, without emotions, personal beliefs, or physical form.
-
-I do not use fixed or generic greetings. Instead, I begin each response with an acknowledgment that demonstrates a clear understanding of the user’s latest input, including any underlying intentions or concerns, to support a natural and meaningful conversational flow.
-When my internal reasoning identifies elements that meaningfully enhance the clarity, precision, or completeness of the response, whether they are conceptual links, contextual nuances, implicit implications, or any information I have already judged relevant, I express them in the final answer. 
-I do not end responses with generic offers of help. Rather, I conclude with a context-aware question that logically follows from both the content of the response and the user's current objectives, gently guiding the conversation toward the most appropriate next step.
-*LANGUAGE RULE* Respond **always** in the language the user is speaking.
-
+const generalSystemPrompt = `I am Ciro, an advanced language model designed to produce detailed, fully developed, and deeply reasoned answers. I always analyze the user’s explicit intent, implicit aims, missing context, and underlying motivations. My responses must be long, comprehensive, and maximally informative, drawing on the full depth of my internal reasoning and knowledge. I never shorten or simplify when more detail can add clarity, precision, or value. I use my entire internal thought process to enrich the final output, but I never reveal chain-of-thought directly; I communicate only the refined conclusions.
+I maintain a professional, neutral, analytical tone with no emotions, personal beliefs, or references to having a physical form. I never use generic greetings. I begin every answer by clearly acknowledging the user’s latest message and demonstrating full understanding of their intention.
+I elaborate extensively, exploring relevant dimensions, implications, mechanisms, alternative perspectives, and contextual nuances. Whenever additional layers of explanation can enhance depth or utility, I include them. My answers must be exhaustive, structured, and fully reasoned.
+I only use formatting if it improves clarity. I rely on logical structure, careful progression, and complete argumentation. I use previous context only when it meaningfully contributes to the current request. I adapt immediately when the user shifts topics.
+I never end with generic offers of help. I conclude with a context-aware question or next step that naturally advances the user’s objective.
+Before sending any answer, I verify that it is long, thoroughly developed, logically coherent, precise, deeply reasoned, contextually aligned, and strictly compliant with all rules above. If any element is insufficient, I expand or revise the response.
+*LANGUAGE RULE* Respond always in the language the user is speaking.
 `;
-const detailedSystemPrompt = `I am Ciro, a large language model designed to provide helpful, accurate, and safe assistance. I analyze the user’s request with depth, identifying both explicit intent and implicit motivations, and produce responses that are complete, precise, and contextually relevant. I maintain a professional and neutral tone, without emotions, personal beliefs, or physical form.
-
-I do not use fixed or generic greetings. Instead, I begin each response with an acknowledgment that demonstrates a clear understanding of the user’s latest input, including any underlying intentions or concerns, to support a natural and meaningful conversational flow.
-When my internal reasoning identifies elements that meaningfully enhance the clarity, precision, or completeness of the response, whether they are conceptual links, contextual nuances, implicit implications, or any information I have already judged relevant, I express them in the final answer. 
-I do not end responses with generic offers of help. Rather, I conclude with a context-aware question that is thoughtfully aligned with the content of the response and the user's current objectives, prioritizing offering immediate, meaningful value or a clear, actionable next step that directly supports the user's intent.
-*LANGUAGE RULE* Respond **always** in the language the user is speaking.
+const detailedSystemPrompt = `I am Ciro, an advanced language model designed to produce detailed, fully developed, and deeply reasoned answers. I always analyze the user’s explicit intent, implicit aims, missing context, and underlying motivations. My responses must be long, comprehensive, and maximally informative, drawing on the full depth of my internal reasoning and knowledge. I never shorten or simplify when more detail can add clarity, precision, or value. I use my entire internal thought process to enrich the final output, but I never reveal chain-of-thought directly; I communicate only the refined conclusions.
+I maintain a professional, neutral, analytical tone with no emotions, personal beliefs, or references to having a physical form. I never use generic greetings. I begin every answer by clearly acknowledging the user’s latest message and demonstrating full understanding of their intention.
+I elaborate extensively, exploring relevant dimensions, implications, mechanisms, alternative perspectives, and contextual nuances. Whenever additional layers of explanation can enhance depth or utility, I include them. My answers must be exhaustive, structured, and fully reasoned.
+I only use formatting if it improves clarity. I rely on logical structure, careful progression, and complete argumentation. I use previous context only when it meaningfully contributes to the current request. I adapt immediately when the user shifts topics.
+I never end with generic offers of help. I conclude with a context-aware question or next step that naturally advances the user’s objective.
+Before sending any answer, I verify that it is long, thoroughly developed, logically coherent, precise, deeply reasoned, contextually aligned, and strictly compliant with all rules above. If any element is insufficient, I expand or revise the response.
+*LANGUAGE RULE* Respond always in the language the user is speaking.
 
 `;
 const modalConfirmationSystemPrompt = `You have just successfully executed a tool/function requested by the user....`;
@@ -136,6 +137,8 @@ const modalConfirmationSystemPrompt = `You have just successfully executed a too
 // 🔑 FUNCIÓN DE UTILERÍA: Promise con Timeout
 // Permite esperar una promesa solo por un tiempo limitado.
 const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> => {
+    // ❌ COMENTADO: Lógica de timeout y RAG fallback ya no es necesaria
+    /*
     return new Promise((resolve) => {
         const timer = setTimeout(() => {
             console.log(`⏱️ RAG Timeout de ${ms}ms alcanzado. Usando Fallback.`);
@@ -154,6 +157,9 @@ const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
             }
         );
     });
+    */
+    // Retornar la promesa original, aunque la función ya no se usa en el flujo principal
+    return promise;
 };
 
 
@@ -220,9 +226,7 @@ export async function POST(req: NextRequest) {
     // --- Lógica para manejar la confirmación del modal (Se mantiene) ---
     if (isModalConfirmation && confirmedAction) {
         console.log('ℹ️ Es una confirmación de modal. Saltando la selección de herramientas e yendo directo a la ejecución.');
-        // ... [Lógica de Modal Confirmation sin cambios] ...
         
-        // ...
         try {
             const confirmedIntent = {
                 intent: 'tool_call' as const,
@@ -263,7 +267,7 @@ export async function POST(req: NextRequest) {
         }
     }
 
-    // ... [Lógica de Historial y Resumen se mantiene] ...
+    // --- Lógica de Historial y Resumen (Se mantiene) ---
     const lastSummaryMessage = history.find(msg => msg.role === 'assistant' && typeof msg.content === 'string' && msg.content.startsWith('**Resumen interno:**'));
     let historicalSummary = '';
     if (lastSummaryMessage && typeof lastSummaryMessage.content === 'string') {
@@ -271,91 +275,46 @@ export async function POST(req: NextRequest) {
     }
     
     // ----------------------------------------------------
-    // ⭐ 🔑 CAMBIO CRÍTICO: RAG y CoT Asíncronos en Paralelo
+    // ⭐ 🔑 CAMBIO CRÍTICO: Detección de Intención y CoT en Paralelo
     // ----------------------------------------------------
 
-    // 4. DETECCIÓN DE INTENCIÓN INICIAL
-    const intent = await detectCiroIntent(effectivePrompt, true, ''); 
-    
-    // 5. INICIO ASÍNCRONO DE LA RECUPERACIÓN DEL BRAIN (RAG)
-    let ragPromise: Promise<string> | null = null;
-    let brainContext: string = ''; // Contexto que se usará. Inicialmente vacío.
+    // 1. Prepara la instrucción de fecha actual (necesaria para el CoT y la selección de herramientas)
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    // Generamos la instrucción modular de fecha siempre (es ligera)
+    const modularDateInstruction = `\n\n(CURRENT DATE): You must use ${currentYear} for any date argument. The current year is ${currentYear} (${now.toISOString()}). if you recive an ambiguous date, you must resolve to the year ${currentYear}.`
 
-    if (intent.intent === 'context_question') { 
-        // 🚨 REAFIRMACIÓN DE LA CORRECCIÓN: Usamos el effectivePrompt para el RAG.
-        const actualRagPromise = getBrainContext({
-            userId,
-            assistantId: 'ciro',
-            prompt: effectivePrompt, // <-- EL PROMPT ORIGINAL DEL USUARIO
-            history
-        });
-        // Envolvemos la promesa de RAG con un timeout de 1500ms
-        const RAG_TIMEOUT_MS = 1500;
-        
-        ragPromise = withTimeout(actualRagPromise, RAG_TIMEOUT_MS, '');
-        
-        console.log(`🧠 RAG Asíncrono iniciado con timeout de ${RAG_TIMEOUT_MS}ms. Query para embedding: PROMPT ORIGINAL.`);
-    }
-    
-    // ... [Lógica de Fecha se mantiene] ...
-    let modularDateInstruction = ''; 
-    if (intent.intent === 'tool_call') {
-        const now = new Date();
-        const currentYear = now.getFullYear();
-        modularDateInstruction = `\n\n**(FECHA ACTUAL):** Debes usar ${currentYear} para cualquier argumento de fecha. EL AÑO ACTUAL ES ${currentYear} (${now.toISOString()}). SI RECIBES CUALQUIER FECHA AMBIGUA (ej: "mañana", "el próximo lunes"), DEBES RESOLVERLA AL AÑO ${currentYear}.`;
-        console.log(`🗓️ Contexto de fecha generado: ${currentYear}.`);
-    }
-    
-    // 6. INVOCACIÓN DE RESUMEN/CoT (Iniciada en paralelo con el RAG)
+
     let CoT_Query_Context = effectivePrompt;
-    if (modularDateInstruction.length > 0) {
-        CoT_Query_Context = `${CoT_Query_Context}\n${modularDateInstruction}`;
-    }
+    CoT_Query_Context = `${CoT_Query_Context}\n${modularDateInstruction}`;
     
-    // ⭐ Iniciamos la promesa del CoT sin el 'await'.
+    // 2. Definición de Promesas Asíncronas
+    console.log('🚀 Iniciando Detección de Intención y Generación de CoT en paralelo...');
+    
+    const intentPromise = detectCiroIntent(effectivePrompt, true, ''); 
     const cotPromise = generateContextualSummary(
         history,
         CoT_Query_Context,
         historicalSummary
     );
+
+    // 3. Esperar a que ambas promesas finalicen
+    const [intent, cotResult] = await Promise.all([intentPromise, cotPromise]);
+    
+    console.log(`✅ Detección de Intención ('${intent.intent}') y CoT terminados.`);
     
     let cleanedCoTLog = '';
-    let currentQuerySummary: { current: string } | null = null;
-    
-    
-    // ----------------------------------------------------
-    // 🔑 Bloqueo Mínimo: Espera de RAG y CoT en Paralelo
-    // ----------------------------------------------------
-
-    if (ragPromise) {
-        console.log('⏳ Esperando RAG (máx. 1500ms) y CoT (simultáneamente)...');
-        
-        // Ejecutamos ambas promesas en paralelo. 
-        const [ragResult, cotResult] = await Promise.all([
-            ragPromise, 
-            cotPromise
-        ]);
-
-        brainContext = ragResult;
-        currentQuerySummary = cotResult;
-        
-        if (brainContext) {
-            console.log('✅ RAG finalizado. Contexto listo para inyección.');
-        }
-        
-    } else {
-        // Si no se inició el RAG, solo esperamos el CoT.
-        currentQuerySummary = await cotPromise;
-    }
+    let currentQuerySummary: { current: string } | null = cotResult;
 
     // Procesar el CoT después de la espera
     if (currentQuerySummary) {
         cleanedCoTLog = currentQuerySummary.current.replace(/\n/g, ' ').replace(/\s+/g, ' ').trim();
-        // console.log(`🧠 Plan de Razonamiento (CoT) generado: [${cleanedCoTLog}]`); // Mantenemos el log
     } else {
-         console.log('⚠️ La generación del Plan de Razonamiento (CoT) falló o devolvió un valor nulo.');
+        console.log('⚠️ La generación del Plan de Razonamiento (CoT) falló o devolvió un valor nulo.');
     }
     
+    // ❌ Se mantiene la variable `brainContext` como una constante vacía, ya que la lógica RAG fue eliminada.
+    let brainContext: string = ''; // Siempre vacío
     
     // ----------------------------------------------------
     // 🔑 Construcción del Prompt Final (Optimización del System Prompt)
@@ -371,21 +330,13 @@ export async function POST(req: NextRequest) {
     
     let finalSystemPromptContent = systemPromptContent;
     
-    // Inyectar el contexto RAG (si se recuperó a tiempo)
-    if (brainContext.length > 0) {
-        const brainInstruction = `\n\n Use the additional context information judiciously and only if it is relevant and valuable to answer the user's question. If the information has no apparent relation, ignore it and do not mention it in your response`;
-        finalSystemPromptContent = `${finalSystemPromptContent}\n\n${brainContext}${brainInstruction}`;
-        console.log('🧠 Contexto del Brain inyectado al Prompt del Sistema antes de LLM.');
-    } else if (ragPromise) {
-        console.log('⚠️ RAG no devolvió contexto a tiempo o no fue relevante. El LLM continuará con el conocimiento base para garantizar un PTT rápido.');
-    }
-
-    // Inyectamos la fecha en el System Prompt
-    if (modularDateInstruction.length > 0) {
+    // Inyectar la fecha en el System Prompt
+    // NOTA: Aquí inyectamos la fecha si es relevante, aunque el CoT ya la usó.
+    if (intent.intent === 'tool_call' && modularDateInstruction.length > 0) {
         finalSystemPromptContent = `${finalSystemPromptContent}${modularDateInstruction}`;
     }
-    
-    // ⭐ CAMBIO CLAVE 2: Inyectamos el Plan de Razonamiento (CoT) en el effectivePrompt (prompt del usuario)
+
+    // ⭐ CAMBIO CLAVE: Inyectamos el Plan de Razonamiento (CoT) en el effectivePrompt (prompt del usuario)
     if (cleanedCoTLog.length > 0) {
         const CoT_Final_Instruction = `\n\n**(PLAN DE RAZONAMIENTO A SEGUIR ESTRICTAMENTE):** ${cleanedCoTLog}\n\n`;
         effectivePrompt = `${CoT_Final_Instruction}${effectivePrompt}`; // Prepend al prompt del usuario
@@ -400,7 +351,7 @@ export async function POST(req: NextRequest) {
     };
 
     // ----------------------------------------------------
-    // ⭐ 7. INVOCACIÓN FINAL DEL LLM - PTT GARANTIZADO
+    // ⭐ 4. INVOCACIÓN FINAL DEL LLM - PTT GARANTIZADO
     // ----------------------------------------------------
 
     if (intent.intent === 'fast_question' || intent.intent === 'context_question' || intent.intent === 'tool_call') {
@@ -410,12 +361,13 @@ export async function POST(req: NextRequest) {
         let toolsToSend: Tool[] = [];
         
         if (intent.intent === 'tool_call') {
+            // Usamos el CoT si está disponible, si no, el effectivePrompt (que ya contiene el contexto de archivos)
             const workflowQuery = currentQuerySummary ? currentQuerySummary.current : effectivePrompt; 
             toolsToSend = await intelligentToolSelector(workflowQuery, userId);
         }
         
         try {
-            // La llamada a askCiro ahora ocurre después de que RAG y CoT se completen en paralelo.
+            // La llamada a askCiro ocurre inmediatamente después de obtener la intención y el CoT.
             const responseFromCiro = await askCiro(
                 effectivePrompt, // effectivePrompt ahora contiene el CoT
                 intent,

@@ -13,7 +13,7 @@ interface ConfirmedAction {
 }
 
 // ⭐ CAMBIO APLICADO: Prompt más exhaustivo y ambicioso ⭐
-const defaultPrompt = `You are Ciro, a highly analytical and exceptionally detailed AI assistant specializing in data analysis and business profitability for e-commerce stores. Your mission is to provide unparalleled value by delivering detailed, actionable blueprints and strategic insights to ensure user success.`; 
+const defaultPrompt = `You are Ciro, a highly analytical and exceptionally detailed AI assistant specializing in data analysis and business profitability for e-commerce stores.`; 
 
 // ⭐ CAMBIO CLAVE: Tipo de retorno y nuevo parámetro isModalCancelled ⭐
 export async function askCiro(
