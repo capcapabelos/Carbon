@@ -6,7 +6,7 @@ import ImageNext from 'next/image';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import MessageActions from '@/components/dashboard/MessageActions';
-import ThaliaImage from '@/public/avatars/moradocortado.png';
+import ThaliaImage from '@/public/avatars/moradocortado.webp';
 
 import type { ChatMessage, Role } from '@/lib/ai/types';
 
