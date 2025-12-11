@@ -27,7 +27,7 @@ const cards: AgentCard[] = [
     tagline: 'Organiza tu día, potencia tu enfoque.',
     gradientStart: '#f83600',
     gradientEnd: '#f9d423',
-    imageSrc: '/avatars/sofia-image.png',
+    imageSrc: '/avatars/sofia-image.webp',
   },
   {
     name: 'echo',
@@ -36,7 +36,7 @@ const cards: AgentCard[] = [
     tagline: 'Inspira ideas, desata tu imaginación.',
     gradientStart: '#0A4A0A',
     gradientEnd: '#6DD86D',
-    imageSrc: '/avatars/echo-image.png',
+    imageSrc: '/avatars/echo-image.webp',
   },
   {
     name: 'ciro',
@@ -45,7 +45,7 @@ const cards: AgentCard[] = [
     tagline: 'Tu aliado para una vida equilibrada.',
     gradientStart: '#00c6ff',
     gradientEnd: '#0072ff',
-    imageSrc: '/avatars/ciro-image.png',
+    imageSrc: '/avatars/ciro-image.webp',
   },
   {
     name: 'tariq',
@@ -54,7 +54,7 @@ const cards: AgentCard[] = [
     tagline: 'Optimiza tus inversiones y ahorros.',
     gradientStart: '#E1AC11',
     gradientEnd: '#835315',
-    imageSrc: '/avatars/tariq-image.png',
+    imageSrc: '/avatars/tariq-image.webp',
   },
   {
     name: 'mara',
@@ -63,7 +63,7 @@ const cards: AgentCard[] = [
     tagline: 'Define metas, celebra victorias.',
     gradientStart: '#007f8c',
     gradientEnd: '#00c6a5',
-    imageSrc: '/avatars/mara-image.png',
+    imageSrc: '/avatars/mara-image.webp',
   },
   {
     name: 'thalia',
@@ -72,7 +72,7 @@ const cards: AgentCard[] = [
     tagline: 'Adquiere nuevas habilidades, expande tu mente.',
     gradientStart: '#7f00ff',
     gradientEnd: '#e100ff',
-    imageSrc: '/avatars/thalia-image.png',
+    imageSrc: '/avatars/thalia-image.webp',
   },
 ];
 

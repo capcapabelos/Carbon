@@ -6,7 +6,7 @@ import ImageNext from 'next/image';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import MessageActions from '@/components/dashboard/MessageActions';
-import TariqImage from '@/public/avatars/amarillocortado.png';
+import TariqImage from '@/public/avatars/amarillocortado.webp';
 
 import type { ChatMessage, Role } from '@/lib/ai/types';
 

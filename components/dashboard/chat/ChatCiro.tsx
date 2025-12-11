@@ -8,7 +8,7 @@ import ImageNext from 'next/image';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import MessageActions from '@/components/dashboard/MessageActions';
-import CiroImage from '@/public/avatars/azulcortado.png';
+import CiroImage from '@/public/avatars/azulcortado.webp';
 import type { ChatMessage, Role } from '@/lib/ai/types';
 
 // Definición de tipos de mensaje
