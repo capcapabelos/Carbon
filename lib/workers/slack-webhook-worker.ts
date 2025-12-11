@@ -11,7 +11,7 @@
 
 import { Worker, Job, WorkerOptions } from 'bullmq';
 import { createRedisConnection } from '@/lib/queues/redis';
-import { QUEUE_NAMES } from '@/lib/queues/definitions';
+import { QUEUE_NAMES, getPersistenceQueue } from '@/lib/queues/definitions';
 import { workerLogger, startTimer } from '@/lib/logger';
 import {
   checkAndMarkProcessed,
@@ -285,14 +285,10 @@ async function handleMessage(event: any, teamId: string): Promise<void> {
     'Processing message event'
   );
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  // Store message in database (idempotent upsert)
-  await supabase.from('slack_messages').upsert(
-    {
+  // Store message in database via persistence queue (idempotent upsert)
+  await getPersistenceQueue().add('persist', {
+    table: 'slack_messages',
+    record: {
       team_id: teamId,
       channel_id: channel,
       user_id: user,
@@ -302,8 +298,8 @@ async function handleMessage(event: any, teamId: string): Promise<void> {
       created_at: new Date(parseFloat(ts) * 1000).toISOString(),
       updated_at: new Date().toISOString(),
     },
-    { onConflict: 'team_id,channel_id,message_ts' }
-  );
+    upsertKeys: ['team_id', 'channel_id', 'message_ts'],
+  });
 
   // Check if message needs response
   if (text && shouldRespond(text, channel)) {
@@ -324,14 +320,10 @@ async function handleAppMention(event: any, teamId: string): Promise<void> {
     'Processing app mention'
   );
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  // Store mention
-  await supabase.from('slack_mentions').upsert(
-    {
+  // Store mention via persistence queue
+  await getPersistenceQueue().add('persist', {
+    table: 'slack_mentions',
+    record: {
       team_id: teamId,
       channel_id: channel,
       user_id: user,
@@ -341,8 +333,8 @@ async function handleAppMention(event: any, teamId: string): Promise<void> {
       created_at: new Date(parseFloat(ts) * 1000).toISOString(),
       updated_at: new Date().toISOString(),
     },
-    { onConflict: 'team_id,channel_id,message_ts' }
-  );
+    upsertKeys: ['team_id', 'channel_id', 'message_ts'],
+  });
 
   // Always respond to mentions
   await respondToMention(event, teamId);
@@ -361,13 +353,10 @@ async function handleReactionAdded(event: any, teamId: string): Promise<void> {
     'Processing reaction added'
   );
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  await supabase.from('slack_reactions').upsert(
-    {
+  // Store reaction via persistence queue
+  await getPersistenceQueue().add('persist', {
+    table: 'slack_reactions',
+    record: {
       team_id: teamId,
       channel_id: item.channel,
       message_ts: item.ts,
@@ -377,8 +366,8 @@ async function handleReactionAdded(event: any, teamId: string): Promise<void> {
       event_data: event,
       created_at: new Date().toISOString(),
     },
-    { onConflict: 'team_id,channel_id,message_ts,user_id,reaction' }
-  );
+    upsertKeys: ['team_id', 'channel_id', 'message_ts', 'user_id', 'reaction'],
+  });
 
   workerLogger.info({ teamId, reaction }, 'Reaction added processed');
 }
@@ -422,13 +411,10 @@ async function handleChannelCreated(event: any, teamId: string): Promise<void> {
     'Processing channel created'
   );
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  await supabase.from('slack_channels').upsert(
-    {
+  // Store channel via persistence queue
+  await getPersistenceQueue().add('persist', {
+    table: 'slack_channels',
+    record: {
       team_id: teamId,
       channel_id: channel.id,
       channel_name: channel.name,
@@ -438,8 +424,8 @@ async function handleChannelCreated(event: any, teamId: string): Promise<void> {
       created_at: new Date(channel.created * 1000).toISOString(),
       updated_at: new Date().toISOString(),
     },
-    { onConflict: 'team_id,channel_id' }
-  );
+    upsertKeys: ['team_id', 'channel_id'],
+  });
 
   workerLogger.info({ teamId, channelId: channel.id }, 'Channel created processed');
 }
@@ -474,21 +460,18 @@ async function handleMemberJoinedChannel(event: any, teamId: string): Promise<vo
 
   workerLogger.info({ teamId, user, channel }, 'Processing member joined channel');
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  await supabase.from('slack_channel_members').upsert(
-    {
+  // Store channel member via persistence queue
+  await getPersistenceQueue().add('persist', {
+    table: 'slack_channel_members',
+    record: {
       team_id: teamId,
       channel_id: channel,
       user_id: user,
       joined_at: new Date().toISOString(),
       is_member: true,
     },
-    { onConflict: 'team_id,channel_id,user_id' }
-  );
+    upsertKeys: ['team_id', 'channel_id', 'user_id'],
+  });
 
   workerLogger.info({ teamId, user, channel }, 'Member joined processed');
 }
@@ -524,13 +507,10 @@ async function handleFileShared(event: any, teamId: string): Promise<void> {
 
   workerLogger.info({ teamId, fileId: file_id, userId: user_id }, 'Processing file shared');
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  await supabase.from('slack_files').upsert(
-    {
+  // Store file via persistence queue
+  await getPersistenceQueue().add('persist', {
+    table: 'slack_files',
+    record: {
       team_id: teamId,
       file_id: file_id,
       user_id: user_id,
@@ -538,8 +518,8 @@ async function handleFileShared(event: any, teamId: string): Promise<void> {
       event_data: event,
       created_at: new Date().toISOString(),
     },
-    { onConflict: 'team_id,file_id' }
-  );
+    upsertKeys: ['team_id', 'file_id'],
+  });
 
   workerLogger.info({ teamId, fileId: file_id }, 'File shared processed');
 }
@@ -552,13 +532,10 @@ async function handleTeamJoin(event: any, teamId: string): Promise<void> {
 
   workerLogger.info({ teamId, userId: user.id }, 'Processing team join');
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  await supabase.from('slack_users').upsert(
-    {
+  // Store user via persistence queue
+  await getPersistenceQueue().add('persist', {
+    table: 'slack_users',
+    record: {
       team_id: teamId,
       user_id: user.id,
       user_name: user.name,
@@ -568,8 +545,8 @@ async function handleTeamJoin(event: any, teamId: string): Promise<void> {
       joined_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     },
-    { onConflict: 'team_id,user_id' }
-  );
+    upsertKeys: ['team_id', 'user_id'],
+  });
 
   workerLogger.info({ teamId, userId: user.id }, 'Team join processed');
 }
