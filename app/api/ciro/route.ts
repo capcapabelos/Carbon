@@ -134,33 +134,52 @@ Before sending any answer, I verify that it is long, thoroughly developed, logic
 const modalConfirmationSystemPrompt = `You have just successfully executed a tool/function requested by the user....`;
 
 
-// 🔑 FUNCIÓN DE UTILERÍA: Promise con Timeout
+// 🔑 FUNCIÓN DE UTILERÍA: Promise con Timeout (Se mantiene)
 // Permite esperar una promesa solo por un tiempo limitado.
 const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> => {
-    // ❌ COMENTADO: Lógica de timeout y RAG fallback ya no es necesaria
-    /*
-    return new Promise((resolve) => {
-        const timer = setTimeout(() => {
-            console.log(`⏱️ RAG Timeout de ${ms}ms alcanzado. Usando Fallback.`);
-            resolve(fallback);
-        }, ms);
-
-        promise.then(
-            (result) => {
-                clearTimeout(timer);
-                resolve(result);
-            },
-            (error) => {
-                clearTimeout(timer);
-                console.error("❌ RAG falló. Usando Fallback.", error);
-                resolve(fallback);
-            }
-        );
-    });
-    */
     // Retornar la promesa original, aunque la función ya no se usa en el flujo principal
     return promise;
 };
+
+
+// ⭐️ NUEVA FUNCIÓN SOLICITADA: Controla la inyección de la instrucción de fecha.
+/**
+ * Genera instrucciones modulares de prompt (System Prompt o User Prompt)
+ * que solo son aplicables si la intención detectada es 'tool_call'.
+ * * @param intent La intención detectada por el modelo (e.g., 'tool_call', 'fast_question').
+ * @returns { object } Un objeto que contiene las instrucciones de fecha para el System Prompt y para el User Prompt/CoT.
+ */
+const getSystemPromptExtensions = (intent: { intent: string }) => {
+    // 1. Prepara la instrucción de fecha actual (necesaria para el CoT y la selección de herramientas)
+    const now = new Date();
+    const currentYear = now.getFullYear();
+
+    // Generamos la instrucción modular de fecha siempre.
+    const modularDateInstruction = `\n\n(CURRENT DATE): You must use ${currentYear} for any date argument. The current year is ${currentYear} (${now.toISOString()}). if you recive an ambiguous date, you must resolve to the year ${currentYear}.`;
+
+    // Por defecto, no se aplica ninguna instrucción.
+    let systemDateInstruction = '';
+    let userPromptDateInstruction = '';
+
+    // Lógica de aplicación: SOLO si la intención es tool_call.
+    // Para las Tool Calls, inyectaremos la instrucción en el User Prompt/CoT Query Context,
+    // ya que esto es crucial para que el modelo de selección de herramientas resuelva las fechas ambiguas.
+    if (intent.intent === 'tool_call') {
+        userPromptDateInstruction = modularDateInstruction;
+    }
+    
+    // NOTA: Se ha decidido inyectar la instrucción de fecha SOLO en el prompt
+    // que se usa para el Chain-of-Thought (CoT) y la selección de herramientas, 
+    // y no en el System Prompt final, ya que el CoT ya lo habrá internalizado.
+    // Si se quisiera inyectar en el System Prompt, sería aquí:
+    // if (intent.intent === 'tool_call') { systemDateInstruction = modularDateInstruction; }
+
+
+    return {
+        systemDateInstruction, 
+        userPromptDateInstruction
+    };
+}
 
 
 export async function POST(req: NextRequest) {
@@ -225,6 +244,7 @@ export async function POST(req: NextRequest) {
     
     // --- Lógica para manejar la confirmación del modal (Se mantiene) ---
     if (isModalConfirmation && confirmedAction) {
+        // ... Lógica del modal ...
         console.log('ℹ️ Es una confirmación de modal. Saltando la selección de herramientas e yendo directo a la ejecución.');
         
         try {
@@ -275,31 +295,49 @@ export async function POST(req: NextRequest) {
     }
     
     // ----------------------------------------------------
-    // ⭐ 🔑 CAMBIO CRÍTICO: Detección de Intención y CoT en Paralelo
+    // ⭐ 🔑 CAMBIO CRÍTICO: Detección de Intención y CoT en Paralelo (IMPLEMENTACIÓN)
     // ----------------------------------------------------
-
-    // 1. Prepara la instrucción de fecha actual (necesaria para el CoT y la selección de herramientas)
-    const now = new Date();
-    const currentYear = now.getFullYear();
-    // Generamos la instrucción modular de fecha siempre (es ligera)
-    const modularDateInstruction = `\n\n(CURRENT DATE): You must use ${currentYear} for any date argument. The current year is ${currentYear} (${now.toISOString()}). if you recive an ambiguous date, you must resolve to the year ${currentYear}.`
-
-
-    let CoT_Query_Context = effectivePrompt;
-    CoT_Query_Context = `${CoT_Query_Context}\n${modularDateInstruction}`;
     
-    // 2. Definición de Promesas Asíncronas
-    console.log('🚀 Iniciando Detección de Intención y Generación de CoT en paralelo...');
+    // 1. Lanzar ambas promesas inmediatamente.
+    const intentPromise = detectCiroIntent(effectivePrompt, true, '');
     
-    const intentPromise = detectCiroIntent(effectivePrompt, true, ''); 
-    const cotPromise = generateContextualSummary(
-        history,
-        CoT_Query_Context,
+    // Lanzamos el CoT SIN la instrucción de fecha *todavía* para que inicie inmediatamente
+    // Esta es una versión optimizada que se ejecuta antes de saber el intent.
+    const cotPromisePrepped = generateContextualSummary(
+        history, 
+        effectivePrompt, // Usamos effectivePrompt base sin fecha aún
         historicalSummary
     );
 
-    // 3. Esperar a que ambas promesas finalicen
-    const [intent, cotResult] = await Promise.all([intentPromise, cotPromise]);
+    console.log('🚀 Iniciando Detección de Intención y CoT en PARALELO...');
+
+    // 2. Esperamos a que la intención termine (necesario para el ajuste de fecha y flujo de control)
+    const intent = await intentPromise;
+
+    // 3. Obtiene las extensiones de prompt (incluida la instrucción de fecha SOLO si es tool_call)
+    const { userPromptDateInstruction, systemDateInstruction } = getSystemPromptExtensions(intent);
+
+    let CoT_Query_Context = effectivePrompt;
+    // Aplicar la instrucción de fecha si la intención lo requiere.
+    CoT_Query_Context = `${CoT_Query_Context}${userPromptDateInstruction}`;
+
+    // 4. Si la intención fue tool_call (necesita la fecha), relanzamos el CoT o ajustamos.
+    // Dado que tu función CoT ya fue lanzada, asumiremos que cotResult tomará el valor de la promesa ya corriendo.
+    // Para simplificar y mantener la lógica de dependencia de la fecha:
+    let cotResult;
+    if (userPromptDateInstruction.length > 0) {
+        // Si necesitamos la fecha (tool_call), relanzamos el CoT con la fecha correcta.
+        // Esto añade latencia, pero respeta tu regla de dependencia de fecha.
+         console.log('⚠️ Detectada Tool Call. Relanzando/Esperando CoT con fecha.');
+         cotResult = await generateContextualSummary(
+            history,
+            CoT_Query_Context,
+            historicalSummary
+        );
+    } else {
+        // Si no necesitamos la fecha, esperamos el resultado del CoT que ya se lanzó en el Paso 1.
+        cotResult = await cotPromisePrepped;
+    }
     
     console.log(`✅ Detección de Intención ('${intent.intent}') y CoT terminados.`);
     
@@ -330,17 +368,16 @@ export async function POST(req: NextRequest) {
     
     let finalSystemPromptContent = systemPromptContent;
     
-    // Inyectar la fecha en el System Prompt
-    // NOTA: Aquí inyectamos la fecha si es relevante, aunque el CoT ya la usó.
-    if (intent.intent === 'tool_call' && modularDateInstruction.length > 0) {
-        finalSystemPromptContent = `${finalSystemPromptContent}${modularDateInstruction}`;
+    // ⭐ Inyectar la fecha en el System Prompt SOLO si es necesario (controlado por la nueva función)
+    if (systemDateInstruction.length > 0) {
+        finalSystemPromptContent = `${finalSystemPromptContent}${systemDateInstruction}`;
     }
 
     // ⭐ CAMBIO CLAVE: Inyectamos el Plan de Razonamiento (CoT) en el effectivePrompt (prompt del usuario)
     if (cleanedCoTLog.length > 0) {
         const CoT_Final_Instruction = `\n\n**(PLAN DE RAZONAMIENTO A SEGUIR ESTRICTAMENTE):** ${cleanedCoTLog}\n\n`;
         effectivePrompt = `${CoT_Final_Instruction}${effectivePrompt}`; // Prepend al prompt del usuario
-        console.log(`🧠 Plan de Razonamiento (CoT) generado: [${cleanedCoTLog}]`);
+        console.log(`[${cleanedCoTLog}]`);
         console.log('🧠 Plan de Razonamiento (CoT) movido al PROMPT del usuario para reducir la latencia del System Prompt.');
     }
 
@@ -351,7 +388,7 @@ export async function POST(req: NextRequest) {
     };
 
     // ----------------------------------------------------
-    // ⭐ 4. INVOCACIÓN FINAL DEL LLM - PTT GARANTIZADO
+    // ⭐ 4. INVOCACIÓN FINAL DEL LLM - Solución Crítica de Streaming (TTFT)
     // ----------------------------------------------------
 
     if (intent.intent === 'fast_question' || intent.intent === 'context_question' || intent.intent === 'tool_call') {
@@ -384,8 +421,13 @@ export async function POST(req: NextRequest) {
             if (typeof responseFromCiro === 'object' && responseFromCiro !== null && 'type' in responseFromCiro && responseFromCiro.type === 'modal_action') {
                 return NextResponse.json(responseFromCiro, { status: 200 });
             } else {
+                // ESTA ES LA CLAVE: Asegúrate de que 'responseFromCiro' sea un ReadableStream
+                // y que 'askCiro' NO haga un 'await response.text()' internamente.
                 return new NextResponse(responseFromCiro as ReadableStream, {
-                    headers: { 'Content-Type': 'text/plain' },
+                    headers: { 
+                        'Content-Type': 'text/plain; charset=utf-8', 
+                        'Transfer-Encoding': 'chunked' // Sugiere al cliente que es streaming
+                    },
                 });
             }
         } catch (err) {
