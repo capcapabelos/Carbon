@@ -11,7 +11,7 @@
 
 import { Worker, Job, WorkerOptions } from 'bullmq';
 import { createRedisConnection } from '@/lib/queues/redis';
-import { QUEUE_NAMES } from '@/lib/queues/definitions';
+import { QUEUE_NAMES, getPersistenceQueue } from '@/lib/queues/definitions';
 import { workerLogger, startTimer } from '@/lib/logger';
 import {
   checkAndMarkProcessed,
@@ -351,27 +351,25 @@ async function handleFeedEvent(value: any, pageId: string): Promise<void> {
   // TODO: Implement your business logic
   // Example: Store feed updates, trigger AI analysis, send notifications
   
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  // Store feed event in database
+  // Store feed event via persistence queue
   try {
-    await supabase.from('meta_feed_events').insert({
-      page_id: pageId,
-      post_id: postId,
-      verb,
-      item,
-      data: value,
-      created_at: new Date().toISOString(),
+    await getPersistenceQueue().add('persist', {
+      table: 'meta_feed_events',
+      record: {
+        page_id: pageId,
+        post_id: postId,
+        verb,
+        item,
+        data: value,
+        created_at: new Date().toISOString(),
+      },
     });
 
-    workerLogger.info({ pageId, postId, verb }, 'Feed event stored');
+    workerLogger.info({ pageId, postId, verb }, 'Feed event queued for storage');
   } catch (error) {
     workerLogger.error(
       { error, pageId, postId },
-      'Error storing feed event'
+      'Error queueing feed event'
     );
   }
 }
@@ -411,29 +409,28 @@ async function handleCommentEvent(value: any, pageId: string): Promise<void> {
   // TODO: Implement comment handling
   // Example: Auto-reply, sentiment analysis, moderation
   
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
+  // Store comment event via persistence queue
   try {
-    await supabase.from('meta_comment_events').insert({
-      page_id: pageId,
-      comment_id: commentId,
-      post_id: postId,
-      verb,
-      message,
-      from_id: from?.id,
-      from_name: from?.name,
-      data: value,
-      created_at: new Date().toISOString(),
+    await getPersistenceQueue().add('persist', {
+      table: 'meta_comment_events',
+      record: {
+        page_id: pageId,
+        comment_id: commentId,
+        post_id: postId,
+        verb,
+        message,
+        from_id: from?.id,
+        from_name: from?.name,
+        data: value,
+        created_at: new Date().toISOString(),
+      },
     });
 
-    workerLogger.info({ pageId, commentId, verb }, 'Comment event stored');
+    workerLogger.info({ pageId, commentId, verb }, 'Comment event queued for storage');
   } catch (error) {
     workerLogger.error(
       { error, pageId, commentId },
-      'Error storing comment event'
+      'Error queueing comment event'
     );
   }
 }
@@ -528,27 +525,26 @@ async function handleMessageEvent(
   // TODO: Implement message handling
   // Example: Chatbot responses, customer support routing
   
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
+  // Store message via persistence queue
   try {
-    await supabase.from('meta_messages').insert({
-      page_id: pageId,
-      sender_id: senderId,
-      message_id: mid,
-      text,
-      attachments: attachments || [],
-      timestamp: new Date(timestamp).toISOString(),
-      created_at: new Date().toISOString(),
+    await getPersistenceQueue().add('persist', {
+      table: 'meta_messages',
+      record: {
+        page_id: pageId,
+        sender_id: senderId,
+        message_id: mid,
+        text,
+        attachments: attachments || [],
+        timestamp: new Date(timestamp).toISOString(),
+        created_at: new Date().toISOString(),
+      },
     });
 
-    workerLogger.info({ pageId, mid }, 'Message stored');
+    workerLogger.info({ pageId, mid }, 'Message queued for storage');
   } catch (error) {
     workerLogger.error(
       { error, pageId, mid },
-      'Error storing message'
+      'Error queueing message'
     );
   }
 }

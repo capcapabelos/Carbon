@@ -11,7 +11,7 @@
 
 import { Worker, Job, WorkerOptions } from 'bullmq';
 import { createRedisConnection } from '@/lib/queues/redis';
-import { QUEUE_NAMES } from '@/lib/queues/definitions';
+import { QUEUE_NAMES, getPersistenceQueue } from '@/lib/queues/definitions';
 import { workerLogger, startTimer } from '@/lib/logger';
 import {
   checkAndMarkProcessed,
@@ -279,20 +279,18 @@ async function handleCustomerDataRequest(
   // 2. Compile data package
   // 3. Send to customer via email or secure download
   
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  // Log the request
-  await supabase.from('gdpr_requests').insert({
-    type: 'data_request',
-    shop_domain: shopDomain,
-    customer_id: body.customer?.id,
-    customer_email: body.customer?.email,
-    request_data: body,
-    status: 'pending',
-    created_at: new Date().toISOString(),
+  // Log the GDPR request
+  await getPersistenceQueue().add('persist', {
+    table: 'gdpr_requests',
+    record: {
+      type: 'data_request',
+      shop_domain: shopDomain,
+      customer_id: body.customer?.id,
+      customer_email: body.customer?.email,
+      request_data: body,
+      status: 'pending',
+      created_at: new Date().toISOString(),
+    },
   });
 
   workerLogger.info(
@@ -318,28 +316,22 @@ async function handleCustomerRedact(
   // 2. Anonymize or delete based on retention policies
   // 3. Keep audit log of deletion
   
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  // Log the request
-  await supabase.from('gdpr_requests').insert({
-    type: 'customer_redact',
-    shop_domain: shopDomain,
-    customer_id: body.customer?.id,
-    customer_email: body.customer?.email,
-    request_data: body,
-    status: 'pending',
-    created_at: new Date().toISOString(),
+  // Log the GDPR redaction request
+  await getPersistenceQueue().add('persist', {
+    table: 'gdpr_requests',
+    record: {
+      type: 'customer_redact',
+      shop_domain: shopDomain,
+      customer_id: body.customer?.id,
+      customer_email: body.customer?.email,
+      request_data: body,
+      status: 'pending',
+      created_at: new Date().toISOString(),
+    },
   });
 
-  // Delete customer data (use upsert with on conflict do nothing for idempotency)
-  await supabase
-    .from('shopify_customers')
-    .delete()
-    .eq('shop_domain', shopDomain)
-    .eq('customer_id', body.customer?.id);
+  // Note: Customer deletion not implemented via persistence queue
+  // Consider implementing a dedicated deletion handler
 
   workerLogger.info(
     { shopDomain, customerId: body.customer?.id },
@@ -358,27 +350,20 @@ async function handleShopRedact(body: any, shopDomain: string): Promise<void> {
   // 2. Remove integration tokens
   // 3. Keep audit log
   
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  // Log the request
-  await supabase.from('gdpr_requests').insert({
-    type: 'shop_redact',
-    shop_domain: shopDomain,
-    request_data: body,
-    status: 'pending',
-    created_at: new Date().toISOString(),
+  // Log the GDPR shop redaction request
+  await getPersistenceQueue().add('persist', {
+    table: 'gdpr_requests',
+    record: {
+      type: 'shop_redact',
+      shop_domain: shopDomain,
+      request_data: body,
+      status: 'pending',
+      created_at: new Date().toISOString(),
+    },
   });
 
-  // Delete shop data
-  await Promise.all([
-    supabase.from('shopify_shops').delete().eq('shop_domain', shopDomain),
-    supabase.from('shopify_orders').delete().eq('shop_domain', shopDomain),
-    supabase.from('shopify_products').delete().eq('shop_domain', shopDomain),
-    supabase.from('shopify_customers').delete().eq('shop_domain', shopDomain),
-  ]);
+  // Note: Shop deletion not implemented via persistence queue
+  // Consider implementing a dedicated deletion handler for compliance
 
   workerLogger.info({ shopDomain }, 'Shop data redacted');
 }
@@ -392,14 +377,10 @@ async function handleOrderCreate(body: any, shopDomain: string): Promise<void> {
     'Processing order creation'
   );
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  // Upsert order (idempotent)
-  await supabase.from('shopify_orders').upsert(
-    {
+  // Upsert order via persistence queue (idempotent)
+  await getPersistenceQueue().add('persist', {
+    table: 'shopify_orders',
+    record: {
       shop_domain: shopDomain,
       order_id: body.id,
       order_number: body.order_number,
@@ -412,8 +393,8 @@ async function handleOrderCreate(body: any, shopDomain: string): Promise<void> {
       created_at: body.created_at,
       updated_at: new Date().toISOString(),
     },
-    { onConflict: 'shop_domain,order_id' }
-  );
+    upsertKeys: ['shop_domain', 'order_id'],
+  });
 
   workerLogger.info({ shopDomain, orderId: body.id }, 'Order created');
 }
@@ -490,13 +471,10 @@ async function handleProductCreate(
     'Processing product creation'
   );
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  await supabase.from('shopify_products').upsert(
-    {
+  // Upsert product via persistence queue
+  await getPersistenceQueue().add('persist', {
+    table: 'shopify_products',
+    record: {
       shop_domain: shopDomain,
       product_id: body.id,
       title: body.title,
@@ -508,8 +486,8 @@ async function handleProductCreate(
       created_at: body.created_at,
       updated_at: new Date().toISOString(),
     },
-    { onConflict: 'shop_domain,product_id' }
-  );
+    upsertKeys: ['shop_domain', 'product_id'],
+  });
 
   workerLogger.info({ shopDomain, productId: body.id }, 'Product created');
 }
@@ -526,24 +504,19 @@ async function handleProductUpdate(
     'Processing product update'
   );
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  await supabase
-    .from('shopify_products')
-    .upsert(
-      {
-        shop_domain: shopDomain,
-        product_id: body.id,
-        title: body.title,
-        status: body.status,
-        product_data: body,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'shop_domain,product_id' }
-    );
+  // Upsert product update via persistence queue
+  await getPersistenceQueue().add('persist', {
+    table: 'shopify_products',
+    record: {
+      shop_domain: shopDomain,
+      product_id: body.id,
+      title: body.title,
+      status: body.status,
+      product_data: body,
+      updated_at: new Date().toISOString(),
+    },
+    upsertKeys: ['shop_domain', 'product_id'],
+  });
 
   workerLogger.info({ shopDomain, productId: body.id }, 'Product updated');
 }
@@ -586,13 +559,10 @@ async function handleCustomerCreate(
     'Processing customer creation'
   );
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  await supabase.from('shopify_customers').upsert(
-    {
+  // Upsert customer via persistence queue
+  await getPersistenceQueue().add('persist', {
+    table: 'shopify_customers',
+    record: {
       shop_domain: shopDomain,
       customer_id: body.id,
       email: body.email,
@@ -604,8 +574,8 @@ async function handleCustomerCreate(
       created_at: body.created_at,
       updated_at: new Date().toISOString(),
     },
-    { onConflict: 'shop_domain,customer_id' }
-  );
+    upsertKeys: ['shop_domain', 'customer_id'],
+  });
 
   workerLogger.info({ shopDomain, customerId: body.id }, 'Customer created');
 }

@@ -11,7 +11,7 @@
 
 import { Worker, Job, WorkerOptions } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
-import { QUEUE_NAMES } from '@/lib/queues/definitions';
+import { QUEUE_NAMES, getPersistenceQueue } from '@/lib/queues/definitions';
 import { workerLogger, startTimer } from '@/lib/logger';
 import {
   checkAndMarkProcessed,
@@ -185,19 +185,19 @@ async function processEmailNotification(
       // await triggerProcessAutomation(userId, emailData);
     }
 
-    // Store processed email metadata
-    // TODO: Store in Supabase
-    /*
-    await supabase.from('outlook_processed_emails').insert({
-      user_id: userId,
-      message_id: messageId,
-      subject,
-      from,
-      classification,
-      keywords,
-      processed_at: new Date().toISOString(),
+    // Store processed email metadata via persistence queue
+    await getPersistenceQueue().add('persist', {
+      table: 'outlook_processed_emails',
+      record: {
+        user_id: userId,
+        message_id: messageId,
+        subject,
+        from,
+        classification,
+        keywords,
+        processed_at: new Date().toISOString(),
+      },
     });
-    */
   } catch (error: any) {
     // Handle 404 errors gracefully (message deleted/moved)
     if (error.message?.includes('404') || error.message?.includes('NotFound')) {
