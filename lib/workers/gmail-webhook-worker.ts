@@ -1,4 +1,3 @@
-// lib/workers/gmail-webhook-worker.ts
 /**
  * Gmail Webhook Worker
  * Processes Gmail webhook events from the queue with:
@@ -11,7 +10,8 @@
 
 import { Worker, Job, WorkerOptions } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
-import { QUEUE_NAMES } from '@/lib/queues/definitions';
+// Se ha añadido getPersistenceQueue a las importaciones si no estaba.
+import { QUEUE_NAMES, getPersistenceQueue } from '@/lib/queues/definitions'; 
 import { workerLogger, startTimer } from '@/lib/logger';
 import {
   checkAndMarkProcessed,
@@ -187,6 +187,26 @@ async function processSingleMessage(
       workerLogger.info({ userId }, 'Creating CRM alert');
       // TODO: Create CRM alert
     }
+    
+    // ✅ NUEVA LÓGICA: Encolar el resultado del procesamiento del email para persistencia
+    await getPersistenceQueue().add('persist', {
+      table: 'gmail_processed_emails',
+      record: {
+        user_id: userId,
+        message_id: messageId,
+        subject,
+        from,
+        classification,
+        keywords,
+        processed_at: new Date().toISOString(),
+      },
+      // Claves de upsert para manejar duplicados/actualizaciones si el mensaje es procesado de nuevo
+      upsertKeys: ['user_id', 'message_id'], 
+    });
+    
+    workerLogger.info({ userId, messageId, classification }, 'Gmail message enqueued for persistence');
+
+
   } catch (error: any) {
     // Handle 404 errors gracefully (message deleted/moved)
     if (
@@ -285,7 +305,7 @@ async function processGmailWebhook(job: Job<GmailWebhookData>): Promise<void> {
       return;
     }
 
-    // 2. Get user context from database
+    // 2. Get user context from database (ESCRITURA DIRECTA - CRÍTICA)
     const { data: watchData, error: watchError } = await supabaseAdmin
       .from('gmail_watch_channels')
       .select('user_id, history_id')
@@ -361,7 +381,7 @@ async function processGmailWebhook(job: Job<GmailWebhookData>): Promise<void> {
       );
     }
 
-    // 7. Update history ID in database
+    // 7. Update history ID in database (ESCRITURA DIRECTA - CRÍTICA)
     const latestHistoryId = historyResponse.data.historyId || historyId;
     const { error: updateError } = await supabaseAdmin
       .from('gmail_watch_channels')

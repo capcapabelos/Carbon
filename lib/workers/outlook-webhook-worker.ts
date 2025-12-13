@@ -102,13 +102,26 @@ async function processEmailNotification(
   const messageId = resourceData.id;
 
   try {
+    // ✅ MODIFICACIÓN: Encolar el comando DELETE si el email fue eliminado
     if (changeType === 'deleted') {
       workerLogger.info(
         { userId, messageId },
-        'Email deleted, skipping processing'
+        'Email deleted, enqueuing deletion job'
       );
+      
+      // Encolar trabajo de borrado (DELETE) en la cola de persistencia
+      await getPersistenceQueue().add('delete', {
+        table: 'outlook_processed_emails',
+        // El record solo necesita las claves primarias para el WHERE del DELETE
+        record: {
+          user_id: userId,
+          message_id: messageId,
+        }
+      });
+
       return;
     }
+
 
     // 1. Fetch email details
     const emailData = await fetchEmailDetails(messageId, accessToken);
