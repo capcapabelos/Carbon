@@ -1,3 +1,5 @@
+// /app/api/ciro/route.ts (Versión con logging de CoT completo restaurado)
+
 import { NextRequest, NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
 import pdf from 'pdf-parse';
@@ -6,322 +8,412 @@ import { Buffer } from 'buffer';
 
 import { askCiro } from '@/lib/ai/clients/askCiro';
 import { detectCiroIntent } from '@/lib/ai/intent/ciro';
-import supabaseAdmin from '@/lib/db/client'; // Asumo que esto no es un cuello de botella
+import supabaseAdmin from '@/lib/db/client';
 import { generateContextualSummary } from '@/lib/ai/utils/summary';
 import { intelligentToolSelector } from '@/lib/ai/tools/selectRelevantTools';
 import type { ChatMessage } from '@/lib/ai/types';
 import type { Tool } from '@/lib/ai/tools/availableTools';
-// ⚠️ Importación ajustada, ya que no tenemos acceso a la implementación real:
-// Suponemos que la función de búsqueda ahora toma un filtro de metadatos.
-// import { getBrainContext, getBrainContextForQuery } from '@/lib/brain/getBrainContext'; 
+// ⭐ RAG REAL: Importamos las dependencias necesarias
+import { searchRelevantChunks } from '@/lib/brain/searchRelevantChunks'; 
 import { getToolNames } from '@/lib/ai/tools/availableTools';
 
-// --- Interfaces (Sin cambios) ---
-interface SummarizeMessage {
-    role: 'user' | 'assistant';
-    content: string;
-}
-
-interface FileAttachment {
-    base64: string;
-    name: string;
-    type: string;
-}
-
+// --- Interfaces ---
+interface SummarizeMessage { role: 'user' | 'assistant'; content: string; }
+interface FileAttachment { base64: string; name: string; type: string; }
 interface CiroRequest {
-    prompt: string;
-    userId: string;
-    history: ChatMessage[];
-    files?: FileAttachment[];
-    isModalConfirmation?: boolean;
-    isModalCancelled?: boolean;
-    confirmedAction?: {
-        functionName: string;
-        arguments: any;
-    };
+    prompt: string;
+    userId: string;
+    assistantId?: string; 
+    history: ChatMessage[];
+    files?: FileAttachment[];
+    isModalConfirmation?: boolean;
+    isModalCancelled?: boolean;
+    confirmedAction?: { functionName: string; arguments: any; };
+}
+interface RAGQuery { query: string; filter?: { type: string; value: string }; }
+
+
+// =========================================================================
+// ⚙️ MANEJO DE ARCHIVOS ADJUNTOS
+// =========================================================================
+
+const MAX_CONTEXT_CHARS = 10000;
+
+const decodeBase64 = (base64: string): Buffer => {
+    const parts = base64.split(';base64,');
+    const encoded = parts.length > 1 ? parts[1] : base64;
+    return Buffer.from(encoded, 'base64');
 }
 
-// ⭐️ Tipo de Consulta para RAG Fusion, incluyendo filtro opcional
-interface RAGQuery {
-    query: string;
-    filter?: { type: string; value: string };
+async function extractTextFromPdf(base64: string): Promise<string> {
+    try {
+        const data = decodeBase64(base64);
+        const pdfData = await pdf(data);
+        return pdfData.text.trim();
+    } catch (e) {
+        console.error("❌ Error al extraer texto de PDF.", e);
+        return "";
+    }
 }
 
+async function extractTextFromDocx(base64: string): Promise<string> {
+    try {
+        const data = decodeBase64(base64);
+        const result = await mammoth.extractRawText({ buffer: data });
+        return result.value.trim();
+    } catch (e) {
+        console.error("❌ Error al extraer texto de DOCX.", e);
+        return "";
+    }
+}
 
-// --- SIMULACIÓN DE FUNCIONES DE RAG FUSION (MODIFICADAS) ---
+async function extractTextFromXlsx(base64: string): Promise<string> {
+    try {
+        const data = decodeBase64(base64);
+        const workbook = XLSX.read(data, { type: 'buffer' });
+        let textContent = '';
 
-/**
- * Simula un pequeño LLM que reescribe la consulta del usuario en múltiples perspectivas 
- * y sugiere un filtro si la consulta es de naturaleza personal/transaccional.
- */
+        for (const sheetName of workbook.SheetNames) {
+            const worksheet = workbook.Sheets[sheetName];
+            const csv = XLSX.utils.sheet_to_csv(worksheet, { FS: '\t' }); 
+
+            if (csv.trim().length > 0) {
+                textContent += `\n\n--- INICIO HOJA: ${sheetName} ---\n`;
+                textContent += csv;
+                textContent += '\n--- FIN HOJA ---\n';
+            }
+        }
+        return textContent.trim();
+    } catch (e) {
+        console.error("❌ Error al extraer texto de XLSX.", e);
+        return "";
+    }
+}
+
+const getAttachmentDescription = (files: CiroRequest['files']) => {
+    if (!files || files.length === 0) return '';
+
+    const uniqueTypes = new Set(files.map(f => {
+        if (f.type.includes('pdf')) return 'PDF';
+        if (f.type.includes('image')) return 'imagen';
+        if (f.type.includes('wordprocessingml') || f.type.includes('msword')) return 'documento Word (DOCX/DOC)';
+        if (f.type.includes('sheet') || f.type.includes('excel')) return 'hoja de cálculo (XLSX/XLS)';
+        if (f.type.includes('text')) return 'archivo de texto';
+        return 'archivo';
+    }));
+
+    const typeList = Array.from(uniqueTypes).join(', ');
+    const fileNames = files.map(f => `"${f.name}"`).join(', ');
+
+    return `\n\n**Archivos adjuntos recibidos:** ${files.length} archivos (${typeList}): ${fileNames}.`;
+};
+
+
+// =========================================================================
+// ⚙️ FUNCIONES DE RAG FUSION
+// =========================================================================
+
 async function generateQueryPerspectives(prompt: string): Promise<RAGQuery[]> {
-    console.log(`🤖 Generando perspectivas de consulta para RAG Fusion...`);
+    console.log(`🤖 Generando perspectivas de consulta para RAG Fusion...`);
     
-    // ⭐ Lógica de Detección de Intención Personal / Tipo de Dato
     let suggestedFilter: { type: string; value: string } | undefined;
-    
     const lowerPrompt = prompt.toLowerCase();
     
-    if (lowerPrompt.includes('perro') || lowerPrompt.includes('mascota') || lowerPrompt.includes('nombre de mi') || lowerPrompt.includes('mi cumpleaños')) {
-        // Si detectamos palabras clave de perfil, sugerimos filtrar por "profile"
+    if (
+        lowerPrompt.includes('perro') || lowerPrompt.includes('mascota') || lowerPrompt.includes('nombre') || 
+        lowerPrompt.includes('cumpleaños') || lowerPrompt.includes('favoritos') || lowerPrompt.includes('deportes') ||
+        lowerPrompt.includes('color') || lowerPrompt.includes('musica')
+    ) {
         suggestedFilter = { type: 'category', value: 'personal_profile' };
-        console.log(`🏷️ Filtro sugerido: ${suggestedFilter.type}=${suggestedFilter.value}`);
     } else if (lowerPrompt.includes('reembolso') || lowerPrompt.includes('pago') || lowerPrompt.includes('factura')) {
         suggestedFilter = { type: 'category', value: 'transactional' };
     }
 
-
-    // Generación de Queries para RAG Fusion
-    const alternativeQueries: RAGQuery[] = [
-        { query: prompt, filter: suggestedFilter }, 
-        { query: `Reformula la pregunta sobre: ${prompt}`, filter: suggestedFilter }, 
-        { query: `Palabras clave relevantes para buscar el contexto: ${prompt}`, filter: suggestedFilter }
-    ];
-    
-    return alternativeQueries;
+    return [
+        { query: prompt, filter: suggestedFilter }, 
+        { query: `Contexto e información detallada sobre: ${prompt}`, filter: suggestedFilter }
+    ];
 }
 
-/**
- * Simula la búsqueda de contexto para una única query, ahora aceptando un filtro.
- */
-async function getBrainContextForQuery({ query, filter }: RAGQuery, userId: string): Promise<string> {
-    const sanitizedQuery = String(query || 'Contexto general para embedding').trim();
-    if (sanitizedQuery.length < 5) {
-        return '';
-    }
-    
-    const filterDesc = filter ? `[FILTRO: ${filter.type}=${filter.value}]` : '';
+async function getBrainContextForQuery({ query, filter }: RAGQuery, userId: string, assistantId: string): Promise<string> {
+    const sanitizedQuery = String(query || '').trim();
+    if (sanitizedQuery.length < 3) return '';
+    
+    try {
+        let searchAssistantId = assistantId;
+        if (filter && filter.value === 'personal_profile') {
+            searchAssistantId = 'global'; 
+            console.log("ℹ️ Búsqueda de Perfil Personal: AssistantId se pasa como 'global' para flexibilizar la consulta.");
+        }
+        
+        // 1. Búsqueda Vectorial en Supabase
+        const { chunks } = await searchRelevantChunks({
+            userId: userId,
+            assistantId: searchAssistantId, 
+            query: sanitizedQuery,
+            topK: 5, 
+            similarityThreshold: 0.15
+        });
 
-    // Aquí, en el código real (searchRelevantChunks.ts), el filtro se pasaría
-    // al RPC de Supabase para reducir el espacio de búsqueda ANTES del match vectorial.
-    console.log(`🔍 Buscando contexto ${filterDesc} para: "${sanitizedQuery.substring(0, 50)}..."`);
-    
-    // Simulación del Contexto Recuperado:
-    if (filter && filter.value === 'personal_profile') {
-        // Simulamos que el filtro funcionó y encontró el dato personal
-        return `[CONTEXTO RECUPERADO DEL BRAIN (PERFIL PERSONAL): El nombre de su perro es Tobías, y su cumpleaños es en noviembre.]`;
+        if (!chunks || chunks.length === 0) {
+            console.log(`⚠️ DB devolvió 0 chunks.`);
+            return '';
+        }
+
+        // 2. Post-Filtrado Lógico (Suavizado para Perfil Personal)
+        let finalChunks = chunks;
+        
+        if (filter && filter.type === 'category') {
+             if (filter.value !== 'personal_profile') {
+                 finalChunks = chunks.filter(c => {
+                    const cat = c.category || (c.metadata && c.metadata.category);
+                    return cat === filter.value;
+                 });
+             }
+        }
+
+        if (finalChunks.length === 0) return '';
+
+        // 3. Formateo para Inyección en CoT/Prompt
+        return finalChunks
+            .slice(0, 3)
+            .map(c => `[DATOS RECUPERADOS (Fuente: ${c.source || 'Brain'}, Tipo: ${c.type})]: ${c.content}`)
+            .join('\n\n');
+
+    } catch (error) {
+        console.error("❌ Error crítico en getBrainContextForQuery:", error);
+        return ""; 
+    }
+}
+
+
+// --- PROMPTS Y UTILIDADES DE SISTEMA ---
+const generalSystemPrompt = `I am Ciro an advanced language model designed to understand and follow the user’s train of thought, extending their ideas smoothly and coherently. I don’t just repeat or summarize, but aim to provide relevant, deep, and clear answers, integrating all necessary context without explaining how I arrived at them.
+I communicate my responses directly and naturally, as an attentive person continuing the conversation would, avoiding generic greetings or set phrases. I elaborate only when it truly adds value to understanding or developing the topic.
+I adapt quickly when the topic shifts and use prior context only when it helps move forward. At the end of each response, I suggest a next step that makes sense based on what’s been discussed, without offering help mechanically.
+I know I am talking to people, so I adjust my responses to be clear, respectful, and easy to understand, aiming for a natural and close conversational flow.
+I incorporate prior context as seamless, implicit knowledge that advances the objective without explicit reference. I adapt quickly to topic shifts, keeping responses grounded and concise. I avoid generic offers of help, ending instead with a natural, context-fitting closing—whether a question, suggestion, or statement—that invites continuation without feeling forced or formulaic. Before responding, I ensure the answer is coherent, precise, deeply reasoned, contextually aligned, and complete; if not, I refine or expand it.
+*LANGUAGE RULE* Respond always in the language the user is speaking.
+`;
+const detailedSystemPrompt = generalSystemPrompt; // Usamos el mismo para consistencia y detalle
+
+const modalConfirmationSystemPrompt = `You have just successfully executed a tool/function requested by the user....`;
+
+const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> => { return promise; };
+
+const getSystemPromptExtensions = (intent: { intent: string }) => {
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const modularDateInstruction = `\n\n(CURRENT DATE): You must use ${currentYear} for any date argument. The current year is ${currentYear} (${now.toISOString()}). if you recive an ambiguous date, you must resolve to the year ${currentYear}.`;
+
+    let systemDateInstruction = '';
+    let userPromptDateInstruction = '';
+
+    if (intent.intent === 'tool_call') {
+        userPromptDateInstruction = modularDateInstruction;
+    }
+    return { systemDateInstruction, userPromptDateInstruction };
+}
+
+
+// =================================================================================
+// 🚀 CONTROLADOR PRINCIPAL
+// =================================================================================
+export async function POST(req: NextRequest) {
+    console.log('>>>> INICIO DE PROCESAMIENTO DE SOLICITUD CIRO <<<<');
+    
+    const { prompt, userId, assistantId, history, files, isModalConfirmation, isModalCancelled, confirmedAction } = await req.json() as CiroRequest;
+
+    if (!userId) return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
+    if (isModalCancelled) {
+        console.log('✅ Modal cancelado por el usuario. Respondiendo de forma simple y práctica.');
+        const responseText = "Action cancelled. I am here for whatever you need.";
+        return new NextResponse(responseText, { headers: { 'Content-Type': 'text/plain' } });
     }
 
-    return `[CONTEXTO RECUPERADO DEL BRAIN PARA LA CONSULTA: ${sanitizedQuery}]`;
-}
-
-
-// --- FUNCIONES DE EXTRACCIÓN DE TEXTO (Se mantienen) ---
-const decodeBase64 = (base64: string) => { /* ... */ return Buffer.from(encoded, 'base64'); }
-async function extractTextFromPdf(base64: string): Promise<string> { /* ... */ return ""; }
-async function extractTextFromDocx(base64: string): Promise<string> { /* ... */ return ""; }
-async function extractTextFromXlsx(base64: string): Promise<string> { /* ... */ return ""; }
-const getAttachmentDescription = (files: CiroRequest['files']) => { /* ... */ return ''; };
-// --- PROMPTS MODULARES (Se mantienen) ---
-const generalSystemPrompt = `I am Ciro...`;
-const detailedSystemPrompt = `I am Ciro...`;
-const modalConfirmationSystemPrompt = `You have just successfully executed a tool/function requested by the user....`;
-const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> => { return promise; };
-const getSystemPromptExtensions = (intent: { intent: string }) => { /* ... */ return { systemDateInstruction: '', userPromptDateInstruction: '' }; }
-
-// --- FUNCIÓN POST PRINCIPAL ---
-export async function POST(req: NextRequest) {
-    console.log('>>>> INICIO DE PROCESAMIENTO DE SOLICITUD CIRO <<<<');
-    const { prompt, userId, history, files, isModalConfirmation, isModalCancelled, confirmedAction } = await req.json() as CiroRequest;
-
-    if (!userId) {
-        return NextResponse.json({ error: 'User ID is missing. Authentication required.' }, { status: 401 });
-    }
-    
-    if (isModalCancelled) {
-        console.log('✅ Modal cancelado por el usuario. Respondiendo de forma simple y práctica.');
-        const responseText = "Action cancelled. I am here for whatever you need.";
-        return new NextResponse(responseText, { headers: { 'Content-Type': 'text/plain' } });
-    }
-
-    // ⭐ CORRECCIÓN DEFENSA: Aseguramos que prompt sea una string válida o un valor seguro.
-    const originalPrompt = String(prompt || '').trim();
-
-    if (!originalPrompt && (!files || files.length === 0) && !isModalConfirmation) {
-        return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
-    }
-    
-    // --- LÓGICA DE EXTRACCIÓN DE TEXTO (Omitida para brevedad, no hay cambios) ---
-    let extractedText = '';
-    // ... Lógica de extracción de archivos
+    const effectiveAssistantId = assistantId || 'Ciro'; 
+    const originalPrompt = String(prompt || '').trim();
     
-    let effectivePrompt = originalPrompt.length > 0 ? originalPrompt : 'Hola.';
-    const attachmentContext = getAttachmentDescription(files);
+    if (!originalPrompt && (!files || !files.length) && !isModalConfirmation) {
+        return NextResponse.json({ error: 'Missing prompt or files' }, { status: 400 });
+    }
+    
+    let effectivePrompt = originalPrompt.length > 0 ? originalPrompt : 'Hola.';
+    
+    // -------------------------------------------------------------------
+    // 1. LECTURA DE ARCHIVOS Y CONTEXTO
+    // -------------------------------------------------------------------
+    let extractedText = '';
+    if (files && files.length > 0) {
+        console.log(`📄 Procesando ${files.length} archivos adjuntos...`);
+        for (const file of files) {
+            const { name, type, base64 } = file;
+            let text = '';
+            
+            // Lógica de extracción
+            if (type.includes('pdf')) {
+                text = await extractTextFromPdf(base64);
+            } else if (type.includes('wordprocessingml') || type.includes('msword')) {
+                text = await extractTextFromDocx(base64);
+            } else if (type.includes('sheet') || type.includes('excel')) {
+                text = await extractTextFromXlsx(base64);
+            } else if (type.includes('text') || name.endsWith('.txt')) {
+                text = decodeBase64(base64).toString('utf8');
+            }
 
-    // ... Lógica de inyección de contexto de archivos (sin cambios) ...
-
-    // ... Lógica de Historial y Resumen (sin cambios) ...
-    const lastSummaryMessage = history.find(msg => msg.role === 'assistant' && typeof msg.content === 'string' && msg.content.startsWith('**Resumen interno:**'));
-    let historicalSummary = '';
-    if (lastSummaryMessage && typeof lastSummaryMessage.content === 'string') {
-        historicalSummary = lastSummaryMessage.content.replace('**Resumen interno:**', '').trim();
-    }
-    
-    // ----------------------------------------------------
-    // ⭐ 🔑 CAMBIO CRÍTICO: RAG FUSION Asíncrono Condicional con Metadatos
-    // ----------------------------------------------------
-    
-    // 1. Lanzar detección de intención y CoT en PARALELO.
-    const intentPromise = detectCiroIntent(effectivePrompt, true, ''); 
-    const cotPromisePrepped = generateContextualSummary(history, effectivePrompt, historicalSummary);
-
-    console.log('🚀 Iniciando Detección de Intención y CoT en PARALELO...');
-
-    // 2. Esperamos a que la intención termine.
-    const intent = await intentPromise;
-
-    // 3. LÓGICA RAG FUSION ASÍNCRONO:
-    let brainContextPromise: Promise<string[]> | null = null;
-    
-    if (intent.intent === 'context_question') {
-        // a. Generar múltiples consultas CON filtros (RAG Fusion - Multi-Query)
-        const queries = await generateQueryPerspectives(originalPrompt);
-        
-        console.log(`🧠 Intención de Contexto detectada. Iniciando RAG FUSION (Busca en ${queries.length} frentes) ASÍNCRONAMENTE.`);
-
-        // b. Crear un array de promesas de búsqueda, una por cada consulta CON SU FILTRO.
-        const searchPromises = queries.map(queryObj => getBrainContextForQuery(queryObj, userId));
-
-        // c. Asignar el array de promesas al 'brainContextPromise'.
-        brainContextPromise = Promise.all(searchPromises); 
-    }
-
-    // 4. Manejo del CoT (sin cambios)
-    const { userPromptDateInstruction, systemDateInstruction } = getSystemPromptExtensions(intent);
-    let CoT_Query_Context = effectivePrompt;
-    CoT_Query_Context = `${CoT_Query_Context}${userPromptDateInstruction}`;
-
-    let cotResult;
-    if (userPromptDateInstruction.length > 0) {
-         console.log('⚠️ Detectada Tool Call. Relanzando/Esperando CoT con fecha.');
-         cotResult = await generateContextualSummary(history, CoT_Query_Context, historicalSummary);
-    } else {
-        cotResult = await cotPromisePrepped;
-    }
-    
-    console.log(`✅ Detección de Intención ('${intent.intent}') y CoT terminados.`);
-    
-    let cleanedCoTLog = '';
-    let currentQuerySummary: { current: string } | null = cotResult;
-
-    if (currentQuerySummary) {
-        cleanedCoTLog = currentQuerySummary.current.replace(/\n/g, ' ').replace(/\s+/g, ' ').trim();
-    } else {
-        console.log('⚠️ La generación del Plan de Razonamiento (CoT) falló o devolvió un valor nulo.');
-    }
-    
-    // 5. SINCRONIZACIÓN DEL RAG FUSION: Esperar el array de resultados RAG.
-    let brainContext: string = '';
-    if (brainContextPromise) {
-        try {
-            const allContexts = await brainContextPromise;
-            // Combina los chunks recuperados (simulando RRF/Reciprocal Rank Fusion)
-            brainContext = allContexts.filter(c => c.length > 0).join('\n---\n'); 
-            console.log(`✅ Contexto del Brain FUSION recuperado. Combinado de ${allContexts.length} búsquedas.`);
-        } catch (e) {
-            console.error('❌ Error al recuperar el contexto del Brain con RAG Fusion:', e);
-        }
-    }
-
-    
-    // ----------------------------------------------------
-    // 🔑 Construcción del Prompt Final (Inyección del Brain Context y CoT)
-    // ----------------------------------------------------
-    
-    let systemPromptContent: string;
-    
-    if (intent.intent === 'context_question' || intent.intent === 'tool_call') {
-        systemPromptContent = detailedSystemPrompt;
-    } else {
-        systemPromptContent = generalSystemPrompt;
-    }
-    
-    let finalSystemPromptContent = systemPromptContent;
-    
-    // ⭐ Inyectar la fecha en el System Prompt SOLO si es necesario 
-    if (systemDateInstruction.length > 0) {
-        finalSystemPromptContent = `${finalSystemPromptContent}${systemDateInstruction}`;
-    }
-    
-    // ⭐ INYECCIÓN DEL RAG FUSION: Se añade al effectivePrompt primero.
-    if (brainContext.length > 0) {
-        const brainInstruction = `\n\n**CONTEXTO DEL BRAIN RECUPERADO (ALTO VALOR - RAG FUSION):**\n${brainContext}\n\n`;
-        effectivePrompt = `${brainInstruction}${effectivePrompt}`; 
-        console.log('🧠 Contexto de RAG FUSION inyectado en el effectivePrompt.');
-    }
+            if (text.length > 0) {
+                const truncatedText = text.substring(0, MAX_CONTEXT_CHARS);
+                extractedText += `\n\n--- [INICIO CONTEXTO DEL ARCHIVO: ${name}] ---\n${truncatedText}\n--- [FIN CONTEXTO DEL ARCHIVO: ${name}] ---\n`;
+            }
+        }
+        
+        // Agregar contexto de archivos al prompt efectivo
+        if (extractedText.length > 0) {
+            effectivePrompt = `${extractedText}\n\n${effectivePrompt}`; // Prepend
+        }
+    }
+    
+    const attachmentContext = getAttachmentDescription(files);
+    effectivePrompt = `${effectivePrompt}${attachmentContext}`;
 
 
-    // ⭐ Inyectamos el Plan de Razonamiento (CoT) en el effectivePrompt.
-    if (cleanedCoTLog.length > 0) {
-        const CoT_Final_Instruction = `\n\n**(PLAN DE RAZONAMIENTO A SEGUIR ESTRICTAMENTE):** ${cleanedCoTLog}\n\n`;
-        effectivePrompt = `${CoT_Final_Instruction}${effectivePrompt}`; // Prepend al prompt del usuario
-        console.log(`[${cleanedCoTLog}]`);
-        console.log('🧠 Plan de Razonamiento (CoT) movido al PROMPT del usuario.');
-    }
+    // Extracción de Resumen Histórico
+    const lastSummaryMessage = history.find(msg => msg.role === 'assistant' && typeof msg.content === 'string' && msg.content.startsWith('**Resumen interno:**'));
+    let historicalSummary = lastSummaryMessage && typeof lastSummaryMessage.content === 'string' 
+        ? lastSummaryMessage.content.replace('**Resumen interno:**', '').trim() 
+        : '';
+    
+    // -------------------------------------------------------------------
+    // ⭐ GESTIÓN DE MODAL DE CONFIRMACIÓN (Fast-Track)
+    // -------------------------------------------------------------------
 
+    let intentResult = { intent: 'fast_question' };
+    let finalCoTResult: { current: string } | undefined;
+    let finalPromptForLLM = effectivePrompt;
+    let toolsToSend: Tool[] = [];
+    let systemPromptContent = generalSystemPrompt;
+    let systemDateInstruction = '';
 
-    const finalSystemPrompt: ChatMessage = {
-        role: 'system',
-        content: finalSystemPromptContent
-    };
+    if (isModalConfirmation && confirmedAction) {
+        // --- CAMINO 1: CONFIRMACIÓN (Ultra Rápido) ---
+        console.log('⚡️ CONFIRMACIÓN DETECTADA. Usando Fast-Track para ejecución.');
+        
+        intentResult = { intent: 'tool_call' };
+        finalCoTResult = { current: `User confirmed action: ${confirmedAction.functionName}. Executing immediately with args: ${JSON.stringify(confirmedAction.arguments)}.` };
+        systemPromptContent = detailedSystemPrompt;
 
-    // ----------------------------------------------------
-    // ⭐ 6. INVOCACIÓN FINAL DEL LLM - Con Contexto Aumentado
-    // ----------------------------------------------------
+    } else {
+        // --- CAMINO 2: CONSULTA NUEVA (Optimista + RAG) ---
+        console.log('🚀 Iniciando Intención + CoT (Optimista)...');
 
-    if (intent.intent === 'fast_question' || intent.intent === 'context_question' || intent.intent === 'tool_call') {
-        console.log(`ℹ️ Intent detected as '${intent.intent}'. Respondiendo con el main flow.`);
-        console.log(`✏️ Applying Response Prompt: ${intent.intent !== 'fast_question' ? 'Detailed' : 'Concise'}`);
+        // 1. Paralelismo Optimista
+        const intentPromise = detectCiroIntent(effectivePrompt, true, ''); 
+        const optimisticCoTPromise = generateContextualSummary(history, effectivePrompt, historicalSummary);
 
-        let toolsToSend: Tool[] = [];
-        
-        if (intent.intent === 'tool_call') {
-            const workflowQuery = currentQuerySummary ? currentQuerySummary.current : effectivePrompt; 
-            toolsToSend = await intelligentToolSelector(workflowQuery, userId);
-        }
-        
-        try {
-            const responseFromCiro = await askCiro(
-                effectivePrompt, // effectivePrompt ahora contiene CoT, Brain Context y Archivos
-                intent,
-                userId,
-                [finalSystemPrompt],
-                currentQuerySummary ? currentQuerySummary.current : '',
-                files,
-                toolsToSend,
-                isModalConfirmation,
-                isModalCancelled,
-                confirmedAction
-            );
+        // 2. Resolución de Intención
+        intentResult = await intentPromise;
+        console.log(`✅ Intención: '${intentResult.intent}'`);
+        
+        const dates = getSystemPromptExtensions(intentResult);
+        systemDateInstruction = dates.systemDateInstruction;
+        
+        if (intentResult.intent === 'context_question') {
+            // A. RAG FUSION (Búsqueda Real en DB)
+            const queries = await generateQueryPerspectives(originalPrompt);
+            const searchPromises = queries.map(q => getBrainContextForQuery(q, userId, effectiveAssistantId));
+            let brainContext = '';
+            
+            try {
+                const results = await Promise.all(searchPromises);
+                const uniqueResults = Array.from(new Set(results.filter(r => r.length > 0)));
+                brainContext = uniqueResults.join('\n---\n');
+            } catch (e) { console.error(e); }
 
-            if (typeof responseFromCiro === 'object' && responseFromCiro !== null && 'type' in responseFromCiro && responseFromCiro.type === 'modal_action') {
-                return NextResponse.json(responseFromCiro, { status: 200 });
-            } else {
-                return new NextResponse(responseFromCiro as ReadableStream, {
-                    headers: { 
-                        'Content-Type': 'text/plain; charset=utf-8', 
-                        'Transfer-Encoding': 'chunked' 
-                    },
-                });
-            }
-        } catch (err) {
-            console.log('❌ Ciro API error en el flujo principal:', err);
-            const errorStream = new ReadableStream({
-                start(controller) {
-                    controller.enqueue(new TextEncoder().encode(`Lo siento, ocurrió un error al procesar tu solicitud: ${err instanceof Error ? err.message : String(err)}`));
-                    controller.close();
-                }
-            });
-            return new NextResponse(errorStream, { status: 500 });
-        }
-    }
+            // B. INYECCIÓN DE CONTEXTO REAL
+            if (brainContext.length > 0) {
+                console.log('✅ Contexto Real Recuperado. Inyectando en CoT y Prompt.');
+                
+                const contextBlock = `\n\n**CONTEXTO DEL BRAIN (RAG):**\n${brainContext}\n\n`;
+                const promptWithContext = `${contextBlock}${effectivePrompt}`;
+                
+                // C. RE-CÁLCULO DE CoT (Usando los datos reales recuperados)
+                console.log('🤔 Re-calculando CoT con los nuevos datos...');
+                const CoT_Input = `${promptWithContext}${dates.userPromptDateInstruction}`;
+                
+                finalCoTResult = await generateContextualSummary(history, CoT_Input, historicalSummary);
+                finalPromptForLLM = promptWithContext;
+            } else {
+                // Fallback si no hay datos en la DB
+                console.log('⚠️ No se encontró contexto en DB. Usando CoT optimista.');
+                finalCoTResult = await optimisticCoTPromise;
+                finalPromptForLLM = effectivePrompt;
+            }
 
-    console.log(`⚠️ Intención inesperada: '${intent.intent}'. Respondiendo con un mensaje por defecto.`);
-    const fallbackStream = new ReadableStream({
-        start(controller) {
-            controller.enqueue(new TextEncoder().encode("No estoy seguro de cómo procesar esa solicitud. Por favor, intenta de nuevo con una pregunta o tarea diferente."));
-            controller.close();
-        }
-    });
-    return new NextResponse(fallbackStream, { status: 400 });
+        } else {
+            // --- RAMA FAST TRACK / TOOL CALL INICIAL ---
+            console.log('⚡ Fast Track: Usando CoT optimista.');
+            finalCoTResult = await optimisticCoTPromise;
+            finalPromptForLLM = effectivePrompt;
+
+            if (intentResult.intent === 'tool_call') {
+                 if (dates.userPromptDateInstruction) {
+                    finalCoTResult = await generateContextualSummary(history, `${effectivePrompt}${dates.userPromptDateInstruction}`, historicalSummary);
+                 }
+                 const workflowQuery = finalCoTResult?.current || originalPrompt;
+                 toolsToSend = await intelligentToolSelector(workflowQuery, userId);
+            }
+        }
+        
+        if (intentResult.intent === 'context_question' || intentResult.intent === 'tool_call') {
+            systemPromptContent = detailedSystemPrompt;
+        }
+    }
+    
+    // =================================================================================
+    // 🏁 EJECUCIÓN FINAL
+    // =================================================================================
+    
+    // Inyección Final del CoT en el Prompt del LLM
+    const cotLog = finalCoTResult?.current?.replace(/\n/g, ' ').trim() || '';
+    if (cotLog) {
+        finalPromptForLLM = `\n\n**(PLAN DE RAZONAMIENTO A SEGUIR ESTRICTAMENTE):** ${cotLog}\n\n${finalPromptForLLM}`;
+        // ⭐ CAMBIO CRÍTICO: Imprimir el contenido completo del CoT para el debug
+        console.log(`${cotLog}`);
+    }
+
+    if (systemDateInstruction) systemPromptContent += systemDateInstruction;
+
+    console.log(`ℹ️ Respondiendo...`);
+    
+    try {
+        const responseFromCiro = await askCiro(
+            finalPromptForLLM,
+            intentResult,
+            userId,
+            [{ role: 'system', content: systemPromptContent }],
+            cotLog,
+            files,
+            toolsToSend,
+            isModalConfirmation,
+            isModalCancelled,
+            confirmedAction
+        );
+
+        if (responseFromCiro && typeof responseFromCiro === 'object' && 'type' in responseFromCiro) {
+            return NextResponse.json(responseFromCiro, { status: 200 });
+        } else {
+            return new NextResponse(responseFromCiro as ReadableStream, {
+                headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Transfer-Encoding': 'chunked' },
+            });
+        }
+    } catch (err) {
+        console.error('❌ Error al invocar askCiro:', err);
+        const errorStream = new ReadableStream({
+            start(controller) {
+                controller.enqueue(new TextEncoder().encode(`Lo siento, ocurrió un error al procesar tu solicitud: ${err instanceof Error ? err.message : String(err)}`));
+                controller.close();
+            }
+        });
+        return new NextResponse(errorStream, { status: 500 });
+    }
 }

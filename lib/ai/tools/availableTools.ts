@@ -357,7 +357,7 @@ export const sendGmailEmailTool: Tool = {
     name: "sendGmailEmail",
     category: "action:gmail",
 
-    description: "Herramienta para enviar correos electrónicos a una dirección. Se activa con comandos como 'envía un correo a...', 'manda un email a...', o 'escribe y envía un mensaje a...'. **Instrucción Crítica:** Si el usuario no proporciona explícitamente el 'subject' o el 'body' completo, el modelo DEBE utilizar su capacidad de razonamiento e inteligencia artificial para INFERIR y GENERAR un asunto (subject) apropiado y un cuerpo (body) completo, profesional y coherente con la intención del usuario. Siempre se requieren 'to', 'subject' y 'body'.",
+    description: "A tool for sending emails to an address. It is activated with commands such as 'send an email to...', 'dispatch a mail to...', or 'write and send a message to...'. Critical Instruction: If the user does not explicitly provide the complete 'subject' or 'body', the model MUST use its reasoning capacity and artificial intelligence to INFER and GENERATE an appropriate subject and a complete, professional, and coherent body consistent with the user's intent. 'To', 'subject', and 'body' are always required",
     
     parameters: {
       type: "object",
