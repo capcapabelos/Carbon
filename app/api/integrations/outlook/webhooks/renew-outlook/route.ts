@@ -1,5 +1,5 @@
 import { NextResponse, NextRequest } from 'next/server';
-import { supabase } from '@/lib/token-db'; // Cliente Supabase para el lado del servidor
+import { supabase } from '@/lib/token-db'; // Cliente Supabase (debe usar Service Role Key)
 import { getAccessTokenForService } from '@/lib/oauth/tokenService'; // Función para JIT Refresh
 
 // --- Configuración de Renovación ---
@@ -134,6 +134,7 @@ export async function POST(request: NextRequest) {
                         
                     if (deleteError) {
                          console.error(`CRITICAL: Failed to delete dead subscription ${outlookSubscriptionId}.`);
+                         // No lanzamos error aquí, permitimos que el proceso de purga continúe reportando el fallo.
                     }
 
                     // 2. ACTUALIZAR EL ESTADO DE CONEXIÓN DEL USUARIO
@@ -155,14 +156,26 @@ export async function POST(request: NextRequest) {
         const renewedCount = results.filter(r => r.success).length;
         const failedCount = subscriptionsFound - renewedCount;
 
-        // Si fallamos en la renovación o en el token, devolvemos 500 para alertar a EasyCron.
+        // ***** INICIO DE MODIFICACIÓN PARA DIAGNÓSTICO *****
+        
+        // Si fallamos en la renovación o en el token, devolvemos 500, PERO con el detalle de los fallos.
         if (failedCount > 0) {
-            console.error(`CRON FAILURE: ${failedCount} subscriptions failed renewal or were purged.`);
-            return new NextResponse(
-                `Renewal failed for ${failedCount} subscriptions. User must re-authenticate.`, 
-                { status: 500 }
-            );
+            // Filtramos solo los que fallaron para limpiar la vista
+            const failures = results.filter(r => !r.success);
+            
+            console.error(`CRON FAILURE: ${failedCount} subscriptions failed renewal or were purged. Detailed errors returned in JSON.`);
+
+            return NextResponse.json({
+                error: 'CRON_FAILURE',
+                message: `Renewal failed for ${failedCount} subscriptions. Check 'failures_details' for specifics.`,
+                renewedCount: renewedCount,
+                failedCount: failedCount,
+                failures_details: failures // <--- ESTO CONTIENE LA CAUSA RAÍZ
+            }, { status: 500 }); // Mantenemos el 500 para notificar a EasyCron
+
         }
+        // ***** FIN DE MODIFICACIÓN PARA DIAGNÓSTICO *****
+
 
         // Devolvemos 200 OK si todas las suscripciones se renovaron con éxito.
         return NextResponse.json({
