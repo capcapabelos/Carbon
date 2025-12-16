@@ -8,7 +8,7 @@
 -- =============================================
 
 -- Shopify GDPR Requests
-CREATE TABLE IF NOT EXISTS shopify_gdpr_requests (
+CREATE TABLE IF NOT EXISTS gdpr_requests (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   type TEXT NOT NULL CHECK (type IN ('data_request', 'customer_redact', 'shop_redact')),
   shop_domain TEXT NOT NULL,
@@ -21,9 +21,9 @@ CREATE TABLE IF NOT EXISTS shopify_gdpr_requests (
   completed_at TIMESTAMPTZ
 );
 
-CREATE INDEX idx_shopify_gdpr_shop_domain ON shopify_gdpr_requests(shop_domain);
-CREATE INDEX idx_shopify_gdpr_status ON shopify_gdpr_requests(status);
-CREATE INDEX idx_shopify_gdpr_created_at ON shopify_gdpr_requests(created_at DESC);
+CREATE INDEX idx_shopify_gdpr_shop_domain ON gdpr_requests(shop_domain);
+CREATE INDEX idx_shopify_gdpr_status ON gdpr_requests(status);
+CREATE INDEX idx_shopify_gdpr_created_at ON gdpr_requests(created_at DESC);
 
 -- Shopify Shops
 CREATE TABLE IF NOT EXISTS shopify_shops (
@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS shopify_products (
   product_data JSONB NOT NULL,
   created_at TIMESTAMPTZ NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  deleted_at TIMESTAMPTZ,
   UNIQUE(shop_domain, product_id)
 );
 
@@ -151,6 +152,7 @@ CREATE TABLE IF NOT EXISTS slack_reactions (
   action TEXT CHECK (action IN ('added', 'removed')),
   event_data JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  removed_at TIMESTAMPTZ,
   UNIQUE(team_id, channel_id, message_ts, user_id, reaction)
 );
 
@@ -301,20 +303,24 @@ CREATE TABLE IF NOT EXISTS gmail_attachments (
 CREATE INDEX idx_gmail_attachments_user ON gmail_attachments(user_id);
 CREATE INDEX idx_gmail_attachments_message ON gmail_attachments(message_id);
 
--- Gmail Watch History
-CREATE TABLE IF NOT EXISTS gmail_watch_history (
+-- Gmail Watch Channels
+CREATE TABLE IF NOT EXISTS gmail_watch_channels (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id TEXT NOT NULL,
+  email_address TEXT,
   history_id TEXT NOT NULL,
   expiration TIMESTAMPTZ,
   topic_name TEXT,
+  last_updated TIMESTAMPTZ,
   watch_data JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(user_id)
 );
 
-CREATE INDEX idx_gmail_watch_user ON gmail_watch_history(user_id);
-CREATE INDEX idx_gmail_watch_expiration ON gmail_watch_history(expiration);
+CREATE INDEX idx_gmail_watch_user ON gmail_watch_channels(user_id);
+CREATE INDEX idx_gmail_watch_email ON gmail_watch_channels(email_address);
+CREATE INDEX idx_gmail_watch_expiration ON gmail_watch_channels(expiration);
 
 -- =============================================
 -- OUTLOOK TABLES
@@ -407,6 +413,24 @@ CREATE TABLE IF NOT EXISTS outlook_calendar_events (
 CREATE INDEX idx_outlook_events_user ON outlook_calendar_events(user_id);
 CREATE INDEX idx_outlook_events_start ON outlook_calendar_events(start_time);
 CREATE INDEX idx_outlook_events_organizer ON outlook_calendar_events(organizer_email);
+
+-- Outlook Processed Emails
+CREATE TABLE IF NOT EXISTS outlook_processed_emails (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  subject TEXT,
+  from_email TEXT,
+  classification TEXT[],
+  keywords TEXT[],
+  processed_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(user_id, message_id)
+);
+
+CREATE INDEX idx_outlook_processed_user ON outlook_processed_emails(user_id);
+CREATE INDEX idx_outlook_processed_message ON outlook_processed_emails(message_id);
+CREATE INDEX idx_outlook_processed_at ON outlook_processed_emails(processed_at DESC);
 
 -- Outlook Subscriptions
 CREATE TABLE IF NOT EXISTS outlook_subscriptions (
@@ -566,6 +590,42 @@ CREATE INDEX idx_meta_ig_comments_page ON meta_instagram_comments(page_id);
 CREATE INDEX idx_meta_ig_comments_media ON meta_instagram_comments(media_id);
 CREATE INDEX idx_meta_ig_comments_timestamp ON meta_instagram_comments(timestamp DESC);
 
+-- Meta Feed Events
+CREATE TABLE IF NOT EXISTS meta_feed_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  page_id TEXT NOT NULL,
+  post_id TEXT,
+  verb TEXT NOT NULL,
+  item TEXT,
+  data JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_meta_feed_events_page ON meta_feed_events(page_id);
+CREATE INDEX idx_meta_feed_events_post ON meta_feed_events(post_id);
+CREATE INDEX idx_meta_feed_events_verb ON meta_feed_events(verb);
+CREATE INDEX idx_meta_feed_events_created ON meta_feed_events(created_at DESC);
+
+-- Meta Comment Events
+CREATE TABLE IF NOT EXISTS meta_comment_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  page_id TEXT NOT NULL,
+  comment_id TEXT NOT NULL,
+  post_id TEXT,
+  verb TEXT NOT NULL,
+  message TEXT,
+  from_id TEXT,
+  from_name TEXT,
+  data JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_meta_comment_events_page ON meta_comment_events(page_id);
+CREATE INDEX idx_meta_comment_events_comment ON meta_comment_events(comment_id);
+CREATE INDEX idx_meta_comment_events_post ON meta_comment_events(post_id);
+CREATE INDEX idx_meta_comment_events_verb ON meta_comment_events(verb);
+CREATE INDEX idx_meta_comment_events_created ON meta_comment_events(created_at DESC);
+
 -- Meta Webhook Events (for tracking all webhook events)
 CREATE TABLE IF NOT EXISTS meta_webhook_events (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -598,8 +658,8 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- Apply updated_at trigger to all tables
-CREATE TRIGGER update_shopify_gdpr_requests_updated_at
-  BEFORE UPDATE ON shopify_gdpr_requests
+CREATE TRIGGER update_gdpr_requests_updated_at
+  BEFORE UPDATE ON gdpr_requests
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TRIGGER update_shopify_shops_updated_at
@@ -646,8 +706,8 @@ CREATE TRIGGER update_gmail_labels_updated_at
   BEFORE UPDATE ON gmail_labels
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER update_gmail_watch_history_updated_at
-  BEFORE UPDATE ON gmail_watch_history
+CREATE TRIGGER update_gmail_watch_channels_updated_at
+  BEFORE UPDATE ON gmail_watch_channels
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TRIGGER update_outlook_messages_updated_at
@@ -691,7 +751,7 @@ CREATE TRIGGER update_meta_instagram_comments_updated_at
 -- =============================================
 
 -- Enable RLS on all tables
--- ALTER TABLE shopify_gdpr_requests ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE gdpr_requests ENABLE ROW LEVEL SECURITY;
 -- ALTER TABLE shopify_shops ENABLE ROW LEVEL SECURITY;
 -- ALTER TABLE shopify_orders ENABLE ROW LEVEL SECURITY;
 -- ALTER TABLE shopify_products ENABLE ROW LEVEL SECURITY;
@@ -707,7 +767,7 @@ CREATE TRIGGER update_meta_instagram_comments_updated_at
 -- ALTER TABLE gmail_threads ENABLE ROW LEVEL SECURITY;
 -- ALTER TABLE gmail_labels ENABLE ROW LEVEL SECURITY;
 -- ALTER TABLE gmail_attachments ENABLE ROW LEVEL SECURITY;
--- ALTER TABLE gmail_watch_history ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE gmail_watch_channels ENABLE ROW LEVEL SECURITY;
 -- ALTER TABLE outlook_messages ENABLE ROW LEVEL SECURITY;
 -- ALTER TABLE outlook_folders ENABLE ROW LEVEL SECURITY;
 -- ALTER TABLE outlook_attachments ENABLE ROW LEVEL SECURITY;
@@ -737,7 +797,7 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO service_role;
 -- COMMENTS
 -- =============================================
 
-COMMENT ON TABLE shopify_gdpr_requests IS 'GDPR data requests, redactions for Shopify';
+COMMENT ON TABLE gdpr_requests IS 'GDPR data requests, redactions for Shopify';
 COMMENT ON TABLE shopify_orders IS 'Shopify orders synced via webhooks';
 COMMENT ON TABLE shopify_products IS 'Shopify products synced via webhooks';
 COMMENT ON TABLE shopify_customers IS 'Shopify customers synced via webhooks';
@@ -750,7 +810,7 @@ COMMENT ON TABLE gmail_messages IS 'Gmail messages received via Push Notificatio
 COMMENT ON TABLE gmail_threads IS 'Gmail conversation threads';
 COMMENT ON TABLE gmail_labels IS 'Gmail labels/folders';
 COMMENT ON TABLE gmail_attachments IS 'Gmail message attachments metadata';
-COMMENT ON TABLE gmail_watch_history IS 'Gmail Push Notification watch subscriptions';
+COMMENT ON TABLE gmail_watch_channels IS 'Gmail Push Notification watch subscriptions';
 COMMENT ON TABLE outlook_messages IS 'Outlook/Office 365 email messages';
 COMMENT ON TABLE outlook_folders IS 'Outlook mail folders';
 COMMENT ON TABLE outlook_attachments IS 'Outlook message attachments';
