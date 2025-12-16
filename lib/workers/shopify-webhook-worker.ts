@@ -408,27 +408,21 @@ async function handleOrderUpdate(body: any, shopDomain: string): Promise<void> {
     'Processing order update'
   );
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
+  await getPersistenceQueue().add('persist', {
+    table: 'shopify_orders',
+    record: {
+      shop_domain: shopDomain,
+      order_id: body.id,
+      order_number: body.order_number,
+      financial_status: body.financial_status,
+      fulfillment_status: body.fulfillment_status,
+      order_data: body,
+      updated_at: new Date().toISOString(),
+    },
+    upsertKeys: ['shop_domain', 'order_id'],
+  });
 
-  await supabase
-    .from('shopify_orders')
-    .upsert(
-      {
-        shop_domain: shopDomain,
-        order_id: body.id,
-        order_number: body.order_number,
-        financial_status: body.financial_status,
-        fulfillment_status: body.fulfillment_status,
-        order_data: body,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'shop_domain,order_id' }
-    );
-
-  workerLogger.info({ shopDomain, orderId: body.id }, 'Order updated');
+  workerLogger.info({ shopDomain, orderId: body.id }, 'Order update queued for persistence');
 }
 
 /**
@@ -440,23 +434,23 @@ async function handleOrderCancel(body: any, shopDomain: string): Promise<void> {
     'Processing order cancellation'
   );
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  await supabase
-    .from('shopify_orders')
-    .update({
+  await getPersistenceQueue().add('persist', {
+    table: 'shopify_orders',
+    record: {
+      shop_domain: shopDomain,
+      order_id: body.id,
+      order_number: body.order_number,
       cancelled_at: body.cancelled_at,
       cancel_reason: body.cancel_reason,
+      financial_status: body.financial_status,
+      fulfillment_status: body.fulfillment_status,
       order_data: body,
       updated_at: new Date().toISOString(),
-    })
-    .eq('shop_domain', shopDomain)
-    .eq('order_id', body.id);
+    },
+    upsertKeys: ['shop_domain', 'order_id'],
+  });
 
-  workerLogger.info({ shopDomain, orderId: body.id }, 'Order cancelled');
+  workerLogger.info({ shopDomain, orderId: body.id }, 'Order cancellation queued for persistence');
 }
 
 /**
@@ -533,18 +527,18 @@ async function handleProductDelete(
     'Processing product deletion'
   );
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
+  await getPersistenceQueue().add('persist', {
+    table: 'shopify_products',
+    record: {
+      shop_domain: shopDomain,
+      product_id: body.id,
+      deleted_at: new Date().toISOString(),
+      product_data: body,
+    },
+    upsertKeys: ['shop_domain', 'product_id'],
+  });
 
-  await supabase
-    .from('shopify_products')
-    .delete()
-    .eq('shop_domain', shopDomain)
-    .eq('product_id', body.id);
-
-  workerLogger.info({ shopDomain, productId: body.id }, 'Product deleted');
+  workerLogger.info({ shopDomain, productId: body.id }, 'Product deletion queued for persistence');
 }
 
 /**
@@ -592,29 +586,23 @@ async function handleCustomerUpdate(
     'Processing customer update'
   );
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
+  await getPersistenceQueue().add('persist', {
+    table: 'shopify_customers',
+    record: {
+      shop_domain: shopDomain,
+      customer_id: body.id,
+      email: body.email,
+      first_name: body.first_name,
+      last_name: body.last_name,
+      orders_count: body.orders_count,
+      total_spent: body.total_spent,
+      customer_data: body,
+      updated_at: new Date().toISOString(),
+    },
+    upsertKeys: ['shop_domain', 'customer_id'],
+  });
 
-  await supabase
-    .from('shopify_customers')
-    .upsert(
-      {
-        shop_domain: shopDomain,
-        customer_id: body.id,
-        email: body.email,
-        first_name: body.first_name,
-        last_name: body.last_name,
-        orders_count: body.orders_count,
-        total_spent: body.total_spent,
-        customer_data: body,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'shop_domain,customer_id' }
-    );
-
-  workerLogger.info({ shopDomain, customerId: body.id }, 'Customer updated');
+  workerLogger.info({ shopDomain, customerId: body.id }, 'Customer update queued for persistence');
 }
 
 /**

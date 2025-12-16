@@ -11,7 +11,7 @@
 
 import { Worker, Job, WorkerOptions } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
-import { QUEUE_NAMES } from '@/lib/queues/definitions';
+import { QUEUE_NAMES, getPersistenceQueue } from '@/lib/queues/definitions';
 import { workerLogger, startTimer } from '@/lib/logger';
 import {
   checkAndMarkProcessed,
@@ -361,22 +361,22 @@ async function processGmailWebhook(job: Job<GmailWebhookData>): Promise<void> {
       );
     }
 
-    // 7. Update history ID in database
+    // 7. Update history ID in database via persistence queue
     const latestHistoryId = historyResponse.data.historyId || historyId;
-    const { error: updateError } = await supabaseAdmin
-      .from('gmail_watch_channels')
-      .update({
+    await getPersistenceQueue().add('persist', {
+      table: 'gmail_watch_channels',
+      record: {
+        user_id: userId,
         history_id: latestHistoryId,
         last_updated: new Date().toISOString(),
-      })
-      .eq('user_id', userId);
+      },
+      upsertKeys: ['user_id'],
+    });
 
-    if (updateError) {
-      workerLogger.error(
-        { userId, error: updateError },
-        'Failed to update Gmail historyId (CRITICAL)'
-      );
-    }
+    workerLogger.info(
+      { userId, latestHistoryId },
+      'Gmail history ID queued for update'
+    );
 
     const duration = endTimer();
     const durationSeconds = (Date.now() - startTime) / 1000;
