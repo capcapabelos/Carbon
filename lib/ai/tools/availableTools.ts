@@ -51,7 +51,7 @@ export const notionConnectTool: Tool = {
   function: {
     name: "checkNotionConnection",
     category: "connection:check",
-    description: "Verifica si la integración con Notion está activa y si el asistente puede interactuar con tus bases de datos o páginas. Usa esta herramienta para diagnosticar problemas de conexión o confirmar acceso a Notion.",
+    description: "Verify if the Notion integration is active and if the assistant can interact with your databases or pages. Use this tool to diagnose connection issues or confirm access to Notion.",
     parameters: {
       type: "object",
       properties: {},
@@ -65,7 +65,7 @@ export const shopifyConnectTool: Tool = {
   function: {
     name: "checkShopifyConnection",
     category: "connection:check",
-    description: "Verifica si la integración con Shopify está activa y si el asistente puede acceder a tu tienda, productos, pedidos o clientes. Útil para confirmar la conexión de Shopify.",
+    description: "Verify if the Shopify integration is active and if the assistant can access your store, products, orders, or customers. Useful for confirming the Shopify connection.",
     parameters: {
       type: "object",
       properties: {},
@@ -79,7 +79,7 @@ export const instagramConnectTool: Tool = {
   function: {
     name: "checkInstagramConnection",
     category: "connection:check",
-    description: "Verifica si la integración con Instagram está activa. Permite al asistente acceder a datos de tu cuenta de Instagram Business o publicaciones. Útil para diagnosticar problemas de conexión a Instagram.",
+    description: "Verify if the Instagram integration is active. It allows the assistant to access data from your Instagram Business account or posts. Useful for diagnosing Instagram connection issues.",
     parameters: {
       type: "object",
       properties: {},
@@ -95,7 +95,7 @@ export const facebookAdsWriterTool: Tool = {
     category: "generation:social_media_ads",
     
     // ✅ BLINDAJE SEMÁNTICO: Enfocado en texto de ANUNCIOS para FACEBOOK.
-    description: "TEXTO PARA ANUNCIOS DE FACEBOOK: Redacta el texto persuasivo (copy) para un ANUNCIO de pago en Facebook. Se enfoca en titulares, cuerpo y llamadas a la acción para convertir. NO USAR para crear guiones de video, Reels, o contenido orgánico.",
+    description: "FACEBOOK AD COPY: Draft the persuasive text (copy) for a paid FACEBOOK AD. It focuses on headlines, body text, and calls to action for conversion. DO NOT USE this to create video scripts, Reels, or organic content.",
 
     parameters: {
       type: "object",
@@ -129,7 +129,7 @@ export const facebookConnectTool: Tool = {
   function: {
     name: "checkFacebookConnection",
     category: "connection:check",
-    description: "Verifica si la integración con Facebook (páginas, anuncios, etc.) está activa. Usa esta herramienta para confirmar que el asistente puede interactuar con tus activos de Facebook.",
+    description: "Verify if the Facebook integration (pages, ads, etc.) is active. Use this tool to confirm that the assistant can interact with your Facebook assets.",
     parameters: {
       type: "object",
       properties: {},
@@ -143,7 +143,7 @@ export const googleDriveConnectTool: Tool = {
   function: {
     name: "checkGoogleDriveConnection",
     category: "connection:check",
-    description: "Verifica si la integración con Google Drive está activa. El asistente puede gestionar, subir o listar archivos y carpetas en Google Drive. Útil para comprobar la conexión a Drive.",
+    description: "Verify if the Google Drive integration is active. The assistant can manage, upload, or list files and folders in Google Drive. Useful for checking the Drive connection.",
     parameters: {
       type: "object",
       properties: {},
@@ -157,7 +157,7 @@ export const googleCalendarConnectTool: Tool = {
   function: {
     name: "checkGoogleCalendarConnection",
     category: "connection:check",
-    description: "Verifica si la integración con Google Calendar está activa. Permite al asistente gestionar eventos, crear citas o añadir recordatorios. Útil para confirmar la conexión al Calendario de Google.",
+    description: "Verify if the Google Calendar integration is active. It allows the assistant to manage events, create appointments, or add reminders. Useful for confirming the connection to Google Calendar.",
     parameters: {
       type: "object",
       properties: {},
@@ -171,7 +171,7 @@ export const gmailConnectTool: Tool = {
   function: {
     name: "checkGmailConnection",
     category: "connection:check",
-    description: "Verifica si la integración con Gmail está activa. El asistente puede enviar, listar o leer correos electrónicos. Útil para comprobar la conexión a Gmail.",
+    description: "Verify if the Gmail integration is active. The assistant can send, list, or read emails. Useful for checking the connection to Gmail.",
     parameters: {
       type: "object",
       properties: {},
@@ -219,7 +219,7 @@ export const getShopifySalesSummaryTool: Tool = {
   function: {
     name: "getShopifySalesSummary",
     category: "query:shopify",
-    description: "Obtiene un **resumen de ventas** de tu tienda Shopify, incluyendo ingresos totales, número de pedidos y valor medio de pedido. Útil para informes rápidos de rendimiento o análisis financiero. Puedes especificar el período: 'hoy', 'ayer', 'últimos 7 días', 'este mes', 'el mes pasado', 'este año', 'el año pasado'.",
+    description: "Retrieve a sales summary for your Shopify store, including total revenue, number of orders, and average order value. Useful for quick performance reports or financial analysis. You can specify the period: 'today', 'yesterday', 'last 7 days', 'this month', 'last month', 'this year', 'last year'.",
     parameters: {
       type: "object",
       properties: {
@@ -240,7 +240,7 @@ export const getShopifyOrdersTool: Tool = {
   function: {
     name: "getShopifyOrders",
     category: "query:shopify",
-    description: "Obtiene una **lista de pedidos** de tu tienda Shopify. Puedes filtrar por estado ('open', 'closed', 'cancelled', 'unfulfilled', 'fulfilled') y limitar la cantidad. Útil para la gestión y seguimiento de pedidos.",
+    description: "Retrieve an order list from your Shopify store. You can filter by status ('open', 'closed', 'cancelled', 'unfulfilled', 'fulfilled') and limit the quantity. Useful for order management and tracking.",
     parameters: {
       type: "object",
       properties: {
@@ -265,7 +265,7 @@ export const updateShopifyProductStockTool: Tool = {
   function: {
     name: "updateShopifyProductStock",
     category: "action:shopify",
-    description: "HERRAMIENTA DE API PARA SHOPIFY: Su única función es actualizar el nivel de inventario (stock) de un producto ya existente. Usa esta herramienta para cambiar la cantidad disponible de un artículo. Requiere el ID del producto y la nueva cantidad de stock. No la uses para crear productos nuevos.",
+    description: "SHOPIFY API TOOL: Its sole function is to update the inventory level (stock) of an existing product. Use this tool to change the available quantity of an item. It requires the product ID and the new stock quantity. Do not use it to create new products.",
     parameters: {
       type: "object",
       properties: {
@@ -289,7 +289,7 @@ export const updateShopifyProductPriceTool: Tool = {
   function: {
     name: "updateShopifyProductPrice",
     category: "action:shopify",
-    description: "Actualiza el **precio de venta** de un producto específico en Shopify. Requiere el ID numérico del producto y el nuevo precio. Usa esta herramienta para **cambiar el precio** de un artículo en tu tienda.",
+    description: "Update the selling price of a specific product in Shopify. It requires the numeric product ID and the new price. Use this tool to change the price of an item in your store.",
     parameters: {
       type: "object",
       properties: {
@@ -314,7 +314,7 @@ export const getShopifyProductDetailsTool: Tool = {
   function: {
     name: "getShopifyProductDetails",
     category: "query:shopify",
-    description: "Obtiene todos los **detalles disponibles de un producto específico** en Shopify. Requiere el ID numérico único del producto. Útil para obtener información detallada sobre un artículo del catálogo de tu tienda.",
+    description: "Retrieve all available details for a specific product in Shopify. It requires the unique numeric product ID. Useful for getting detailed information about an item in your store's catalog.",
     parameters: {
       type: "object",
       properties: {
@@ -334,7 +334,7 @@ export const searchShopifyProductTool: Tool = {
   function: {
     name: "searchShopifyProduct",
     category: "query:shopify",
-    description: "Busca productos en tu tienda Shopify por su título o una parte de él. Devuelve una lista de productos que coinciden, incluyendo sus IDs y nombres. Útil cuando necesitas **encontrar un producto por nombre** para luego realizar otra acción (ej: 'actualizar stock de X producto').",
+    description: "Search for products in your Shopify store by their title or a part of it. It returns a list of matching products, including their IDs and names. Useful when you need to find a product by name to then perform another action (e.g., 'update stock for X product').",
     parameters: {
       type: "object",
       properties: {
@@ -409,7 +409,7 @@ export const listGmailEmailsTool: Tool = {
   function: {
     name: "listGmailEmails",
     category: "query:gmail",
-    description: "Lista **correos electrónicos** de tu bandeja de entrada o de una búsqueda específica. Permite filtrar por cadena de búsqueda o etiquetas. Útil para **ver emails recibidos**.",
+    description: "List emails from your inbox or a specific search. It allows filtering by search string or labels. Useful for viewing received emails.",
     parameters: {
       type: "object",
       properties: {
@@ -428,7 +428,7 @@ export const readGmailEmailTool: Tool = {
   function: {
     name: "readGmailEmail",
     category: "query:gmail",
-    description: "Lee el **contenido completo de un correo electrónico** específico. Requiere el ID único del correo. Usa esta herramienta para **abrir o leer un email**.",
+    description: "Read the full content of a specific email. It requires the unique email ID. Use this tool to open or read an email.",
     parameters: {
       type: "object",
       properties: {
@@ -450,7 +450,7 @@ export const createGmailDraftTool: Tool = {
     category: "action:gmail",
     
     // ✅ PASO 2: DESCRIPCIÓN ENFOCADA EN LA ACCIÓN, LA API Y LA INTERFAZ DE USUARIO.
-    description: "ACCIÓN DE GMAIL: Crea y guarda un borrador de correo directamente en la aplicación Gmail. Esta es la herramienta principal para cualquier orden que implique una acción de 'guardar borrador', 'crear borrador' o 'enviar un borrador'. A diferencia de un simple generador de texto, esta herramienta interactúa con la API de Gmail y abre el modal específico 'GmailDraftModal' para confirmación del usuario.",
+    description: "GMAIL ACTION: Creates and saves an email draft directly within the Gmail application. This is the primary tool for any command that involves a 'save draft', 'create draft', or 'send a draft' action. Unlike a simple text generator, this tool interacts with the Gmail API and opens the specific 'GmailDraftModal' for user confirmation.",
     
     parameters: {
       type: "object",
@@ -490,7 +490,7 @@ export const replyToGmailEmailTool: Tool = {
   function: {
     name: "replyToGmailEmail",
     category: "action:gmail",
-    description: "Responde a un **correo electrónico existente**. Permite responder a todos los destinatarios originales. Usa esta herramienta para **contestar un email**.",
+    description: "Reply to an existing email. It allows replying to all original recipients. Use this tool to reply to an email.",
     parameters: {
       type: "object",
       properties: {
@@ -512,7 +512,7 @@ export const createGoogleCalendarEventTool: Tool = {
   function: {
     name: "createGoogleCalendarEvent",
     category: "action:calendar",
-    description: "Crea un **nuevo evento o recordatorio** en tu calendario principal de Google. Usa esta herramienta para **agendar reuniones**, **citas** o **añadir avisos y recordatorios** con título, fecha, hora, descripción y asistentes.",
+    description: "Create a new event or reminder in your main Google calendar. Use this tool to schedule meetings, appointments, or add alerts and reminders with a title, date, time, description, and attendees",
     parameters: {
       type: "object",
       properties: {
@@ -559,7 +559,7 @@ export const uploadGoogleDriveFileTool: Tool = {
   function: {
     name: "uploadGoogleDriveFile",
     category: "action:drive",
-    description: "Sube un **archivo (documento o imagen)** a tu Google Drive. Usa esta herramienta para **guardar documentos** o **subir imágenes** a tu Drive. Requiere el nombre del archivo y su tipo MIME. **El contenido del archivo se gestiona automáticamente desde los adjuntos del usuario.**",
+    description: "Upload a file (document or image) to your Google Drive. Use this tool to save documents or upload images to your Drive. It requires the file name and its MIME type. The file content is managed automatically from the user's attachments.",
     parameters: {
       type: "object",
       properties: {
@@ -587,7 +587,7 @@ export const listGoogleDriveFilesTool: Tool = {
   function: {
     name: "listGoogleDriveFiles",
     category: "query:drive",
-    description: "Lista **archivos y carpetas** en tu Google Drive. Puedes buscar por consulta, tipo (documento, imagen, carpeta) o en una carpeta específica. Útil para **encontrar documentos**, **ver contenido de carpetas** o **buscar archivos**.",
+    description: "List files and folders in your Google Drive. You can search by query, type (document, image, folder), or in a specific folder. Useful for finding documents, viewing folder contents, or searching for files.",
     parameters: {
       type: "object",
       properties: {
@@ -620,7 +620,7 @@ export const shareGoogleDriveFileTool: Tool = {
   function: {
     name: "shareGoogleDriveFile",
     category: "action:drive",
-    description: "Comparte un **archivo o carpeta** en Google Drive con una persona, otorgándole permisos (lector, editor, comentador). Usa esta herramienta para **dar acceso a un documento** o **compartir una carpeta**.",
+    description: "Share a file or folder in Google Drive with a person, granting them permissions (viewer, editor, commenter). Use this tool to give access to a document or share a folder.",
     parameters: {
       type: "object",
       properties: {
@@ -649,7 +649,7 @@ export const createGoogleDriveFolderTool: Tool = {
   function: {
     name: "createGoogleDriveFolder",
     category: "action:drive",
-    description: "Crea una **nueva carpeta** en Google Drive. Puedes especificar una carpeta padre. Útil para **organizar archivos** o **crear directorios**.",
+    description: "Create a new folder in Google Drive. You can specify a parent folder. Useful for organizing files or creating directories.",
     parameters: {
       type: "object",
       properties: {
@@ -673,14 +673,14 @@ export const getGoogleDriveFileDetailsTool: Tool = {
   type: "function",
   function: {
     name: "getGoogleDriveFileDetails",
-    category: "query:drive, analysis:content", // Se añade la categoría de análisis
-    description: "Obtiene los detalles (incluyendo el enlace) y **descarga el contenido del archivo para un análisis exhaustivo**. Usa esta herramienta para **resumir, desglosar o extraer los puntos clave** de un documento o carpeta específica. **CRÍTICO:** Solo debe usarse cuando el usuario pida entender o analizar el contenido, no solo ver la fecha de creación.",
+    category: "query:drive, analysis:content",
+    description: "Retrieve the details (including the link) and download the file content for exhaustive analysis. Use this tool to summarize, break down, or extract the key points from a specific document or folder. CRITICAL: It should only be used when the user asks to understand or analyze the content, not just to view the creation date. The parameter can be a **File ID** OR the **File Name**.", // <--- ⚠️ CLAVE: Nueva descripción.
     parameters: {
       type: "object",
       properties: {
         file_id: {
           type: "string",
-          description: "El ID del archivo o carpeta de Google Drive."
+          description: "El ID del archivo o carpeta de Google Drive, **o el nombre del archivo/carpeta**." // <--- ⚠️ CLAVE: Nueva descripción del parámetro.
         },
       },
       required: ["file_id"]
@@ -699,7 +699,7 @@ export const createNotionPageTool: Tool = {
         // ✅ CATEGORÍA ESPECÍFICA para evitar colisiones
         category: "generation:productivity",
         // ✅ DESCRIPCIÓN CON ENFOQUE DIRECTO EN LA PLATAFORMA
-        description: "HERRAMIENTA DE PRODUCTIVIDAD PARA NOTION: Usa la API de Notion para crear una nueva página. Esta herramienta es específica y exclusiva para la plataforma Notion. Se activa con frases como 'crea una página en Notion', 'añade una nota en Notion' o 'escribe en mi Notion'.",
+        description: "NOTION PRODUCTIVITY TOOL: Uses the Notion API to create a new page. This tool is specific and exclusive to the Notion platform. It is activated by phrases such as 'create a page in Notion', 'add a note in Notion', or 'write in my Notion'.",
         parameters: {
             type: "object",
             properties: {
@@ -709,7 +709,7 @@ export const createNotionPageTool: Tool = {
                 },
                 content: {
                     type: "array", // 🎯 CLAVE DE LA SOLUCIÓN: Generar contenido como una lista de bloques
-                    description: "El contenido inicial de la página generado como una **LISTA DE PÁRRAFOS O BLOQUES** (strings). **DEBES usar sintaxis MARKDOWN** (ej: `# Título`, `1. Lista ordenada`, `* Viñeta`, `**Negrita**`) en cada string para estructurar la página de forma profesional. Cada elemento del array debe ser un bloque separado de Notion.",
+                    description: "The initial page content generated as a LIST OF PARAGRAPHS OR BLOCKS (strings). YOU MUST use MARKDOWN syntax (e.g., # Heading, 1. Ordered list, * Bullet point, **Bold**) within each string to structure the page professionally. Each array element must be a separate Notion block.",
                     items: {
                         type: "string",
                         description: "Un párrafo o bloque de texto individual con formato Markdown."
@@ -732,7 +732,7 @@ export const updateNotionPageTool: Tool = {
   function: {
     name: "updateNotionPage",
     category: "action:notion",
-    description: "Actualiza el **contenido o las propiedades de una página existente** en Notion. Requiere el ID de la página y los datos a modificar. Usa esta herramienta para **editar una página** o **cambiar información** en Notion.",
+    description: "Update the content or properties of an existing page in Notion. It requires the page ID and the data to modify. Use this tool to edit a page or change information in Notion.",
     parameters: {
       type: "object",
       properties: {
@@ -761,7 +761,7 @@ export const searchNotionTool: Tool = {
   function: {
     name: "searchNotion",
     category: "query:notion",
-    description: "Busca **contenido existente** (páginas o bases de datos) en Notion por título o palabra clave. Útil para **encontrar información** o **verificar si un documento ya existe** en Notion.",
+    description: "Search for ** existing content (pages or databases) in Notion by title or keyword. Useful for finding information or checking if a document already exists in Notion.**",
     parameters: {
       type: "object",
       properties: {
@@ -786,7 +786,7 @@ export const getNotionPageContentTool: Tool = {
   function: {
     name: "getNotionPageContent",
     category: "query:notion",
-    description: "Obtiene el **contenido de una página específica** de Notion como texto plano o Markdown. Útil para **leer notas**, **documentos** o **descripciones** de Notion.",
+    description: "Retrieve the content of a specific Notion page as plain text or Markdown. Useful for reading notes, documents, or descriptions from Notion.",
     parameters: {
       type: "object",
       properties: {
@@ -810,7 +810,7 @@ export const createInstagramPostTool: Tool = {
     name: "createInstagramPost",
     category: "generation:social_media",
     // ✅ DESCRIPCIÓN REFORZADA: Su única función es publicar un post concreto.
-    description: "CREADOR DE POSTS DE INSTAGRAM: Su única función es **CREAR** y **PUBLICAR** un post nuevo de imagen o video en Instagram. Se activa con órdenes directas como 'publica esta foto', 'crea un post para Instagram' o 'haz una publicación'. NO es para responder a comentarios o mensajes existentes.",
+    description: "INSTAGRAM POST CREATOR: Its sole function is to CREATE and PUBLISH a new image or video post on Instagram. It is activated by direct commands such as 'post this photo', 'create a post for Instagram', or 'make a publication'. It is NOT for replying to existing comments or messages.",
     parameters: {
       type: "object",
       properties: {
@@ -847,7 +847,7 @@ export const getInstagramPostInsightsTool: Tool = {
   function: {
     name: "getInstagramPostInsights",
     category: "query:instagram",
-    description: "Obtiene **métricas y estadísticas de rendimiento** para un post específico de Instagram (ej: likes, comentarios, alcance, impresiones). Requiere el ID del post y el ID de la página de Facebook asociada. Útil para **analizar el rendimiento de publicaciones de Instagram**.",
+    description: "Retrieves performance metrics and statistics for a specific Instagram post (e.g., likes, comments, reach, impressions). Requires the post ID and the associated Facebook Page ID. Useful for analyzing Instagram post performance.",
     parameters: {
       type: "object",
       properties: {
@@ -883,7 +883,7 @@ export const createFacebookPagePostTool: Tool = {
     category: "generation:social_media",
 
     // ✅ DESCRIPCIÓN BLINDADA
-    description: "ACCIÓN PARA PÁGINA DE FACEBOOK: Publica un post de texto, imagen o video directamente en una página de Facebook. Se activa con frases como 'crea un post en facebook'. Abre el modal 'FacebookPagePostModal'. NO USAR para X/Twitter o Instagram.",
+    description: "Retrieve performance metrics and statistics for a specific Instagram post (e.g., likes, comments, reach, impressions). It requires the post ID and the associated Facebook Page ID. Useful for analyzing Instagram post performance.",
     // ... los parámetros se mantienen igual
     parameters: {
       type: "object",
@@ -914,7 +914,7 @@ export const getFacebookPageInsightsTool: Tool = {
     // ✅ CATEGORÍA RE-ALINEADA para corregir el sesgo
     category: "generation:social_media", 
     // ✅ DESCRIPCIÓN OPTIMIZADA
-    description: "ANALIZADOR DE METRICAS DE FACEBOOK: Su única función es **OBTENER** y **ANALIZAR** datos de rendimiento de una página de Facebook, como el **número de seguidores** o el **alcance de las publicaciones**. Se activa con prompts que pregunten por 'rendimiento', 'métricas', 'estadísticas' o 'datos de Facebook'. NO crea, ni publica, ni genera contenido.",
+    description: "FACEBOOK METRICS ANALYZER: Its sole function is to RETRIEVE and ANALYZE performance data for a Facebook Page, such as the follower count or post reach. It is activated by prompts asking for 'performance', 'metrics', 'statistics', or 'Facebook data'. It does NOT create, publish, or generate content.",
     parameters: {
       type: "object",
       properties: {
@@ -944,7 +944,7 @@ export const getFacebookPageDetailsTool: Tool = {
   function: {
     name: "getFacebookPageDetails",
     category: "query:facebook",
-    description: "Obtiene **detalles básicos de una página de Facebook** que gestionas (ej: nombre, categoría, URL). Requiere el ID de la página. Útil para **ver información de tu página de Facebook**.",
+    description: "Retrieve basic details for a Facebook Page that you manage (e.g., name, category, URL). It requires the Page ID. Useful for viewing your Facebook Page information.",
     parameters: {
       type: "object",
       properties: {
@@ -964,87 +964,7 @@ export const listFacebookManagedPagesTool: Tool = {
   function: {
     name: "listFacebookManagedPages",
     category: "query:facebook",
-    description: "Lista todas las **páginas de Facebook que puedes gestionar** con tu cuenta conectada. Útil para **obtener los IDs de página** antes de realizar otras acciones (ej: publicar un post).",
-    parameters: {
-      type: "object",
-      properties: {},
-      required: []
-    }
-  }
-};
-
-// --- NUEVAS DEFINICIONES DE HERRAMIENTAS DE ACCIÓN PARA LINKEDIN ---
-
-// LinkedIn: 1. Publicar Post (en perfil o página)
-export const createLinkedInPostTool: Tool = {
-  type: "function",
-  function: {
-    name: "createLinkedInPost",
-    
-    // ✅ 1. CAMBIO CLAVE: La movemos a la categoría donde están las otras herramientas sociales.
-    category: "generation:social_media",
-    
-    // ✅ 2. DESCRIPCIÓN HIPERESPECÍFICA: La blindamos para que se active solo con "LinkedIn".
-    description: "ACCIÓN PARA LINKEDIN: Publica un post profesional de texto, imagen o video directamente en un perfil o página de LinkedIn. Es la herramienta específica para la plataforma LinkedIn. Se activa con frases como 'crea un post en linkedin' o 'publica en mi perfil de linkedin'. Abre el modal 'LinkedInPostModal'. NO usar para Instagram o Facebook.",
-
-    parameters: {
-      type: "object",
-      properties: {
-        text_content: { type: "string", description: "El texto principal del post. Requerido para posts de solo texto." },
-        visibility: { type: "string", enum: ["PUBLIC", "CONNECTIONS"], description: "La visibilidad del post. 'PUBLIC' para todos, 'CONNECTIONS' para tus conexiones. Por defecto es 'PUBLIC'." },
-        target_urn: {
-          type: "string",
-          description: "El URN (ID) de la organización o perfil personal donde se publicará el post (ej: 'urn:li:organization:12345'). Si no lo conoces, usa otra herramienta para obtenerlo o pregunta al usuario."
-        },
-        //... el resto de los parámetros se mantienen igual
-      },
-      required: ["text_content", "visibility"]
-    }
-  }
-};
-
-// LinkedIn: 2. Obtener Perfil Personal
-export const getLinkedInPersonalProfileTool: Tool = {
-  type: "function",
-  function: {
-    name: "getLinkedInPersonalProfile",
-    category: "query:linkedin",
-    description: "Obtiene **información básica de tu perfil personal de LinkedIn** (ej: ID, nombre, apellido, foto de perfil). Útil para **ver tu perfil de LinkedIn** o conseguir tu URN para publicaciones.",
-    parameters: {
-      type: "object",
-      properties: {},
-      required: []
-    }
-  }
-};
-
-// LinkedIn: 3. Obtener Detalles de Página de Empresa
-export const getLinkedInOrganizationDetailsTool: Tool = {
-  type: "function",
-  function: {
-    name: "getLinkedInOrganizationDetails",
-    category: "query:linkedin",
-    description: "Obtiene **detalles de una página de empresa específica de LinkedIn** (ej: nombre, URL, número de seguidores, ID de la organización). Requiere el ID de la organización (URN). Útil para **ver información de páginas de LinkedIn**.",
-    parameters: {
-      type: "object",
-      properties: {
-        organization_urn: {
-          type: "string",
-          description: "El URN único de la página de empresa de LinkedIn (ej: 'urn:li:organization:12345'). Se puede obtener con listLinkedInManagedOrganizations."
-        }
-      },
-      required: ["organization_urn"]
-    }
-  }
-};
-
-// LinkedIn: 4. Listar Páginas de Empresa Gestionadas
-export const listLinkedInManagedOrganizationsTool: Tool = {
-  type: "function",
-  function: {
-    name: "listLinkedInManagedOrganizations",
-    category: "query:linkedin",
-    description: "Lista las **páginas de empresa de LinkedIn que puedes gestionar** con tu cuenta. Útil para **obtener los URNs de las organizaciones** para publicaciones o detalles.",
+    description: "List all Facebook Pages you can manage with your connected account. Useful for retrieving the Page IDs before performing other actions (e.g., publishing a post).",
     parameters: {
       type: "object",
       properties: {},
@@ -1063,7 +983,7 @@ export const customerChatResponderTool: Tool = {
     name: "customerChatResponder",
     category: "generation:support",
     
-    description: "RESPUESTA RÁPIDA PARA CHAT DE SOPORTE: NO crea manuales de producto. NO genera guías de usuario ni documentación larga. Su única función es redactar respuestas cortas y personalizadas para conversaciones de chat en tiempo real.",
+    description: "Its sole function is to create a draft short, personalized responses for real-time chat conversations.",
     
     parameters: {
       type: "object",
@@ -1092,7 +1012,7 @@ export const customerEmailResponderTool: Tool = {
     name: "customerEmailResponder",
     category: "generation:support",
     // DESCRIPCIÓN AJUSTADA PARA EVITAR CONFLICTOS
-    description: "Responde eficientemente a correos de clientes existentes. Usar esta herramienta para generar una respuesta a un email que ya has recibido. No usar para crear un correo o borrador nuevo desde cero.",
+    description: "Efficiently reply to existing customer emails. Use this tool to generate a response to an email you have already received. Do not use it to create a new email or draft from scratch.",
     parameters: {
       type: "object",
       properties: {
@@ -1121,7 +1041,7 @@ export const supportReportCreatorTool: Tool = {
   function: {
     name: "supportReportCreator",
     category: "generation:support",
-    description: "Genera un informe detallado de soporte basado en feedback de clientes.",
+    description: "Generate a detailed support report based on customer feedback.",
     parameters: {
       type: "object",
       properties: {
@@ -1155,7 +1075,7 @@ export const faqGeneratorTool: Tool = {
   function: {
     name: "faqGenerator",
     category: "generation:support",
-    description: "GENERADOR DE PREGUNTAS FRECUENTES (FAQ): Crea un documento estructurado de preguntas y respuestas cortas. Su única función es generar una lista completa de preguntas con sus respuestas para un producto o servicio. NO USAR para generar guiones de video, artículos, entradas de blog o cualquier tipo de contenido largo. Se activa con prompts que piden 'preguntas frecuentes' o 'FAQ' sobre un tema.",
+    description: "FREQUENTLY ASKED QUESTIONS (FAQ) GENERATOR: Creates a structured document of short questions and answers. Its sole function is to generate a complete list of questions with their answers for a product or service. DO NOT USE to generate video scripts, articles, blog posts, or any type of long content. It is activated by prompts that ask for 'frequently asked questions' or 'FAQ' about a topic.",
     parameters: {
       type: "object",
       properties: {
@@ -1202,7 +1122,7 @@ export const productManualGeneratorTool: Tool = {
     category: "generation:support", 
 
     // ✅ Descripción "endurecida" para maximizar la similitud con prompts sobre guías y manuales.
-    description: "CREADOR DE DOCUMENTOS Y GUÍAS: Su única función es **crear contenido técnico y estructurado** como un 'manual de usuario', 'guía de inicio rápido' o 'documento de soporte'. Se activa con prompts que solicitan **información detallada, instrucciones o un documento completo** sobre un producto o tema específico. NO se usa para generar respuestas cortas ni para responder a comentarios.",
+    description: "DOCUMENT AND GUIDE CREATOR: Its sole function is to create technical and structured content such as a 'user manual', 'quick start guide', or 'support document'. It is activated by prompts requesting detailed information, instructions, or a complete document about a specific product or topic. It is NOT used to generate short responses or reply to comments.",
     
     parameters: {
       type: "object",
@@ -1236,7 +1156,7 @@ export const scheduleCreatorTool: Tool = {
   function: {
     name: "scheduleCreator",
     category: "generation:planning",
-    description: "GENERADOR DE HORARIOS Y AGENDAS: Su función es crear un plan de actividades o un horario detallado con base en tareas y fechas. Se activa con prompts que pidan 'crear un horario', 'planificar mi semana', o 'organizar mi agenda'. NO se usa para resumir contenido de texto ya existente, como transcripciones de reuniones.",
+    description: "SCHEDULE AND AGENDA GENERATOR: Its function is to create an activity plan or a detailed schedule based on tasks and dates. It is activated by prompts requesting 'create a schedule', 'plan my week', or 'organize my agenda'. It is NOT used to summarize existing text content, such as meeting transcripts.",
     parameters: {
       type: "object",
       properties: {
@@ -1285,7 +1205,7 @@ export const imageGenerationTool: Tool = {
   function: {
     name: "imageGeneration",
     category: "generation:image",
-    description: "Genera una imagen completamente nueva a partir de una descripción de texto. Usa esta herramienta para crear contenido visual desde cero, ideal para publicaciones en redes sociales o marketing. No uses esta herramienta para editar imágenes existentes.",
+    description: "Generates a completely new image based on a text description. Use this tool to create visual content from scratch, ideal for social media posts or marketing. Do not use this tool to edit existing images.",
     parameters: {
       type: "object",
       properties: {
@@ -1320,7 +1240,7 @@ export const marketingBuddyTool: Tool = {
   function: {
     name: "marketingBuddy",
     category: "generation:marketing",
-    description: "CONSULTOR DE MARKETING: Responde cualquier pregunta estratégica sobre marketing, planes de negocio y optimización de campañas. NO genera contenido ni textos. Proporciona análisis y recomendaciones para mejorar tus resultados.",
+    description: "MARKETING CONSULTANT: Answers any strategic questions about marketing, business plans, and campaign optimization. DOES NOT generate content or texts. Provides analysis and recommendations to improve your results.",
     parameters: {
       type: "object",
       properties: {
@@ -1345,7 +1265,7 @@ export const productPageOptimizerTool: Tool = {
     name: "productPageOptimizer",
     category: "generation:marketing_strategy",
     // ✅ DESCRIPCIÓN REFORZADA: El prepending "REQUIERE UNA URL" es la única condición de activación.
-    description: "OPTIMIZADOR DE PÁGINAS DE PRODUCTO: Requiere una **URL** de una página web **YA EXISTENTE** para analizar y optimizar su contenido. Se activa solamente si el usuario proporciona una URL de una página web específica. No se usa para generar estrategias, planes de redes sociales, o campañas de lanzamiento.",
+    description: "PRODUCT PAGE OPTIMIZER: Requires a URL of an ALREADY EXISTING web page to analyze and optimize its content. It is only activated if the user provides a URL of a specific web page. It is not used to generate strategies, social media plans, or launch campaigns.",
     parameters: {
       type: "object",
       properties: {
@@ -1372,7 +1292,7 @@ export const seoAuditorTool: Tool = {
   function: {
     name: "seoAuditor",
     category: "generation:marketing_strategy",
-    description: "Realiza una auditoría SEO básica de tu sitio web o página específica, identificando oportunidades de mejora.",
+    description: "Performs a basic SEO audit of your website or specific page, identifying opportunities for improvement.",
     parameters: {
       type: "object",
       properties: {
@@ -1398,7 +1318,7 @@ export const brandGeneratorTool: Tool = {
   function: {
     name: "brandGenerator",
     category: "generation:marketing_strategy",
-    description: "Crea un nombre de marca y define la visión tras ella, incluyendo eslóganes y mensajes clave.",
+    description: "Creates a brand name and defines the vision behind it, including slogans and key messages.",
     parameters: {
       type: "object",
       properties: {
@@ -1426,7 +1346,7 @@ export const marketingStrategyGeneratorTool: Tool = {
   function: {
     name: "marketingStrategyGenerator",
     category: "generation:marketing_strategy",
-    description: "FÁBRICA DE PLANES DE MARKETING: Su única función es crear desde cero una estrategia de marketing, un plan de lanzamiento o una campaña de crecimiento. Se activa con prompts que pidan la generación de un plan y sus tácticas. Genera el texto completo de la estrategia y colócalo en el campo 'generatedStrategy'. No la uses para analizar páginas web o URLs existentes.",
+    description: "MARKETING PLAN FACTORY: Its sole function is to create a marketing strategy, a launch plan, or a growth campaign from scratch. It is activated with prompts that request the generation of a plan and its tactics. Generate the full text of the strategy and place it in the 'generatedStrategy' field. Do not use it to analyze existing websites or URLs.",
     parameters: {
       type: "object",
       properties: {
@@ -1460,7 +1380,7 @@ export const campaignEmailGeneratorTool: Tool = {
   function: {
     name: "campaignEmailGenerator",
     category: "generation:marketing_email",
-    description: "GENERADOR DE CONTENIDO: Crea correos electrónicos persuasivos para campañas de marketing. Su única función es escribir textos para emails. NO responde a preguntas de estrategia o planificación.",
+    description: "CONTENT GENERATOR: Creates persuasive emails for marketing campaigns. Its sole function is to write texts for emails. It DOES NOT answer strategy or planning questions.",
     parameters: {
       type: "object",
       properties: {
@@ -1492,7 +1412,7 @@ export const contentEmailGeneratorTool: Tool = {
   function: {
     name: "contentEmailGenerator",
     category: "generation:marketing_email",
-    description: "Genera correos educativos o informativos para tus suscriptores, proporcionando valor y manteniendo el engagement.",
+    description: "Generates educational or informative emails for your subscribers, providing value and maintaining engagement.",
     parameters: {
       type: "object",
       properties: {
@@ -1520,7 +1440,7 @@ export const welcomeFlowEmailGeneratorTool: Tool = {
   function: {
     name: "welcomeFlowEmailGenerator",
     category: "generation:marketing_email",
-    description: "Crea una serie de correos de bienvenida atractivos y efectivos para nuevos suscriptores o clientes.",
+    description: "Creates a series of engaging and effective welcome emails for new subscribers or customers.",
     parameters: {
       type: "object",
       properties: {
@@ -1556,7 +1476,7 @@ export const postPurchaseFlowEmailGeneratorTool: Tool = {
     category: "generation:marketing_email",
     
     // ✅ Endurecimiento semántico de la descripción
-    description: "FLUJO POST-COMPRA: Diseñado para correos automáticos que se envían DESPUÉS DE UNA VENTA. Ideal para agradecer la compra, pedir una reseña, ofrecer productos complementarios (cross-sell), o proporcionar información de soporte sobre un producto específico.",
+    description: "POST-PURCHASE FLOW: Designed for automated emails sent AFTER A SALE. Ideal for thanking the customer for the purchase, requesting a review, offering complementary products (cross-sell), or providing support information about a specific product.",
     
     parameters: {
       type: "object",
@@ -1587,7 +1507,7 @@ export const abandonedCartEmailGeneratorTool: Tool = {
   function: {
     name: "abandonedCartEmailGenerator",
     category: "generation:marketing_email",
-    description: "Crea correos de reenganche efectivos para carritos de compra abandonados, incentivando al cliente a completar la compra.",
+    description: "Creates effective re-engagement emails for abandoned shopping carts, encouraging the customer to complete the purchase.",
     parameters: {
       type: "object",
       properties: {
@@ -1617,7 +1537,7 @@ export const socialMediaPostWriterTool: Tool = {
   function: {
     name: "socialMediaPostModal",
     category: "generation:social_media",
-    description: "Genera el contenido para una publicación en redes sociales, incluyendo el texto, la plataforma, un enlace, y el tipo de contenido. Usa esta herramienta para crear posts genéricos para Facebook, Instagram, LinkedIn, X, etc., que luego el usuario puede revisar en una ventana de confirmación.",
+    description: "Generates content for a social media post, including the text, the platform, a link, and the content type. Use this tool to create generic posts for Facebook, Instagram, LinkedIn, X, etc., which the user can then review in a confirmation window",
     parameters: {
       type: "object",
       properties: {
@@ -1651,7 +1571,7 @@ export const xPostGeneratorTool: Tool = {
   function: {
     name: "xPostGenerator",
     category: "generation:social_media", // Categoría ya unificada
-    description: "TEXTO PARA X (TWITTER): Su única función es crear publicaciones cortas basadas en texto, ideales para anunciar noticias, compartir enlaces o interactuar con hashtags. NO USAR para contenido visual de Instagram o posts largos de Facebook.",
+    description: "TEXT FOR X (TWITTER): Its sole function is to create short, text-based posts, ideal for announcing news, sharing links, or interacting with hashtags. DO NOT USE for visual content on Instagram or long Facebook posts.",
     parameters: {
       type: "object",
       properties: {
@@ -1688,7 +1608,7 @@ export const socialMediaStrategyTool: Tool = {
     // ✅ CATEGORÍA RE-ALINEADA
     category: "generation:social_media",
     // ✅ DESCRIPCIÓN ENDURECIDA: Se centra en la planificación y la exclusión de posts individuales.
-    description: "HERRAMIENTA DE PLANIFICACIÓN Y ESTRATEGIA DE REDES SOCIALES: Crea un **calendario de contenido estratégico** y un plan de publicaciones completo para varias plataformas. Su función es **generar un esquema de contenido**, no escribir el texto de posts individuales. Usa esta herramienta para prompts que pidan 'estrategia', 'calendario de contenido' o 'plan de redes sociales'. **NO** la uses para analizar una URL de un sitio web.",
+    description: "SOCIAL MEDIA PLANNING AND STRATEGY TOOL: Creates a strategic content calendar and a complete posting plan for various platforms. Its function is to generate a content outline, not to write the text for individual posts. Use this tool for prompts requesting 'strategy,' 'content calendar,' or 'social media plan.' DO NOT use it to analyze a website URL.",
     parameters: {
       type: "object",
       properties: {
@@ -1726,7 +1646,7 @@ export const viralTrendFinderTool: Tool = {
     category: "generation:social_media", 
     
     // 2. Endurecimiento Semántico: Descripción hiper-específica y reforzada.
-    description: "HERRAMIENTA DE BÚSQUEDA SOCIAL: Encuentra las principales tendencias, videos, audios o temas virales. Se activa específicamente con frases como 'encuentra tendencias virales en TikTok', 'qué es viral en España', o 'búscame las tendencias de la última semana'. Su única función es buscar y listar tendencias. NO crea posts. NO publica contenido. NO interactúa con Instagram para crear.",
+    description: "SOCIAL SEARCH TOOL: Finds the main trends, videos, audios, or viral topics. It is activated specifically with phrases like 'find viral trends on TikTok,' 'what is viral in Spain,' or 'find me the trends from the last week.' Its sole function is to search for and list trends. It DOES NOT create posts. It DOES NOT publish content. It DOES NOT interact with Instagram to create",
     
     parameters: {
       type: "object",
@@ -1764,7 +1684,7 @@ export const blogPostWriterTool: Tool = {
     name: "blogPostWriter",
     category: "generation:text",
     // ✅ DESCRIPCIÓN CORREGIDA: Le decimos a la IA exactamente qué hacer.
-     description: "Genera el texto COMPLETO para un artículo de blog. Basándote en el prompt del usuario (tema, tono, consejos), redacta el artículo entero y colócalo en el parámetro 'generatedContent'. El 'topic' debe ser el título del artículo. NO es para crear documentos formales, contratos o textos legales.",
+     description: "Generates the COMPLETE text for a blog article. Based on the user's prompt (topic, tone, advice), draft the entire article and place it in the 'generatedContent' parameter. The 'topic' should be the title of the article. It is NOT for creating formal documents, contracts, or legal texts.",
     parameters: {
       type: "object",
       properties: {
@@ -1804,7 +1724,7 @@ export const seoBlogWriterTool: Tool = {
   function: {
     name: "seoBlogWriter",
     category: "generation:text",
-    description: "ESCRITOR DE BLOGS SEO: Escribe un artículo de blog optimizado para posicionamiento en motores de búsqueda. Se activa al solicitar un contenido con palabras clave, estrategia SEO o posicionamiento en Google. NO USAR para descripciones de productos, correos electrónicos o contenido promocional.",
+    description: "SEO BLOG WRITER: Writes a blog article optimized for search engine positioning. It is activated when requesting content with keywords, SEO strategy, or positioning on Google. DO NOT USE for product descriptions, emails, or promotional content.",
     parameters: {
       type: "object",
       properties: {
@@ -1845,7 +1765,7 @@ export const youtubeScriptWriterTool: Tool = {
   function: {
     name: "youtubeScriptWriter",
     category: "generation:script",
-    description: "Genera el guion COMPLETO para un **video de YouTube**. Se activa con prompts que pidan 'guion de video', 'script para mi canal de YouTube' o 'guion para tutorial'. NO es para llamadas de venta, telemarketing o prospección telefónica.",
+    description: "Generates the COMPLETE script for a YouTube video. It is activated with prompts requesting 'video script', 'script for my YouTube channel', or 'tutorial script'. It is NOT for sales calls, telemarketing, or telephone prospecting.",
     parameters: {
       type: "object",
       properties: {
@@ -1892,7 +1812,7 @@ export const productDescriptionWriterTool: Tool = {
   function: {
     name: "productDescriptionWriter",
     category: "generation:marketing_text",
-    description: "ESCRITOR DE DESCRIPCIONES DE PRODUCTO: Crea descripciones de producto persuasivas y detalladas para comercio electrónico. Se activa solo cuando el prompt menciona un 'producto', una 'marca', o una 'descripción de artículo'. **NO** es para reescribir textos, generar artículos de blog, o cualquier otro tipo de contenido largo.",
+    description: "PRODUCT DESCRIPTION WRITER: Creates persuasive and detailed product descriptions for e-commerce. It is only activated when the prompt mentions a 'product,' a 'brand,' or an 'item description.' It is NOT for rewriting texts, generating blog articles, or any other type of long content.",
     parameters: {
       type: "object",
       properties: {
@@ -1925,7 +1845,7 @@ export const productLauncherTool: Tool = {
   function: {
     name: "productLauncher",
     category: "generation:marketing_strategy",
-    description: "Crea un plan estratégico de lanzamiento de producto con cronogramas y actividades clave.",
+    description: "Creates a strategic product launch plan with timelines and key activities.",
     parameters: {
       type: "object",
       properties: {
@@ -1958,7 +1878,7 @@ export const targetAudienceAnalyzerTool: Tool = {
   function: {
     name: "targetAudienceAnalyzer",
     category: "generation:strategy",
-    description: "Analiza el público objetivo de tu producto o servicio, proporcionando insights sobre demografía, intereses y comportamientos.",
+    description: "Analyzes the target audience for your product or service, providing insights on demographics, interests, and behaviors.",
     parameters: {
       type: "object",
       properties: {
@@ -1986,7 +1906,7 @@ export const salesContractGeneratorTool: Tool = {
   function: {
     name: "salesContractGenerator",
     category: "generation:legal:contract",
-    description: "CREADOR DE DOCUMENTOS LEGALES. Genera un **CONTRATO**, **ACUERDO**, **PACTO** o **ESCRITO FORMAL** de venta. Se activa con prompts que contengan 'contrato de ventas', 'acuerdo comercial', 'documento legal', 'pacto de servicio', 'redactar un contrato' o 'formalizar un convenio'. Su función es estrictamente para crear documentos vinculantes. NO USAR para borradores, correos electrónicos, propuestas, artículos de blog o texto simple. Se necesita el comprador, vendedor, item y precio.",
+    description: "LEGAL DOCUMENT CREATOR. Generates a CONTRACT, AGREEMENT, COVENANT, or FORMAL WRITING of sale. It is activated with prompts containing 'sales contract', 'commercial agreement', 'legal document', 'service covenant', 'draft a contract', or 'formalize an agreement'. Its function is strictly to create binding documents. DO NOT USE for drafts, emails, proposals, blog articles, or simple text. The buyer, seller, item, and price are required",
     parameters: {
       type: "object",
       properties: {
@@ -2025,7 +1945,7 @@ export const internetSearchTool: Tool = {
   function: {
     name: "internetSearchTool",
     category: "utility:search",
-    description: "HERRAMIENTA PRIMARIA Y OBLIGATORIA** para obtener/encontrar **información externa, en tiempo real, datos actuales, instrucciones...** que requieran busqueda en la web. **Priorizar ESTA herramienta** sobre cualquier otra para consultas fácticas o de actualidad.", // OPTIMIZACIÓN 2: Descripción con alta prioridad",
+    description: "Web search** for obtaining/finding external information, in real-time, current data, instructions... that require a web search. Prioritize THIS tool over any other for factual or current affairs queries.", // OPTIMIZACIÓN 2: Descripción con alta prioridad",
     parameters: {
       type: "object",
       properties: {
@@ -2046,7 +1966,7 @@ export const marginCalculatorTool: Tool = {
   function: {
     name: "marginCalculator",
     category: "calculation:finance",
-    description: "Calculadora de margen de beneficio: calcula la rentabilidad de **un solo producto** basándose en su **precio de venta** y **costo de adquisición**. Se activa con preguntas sobre 'márgenes', 'rentabilidad de un producto' o 'cálculo de ganancia'. NO es para generar informes financieros de toda una empresa.",
+    description: "Profit Margin Calculator: calculates the profitability of a single product based on its selling price and acquisition cost. It is activated by questions about 'margins', 'product profitability', or 'profit calculation'. It is NOT for generating financial reports for an entire company.",
     parameters: {
       type: "object",
       properties: {
@@ -2069,7 +1989,7 @@ export const profitLossCalculatorTool: Tool = {
   function: {
     name: "profitLossCalculator",
     category: "calculation:finance",
-    description: "Calcula ganancias y pérdidas con perspectivas detalladas, basándose en ingresos y gastos.",
+    description: "Calculates profit and loss with detailed insights, based on revenue and expenses.",
     parameters: {
       type: "object",
       properties: {
@@ -2096,7 +2016,7 @@ export const roiCalculatorTool: Tool = {
   function: {
     name: "roiCalculator",
     category: "calculation:finance",
-    description: "Calcula el retorno de inversión (ROI) de tus proyectos o campañas a partir de datos financieros.",
+    description: "Calculates the return on investment (ROI) of your projects or campaigns based on financial data.",
     parameters: {
       type: "object",
       properties: {
@@ -2123,7 +2043,7 @@ export const salesForecasterTool: Tool = {
   function: {
     name: "salesForecaster",
     category: "calculation:finance",
-    description: "Pronostica ventas futuras basándose en tendencias actuales y datos históricos de ventas.",
+    description: "Forecasts future sales based on current trends and historical sales data.",
     parameters: {
       type: "object",
       properties: {
@@ -2154,14 +2074,14 @@ export const salesForecasterTool: Tool = {
 };
 
 
-export const reelsScriptWriterTool: Tool = {
+export const reelsScriptWriterTool: Tool = { ////✅ 
   type: "function",
   function: {
     name: "reelsScriptWriter",
     category: "generation:social_media",
 
     // ✅ BLINDAJE SEMÁNTICO: Enfocado en guiones orgánicos para INSTAGRAM REELS.
-    description: "GUION EXCLUSIVO PARA INSTAGRAM REELS: Crea guiones escena por escena para videos cortos de Instagram. Se activa solo con prompts que mencionan 'Instagram', 'Reel' o 'guion para Instagram'. NO USAR para TikTok.",
+    description: "EXCLUSIVE SCRIPT FOR INSTAGRAM REELS: Creates scene-by-scene scripts for short Instagram videos. It is only activated with prompts that mention 'Instagram', 'Reel', or 'Instagram script'. DO NOT USE for TikTok.",
     
     parameters: {
       type: "object",
@@ -2186,14 +2106,14 @@ export const reelsScriptWriterTool: Tool = {
   }
 };
 
-export const tikTokWriterTool: Tool = {
+export const tikTokWriterTool: Tool = {  ////✅ 
   type: "function",
   function: {
     name: "tikTokWriter",
     category: "generation:social_media",
 
     // ✅ DESCRIPCIÓN ACTUALIZADA: Instrucción clara y directa.
-    description: "GUION EXCLUSIVO PARA TIKTOK: Crea guiones detallados para videos de TikTok. Se activa solo con prompts que mencionen 'TikTok' o 'guion para TikTok'. NO USAR para Instagram.",
+    description: "EXCLUSIVE SCRIPT FOR TIKTOK: Creates detailed scripts for TikTok videos. It is only activated with prompts that mention 'TikTok' or 'script for TikTok'. DO NOT USE for Instagram.",
     
     parameters: {
       type: "object",
@@ -2221,7 +2141,7 @@ export const tikTokWriterTool: Tool = {
   }
 };
 
-// Outlook: 1. Enviar Email
+// Outlook: 1. Enviar Email  //✅ 
 export const sendOutlookEmailTool: Tool = {
     type: "function",
     function: {
@@ -2249,13 +2169,13 @@ export const sendOutlookEmailTool: Tool = {
     }
 };
 
-// Outlook: 2. Crear Evento de Calendario
+// Outlook: 2. Crear Evento de Calendario  //✅ 
 export const createOutlookCalendarEventTool: Tool = {
     type: "function",
     function: {
         name: "createOutlookCalendarEvent",
         category: "action:outlook",
-        description: "Crea un **nuevo evento, reunión o cita** en tu calendario de Outlook/Microsoft 365. Usa esta herramienta para **agendar reuniones** o **citas** con título, descripción, fecha, hora de inicio y fin, y asistentes.",
+        description: "Creates a new event, meeting, or appointment in your Outlook/Microsoft 365 calendar. Use this tool to schedule meetings or appointments with a title, description, date, start and end time, and attendees.",
         parameters: {
             type: "object",
             properties: {
@@ -2286,13 +2206,13 @@ export const createOutlookCalendarEventTool: Tool = {
     }
 };
 
-// Outlook: 3. Listar Correos Recientes
-export const listOutlookEmailsTool: Tool = {
+// Outlook: 3. Listar Correos Recientes  //✅ 
+export const listOutlookEmailsTool: Tool = { 
     type: "function",
     function: {
         name: "listOutlookEmails",
         category: "query:outlook",
-        description: "Lista **correos electrónicos** de tu bandeja de entrada de Outlook. Permite filtrar por estado ('isRead eq false' para no leídos) y limitar la cantidad. Útil para **ver emails recibidos** o para que el asistente pueda analizar rápidamente los mensajes más recientes.",
+        description: "Lists emails from your Outlook inbox. It allows filtering by status ('isRead eq false' for unread) and limiting the quantity. Useful for viewing received emails or for the assistant to quickly analyze the most recent messages.",
         parameters: {
             type: "object",
             properties: {
@@ -2316,7 +2236,7 @@ export const slackConnectTool: Tool = {
     function: {
         name: "checkSlackConnection",
         category: "connection:check",
-        description: "Verifica si la integración con Slack está activa. Útil para confirmar que el Bot @Storely está instalado en tu espacio de trabajo y puede enviar mensajes o acceder a canales.",
+        description: "Checks if the Slack integration is active. Useful for confirming that the @Storely Bot is installed in your workspace and can send messages or access channels.",
         parameters: {
             type: "object",
             properties: {},
@@ -2325,13 +2245,13 @@ export const slackConnectTool: Tool = {
     }
 };
 
-// Slack: 2. Enviar Mensaje (chat:write)
+// Slack: 2. Enviar Mensaje (chat:write)  //✅ 
 export const sendSlackMessageTool: Tool = {
     type: "function",
     function: {
         name: "sendSlackMessage",
         category: "action:slack",
-        description: "ENVÍO DE MENSAJES SLACK: Envía un mensaje de texto a un canal, grupo privado o usuario directo. Usa esta herramienta para **enviar notificaciones, alertas o respuestas** automáticas a Slack. Requiere el ID del canal/usuario, el ID del Workspace y el texto del mensaje.",
+        description: "SLACK MESSAGE SENDING: Sends a text message to a channel, private group, or direct user. Use this tool to send notifications, alerts, or automatic responses to Slack. Requires the channel/user ID, the Workspace ID, and the message text.",
         parameters: {
             type: "object",
             properties: {
@@ -2363,7 +2283,7 @@ export const getSlackUserInfoTool: Tool = {
     function: {
         name: "getSlackUserInfo",
         category: "query:slack",
-        description: "Consulta el perfil de un usuario de Slack por su ID para obtener **detalles de contexto** como nombre real, zona horaria o email (si está permitido). Útil antes de enviar una notificación o crear un evento.",
+        description: "Queries a Slack user's profile by their ID to get context details such as real name, time zone, or email (if permitted). Useful before sending a notification or creating an event.",
         parameters: {
             type: "object",
             properties: {
@@ -2387,7 +2307,7 @@ export const getSlackFileInfoTool: Tool = {
     function: {
         name: "getSlackFileInfo",
         category: "query:slack",
-        description: "Obtiene los metadatos (nombre, tipo, URL) de un archivo específico de Slack por su ID. Útil para que la IA sepa qué tipo de archivo fue adjuntado antes de iniciar un proceso de análisis o guardado en Drive.",
+        description: "Retrieves the metadata (name, type, URL) of a specific Slack file by its ID. Useful for the AI to know what type of file was attached before initiating an analysis or saving process to Drive.",
         parameters: {
             type: "object",
             properties: {
@@ -2416,37 +2336,33 @@ export const allAvailableTools: Tool[] = [
   googleCalendarConnectTool,   //✅ 
   gmailConnectTool,   //✅  
   createShopifyProductTool,  //✅
-  getShopifySalesSummaryTool,  
-  getShopifyOrdersTool,  
-  updateShopifyProductStockTool,  
-  updateShopifyProductPriceTool,  
-  getShopifyProductDetailsTool,   
-  searchShopifyProductTool, 
+  getShopifySalesSummaryTool,   //✅
+  getShopifyOrdersTool, //✅  
+  updateShopifyProductStockTool,    //✅
+  updateShopifyProductPriceTool,  //✅
+  getShopifyProductDetailsTool,  //✅ 
+  searchShopifyProductTool, //✅
   sendGmailEmailTool,  //✅
   listGmailEmailsTool,    //✅
-  readGmailEmailTool, //❌ ❌
+  readGmailEmailTool, //✅
   createGmailDraftTool, //✅
-  replyToGmailEmailTool, //❌ ❌
-  createGoogleCalendarEventTool,   //❌ ❌
+  replyToGmailEmailTool, //❌ 
+  createGoogleCalendarEventTool, //✅
   uploadGoogleDriveFileTool,   //  ✅  
   listGoogleDriveFilesTool,   //✅
   shareGoogleDriveFileTool, //✅ se necesita id
   createGoogleDriveFolderTool, //✅ 
-  getGoogleDriveFileDetailsTool,  //❌ ❌
+  getGoogleDriveFileDetailsTool,  //❌ 
   createNotionPageTool,   //✅ falta pulido 
-  updateNotionPageTool,  
-  searchNotionTool,   
-  getNotionPageContentTool,      
-  createInstagramPostTool,  
-  getInstagramPostInsightsTool,  
-  createFacebookPagePostTool,  
-  getFacebookPageInsightsTool,  
-  getFacebookPageDetailsTool, 
-  listFacebookManagedPagesTool,  
-  createLinkedInPostTool,  
-  getLinkedInPersonalProfileTool,   
-  getLinkedInOrganizationDetailsTool, 
-  listLinkedInManagedOrganizationsTool,  
+  updateNotionPageTool,    //✅ falta pulido 
+  searchNotionTool,   //✅
+  getNotionPageContentTool,    //✅   
+  createInstagramPostTool,  //✅
+  getInstagramPostInsightsTool,  //✅
+  createFacebookPagePostTool,  //✅
+  getFacebookPageInsightsTool,  //✅
+  getFacebookPageDetailsTool, //✅
+  listFacebookManagedPagesTool,  //✅ 
   customerChatResponderTool, 
   customerEmailResponderTool,  
   supportReportCreatorTool,

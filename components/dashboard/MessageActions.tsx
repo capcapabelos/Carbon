@@ -5,6 +5,8 @@ import { useLanguage } from '@/context/LanguageContext';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { CSSProperties } from 'react';
 
+// La interfaz no requiere el userId porque el componente padre es el que debe gestionarlo
+// y pasarlo a la función onSaveToBrain.
 interface MessageActionsProps {
   messageContent: string;
   onRegenerate: (content: string) => void;
@@ -12,7 +14,7 @@ interface MessageActionsProps {
   messageId: number;
   currentUserFeedback?: 'like' | 'dislike' | null;
   onSendFeedback?: (id: number, feedback: 'like' | 'dislike' | null) => void;
-  onSaveToBrain: (content: string, id: number) => void;
+  onSaveToBrain: (content: string, id: number) => void; // Esta función es la que llama al endpoint POST /api/brain
 }
 
 const MessageActions: React.FC<MessageActionsProps> = ({
@@ -28,6 +30,7 @@ const MessageActions: React.FC<MessageActionsProps> = ({
   const [saveAnimated, setSaveAnimated] = useState(false);
   const SAVE_ANIMATION_DURATION = 2000;
 
+  // Efecto para resetear el estado de la animación de guardado
   useEffect(() => {
     if (saveAnimated) {
       const timer = setTimeout(() => setSaveAnimated(false), SAVE_ANIMATION_DURATION);
@@ -48,6 +51,8 @@ const MessageActions: React.FC<MessageActionsProps> = ({
     }
   };
 
+  // Esta es la función clave: Llama a la prop onSaveToBrain, que en el padre
+  // debe incluir el fetch POST a /api/brain con storeKey: 'blue'.
   const handleSave = () => {
     onSaveToBrain(messageContent, messageId);
     setSaveAnimated(true);

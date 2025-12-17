@@ -1,5 +1,3 @@
-// lib/oauth/refreshAccessToken.ts
-
 import { google } from 'googleapis';
 
 type RefreshResult = {

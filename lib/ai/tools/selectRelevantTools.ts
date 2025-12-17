@@ -36,13 +36,66 @@ const fastTrackRules = [
 async function findBestTools(userQuery: string, userId: string): Promise<Tool[]> {
     // ... (Tu lógica de optimización de consulta, embedding y búsqueda semántica se mantiene sin cambios) ...
     try {
-        const actionExtractionPrompt = `
-Eres un Asistente de Conversión estricto. Tu única función es transformar el **"PROMPT DEL USUARIO"** en una **ORDEN DE EJECUCIÓN** directa.
-**REGLA CRUCIAL:** La ORDEN CONVERTIDA debe mantener una **fidelidad absoluta (100%)** al texto original del usuario. Está terminantemente prohibido omitir, añadir, inferir, o inventar cualquier detalle que no esté explícitamente contenido en el prompt.
-**FORMATO DE SALIDA:** Solo debes generar el texto de la orden convertida.
-**INICIO**
-**PROMPT DEL USUARIO:** ${userQuery}  
-**ORDEN CONVERTIDA:**`; 
+      const actionExtractionPrompt = `  You are an **Action Extractor**.
+
+Convert the USER PROMPT into a **single clear execution order**.
+
+The output must focus strictly on the **action to be executed**, NOT on the subject matter or content details.
+
+The Description field should describe the action **without elaboration or content interpretation**.
+
+⚠️ Output must be in English only.
+
+Notion action rules:
+- Use "create" 
+- Use "update" when adding, editing, appending, or modifying content inside an EXISTING Notion page.
+- Use "extract" 
+- Use "search" 
+
+Drive action rules:
+- Use "share"
+- Use "list"
+- Use "upload"
+- Use "retrieve"
+- Use "create"
+
+Shopify action rules:
+- Use "retrieve"
+- Use "update"
+- Use "search"
+- Use "create"
+
+Gmail action rules:
+- Use "reply" 
+- Use "List"
+- Use "Send"
+- Use "read"
+- Use "create"
+
+Calendar action rules:
+- Use "create"
+
+Instagram or Facebook action rules:
+- Use "Select"
+- Use "retrieve"
+- Use "create"
+
+Image action rules:
+- Use "Generate"
+
+Internet, Google, Chrome action rules:
+- Use "Search"
+
+
+### Required output format:
+App: <app name or None>
+Action: <single action keyword>
+Target: <object if applicable>
+Description: <precise natural-language statement of the action to perform>
+
+USER PROMPT:
+${userQuery}
+EXECUTION ORDER:`; 
 
         const actionQueryResponse = await askCoreAI({
             messages: [{ role: 'user', content: actionExtractionPrompt }],

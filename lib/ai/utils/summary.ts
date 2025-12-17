@@ -4,12 +4,13 @@ import type { ChatMessage } from '@/lib/ai/types';
 // Inicialización del cliente de OpenAI
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
-// ⭐ FIRMA DE LA FUNCIÓN
+// ⭐ FIRMA DE LA FUNCIÓN MODIFICADA
 export async function generateContextualSummary(
     history: ChatMessage[], 
     currentPrompt: string, 
     historicalSummary: string = '', 
-    requiredLanguageCode: string = 'spa' // Asumiendo 'spa' como predeterminado
+    requiredLanguageCode: string = 'spa', // Asumiendo 'spa' como predeterminado
+    operationalRule: string = '' // NUEVO PARÁMETRO: Reglas operacionales específicas
 ): Promise<{ historical: string; current: string }> {
     const processedHistory = history.map(msg => {
         let textContent: string;
@@ -39,6 +40,7 @@ export async function generateContextualSummary(
          6. The reasoning must determine an opening that naturally continues the user’s line of thought, responding from within the user’s expressed perspective rather than describing it. The opening should feel like a human conversational reaction, not an analytical acknowledgment.
          7. Always recognize that you are engaging with human users who communicate with varying intents, emotions, and conversational styles. Adapt your responses to be empathetic, clear, and naturally aligned with human conversational norms, ensuring your tone and content foster understanding, rapport, and effective communication.
 ---
+${operationalRule}
 ${historicalSummary}
 
 Conversation History (last turns):
