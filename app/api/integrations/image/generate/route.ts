@@ -1,15 +1,31 @@
-// app/api/integrations/openai/imageGenerator/route.ts
-
+// app/api/integrations/image/generate/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js'; // Importar el cliente de Supabase
+import { createClient } from '@supabase/supabase-js';
 
 // --- CONFIGURACIÓN DE SUPABASE ---
-// Usamos la clave de ROL DE SERVICIO para operaciones de escritura seguras en el backend.
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY; 
-const SUPABASE_BUCKET_NAME = 'generated-images'; // Reemplaza con el nombre de tu bucket de Supabase
-// ----------------------------------------
+const SUPABASE_BUCKET_NAME = 'generated-images'; 
+
+// --- TIPADO PARA GOOGLE GEMINI API ---
+// Definimos interfaces para que TypeScript entienda la respuesta de la API
+interface GeminiPart {
+    text?: string;
+    inlineData?: {
+        mimeType: string;
+        data: string;
+    };
+}
+
+interface GeminiCandidate {
+    content: {
+        parts: GeminiPart[];
+    };
+}
+
+interface GeminiResponse {
+    candidates?: GeminiCandidate[];
+}
 
 // Configuración de la API de Google
 const GOOGLE_IMAGE_MODEL = "gemini-2.5-flash-image"; 
@@ -27,7 +43,6 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ status: "error", message: 'GEMINI_API_KEY environment variable not set.' }, { status: 500 });
     }
     
-    // Nueva verificación para Supabase
     if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY || !SUPABASE_BUCKET_NAME) {
         return NextResponse.json({ 
             status: "error", 
@@ -35,7 +50,7 @@ export async function POST(req: NextRequest) {
         }, { status: 500 });
     }
 
-    // Inicializar el cliente de Supabase con Service Role Key (permiso de escritura)
+    // Inicializar el cliente de Supabase con Service Role Key
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
 
     const { prompt, style, aspect_ratio } = await req.json();
@@ -49,7 +64,6 @@ export async function POST(req: NextRequest) {
         console.log(`ImageGenerator: Generating image for user ${userId} with the prompt: "${prompt}"`);
         const finalUrl = `${GOOGLE_API_BASE_URL}/${GOOGLE_IMAGE_MODEL}:generateContent?key=${apiKey}`;
         
-        // ... (Fetch a la API de Google y manejo de errores de respuesta)
         const finalResponse = await fetch(finalUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -63,12 +77,16 @@ export async function POST(req: NextRequest) {
             throw new Error(`Google API Error: ${finalResponse.status} - ${errorText}`);
         }
 
-        const data = await finalResponse.json();
+        // Tipamos la respuesta de la API
+        const data = (await finalResponse.json()) as GeminiResponse;
         
         // 2. Extracción de datos Base64 y Bufferización
-        const imagePart = data.candidates?.[0]?.content?.parts?.find(p => p.inlineData && p.inlineData.mimeType.startsWith('image/'));
+        // ⭐ SOLUCIÓN AL ERROR: Tipamos explícitamente 'p' como GeminiPart
+        const imagePart = data.candidates?.[0]?.content?.parts?.find((p: GeminiPart) => 
+            p.inlineData && p.inlineData.mimeType.startsWith('image/')
+        );
         
-        if (!imagePart) {
+        if (!imagePart || !imagePart.inlineData) {
              throw new Error('No se encontró una imagen en la respuesta del modelo.');
         }
 
@@ -83,7 +101,7 @@ export async function POST(req: NextRequest) {
             .from(SUPABASE_BUCKET_NAME)
             .upload(filename, imageBuffer, {
                 contentType: mimeType,
-                upsert: true, // Opcional: sobrescribe si existe
+                upsert: true,
             });
 
         if (uploadError) {
@@ -91,7 +109,6 @@ export async function POST(req: NextRequest) {
         }
 
         // 4. Obtención de la URL pública
-        // Asumiendo que el bucket 'generated-images' tiene políticas de acceso PÚBLICO
         const { data: publicUrlData } = supabase.storage
             .from(SUPABASE_BUCKET_NAME)
             .getPublicUrl(filename);
@@ -102,13 +119,13 @@ export async function POST(req: NextRequest) {
             throw new Error('No se pudo obtener la URL pública de Supabase.');
         }
 
-        // 5. Construcción de la respuesta de éxito (URL corta y limpia)
+        // 5. Construcción de la respuesta de éxito
         const successMessage = `✅ ¡Imagen generada por Google Gemini Image! Aquí tienes el resultado: \n\n![Imagen generada](${shortPublicUrl})`;
         const imageDetails = { 
             prompt_used: prompt, 
             style_applied: style || 'predeterminado', 
             aspect_ratio_used: aspect_ratio || '1:1',
-            generated_url: shortPublicUrl, // ¡La nueva URL pública y corta de Supabase!
+            generated_url: shortPublicUrl,
             notes: `Imagen almacenada en Supabase Storage` 
         }; 
 
