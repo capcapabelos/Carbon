@@ -184,7 +184,7 @@ export const gmailConnectTool: Tool = {
 // --- DEFINICIONES DE HERRAMIENTAS DE ACCIÓN DE SHOPIFY ---
 
 // Shopify: 1. Crear Producto
-export const createShopifyProductTool: Tool = {
+export const createShopifyProductTool: Tool = {  // ✅
   type: "function",
   function: {
     name: "createShopifyProduct",
@@ -214,7 +214,7 @@ export const createShopifyProductTool: Tool = {
 };
 
 // Shopify: 2. Obtener Resumen de Ventas
-export const getShopifySalesSummaryTool: Tool = {
+export const getShopifySalesSummaryTool: Tool = { // ✅
   type: "function",
   function: {
     name: "getShopifySalesSummary",
@@ -235,7 +235,7 @@ export const getShopifySalesSummaryTool: Tool = {
 };
 
 // Shopify: 3. Obtener Pedidos
-export const getShopifyOrdersTool: Tool = {
+export const getShopifyOrdersTool: Tool = { // ✅
   type: "function",
   function: {
     name: "getShopifyOrders",

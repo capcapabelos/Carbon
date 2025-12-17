@@ -1,10 +1,12 @@
+// lib/oauth/refreshAccessToken.ts
+
 import { google } from 'googleapis';
 
 type RefreshResult = {
     accessToken: string;
     expiresAt: Date;
     // Opcional: Podrías devolver también un nuevo refresh_token si el proveedor lo rota
-    // newRefreshToken?: string; 
+    // newRefreshToken?: string;
 };
 
 // Endpoint para el intercambio de tokens de Microsoft Graph
@@ -57,12 +59,12 @@ export async function refreshAccessToken(provider: string, refreshToken: string)
                 expiresAt: new Date(credentials.expiry_date),
             };
         // --- FIN Lógica de Google ---
-            
+           
         case 'outlook':
             // --- Lógica de Microsoft Graph (usando fetch) ---
             const outlookClientId = process.env.OUTLOOK_CLIENT_ID;
             const outlookClientSecret = process.env.OUTLOOK_CLIENT_SECRET;
-            
+           
             if (!outlookClientId || !outlookClientSecret) {
                 console.error('Missing Outlook OAuth environment variables.');
                 throw new Error('Missing Outlook OAuth environment variables.');
@@ -88,7 +90,7 @@ export async function refreshAccessToken(provider: string, refreshToken: string)
                 console.error('Error refreshing Outlook token:', tokens);
                 throw new Error(tokens.error_description || 'Failed to refresh Outlook token.');
             }
-            
+           
             // 2. Calcular la fecha de expiración
             const newExpiryDate = new Date(Date.now() + tokens.expires_in * 1000);
 
@@ -97,7 +99,7 @@ export async function refreshAccessToken(provider: string, refreshToken: string)
                 accessToken: tokens.access_token,
                 expiresAt: newExpiryDate,
                 // Si el refresh_token de Microsoft rotó y devolvió uno nuevo:
-                // newRefreshToken: tokens.refresh_token, 
+                // newRefreshToken: tokens.refresh_token,
             };
         // --- FIN Lógica de Microsoft ---
 

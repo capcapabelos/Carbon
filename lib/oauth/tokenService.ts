@@ -1,5 +1,6 @@
-import { supabase } from '@/lib/token-db'; 
-import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; 
+// lib/oauth/tokenService.ts
+import { supabase } from '@/lib/token-db'; // 🔑 Importamos el cliente directo de Supabase
+import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken'; // Asumimos esta función ya existe
 
 // --- Tipos Compartidos ---
 type TokenResult = {
@@ -14,18 +15,22 @@ type BotTokenResult = {
 // --- Fin Tipos Compartidos ---
 
 
+/**
+ * Obtiene un Access Token válido para un usuario y servicio, refrescándolo JIT si es necesario.
+ * Esto se usa para tokens de usuario (ej: Gmail, Outlook, donde el token expira).
+ */
 export async function getAccessTokenForService(userId: string, serviceType: string): Promise<TokenResult> {
-    
-    const docId = `${userId}_${serviceType}`; 
-    
+   
+    const docId = `${userId}_${serviceType}`; // Mantener para logs.
+   
     try {
-        // 1. Obtener la conexión actual
+        // 1. Obtener la conexión actual y tokens desde Supabase
         const { data: connectionData, error: fetchError } = await supabase
             .from('api_connections')
-            .select('access_token, refresh_token, expires_at') 
+            .select('access_token, refresh_token, expires_at')
             .eq('user_id', userId)
             .eq('service_type', serviceType)
-            .maybeSingle(); 
+            .maybeSingle();
 
         if (fetchError || !connectionData) {
             console.error(`Error fetching connection for ${serviceType}:`, fetchError);
@@ -38,9 +43,9 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
             throw new Error(`${serviceType} requires re-authentication (no refresh token).`);
         }
 
-        // Determinar si necesita refrescar (menos de 5 minutos)
+        // Determinar si necesita refrescar (ej: menos de 5 minutos restantes)
         const expiresAtDate = expires_at ? new Date(expires_at) : null;
-        const needsRefresh = !expiresAtDate || expiresAtDate.getTime() - Date.now() < 5 * 60 * 1000; 
+        const needsRefresh = !expiresAtDate || expiresAtDate.getTime() - Date.now() < 5 * 60 * 1000;
 
         // 2. Usar token actual si es válido
         if (!needsRefresh && access_token) {
@@ -48,32 +53,22 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
         }
 
         // 3. Refrescar el token
-        // 🚨 IMPORTANTE: Ahora esperamos recibir también el 'refreshToken'
-        const { accessToken: newAccessToken, refreshToken: newRefreshToken, expiresAt: newExpiresAt } = await refreshAccessToken(serviceType, refresh_token);
-        
+        const { accessToken: newAccessToken, expiresAt: newExpiresAt } = await refreshAccessToken(serviceType, refresh_token);
+       
         if (!newAccessToken) {
             throw new Error("Token refresh failed, no new access token received.");
         }
 
-        // 4. Preparar objeto de actualización
-        // Solo actualizamos el refresh_token si Microsoft nos devolvió uno nuevo (rotación)
-        const updateData: any = {
-            access_token: newAccessToken,
-            expires_at: newExpiresAt.toISOString(),
-            updated_at: new Date().toISOString(),
-            connection_status: 'connected',
-        };
-
-        if (newRefreshToken) {
-            console.log(`♻️ Token Rotation: Saving new refresh token for user ${userId}`);
-            updateData.refresh_token = newRefreshToken; // <--- ✅ AQUÍ ESTÁ LA SOLUCIÓN
-        }
-
-        // 5. Actualizar Supabase
+        // 4. Actualizar Supabase con el nuevo Access Token
         const { error: updateError } = await supabase.from('api_connections')
-            .update(updateData)
+            .update({
+                access_token: newAccessToken,
+                expires_at: newExpiresAt.toISOString(),
+                updated_at: new Date().toISOString(),
+                connection_status: 'connected',
+            })
             .eq('user_id', userId)
-            .eq('service_type', serviceType); 
+            .eq('service_type', serviceType);
 
         if (updateError) {
             console.error(`Error updating DB after JIT refresh for ${serviceType}:`, updateError);
@@ -83,20 +78,21 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
 
     } catch (error: any) {
         console.error(`Error in getAccessTokenForService for ${serviceType}:`, error.message);
-        
-        if (error.message.includes('re-authentication') || error.message.includes('refresh failed') || error.message.includes('invalid_grant')) {
+       
+        // Manejo de errores de autenticación/refresco
+        if (error.message.includes('re-authentication') || error.message.includes('refresh failed')) {
             await supabase.from('api_connections')
                 .update({
                     connection_status: 'error',
                     error: error.message,
                     access_token: null,
-                    refresh_token: null, // Borramos token muerto
+                    refresh_token: null,
                 })
                 .eq('user_id', userId)
                 .eq('service_type', serviceType);
         }
-        
-        return { accessToken: null, error: `Authentication failed. Reason: ${error.message}` };
+       
+        return { accessToken: null, error: `Authentication failed. Please reconnect ${serviceType.toUpperCase()}. Reason: ${error.message}` };
     }
 }
 
@@ -107,7 +103,7 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
  * Esto se usa para tokens de aplicación/bot (ej: Slack).
  */
 export async function getBotTokenForWorkspace(workspaceId: string, serviceType: string = 'slack'): Promise<BotTokenResult> {
-    
+   
     try {
         // 1. Buscamos el token, pero usamos LIMIT(1) para evitar el error de duplicados (PGRST116)
         const { data: tokens, error: fetchError } = await supabase
@@ -121,7 +117,7 @@ export async function getBotTokenForWorkspace(workspaceId: string, serviceType: 
             console.error(`Error de fetch del Bot Token para workspace ${workspaceId}:`, fetchError);
             return { accessToken: null, error: `Bot token fetch failed. Reason: ${fetchError.message}` };
         }
-        
+       
         // 2. Comprobamos si se encontró el token (tokens es un array)
         if (!tokens || tokens.length === 0 || !tokens[0].access_token) {
             console.error(`Error: Bot token no encontrado o vacío para workspace ${workspaceId}.`);
