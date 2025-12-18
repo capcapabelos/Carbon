@@ -39,7 +39,7 @@ async function processPersistenceJob(job: Job<PersistenceJobData>): Promise<void
         addBreadcrumb('Processing persistence job', 'persistence', 'info', {
             jobId: job.id,
             table: job.data.table,
-            operation: job.name === 'delete' ? 'DELETE' : 'UPSERT', // Log de la operación
+            operation: job.name === 'delete' ? 'DELETE' : 'UPSERT',
         });
 
         if (job.attemptsMade > 0) {
@@ -55,29 +55,26 @@ async function processPersistenceJob(job: Job<PersistenceJobData>): Promise<void
             throw new Error(msg);
         }
 
+        // Inicializar cliente de Supabase con Service Role para saltar RLS
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
         );
 
         const table = job.data.table;
-        const payload = job.data.record; // Contiene las claves para DELETE o los datos para UPSERT
+        const payload = job.data.record;
 
-        workerLogger.info({ jobId: job.id, table }, 'Persisting record(s)');
+        workerLogger.info({ jobId: job.id, table }, 'Persisting record(s) to database');
 
         let res;
 
         // =======================================================================
         // 🚀 Lógica de Bifurcación: Manejar DELETE vs. UPSERT
         // =======================================================================
-
         if (job.name === 'delete') {
-            // Asumimos que para DELETE, el 'payload' contiene las claves de identificación (ej: {shop_domain: 'X', product_id: 'Y'})
-            
-            // Iniciar la consulta DELETE
             let query = supabase.from(table).delete();
             
-            // Aplicar las condiciones WHERE basadas en el payload
+            // Aplicar las condiciones WHERE basadas en las llaves del payload
             Object.keys(payload).forEach(key => {
                 query = query.eq(key, payload[key]);
             });
@@ -87,56 +84,52 @@ async function processPersistenceJob(job: Job<PersistenceJobData>): Promise<void
 
         } else {
             // Lógica UPSERT (Insertar o Actualizar)
-
             if (job.data.upsertKeys && job.data.upsertKeys.length > 0) {
-                res = await supabase.from(table).upsert(payload, { onConflict: job.data.upsertKeys.join(',') });
+                // Upsert con claves de conflicto específicas (ej. shop_domain, order_id)
+                res = await supabase
+                    .from(table)
+                    .upsert(payload, { onConflict: job.data.upsertKeys.join(',') });
             } else {
-                // Attempt upsert by default to be idempotent if client provided id
+                // Upsert por defecto basado en la Primary Key (id)
                 res = await supabase.from(table).upsert(payload);
             }
             
             workerLogger.info({ jobId: job.id, table }, 'UPSERT operation executed');
         }
 
-        // =======================================================================
-        
+        // Verificar si Supabase devolvió un error
         if (res.error) {
             throw res.error;
         }
 
         await job.updateProgress(100);
 
-        const duration = endTimer();
         const durationSeconds = (Date.now() - startTime) / 1000;
         jobsProcessedCounter.inc({ integration: 'persistence', status: 'success' });
         jobDurationHistogram.observe({ integration: 'persistence' }, durationSeconds);
 
-        workerLogger.info({ jobId: job.id, table, duration }, 'Persistence job completed');
-    } catch (error) {
-        const duration = endTimer();
+        workerLogger.info({ jobId: job.id, table }, 'Persistence job completed successfully');
+    } catch (error: any) {
         const durationSeconds = (Date.now() - startTime) / 1000;
-
         jobsProcessedCounter.inc({ integration: 'persistence', status: 'failed' });
         jobDurationHistogram.observe({ integration: 'persistence' }, durationSeconds);
         
         // =======================================================================
-        // ✅ CORRECCIÓN CLAVE: Mejorar el logging del error de Supabase
+        // 🛠️ MEJORA DE DIAGNÓSTICO: Ver el error real de la base de datos
         // =======================================================================
-        const errorMessage = 
-            (error as any)?.message || 
-            (error as any)?.details || 
-            String(error); 
+        const errorDetails = error?.message || error?.details || String(error);
+        const errorCode = error?.code || 'DB_ERROR';
 
         workerLogger.error(
             {
                 jobId: job.id,
                 table: job.data?.table,
-                error: errorMessage,
-                rawError: JSON.stringify(error), // Debug: para ver la estructura completa
+                code: errorCode,
+                details: errorDetails,
+                payload: job.data?.record, // <--- Esto te dirá qué datos están fallando
             },
-            'Error processing persistence job'
+            `Database Error: ${errorCode} - ${errorDetails}`
         );
-        // =======================================================================
 
         if (error instanceof Error) {
             captureWorkerError(error, {
@@ -146,9 +139,10 @@ async function processPersistenceJob(job: Job<PersistenceJobData>): Promise<void
             });
         }
 
-        throw error;
+        throw error; // Re-lanzar para que BullMQ gestione el reintento
     } finally {
         workerActiveJobsGauge.dec({ integration: 'persistence' });
+        endTimer();
     }
 }
 
@@ -161,26 +155,39 @@ export const createPersistenceWorker = (): Worker => {
   const worker = new Worker(QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY, processPersistenceJob, workerOptions);
 
   worker.on('completed', (job) => {
-    workerLogger.info({ jobId: job.id }, 'Persistence job completed');
+    workerLogger.debug({ jobId: job.id }, 'Persistence job completed event');
   });
 
   worker.on('failed', (job, err) => {
-    workerLogger.error({ jobId: job?.id, error: err.message, attempts: job?.attemptsMade }, 'Persistence job failed');
+    workerLogger.error(
+      { jobId: job?.id, error: err.message, attempts: job?.attemptsMade }, 
+      'Persistence job failed after all attempts'
+    );
   });
 
   worker.on('error', (err) => {
-    workerLogger.error({ error: err.message }, 'Persistence worker error');
+    workerLogger.error({ error: err.message }, 'Persistence worker critical error');
     updateWorkerHealth('persistence-worker', QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY, false);
-    captureWorkerError(err as Error, { workerName: 'persistence-worker', queueName: QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY });
+    captureWorkerError(err as Error, { 
+      workerName: 'persistence-worker', 
+      queueName: QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY 
+    });
   });
 
-  workerLogger.info({ queue: QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY, concurrency: workerOptions.concurrency }, 'Persistence worker started');
+  workerLogger.info(
+    { queue: QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY, concurrency: workerOptions.concurrency }, 
+    'Persistence worker started'
+  );
 
   updateWorkerHealth('persistence-worker', QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY, true);
   setWorkerConcurrency('persistence-worker', workerOptions.concurrency || 1);
 
   const metricsPort = parseInt(process.env.METRICS_PORT || '9106', 10);
-  startMetricsServer({ port: metricsPort, logger: workerLogger, integrationName: 'persistence' });
+  startMetricsServer({ 
+    port: metricsPort, 
+    logger: workerLogger, 
+    integrationName: 'persistence' 
+  });
 
   return worker;
 };

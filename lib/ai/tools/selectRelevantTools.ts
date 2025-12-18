@@ -44,48 +44,35 @@ The output must focus strictly on the **action to be executed**, NOT on the subj
 
 The Description field should describe the action **without elaboration or content interpretation**.
 
-⚠️ Output must be in English only.
+ Output must be in English only.
 
-Notion action rules:
+Apps/Apis availables:
+
+Notion
+Drive
+Shopify
+Gmail
+Calendar
+Instagram, Facebook
+Internet, Google
+Slack
+Image
+Outlook
+
+actions availables:
 - Use "create" 
-- Use "update" when adding, editing, appending, or modifying content inside an EXISTING Notion page.
+- Use "update"
 - Use "extract" 
 - Use "search" 
-
-Drive action rules:
 - Use "share"
 - Use "list"
 - Use "upload"
 - Use "retrieve"
-- Use "create"
-
-Shopify action rules:
-- Use "retrieve"
-- Use "update"
-- Use "search"
-- Use "create"
-
-Gmail action rules:
 - Use "reply" 
-- Use "List"
 - Use "Send"
 - Use "read"
-- Use "create"
-
-Calendar action rules:
-- Use "create"
-
-Instagram or Facebook action rules:
-- Use "Select"
-- Use "retrieve"
-- Use "create"
-
-Image action rules:
 - Use "Generate"
-
-Internet, Google, Chrome action rules:
-- Use "Search"
-
+- Use "Select"
 
 ### Required output format:
 App: <app name or None>

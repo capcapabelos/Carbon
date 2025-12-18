@@ -3,7 +3,7 @@
 import OpenAI from 'openai';
 import supabaseAdmin from '@/lib/db/client';
 import type { ChunkWithVector, SearchResult } from '@/lib/ai/types';
-import { generateEmbeddings } from './saveEmbedding'; // Asumo que esta es una importación dummy aquí
+import { generateEmbeddings } from './saveEmbedding'; 
 
 const openai = new OpenAI({
     apiKey: process.env.OPENAI_API_KEY!,

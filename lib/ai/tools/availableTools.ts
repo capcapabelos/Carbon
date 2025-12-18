@@ -184,7 +184,7 @@ export const gmailConnectTool: Tool = {
 // --- DEFINICIONES DE HERRAMIENTAS DE ACCIÓN DE SHOPIFY ---
 
 // Shopify: 1. Crear Producto
-export const createShopifyProductTool: Tool = {  // ✅
+export const createShopifyProductTool: Tool = {   // ✅
   type: "function",
   function: {
     name: "createShopifyProduct",
@@ -214,7 +214,7 @@ export const createShopifyProductTool: Tool = {  // ✅
 };
 
 // Shopify: 2. Obtener Resumen de Ventas
-export const getShopifySalesSummaryTool: Tool = { // ✅
+export const getShopifySalesSummaryTool: Tool = {  // ✅
   type: "function",
   function: {
     name: "getShopifySalesSummary",
@@ -235,7 +235,7 @@ export const getShopifySalesSummaryTool: Tool = { // ✅
 };
 
 // Shopify: 3. Obtener Pedidos
-export const getShopifyOrdersTool: Tool = { // ✅
+export const getShopifyOrdersTool: Tool = {  // ✅
   type: "function",
   function: {
     name: "getShopifyOrders",
@@ -260,8 +260,8 @@ export const getShopifyOrdersTool: Tool = { // ✅
 };
 
 // Shopify: 4. Actualizar Stock de Producto
-export const updateShopifyProductStockTool: Tool = {
-  type: "function",
+export const updateShopifyProductStockTool: Tool = {  // ✅
+  type: "function", 
   function: {
     name: "updateShopifyProductStock",
     category: "action:shopify",
@@ -284,7 +284,7 @@ export const updateShopifyProductStockTool: Tool = {
 };
 
 // Shopify: 5. Actualizar Precio de Producto
-export const updateShopifyProductPriceTool: Tool = {
+export const updateShopifyProductPriceTool: Tool = {  // ✅
   type: "function",
   function: {
     name: "updateShopifyProductPrice",
@@ -309,7 +309,7 @@ export const updateShopifyProductPriceTool: Tool = {
 
 
 // Shopify: 8. Obtener Detalles de Producto
-export const getShopifyProductDetailsTool: Tool = {
+export const getShopifyProductDetailsTool: Tool = { // ✅
   type: "function",
   function: {
     name: "getShopifyProductDetails",
@@ -329,7 +329,7 @@ export const getShopifyProductDetailsTool: Tool = {
 };
 
 // Shopify: 9. Buscar Productos por Nombre
-export const searchShopifyProductTool: Tool = {
+export const searchShopifyProductTool: Tool = {  // ✅
   type: "function",
   function: {
     name: "searchShopifyProduct",
@@ -351,7 +351,7 @@ export const searchShopifyProductTool: Tool = {
 // --- DEFINICIONES DE HERRAMIENTAS DE ACCIÓN DE GMAIL ---
 
 // Gmail: 1. Enviar Email
-export const sendGmailEmailTool: Tool = {
+export const sendGmailEmailTool: Tool = { // ✅
   type: "function",
   function: {
     name: "sendGmailEmail",
@@ -404,7 +404,7 @@ export const sendGmailEmailTool: Tool = {
 };
 
 // Gmail: 2. Listar Emails
-export const listGmailEmailsTool: Tool = {
+export const listGmailEmailsTool: Tool = { // ✅
   type: "function",
   function: {
     name: "listGmailEmails",
@@ -423,7 +423,7 @@ export const listGmailEmailsTool: Tool = {
 };
 
 // Gmail: 3. Leer Email
-export const readGmailEmailTool: Tool = {
+export const readGmailEmailTool: Tool = { // ✅
   type: "function",
   function: {
     name: "readGmailEmail",
@@ -441,7 +441,7 @@ export const readGmailEmailTool: Tool = {
 
 // Gmail: 4. Crear Borrador de Email
 // Gmail: 4. Crear Borrador de Email (VERSIÓN DEFINITIVA)
-export const createGmailDraftTool: Tool = {
+export const createGmailDraftTool: Tool = { // ✅
   type: "function",
   function: {
     name: "createGmailDraft",
@@ -485,7 +485,7 @@ export const createGmailDraftTool: Tool = {
 };
 
 // Gmail: 5. Responder Email
-export const replyToGmailEmailTool: Tool = {
+export const replyToGmailEmailTool: Tool = { // ✅
   type: "function",
   function: {
     name: "replyToGmailEmail",
@@ -507,7 +507,7 @@ export const replyToGmailEmailTool: Tool = {
 // --- DEFINICIONES DE HERRAMIENTAS DE ACCIÓN DE GOOGLE CALENDAR ---
 
 // Calendar: 1. Crear Evento
-export const createGoogleCalendarEventTool: Tool = {
+export const createGoogleCalendarEventTool: Tool = { // ✅
   type: "function",
   function: {
     name: "createGoogleCalendarEvent",
@@ -554,7 +554,7 @@ export const createGoogleCalendarEventTool: Tool = {
 // --- DEFINICIONES DE HERRAMIENTAS DE ACCIÓN DE GOOGLE DRIVE ---
 
 // Drive: 1. Subir Archivo
-export const uploadGoogleDriveFileTool: Tool = {
+export const uploadGoogleDriveFileTool: Tool = { // ✅
   type: "function",
   function: {
     name: "uploadGoogleDriveFile",
@@ -1200,7 +1200,7 @@ export const scheduleCreatorTool: Tool = {
 // Herramientas de Imagen y Contenido Visual
 
 
-export const imageGenerationTool: Tool = {
+export const imageGenerationTool: Tool = { // ✅
   type: "function",
   function: {
     name: "imageGeneration",
@@ -2398,13 +2398,13 @@ export const allAvailableTools: Tool[] = [
   roiCalculatorTool,   
   salesForecasterTool,  
   internetSearchTool, //❌ ❌
-  sendOutlookEmailTool,       // ✅ Nuevo
-  createOutlookCalendarEventTool, // ✅ Nuevo
-  listOutlookEmailsTool,      // ✅ Nuevo
-  slackConnectTool, 
-  sendSlackMessageTool,
-  getSlackUserInfoTool,
-  getSlackFileInfoTool
+  sendOutlookEmailTool,       // ✅ 
+  createOutlookCalendarEventTool, // ✅ 
+  listOutlookEmailsTool,      // ✅ 
+  slackConnectTool,  // ✅
+  sendSlackMessageTool, // ✅
+  getSlackUserInfoTool, // ✅
+  getSlackFileInfoTool // ✅
 ];
 
 

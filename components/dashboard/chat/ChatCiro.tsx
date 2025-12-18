@@ -43,19 +43,18 @@ interface ChatCiroProps {
     onRegenerate: (messageId: number, content: string) => void;
     onShare: (content: string) => void;
     onSendFeedback: (id: number, feedback: 'like' | 'dislike' | null) => void;
-    // ⭐ IMPORTANTE: Mantengo el prop original, pero su implementación se manejará en la nueva función interna.
     onSaveToBrain: (text: string, messageIndex?: number) => Promise<void>;
     setSelectedImage: (url: string | null) => void;
     messageRefs: React.RefObject<HTMLDivElement>[];
     scrollRef: React.RefObject<HTMLDivElement | null>;
     primaryColor: string;
     t: (key: string) => string;
-    userId: string; // ✅ Propiedad clave para el requisito
+    userId: string;
     setMessages: (messages: ChatMessageWithFile[]) => void;
 }
 
 // ====================================================================================================
-// ⭐ FUNCIÓN AUXILIAR PARA DETERMINAR EL LOGO (SIN CAMBIOS)
+// ⭐ FUNCIÓN AUXILIAR PARA DETERMINAR EL LOGO
 // ====================================================================================================
 const getLogoSrc = (mimeType: string, fileName: string): string | null => {
     const type = mimeType.toLowerCase();
@@ -76,7 +75,7 @@ const getLogoSrc = (mimeType: string, fileName: string): string | null => {
     if (type.includes('txt') || extension === 'txt') {
         return '/logos/txt.png';
     }
-
+   
     // Si es imagen, devolvemos null para que muestre la vista previa de la imagen real.
     if (type.startsWith('image/')) {
         return null;
@@ -88,15 +87,15 @@ const getLogoSrc = (mimeType: string, fileName: string): string | null => {
 // ====================================================================================================
 
 /**
- * Extrae el ID del video de YouTube a partir de una URL presente en el contenido. (SIN CAMBIOS)
+ * Extrae el ID del video de YouTube a partir de una URL presente en el contenido.
  */
 const extractYoutubeId = (content: string): string | null => {
     // Regex para detectar URLs de YouTube (watch?v= o youtu.be/ o embed/)
     const youtubeRegex = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e|embed)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i;
-
+   
     // Regex para encontrar el patrón de link Markdown: [texto](link)
     const markdownLinkRegex = /\[.*?\]\((https?:\/\/[^\s)]+)\)/;
-
+   
     let urlToScan = content;
 
     const markdownMatch = content.match(markdownLinkRegex);
@@ -104,7 +103,7 @@ const extractYoutubeId = (content: string): string | null => {
         // Si hay un link Markdown, priorizamos el contenido del link para la búsqueda del ID
         urlToScan = markdownMatch[1];
     }
-
+   
     const finalMatch = urlToScan.match(youtubeRegex);
 
     // Devuelve el ID de 11 caracteres si se encuentra
@@ -113,7 +112,7 @@ const extractYoutubeId = (content: string): string | null => {
 // ====================================================================================================
 
 /**
- * Extrae la URL del tag Markdown de IMAGEN y elimina el tag del contenido. (SIN CAMBIOS)
+ * Extrae la URL del tag Markdown de IMAGEN y elimina el tag del contenido.
  */
 const extractImageUrlAndCleanContent = (content: string): { cleanedContent: string; imageUrl: string | null; } => {
     // Regex para encontrar el patrón de imagen Markdown: ![alt](url)
@@ -129,80 +128,35 @@ const extractImageUrlAndCleanContent = (content: string): { cleanedContent: stri
     return { cleanedContent: content, imageUrl: null };
 }
 
-export default function ChatCiro(props: ChatCiroProps) {
-    const {
-        messages,
-        streamingAssistantText,
-        regeneratingMessage,
-        loading,
-        assistantName,
-        isInputCentered,
-        hasSentFirstMessage,
-        isMobile,
-        darkMode,
-        ephemeralMessageColor,
-        userBubbleBg,
-        userBubbleText,
-        assistantBubbleText,
-        userIconColor,
-        onRegenerate,
-        onShare,
-        onSendFeedback,
-        onSaveToBrain, // Lo mantenemos por si es necesario para lógica externa
-        setSelectedImage,
-        messageRefs,
-        scrollRef,
-        primaryColor,
-        t,
-        userId,
-        setMessages
-    } = props;
+export default function ChatCiro({
+    messages,
+    streamingAssistantText,
+    regeneratingMessage,
+    loading,
+    assistantName,
+    isInputCentered,
+    hasSentFirstMessage,
+    isMobile,
+    darkMode,
+    ephemeralMessageColor,
+    userBubbleBg,
+    userBubbleText,
+    assistantBubbleText,
+    userIconColor,
+    onRegenerate,
+    onShare,
+    onSendFeedback,
+    onSaveToBrain,
+    setSelectedImage,
+    messageRefs,
+    scrollRef,
+    primaryColor,
+    t,
+    userId,
+    setMessages
+}: ChatCiroProps) {
 
-
-    // ⭐⭐⭐ NUEVA FUNCIÓN IMPLEMENTADA PARA EL REQUISITO "STOREKEY BLUE" ⭐⭐⭐
-    // Esta función realizará la llamada al API Route con los parámetros correctos.
-    const handleBrainSave = async (content: string) => {
-        if (!userId) {
-            console.error("User ID no disponible para guardar en Brain.");
-            return;
-        }
-
-        const payload = {
-            userId: userId,
-            content: content,
-            storeKey: 'blue', // ⭐ CRÍTICO: Clave de la tienda Blue
-            type: 'text',
-            title: content.length > 50 ? content.substring(0, 50).trim() + '...' : content.trim(),
-            source: 'chat_assistant',
-        };
-
-        try {
-            // console.log(`🧠 Iniciando guardado en /api/brain con storeKey: ${payload.storeKey}`);
-            const response = await fetch('/api/brain', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
-            });
-
-            if (!response.ok) {
-                const errorData = await response.json();
-                console.error('❌ Fallo al guardar en Brain (storeKey blue):', errorData);
-                // Si tenías una función onSaveToBrain original, podrías llamarla aquí si aún fuera necesaria
-                // await onSaveToBrain(content, 0);
-
-            } else {
-                console.log('✅ Mensaje guardado y embedding generado en storeKey blue.');
-                // Si tenías una función onSaveToBrain original, podrías llamarla aquí si aún fuera necesaria
-                // await onSaveToBrain(content, 0);
-            }
-        } catch (error) {
-            console.error('❌ Error al llamar a la API /api/brain:', error);
-        }
-    };
-    // ⭐⭐⭐ FIN NUEVA FUNCIÓN ⭐⭐⭐
-
-
-    // Lógica para asegurar el scroll al final (SIN CAMBIOS)
+    // Lógica para asegurar el scroll al final
     useEffect(() => {
         const scrollContainer = scrollRef.current;
         if (scrollContainer && !isInputCentered) {
@@ -215,7 +169,7 @@ export default function ChatCiro(props: ChatCiroProps) {
         }
     }, [messages, isInputCentered]);
 
-    // LÓGICA DE DETECCIÓN DE ESTADO DE CARGA ESPECÍFICO (SIN CAMBIOS)
+    // LÓGICA DE DETECCIÓN DE ESTADO DE CARGA ESPECÍFICO
     const lastUserMessage = messages.length > 0 ? messages[messages.length - 1] : null;
     let isGeneratingImage = false;
     let isSearching = false;
@@ -238,7 +192,7 @@ export default function ChatCiro(props: ChatCiroProps) {
         const lowerCaseContent = textContent.toLowerCase();
         isGeneratingImage = lowerCaseContent.includes('genera una imagen');
         isSearching = lowerCaseContent.startsWith('busca en internet');
-
+       
         // LÓGICA DE INFERENCIA PARA 'CONTEXT_QUESTION' (Si no es imagen o búsqueda)
         if (!isGeneratingImage && !isSearching) {
             const isFileAttached = (lastUserMessage as any).fileAttachments && (lastUserMessage as any).fileAttachments.length > 0;
@@ -249,8 +203,8 @@ export default function ChatCiro(props: ChatCiroProps) {
             }
         }
     }
-
-    // ⭐ LÓGICA UNIFICADA DE GESTIÓN DE MENSAJES DE ESTADO (DELAY DE 1 SEGUNDO) (SIN CAMBIOS)
+   
+    // ⭐ LÓGICA UNIFICADA DE GESTIÓN DE MENSAJES DE ESTADO (DELAY DE 1 SEGUNDO)
     // Este estado ahora controla cuál de los tres mensajes de estado debe mostrarse DESPUÉS del delay.
     const [statusMessage, setStatusMessage] = useState<'image' | 'search' | 'context' | null>(null);
     const delayTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -258,7 +212,7 @@ export default function ChatCiro(props: ChatCiroProps) {
     useEffect(() => {
         // 1. Determinar si DEBERÍA aparecer un mensaje de estado
         const shouldShowStatus = loading && streamingAssistantText === null && (isGeneratingImage || isSearching || isContextAnalysis);
-
+       
         // 2. Determinar qué mensaje es
         let activeStatus: 'image' | 'search' | 'context' | null = null;
         if (isGeneratingImage) activeStatus = 'image';
@@ -277,7 +231,7 @@ export default function ChatCiro(props: ChatCiroProps) {
             delayTimerRef.current = setTimeout(() => {
                 setStatusMessage(activeStatus);
             }, 1000);
-
+           
         } else {
             // Reinicia el estado y el temporizador cuando la carga se detiene o el streaming comienza
             if (delayTimerRef.current) {
@@ -314,7 +268,7 @@ export default function ChatCiro(props: ChatCiroProps) {
         }
     `;
 
-    // ⭐ FUNCIÓN AUXILIAR PARA OBTENER EL TEXTO DE ESTADO (SIN CAMBIOS)
+    // ⭐ FUNCIÓN AUXILIAR PARA OBTENER EL TEXTO DE ESTADO
     const getStatusText = (status: 'image' | 'search' | 'context'): string => {
         if (status === 'image') return 'Generando imagen...';
         if (status === 'search') return 'Buscando en Internet...';
@@ -340,7 +294,7 @@ export default function ChatCiro(props: ChatCiroProps) {
         }}>
             <style dangerouslySetInnerHTML={{ __html: animationStyleTag }} />
 
-            {/* Bloque de renderizado de mensajes mapeados (SIN CAMBIOS, EXCEPTO onSaveToBrain) */}
+            {/* Bloque de renderizado de mensajes mapeados (SIN CAMBIOS) */}
             {!isInputCentered && messages.map((msg, i) => {
                 if (msg.isInternalSummary) {
                     return null;
@@ -352,14 +306,14 @@ export default function ChatCiro(props: ChatCiroProps) {
                     : Array.isArray(msg.content)
                         ? msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')
                         : '';
-
+               
                 let imageUrl: string | null = null;
                 if (isAssistantMessage && contentString) {
                     const extracted = extractImageUrlAndCleanContent(contentString);
                     contentString = extracted.cleanedContent;
                     imageUrl = extracted.imageUrl;
                 }
-
+               
                 return (
                     <div
                         key={`message-block-${i}`}
@@ -466,7 +420,7 @@ export default function ChatCiro(props: ChatCiroProps) {
                                         {msg.fileAttachments.map((attachment, idx) => {
                                             const logoSrc = getLogoSrc(attachment.type, attachment.name);
                                             const isImageForPreview = attachment.type.startsWith('image/') && logoSrc === null;
-
+                                           
                                             return (
                                                 <div
                                                     key={`attachment-${i}-${idx}`}
@@ -541,7 +495,7 @@ export default function ChatCiro(props: ChatCiroProps) {
                                         })}
                                     </div>
                                 )}
-
+                               
                                 {/* Bloque de Renderizado de Imagen Generada (Asistente) (SIN CAMBIOS) */}
                                 {isAssistantMessage && imageUrl && (
                                     <div
@@ -573,18 +527,18 @@ export default function ChatCiro(props: ChatCiroProps) {
                                         />
                                     </div>
                                 )}
-
+                               
                                 {/* Bloque de Renderizado de Video de YouTube (ASISTENTE) (SIN CAMBIOS) */}
                                 {isAssistantMessage && (() => {
                                     // Aseguramos que solo se intente con contenido string
                                     if (typeof msg.content !== 'string') return null;
 
                                     const youtubeId = extractYoutubeId(msg.content);
-
+                                   
                                     if (youtubeId) {
                                         // La URL de embed de YouTube
                                         const embedUrl = `https://www.youtube.com/embed/${youtubeId}?rel=0&showinfo=0&autoplay=0`;
-
+                                       
                                         return (
                                             <div
                                                 key={`youtube-embed-${i}`}
@@ -618,7 +572,7 @@ export default function ChatCiro(props: ChatCiroProps) {
                                     }
                                     return null; // No hay ID de YouTube
                                 })()}
-
+                               
                                 {/* Bloque de renderizado para mensajes efímeros y normales (con contenido limpio) (SIN CAMBIOS) */}
                                 {msg.isEphemeral ? (
                                     <div
@@ -668,7 +622,6 @@ export default function ChatCiro(props: ChatCiroProps) {
                                         </div>
                                     )
                                 )}
-                                {/* ⭐ Bloque de Acciones: Modificado para usar handleBrainSave */}
                                 {msg.role !== 'user' && !msg.isEphemeral && (
                                     <div style={{ alignSelf: 'flex-start', marginTop: '0.5rem' }}>
                                         <MessageActions
@@ -685,8 +638,7 @@ export default function ChatCiro(props: ChatCiroProps) {
                                             onShare={onShare}
                                             currentUserFeedback={msg.userFeedback}
                                             onSendFeedback={onSendFeedback}
-                                            // ⭐ Lógica modificada aquí:
-                                            onSaveToBrain={(content, messageIndex) => handleBrainSave(content)}
+                                            onSaveToBrain={onSaveToBrain}
                                         />
                                     </div>
                                 )}
@@ -695,8 +647,8 @@ export default function ChatCiro(props: ChatCiroProps) {
                     </div>
                 );
             })}
-
-            {/* Bloque de carga (al final del chat) (SIN CAMBIOS) */}
+           
+            {/* Bloque de carga (al final del chat) */}
             {loading && (
                 <div
                     style={{
@@ -763,8 +715,8 @@ export default function ChatCiro(props: ChatCiroProps) {
                                 <ImageNext src={CiroImage} alt="Ciro Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
                             </motion.div>
                         </div>
-
-                        {/* Contenido del streaming o la animación de carga (SIN CAMBIOS) */}
+                       
+                        {/* Contenido del streaming o la animación de carga (BLOQUE MODIFICADO PARA USAR EL NUEVO ESTADO) */}
                         <div style={{
                             padding: '0',
                             background: 'transparent',
