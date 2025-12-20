@@ -1,20 +1,14 @@
 // app/api/integrations/outlook/webhooks/subscribe/route.ts
 
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/token-db'; // Cliente Supabase para el lado del servidor
-// Asumo que tienes una función para obtener un token de acceso válido (JIT Refresh)
+import { supabase } from '@/lib/token-db'; 
 import { getAccessTokenForService } from '@/lib/oauth/tokenService'; 
 
-// URL base de la API de Microsoft Graph para suscripciones
 const GRAPH_SUBSCRIPTION_URL = 'https://graph.microsoft.com/v1.0/subscriptions';
-// Máximo de suscripción en Graph es 4230 minutos (72 horas menos 30 min)
-// Usamos 48 horas (2 días) para un margen de seguridad antes de la renovación por Cron Job
-const MAX_SUBSCRIPTION_MINUTES = 48 * 60; 
+// Usamos 2800 minutos (aprox 46 horas) para estar seguros dentro del límite de 4230 min
+const MAX_SUBSCRIPTION_MINUTES = 2800; 
 
-// Recursos de Outlook que queremos monitorear
-// Se pueden añadir más recursos si es necesario (ej: /me/contacts)
 const OUTLOOK_RESOURCES = ['/me/messages', '/me/events'];
-
 
 export async function POST(request: Request) {
     const { userId } = await request.json();
@@ -26,7 +20,7 @@ export async function POST(request: Request) {
     let successCount = 0;
     let failureMessages = [];
 
-    // 1. Obtener un Access Token válido
+    // 1. Obtener Access Token
     const { accessToken, error: tokenError } = await getAccessTokenForService(userId, 'outlook');
     
     if (tokenError || !accessToken) {
@@ -36,17 +30,17 @@ export async function POST(request: Request) {
         );
     }
 
-    // 2. Crear suscripciones para cada recurso
+    // 2. Crear suscripciones
     for (const resource of OUTLOOK_RESOURCES) {
         try {
-            // El clientState es un secreto para verificar que la notificación proviene de Graph
-            // Lo hacemos único y simple para este caso.
             const clientState = `${userId}-${Math.random().toString(36).substring(2)}`;
+            // Calculamos la fecha de expiración
             const expirationDateTime = new Date(Date.now() + MAX_SUBSCRIPTION_MINUTES * 60 * 1000).toISOString();
+            const notificationUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/outlook/webhooks/listener`;
 
             const subscriptionPayload = {
                 changeType: 'created,updated,deleted',
-                notificationUrl: `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/outlook/webhooks/listener`, // Tu URL Listener
+                notificationUrl: notificationUrl, 
                 resource: resource, 
                 expirationDateTime: expirationDateTime,
                 clientState: clientState
@@ -64,23 +58,33 @@ export async function POST(request: Request) {
             const subscriptionData = await graphResponse.json();
 
             if (!graphResponse.ok) {
+                console.error('Graph Error:', subscriptionData);
                 throw new Error(subscriptionData.error?.message || `Graph API failed for resource ${resource}.`);
             }
 
-            // 3. Guardar la suscripción en Supabase (tabla outlook_subscriptions)
-            const { data: dbData, error: dbError } = await supabase.from('outlook_subscriptions')
-                .upsert({
-                    id: subscriptionData.id,
+            // ============================================================
+            // 3. GUARDAR EN SUPABASE (CORREGIDO)
+            // ============================================================
+            // Aquí mapeamos los datos EXACTAMENTE como los definimos en el SQL
+            
+            const { error: dbError } = await supabase.from('outlook_subscriptions')
+                .insert({
                     user_id: userId,
-                    expiration_date: subscriptionData.expirationDateTime,
+                    subscription_id: subscriptionData.id,        // ID que devuelve Microsoft
                     resource: resource,
+                    change_type: 'created,updated,deleted',      // Requerido por la tabla
+                    notification_url: notificationUrl,
+                    expiration_datetime: subscriptionData.expirationDateTime, // Nombre de columna correcto
                     client_state: clientState,
-                    tenant_id: subscriptionData.tenantId, // Guardar el tenantId por si acaso
-                }, { onConflict: 'user_id,resource' });
+                    subscription_data: subscriptionData          // Guardamos todo el JSON por si acaso (incluye tenantId)
+                });
+                // NOTA: Cambié .upsert por .insert para simplificar la prueba. 
+                // Si quieres evitar duplicados, asegúrate de borrar suscripciones viejas antes 
+                // o manejar la lógica de borrado de Graph antes de crear una nueva.
 
             if (dbError) {
                 console.error(`Error saving subscription to DB for ${resource}:`, dbError);
-                failureMessages.push(`DB_FAIL:${resource}`);
+                failureMessages.push(`DB_FAIL:${resource} - ${dbError.message}`);
             } else {
                 successCount++;
             }

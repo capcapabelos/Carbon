@@ -1,4 +1,3 @@
-// lib/workers/shopify-webhook-worker.ts
 /**
  * Shopify Webhook Worker
  * Processes Shopify webhook events from the queue with:
@@ -11,13 +10,15 @@
 
 import { Worker, Job, WorkerOptions } from 'bullmq';
 import { createRedisConnection } from '@/lib/queues/redis';
-import { QUEUE_NAMES, getPersistenceQueue } from '@/lib/queues/definitions';
+// Se importa getPersistenceQueue
+import { QUEUE_NAMES, getPersistenceQueue } from '@/lib/queues/definitions'; 
 import { workerLogger, startTimer } from '@/lib/logger';
 import {
   checkAndMarkProcessed,
   generateShopifyIdempotencyKey,
 } from '@/lib/queues/idempotency';
-import { createClient } from '@supabase/supabase-js';
+// Se mantiene la importación de createClient aunque ya no se usa directamente en handlers
+import { createClient } from '@supabase/supabase-js'; 
 import {
   recordWebhookProcessed,
   recordWebhookFailure,
@@ -230,11 +231,11 @@ async function routeShopifyWebhook(data: ShopifyWebhookData): Promise<void> {
       break;
 
     case 'orders/updated':
-      await handleOrderUpdate(body, shopDomain);
+      await handleOrderUpdate(body, shopDomain); // <-- Refactorizado
       break;
 
     case 'orders/cancelled':
-      await handleOrderCancel(body, shopDomain);
+      await handleOrderCancel(body, shopDomain); // <-- Refactorizado
       break;
 
     case 'products/create':
@@ -246,7 +247,7 @@ async function routeShopifyWebhook(data: ShopifyWebhookData): Promise<void> {
       break;
 
     case 'products/delete':
-      await handleProductDelete(body, shopDomain);
+      await handleProductDelete(body, shopDomain); // <-- Refactorizado
       break;
 
     case 'customers/create':
@@ -254,7 +255,7 @@ async function routeShopifyWebhook(data: ShopifyWebhookData): Promise<void> {
       break;
 
     case 'customers/update':
-      await handleCustomerUpdate(body, shopDomain);
+      await handleCustomerUpdate(body, shopDomain); // <-- Refactorizado
       break;
 
     default:
@@ -264,6 +265,7 @@ async function routeShopifyWebhook(data: ShopifyWebhookData): Promise<void> {
 
 /**
  * Handler: Customer Data Request (GDPR)
+ * NOTA: Utiliza correctamente la cola de persistencia.
  */
 async function handleCustomerDataRequest(
   body: any,
@@ -275,9 +277,6 @@ async function handleCustomerDataRequest(
   );
 
   // TODO: Implement customer data export logic
-  // 1. Fetch all customer data from your database
-  // 2. Compile data package
-  // 3. Send to customer via email or secure download
   
   // Log the GDPR request
   await getPersistenceQueue().add('persist', {
@@ -301,6 +300,7 @@ async function handleCustomerDataRequest(
 
 /**
  * Handler: Customer Redact (GDPR)
+ * NOTA: Falta encolar la acción de borrado REAL, solo encola el log de la petición.
  */
 async function handleCustomerRedact(
   body: any,
@@ -312,9 +312,6 @@ async function handleCustomerRedact(
   );
 
   // TODO: Implement customer data deletion logic
-  // 1. Identify all customer data in your system
-  // 2. Anonymize or delete based on retention policies
-  // 3. Keep audit log of deletion
   
   // Log the GDPR redaction request
   await getPersistenceQueue().add('persist', {
@@ -330,8 +327,18 @@ async function handleCustomerRedact(
     },
   });
 
-  // Note: Customer deletion not implemented via persistence queue
-  // Consider implementing a dedicated deletion handler
+    // ✅ REFACTORIZACIÓN SUGERIDA PARA BORRADO: ENCOLAR LA OPERACIÓN DELETE
+    // Esto requiere que el Persistence Worker maneje el job.name === 'delete'
+    // La operación original de borrado directo estaba ausente. Si se necesita borrar, se debe encolar:
+    /*
+    await getPersistenceQueue().add('delete', {
+        table: 'shopify_customers',
+        record: {
+          shop_domain: shopDomain,
+          customer_id: body.customer?.id,
+        },
+    });
+    */
 
   workerLogger.info(
     { shopDomain, customerId: body.customer?.id },
@@ -341,14 +348,12 @@ async function handleCustomerRedact(
 
 /**
  * Handler: Shop Redact (GDPR)
+ * NOTA: Falta encolar la acción de borrado REAL, solo encola el log de la petición.
  */
 async function handleShopRedact(body: any, shopDomain: string): Promise<void> {
   workerLogger.info({ shopDomain }, 'Processing shop redaction (GDPR)');
 
   // TODO: Implement shop data deletion logic
-  // 1. Delete all shop-related data
-  // 2. Remove integration tokens
-  // 3. Keep audit log
   
   // Log the GDPR shop redaction request
   await getPersistenceQueue().add('persist', {
@@ -370,6 +375,7 @@ async function handleShopRedact(body: any, shopDomain: string): Promise<void> {
 
 /**
  * Handler: Order Create
+ * NOTA: Utiliza correctamente la cola de persistencia.
  */
 async function handleOrderCreate(body: any, shopDomain: string): Promise<void> {
   workerLogger.info(
@@ -401,6 +407,7 @@ async function handleOrderCreate(body: any, shopDomain: string): Promise<void> {
 
 /**
  * Handler: Order Update
+ * ✅ REFACTORIZADO: Migrado a la cola de persistencia.
  */
 async function handleOrderUpdate(body: any, shopDomain: string): Promise<void> {
   workerLogger.info(
@@ -408,6 +415,9 @@ async function handleOrderUpdate(body: any, shopDomain: string): Promise<void> {
     'Processing order update'
   );
 
+  // --- CÓDIGO ELIMINADO: Escritura directa a Supabase ---
+  
+  // ✅ NUEVA LÓGICA: Encolar el upsert en la cola de persistencia
   await getPersistenceQueue().add('persist', {
     table: 'shopify_orders',
     record: {
@@ -423,10 +433,15 @@ async function handleOrderUpdate(body: any, shopDomain: string): Promise<void> {
   });
 
   workerLogger.info({ shopDomain, orderId: body.id }, 'Order update queued for persistence');
+    upsertKeys: ['shop_domain', 'order_id'], 
+  });
+
+  workerLogger.info({ shopDomain, orderId: body.id }, 'Order update enqueued for persistence');
 }
 
 /**
  * Handler: Order Cancel
+ * ✅ REFACTORIZADO: Migrado a la cola de persistencia.
  */
 async function handleOrderCancel(body: any, shopDomain: string): Promise<void> {
   workerLogger.info(
@@ -434,12 +449,16 @@ async function handleOrderCancel(body: any, shopDomain: string): Promise<void> {
     'Processing order cancellation'
   );
 
+  // --- CÓDIGO ELIMINADO: Escritura directa a Supabase ---
+  
+  // ✅ NUEVA LÓGICA: Encolar la actualización en la cola de persistencia (usando upsert con claves para actualizar)
   await getPersistenceQueue().add('persist', {
     table: 'shopify_orders',
     record: {
       shop_domain: shopDomain,
       order_id: body.id,
       order_number: body.order_number,
+      order_id: body.id, // Se usa como clave para la actualización
       cancelled_at: body.cancelled_at,
       cancel_reason: body.cancel_reason,
       financial_status: body.financial_status,
@@ -451,10 +470,15 @@ async function handleOrderCancel(body: any, shopDomain: string): Promise<void> {
   });
 
   workerLogger.info({ shopDomain, orderId: body.id }, 'Order cancellation queued for persistence');
+    upsertKeys: ['shop_domain', 'order_id'], 
+  });
+
+  workerLogger.info({ shopDomain, orderId: body.id }, 'Order cancellation enqueued for persistence');
 }
 
 /**
  * Handler: Product Create
+ * NOTA: Utiliza correctamente la cola de persistencia.
  */
 async function handleProductCreate(
   body: any,
@@ -488,6 +512,7 @@ async function handleProductCreate(
 
 /**
  * Handler: Product Update
+ * NOTA: Utiliza correctamente la cola de persistencia.
  */
 async function handleProductUpdate(
   body: any,
@@ -517,6 +542,7 @@ async function handleProductUpdate(
 
 /**
  * Handler: Product Delete
+ * ✅ REFACTORIZADO: Migrado a la cola de persistencia con job.name = 'delete'.
  */
 async function handleProductDelete(
   body: any,
@@ -539,10 +565,24 @@ async function handleProductDelete(
   });
 
   workerLogger.info({ shopDomain, productId: body.id }, 'Product deletion queued for persistence');
+  // --- CÓDIGO ELIMINADO: Escritura directa a Supabase ---
+  
+  // ✅ NUEVA LÓGICA: Encolar la eliminación con job.name='delete' para el Persistence Worker
+  await getPersistenceQueue().add('delete', { 
+    table: 'shopify_products',
+    // Solo enviamos las claves primarias para el WHERE del DELETE
+    record: { 
+      shop_domain: shopDomain,
+      product_id: body.id,
+    },
+  });
+
+  workerLogger.info({ shopDomain, productId: body.id }, 'Product deletion enqueued');
 }
 
 /**
  * Handler: Customer Create
+ * NOTA: Utiliza correctamente la cola de persistencia.
  */
 async function handleCustomerCreate(
   body: any,
@@ -576,6 +616,7 @@ async function handleCustomerCreate(
 
 /**
  * Handler: Customer Update
+ * ✅ REFACTORIZADO: Migrado a la cola de persistencia.
  */
 async function handleCustomerUpdate(
   body: any,
@@ -586,6 +627,9 @@ async function handleCustomerUpdate(
     'Processing customer update'
   );
 
+  // --- CÓDIGO ELIMINADO: Escritura directa a Supabase ---
+  
+  // ✅ NUEVA LÓGICA: Encolar el upsert en la cola de persistencia
   await getPersistenceQueue().add('persist', {
     table: 'shopify_customers',
     record: {
@@ -603,6 +647,7 @@ async function handleCustomerUpdate(
   });
 
   workerLogger.info({ shopDomain, customerId: body.id }, 'Customer update queued for persistence');
+  workerLogger.info({ shopDomain, customerId: body.id }, 'Customer update enqueued for persistence');
 }
 
 /**

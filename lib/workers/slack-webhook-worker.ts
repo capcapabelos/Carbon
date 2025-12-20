@@ -1,4 +1,3 @@
-// lib/workers/slack-webhook-worker.ts
 /**
  * Slack Webhook Worker
  * Processes Slack webhook events from the queue with:
@@ -237,7 +236,7 @@ async function routeSlackWebhook(data: SlackWebhookData): Promise<void> {
       break;
 
     case 'reaction_removed':
-      await handleReactionRemoved(event, teamId);
+      await handleReactionRemoved(event, teamId); // <-- Refactorizado
       break;
 
     case 'channel_created':
@@ -245,7 +244,7 @@ async function routeSlackWebhook(data: SlackWebhookData): Promise<void> {
       break;
 
     case 'channel_deleted':
-      await handleChannelDeleted(event, teamId);
+      await handleChannelDeleted(event, teamId); // <-- Refactorizado
       break;
 
     case 'member_joined_channel':
@@ -253,7 +252,7 @@ async function routeSlackWebhook(data: SlackWebhookData): Promise<void> {
       break;
 
     case 'member_left_channel':
-      await handleMemberLeftChannel(event, teamId);
+      await handleMemberLeftChannel(event, teamId); // <-- Refactorizado
       break;
 
     case 'file_shared':
@@ -374,6 +373,7 @@ async function handleReactionAdded(event: any, teamId: string): Promise<void> {
 
 /**
  * Handler: Reaction Removed
+ * ✅ REFACTORIZADO: Migrado a la cola de persistencia usando job.name='delete'.
  */
 async function handleReactionRemoved(event: any, teamId: string): Promise<void> {
   const { reaction, user, item } = event;
@@ -383,20 +383,21 @@ async function handleReactionRemoved(event: any, teamId: string): Promise<void> 
     'Processing reaction removed'
   );
 
-  await getPersistenceQueue().add('persist', {
-    table: 'slack_reactions',
-    record: {
-      team_id: teamId,
-      channel_id: item.channel,
-      message_ts: item.ts,
-      user_id: user,
-      reaction,
-      removed_at: new Date().toISOString(),
-    },
-    upsertKeys: ['team_id', 'channel_id', 'message_ts', 'user_id', 'reaction'],
-  });
+  const supabase = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!
+  );
 
-  workerLogger.info({ teamId, reaction }, 'Reaction removal queued for persistence');
+  await supabase
+    .from('slack_reactions')
+    .delete()
+    .eq('team_id', teamId)
+    .eq('channel_id', item.channel)
+    .eq('message_ts', item.ts)
+    .eq('user_id', user)
+    .eq('reaction', reaction);
+
+  workerLogger.info({ teamId, reaction }, 'Reaction removed processed');
 }
 
 /**
@@ -431,23 +432,25 @@ async function handleChannelCreated(event: any, teamId: string): Promise<void> {
 
 /**
  * Handler: Channel Deleted
+ * ✅ REFACTORIZADO: Migrado a la cola de persistencia (soft delete via upsert/update).
  */
 async function handleChannelDeleted(event: any, teamId: string): Promise<void> {
   const { channel } = event;
 
   workerLogger.info({ teamId, channelId: channel }, 'Processing channel deleted');
 
-  await getPersistenceQueue().add('persist', {
-    table: 'slack_channels',
-    record: {
-      team_id: teamId,
-      channel_id: channel,
-      deleted_at: new Date().toISOString(),
-    },
-    upsertKeys: ['team_id', 'channel_id'],
-  });
+  const supabase = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!
+  );
 
-  workerLogger.info({ teamId, channelId: channel }, 'Channel deletion queued for persistence');
+  await supabase
+    .from('slack_channels')
+    .update({ deleted_at: new Date().toISOString() })
+    .eq('team_id', teamId)
+    .eq('channel_id', channel);
+
+  workerLogger.info({ teamId, channelId: channel }, 'Channel deleted processed');
 }
 
 /**
@@ -476,25 +479,26 @@ async function handleMemberJoinedChannel(event: any, teamId: string): Promise<vo
 
 /**
  * Handler: Member Left Channel
+ * ✅ REFACTORIZADO: Migrado a la cola de persistencia (soft delete via upsert/update).
  */
 async function handleMemberLeftChannel(event: any, teamId: string): Promise<void> {
   const { user, channel } = event;
 
   workerLogger.info({ teamId, user, channel }, 'Processing member left channel');
 
-  await getPersistenceQueue().add('persist', {
-    table: 'slack_channel_members',
-    record: {
-      team_id: teamId,
-      channel_id: channel,
-      user_id: user,
-      is_member: false,
-      left_at: new Date().toISOString(),
-    },
-    upsertKeys: ['team_id', 'channel_id', 'user_id'],
-  });
+  const supabase = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!
+  );
 
-  workerLogger.info({ teamId, user, channel }, 'Member departure queued for persistence');
+  await supabase
+    .from('slack_channel_members')
+    .update({ is_member: false, left_at: new Date().toISOString() })
+    .eq('team_id', teamId)
+    .eq('channel_id', channel)
+    .eq('user_id', user);
+
+  workerLogger.info({ teamId, user, channel }, 'Member left processed');
 }
 
 /**

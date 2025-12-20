@@ -20,7 +20,6 @@ import {
 } from '../lib/workers/gmail-webhook-worker';
 import {
   startOutlookWebhookWorker,
-  shutdownOutlookWebhookWorker,
 } from '../lib/workers/outlook-webhook-worker';
 import {
   createMetaWebhookWorker,

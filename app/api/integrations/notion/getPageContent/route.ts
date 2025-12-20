@@ -1,8 +1,80 @@
 // app/api/integrations/notion/getPageContent/route.ts
 import { NextResponse } from 'next/server';
-import { db, supabase } from '@/lib/token-db';
-import { Client as NotionClient } from '@notionhq/client';
+import { supabase } from '@/lib/token-db';
+import { Client as NotionClient, isFullBlock } from '@notionhq/client';
+import { BlockObjectResponse } from '@notionhq/client/build/src/api-endpoints';
 
+// ----------------------------------------------------------------------------------
+// ⭐ FUNCIÓN AUXILIAR: Conversión de Bloques a Texto/Markdown
+// ----------------------------------------------------------------------------------
+// Se restringe a BlockObjectResponse para evitar errores de tipado con PageObjectResponse
+const blockToText = (block: BlockObjectResponse): string => {
+    // Definimos un manejador genérico para bloques basados en rich_text con tipado seguro
+    const getRichText = (b: any) => {
+        if (!b || !b.rich_text) return '';
+        return b.rich_text.map((rt: any) => rt.plain_text).join('');
+    };
+
+    let content = "";
+    
+    // Al ser block de tipo BlockObjectResponse, .type siempre existe
+    switch (block.type) {
+        case 'paragraph':
+            content = getRichText(block.paragraph) + '\n';
+            break;
+        case 'heading_1':
+            content = `# ${getRichText(block.heading_1)}\n`;
+            break;
+        case 'heading_2':
+            content = `## ${getRichText(block.heading_2)}\n`;
+            break;
+        case 'heading_3':
+            content = `### ${getRichText(block.heading_3)}\n`;
+            break;
+        case 'bulleted_list_item':
+            content = `* ${getRichText(block.bulleted_list_item)}\n`;
+            break;
+        case 'numbered_list_item':
+            content = `1. ${getRichText(block.numbered_list_item)}\n`;
+            break;
+        case 'to_do':
+            const checked = block.to_do.checked ? '[x]' : '[ ]';
+            content = `${checked} ${getRichText(block.to_do)}\n`;
+            break;
+        case 'callout':
+            content = `> 💡 ${getRichText(block.callout)}\n`;
+            break;
+        case 'quote':
+            content = `> ${getRichText(block.quote)}\n`;
+            break;
+        case 'code':
+            const codeText = block.code.rich_text?.map((rt: any) => rt.plain_text).join('') || '';
+            content = `\`\`\`${block.code.language || ''}\n${codeText}\n\`\`\`\n`;
+            break;
+        case 'image':
+            const caption = getRichText(block.image);
+            content = `[Image]${caption ? ` - ${caption}` : ''}\n`;
+            break;
+        case 'link_preview':
+            content = `[Link Preview] ${block.link_preview.url}\n`;
+            break;
+        default:
+            content = ''; 
+            break;
+    }
+
+    return content;
+};
+
+// Función para verificar si una cadena parece un UUID de Notion
+const isNotionUuid = (str: string): boolean => {
+    const cleaned = str.replace(/-/g, '');
+    return /^[0-9a-f]{32}$/i.test(cleaned);
+};
+
+// ----------------------------------------------------------------------------------
+// ⭐ FUNCIÓN PRINCIPAL GET (Ruta de API)
+// ----------------------------------------------------------------------------------
 export async function GET(req: Request) {
   const userId = req.headers.get('X-User-Id');
   if (!userId) {
@@ -13,10 +85,11 @@ export async function GET(req: Request) {
   const page_id = searchParams.get('page_id');
 
   if (!page_id || typeof page_id !== 'string' || page_id.trim() === '') {
-    return NextResponse.json({ status: "error", message: "The page ID is required." }, { status: 400 });
+    return NextResponse.json({ status: "error", message: "The page ID/Title is required." }, { status: 400 });
   }
 
   try {
+    // 1. Obtener Token de Acceso de Notion de Supabase
     const { data: connectionData, error: fetchError } = await supabase
       .from('api_connections')
       .select('access_token')
@@ -26,70 +99,77 @@ export async function GET(req: Request) {
 
     if (fetchError || !connectionData || !connectionData.access_token) {
       console.error(`Notion connection not found for user ${userId}:`, fetchError?.message);
-      return NextResponse.json({ status: "error", message: "No Notion connection found for this user. Please connect Notion." }, { status: 200 });
+      return NextResponse.json({ 
+        status: "error", 
+        message: "No Notion connection found for this user. Please connect Notion." 
+      }, { status: 200 });
     }
 
     const notion = new NotionClient({
       auth: connectionData.access_token,
     });
 
+    let targetPageId = page_id;
+
+    // 2. Lógica para manejar Título vs. UUID
+    if (!isNotionUuid(page_id)) {
+      console.log(`Input "${page_id}" is not a UUID. Searching Notion for a page with this title...`);
+      
+      const searchResponse = await notion.search({
+        query: page_id,
+        filter: {
+          property: 'object',
+          value: 'page', 
+        },
+        page_size: 1, 
+      });
+
+      if (searchResponse.results.length === 0) {
+        return NextResponse.json({
+          status: "error",
+          message: `Error: No se encontró ninguna página de Notion con el título "${page_id}" a la que la integración tenga acceso.`,
+        }, { status: 200 });
+      }
+
+      targetPageId = searchResponse.results[0].id;
+    }
+
+    // 3. Obtener el contenido de la página usando el ID (UUID)
+    // Listar hijos del bloque raíz (la página)
     const blocksResponse = await notion.blocks.children.list({
-      block_id: page_id,
-      page_size: 100, // Adjust as needed for very long pages
+      block_id: targetPageId,
+      page_size: 100, 
     });
 
     let pageContent = "";
-    // Iterate over blocks and extract text. This can be complex if Notion uses many block types.
-    // A basic text extraction is done here.
+
+    // 4. Iterar sobre los bloques y extraer texto
     for (const block of blocksResponse.results) {
-        if ('type' in block) {
-            switch (block.type) {
-                case 'paragraph':
-                case 'heading_1':
-                case 'heading_2':
-                case 'heading_3':
-                case 'bulleted_list_item':
-                case 'numbered_list_item':
-                case 'to_do':
-                case 'callout':
-                case 'quote':
-                case 'toggle':
-                case 'code':
-                case 'image': // For images, we could return the URL if available
-                case 'link_preview': // For links, we could return the URL
-                    if ((block as any)[block.type].rich_text) {
-                        pageContent += (block as any)[block.type].rich_text.map((rt: any) => rt.plain_text).join('') + '\n';
-                    } else if (block.type === 'code' && (block as any).code.text) {
-                        pageContent += `\`\`\`\n${(block as any).code.text.map((rt: any) => rt.plain_text).join('')}\n\`\`\`\n`;
-                    }
-                    break;
-                // You can add more cases for other block types if needed
-                default:
-                    // console.log(`Unhandled block type for content extraction: ${block.type}`);
-                    break;
-            }
+        // ⭐ Clave: isFullBlock valida que el objeto sea BlockObjectResponse completo
+        if (isFullBlock(block)) {
+            pageContent += blockToText(block);
         }
     }
 
-    if (!pageContent) {
-        pageContent = "No significant text content was found on this page, or the format is not supported for direct extraction.";
+    if (!pageContent.trim()) {
+      pageContent = "No se encontró contenido de texto significativo en esta página.";
     }
-
-    console.log(`Notion content for page ${page_id} successfully retrieved.`);
 
     return NextResponse.json({
       status: "success",
       message: "Notion page content successfully retrieved.",
-      page_id: page_id,
-      content: pageContent,
+      page_id: targetPageId,
+      content: pageContent.trim(),
     }, { status: 200 });
 
   } catch (e: any) {
-    console.error(`Unexpected error retrieving Notion page content (ID: ${page_id}) for user ${userId}:`, e.message);
-    let errorMessage = `Unexpected error: ${e.message}. Could not retrieve Notion page content.`;
+    console.error(`Unexpected error retrieving Notion page content (ID: ${page_id}):`, e.message);
+    let errorMessage = `Error al recuperar la página: ${e.message}.`;
+    
     if (e.code === 'object_not_found') {
-        errorMessage = `Error retrieving Notion page content: Page with ID "${page_id}" was not found or you do not have access.`
+      errorMessage = `Error: La página con ID "${page_id}" no se encontró o no tiene permisos.`;
     }
+
     return NextResponse.json({ status: "error", message: errorMessage }, { status: 200 });
   }
 }

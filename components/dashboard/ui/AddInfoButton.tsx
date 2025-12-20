@@ -1,11 +1,12 @@
 'use client';
 
-import { useState, useCallback } from 'react'; // Importa useCallback
-import { FileText, Link, Upload, X, Loader2, CloudUpload } from 'lucide-react'; // Importa CloudUpload
-import '@/components/dashboard/ui/AddInfoButton.css';
+import { useState, useCallback } from 'react';
+import { FileText, Link, Upload, X, Loader2, CloudUpload, Plus } from 'lucide-react'; 
+import { motion, AnimatePresence } from 'framer-motion';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
+import '@/components/dashboard/ui/AddInfoButton.css';
 
 export default function AddInfoButton({
   storeKey,
@@ -27,7 +28,11 @@ export default function AddInfoButton({
   const [file, setFile] = useState<File | null>(null);
   const [titleInput, setTitleInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isDragging, setIsDragging] = useState(false); // Nuevo estado para el arrastre
+  const [isDragging, setIsDragging] = useState(false);
+
+  // Colores: Azul en claro, Morado en oscuro
+  const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5';
+  const textColor = darkMode ? '#ffffff' : '#222222';
 
   const options = [
     { key: 'snippet', label: t('addInfo.addTextManually'), icon: <FileText size={20} /> },
@@ -36,48 +41,23 @@ export default function AddInfoButton({
   ];
 
   const handleSubmit = async () => {
-    if (!isLoaded || !user || !user.id || isSubmitting) {
-      console.error('Error: Usuario no autenticado o ID de usuario no disponible.');
-      return;
-    }
-
+    if (!isLoaded || !user || !user.id || isSubmitting) return;
     setIsSubmitting(true);
-    const currentUserId = user.id;
-
     try {
+      const currentUserId = user.id;
       if (selectedOption === 'snippet' && textInput) {
         await fetch('/api/brain', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId: currentUserId,
-            storeKey,
-            folderId: folderId || null,
-            type: 'text',
-            content: textInput,
-            title: titleInput,
-            fileUrl: null,
-          }),
+          body: JSON.stringify({ userId: currentUserId, storeKey, folderId: folderId || null, type: 'text', content: textInput, title: titleInput }),
         });
-      }
-
-      if (selectedOption === 'website' && linkInput) {
+      } else if (selectedOption === 'website' && linkInput) {
         await fetch('/api/brain', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId: currentUserId,
-            storeKey,
-            folderId: folderId || null,
-            type: 'link',
-            content: linkInput,
-            title: titleInput,
-            fileUrl: null,
-          }),
+          body: JSON.stringify({ userId: currentUserId, storeKey, folderId: folderId || null, type: 'link', content: linkInput, title: titleInput }),
         });
-      }
-
-      if (selectedOption === 'file' && file) {
+      } else if (selectedOption === 'file' && file) {
         const formData = new FormData();
         formData.append('file', file);
         formData.append('userId', currentUserId);
@@ -85,16 +65,9 @@ export default function AddInfoButton({
         formData.append('type', 'file');
         formData.append('title', titleInput);
         if (folderId) formData.append('folderId', folderId);
-
-        await fetch('/api/brain', {
-          method: 'POST',
-          body: formData,
-        });
+        await fetch('/api/brain', { method: 'POST', body: formData });
       }
-
       if (onInfoAdded) onInfoAdded();
-
-      // Reset
       setIsOpen(false);
       setSelectedOption(null);
       setTextInput('');
@@ -108,195 +81,168 @@ export default function AddInfoButton({
     }
   };
 
-  // Manejadores para arrastrar y soltar
-  const handleDragEnter = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragging(true);
-  }, []);
-
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragging(false);
-  }, []);
-
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-  }, []);
-
+  const handleDragEnter = useCallback((e: React.DragEvent) => { e.preventDefault(); setIsDragging(true); }, []);
+  const handleDragLeave = useCallback((e: React.DragEvent) => { e.preventDefault(); setIsDragging(false); }, []);
   const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragging(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      setFile(e.dataTransfer.files[0]);
-    }
+    e.preventDefault(); setIsDragging(false);
+    if (e.dataTransfer.files?.[0]) setFile(e.dataTransfer.files[0]);
   }, []);
 
-  const handleFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      setFile(e.target.files[0]);
-    }
-  }, []);
-
-
-  if (!isLoaded) {
+  if (!isLoaded || !user) {
     return (
-      <button
-        className={`add-info-btn ${darkMode ? 'dark-mode' : ''} loading`}
-        disabled
-      >
+      <button style={{ width: '100%', height: '46px', background: '#ccc', borderRadius: '0.6rem', border: 'none', color: 'white', fontWeight: 600, cursor: 'not-allowed' }} disabled>
         {t('addInfo.loadingUser')}
-      </button>
-    );
-  }
-
-  if (!user) {
-    return (
-      <button
-        className={`add-info-btn ${darkMode ? 'dark-mode' : ''} disabled`}
-        disabled
-        title={t('addInfo.loginToAddInfo')}
-      >
-        + {t('Add Info')}
       </button>
     );
   }
 
   return (
     <>
-      <button
-        className={`add-info-btn ${darkMode ? 'dark-mode' : ''}`}
+      <motion.button
+        whileHover={{ scale: 1.01 }}
+        whileTap={{ scale: 0.99 }}
         onClick={() => setIsOpen(true)}
+        style={{
+          width: '100%',
+          height: '46px',
+          background: saveButtonColor,
+          color: '#ffffff',
+          border: 'none',
+          borderRadius: '0.6rem',
+          cursor: 'pointer',
+          fontSize: '1rem',
+          fontWeight: 600,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 0, // Eliminamos padding para que la altura mande
+          boxShadow: '0 4px 12px rgba(0,0,0,0.15)'
+        }}
       >
-         {t('Add Knowledge')}
-      </button>
+        <Plus size={20} style={{ marginRight: '0.5rem' }} />
+        <span style={{ display: 'flex', alignItems: 'center' }}>{t('Add Knowledge')}</span>
+      </motion.button>
 
-      {isOpen && (
-        <div
-          className="modal-overlay"
-          onClick={() => {
-            setIsOpen(false);
-            setSelectedOption(null);
-            setTitleInput('');
-          }}
-        >
-          <div
-            className={`modal ${darkMode ? 'dark-mode' : ''}`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button className="modal-close-btn" onClick={() => {
-              setIsOpen(false);
-              setSelectedOption(null);
-              setTitleInput('');
-            }}>
-              <X size={20} />
-            </button>
+      <AnimatePresence>
+        {isOpen && (
+          <div className="modal-overlay" onClick={() => setIsOpen(false)}>
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 10 }}
+              className={`modal ${darkMode ? 'dark-mode' : ''}`}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                background: darkMode ? '#1A1A1A' : '#ffffff',
+                border: darkMode ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(0,0,0,0.1)',
+                padding: '2rem',
+                borderRadius: '1rem',
+                display: 'flex',
+                flexDirection: 'column'
+              }}
+            >
+              <button className="modal-close-btn" onClick={() => setIsOpen(false)} style={{ color: textColor }}>
+                <X size={20} />
+              </button>
 
-            <div className="modal-content">
-              <h2 className="modal-title">{t('Add knowledge')}</h2>
-              <div className="option-tabs">
-                {options.map(({ key, label }) => (
-                  <button
-                    key={key}
-                    className={`option-tab ${selectedOption === key ? 'active' : ''}`}
-                    onClick={() => setSelectedOption(key)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              {selectedOption && (
-                <div className="title-input-container">
-                  <label htmlFor="knowledge-title" className="title-label">Título</label>
-                  <input
-                    id="knowledge-title"
-                    type="text"
-                    className={`input-field ${darkMode ? 'dark-mode' : ''}`}
-                    placeholder="Escribe un título para el conocimiento"
-                    value={titleInput}
-                    onChange={(e) => setTitleInput(e.target.value)}
-                  />
+              <div className="modal-content">
+                <h2 className="modal-title" style={{ color: textColor }}>{t('Add knowledge')}</h2>
+                
+                <div className="option-tabs">
+                  {options.map(({ key, label }) => (
+                    <button
+                      key={key}
+                      className={`option-tab ${selectedOption === key ? 'active' : ''}`}
+                      onClick={() => setSelectedOption(key)}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
-              )}
-              <div className="tab-content-area">
-                {selectedOption === 'snippet' && (
-                  <textarea
-                    className={`input-field textarea-field ${darkMode ? 'dark-mode' : ''}`}
-                    placeholder={t('addInfo.typeContentPlaceholder')}
-                    value={textInput}
-                    onChange={(e) => setTextInput(e.target.value)}
-                  />
-                )}
-                {selectedOption === 'website' && (
-                  <input
-                    type="url"
-                    className={`input-field ${darkMode ? 'dark-mode' : ''}`}
-                    placeholder="https://ejemplo.com"
-                    value={linkInput}
-                    onChange={(e) => setLinkInput(e.target.value)}
-                  />
-                )}
-                {selectedOption === 'file' && (
-                  <div
-                    className={`file-upload-area ${isDragging ? 'dragging' : ''} ${darkMode ? 'dark-mode' : ''}`}
-                    onDragEnter={handleDragEnter}
-                    onDragLeave={handleDragLeave}
-                    onDragOver={handleDragOver}
-                    onDrop={handleDrop}
-                    onClick={() => document.getElementById('file-input-hidden')?.click()} // Permite clic para abrir el selector de archivos
-                  >
+
+                {selectedOption && (
+                  <div className="tab-content-area">
                     <input
-                      id="file-input-hidden"
-                      type="file"
-                      className="hidden-file-input" // Clase para ocultarlo
-                      onChange={handleFileChange}
-                      accept=".docx,.pdf,.txt" // Tipos de archivo permitidos
+                      type="text"
+                      className={`input-field ${darkMode ? 'dark-mode' : ''}`}
+                      placeholder="Título del conocimiento..."
+                      value={titleInput}
+                      onChange={(e) => setTitleInput(e.target.value)}
+                      style={{ marginBottom: '1rem' }}
                     />
-                    <CloudUpload size={48} className="upload-icon" />
-                    <p className="upload-text">
-                      {file ? file.name : t('addInfo.clickOrDragFile')}
-                    </p>
-                    {!file && (
-                      <p className="upload-hint">
-                        DOCX, PDF o TXT
-                      </p>
+
+                    {selectedOption === 'snippet' && (
+                      <textarea
+                        className={`input-field textarea-field ${darkMode ? 'dark-mode' : ''}`}
+                        placeholder={t('addInfo.typeContentPlaceholder')}
+                        value={textInput}
+                        onChange={(e) => setTextInput(e.target.value)}
+                      />
                     )}
-                    {file && (
-                      <button
-                        className="remove-file-btn"
-                        onClick={(e) => {
-                          e.stopPropagation(); // Evita que se abra el selector de archivos
-                          setFile(null);
-                        }}
+
+                    {selectedOption === 'website' && (
+                      <input
+                        type="url"
+                        className={`input-field ${darkMode ? 'dark-mode' : ''}`}
+                        placeholder="https://ejemplo.com"
+                        value={linkInput}
+                        onChange={(e) => setLinkInput(e.target.value)}
+                      />
+                    )}
+
+                    {selectedOption === 'file' && (
+                      <div
+                        className={`file-upload-area ${isDragging ? 'dragging' : ''} ${darkMode ? 'dark-mode' : ''}`}
+                        onDragEnter={handleDragEnter}
+                        onDragLeave={handleDragLeave}
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={handleDrop}
+                        onClick={() => document.getElementById('file-input-hidden')?.click()}
                       >
-                        <X size={16} />
-                      </button>
+                        <input id="file-input-hidden" type="file" className="hidden-file-input" onChange={(e) => setFile(e.target.files?.[0] || null)} accept=".docx,.pdf,.txt" />
+                        <CloudUpload size={40} />
+                        <p>{file ? file.name : t('addInfo.clickOrDragFile')}</p>
+                      </div>
                     )}
                   </div>
                 )}
               </div>
-            </div>
 
-            <button
-              className={`submit-btn ${isSubmitting ? 'submitting' : ''} ${darkMode ? 'dark-mode' : ''}`}
-              onClick={handleSubmit}
-              disabled={isSubmitting || (selectedOption === 'snippet' && !textInput) || (selectedOption === 'website' && !linkInput) || (selectedOption === 'file' && !file) || !selectedOption}
-            >
-              {isSubmitting ? (
-                <span className="saving-animation">
+              {/* AJUSTE DEL BOTÓN SUBMIT PARA CENTRADO PERFECTO */}
+              <button
+                className={`submit-btn ${isSubmitting ? 'submitting' : ''}`}
+                onClick={handleSubmit}
+                disabled={isSubmitting || !selectedOption}
+                style={{
+                  background: saveButtonColor,
+                  height: '46px',
+                  width: '100%',
+                  borderRadius: '0.6rem',
+                  color: '#fff',
+                  fontWeight: 600,
+                  marginTop: '1.5rem',
+                  border: 'none',
+                  cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                  // Alineación forzada
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: 0, // El padding-top/bottom suele causar el descentrado en botones de altura fija
+                  lineHeight: 'normal' // Evita que el interlineado de la fuente lo desplace
+                }}
+              >
+                {isSubmitting ? (
                   <Loader2 size={20} className="spinner" />
-                  {t('addInfo.saving')}
-                </span>
-              ) : (
-                t('Submit Knowledge')
-              )}
-            </button>
+                ) : (
+                  <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    {t('Submit Knowledge')}
+                  </span>
+                )}
+              </button>
+            </motion.div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatePresence>
     </>
   );
 }

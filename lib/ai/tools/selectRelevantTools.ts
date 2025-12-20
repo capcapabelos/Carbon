@@ -36,13 +36,53 @@ const fastTrackRules = [
 async function findBestTools(userQuery: string, userId: string): Promise<Tool[]> {
     // ... (Tu lógica de optimización de consulta, embedding y búsqueda semántica se mantiene sin cambios) ...
     try {
-        const actionExtractionPrompt = `
-Eres un Asistente de Conversión estricto. Tu única función es transformar el **"PROMPT DEL USUARIO"** en una **ORDEN DE EJECUCIÓN** directa.
-**REGLA CRUCIAL:** La ORDEN CONVERTIDA debe mantener una **fidelidad absoluta (100%)** al texto original del usuario. Está terminantemente prohibido omitir, añadir, inferir, o inventar cualquier detalle que no esté explícitamente contenido en el prompt.
-**FORMATO DE SALIDA:** Solo debes generar el texto de la orden convertida.
-**INICIO**
-**PROMPT DEL USUARIO:** ${userQuery}  
-**ORDEN CONVERTIDA:**`; 
+      const actionExtractionPrompt = `  You are an **Action Extractor**.
+
+Convert the USER PROMPT into a **single clear execution order**.
+
+The output must focus strictly on the **action to be executed**, NOT on the subject matter or content details.
+
+The Description field should describe the action **without elaboration or content interpretation**.
+
+ Output must be in English only.
+
+Apps/Apis availables:
+
+Notion
+Drive
+Shopify
+Gmail
+Calendar
+Instagram, Facebook
+Internet, Google
+Slack
+Image
+Outlook
+
+actions availables:
+- Use "create" 
+- Use "update"
+- Use "extract" 
+- Use "search" 
+- Use "share"
+- Use "list"
+- Use "upload"
+- Use "retrieve"
+- Use "reply" 
+- Use "Send"
+- Use "read"
+- Use "Generate"
+- Use "Select"
+
+### Required output format:
+App: <app name or None>
+Action: <single action keyword>
+Target: <object if applicable>
+Description: <precise natural-language statement of the action to perform>
+
+USER PROMPT:
+${userQuery}
+EXECUTION ORDER:`; 
 
         const actionQueryResponse = await askCoreAI({
             messages: [{ role: 'user', content: actionExtractionPrompt }],

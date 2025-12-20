@@ -3,8 +3,11 @@
 import { motion, AnimatePresence } from 'framer-motion';
 import { useState, useEffect, useCallback } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
+import { useRouter } from 'next/navigation'; // Hook para la redirección
 import styles from '@/styles/modals/GenericModal.module.css';
 import { useUser } from '@clerk/nextjs';
+
+// Importación de tarjetas de auditoría
 import Card1 from './Card1';
 import Card2 from './Card2';
 import Card3 from './Card3';
@@ -12,101 +15,101 @@ import Card4 from './Card4';
 import Card5 from './Card5';
 import Card6 from './Card6';
 
-// Define a type for the props that each card component should accept.
 type CardComponentProps = {
     onClose: () => void;
     onSkip: () => Promise<void>;
-    question: any; // Use a more specific type if possible, e.g., 'QuestionType'
+    question: string;
     questionsLeft: number;
 };
 
-// Define a type for the card components themselves.
 type CardComponentType = React.ComponentType<CardComponentProps>;
 
 const cards: CardComponentType[] = [Card1, Card2, Card3, Card4, Card5, Card6];
 const API_URL = '/api/daily-question';
 
-export default function FloatingButtom() {
+export default function FloatingButton() {
     const { darkMode } = useDarkMode();
     const { user, isLoaded } = useUser();
+    const router = useRouter(); // Inicializamos el router
+    
     const [questionsLeft, setQuestionsLeft] = useState(0);
     const [questionsStack, setQuestionsStack] = useState<string[]>([]);
     const [currentQuestion, setCurrentQuestion] = useState<string | null>(null);
     const [isCardVisible, setIsCardVisible] = useState(false);
-    
-    // Explicitly type the state variable to ensure it's a component that accepts our props.
+    const [isInCooldown, setIsInCooldown] = useState(false); // Estado para cooldown visual
     const [currentCardComponent, setCurrentCardComponent] = useState<CardComponentType | null>(null);
 
     const primaryPurple = '#5C2D91';
     const textColorLight = '#ffffff';
 
-    const fetchQuestion = useCallback(async () => {
-        if (!isLoaded || !user) {
-            return;
-        }
+    const fetchQuestions = useCallback(async () => {
+        if (!isLoaded || !user) return;
 
-        let url = `${API_URL}?userId=${user.id}`;
-        
         try {
-            const response = await fetch(url);
+            const response = await fetch(`${API_URL}?userId=${user.id}`);
             if (!response.ok) throw new Error('Error al cargar la pregunta.');
             
             const data = await response.json();
 
+            // Seteamos si está en cooldown basado en la respuesta stackable del backend
+            setIsInCooldown(!!data.cooldown);
+
             if (data.questions && data.questions.length > 0) {
-                // Lógica de persistencia con localStorage
                 const savedQuestion = localStorage.getItem('currentQuestion');
                 const savedCardIndex = localStorage.getItem('currentCardIndex');
                 
                 let questionToSet = data.questions[0];
                 let cardIndexToSet = Math.floor(Math.random() * cards.length);
-                let remainingCount = data.questions.length - 1;
+                let stackToSet = data.questions;
 
                 if (savedQuestion && data.questions.includes(savedQuestion) && savedCardIndex !== null) {
-                    // Si la pregunta guardada existe en la pila, la usamos y recuperamos el índice de la tarjeta
                     questionToSet = savedQuestion;
                     cardIndexToSet = parseInt(savedCardIndex, 10);
                     const questionIndex = data.questions.indexOf(savedQuestion);
-                    // Asegurarse de que el stack comience desde la pregunta guardada
-                    setQuestionsStack(data.questions.slice(questionIndex));
-                    remainingCount = data.questions.length - 1 - questionIndex;
+                    stackToSet = data.questions.slice(questionIndex);
                 } else {
-                    // Si no hay datos guardados o la pregunta ya no está, usamos la primera de la pila y generamos un nuevo índice
                     localStorage.setItem('currentQuestion', questionToSet);
                     localStorage.setItem('currentCardIndex', cardIndexToSet.toString());
-                    setQuestionsStack(data.questions);
                 }
 
+                setQuestionsStack(stackToSet);
                 setCurrentQuestion(questionToSet);
                 setCurrentCardComponent(() => cards[cardIndexToSet]);
-                setQuestionsLeft(remainingCount);
-
+                setQuestionsLeft(data.questions.length);
             } else {
                 setQuestionsStack([]);
                 setCurrentQuestion(null);
                 setQuestionsLeft(0);
                 setIsCardVisible(false);
-                // Limpiar localStorage si no hay preguntas pendientes
                 localStorage.removeItem('currentQuestion');
                 localStorage.removeItem('currentCardIndex');
             }
         } catch (error) {
-            console.error('Failed to fetch daily question:', error);
+            console.error('Failed to fetch daily questions:', error);
         }
     }, [isLoaded, user]);
 
     useEffect(() => {
-        if (isLoaded && user) {
-            fetchQuestion();
+        fetchQuestions();
+    }, [fetchQuestions]);
+
+    const handleHideCard = () => setIsCardVisible(false);
+
+    const handleNextQuestion = async (isSkip: boolean = false) => {
+        if (!user) return;
+
+        if (isSkip && currentQuestion) {
+            try {
+                await fetch(`${API_URL}/skip`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ userId: user.id, question: currentQuestion }),
+                });
+            } catch (error) {
+                console.error('❌ Error al notificar skip:', error);
+            }
         }
-    }, [isLoaded, user, fetchQuestion]);
 
-    const handleHideCard = () => {
-        setIsCardVisible(false);
-    };
-
-    const handleNextQuestion = async () => {
-        // Al pasar a la siguiente pregunta, eliminamos los datos de la pregunta actual del localStorage
         localStorage.removeItem('currentQuestion');
         localStorage.removeItem('currentCardIndex');
 
@@ -115,75 +118,68 @@ export default function FloatingButtom() {
         setQuestionsLeft(remainingQuestions.length);
         
         if (remainingQuestions.length > 0) {
-            setCurrentQuestion(remainingQuestions[0]);
-            const newCardIndex = Math.floor(Math.random() * cards.length);
-            setCurrentCardComponent(() => cards[newCardIndex]);
-            
-            // Guardamos la nueva pregunta y el nuevo índice en localStorage
-            localStorage.setItem('currentQuestion', remainingQuestions[0]);
-            localStorage.setItem('currentCardIndex', newCardIndex.toString());
+            const nextQ = remainingQuestions[0];
+            const newIndex = Math.floor(Math.random() * cards.length);
+            setCurrentQuestion(nextQ);
+            setCurrentCardComponent(() => cards[newIndex]);
+            localStorage.setItem('currentQuestion', nextQ);
+            localStorage.setItem('currentCardIndex', newIndex.toString());
         } else {
             setCurrentQuestion(null);
             setIsCardVisible(false);
+            fetchQuestions(); // Actualizar estado para activar cooldown si ya no hay más
         }
     };
 
     const handleButtonClick = () => {
         if (isCardVisible) {
             handleHideCard();
-        } else {
-            if (questionsLeft === 0 && !currentQuestion && questionsStack.length === 0) {
-                alert('¡Has completado todas las preguntas de hoy!');
-                return;
-            }
+        } else if (questionsLeft > 0) {
             setIsCardVisible(true); 
+        } else {
+            // REDIRECCIÓN: Si no hay preguntas, enviamos a la página de status
+            router.push('/dashboard/daily-status');
         }
     };
     
     const CardComponent = currentCardComponent || (() => null);
     
-    const allQuestionsAnswered = questionsLeft === 0 && !currentQuestion && questionsStack.length === 0;
-    
     return (
         <>
             <motion.button
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.5, delay: 0.5 }}
+                initial={{ opacity: 0, scale: 0.5 }}
+                animate={{ opacity: 1, scale: 1 }}
+                whileHover={{ scale: 1.1 }}
+                whileTap={{ scale: 0.9 }}
                 style={{
                     position: 'fixed',
                     bottom: '2rem',
                     right: '2rem',
-                    background: primaryPurple,
+                    background: isInCooldown ? '#2a2a2a' : primaryPurple,
                     color: textColorLight,
-                    padding: '1.2rem',
                     borderRadius: '50%',
-                    border: 'none',
-                    fontSize: '1.5rem',
-                    fontWeight: 600,
-                    cursor: allQuestionsAnswered ? 'not-allowed' : 'pointer',
-                    boxShadow: '0 8px 25px rgba(0,0,0,0.4)',
-                    transition: 'transform 0.2s ease, box-shadow 0.2s ease',
+                    border: isInCooldown ? '1px solid #444' : 'none',
+                    width: '60px',
+                    height: '60px',
+                    cursor: 'pointer',
+                    boxShadow: isInCooldown ? 'none' : '0 8px 25px rgba(0,0,0,0.4)',
                     zIndex: 100,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    width: '60px',
-                    height: '60px',
+                    fontSize: '1.5rem',
                 }}
                 onClick={handleButtonClick}
-                disabled={allQuestionsAnswered}
             >
                 <AnimatePresence mode="wait">
                     <motion.span
-                        key={isCardVisible ? "close" : "open"}
-                        initial={{ scale: 0, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        exit={{ scale: 0, opacity: 0 }}
+                        key={isCardVisible ? "close" : (isInCooldown ? "cooldown" : "open")}
+                        initial={{ rotate: -90, opacity: 0 }}
+                        animate={{ rotate: 0, opacity: 1 }}
+                        exit={{ rotate: 90, opacity: 0 }}
                         transition={{ duration: 0.2 }}
-                        style={{ position: 'absolute', display: 'flex' }}
                     >
-                        {isCardVisible ? '×' : '+'}
+                        {isCardVisible ? '×' : (isInCooldown ? '✅' : '+')}
                     </motion.span>
                 </AnimatePresence>
 
@@ -191,22 +187,20 @@ export default function FloatingButtom() {
                     <motion.div
                         initial={{ scale: 0 }}
                         animate={{ scale: 1 }}
-                        transition={{ type: 'spring', stiffness: 260, damping: 20, delay: 1 }}
                         style={{
                             position: 'absolute',
-                            top: '-8px',
-                            left: '-8px',
+                            top: '-5px',
+                            left: '-5px',
                             background: '#FF5722',
-                            color: '#ffffff',
+                            color: '#fff',
                             borderRadius: '50%',
                             width: '24px',
                             height: '24px',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            fontSize: '0.8rem',
-                            fontWeight: 700,
-                            boxShadow: '0 2px 10px rgba(0,0,0,0.2)',
+                            fontSize: '0.75rem',
+                            fontWeight: 'bold',
                         }}
                     >
                         {questionsLeft}
@@ -220,14 +214,14 @@ export default function FloatingButtom() {
                         {currentQuestion && (
                             <motion.div
                                 key={currentQuestion}
-                                initial={{ opacity: 0, scale: 0.8 }}
-                                animate={{ opacity: 1, scale: 1 }}
-                                exit={{ opacity: 0, scale: 0.8 }}
-                                transition={{ duration: 0.3 }}
+                                initial={{ opacity: 0, y: 50 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -50 }}
+                                transition={{ type: 'spring', damping: 25, stiffness: 200 }}
                             >
-                               <CardComponent 
+                                <CardComponent 
                                     onClose={handleHideCard} 
-                                    onSkip={handleNextQuestion} 
+                                    onSkip={() => handleNextQuestion(true)} 
                                     question={currentQuestion} 
                                     questionsLeft={questionsLeft} 
                                 />

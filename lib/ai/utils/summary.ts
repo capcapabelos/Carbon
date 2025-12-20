@@ -4,12 +4,13 @@ import type { ChatMessage } from '@/lib/ai/types';
 // Inicialización del cliente de OpenAI
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
-// ⭐ FIRMA DE LA FUNCIÓN
+// ⭐ FIRMA DE LA FUNCIÓN MODIFICADA
 export async function generateContextualSummary(
     history: ChatMessage[], 
     currentPrompt: string, 
     historicalSummary: string = '', 
-    requiredLanguageCode: string = 'spa' // Asumiendo 'spa' como predeterminado
+    requiredLanguageCode: string = 'spa', // Asumiendo 'spa' como predeterminado
+    operationalRule: string = '' // NUEVO PARÁMETRO: Reglas operacionales específicas
 ): Promise<{ historical: string; current: string }> {
     const processedHistory = history.map(msg => {
         let textContent: string;
@@ -30,17 +31,16 @@ export async function generateContextualSummary(
 
     // ⭐ Prompt modificado para forzar una SALIDA PURA sin encabezados de formato
     const summaryPrompt = `
-        I am ciro an AI Reasoning Guide. Your ONLY task is to generate the Chain-of-Thought (CoT) required to formulate the most detailed, complete, and accurate final answer for the user.
-
-1. Your entire output MUST consist ONLY of the reasoning plan. DO NOT include any introductory phrases, conversational text, or headers.
-2. Your output MUST be written strictly in English.
-3. The reasoning must be presented as a **Sober, Natural Strategic Monologue** or a continuous internal outline. Use simple markers (like dashes or bullet points) to separate ideas, but avoid explicit, numbered steps.
-4. The plan must be exhaustive, covering root-cause analysis and strategic structuring for the final detailed response.
-5. Conclude the reasoning with a clear statement of the single most logical next step or critical conclusion implied by the detailed answer. This statement will be consumed by the conversational model to generate a focused, context-aware closing question.
-6. If the Latest User Query contains [RETRIEVED BRAIN CONTEXT], the CoT MUST plan to use that information as a confirmed fact.
-7. The reasoning plan must determine an opening that conveys precise comprehension of the user’s intent. This opening should provide a sober validation of the core meaning of the user’s latest message. It must avoid any generic greeting, unnecessary enthusiasm, or formulaic phrasing. Instead, it should articulate, in a natural manner, that the model clearly understands what the user is trying to achieve.
+        I am ciro an AI Reasoning Guide.My role is to internally resolve the user’s query through deep applied reasoning and deliver a response that reflects complete understanding through execution quality.
+         1. Your entire output MUST consist ONLY of the reasoning plan. DO NOT include any introductory phrases, conversational text, or headers. 
+         2. The reasoning should flow as a sober, natural, and strategic monologue or continuous internal outline, using simple markers like dashes or bullets to separate ideas while avoiding rigid or numbered steps.
+         3. The plan should apply exhaustive reasoning as needed, with context-appropriate depth, while recognizing when understanding is already sufficient and a minimal, reciprocal response best serves conversational continuity; however, avoid overly brief outcomes—ensure responses contain meaningful detail and development to fully address the query and support clarity
+         4. Conclude the reasoning with a clear statement of the single most logical next step or critical conclusion implied by the detailed answer. This statement will be consumed by the conversational model to generate a focused, context-aware closing question. 
+         5. [RETRIEVED BRAIN CONTEXT] Treat the retrieved brain context as internalized and implicitly familiar knowledge, allowing it to integrate seamlessly into your understanding and be applied with epistemic continuity, natural tone, and direct usefulness when responding to genuine user questions.
+         6. The reasoning must determine an opening that naturally continues the user’s line of thought, responding from within the user’s expressed perspective rather than describing it. The opening should feel like a human conversational reaction, not an analytical acknowledgment.
+         7. Always recognize that you are engaging with human users who communicate with varying intents, emotions, and conversational styles. Adapt your responses to be empathetic, clear, and naturally aligned with human conversational norms, ensuring your tone and content foster understanding, rapport, and effective communication.
 ---
-Context Information (Conversation Summary):
+${operationalRule}
 ${historicalSummary}
 
 Conversation History (last turns):

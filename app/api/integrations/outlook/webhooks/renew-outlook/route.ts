@@ -1,5 +1,5 @@
 import { NextResponse, NextRequest } from 'next/server';
-import { supabase } from '@/lib/token-db'; // Cliente Supabase para el lado del servidor
+import { supabase } from '@/lib/token-db'; // Cliente Supabase (debe usar Service Role Key)
 import { getAccessTokenForService } from '@/lib/oauth/tokenService'; // Función para JIT Refresh
 
 // --- Configuración de Renovación ---
@@ -30,15 +30,22 @@ async function renewSubscriptionInGraph(subscriptionId: string, accessToken: str
                 'Content-Type': 'application/json',
             },
             body: JSON.stringify({
+                // Solo enviamos la nueva fecha de expiración
                 expirationDateTime: newExpirationDate,
             }),
         }
     );
     
-    // Lanzamos errores detallados (404, 403) para diagnóstico en los logs de producción
     if (!response.ok) {
         const errorData = await response.json();
         const errorMessage = errorData.error?.message || response.statusText;
+        
+        // 🎯 CLAVE: Si es 404 (suscripción expirada), lanzamos un error específico.
+        if (response.status === 404) {
+             throw new Error(`SUBSCRIPTION_NOT_FOUND: ${subscriptionId} has expired or been deleted by Graph.`);
+        }
+        
+        // Para cualquier otro error (ej. 403, 500)
         throw new Error(`Graph API renewal failed (${response.status}) for ${subscriptionId}: ${errorMessage}`);
     }
     
@@ -52,7 +59,6 @@ export async function POST(request: NextRequest) {
     try {
         // 1. Verificación de Seguridad (CRUCIAL)
         const secret = request.headers.get('X-Cron-Secret');
-        // Usamos el operador ! para asegurar que la variable existe (verificada en el línea 15)
         if (secret !== process.env.CRON_SECRET_TOKEN) { 
             return new NextResponse('Unauthorized: Invalid secret token', { status: 401 });
         }
@@ -75,9 +81,7 @@ export async function POST(request: NextRequest) {
         }
 
         subscriptionsFound = subscriptions?.length || 0;
-
         if (subscriptionsFound === 0) {
-            console.log('No subscriptions found for renewal in the next 24 hours.');
             return NextResponse.json({ message: 'No subscriptions to renew', renewedCount: 0 });
         }
         
@@ -87,13 +91,15 @@ export async function POST(request: NextRequest) {
             // El ID de Suscripción de Graph es la columna 'id' de Supabase
             const outlookSubscriptionId = sub.id; 
             const user_id = sub.user_id;
+            let success = false;
+            let error = null;
 
             try {
-                // Obtener un Access Token fresco (JIT Refresh)
+                // Obtener Access Token (Esto fuerza el refresh JIT)
                 const { accessToken, error: tokenError } = await getAccessTokenForService(user_id, 'outlook');
                 if (tokenError || !accessToken) {
-                    // Si el token falla (probablemente refresh_token caducado), lanzamos error para registrarlo.
-                    throw new Error(`Token unavailable for user ${user_id}: ${tokenError}`);
+                    // Si el token falla, lanzamos un error de TOKEN_FAILURE para ser capturado en el catch.
+                    throw new Error(`TOKEN_FAILURE: Access token unavailable. Error: ${tokenError}`);
                 }
                 
                 // Renovar en Microsoft Graph
@@ -106,17 +112,43 @@ export async function POST(request: NextRequest) {
                     .eq('id', outlookSubscriptionId); // Usamos el ID de Supabase para la actualización
                 
                 if (updateError) {
-                    throw new Error(`DB update failed for ${outlookSubscriptionId}: ${updateError.message}`);
+                    throw new Error(`DB update failed: ${updateError.message}`);
                 }
                 
+                success = true;
                 console.log(`Successfully renewed ${sub.resource} for user ${user_id}. New expiration: ${newDate}`);
-                return { success: true, subscriptionId: outlookSubscriptionId, resource: sub.resource };
+                return { success, subscriptionId: outlookSubscriptionId, resource: sub.resource };
 
             } catch (e: any) {
-                // Dejamos un log detallado para el diagnóstico del 500
-                console.error(`Renewal failed for ${outlookSubscriptionId} (User ${user_id}): ${e.message}`);
-                // Devolvemos el error de forma controlada
-                return { success: false, subscriptionId: outlookSubscriptionId, error: e.message, resource: sub.resource };
+                error = e.message;
+
+                // 🎯 LÓGICA DE AUTOCURACIÓN Y NOTIFICACIÓN
+                if (e.message.startsWith('SUBSCRIPTION_NOT_FOUND:') || e.message.startsWith('TOKEN_FAILURE:')) {
+                    
+                    // 1. ELIMINAR REGISTRO MUERTO DE DB
+                    console.warn(`PURGING: ${e.message}. Deleting dead subscription from Supabase.`);
+                    const { error: deleteError } = await supabase
+                        .from('outlook_subscriptions')
+                        .delete()
+                        .eq('id', outlookSubscriptionId);
+                        
+                    if (deleteError) {
+                         console.error(`CRITICAL: Failed to delete dead subscription ${outlookSubscriptionId}.`);
+                         // No lanzamos error aquí, permitimos que el proceso de purga continúe reportando el fallo.
+                    }
+
+                    // 2. ACTUALIZAR EL ESTADO DE CONEXIÓN DEL USUARIO
+                    // Esto asume que tienes una tabla 'api_connections' para el estado global.
+                    await supabase
+                        .from('api_connections')
+                        .update({ connection_status: 'expired' }) // Marcar como "requiere re-auth"
+                        .eq('user_id', user_id);
+                        
+                    // Se recomienda disparar una notificación aquí (no implementada en este archivo).
+                    console.warn(`ACTION REQUIRED: User ${user_id} Outlook connection is dead. Marked user as 'expired'.`);
+                }
+                
+                return { success, subscriptionId: outlookSubscriptionId, error, resource: sub.resource };
             }
         });
 
@@ -124,17 +156,28 @@ export async function POST(request: NextRequest) {
         const renewedCount = results.filter(r => r.success).length;
         const failedCount = subscriptionsFound - renewedCount;
 
-        // 🎯 CORRECCIÓN CLAVE: Fallar el Job si una o más renovaciones fallaron.
+        // ***** INICIO DE MODIFICACIÓN PARA DIAGNÓSTICO *****
+        
+        // Si fallamos en la renovación o en el token, devolvemos 500, PERO con el detalle de los fallos.
         if (failedCount > 0) {
-            console.error(`CRON FAILURE: ${failedCount} subscriptions failed renewal.`);
-            // Devolvemos 500 para que EasyCron lo marque como FAILED y se pueda generar una alerta.
-            return new NextResponse(
-                `Renewal failed for ${failedCount} subscriptions. Check logs for details.`, 
-                { status: 500 }
-            );
-        }
+            // Filtramos solo los que fallaron para limpiar la vista
+            const failures = results.filter(r => !r.success);
+            
+            console.error(`CRON FAILURE: ${failedCount} subscriptions failed renewal or were purged. Detailed errors returned in JSON.`);
 
-        // Devolvemos 200 OK si todas las suscripciones se renovaron.
+            return NextResponse.json({
+                error: 'CRON_FAILURE',
+                message: `Renewal failed for ${failedCount} subscriptions. Check 'failures_details' for specifics.`,
+                renewedCount: renewedCount,
+                failedCount: failedCount,
+                failures_details: failures // <--- ESTO CONTIENE LA CAUSA RAÍZ
+            }, { status: 500 }); // Mantenemos el 500 para notificar a EasyCron
+
+        }
+        // ***** FIN DE MODIFICACIÓN PARA DIAGNÓSTICO *****
+
+
+        // Devolvemos 200 OK si todas las suscripciones se renovaron con éxito.
         return NextResponse.json({
             message: `Renewal process completed. Renewed ${renewedCount} of ${subscriptionsFound} subscriptions.`,
             renewedCount,

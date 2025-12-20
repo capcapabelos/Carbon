@@ -35,10 +35,10 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
 
   const thaliaPhrase = useMemo(randomThaliaPhrase, []);
 
-  // Define los colores para el gradiente interno
-  const startGradientColor = '#B7F0E8'; // Un turquesa muy claro
-  const midGradientColor = '#D5F5F0'; // Un color aún más claro para la transición
-  const endCardColor = darkMode ? '#1A1A1A' : '#ffffff'; // Color del fondo del card (blanco o negro)
+  // Colores turquesas para el gradiente interno
+  const startGradientColor = '#B7F0E8'; 
+  const midGradientColor = '#D5F5F0'; 
+  const endCardColor = darkMode ? '#1A1A1A' : '#ffffff';
 
   const textColor = darkMode ? '#ffffff' : '#222222';
   const inputBackground = darkMode ? '#222222' : '#f0f0f0';
@@ -46,52 +46,50 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
   const saveButtonColor = darkMode ? '#5C2D91' : '#1E88E5';
 
   const handleSave = async () => {
-    // ... (rest of your existing code for handleSave)
     if (!user || !user.id) {
         alert('Error: No se encontró el usuario. No se puede guardar.');
         return;
-      }
-      if (!answer.trim()) {
+    }
+    if (!answer.trim()) {
         onSkip();
         return;
-      }
+    }
 
-      setIsLoading(true);
-      setIsSuccess(false);
+    setIsLoading(true);
+    setIsSuccess(false);
 
-      try {
+    try {
         const payload = {
-          userId: user.id,
-          storeKey: 'purple',
-          question: question,
-          answer: answer.trim(),
+            userId: user.id,
+            question: question, // La pregunta original que está en la DB como pending
+            answer: answer.trim(),
         };
 
+        // IMPORTANTE: Cambiamos /api/brain por el nuevo orquestador proactivo
         const response = await fetch('/api/brain-processor', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
         });
 
         if (!response.ok) {
-          throw new Error(`HTTP error! status: ${response.status}`);
+            throw new Error(`HTTP error! status: ${response.status}`);
         }
 
         setIsLoading(false);
         setIsSuccess(true);
-
+        
         setTimeout(() => {
-          onSkip();
+            onSkip(); // Avanza a la siguiente pregunta
         }, 1000);
 
-      } catch (error) {
-        console.error('Error al guardar la respuesta:', error);
+    } catch (error) {
+        console.error('Error al procesar la respuesta con destilación:', error);
         setIsLoading(false);
-        alert('Hubo un error al guardar la respuesta. Inténtalo de nuevo.');
-        onSkip();
-      }
+        alert('Hubo un error al procesar tu respuesta. Inténtalo de nuevo.');
+    }
   };
-
+  
   return (
     <motion.div
       initial={{ opacity: 0, scale: 0.8 }}
@@ -100,27 +98,24 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
       transition={{ duration: 0.3 }}
       className={styles.modalContent}
       style={{
-        // === SOLUCIÓN APLICADA AQUÍ ===
-        // Si no es modo oscuro, el fondo del padre es transparente para ver el gradiente.
-        // Si es modo oscuro, usa el color sólido oscuro.
         background: darkMode ? endCardColor : 'transparent', 
         color: textColor,
         padding: '2rem',
-        paddingTop: '6rem',
+        paddingTop: '5rem', // Ajustado para dar aire al scroll
         borderRadius: '1rem',
         boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
-        width: '90%',
+        width: '95%',
         maxWidth: '600px',
+        maxHeight: '90vh', // Evita que el modal se salga de la pantalla
         textAlign: 'center',
         border: darkMode ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(0,0,0,0.1)',
         display: 'flex',
         flexDirection: 'column',
-        gap: '1.5rem',
+        gap: '1.2rem',
         position: 'relative',
-        overflow: 'hidden' // Oculta el desbordamiento
+        overflow: 'hidden' 
       }}
     >
-      {/* Nueva capa para el gradiente con animación de entrada */}
       {!darkMode && (
         <motion.div
           initial={{ opacity: 0, y: '-100%' }}
@@ -132,7 +127,6 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
             left: 0,
             width: '100%',
             height: '100%',
-            // El gradiente va del color inicial hasta el color final del card (blanco en modo claro)
             background: `linear-gradient(to bottom, ${startGradientColor} 0%, ${midGradientColor} 10%, ${endCardColor} 30%)`,
             zIndex: -1,
             borderRadius: '1rem',
@@ -140,8 +134,8 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
         />
       )}
 
-      {/* Contenido del card */}
-      <div style={{ position: 'absolute', top: '1rem', left: '1rem', right: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      {/* Cabecera con Close y Contador */}
+      <div style={{ position: 'absolute', top: '1rem', left: '1rem', right: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', zIndex: 10 }}>
         <button
           onClick={onClose}
           style={{
@@ -154,20 +148,35 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
         >
           <XCircle size={24} />
         </button>
-        <span style={{ color: textColor, opacity: 0.7, fontSize: '0.9rem' }}>{questionsLeft} left</span>
+        <span style={{ color: textColor, opacity: 0.7, fontSize: '0.9rem', fontWeight: 600 }}>{questionsLeft} left</span>
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.25rem' }}>
-        <div style={{ width: '2rem', height: '2rem' }}>
-          <ImageNext src="/avatars/turquesacortado.png" alt="Thalía Icon" width={32} height={32} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+      {/* Avatar e Identidad */}
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.25rem', flexShrink: 0 }}>
+        <div style={{ width: '2.5rem', height: '2.5rem' }}>
+          <ImageNext src="/avatars/turquesacortado.png" alt="Mara Icon" width={40} height={40} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
         </div>
-        <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'inherit', opacity: 0.9 }}>
+        <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'inherit', opacity: 0.9 }}>
           {thaliaPhrase}
         </div>
       </div>
 
-      <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-        <p style={{ fontStyle: 'italic', fontSize: '1.1rem' }}>
+      {/* CONTENEDOR CON SCROLL PARA LA PREGUNTA/IDEA LARGA */}
+      <div style={{ 
+        flexGrow: 1, 
+        overflowY: 'auto', 
+        padding: '0.5rem',
+        maxHeight: '280px', // Limita el crecimiento del texto
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: question.length > 150 ? 'flex-start' : 'center'
+      }} className="custom-scrollbar">
+        <p style={{ 
+            fontStyle: 'italic', 
+            fontSize: '1.05rem', 
+            lineHeight: '1.5',
+            margin: 0 
+        }}>
           {question}
         </p>
       </div>
@@ -175,8 +184,8 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
       <textarea
         value={answer}
         onChange={(e) => setAnswer(e.target.value)}
-        placeholder="Answer here"
-        rows={6}
+        placeholder="Escribe tu respuesta..."
+        rows={4}
         disabled={isLoading || isSuccess}
         style={{
           width: '100%',
@@ -185,12 +194,14 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
           border: inputBorder,
           background: inputBackground,
           color: textColor,
-          resize: 'vertical',
+          resize: 'none',
           fontSize: '1rem',
+          flexShrink: 0
         }}
       />
 
-      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '1rem', marginTop: '1rem', minHeight: '46px' }}>
+      {/* Área de Botones fija al final */}
+      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '0.8rem', flexShrink: 0 }}>
         <AnimatePresence mode="wait" initial={false}>
           {isLoading && (
             <motion.div
@@ -198,14 +209,7 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                minWidth: '120px',
-                height: '46px',
-              }}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '46px' }}
             >
               <FidgetSpinner size={24} color={darkMode ? '#ffffff' : '#222222'} />
             </motion.div>
@@ -215,59 +219,49 @@ export default function Card5({ onClose, onSkip, question, questionsLeft }: Card
               key="checkmark"
               initial={{ opacity: 0, scale: 0.8 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                minWidth: '120px',
-                height: '46px',
-              }}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '46px' }}
             >
-              <CheckCircle2 size={24} color="#4CAF50" />
+              <CheckCircle2 size={28} color="#4CAF50" />
             </motion.div>
           )}
           {!isLoading && !isSuccess && (
             <motion.button
               key="button"
               onClick={handleSave}
-              initial={{ opacity: 0, scale: 0.8 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.8 }}
-              transition={{ duration: 0.15 }}
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.98 }}
               style={{
-                padding: '0.75rem 1.5rem',
+                padding: '0.8rem 1.5rem',
                 background: saveButtonColor,
                 color: '#ffffff',
                 border: 'none',
-                borderRadius: '0.5rem',
+                borderRadius: '0.6rem',
                 cursor: 'pointer',
-                transition: 'background 0.2s',
-                minWidth: '120px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
+                fontSize: '1rem',
+                fontWeight: 600,
+                height: '46px'
               }}
             >
-              Save
+              Guardar
             </motion.button>
           )}
         </AnimatePresence>
+        
         <button
           onClick={onSkip}
           disabled={isLoading || isSuccess}
           style={{
-            padding: '0.75rem 1.5rem',
+            padding: '0.5rem',
             background: 'transparent',
             color: textColor,
             border: 'none',
-            borderRadius: '0.5rem',
+            fontSize: '0.9rem',
+            opacity: 0.7,
             cursor: (isLoading || isSuccess) ? 'not-allowed' : 'pointer',
-            transition: 'background 0.2s',
+            textDecoration: 'underline'
           }}
         >
-          Skip question
+          Saltar pregunta
         </button>
       </div>
     </motion.div>

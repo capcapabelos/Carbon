@@ -13,23 +13,23 @@ interface CiroIntentResult {
 // 🎯 CAMBIO 1: La función de clasificación ahora acepta el contexto proactivo
 async function classifyIntentWithAI(prompt: string, outlookContext: string): Promise<CiroIntent> {
     // ⭐ MODIFICACIÓN CLAVE EN EL PROMPT: Inyectamos el contexto de Outlook y las nuevas reglas.
-    const classificationPrompt = `
-        Analyze the following user query, which may be in any language (English, Spanish, Russian, etc.), AND the provided Outlook Context. Classify the overall intent into one of the three categories below.
+   const classificationPrompt = `
+Classify the user's intent for routing.
 
-        Categories:
-        1. 'tool_call': The user wants an action to be performed, such as sending an email, uploading a file, generating a post, Generate structured output, verify connection, accessing real-time or external information (e.g., Google search), or listing data that requires a defined function.
-        2. 'fast_question': The user has a simple, direct question that does not require complex analysis, context, or external knowledge (e.g., greetings, simple definitions, quick facts).
-        3. 'context_question': The user has a complex, ambiguous, or analytical question, or a request that requires gathering context from the history, knowledge base, or detailed, elaborated reasoning. 
+Categories:
+- tool_call: The request likely requires using an external application or integration (Meta, Shopify, Notion, Gmail, Calendar, databases, APIs, image requests), or fetching real-time or live information.
+- fast_question: The assistant can fully respond on its own, even if it is an instruction or action (write, translate, explain, summarize, generate ideas).
+- context_question: Requires deeper reasoning, clarification, or context from prior information.
 
-        Respond **ONLY** with the category name (tool_call, fast_question, or context_question), with no explanations or additional text.
+Rule:
+- If no external app or real-world system is needed → fast_question.
+- Use tool_call ONLY if an integration is likely needed.
 
-        --- OUTLOOK CONTEXT ---
-        ${outlookContext}
-        -----------------------
+Respond ONLY with: tool_call, fast_question, or context_question.
 
-        User Query: "${prompt}"
-        Classification:
-    `;
+User query: "${prompt}"
+Intent:
+`;
 
     try {
         // Se asume que askCoreAI está importado correctamente en este archivo

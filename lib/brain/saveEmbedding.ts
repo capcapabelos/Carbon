@@ -2,33 +2,32 @@
 
 import OpenAI from 'openai';
 import { splitIntoChunks } from './splitIntoChunks';
-import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que esta ruta sea correcta para tu supabaseAdmin
-import { v4 as uuidv4 } from 'uuid'; // ✅ Añadido: Importa uuid para generar IDs únicos
+import supabaseAdmin from '@/lib/db/client'; 
+import { v4 as uuidv4 } from 'uuid'; 
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY!,
 });
 
-// ⭐⭐⭐ MODIFICACIÓN QUIRÚRGICA ⭐⭐⭐
 type EmbeddingInput = {
   userId: string;
   assistantId: string;
   content: string;
-  documentId: string; // Sigue siendo string, pero ahora se espera que sea un UUID para compatibilidad
-  type?: 'text' | 'link' | 'file' | 'tool_definition' | string; // ✅ Añadido: 'tool_definition' y `string` para flexibilidad
+  documentId: string; 
+  type?: 'text' | 'link' | 'file' | 'tool_definition' | string;
   folder?: string | null;
   source?: string | null;
   category?: string | null;
-  metadata?: Record<string, any>; // ✅ Añadido: Campo opcional para metadata
+  metadata?: Record<string, any>;
 };
 
-// Función para generar embeddings
 export async function generateEmbeddings(text: string): Promise<number[]> {
-  console.log(`🧩 Generando embedding para chunk:\n`, text.slice(0, 80) + '...');
+  // Limpieza básica del texto para mejorar la calidad del vector
+  const cleanText = text.replace(/\n/g, ' ');
   
   const embeddingRes = await openai.embeddings.create({
-    model: 'text-embedding-3-small', // Usa el modelo con el que indexas tu brain
-    input: text,
+    model: 'text-embedding-3-small',
+    input: cleanText,
   });
 
   return embeddingRes.data[0].embedding;
@@ -43,55 +42,51 @@ export async function saveBrainEmbedding({
   folder = null,
   source = null,
   category = null,
-  metadata = {}, // ✅ Añadido: metadata con valor por defecto vacío
+  metadata = {},
 }: EmbeddingInput) {
   if (!content || content.length < 10) {
-    console.warn('⚠️ No se puede generar embedding: Contenido es muy corto o vacío.');
+    console.warn('⚠️ Contenido insuficiente para indexación.');
     return;
   }
 
   try {
-    const chunks = splitIntoChunks(content); // splitIntoChunks debe estar definido o importado
+    const chunks = splitIntoChunks(content);
+    const rowsToInsert = [];
 
+    // Generamos todos los vectores (podrías usar Promise.all si el rate limit de OpenAI lo permite)
     for (const chunk of chunks) {
-      console.log(`🧩 Embedding para chunk:\n`, chunk.slice(0, 80) + '...');
-      
       const vector = await generateEmbeddings(chunk);
-
-      const { data, error } = await supabaseAdmin
-        .from('brain_embeddings')
-        .insert([
-          {
-            user_id: userId,
-            assistant_id: assistantId,
-            content: chunk,
-            embedding: vector,
-            type: type,
-            folder_id: folder,
-            source: source,
-            category: category,
-            document_id: documentId, // Será el UUID generado por indexToolsForSearch
-            created_at: new Date().toISOString(),
-            metadata: metadata, // ✅ CRÍTICO: Pasa el objeto metadata aquí
-          },
-        ])
-        .select();
-
-      if (error) {
-        console.error('❌ Error saving embedding to Supabase DB:', error);
-        throw new Error(`Failed to save embedding: ${error.message}`);
-      }
-
-      console.log('✅ Embedding guardado en Supabase DB:', data);
+      
+      rowsToInsert.push({
+        user_id: userId,
+        assistant_id: assistantId,
+        content: chunk,
+        embedding: vector,
+        type: type,
+        folder_id: folder,
+        source: source,
+        category: category,
+        document_id: documentId,
+        created_at: new Date().toISOString(),
+        metadata: metadata,
+      });
     }
 
-    console.log(`✅ ${chunks.length} embedding(s) guardados para ${assistantId}`);
+    // ✅ Inserción eficiente en lote (Bulk Insert)
+    const { data, error } = await supabaseAdmin
+      .from('brain_embeddings')
+      .insert(rowsToInsert)
+      .select('id');
+
+    if (error) {
+      throw new Error(`Error en Supabase: ${error.message}`);
+    }
+
+    console.log(`✅ Éxito: ${data.length} fragmentos indexados para el documento ${documentId}`);
+    return data;
+
   } catch (err: any) {
-    console.error('🧠 Error generating or saving embedding:', err);
-    throw err; // Relanza el error para que la ruta POST pueda manejarlo
+    console.error('🧠 Error crítico en saveBrainEmbedding:', err.message);
+    throw err;
   }
 }
-
-// Asumo que splitIntoChunks está definido en este archivo o importado.
-// Ejemplo:
-// export function splitIntoChunks(text: string, chunkSize = 500): string[] { /* ... */ }
