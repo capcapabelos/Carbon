@@ -9,6 +9,7 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ success: false, error: 'Missing required fields' }, { status: 400 });
         }
 
+        // 1. Llamada al procesador LLM (el segundo código que me pasaste)
         const llmProcessorResponse = await fetch(`${req.nextUrl.origin}/api/brain-processor/llm`, {
             method: 'POST',
             headers: {
@@ -27,52 +28,51 @@ export async function POST(req: NextRequest) {
         const processedContent = llmProcessorData.processedContent;
         const titleContent = processedContent.slice(0, 50);
 
-        // ⭐ Lógica principal: Actualizar la pregunta pendiente por su contenido y userId
-        console.log(`🔍 Intentando actualizar la pregunta con el contenido: "${question.slice(0, 30)}..." para el usuario ${userId}`);
-        
-        const { data, error: updateError } = await supabaseAdmin
+        // 2. ⭐ LIMPIEZA: Eliminar la pregunta de la cola de "pendientes"
+        // Esto es vital para que el generador no la vuelva a ver.
+        console.log(`🧹 Eliminando pregunta pendiente para el usuario ${userId}`);
+        const { error: deleteError } = await supabaseAdmin
             .from('brain_items')
-            .update({
-                type: 'daily_question_answer',
-                title: `Respuesta a la pregunta: ${titleContent}...`, 
-                content: processedContent,
-                source: 'daily_questions', 
-                store_key: 'blue', // ✅ Añadido para guardar en la store 'blue'
-            })
+            .delete()
             .eq('user_id', userId)
             .eq('content', question)
-            .select();
+            .eq('source', 'daily_questions_pending');
 
-        if (updateError) {
-            console.error('❌ Error al actualizar la pregunta pendiente:', updateError);
-            // Si la actualización falla, creamos un nuevo registro como respaldo
-            const { data: insertData, error: insertError } = await supabaseAdmin
-                .from('brain_items')
-                .insert([
-                    {
-                        user_id: userId,
-                        type: 'daily_question_answer',
-                        title: `Respuesta a la pregunta: ${titleContent}...`,
-                        content: processedContent,
-                        source: 'daily_questions',
-                        store_key: 'blue', // ✅ Añadido para guardar en la store 'blue'
-                    },
-                ])
-                .select();
-
-            if (insertError) {
-                console.error('❌ Error al insertar el registro de respaldo:', insertError);
-                return NextResponse.json({ success: false, error: 'Failed to process answer.' }, { status: 500 });
-            }
-            console.log('✅ Se creó un nuevo registro de respaldo, la actualización falló.');
-        } else {
-            console.log('✅ Pregunta pendiente actualizada con éxito. Registros actualizados:', data);
+        if (deleteError) {
+            console.error('⚠️ Error al eliminar la pendiente (posiblemente no se encontró):', deleteError);
+            // No bloqueamos el proceso, intentamos seguir para no perder la respuesta del usuario
         }
 
-        return NextResponse.json({ success: true, message: 'Answer received and processed successfully.' });
+        // 3. ⭐ INSERCIÓN: Guardar el nuevo conocimiento consolidado
+        // Al usar .insert garantizamos un registro limpio con el timestamp de ahora
+        const { data: insertData, error: insertError } = await supabaseAdmin
+            .from('brain_items')
+            .insert([
+                {
+                    user_id: userId,
+                    type: 'daily_question_answer',
+                    title: `Respuesta: ${titleContent}...`,
+                    content: processedContent,
+                    source: 'daily_questions', // Origen: Conocimiento consolidado
+                    store_key: 'blue',
+                },
+            ])
+            .select();
+
+        if (insertError) {
+            console.error('❌ Error al insertar el conocimiento:', insertError);
+            return NextResponse.json({ success: false, error: 'Failed to save processed answer.' }, { status: 500 });
+        }
+
+        console.log('✅ Conocimiento guardado y pendiente eliminada con éxito.');
+
+        return NextResponse.json({ 
+            success: true, 
+            message: 'Answer received, processed, and queue cleaned.' 
+        });
 
     } catch (error) {
-        console.error('❌ Error en el endpoint de procesamiento del brain:', error);
-        return NextResponse.json({ success: false, error: 'Failed to process the answer.' }, { status: 500 });
+        console.error('❌ Error en el endpoint de procesamiento:', error);
+        return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });
     }
 }

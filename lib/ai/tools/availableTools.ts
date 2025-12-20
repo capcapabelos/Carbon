@@ -582,7 +582,7 @@ export const uploadGoogleDriveFileTool: Tool = { // ✅
   }
 };
 
-export const listGoogleDriveFilesTool: Tool = {
+export const listGoogleDriveFilesTool: Tool = { // ✅
   type: "function",
   function: {
     name: "listGoogleDriveFiles",
@@ -615,7 +615,7 @@ export const listGoogleDriveFilesTool: Tool = {
 };
 
 // Drive: 3. Compartir Archivo
-export const shareGoogleDriveFileTool: Tool = {
+export const shareGoogleDriveFileTool: Tool = { // ✅
   type: "function",
   function: {
     name: "shareGoogleDriveFile",
@@ -644,7 +644,7 @@ export const shareGoogleDriveFileTool: Tool = {
 };
 
 // Drive: 4. Crear Carpeta
-export const createGoogleDriveFolderTool: Tool = {
+export const createGoogleDriveFolderTool: Tool = { // ✅
   type: "function",
   function: {
     name: "createGoogleDriveFolder",
@@ -2397,7 +2397,7 @@ export const allAvailableTools: Tool[] = [
   profitLossCalculatorTool,  
   roiCalculatorTool,   
   salesForecasterTool,  
-  internetSearchTool, //❌ ❌
+  internetSearchTool, // ✅
   sendOutlookEmailTool,       // ✅ 
   createOutlookCalendarEventTool, // ✅ 
   listOutlookEmailsTool,      // ✅ 

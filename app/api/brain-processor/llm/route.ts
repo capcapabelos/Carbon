@@ -26,6 +26,7 @@ Salida deseada:`;
             model: 'gpt-4o',
             messages: [{ role: 'user', content: prompt }],
             max_tokens: 500,
+            temperature: 0.3,
         });
 
         const processedContent = response.choices[0].message.content?.trim() || null;

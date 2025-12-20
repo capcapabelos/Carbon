@@ -1,17 +1,10 @@
-// app/api/brain/stats/route.ts
 import { NextResponse } from 'next/server';
-// CAMBIO: Importamos supabaseAdmin en lugar de pool
 import supabaseAdmin from '@/lib/db/client';
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const storeKey = searchParams.get('storeKey');
   const userId = searchParams.get('userId');
-
-  // ¡¡ADVERTENCIA DE SEGURIDAD!!
-  // Obtener el userId directamente del cliente sin validación del lado del servidor
-  // es INSEGURO. Un usuario malintencionado podría manipular este ID.
-  // Se recomienda encarecidamente usar el middleware de Clerk para proteger esta ruta.
 
   if (!userId) {
     return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
@@ -22,42 +15,38 @@ export async function GET(req: Request) {
   }
 
   try {
-    // CAMBIO CLAVE: Migración de pool.query a supabaseAdmin
-    // Supabase no usa client.connect()/release() de la misma manera;
-    // las operaciones son directas sobre el cliente.
+    // CAMBIO MAESTRO: Usamos .in() para incluir todos los tipos de texto posibles
+    // Esto sumará tanto los textos normales como las preguntas/respuestas de auditoría.
     const [textResult, linkResult, fileResult] = await Promise.all([
       supabaseAdmin
         .from('brain_items')
-        .select('count', { count: 'exact' }) // Usar count: 'exact' para obtener el conteo total
+        .select('count', { count: 'exact', head: true })
         .eq('user_id', userId)
         .eq('store_key', storeKey)
-        .eq('type', 'text'),
+        // Buscamos cualquier variante de texto o auditoría
+        .or('type.eq.text,type.ilike.%daily_question%'), 
+      
       supabaseAdmin
         .from('brain_items')
-        .select('count', { count: 'exact' })
+        .select('count', { count: 'exact', head: true })
         .eq('user_id', userId)
         .eq('store_key', storeKey)
         .eq('type', 'link'),
+      
       supabaseAdmin
         .from('brain_items')
-        .select('count', { count: 'exact' })
+        .select('count', { count: 'exact', head: true })
         .eq('user_id', userId)
         .eq('store_key', storeKey)
         .eq('type', 'file'),
     ]);
 
-    // Extraer los conteos de los resultados de Supabase
-    const textCount = textResult.count !== null ? textResult.count : 0;
-    const linkCount = linkResult.count !== null ? linkResult.count : 0;
-    const fileCount = fileResult.count !== null ? fileResult.count : 0;
+    const textCount = textResult.count ?? 0;
+    const linkCount = linkResult.count ?? 0;
+    const fileCount = fileResult.count ?? 0;
 
-    // Manejo de errores para cada promesa
-    if (textResult.error) console.error('Error fetching text count:', textResult.error);
-    if (linkResult.error) console.error('Error fetching link count:', linkResult.error);
-    if (fileResult.error) console.error('Error fetching file count:', fileResult.error);
-    
-    // Si alguna de las consultas tiene un error, podrías decidir devolver un error 500
     if (textResult.error || linkResult.error || fileResult.error) {
+        console.error('❌ Error en conteo:', { text: textResult.error, link: linkResult.error, file: fileResult.error });
         return NextResponse.json({ error: 'Failed to fetch some counts' }, { status: 500 });
     }
 

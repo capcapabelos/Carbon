@@ -1,4 +1,3 @@
-// components/dashboard/StorelyBrainPage.tsx (assuming this is your path)
 'use client';
 
 import Image from 'next/image';
@@ -10,7 +9,8 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useKnowledgeStats } from '@/hooks/useKnowledgeStats';
 import { useUser } from '@clerk/nextjs';
 import { useWindowWidth } from '@/hooks/useWindowWidth'; // Import the new hook
-import FloatingButtom from '@/components/dashboard/answers/buttom'; // Importamos el nuevo componente del botón flotante
+import FloatingButtom from '@/components/dashboard/answers/buttom'; // Importamos el componente del botón flotante original
+import ProactiveButton from '@/components/dashboard/answers/ProactiveButton'; // Importamos el nuevo botón de ideas proactivas
 
 export default function StorelyBrainPage() {
   const { darkMode } = useDarkMode();
@@ -24,26 +24,25 @@ export default function StorelyBrainPage() {
 
   // Define breakpoints
   const isTabletOrLarger = windowWidth >= 768;
-  // const isDesktopOrLarger = windowWidth >= 1024; // Not explicitly used for conditional rendering in the current style logic, but good to have
 
-  // @ts-ignore is used because `useKnowledgeStats` might not have its types fully aligned
-  // with a direct expectation of `user.id` always being non-null without a stricter check.
-  // In a real app, you'd ensure `userId` is `string | undefined` and handle `undefined`.
+  // @ts-ignore
   const { stats, refetch } = useKnowledgeStats(activeCard, user?.id);
 
   // Colores ajustados para mayor pulcritud y serenidad
-  const backgroundColor = darkMode ? '#1A1A1A' : '#fcfbfc'; // Gris oscuro suave / Blanco roto
-  const primaryPurple = '#5C2D91'; // Púrpura ligeramente más suave
-  const primaryBlue = '#1E88E5'; // Azul cobalto
+  const backgroundColor = darkMode ? '#1A1A1A' : '#fcfbfc';
+  const primaryPurple = '#5C2D91';
+  const primaryBlue = '#1E88E5';
   const textColorLight = '#ffffff';
-  const textColorDark = '#222222'; // Gris muy oscuro para modo claro en títulos
+  const textColorDark = '#222222';
+
+  // Determinamos el color del botón principal basado en la tarjeta activa, similar a Card5
+  const actionButtonColor = activeCard === 'purple' ? primaryPurple : primaryBlue;
 
   const handleToggle = (card: 'purple' | 'blue') => {
     setActiveCard(card);
-    setIsMobileMenuOpen(false); // Close menu on selection
+    setIsMobileMenuOpen(false);
   };
 
-  // The loading and user not found states are crucial for a smooth UX
   if (!isLoaded) {
     return (
       <motion.div
@@ -60,7 +59,7 @@ export default function StorelyBrainPage() {
           alignItems: 'center',
           justifyContent: 'center',
           color: darkMode ? '#f4f4f5' : textColorDark,
-          textAlign: 'center', // Center text for better presentation
+          textAlign: 'center',
         }}>
         Cargando datos de usuario...
       </motion.div>
@@ -83,7 +82,7 @@ export default function StorelyBrainPage() {
           alignItems: 'center',
           justifyContent: 'center',
           color: darkMode ? '#f4f4f5' : textColorDark,
-          textAlign: 'center', // Center text for better presentation
+          textAlign: 'center',
         }}>
         Por favor, inicia sesión para ver tu Storely Brain.
       </motion.div>
@@ -94,13 +93,13 @@ export default function StorelyBrainPage() {
     <div style={{
       minHeight: '100vh',
       background: backgroundColor,
-      padding: isTabletOrLarger ? '3.5rem 3.5rem' : '2rem', // Responsive padding
+      padding: isTabletOrLarger ? '3.5rem 3.5rem' : '2rem',
       borderRadius: '2rem',
-      overflow: 'hidden', // Ensures no content overflows rounded corners
+      overflow: 'hidden',
       display: 'flex',
       flexDirection: 'column',
-      gap: isTabletOrLarger ? '2.5rem' : '2rem', // Responsive spacing between sections
-      position: 'relative', // Added to contain the floating button
+      gap: isTabletOrLarger ? '2.5rem' : '2rem',
+      position: 'relative',
     }}>
       {/* Title and subtitle for Cerbero */}
       <motion.div
@@ -108,28 +107,28 @@ export default function StorelyBrainPage() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.6, ease: "easeOut" }}
         style={{
-          textAlign: isTabletOrLarger ? 'left' : 'center', // Align text responsively
+          textAlign: isTabletOrLarger ? 'left' : 'center',
         }}
       >
         <h1 style={{
-          fontSize: isTabletOrLarger ? '2.8rem' : '2.2rem', // Larger on desktop, smaller on mobile
+          fontSize: isTabletOrLarger ? '2.8rem' : '2.2rem',
           fontWeight: 800,
           color: darkMode ? '#ffffff' : textColorDark,
           lineHeight: 1.1,
-          transition: 'color 0.3s ease', // Smooth color transition for dark mode
+          transition: 'color 0.3s ease',
         }}>
           Storely Brain <span style={{
             fontWeight: 600,
-            fontSize: isTabletOrLarger ? '2.2rem' : '1.8rem', // Responsive font size for 'Cerbero'
+            fontSize: isTabletOrLarger ? '2.2rem' : '1.8rem',
             opacity: 0.8,
             color: darkMode ? '#E0E0E0' : primaryPurple,
           }}>Cerbero</span>
         </h1>
         <p style={{
-          fontSize: isTabletOrLarger ? '1.2rem' : '1rem', // Responsive font size for subtitle
+          fontSize: isTabletOrLarger ? '1.2rem' : '1rem',
           color: darkMode ? '#A0A0A0' : '#666666',
           marginTop: '0.5rem',
-          maxWidth: isTabletOrLarger ? '600px' : '100%', // Constrain width on desktop for readability, full width on mobile
+          maxWidth: isTabletOrLarger ? '600px' : '100%',
           lineHeight: 1.5,
         }}>
           Tu guardián de conocimiento personal. Organiza, conecta y accede a tu información con una inteligencia sin precedentes.
@@ -137,8 +136,8 @@ export default function StorelyBrainPage() {
       </motion.div>
 
       {/* Card Selection for Mobile (Dropdown) */}
-      {!isTabletOrLarger && ( // Only render this section on screens smaller than tablet
-        <div style={{ position: 'relative', zIndex: 5 }}> {/* Added zIndex to ensure dropdown is above other content */}
+      {!isTabletOrLarger && (
+        <div style={{ position: 'relative', zIndex: 5 }}>
           <button
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
             style={{
@@ -170,12 +169,12 @@ export default function StorelyBrainPage() {
                 transition={{ duration: 0.3 }}
                 style={{
                   position: 'absolute',
-                  width: '100%', // Occupy full width of its parent button
+                  width: '100%',
                   background: darkMode ? '#333' : '#eee',
                   borderRadius: '0.75rem',
                   marginTop: '0.5rem',
                   boxShadow: '0 4px 15px rgba(0,0,0,0.2)',
-                  zIndex: 10, // Ensure dropdown content is above other elements
+                  zIndex: 10,
                 }}
               >
                 <ul style={{ listStyle: 'none', padding: '0.5rem 0', margin: 0 }}>
@@ -217,12 +216,12 @@ export default function StorelyBrainPage() {
       )}
 
       {/* Cards for Tablet and Desktop */}
-      {isTabletOrLarger && ( // Only render this section on screens tablet or larger
+      {isTabletOrLarger && (
         <div style={{
           position: 'relative',
-          height: '200px', // Fixed height for stacked effect on larger screens
+          height: '200px',
           marginTop: '1rem',
-          display: 'block', // Always block on larger screens
+          display: 'block',
         }}>
           {/* Purple Card */}
           <motion.div
@@ -261,7 +260,7 @@ export default function StorelyBrainPage() {
                   </p>
                   <div style={{
                     display: 'flex',
-                    flexDirection: isTabletOrLarger ? 'row' : 'column', // Layout of stats changes based on screen size
+                    flexDirection: isTabletOrLarger ? 'row' : 'column',
                     gap: isTabletOrLarger ? '2.8rem' : '1rem',
                     fontWeight: 600,
                     color: textColorLight,
@@ -280,7 +279,7 @@ export default function StorelyBrainPage() {
               <Image
                 src="/icons/brain.png"
                 alt="Brain"
-                width={isTabletOrLarger ? 130 : 100} // Responsive image size
+                width={isTabletOrLarger ? 130 : 100}
                 height={isTabletOrLarger ? 130 : 100}
                 style={{
                   objectFit: 'contain',
@@ -327,7 +326,7 @@ export default function StorelyBrainPage() {
                   </p>
                   <div style={{
                     display: 'flex',
-                    flexDirection: isTabletOrLarger ? 'row' : 'column', // Layout of stats changes based on screen size
+                    flexDirection: isTabletOrLarger ? 'row' : 'column',
                     gap: isTabletOrLarger ? '2.8rem' : '1rem',
                     fontWeight: 600,
                     color: textColorLight,
@@ -362,38 +361,55 @@ export default function StorelyBrainPage() {
       <div style={{
         background: darkMode ? '#282828' : '#ffffff',
         borderRadius: '1.75rem',
-        padding: isTabletOrLarger ? '2.5rem 2.5rem' : '1.5rem', // Responsive padding for content area
+        padding: isTabletOrLarger ? '2.5rem 2.5rem' : '1.5rem',
         minHeight: '300px',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
-        justifyContent: 'flex-start', // Align content to the top
+        justifyContent: 'flex-start',
         boxShadow: darkMode ? '0 4px 15px rgba(0,0,0,0.5)' : '0 4px 15px rgba(0,0,0,0.08)',
         border: darkMode ? '1px solid rgba(255,255,255,0.05)' : 'none',
-        flexGrow: 1, // Allows this section to grow and take available vertical space
-        overflow: 'hidden', // Prevents internal content from overflowing its rounded corners
+        flexGrow: 1,
+        overflow: 'hidden',
       }}>
         <KnowledgeList
-          key={user.id + activeCard} // Key ensures remount when card changes, refetching data
+          key={user.id + activeCard}
           ref={knowledgeListRef}
           storeKey={activeCard}
           // @ts-ignore
           userId={user.id}
-          onItemDeleted={() => refetch()} // Refetches stats when an item is deleted
+          onItemDeleted={() => refetch()}
         />
-        <div style={{ marginTop: '2rem' }}> {/* Consistent spacing above the button */}
+        
+        {/* Contenedor del Botón AddInfoButton ensanchado */}
+        <div style={{ 
+          marginTop: '2rem', 
+          width: '100%', 
+          maxWidth: '500px', // Ocupa un ancho generoso
+          display: 'flex',
+          justifyContent: 'center'
+        }}>
           <AddInfoButton
             storeKey={activeCard}
             onInfoAdded={() => {
-              knowledgeListRef.current?.refetch(); // Refetches the list
-              refetch(); // Refetches the stats
+              knowledgeListRef.current?.refetch();
+              refetch();
             }}
+            // He añadido estilos aquí que podrías aplicar dentro del componente AddInfoButton
+            // para que se vea igual que el de Card5:
+            // width: '100%', height: '46px', fontWeight: 600, borderRadius: '0.6rem'
           />
         </div>
       </div>
       
-      {/* Usamos el nuevo componente flotante en su lugar */}
-      <FloatingButtom />
+      {/* Botones Flotantes */}
+      <div style={{ zIndex: 100 }}>
+        {/* Botón de Preguntas Diarias (Morado) */}
+        <FloatingButtom />
+        
+        {/* Botón de Ideas Proactivas (Ámbar) - Colocado al lado */}
+        <ProactiveButton />
+      </div>
       
     </div>
   );
