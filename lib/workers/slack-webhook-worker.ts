@@ -383,22 +383,21 @@ async function handleReactionRemoved(event: any, teamId: string): Promise<void> 
     'Processing reaction removed'
   );
 
-  // --- CÓDIGO ELIMINADO: Escritura directa a Supabase ---
-  
-  // ✅ NUEVA LÓGICA: Encolar la eliminación con job.name='delete'
-  // Se usa el payload para especificar las condiciones WHERE del DELETE en el Persistence Worker.
-  await getPersistenceQueue().add('delete', { 
-    table: 'slack_reactions',
-    record: {
-      team_id: teamId,
-      channel_id: item.channel,
-      message_ts: item.ts,
-      user_id: user,
-      reaction: reaction,
-    },
-  });
+  const supabase = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!
+  );
 
-  workerLogger.info({ teamId, reaction }, 'Reaction removed enqueued for deletion');
+  await supabase
+    .from('slack_reactions')
+    .delete()
+    .eq('team_id', teamId)
+    .eq('channel_id', item.channel)
+    .eq('message_ts', item.ts)
+    .eq('user_id', user)
+    .eq('reaction', reaction);
+
+  workerLogger.info({ teamId, reaction }, 'Reaction removed processed');
 }
 
 /**
@@ -440,21 +439,18 @@ async function handleChannelDeleted(event: any, teamId: string): Promise<void> {
 
   workerLogger.info({ teamId, channelId: channel }, 'Processing channel deleted');
 
-  // --- CÓDIGO ELIMINADO: Escritura directa a Supabase ---
-  
-  // ✅ NUEVA LÓGICA: Encolar el soft delete (UPDATE) en la cola de persistencia.
-  // Usamos upsertKeys con las claves primarias para asegurar que actualiza el registro existente.
-  await getPersistenceQueue().add('persist', {
-    table: 'slack_channels',
-    record: {
-      team_id: teamId,
-      channel_id: channel, // La clave para el WHERE
-      deleted_at: new Date().toISOString(), // El valor a actualizar
-    },
-    upsertKeys: ['team_id', 'channel_id'],
-  });
+  const supabase = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!
+  );
 
-  workerLogger.info({ teamId, channelId: channel }, 'Channel deleted enqueued for soft delete');
+  await supabase
+    .from('slack_channels')
+    .update({ deleted_at: new Date().toISOString() })
+    .eq('team_id', teamId)
+    .eq('channel_id', channel);
+
+  workerLogger.info({ teamId, channelId: channel }, 'Channel deleted processed');
 }
 
 /**
@@ -490,23 +486,19 @@ async function handleMemberLeftChannel(event: any, teamId: string): Promise<void
 
   workerLogger.info({ teamId, user, channel }, 'Processing member left channel');
 
-  // --- CÓDIGO ELIMINADO: Escritura directa a Supabase ---
+  const supabase = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!
+  );
 
-  // ✅ NUEVA LÓGICA: Encolar el soft delete (UPDATE) en la cola de persistencia.
-  // Usamos upsertKeys con las claves primarias para asegurar que actualiza el registro existente.
-  await getPersistenceQueue().add('persist', {
-    table: 'slack_channel_members',
-    record: {
-      team_id: teamId,
-      channel_id: channel,
-      user_id: user,
-      is_member: false, // El valor a actualizar
-      left_at: new Date().toISOString(), // El valor a actualizar
-    },
-    upsertKeys: ['team_id', 'channel_id', 'user_id'],
-  });
+  await supabase
+    .from('slack_channel_members')
+    .update({ is_member: false, left_at: new Date().toISOString() })
+    .eq('team_id', teamId)
+    .eq('channel_id', channel)
+    .eq('user_id', user);
 
-  workerLogger.info({ teamId, user, channel }, 'Member left enqueued for soft delete');
+  workerLogger.info({ teamId, user, channel }, 'Member left processed');
 }
 
 /**

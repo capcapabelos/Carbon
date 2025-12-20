@@ -429,6 +429,10 @@ async function handleOrderUpdate(body: any, shopDomain: string): Promise<void> {
       order_data: body,
       updated_at: new Date().toISOString(),
     },
+    upsertKeys: ['shop_domain', 'order_id'],
+  });
+
+  workerLogger.info({ shopDomain, orderId: body.id }, 'Order update queued for persistence');
     upsertKeys: ['shop_domain', 'order_id'], 
   });
 
@@ -452,12 +456,20 @@ async function handleOrderCancel(body: any, shopDomain: string): Promise<void> {
     table: 'shopify_orders',
     record: {
       shop_domain: shopDomain,
+      order_id: body.id,
+      order_number: body.order_number,
       order_id: body.id, // Se usa como clave para la actualización
       cancelled_at: body.cancelled_at,
       cancel_reason: body.cancel_reason,
+      financial_status: body.financial_status,
+      fulfillment_status: body.fulfillment_status,
       order_data: body,
       updated_at: new Date().toISOString(),
     },
+    upsertKeys: ['shop_domain', 'order_id'],
+  });
+
+  workerLogger.info({ shopDomain, orderId: body.id }, 'Order cancellation queued for persistence');
     upsertKeys: ['shop_domain', 'order_id'], 
   });
 
@@ -541,6 +553,18 @@ async function handleProductDelete(
     'Processing product deletion'
   );
 
+  await getPersistenceQueue().add('persist', {
+    table: 'shopify_products',
+    record: {
+      shop_domain: shopDomain,
+      product_id: body.id,
+      deleted_at: new Date().toISOString(),
+      product_data: body,
+    },
+    upsertKeys: ['shop_domain', 'product_id'],
+  });
+
+  workerLogger.info({ shopDomain, productId: body.id }, 'Product deletion queued for persistence');
   // --- CÓDIGO ELIMINADO: Escritura directa a Supabase ---
   
   // ✅ NUEVA LÓGICA: Encolar la eliminación con job.name='delete' para el Persistence Worker
@@ -622,6 +646,7 @@ async function handleCustomerUpdate(
     upsertKeys: ['shop_domain', 'customer_id'],
   });
 
+  workerLogger.info({ shopDomain, customerId: body.id }, 'Customer update queued for persistence');
   workerLogger.info({ shopDomain, customerId: body.id }, 'Customer update enqueued for persistence');
 }
 
