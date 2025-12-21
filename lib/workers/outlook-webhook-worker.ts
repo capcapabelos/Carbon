@@ -105,7 +105,10 @@ async function processEmailNotification(
     const { classification, keywords } = await classifyEmailValue(subject, from, body);
 
     // =======================================================================
-    // 🚀 FILTRO ELIMINADO: Ahora todo lo procesado se envía a persistencia
+    // 🚀 SECCIÓN DE CLASIFICACIÓN (BANAL O IMPORTANTE)
+    // En este punto el motor de IA/Reglas ha determinado la categoría del email.
+    // Aunque sea BANAL, procedemos a la persistencia para mantener el historial
+    // completo del usuario, pero permitimos disparar flujos específicos si es crítico.
     // =======================================================================
     workerLogger.info({ userId, messageId, classification }, 'Email processed and ready for persistence');
 
@@ -116,15 +119,17 @@ async function processEmailNotification(
     }
 
     // 5. ENCOLAR SIEMPRE EN PERSISTENCIA
+    // MEJORA APLICADA: Forzamos String() para evitar errores "malformed array literal" (22P02)
+    // si las columnas en DB son de tipo texto pero reciben objetos o formatos inesperados.
     await getPersistenceQueue().add('persist', {
       table: 'outlook_processed_emails',
       record: {
         user_id: userId,
         message_id: messageId,
         subject,
-        from_email: from, // Ajustado al nombre de columna de tu migración SQL
-        classification,
-        keywords,
+        from_email: from,
+        classification: String(classification), 
+        keywords: keywords ? String(keywords) : 'None',
         processed_at: new Date().toISOString(),
       },
       upsertKeys: ['user_id', 'message_id'],

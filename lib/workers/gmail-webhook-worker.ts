@@ -7,6 +7,7 @@
  * - Idempotency
  * - Comprehensive logging
  * - Monitoring & Observability
+ * - Persistence to Database (via Persistence Queue)
  */
 
 import { Worker, Job, WorkerOptions } from 'bullmq';
@@ -131,7 +132,7 @@ async function classifyEmailValue(
 }
 
 /**
- * Process a single Gmail message
+ * Process a single Gmail message and enqueue for persistence
  */
 async function processSingleMessage(
   gmailClient: any,
@@ -156,6 +157,7 @@ async function processSingleMessage(
     const from = getHeaderValue('From');
     const importance = getHeaderValue('Importance');
     const emailBody = extractEmailBody(messageDetails.data.payload);
+    const threadId = messageDetails.data.threadId;
 
     // 3. Classify email
     const { classification, keywords } = await classifyEmailValue(
@@ -167,26 +169,67 @@ async function processSingleMessage(
 
     if (classification === 'BANAL' || classification === 'SPAM') {
       workerLogger.info(
-        { classification, subject, from },
+        { classification, subject, from, messageId },
         'Gmail message ignored (noise filter)'
       );
       return; // Skip low-value emails
     }
 
-    // 4. High-value orchestration
+    // 4. High-value orchestration & PERSISTENCE
     workerLogger.info(
-      { classification, keywords, from, subject },
+      { classification, keywords, from, subject, messageId },
       'Gmail high-value message detected'
     );
 
-    // Store in database or trigger workflows
+    // PERSISTENCE: Enqueue message data to the persistence worker
+ await getPersistenceQueue().add('persist', {
+  table: 'gmail_messages',
+  record: {
+    id: messageId,
+    user_id: userId,
+    thread_id: threadId, // <--- Esto ahora entrará porque la columna ya es TEXT
+    subject: subject,
+    sender: from,
+    body_content: emailBody,
+    classification: classification,
+    metadata: {
+      keywords,
+      importance,
+      received_at: new Date().toISOString(),
+    },
+  },
+  upsertKeys: ['id'],
+});
+
+// PERSISTENCE: Update/Create thread record
+await getPersistenceQueue().add('persist', {
+  table: 'gmail_threads',
+  record: {
+    id: threadId,        // Primary Key
+    thread_id: threadId, // <--- AÑADE ESTO para evitar el error 23502 (Not Null)
+    user_id: userId,
+    last_message_at: new Date().toISOString(),
+  },
+  upsertKeys: ['id'],
+});
+
+    // PERSISTENCE: Update/Create thread record
+    await getPersistenceQueue().add('persist', {
+      table: 'gmail_threads',
+      record: {
+        id: threadId,
+        user_id: userId,
+        last_message_at: new Date().toISOString(),
+      },
+      upsertKeys: ['id'],
+    });
+
     if (classification.includes('FACTURACION')) {
-      workerLogger.info({ userId }, 'Triggering finance workflow');
-      // TODO: Trigger finance workflow
+      workerLogger.info({ userId, messageId }, 'Finance workflow data persisted');
     } else if (classification.includes('VENTAS')) {
-      workerLogger.info({ userId }, 'Creating CRM alert');
-      // TODO: Create CRM alert
+      workerLogger.info({ userId, messageId }, 'CRM alert data persisted');
     }
+
   } catch (error: any) {
     // Handle 404 errors gracefully (message deleted/moved)
     if (
