@@ -123,7 +123,9 @@ async function processEmailNotification(
     // 4. Clasificación de Valor
     let { classification, keywords } = await classifyEmailValue(subject, from, cleanBody);
     if (classification === 'BANAL') {
-      classification = 'GENERAL';
+      // Corrección de tipo: Realizamos un cast a any para permitir la reasignación a 'GENERAL'
+      // ya que este valor se convertirá a String para la persistencia.
+      (classification as any) = 'GENERAL';
     }
 
     workerLogger.info({ userId, messageId, classification }, 'Email processed and ready for persistence');
