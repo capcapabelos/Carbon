@@ -11,7 +11,6 @@ import {
 } from '../lib/workers/shopify-webhook-worker';
 import {
   createSlackWebhookWorker,
-  shutdownSlackWebhookWorker,
 } from '../lib/workers/slack-webhook-worker';
 import {
   startGmailWebhookWorker,
@@ -152,14 +151,12 @@ async function shutdown(): Promise<void> {
         
         if (worker.name.includes('shopify')) {
           await shutdownShopifyWebhookWorker(worker);
-        } else if (worker.name.includes('slack')) {
-          await shutdownSlackWebhookWorker(worker);
         } else if (worker.name.includes('meta')) {
           await shutdownMetaWebhookWorker(worker);
         } else if (worker.name.includes('persistence')) {
           await shutdownPersistenceWorker(worker);
         } else {
-          // Gmail, Outlook, Opportunity, Profile Sync y Orchestrator usan close estándar
+          // Slack, Gmail, Outlook, Opportunity, Profile Sync y Orchestrator usan close estándar
           await worker.close();
         }
         
@@ -196,12 +193,12 @@ process.on('SIGINT', async () => {
 workerLogger.info('Worker process starting...');
 console.log('\n🚀 Starting StorelyAI Cluster...\n');
 console.log('Ingestion:');
-console.log('  - Shopify, Slack, Gmail, Outlook, Meta');
+console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
 console.log('Intelligence:');
-console.log('  - 🧠 Opportunity Evaluator (The Brain)');
-console.log('  - 🎯 Orchestrator Batch (The COO) - 5min Window');
+console.log('   - 🧠 Opportunity Evaluator (The Brain)');
+console.log('   - 🎯 Orchestrator Batch (The COO) - 5min Window');
 console.log('System:');
-console.log('  - Persistence, Profile Sync');
+console.log('   - Persistence, Profile Sync');
 console.log('\nPress Ctrl+C to stop\n');
 
 startWorkers().catch(async (error) => {
