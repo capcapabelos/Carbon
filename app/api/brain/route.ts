@@ -27,7 +27,7 @@ async function getDestilledContent(content: string): Promise<string> {
                 {
                     role: 'user',
                     content: `TRANSFORM THIS:\nUser: "Mi perro se llama Toby."\n\nCANONICAL FACT: "El perro del usuario se llama Toby."\n\nTRANSFORM THIS:\nUser: "${content}"\n\nCANONICAL FACT:`
-            }],
+                }],
             temperature: 0.1,
             max_tokens: 150,
         });
@@ -66,7 +66,8 @@ async function checkIfRelevantForBusinessProfile(content: string): Promise<boole
         });
 
         const decision = response.choices[0].message?.content?.trim().toUpperCase();
-        return decision === 'TRUE' || decision?.includes('TRUE');
+        // Corrección del error de tipo: Aseguramos que el retorno sea estrictamente boolean
+        return decision === 'TRUE' || (decision ? decision.includes('TRUE') : false);
     } catch (error) {
         console.error("⚠️ Error evaluando relevancia:", error);
         return false;

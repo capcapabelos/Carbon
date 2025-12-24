@@ -6,7 +6,7 @@ import { createClient } from '@supabase/supabase-js';
 import { useUser } from "@clerk/nextjs"; 
 import { BrainCircuit, Calendar, Activity, Trash2, Play, Loader2, RefreshCcw, AlertCircle } from 'lucide-react';
 
-// --- INTERFACES ---
+// --- INTERFACES ----
 interface ProposedWorkflow {
   id: string;
   user_id: string;
