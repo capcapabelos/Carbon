@@ -33,7 +33,7 @@ export function cleanHtmlForLLM(html: string): string {
     // Eliminamos estilos, scripts y elementos visuales que no aportan semántica
     const cleanHtml = DOMPurify.sanitize(html, {
       FORBID_TAGS: ['style', 'script', 'img', 'svg', 'iframe', 'video', 'audio', 'head', 'meta'],
-      STRIP_ALLOW_TAGS: true, // Elimina etiquetas prohibidas pero mantiene su contenido si es texto
+      KEEP_CONTENT: true, // Corregido: Mantiene el texto dentro de las etiquetas eliminadas
     });
 
     // 2. Conversión a Markdown
