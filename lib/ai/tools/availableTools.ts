@@ -44,49 +44,6 @@ export interface Tool {
   };
 }
 
-// --- Definiciones de Herramientas de "Conexión Base" para tus 8 Aplicaciones ---
-
-export const notionConnectTool: Tool = {
-  type: "function",
-  function: {
-    name: "checkNotionConnection",
-    category: "connection:check",
-    description: "Verify if the Notion integration is active and if the assistant can interact with your databases or pages. Use this tool to diagnose connection issues or confirm access to Notion.",
-    parameters: {
-      type: "object",
-      properties: {},
-      required: []
-    }
-  }
-};
-
-export const shopifyConnectTool: Tool = {
-  type: "function",
-  function: {
-    name: "checkShopifyConnection",
-    category: "connection:check",
-    description: "Verify if the Shopify integration is active and if the assistant can access your store, products, orders, or customers. Useful for confirming the Shopify connection.",
-    parameters: {
-      type: "object",
-      properties: {},
-      required: []
-    }
-  }
-};
-
-export const instagramConnectTool: Tool = {
-  type: "function",
-  function: {
-    name: "checkInstagramConnection",
-    category: "connection:check",
-    description: "Verify if the Instagram integration is active. It allows the assistant to access data from your Instagram Business account or posts. Useful for diagnosing Instagram connection issues.",
-    parameters: {
-      type: "object",
-      properties: {},
-      required: []
-    }
-  }
-};
 
 export const facebookAdsWriterTool: Tool = {
   type: "function",
@@ -120,62 +77,6 @@ export const facebookAdsWriterTool: Tool = {
         }
       },
       required: ["text"]
-    }
-  }
-};
-
-export const facebookConnectTool: Tool = {
-  type: "function",
-  function: {
-    name: "checkFacebookConnection",
-    category: "connection:check",
-    description: "Verify if the Facebook integration (pages, ads, etc.) is active. Use this tool to confirm that the assistant can interact with your Facebook assets.",
-    parameters: {
-      type: "object",
-      properties: {},
-      required: []
-    }
-  }
-};
-
-export const googleDriveConnectTool: Tool = {
-  type: "function",
-  function: {
-    name: "checkGoogleDriveConnection",
-    category: "connection:check",
-    description: "Verify if the Google Drive integration is active. The assistant can manage, upload, or list files and folders in Google Drive. Useful for checking the Drive connection.",
-    parameters: {
-      type: "object",
-      properties: {},
-      required: []
-    }
-  }
-};
-
-export const googleCalendarConnectTool: Tool = {
-  type: "function",
-  function: {
-    name: "checkGoogleCalendarConnection",
-    category: "connection:check",
-    description: "Verify if the Google Calendar integration is active. It allows the assistant to manage events, create appointments, or add reminders. Useful for confirming the connection to Google Calendar.",
-    parameters: {
-      type: "object",
-      properties: {},
-      required: []
-    }
-  }
-};
-
-export const gmailConnectTool: Tool = {
-  type: "function",
-  function: {
-    name: "checkGmailConnection",
-    category: "connection:check",
-    description: "Verify if the Gmail integration is active. The assistant can send, list, or read emails. Useful for checking the connection to Gmail.",
-    parameters: {
-      type: "object",
-      properties: {},
-      required: []
     }
   }
 };
@@ -2328,13 +2229,6 @@ export const getSlackFileInfoTool: Tool = {
  //podemos modifcar en el askcore para que  los modales se abran aunque falten parametros
 // ✅ Exporta un array con TODAS las herramientas disponibles     // icono izquierda esta en dev, icono derecha estado en prod, tres iconos significa tool optimizada y completa lista para prod en dev y prod
 export const allAvailableTools: Tool[] = [
-  notionConnectTool,  //✅
-  shopifyConnectTool,   //✅
-  instagramConnectTool,  //✅
-  facebookConnectTool,   //✅
-  googleDriveConnectTool,  //✅
-  googleCalendarConnectTool,   //✅ 
-  gmailConnectTool,   //✅  
   createShopifyProductTool,  //✅
   getShopifySalesSummaryTool,   //✅
   getShopifyOrdersTool, //✅  

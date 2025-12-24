@@ -10,6 +10,7 @@ const facebookConfig = {
   scopes: [
     'ads_read',
     'ads_management',
+    'pages_manage_metadata',
     'business_management',
     'pages_show_list',
     'email',

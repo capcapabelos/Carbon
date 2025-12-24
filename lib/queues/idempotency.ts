@@ -173,40 +173,36 @@ export const checkAndMarkProcessed = async (
 ): Promise<{ isDuplicate: boolean; marked: boolean }> => {
   try {
     const redis = getRedisConnection();
-    
+    const isDevelopment = process.env.NODE_ENV === 'development';
+    const bypassIdempotency = process.env.BYPASS_IDEMPOTENCY === 'true'; // <--- Nueva señal
+
     const value = JSON.stringify({
       processedAt: new Date().toISOString(),
       ...metadata,
     });
 
-    // Use SET NX (only set if not exists) - atomic operation
     const result = await redis.set(idempotencyKey, value, 'EX', ttl, 'NX');
     
     if (result === 'OK') {
-      // Successfully marked as processed (not a duplicate)
-      queueLogger.debug(
-        { idempotencyKey },
-        'Event checked and marked as processed (not duplicate)'
-      );
       return { isDuplicate: false, marked: true };
     } else {
-      // Key already exists (duplicate)
-      queueLogger.info(
-        { idempotencyKey },
-        'Duplicate event detected'
-      );
+      // 🚨 Si estamos en bypass, informamos pero permitimos pasar
+      if (isDevelopment && bypassIdempotency) {
+        queueLogger.warn(
+          { idempotencyKey },
+          '⚠️ DUPLICATE DETECTED BUT BYPASSED (Bypass Mode ON)'
+        );
+        return { isDuplicate: false, marked: false }; // Mentimos al worker: "No es duplicado"
+      }
+
+      queueLogger.info({ idempotencyKey }, 'Duplicate event detected');
       return { isDuplicate: true, marked: false };
     }
   } catch (error) {
-    queueLogger.error(
-      { error, idempotencyKey },
-      'Error in check and mark operation'
-    );
-    // On error, assume not duplicate to avoid blocking
+    queueLogger.error({ error, idempotencyKey }, 'Error in check and mark operation');
     return { isDuplicate: false, marked: false };
   }
 };
-
 /**
  * Clean expired idempotency keys (maintenance operation)
  */

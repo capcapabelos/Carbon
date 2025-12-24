@@ -3,7 +3,7 @@
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { Home, Brain, Settings, Plug, Moon, Sun, Rocket, BarChart, Menu, X } from 'lucide-react'; // Eliminado: ShoppingCart
+import { Home, Brain, Settings, Plug, Moon, Sun, Rocket, Zap, Menu, X } from 'lucide-react'; 
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { UserButton, useUser, useSession } from '@clerk/nextjs';
@@ -25,13 +25,12 @@ const navItems = [
     labelKey: 'dashboard.protoolsLink'
   },
   {
-    icon: <BarChart size={20} />,
-    path: '/dashboard/analytics',
+    icon: <Zap size={20} />,
+    path: '/dashboard/workflows',
     //@ts-ignore
-    activeColor: (darkMode) => (darkMode ? '#9370DB' : '#6A0DAD'), // Morado más luminoso para dark mode, más oscuro para light mode
-    labelKey: 'dashboard.analyticsLink'
+    activeColor: (darkMode) => (darkMode ? '#F6E27F' : '#EAB308'), // Amarillo eléctrico para automatización
+    labelKey: 'dashboard.workflowsLink'
   },
-  // ELIMINADO: La entrada de navegación de la tienda (ShoppingCart /dashboard/drop/home)
 ];
 
 // Colores para el ciclo del logo 'S'
@@ -56,7 +55,6 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [sColor, setSColor] = useState(0);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false); // Estado para el sidebar en móvil
   const [isMobile, setIsMobile] = useState(false); // Estado para detectar si es dispositivo móvil
-  // ELIMINADO: const [isShopRoute, setIsShopRoute] = useState(false); // Estado para saber si estamos en una ruta de la tienda
 
   // Efecto para detectar si la pantalla es móvil
   useEffect(() => {
@@ -64,7 +62,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
 
     const handleMediaQueryChange = (event: MediaQueryListEvent) => {
       setIsMobile(event.matches);
-      if (!event.matches) { // Simplificado: ya no depende de isShopRoute
+      if (!event.matches) {
         setIsSidebarOpen(false);
       }
     };
@@ -75,7 +73,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
     return () => {
       mediaQuery.removeEventListener('change', handleMediaQueryChange);
     };
-  }, []); // Simplificado: Dependencia [isShopRoute] eliminada
+  }, []);
 
   // Efecto para aplicar/quitar la clase 'dark' al body
   useEffect(() => {
@@ -109,20 +107,17 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
     }
   }, [pathname, darkMode]);
 
-  // ELIMINADO: Efecto para detectar la ruta de la tienda (isShopRoute)
-
   // Cierra el sidebar móvil si la ruta cambia
   useEffect(() => {
     if (isMobile) {
       setIsSidebarOpen(false);
     }
-  }, [pathname, isMobile]); // Simplificado: ya no depende de isShopRoute
+  }, [pathname, isMobile]);
 
   const toggleSidebar = () => {
     setIsSidebarOpen(!isSidebarOpen);
   };
 
-  // Simplificado: Ya no hay ruta de tienda que oculte el sidebar principal
   const isMainSidebarHidden = false;
 
 
@@ -131,7 +126,6 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
     console.log('--- Clerk Session/User State (DashboardLayout) ---');
     console.log('Current Pathname:', pathname);
     console.log('Is Main Sidebar Hidden (Derived):', isMainSidebarHidden);
-    // ... (otros console.logs)
   }, [userLoaded, isSignedIn, user, sessionLoaded, session, pathname, isEmbedded, isMainSidebarHidden]);
   // --- FIN CONSOLE.LOGS DE DEPURACIÓN CLAVE ---
 
@@ -147,7 +141,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           top: 0,
           left: isMobile
             ? (isSidebarOpen ? '0' : '-80px')
-            : '0', // Simplificado: ya no oculta el sidebar en desktop por ruta
+            : '0',
           backgroundColor: darkMode ? '#1a1a1a' : '#fff',
           display: 'flex',
           flexDirection: 'column',
@@ -205,13 +199,14 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
                 <Link
                   key={item.path}
                   href={item.path}
-                  // Aplica la clase CSS Module y variables CSS en línea
                   className={styles.navItem}
                   style={{
-                    color: iconColor, // Color base del icono (activo o inactivo)
-                    '--nav-item-color-default': iconColor, // Para el CSS Module
-                    '--nav-item-color-hover': hoverColor, // Para el CSS Module en hover
-                  } as React.CSSProperties} // Cast para silenciar el error de TypeScript si es necesario
+                    color: iconColor,
+                    //@ts-ignore
+                    '--nav-item-color-default': iconColor,
+                    //@ts-ignore
+                    '--nav-item-color-hover': hoverColor,
+                  } as React.CSSProperties}
                   title={t(item.labelKey)}
                   aria-label={t(item.labelKey)}
                 >
@@ -249,7 +244,6 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           {/* Enlace a Configuración */}
           <Link
             href="/dashboard/settings"
-            // Aplica la clase CSS Module para settings
             className={styles.settingsLink}
             style={{
               color: pathname.startsWith('/dashboard/settings')
@@ -272,18 +266,16 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
               </div>
             ) : (
               <div style={{ marginTop: '1rem', color: darkMode ? '#f4f4f5' : '#333', fontSize: '0.8rem', textAlign: 'center' }}>
-                {/* <p>No logueado</p> */}
               </div>
             )
           ) : (
             <div style={{ marginTop: '1rem', color: darkMode ? '#f4f4f5' : '#333', fontSize: '0.8rem', textAlign: 'center' }}>
-              {/* <p>Cargando sesión...</p> */}
             </div>
           )}
         </div>
       </aside>
 
-      {/* Overlay para el sidebar móvil (Solo se muestra si es móvil y el sidebar principal está abierto) */}
+      {/* Overlay para el sidebar móvil */}
       {isMobile && isSidebarOpen && (
         <div
           onClick={toggleSidebar}
@@ -299,7 +291,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
         />
       )}
 
-      {/* Botón de Hamburguesa para móvil (Solo se muestra si es móvil) */}
+      {/* Botón de Hamburguesa para móvil */}
       {isMobile && (
         <button
           onClick={toggleSidebar}
@@ -318,10 +310,10 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
         </button>
       )}
 
-      {/* Área de Contenido Principal (aquí se renderizarán los children) */}
+      {/* Área de Contenido Principal */}
       <main
         style={{
-          marginLeft: isMobile ? '0' : '80px', // Simplificado: ya no depende de isMainSidebarHidden
+          marginLeft: isMobile ? '0' : '80px',
           flex: 1,
           paddingTop: isMobile ? '1rem' : '2rem',
           paddingRight: isMobile ? '1rem' : '2rem',
@@ -332,14 +324,14 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           overflow: 'hidden',
           backgroundColor: darkMode ? '#121212' : '#f1f3f5',
           color: darkMode ? '#f4f4f5' : '#111',
-          borderTopLeftRadius: isMobile && isSidebarOpen ? '0' : '1rem', // Simplificado
+          borderTopLeftRadius: isMobile && isSidebarOpen ? '0' : '1rem',
           borderTopRightRadius: '1rem',
           borderBottomLeftRadius: '1rem',
           borderBottomRightRadius: '1rem',
           transition: 'margin-left 0.3s ease, background 0.3s ease, color 0.3s ease, border-radius 0.3s ease',
         }}
       >
-        {/* Gradiente decorativo de fondo para el contenido principal */}
+        {/* Gradiente decorativo de fondo */}
         <div
           style={{
             position: 'absolute',
@@ -353,7 +345,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
             opacity: 0.2,
             zIndex: 0,
             pointerEvents: 'none',
-            borderTopLeftRadius: isMobile && isSidebarOpen ? '0' : '1rem', // Simplificado
+            borderTopLeftRadius: isMobile && isSidebarOpen ? '0' : '1rem',
             borderTopRightRadius: '1rem',
             borderBottomLeftRadius: '1rem',
             borderBottomRightRadius: '1rem',
@@ -361,7 +353,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           }}
         />
 
-        {/* Contenedor del contenido, para manejar el ancho máximo y el centrado */}
+        {/* Contenedor del contenido */}
         <div
           style={{
             position: 'relative',

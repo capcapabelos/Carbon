@@ -1,7 +1,6 @@
-// scripts/start-workers.ts
 /**
  * Worker Process Launcher
- * Starts all background workers for webhook processing
+ * Starts all background workers for webhook processing, AI analysis, and orchestration.
  * Usage: npm run workers
  */
 
@@ -16,7 +15,6 @@ import {
 } from '../lib/workers/slack-webhook-worker';
 import {
   startGmailWebhookWorker,
-  shutdownGmailWebhookWorker,
 } from '../lib/workers/gmail-webhook-worker';
 import {
   startOutlookWebhookWorker,
@@ -29,6 +27,18 @@ import {
   createPersistenceWorker,
   shutdownPersistenceWorker,
 } from '../lib/workers/persistence-worker';
+import {
+  startOpportunityWorker,
+} from '../lib/workers/opportunity-worker';
+import {
+  createBusinessProfileWorker,
+} from '../lib/workers/business-profile-worker';
+
+// 🚀 NUEVA IMPORTACIÓN: El encargado del Batching de 5 minutos
+import {
+  startOrchestratorWorker,
+} from '../lib/workers/orchestrator-worker';
+
 import { closeAllQueues } from '../lib/queues/definitions';
 import { closeRedisConnection, checkRedisHealth } from '../lib/queues/redis';
 import { workerLogger } from '../lib/logger';
@@ -43,7 +53,7 @@ let metricsCollectionCleanup: (() => void) | null = null;
  * Initialize and start all workers
  */
 async function startWorkers(): Promise<void> {
-  workerLogger.info('Starting webhook workers...');
+  workerLogger.info('Starting all background workers...');
 
   try {
     // Initialize Sentry for error tracking
@@ -60,37 +70,38 @@ async function startWorkers(): Promise<void> {
 
     // Start metrics collection
     workerLogger.info('Starting metrics collection...');
-    metricsCollectionCleanup = startMetricsCollection(15000); // Collect every 15 seconds
+    metricsCollectionCleanup = startMetricsCollection(15000); 
 
-    // Start Shopify webhook worker
+    // --- Ingestión Webhooks ---
     workerLogger.info('Starting Shopify webhook worker...');
-    const shopifyWorker = createShopifyWebhookWorker();
-    workers.push(shopifyWorker);
+    workers.push(createShopifyWebhookWorker());
 
-    // Start Slack webhook worker
     workerLogger.info('Starting Slack webhook worker...');
-    const slackWorker = createSlackWebhookWorker();
-    workers.push(slackWorker);
+    workers.push(createSlackWebhookWorker());
 
-    // Start Gmail webhook worker
     workerLogger.info('Starting Gmail webhook worker...');
-    const gmailWorker = startGmailWebhookWorker();
-    workers.push(gmailWorker);
+    workers.push(startGmailWebhookWorker());
 
-    // Start Outlook webhook worker
     workerLogger.info('Starting Outlook webhook worker...');
-    const outlookWorker = startOutlookWebhookWorker();
-    workers.push(outlookWorker);
+    workers.push(startOutlookWebhookWorker());
 
-    // Start Meta webhook worker
     workerLogger.info('Starting Meta webhook worker...');
-    const metaWorker = createMetaWebhookWorker();
-    workers.push(metaWorker);
+    workers.push(createMetaWebhookWorker());
 
-    // Start Persistence (low-priority) worker
+    // --- Capa de Inteligencia y Persistencia ---
     workerLogger.info('Starting Persistence worker (low-priority)...');
-    const persistenceWorker = createPersistenceWorker();
-    workers.push(persistenceWorker);
+    workers.push(createPersistenceWorker());
+
+    workerLogger.info('Starting Opportunity Evaluator worker (The Brain)...');
+    workers.push(startOpportunityWorker());
+
+    // 🚀 START ORCHESTRATOR BATCH (El nuevo Orquestador por tiempo)
+    workerLogger.info('Starting Orchestrator Batch worker (The COO)...');
+    workers.push(startOrchestratorWorker());
+
+    // --- Capa de Perfil y Contexto ---
+    workerLogger.info('Starting Business Profile Sync worker...');
+    workers.push(createBusinessProfileWorker());
 
     workerLogger.info(
       { workerCount: workers.length },
@@ -131,12 +142,10 @@ async function shutdown(): Promise<void> {
   workerLogger.info('Shutting down workers...');
 
   try {
-    // Stop metrics collection
     if (metricsCollectionCleanup) {
       metricsCollectionCleanup();
     }
 
-    // Close all workers
     await Promise.all(
       workers.map(async (worker) => {
         workerLogger.info({ queue: worker.name }, 'Closing worker...');
@@ -150,7 +159,7 @@ async function shutdown(): Promise<void> {
         } else if (worker.name.includes('persistence')) {
           await shutdownPersistenceWorker(worker);
         } else {
-          // Gmail and Outlook workers use standard close
+          // Gmail, Outlook, Opportunity, Profile Sync y Orchestrator usan close estándar
           await worker.close();
         }
         
@@ -158,10 +167,7 @@ async function shutdown(): Promise<void> {
       })
     );
 
-    // Close queues
     await closeAllQueues();
-
-    // Close Redis connection
     await closeRedisConnection();
 
     workerLogger.info('All workers shut down successfully');
@@ -173,9 +179,7 @@ async function shutdown(): Promise<void> {
   }
 }
 
-/**
- * Handle process signals
- */
+// Signal handling
 process.on('SIGTERM', async () => {
   workerLogger.info('SIGTERM received');
   await shutdown();
@@ -188,33 +192,16 @@ process.on('SIGINT', async () => {
   process.exit(0);
 });
 
-process.on('uncaughtException', async (error) => {
-  workerLogger.error(
-    { error: error.message, stack: error.stack },
-    'Uncaught exception'
-  );
-  await shutdown();
-  process.exit(1);
-});
-
-process.on('unhandledRejection', async (reason, promise) => {
-  workerLogger.error(
-    { reason, promise },
-    'Unhandled promise rejection'
-  );
-  await shutdown();
-  process.exit(1);
-});
-
-// Start workers
+// Start process
 workerLogger.info('Worker process starting...');
-console.log('\n🚀 Starting webhook workers...\n');
-console.log('Workers:');
-console.log('  - Shopify Webhook Worker');
-console.log('  - Slack Webhook Worker');
-console.log('  - Gmail Webhook Worker');
-console.log('  - Outlook Webhook Worker');
-console.log('  - Meta Webhook Worker');
+console.log('\n🚀 Starting StorelyAI Cluster...\n');
+console.log('Ingestion:');
+console.log('  - Shopify, Slack, Gmail, Outlook, Meta');
+console.log('Intelligence:');
+console.log('  - 🧠 Opportunity Evaluator (The Brain)');
+console.log('  - 🎯 Orchestrator Batch (The COO) - 5min Window');
+console.log('System:');
+console.log('  - Persistence, Profile Sync');
 console.log('\nPress Ctrl+C to stop\n');
 
 startWorkers().catch(async (error) => {

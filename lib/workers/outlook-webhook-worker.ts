@@ -3,11 +3,12 @@
  * Outlook Webhook Worker
  * Processes Outlook/Microsoft Graph webhook events from the queue.
  * Refactored to ensure ALL events are sent to the persistence queue.
+ * Integrated with Opportunity Evaluator for AI-driven workflows (Engranaje).
  */
 
 import { Worker, Job, WorkerOptions } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
-import { QUEUE_NAMES, getPersistenceQueue } from '@/lib/queues/definitions';
+import { QUEUE_NAMES, getPersistenceQueue, getOpportunityQueue } from '@/lib/queues/definitions'; 
 import { workerLogger, startTimer } from '@/lib/logger';
 import {
   checkAndMarkProcessed,
@@ -16,6 +17,7 @@ import {
 import { supabase } from '@/lib/token-db';
 import { getAccessTokenForService } from '@/lib/oauth/tokenService';
 import { classifyEmailValue } from '@/lib/outlook/classifyEmailValue';
+import { cleanHtmlForLLM } from '@/lib/utils/llm-cleaner';
 import {
   recordWebhookProcessed,
   recordWebhookFailure,
@@ -73,6 +75,20 @@ async function fetchEmailDetails(messageId: string, accessToken: string): Promis
 }
 
 /**
+ * 🚀 TRIGGER DE INTELIGENCIA: Envía el Markdown al Evaluador
+ * Usamos el internalUserId para vincular este evento al ecosistema del usuario.
+ */
+async function triggerAIAnalysis(internalUserId: string, table: string, id: string, content: string) {
+  await getOpportunityQueue().add('evaluate', {
+    userId: internalUserId,
+    sourceTable: table,
+    sourceId: id,
+    content: content,
+  });
+  workerLogger.info({ internalUserId, sourceId: id }, 'Sent to Opportunity Evaluator');
+}
+
+/**
  * Process Outlook email notification
  */
 async function processEmailNotification(
@@ -99,28 +115,20 @@ async function processEmailNotification(
     const subject = emailData.subject || '';
     const from = emailData.from?.emailAddress?.address || '';
     const bodyPreview = emailData.bodyPreview || '';
-    const body = emailData.body?.content || bodyPreview;
+    const rawBody = emailData.body?.content || bodyPreview;
 
-    // 3. Classify email value
-    const { classification, keywords } = await classifyEmailValue(subject, from, body);
+    // 3. Limpieza de HTML a Markdown
+    const cleanBody = cleanHtmlForLLM(rawBody);
 
-    // =======================================================================
-    // 🚀 SECCIÓN DE CLASIFICACIÓN (BANAL O IMPORTANTE)
-    // En este punto el motor de IA/Reglas ha determinado la categoría del email.
-    // Aunque sea BANAL, procedemos a la persistencia para mantener el historial
-    // completo del usuario, pero permitimos disparar flujos específicos si es crítico.
-    // =======================================================================
-    workerLogger.info({ userId, messageId, classification }, 'Email processed and ready for persistence');
-
-    // 4. Orchestration for high value (Triggers workflows but doesn't stop persistence)
-    if (classification.includes('FACTURACION')) {
-      workerLogger.info({ userId }, 'Triggering finance workflow');
-      // await triggerFinanceWorkflow(userId, emailData);
+    // 4. Clasificación de Valor
+    let { classification, keywords } = await classifyEmailValue(subject, from, cleanBody);
+    if (classification === 'BANAL') {
+      classification = 'GENERAL';
     }
 
-    // 5. ENCOLAR SIEMPRE EN PERSISTENCIA
-    // MEJORA APLICADA: Forzamos String() para evitar errores "malformed array literal" (22P02)
-    // si las columnas en DB son de tipo texto pero reciben objetos o formatos inesperados.
+    workerLogger.info({ userId, messageId, classification }, 'Email processed and ready for persistence');
+
+    // 5. ENCOLAR EN PERSISTENCIA
     await getPersistenceQueue().add('persist', {
       table: 'outlook_processed_emails',
       record: {
@@ -128,12 +136,18 @@ async function processEmailNotification(
         message_id: messageId,
         subject,
         from_email: from,
+        body_content: cleanBody,
         classification: String(classification), 
         keywords: keywords ? String(keywords) : 'None',
         processed_at: new Date().toISOString(),
       },
       upsertKeys: ['user_id', 'message_id'],
     });
+
+    // 🚀 6. DISPARO EL ENGRANAJE (MAGIA IA)
+    // Solo enviamos señales que no sean categorizadas como RUIDO absoluto en el futuro, 
+    // pero por ahora enviamos todo el contenido limpio para análisis.
+    await triggerAIAnalysis(userId, 'outlook_processed_emails', messageId, `Subject: ${subject}\n\n${cleanBody}`);
 
   } catch (error: any) {
     if (error.message?.includes('404') || error.message?.includes('NotFound')) {
@@ -158,7 +172,6 @@ async function processCalendarNotification(
   try {
     workerLogger.info({ userId, eventId, changeType }, 'Processing Calendar event persistence');
 
-    // Si es borrado, encolamos el delete
     if (changeType === 'deleted') {
       await getPersistenceQueue().add('delete', {
         table: 'outlook_calendar_events',
@@ -167,8 +180,6 @@ async function processCalendarNotification(
       return;
     }
 
-    // Nota: Aquí se debería hacer un fetch del evento similar a fetchEmailDetails si se requieren detalles extra.
-    // Por ahora, enviamos la notificación básica a la cola para asegurar que crezca.
     await getPersistenceQueue().add('persist', {
       table: 'outlook_calendar_events',
       record: {
@@ -196,7 +207,6 @@ async function processOutlookWebhook(job: Job<OutlookWebhookData>): Promise<void
   try {
     workerActiveJobsGauge.inc({ integration: 'outlook' });
     
-    // Idempotency check
     const idempotencyKey = generateOutlookIdempotencyKey(
       job.data.clientState,
       job.data.resourceData.id,
@@ -211,30 +221,28 @@ async function processOutlookWebhook(job: Job<OutlookWebhookData>): Promise<void
       return;
     }
 
-    // Get user from subscription
+    // 🔍 RESOLUCIÓN DE CONTEXTO: Obtenemos el internal user id
     const { data: subDataArray } = await supabase
       .from('outlook_subscriptions')
       .select('user_id')
       .eq('client_state', job.data.clientState);
 
-    const userId = subDataArray?.[0]?.user_id;
+    const internalUserId = subDataArray?.[0]?.user_id;
 
-    if (!userId) {
+    if (!internalUserId) {
       workerLogger.error({ clientState: job.data.clientState }, 'Subscription user not found');
       return;
     }
 
-    // Get access token
-    const { accessToken, error: tokenError } = await getAccessTokenForService(userId, 'outlook');
+    const { accessToken, error: tokenError } = await getAccessTokenForService(internalUserId, 'outlook');
     if (tokenError || !accessToken) throw new Error('Access token unavailable');
 
-    // Route to handlers (Ensuring they return promises and are awaited)
     const resource = job.data.resource.toLowerCase();
     
     if (resource.includes('/messages')) {
-      await processEmailNotification(job.data, userId, accessToken);
+      await processEmailNotification(job.data, internalUserId, accessToken);
     } else if (resource.includes('/events')) {
-      await processCalendarNotification(job.data, userId, accessToken);
+      await processCalendarNotification(job.data, internalUserId, accessToken);
     } else {
       workerLogger.warn({ resource: job.data.resource }, 'Unknown Outlook resource type');
     }

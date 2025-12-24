@@ -1,15 +1,13 @@
 import type { NextConfig } from "next";
 
 const DALL_E_IMAGE_HOST = "oaidalleapiprodscus.blob.core.windows.net";
-// ✅ NUEVO: Tu dominio de Supabase (extraído de tus logs)
-const SUPABASE_IMAGE_HOST = "tubgbhblwmarkyqrbqqx.supabase.co"; 
+const SUPABASE_HOST = "tubgbhblwmarkyqrbqqx.supabase.co"; 
 
 const nextConfig: NextConfig = {
     images: {
         remotePatterns: [
             { protocol: "https", hostname: DALL_E_IMAGE_HOST },
-            // ✅ AGREGADO: Permitir imágenes de Supabase
-            { protocol: "https", hostname: SUPABASE_IMAGE_HOST }, 
+            { protocol: "https", hostname: SUPABASE_HOST }, 
             { protocol: "https", hostname: "cdn.shopify.com" },
             { protocol: "https", hostname: "*.clerk.accounts.dev" },
             { protocol: "https", hostname: "*.clerk.com" },
@@ -35,31 +33,30 @@ const nextConfig: NextConfig = {
     },
 
     async headers() {
+        // Construimos la CSP en una sola línea limpia para evitar ERR_INVALID_CHAR
+        const csp = [
+            "default-src 'self';",
+            "script-src 'self' 'unsafe-inline' https://apis.google.com https://www.googleapis.com https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai " + (process.env.NODE_ENV === "development" ? "'unsafe-eval'" : "") + ";",
+            `connect-src 'self' https://${SUPABASE_HOST} https://www.googleapis.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://drive.google.com https://accounts.google.com;`,
+            "frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://docs.google.com https://*.googleusercontent.com https://www.youtube.com https://youtube.com;",
+            "frame-ancestors https://admin.shopify.com https://*.myshopify.com;",
+            `img-src 'self' data: blob: https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://${DALL_E_IMAGE_HOST} https://${SUPABASE_HOST} https://i.ytimg.com https://yt3.ggpht.com;`,
+            "style-src 'self' 'unsafe-inline';",
+            "font-src 'self';",
+            "object-src 'none';",
+            "base-uri 'self';",
+            "form-action 'self';",
+            "block-all-mixed-content;",
+            "upgrade-insecure-requests;",
+            "worker-src blob:;"
+        ].join(" ");
+
         return [
             {
                 source: "/:path*",
                 headers: [
                     { key: "X-Frame-Options", value: "ALLOWALL" },
-                    {
-                        key: "Content-Security-Policy",
-                        // ✅ AGREGADO: He añadido https://${SUPABASE_IMAGE_HOST} en 'img-src' abajo
-                        value: `
-                            default-src 'self';
-                            script-src 'self' 'unsafe-inline' https://apis.google.com https://www.googleapis.com https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai ${process.env.NODE_ENV === "development" ? "'unsafe-eval'" : ""};
-                            connect-src 'self' https://www.googleapis.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://drive.google.com https://accounts.google.com;
-                            frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://docs.google.com https://*.googleusercontent.com https://www.youtube.com https://youtube.com;
-                            frame-ancestors https://admin.shopify.com https://*.myshopify.com;
-                            img-src 'self' data: blob: https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://${DALL_E_IMAGE_HOST} https://${SUPABASE_IMAGE_HOST} https://i.ytimg.com https://yt3.ggpht.com;
-                            style-src 'self' 'unsafe-inline';
-                            font-src 'self';
-                            object-src 'none';
-                            base-uri 'self';
-                            form-action 'self';
-                            block-all-mixed-content;
-                            upgrade-insecure-requests;
-                            worker-src blob:;
-                        `.replace(/\s+/g, " ").trim(),
-                    },
+                    { key: "Content-Security-Policy", value: csp },
                     { key: "X-Content-Type-Options", value: "nosniff" },
                     { key: "X-XSS-Protection", value: "1; mode=block" },
                 ],

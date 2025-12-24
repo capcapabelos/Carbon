@@ -1,17 +1,18 @@
-// app/api/brain/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import supabaseAdmin from '@/lib/db/client';
 import { saveBrainEmbedding } from '@/lib/brain/saveEmbedding';
 import { extractTextFromFileBuffer } from '@/lib/ai/utils/fileProcessing';
-import { BrainItem } from '@/lib/db/schema';
+import { getProfileSyncQueue } from '@/lib/queues/definitions'; 
 import OpenAI from 'openai';
 
 const openai = new OpenAI({
     apiKey: process.env.OPENAI_API_KEY!,
 });
 
-// ⭐⭐⭐ FUNCIÓN DE AYUDA: Destila el contenido a un hecho canónico ⭐⭐⭐
+/**
+ * ⭐⭐⭐ FUNCIÓN DE AYUDA: Destila el contenido a un hecho canónico ⭐⭐⭐
+ */
 async function getDestilledContent(content: string): Promise<string> {
     if (!content || content.length < 10) return content;
     
@@ -42,6 +43,36 @@ async function getDestilledContent(content: string): Promise<string> {
     }
 }
 
+/**
+ * 🧠 NUEVA FUNCIÓN: Evalúa si el contenido es relevante para el Perfil Vital del Negocio
+ * Se ha suavizado el prompt para capturar mejor la identidad operativa.
+ */
+async function checkIfRelevantForBusinessProfile(content: string): Promise<boolean> {
+    try {
+        const response = await openai.chat.completions.create({
+            model: 'gpt-3.5-turbo',
+            messages: [
+                {
+                    role: 'system',
+                    content: 'Eres un auditor de relevancia de negocio. Responde "TRUE" si el texto describe la profesión, identidad, servicios, herramientas, materiales, proveedores o clientes de una empresa. Responde "FALSE" solo si es spam, saludos genéricos o texto sin ningún valor operativo para un negocio.'
+                },
+                {
+                    role: 'user',
+                    content: `CONTENIDO: "${content}"\n\n¿ES RELEVANTE PARA LA IDENTIDAD DEL NEGOCIO?`
+                }
+            ],
+            temperature: 0,
+            max_tokens: 5,
+        });
+
+        const decision = response.choices[0].message?.content?.trim().toUpperCase();
+        return decision === 'TRUE' || decision?.includes('TRUE');
+    } catch (error) {
+        console.error("⚠️ Error evaluando relevancia:", error);
+        return false;
+    }
+}
+
 // ✅ FUNCIÓN GET: Recuperación rápida de ítems
 export async function GET(req: NextRequest) {
     const userId = req.nextUrl.searchParams.get('userId');
@@ -67,7 +98,7 @@ export async function GET(req: NextRequest) {
     }
 }
 
-// ✅ FUNCIÓN POST: Inserción con Destilación y Embeddings Paralelos
+// ✅ FUNCIÓN POST: Inserción con Destilación, Embeddings y Evaluación de Perfil
 export async function POST(req: NextRequest) {
     try {
         const contentType = req.headers.get('content-type');
@@ -127,12 +158,12 @@ export async function POST(req: NextRequest) {
 
         if (!userIdFromRequest) return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
         
-        // 🧠 DESTILACIÓN ÚNICA
+        // 🧠 1. DESTILACIÓN ÚNICA
         if (newItem.content && newItem.content.length > 0) {
             newItem.content = await getDestilledContent(newItem.content);
         }
 
-        // 💾 INSERCIÓN EN DB
+        // 💾 2. INSERCIÓN EN DB
         const { data: insertedItem, error: insertError } = await supabaseAdmin
             .from('brain_items')
             .insert([{
@@ -153,11 +184,10 @@ export async function POST(req: NextRequest) {
 
         if (insertError) throw insertError;
 
-        // 🚀 PROCESAMIENTO PARALELO DE EMBEDDINGS (Elimina el lag de 12s)
+        // 🚀 3. PROCESAMIENTO PARALELO: Embeddings + Evaluación de Relevancia
         if (newItem.content && newItem.content.length > 0) {
             const assistantIds = ['sofia', 'mara', 'ciro', 'tariq', 'echo', 'thalia'];
             
-            // Lanzamos todas las peticiones a la vez
             const embeddingPromises = assistantIds.map(assistantId => 
                 saveBrainEmbedding({
                     userId: newItem.userId,
@@ -171,8 +201,31 @@ export async function POST(req: NextRequest) {
                 })
             );
 
-            // No bloqueamos el hilo principal uno por uno
-            await Promise.all(embeddingPromises).catch(err => console.error("⚠️ Error en embeddings paralelos:", err));
+            // 🔥 LOGICA DE PERFIL CON DIAGNÓSTICO
+            const profileUpdatePromise = (async () => {
+                if (newItem.storeKey === 'blue' || newItem.storeKey === 'purple') {
+                    console.log(`🔍 Evaluando relevancia para perfil: "${newItem.content}"`);
+                    
+                    const isRelevant = await checkIfRelevantForBusinessProfile(newItem.content);
+                    
+                    console.log(`🧠 Decisión Auditor IA: ${isRelevant ? '✅ RELEVANTE' : '❌ NO RELEVANTE'}`);
+
+                    if (isRelevant) {
+                        console.log(`🚀 Añadiendo a cola profile-sync para: ${newItem.userId}`);
+                        await getProfileSyncQueue().add('update-business-summary', {
+                            userId: newItem.userId,
+                            newItemContent: newItem.content,
+                        }, {
+                            jobId: `profile-sync-${newItem.userId}`,
+                            delay: 5000 // 5s para pruebas rápidas
+                        });
+                    }
+                }
+            })();
+
+            await Promise.all([...embeddingPromises, profileUpdatePromise]).catch(err => 
+                console.error("⚠️ Error en procesamiento paralelo:", err)
+            );
         }
 
         return NextResponse.json({ success: true, item: insertedItem ? insertedItem[0] : newItem });
@@ -182,7 +235,7 @@ export async function POST(req: NextRequest) {
     }
 }
 
-// ✅ FUNCIÓN PATCH: Actualización con Embeddings Paralelos
+// ✅ FUNCIÓN PATCH
 export async function PATCH(req: NextRequest) {
     const url = new URL(req.url);
     const id = url.pathname.split('/').pop();
@@ -208,7 +261,6 @@ export async function PATCH(req: NextRequest) {
 
         const updatedItem = data[0];
 
-        // 🚀 ACTUALIZACIÓN PARALELA
         if (updatedItem.content && updatedItem.content.length > 0) {
             await supabaseAdmin.from('brain_embeddings').delete().eq('document_id', id);
             
@@ -225,7 +277,25 @@ export async function PATCH(req: NextRequest) {
                     category: updatedItem.category,
                 })
             );
-            await Promise.all(updatePromises).catch(err => console.error("⚠️ Error en update paralelo:", err));
+
+            const profileReEvalPromise = (async () => {
+                if (updatedItem.store_key === 'blue' || updatedItem.store_key === 'purple') {
+                    console.log(`🔍 Re-evaluando PATCH para perfil: "${updatedItem.content}"`);
+                    const isRelevant = await checkIfRelevantForBusinessProfile(updatedItem.content);
+                    console.log(`🧠 Decisión Auditor IA (PATCH): ${isRelevant ? '✅ RELEVANTE' : '❌ NO RELEVANTE'}`);
+                    
+                    if (isRelevant) {
+                        await getProfileSyncQueue().add('update-business-summary', {
+                            userId: updatedItem.user_id,
+                            newItemContent: updatedItem.content,
+                        }, { jobId: `profile-sync-${updatedItem.user_id}`, delay: 5000 });
+                    }
+                }
+            })();
+
+            await Promise.all([...updatePromises, profileReEvalPromise]).catch(err => 
+                console.error("⚠️ Error en update paralelo:", err)
+            );
         }
 
         return NextResponse.json({ success: true, item: updatedItem });

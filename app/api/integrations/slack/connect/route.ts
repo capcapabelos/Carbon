@@ -1,4 +1,3 @@
-
 // app/api/integrations/slack/connect/route.ts
 
 import { NextResponse } from 'next/server';

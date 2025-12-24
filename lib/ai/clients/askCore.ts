@@ -432,39 +432,6 @@ export async function askCoreAI({
             // --- SWITCH GIGANTE DE HERRAMIENTAS ---
             try {
                 switch (functionName) {
-                    case "checkNotionConnection":
-                        toolResult = await callInternalIntegrationApi('/api/integrations/notion/checkConnection', userId);
-                        break;
-                    case "checkShopifyConnection":
-                        toolResult = await callInternalIntegrationApi('/api/integrations/shopify/checkConnection', userId);
-                        break;
-                    case "checkInstagramConnection":
-                        toolResult = await callInternalIntegrationApi('/api/integrations/instagram/checkConnection', userId);
-                        break;
-                    case "checkFacebookConnection":
-                        toolResult = await callInternalIntegrationApi('/api/integrations/facebook/checkConnection', userId);
-                        break;
-                    case "checkGoogleDriveConnection":
-                        toolResult = await callInternalIntegrationApi('/api/integrations/drive/checkConnection', userId);
-                        break;
-                    case "checkGoogleCalendarConnection":
-                        toolResult = await callInternalIntegrationApi('/api/integrations/calendar/checkConnection', userId);
-                        break;
-                    case "checkGmailConnection":
-                        toolResult = await callInternalIntegrationApi('/api/integrations/gmail/checkConnection', userId);
-                        break;
-                    case "checkLinkedInConnection":
-                        toolResult = await callInternalIntegrationApi('/api/integrations/linkedin/checkConnection', userId);
-                        break;
-                    case "linkedInSender":
-                        const { connection_name: senderConnectionName, message_body } = functionArgs;
-                        toolResult = await callInternalIntegrationApi(
-                            '/api/integrations/social/linkedInSender',
-                            userId,
-                            'POST',
-                            { connection_name: senderConnectionName, message_body }
-                        );
-                        break;
                     case "createShopifyProduct":
                         const { name, price, description, image_base64 } = functionArgs;
                         toolResult = await callInternalIntegrationApi(

@@ -1,17 +1,10 @@
-// lib/queues/redis.ts
-/**
- * Redis Connection Singleton
- * Provides a single, reusable Redis connection for BullMQ queues and workers
- * with automatic reconnection and error handling
- */
-
 import IORedis, { Redis, RedisOptions } from 'ioredis';
 import { logger } from '@/lib/logger';
 
 let redisClient: Redis | null = null;
 
 /**
- * Redis connection configuration with production-ready settings
+ * Configuración optimizada para alta disponibilidad y batching de larga duración
  */
 const getRedisConfig = (): RedisOptions => {
   const isProduction = process.env.NODE_ENV === 'production';
@@ -22,26 +15,27 @@ const getRedisConfig = (): RedisOptions => {
     password: process.env.REDIS_PASSWORD || undefined,
     db: parseInt(process.env.REDIS_DB || '0', 10),
     
-    // Connection settings
-    maxRetriesPerRequest: null, // Required for BullMQ
+    // 🚀 IMPRESCINDIBLE PARA BULLMQ
+    maxRetriesPerRequest: null, 
     enableReadyCheck: true,
     enableOfflineQueue: true,
     
-    // Reconnection strategy
+    // 🛡️ ESTRATEGIA DE REINTENTO AGRESIVA PERO CONTROLADA
     retryStrategy: (times: number) => {
-      const delay = Math.min(times * 50, 2000);
-      logger.warn({ times, delay }, 'Redis reconnecting...');
+      // Si Redis cae, reintentamos cada 2s máximo para no saturar el event loop
+      const delay = Math.min(times * 100, 3000); 
+      if (times % 10 === 0) {
+        logger.warn({ times, delay }, '🔄 Redis connection issues: Persistent retry in progress...');
+      }
       return delay;
     },
     
-    // Connection timeouts
-    connectTimeout: 10000,
-    keepAlive: 30000,
+    // Timeouts optimizados para ráfagas
+    connectTimeout: 15000, // Más margen para handshakes en carga alta
+    keepAlive: 30000, 
     
-    // Family preference (IPv4/IPv6)
     family: 4,
     
-    // TLS for production (if using managed Redis like Upstash, AWS ElastiCache, etc.)
     ...(isProduction && process.env.REDIS_TLS_ENABLED === 'true' && {
       tls: {
         rejectUnauthorized: process.env.REDIS_TLS_REJECT_UNAUTHORIZED !== 'false',
@@ -51,37 +45,19 @@ const getRedisConfig = (): RedisOptions => {
 };
 
 /**
- * Get or create Redis connection singleton
+ * Singleton para la Queue (Gestión)
  */
 export const getRedisConnection = (): Redis => {
   if (!redisClient) {
     const config = getRedisConfig();
     redisClient = new IORedis(config);
 
-    // Connection event handlers
-    redisClient.on('connect', () => {
-      logger.info({ host: config.host, port: config.port }, 'Redis connected');
+    redisClient.on('error', (error) => {
+      logger.error({ error: error.message }, '❌ Redis critical error');
     });
 
     redisClient.on('ready', () => {
-      logger.info('Redis ready to accept commands');
-    });
-
-    redisClient.on('error', (error) => {
-      logger.error({ error: error.message }, 'Redis connection error');
-    });
-
-    redisClient.on('close', () => {
-      logger.warn('Redis connection closed');
-    });
-
-    redisClient.on('reconnecting', (delay: number) => {
-      logger.info({ delay }, 'Redis reconnecting...');
-    });
-
-    redisClient.on('end', () => {
-      logger.warn('Redis connection ended');
-      redisClient = null;
+      logger.info('✅ Redis connection established and ready');
     });
   }
 
@@ -89,80 +65,54 @@ export const getRedisConnection = (): Redis => {
 };
 
 /**
- * Create a new Redis connection (for workers that need isolated connections)
+ * Conexiones aisladas para Workers (Requerido por BullMQ para comandos bloqueantes)
  */
 export const createRedisConnection = (): Redis => {
-  const config = getRedisConfig();
-  const connection = new IORedis(config);
-
-  connection.on('error', (error) => {
-    logger.error({ error: error.message }, 'Redis worker connection error');
-  });
-
-  return connection;
+  return new IORedis(getRedisConfig());
 };
 
 /**
- * Close Redis connection gracefully
- */
-export const closeRedisConnection = async (): Promise<void> => {
-  if (redisClient) {
-    try {
-      await redisClient.quit();
-      logger.info('Redis connection closed gracefully');
-    } catch (error) {
-      logger.error({ error }, 'Error closing Redis connection');
-      await redisClient.disconnect();
-    }
-    redisClient = null;
-  }
-};
-
-/**
- * Check Redis connection health
+ * 🏥 HEALTH CHECK AVANZADO
+ * Verifica conectividad y capacidad de memoria
  */
 export const checkRedisHealth = async (): Promise<boolean> => {
   try {
     const redis = getRedisConnection();
-    const result = await redis.ping();
-    return result === 'PONG';
+    
+    // 1. Check básico de latencia
+    const start = Date.now();
+    const ping = await redis.ping();
+    const latency = Date.now() - start;
+
+    // 2. Check de memoria (evitar que el delay de 20m falle por falta de espacio)
+    const info = await redis.info('memory');
+    const usedMemory = parseInt(info.match(/used_memory:(\d+)/)?.[1] || '0');
+    const maxMemory = parseInt(info.match(/maxmemory:(\d+)/)?.[1] || '0');
+
+    // Alerta si estamos al 90% de la memoria configurada
+    if (maxMemory > 0 && (usedMemory / maxMemory) > 0.9) {
+      logger.error({ usedMemory, maxMemory }, '🚨 REDIS MEMORY CRITICAL: Near limit');
+      return false; 
+    }
+
+    if (latency > 500) {
+      logger.warn({ latency }, '⚠️ Redis latency is high');
+    }
+
+    return ping === 'PONG';
   } catch (error) {
-    logger.error({ error }, 'Redis health check failed');
+    logger.error({ error }, '❌ Redis health check failed');
     return false;
   }
 };
 
 /**
- * Get Redis info for monitoring
+ * Cierre gracioso para evitar jobs "huérfanos"
  */
-export const getRedisInfo = async (): Promise<Record<string, any>> => {
-  try {
-    const redis = getRedisConnection();
-    const info = await redis.info();
-    const memory = await redis.info('memory');
-    const stats = await redis.info('stats');
-    
-    return {
-      connected: redis.status === 'ready',
-      info,
-      memory,
-      stats,
-    };
-  } catch (error) {
-    logger.error({ error }, 'Failed to get Redis info');
-    return { connected: false, error: (error as Error).message };
+export const closeRedisConnection = async (): Promise<void> => {
+  if (redisClient) {
+    logger.info('Closing Redis connection...');
+    await redisClient.quit();
+    redisClient = null;
   }
 };
-
-// Graceful shutdown handler
-if (typeof process !== 'undefined') {
-  process.on('SIGTERM', async () => {
-    logger.info('SIGTERM received, closing Redis connection...');
-    await closeRedisConnection();
-  });
-
-  process.on('SIGINT', async () => {
-    logger.info('SIGINT received, closing Redis connection...');
-    await closeRedisConnection();
-  });
-}

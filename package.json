@@ -30,7 +30,9 @@
     "monitoring:logs": "docker-compose logs -f prometheus grafana",
     "monitoring:test": "dotenv -e .env.local -- tsx scripts/test-monitoring.ts",
     "monitoring:test-workers": "tsx scripts/test-worker-metrics.ts",
-    "index-tools": "cross-env NEXT_PUBLIC_SUPABASE_URL=https://tubgbhblwmarkyqrbqqx.supabase.co SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InR1YmdiaGJsd21hcmt5cXJicXF4Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc0OTYzNzExMywiZXhwIjoyMDY1MjEzMTEzfQ.r46cDwjrhAjVgzxIj17gjn0ebCHLa-gQg27XebwR5kU OPENAI_API_KEY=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 tsx scripts/index-tools.ts"
+    "redis:flush-completed": "dotenv -e .env.local -- tsx scripts/flush-completed-jobs.ts",
+    "index-tools": "dotenv -e .env.local -- tsx scripts/index-tools.ts",
+    "redis:clean-safe": "dotenv -e .env.local -- tsx scripts/flush-completed-jobs.ts"
   },
   "dependencies": {
     "@bull-board/api": "^6.14.0",
@@ -61,6 +63,7 @@
     "cheerio": "^1.1.0",
     "class-variance-authority": "^0.7.1",
     "commander": "^14.0.2",
+    "dompurify": "^3.3.1",
     "dotenv": "^16.6.1",
     "embla-carousel-react": "^8.6.0",
     "firebase-admin": "^13.4.0",
@@ -70,6 +73,7 @@
     "googleapis": "^150.0.1",
     "ioredis": "^5.8.1",
     "jose": "^6.0.11",
+    "jsdom": "^27.3.0",
     "jsonwebtoken": "^9.0.2",
     "langdetect": "^0.2.1",
     "lottie-react": "^2.4.1",
@@ -105,13 +109,16 @@
     "stripe": "^18.0.0",
     "tesseract.js": "^6.0.1",
     "three": "^0.175.0",
+    "turndown": "^7.2.2",
     "uuid": "^11.1.0",
     "xlsx": "^0.18.5",
     "zod": "^4.1.13"
   },
   "devDependencies": {
     "@svgr/webpack": "^8.1.0",
+    "@types/dompurify": "^3.0.5",
     "@types/express": "^5.0.4",
+    "@types/jsdom": "^27.0.0",
     "@types/jsonwebtoken": "^9.0.9",
     "@types/module-alias": "^2.0.4",
     "@types/node": "^20.19.7",
@@ -122,6 +129,7 @@
     "@types/react-dom": "^19",
     "@types/react-slick": "^0.23.13",
     "@types/slick-carousel": "^1.6.40",
+    "@types/turndown": "^5.0.6",
     "@types/uuid": "^10.0.0",
     "autoprefixer": "^10.4.21",
     "concurrently": "^9.2.1",

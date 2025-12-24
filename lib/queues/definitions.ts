@@ -1,7 +1,7 @@
-// lib/queues/definitions.ts
 /**
  * BullMQ Queue Definitions
- * Centralized queue configuration for webhook processing
+ * Centralized queue configuration for webhook processing, AI orchestration,
+ * and Business Profile synchronization.
  */
 
 import { Queue, QueueOptions } from 'bullmq';
@@ -18,6 +18,9 @@ export const QUEUE_NAMES = {
   OUTLOOK_WEBHOOKS: 'outlook-webhooks',
   META_WEBHOOKS: 'meta-webhooks',
   PERSISTENCE_LOW_PRIORITY: 'persistence-low-priority',
+  OPPORTUNITY_EVALUATION: 'opportunity-evaluation', 
+  ORCHESTRATOR_BATCH: 'orchestrator-batch', // 🚀 NUEVA: Para agrupación de señales
+  PROFILE_SYNC: 'profile-sync', 
 } as const;
 
 /**
@@ -36,26 +39,73 @@ export enum JobPriority {
 const getBaseQueueConfig = (queueName: string): QueueOptions => ({
   connection: getRedisConnection(),
   
-  // Default job options
   defaultJobOptions: {
-    attempts: 3, // Retry up to 3 times
+    attempts: 3, 
     backoff: {
       type: 'exponential',
-      delay: 1000, // Start with 1 second, then 2s, 4s, 8s...
+      delay: 1000, 
     },
     removeOnComplete: {
-      age: 24 * 3600, // Keep completed jobs for 24 hours
-      count: 1000, // Keep max 1000 completed jobs
+      age: 24 * 3600, 
+      count: 1000, 
     },
     removeOnFail: {
-      age: 7 * 24 * 3600, // Keep failed jobs for 7 days
-      count: 5000, // Keep max 5000 failed jobs
+      age: 7 * 24 * 3600, 
+      count: 5000, 
     },
   },
 
-  // Prefix for Redis keys
   prefix: 'bull',
 });
+
+/**
+ * 👤 Business Profile Sync Queue Configuration
+ */
+const profileSyncQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.PROFILE_SYNC),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.PROFILE_SYNC).defaultJobOptions,
+    attempts: 3,
+    backoff: {
+      type: 'exponential',
+      delay: 10000, 
+    },
+    priority: JobPriority.NORMAL,
+  },
+};
+
+/**
+ * AI Opportunity Evaluation Queue Configuration
+ */
+const opportunityQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.OPPORTUNITY_EVALUATION),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.OPPORTUNITY_EVALUATION).defaultJobOptions,
+    attempts: 3,
+    backoff: {
+      type: 'exponential',
+      delay: 5000, 
+    },
+    priority: JobPriority.HIGH, 
+  },
+};
+
+/**
+ * 🧠 Orchestrator Batch Queue Configuration
+ */
+const orchestratorBatchQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.ORCHESTRATOR_BATCH),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.ORCHESTRATOR_BATCH).defaultJobOptions,
+    attempts: 3,
+    backoff: {
+      type: 'exponential',
+      delay: 2000,
+    },
+    priority: JobPriority.CRITICAL, // Prioridad alta una vez que cierra la ventana
+    removeOnComplete: true,
+  },
+};
 
 /**
  * Shopify Webhooks Queue Configuration
@@ -64,7 +114,7 @@ const shopifyQueueConfig: QueueOptions = {
   ...getBaseQueueConfig(QUEUE_NAMES.SHOPIFY_WEBHOOKS),
   defaultJobOptions: {
     ...getBaseQueueConfig(QUEUE_NAMES.SHOPIFY_WEBHOOKS).defaultJobOptions,
-    attempts: 5, // Shopify webhooks are critical, retry more
+    attempts: 5, 
     backoff: {
       type: 'exponential',
       delay: 2000,
@@ -139,7 +189,6 @@ const metaQueueConfig: QueueOptions = {
 
 /**
  * Persistence (low priority) Queue Configuration
- * Used to offload DB writes / persistence operations asynchronously
  */
 const persistenceQueueConfig: QueueOptions = {
   ...getBaseQueueConfig(QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY),
@@ -163,38 +212,63 @@ let gmailWebhooksQueue: Queue | null = null;
 let outlookWebhooksQueue: Queue | null = null;
 let metaWebhooksQueue: Queue | null = null;
 let persistenceQueue: Queue | null = null;
+let opportunityQueue: Queue | null = null;
+let orchestratorBatchQueue: Queue | null = null;
+let profileSyncQueue: Queue | null = null;
+
+/**
+ * Get or create Profile Sync Queue
+ */
+export const getProfileSyncQueue = (): Queue => {
+  if (!profileSyncQueue) {
+    profileSyncQueue = new Queue(QUEUE_NAMES.PROFILE_SYNC, profileSyncQueueConfig);
+    profileSyncQueue.on('error', (error) => {
+      queueLogger.error({ error: error.message, queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue error');
+    });
+    queueLogger.info({ queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue initialized');
+  }
+  return profileSyncQueue;
+};
+
+/**
+ * Get or create Opportunity Evaluation Queue
+ */
+export const getOpportunityQueue = (): Queue => {
+  if (!opportunityQueue) {
+    opportunityQueue = new Queue(QUEUE_NAMES.OPPORTUNITY_EVALUATION, opportunityQueueConfig);
+    opportunityQueue.on('error', (error) => {
+      queueLogger.error({ error: error.message, queue: QUEUE_NAMES.OPPORTUNITY_EVALUATION }, 'Queue error');
+    });
+    queueLogger.info({ queue: QUEUE_NAMES.OPPORTUNITY_EVALUATION }, 'Queue initialized');
+  }
+  return opportunityQueue;
+};
+
+/**
+ * Get or create Orchestrator Batch Queue
+ */
+export const getOrchestratorQueue = (): Queue => {
+  if (!orchestratorBatchQueue) {
+    orchestratorBatchQueue = new Queue(QUEUE_NAMES.ORCHESTRATOR_BATCH, orchestratorBatchQueueConfig);
+    orchestratorBatchQueue.on('error', (error) => {
+      queueLogger.error({ error: error.message, queue: QUEUE_NAMES.ORCHESTRATOR_BATCH }, 'Queue error');
+    });
+    queueLogger.info({ queue: QUEUE_NAMES.ORCHESTRATOR_BATCH }, 'Queue initialized');
+  }
+  return orchestratorBatchQueue;
+};
 
 /**
  * Get or create Shopify Webhooks Queue
  */
 export const getShopifyWebhooksQueue = (): Queue => {
   if (!shopifyWebhooksQueue) {
-    shopifyWebhooksQueue = new Queue(
-      QUEUE_NAMES.SHOPIFY_WEBHOOKS,
-      shopifyQueueConfig
-    );
-
-    // Event handlers for monitoring
+    shopifyWebhooksQueue = new Queue(QUEUE_NAMES.SHOPIFY_WEBHOOKS, shopifyQueueConfig);
     shopifyWebhooksQueue.on('error', (error) => {
-      queueLogger.error(
-        { error: error.message, queue: QUEUE_NAMES.SHOPIFY_WEBHOOKS },
-        'Queue error'
-      );
+      queueLogger.error({ error: error.message, queue: QUEUE_NAMES.SHOPIFY_WEBHOOKS }, 'Queue error');
     });
-
-    shopifyWebhooksQueue.on('waiting', (jobId) => {
-      queueLogger.debug(
-        { jobId, queue: QUEUE_NAMES.SHOPIFY_WEBHOOKS },
-        'Job waiting'
-      );
-    });
-
-    queueLogger.info(
-      { queue: QUEUE_NAMES.SHOPIFY_WEBHOOKS },
-      'Queue initialized'
-    );
+    queueLogger.info({ queue: QUEUE_NAMES.SHOPIFY_WEBHOOKS }, 'Queue initialized');
   }
-
   return shopifyWebhooksQueue;
 };
 
@@ -203,32 +277,12 @@ export const getShopifyWebhooksQueue = (): Queue => {
  */
 export const getSlackWebhooksQueue = (): Queue => {
   if (!slackWebhooksQueue) {
-    slackWebhooksQueue = new Queue(
-      QUEUE_NAMES.SLACK_WEBHOOKS,
-      slackQueueConfig
-    );
-
-    // Event handlers for monitoring
+    slackWebhooksQueue = new Queue(QUEUE_NAMES.SLACK_WEBHOOKS, slackQueueConfig);
     slackWebhooksQueue.on('error', (error) => {
-      queueLogger.error(
-        { error: error.message, queue: QUEUE_NAMES.SLACK_WEBHOOKS },
-        'Queue error'
-      );
+      queueLogger.error({ error: error.message, queue: QUEUE_NAMES.SLACK_WEBHOOKS }, 'Queue error');
     });
-
-    slackWebhooksQueue.on('waiting', (jobId) => {
-      queueLogger.debug(
-        { jobId, queue: QUEUE_NAMES.SLACK_WEBHOOKS },
-        'Job waiting'
-      );
-    });
-
-    queueLogger.info(
-      { queue: QUEUE_NAMES.SLACK_WEBHOOKS },
-      'Queue initialized'
-    );
+    queueLogger.info({ queue: QUEUE_NAMES.SLACK_WEBHOOKS }, 'Queue initialized');
   }
-
   return slackWebhooksQueue;
 };
 
@@ -237,32 +291,12 @@ export const getSlackWebhooksQueue = (): Queue => {
  */
 export const getGmailWebhooksQueue = (): Queue => {
   if (!gmailWebhooksQueue) {
-    gmailWebhooksQueue = new Queue(
-      QUEUE_NAMES.GMAIL_WEBHOOKS,
-      gmailQueueConfig
-    );
-
-    // Event handlers for monitoring
+    gmailWebhooksQueue = new Queue(QUEUE_NAMES.GMAIL_WEBHOOKS, gmailQueueConfig);
     gmailWebhooksQueue.on('error', (error) => {
-      queueLogger.error(
-        { error: error.message, queue: QUEUE_NAMES.GMAIL_WEBHOOKS },
-        'Queue error'
-      );
+      queueLogger.error({ error: error.message, queue: QUEUE_NAMES.GMAIL_WEBHOOKS }, 'Queue error');
     });
-
-    gmailWebhooksQueue.on('waiting', (jobId) => {
-      queueLogger.debug(
-        { jobId, queue: QUEUE_NAMES.GMAIL_WEBHOOKS },
-        'Job waiting'
-      );
-    });
-
-    queueLogger.info(
-      { queue: QUEUE_NAMES.GMAIL_WEBHOOKS },
-      'Queue initialized'
-    );
+    queueLogger.info({ queue: QUEUE_NAMES.GMAIL_WEBHOOKS }, 'Queue initialized');
   }
-
   return gmailWebhooksQueue;
 };
 
@@ -271,32 +305,12 @@ export const getGmailWebhooksQueue = (): Queue => {
  */
 export const getOutlookWebhooksQueue = (): Queue => {
   if (!outlookWebhooksQueue) {
-    outlookWebhooksQueue = new Queue(
-      QUEUE_NAMES.OUTLOOK_WEBHOOKS,
-      outlookQueueConfig
-    );
-
-    // Event handlers for monitoring
+    outlookWebhooksQueue = new Queue(QUEUE_NAMES.OUTLOOK_WEBHOOKS, outlookQueueConfig);
     outlookWebhooksQueue.on('error', (error) => {
-      queueLogger.error(
-        { error: error.message, queue: QUEUE_NAMES.OUTLOOK_WEBHOOKS },
-        'Queue error'
-      );
+      queueLogger.error({ error: error.message, queue: QUEUE_NAMES.OUTLOOK_WEBHOOKS }, 'Queue error');
     });
-
-    outlookWebhooksQueue.on('waiting', (jobId) => {
-      queueLogger.debug(
-        { jobId, queue: QUEUE_NAMES.OUTLOOK_WEBHOOKS },
-        'Job waiting'
-      );
-    });
-
-    queueLogger.info(
-      { queue: QUEUE_NAMES.OUTLOOK_WEBHOOKS },
-      'Queue initialized'
-    );
+    queueLogger.info({ queue: QUEUE_NAMES.OUTLOOK_WEBHOOKS }, 'Queue initialized');
   }
-
   return outlookWebhooksQueue;
 };
 
@@ -305,32 +319,13 @@ export const getOutlookWebhooksQueue = (): Queue => {
  */
 export const getMetaWebhooksQueue = (): Queue => {
   if (!metaWebhooksQueue) {
-    metaWebhooksQueue = new Queue(
-      QUEUE_NAMES.META_WEBHOOKS,
-      metaQueueConfig
-    );
-
-    // Event handlers for monitoring
+    metaWebhooksQueue = new Queue(QUEUE_NAMES.META_WEBHOOKS, metaQueueConfig); 
+    
     metaWebhooksQueue.on('error', (error) => {
-      queueLogger.error(
-        { error: error.message, queue: QUEUE_NAMES.META_WEBHOOKS },
-        'Queue error'
-      );
+      queueLogger.error({ error: error.message, queue: QUEUE_NAMES.META_WEBHOOKS }, 'Queue error');
     });
-
-    metaWebhooksQueue.on('waiting', (jobId) => {
-      queueLogger.debug(
-        { jobId, queue: QUEUE_NAMES.META_WEBHOOKS },
-        'Job waiting'
-      );
-    });
-
-    queueLogger.info(
-      { queue: QUEUE_NAMES.META_WEBHOOKS },
-      'Queue initialized'
-    );
+    queueLogger.info({ queue: QUEUE_NAMES.META_WEBHOOKS }, 'Queue initialized');
   }
-
   return metaWebhooksQueue;
 };
 
@@ -339,28 +334,12 @@ export const getMetaWebhooksQueue = (): Queue => {
  */
 export const getPersistenceQueue = (): Queue => {
   if (!persistenceQueue) {
-    persistenceQueue = new Queue(
-      QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY,
-      persistenceQueueConfig
-    );
-
+    persistenceQueue = new Queue(QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY, persistenceQueueConfig);
     persistenceQueue.on('error', (error) => {
-      queueLogger.error(
-        { error: error.message, queue: QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY },
-        'Queue error'
-      );
+      queueLogger.error({ error: error.message, queue: QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY }, 'Queue error');
     });
-
-    persistenceQueue.on('waiting', (jobId) => {
-      queueLogger.debug(
-        { jobId, queue: QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY },
-        'Job waiting'
-      );
-    });
-
     queueLogger.info({ queue: QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY }, 'Queue initialized');
   }
-
   return persistenceQueue;
 };
 
@@ -375,6 +354,9 @@ export const getAllQueues = (): Queue[] => {
     getOutlookWebhooksQueue(),
     getMetaWebhooksQueue(),
     getPersistenceQueue(),
+    getOpportunityQueue(),
+    getOrchestratorQueue(),
+    getProfileSyncQueue(),
   ];
 };
 
@@ -389,6 +371,9 @@ export const closeAllQueues = async (): Promise<void> => {
     outlookWebhooksQueue,
     metaWebhooksQueue,
     persistenceQueue,
+    opportunityQueue,
+    orchestratorBatchQueue,
+    profileSyncQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -399,10 +384,7 @@ export const closeAllQueues = async (): Promise<void> => {
         await queue.close();
         queueLogger.info({ queue: queue.name }, 'Queue closed');
       } catch (error) {
-        queueLogger.error(
-          { error, queue: queue.name },
-          'Error closing queue'
-        );
+        queueLogger.error({ error, queue: queue.name }, 'Error closing queue');
       }
     })
   );
@@ -413,14 +395,15 @@ export const closeAllQueues = async (): Promise<void> => {
   outlookWebhooksQueue = null;
   metaWebhooksQueue = null;
   persistenceQueue = null;
+  opportunityQueue = null;
+  orchestratorBatchQueue = null;
+  profileSyncQueue = null;
 };
 
 /**
  * Get queue metrics
  */
-export const getQueueMetrics = async (
-  queueName: string
-): Promise<Record<string, number>> => {
+export const getQueueMetrics = async (queueName: string): Promise<Record<string, number>> => {
   let queue: Queue;
 
   switch (queueName) {
@@ -436,8 +419,20 @@ export const getQueueMetrics = async (
     case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
       queue = getOutlookWebhooksQueue();
       break;
+    case QUEUE_NAMES.META_WEBHOOKS:
+      queue = getMetaWebhooksQueue();
+      break;
     case QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY:
       queue = getPersistenceQueue();
+      break;
+    case QUEUE_NAMES.OPPORTUNITY_EVALUATION:
+      queue = getOpportunityQueue();
+      break;
+    case QUEUE_NAMES.ORCHESTRATOR_BATCH:
+      queue = getOrchestratorQueue();
+      break;
+    case QUEUE_NAMES.PROFILE_SYNC:
+      queue = getProfileSyncQueue();
       break;
     default:
       throw new Error(`Unknown queue: ${queueName}`);
@@ -468,6 +463,15 @@ export const pauseQueue = async (queueName: string): Promise<void> => {
   let queue: Queue;
 
   switch (queueName) {
+    case QUEUE_NAMES.OPPORTUNITY_EVALUATION:
+      queue = getOpportunityQueue();
+      break;
+    case QUEUE_NAMES.ORCHESTRATOR_BATCH:
+      queue = getOrchestratorQueue();
+      break;
+    case QUEUE_NAMES.PROFILE_SYNC:
+      queue = getProfileSyncQueue();
+      break;
     case QUEUE_NAMES.SHOPIFY_WEBHOOKS:
       queue = getShopifyWebhooksQueue();
       break;
@@ -498,6 +502,15 @@ export const resumeQueue = async (queueName: string): Promise<void> => {
   let queue: Queue;
 
   switch (queueName) {
+    case QUEUE_NAMES.OPPORTUNITY_EVALUATION:
+      queue = getOpportunityQueue();
+      break;
+    case QUEUE_NAMES.ORCHESTRATOR_BATCH:
+      queue = getOrchestratorQueue();
+      break;
+    case QUEUE_NAMES.PROFILE_SYNC:
+      queue = getProfileSyncQueue();
+      break;
     case QUEUE_NAMES.SHOPIFY_WEBHOOKS:
       queue = getShopifyWebhooksQueue();
       break;
@@ -526,11 +539,20 @@ export const resumeQueue = async (queueName: string): Promise<void> => {
  */
 export const cleanQueue = async (
   queueName: string,
-  grace: number = 24 * 3600 * 1000 // 24 hours
+  grace: number = 24 * 3600 * 1000 
 ): Promise<void> => {
   let queue: Queue;
 
   switch (queueName) {
+    case QUEUE_NAMES.OPPORTUNITY_EVALUATION:
+      queue = getOpportunityQueue();
+      break;
+    case QUEUE_NAMES.ORCHESTRATOR_BATCH:
+      queue = getOrchestratorQueue();
+      break;
+    case QUEUE_NAMES.PROFILE_SYNC:
+      queue = getProfileSyncQueue();
+      break;
     case QUEUE_NAMES.SHOPIFY_WEBHOOKS:
       queue = getShopifyWebhooksQueue();
       break;
@@ -552,13 +574,13 @@ export const cleanQueue = async (
 
   await Promise.all([
     queue.clean(grace, 100, 'completed'),
-    queue.clean(grace * 7, 100, 'failed'), // Keep failed jobs longer
+    queue.clean(grace * 7, 100, 'failed'), 
   ]);
 
   queueLogger.info({ queue: queueName, grace }, 'Queue cleaned');
 };
 
-// Graceful shutdown
+// Graceful shutdown logic
 if (typeof process !== 'undefined') {
   process.on('SIGTERM', async () => {
     queueLogger.info('SIGTERM received, closing queues...');

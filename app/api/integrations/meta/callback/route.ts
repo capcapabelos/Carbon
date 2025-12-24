@@ -1,169 +1,140 @@
-// app/api/integrations/facebook/callback/route.ts
 import { NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que esta ruta sea correcta para tu supabaseAdmin
+import supabaseAdmin from '@/lib/db/client';
 
 export async function GET(request: Request) {
-  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL; // Tu URL base para las redirecciones
-  let userId: string | null = null; // Declaramos userId/state aquí para que esté disponible en el catch
-  const errorFromFacebook = new URL(request.url).searchParams.get('error'); // Para errores iniciales de Facebook
-  
-  try {
-    const { searchParams } = new URL(request.url);
-    const code = searchParams.get('code');
-    userId = searchParams.get('state'); // user_id viene en el 'state'
+  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL;
+  let userId: string | null = null;
+  const { searchParams } = new URL(request.url);
+  const code = searchParams.get('code');
+  userId = searchParams.get('state'); // Este es el userId que pasaste en el paso anterior
+  const errorFromFacebook = searchParams.get('error');
 
-    // --- Manejo de errores iniciales de Facebook ---
+  console.log('--- INICIO CALLBACK FACEBOOK ---');
+  console.log('User ID recibido del state:', userId);
+
+  try {
+    // 1. Manejo de errores que vienen directamente de Facebook (ej. el usuario canceló)
     if (errorFromFacebook) {
-      console.error('Facebook OAuth error from Facebook redirect:', errorFromFacebook);
-      if (userId) { // Si tenemos userId, intentamos guardar el estado de error
+      console.error('Error reportado por Facebook:', errorFromFacebook);
+      if (userId) {
         await supabaseAdmin
           .from('api_connections')
-          .upsert(
-            {
-              user_id: userId,
-              service_type: 'facebook',
-              connection_status: 'error',
-              error: `OAuth error from Facebook: ${errorFromFacebook}`,
-              updated_at: new Date().toISOString(),
-              created_at: new Date().toISOString(), // Para nuevas inserciones si no existía
-            },
-            {
-              onConflict: 'user_id,service_type',
-            }
-          );
+          .upsert({
+            user_id: userId,
+            service_type: 'facebook',
+            connection_status: 'error',
+            error: `Facebook Error: ${errorFromFacebook}`,
+            updated_at: new Date().toISOString(),
+          }, { onConflict: 'user_id,service_type' });
       }
-      return NextResponse.redirect(
-        new URL(`/dashboard/settings?error=${encodeURIComponent(errorFromFacebook)}&tab=connections`, baseUrl)
-      );
+      return NextResponse.redirect(new URL(`/dashboard/settings?error=${errorFromFacebook}&tab=connections`, baseUrl));
     }
 
-    // --- Verificación de parámetros esenciales ---
     if (!code || !userId) {
-      console.warn('Missing code or userId in Facebook callback. userId:', userId, 'code:', code);
-      // Redirigir con error genérico si faltan parámetros esenciales
-      return NextResponse.redirect(
-        new URL('/dashboard/settings?error=invalid_request&tab=connections', baseUrl)
-      );
+      console.warn('Falta CODE o USER_ID en el callback');
+      return NextResponse.redirect(new URL('/dashboard/settings?error=missing_params&tab=connections', baseUrl));
     }
 
-    // 1️⃣ Intercambia code por access_token
-    const tokenResponse = await fetch(`https://graph.facebook.com/v12.0/oauth/access_token`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        client_id: process.env.FACEBOOK_APP_ID,
-        client_secret: process.env.FACEBOOK_APP_SECRET,
-        redirect_uri: process.env.FACEBOOK_REDIRECT_URI, // Asegúrate de que esta variable de entorno es correcta
-        code,
-      }),
-    });
+    // 2. Intercambiar CODE por el Access Token del Usuario
+    console.log('Intercambiando code por access_token...');
+    const tokenResponse = await fetch(
+      `https://graph.facebook.com/v12.0/oauth/access_token?client_id=${process.env.FACEBOOK_APP_ID}&client_secret=${process.env.FACEBOOK_APP_SECRET}&redirect_uri=${process.env.FACEBOOK_REDIRECT_URI}&code=${code}`
+    );
 
     const tokenData = await tokenResponse.json();
-    const { access_token, expires_in } = tokenData; // Facebook también devuelve expires_in
-
-    if (!access_token) {
-      throw new Error(`Failed to get access_token from Facebook: ${JSON.stringify(tokenData.error?.message || tokenData)}`);
+    if (!tokenResponse.ok) {
+      throw new Error(`Error en tokenResponse: ${tokenData.error?.message || 'Unknown'}`);
     }
 
-    // Calcular expires_at si viene expires_in (segundos)
+    const { access_token, expires_in } = tokenData;
     const expiresAt = expires_in ? new Date(Date.now() + expires_in * 1000).toISOString() : null;
 
+    // 3. Obtener las páginas administradas por el usuario (PASO CRUCIAL)
+    console.log('Obteniendo cuentas/páginas administradas...');
+    const pagesResponse = await fetch(
+      `https://graph.facebook.com/me/accounts?access_token=${access_token}`
+    );
+    const pagesData = await pagesResponse.json();
 
-    // 2️⃣ Llama a /me para conseguir email y name (solo si tienes los scopes adecuados)
-    let profileEmail: string | null = null;
-    let profileName: string | null = null;
-    try {
-      const profileResponse = await fetch(`https://graph.facebook.com/me?fields=id,name,email&access_token=${access_token}`);
-      if (!profileResponse.ok) {
-        const errorDetail = await profileResponse.json();
-        console.warn('Facebook profile fetch failed, continuing without profile data:', errorDetail);
-      } else {
-        const profileData = await profileResponse.json();
-        profileEmail = profileData.email || null;
-        profileName = profileData.name || null;
-        console.log('Facebook profile data:', profileData);
-      }
-    } catch (profileError) {
-      console.error('Error fetching Facebook profile data:', profileError);
-      // Continuamos aunque no tengamos el perfil completo
+    if (!pagesData.data || pagesData.data.length === 0) {
+      console.error('El usuario no tiene páginas de Facebook o no dio permisos de lectura.');
+      throw new Error('no_pages_found');
     }
 
+    // Usamos la primera página para la integración
+    const page = pagesData.data[0];
+    const pageId = page.id;
+    const pageAccessToken = page.access_token;
+    const pageName = page.name;
 
-    // 3️⃣ Guarda o actualiza la conexión en la base de datos (api_connections)
+    console.log(`Página encontrada: ${pageName} (ID: ${pageId})`);
+
+    // 4. Guardar en la tabla meta_connected_pages (para que el worker la use)
+    console.log('Guardando en tabla meta_connected_pages...');
+    const { error: pageDbError } = await supabaseAdmin
+      .from('meta_connected_pages')
+      .upsert({
+        user_id: userId,
+        page_id: pageId,
+        page_name: pageName,
+        access_token: pageAccessToken,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'page_id' });
+
+    if (pageDbError) {
+      console.error('Error al guardar en meta_connected_pages:', pageDbError);
+      throw pageDbError;
+    }
+
+    // 5. Actualizar la conexión general en api_connections
+    console.log('Actualizando api_connections...');
     await supabaseAdmin
       .from('api_connections')
-      .upsert(
-        {
+      .upsert({
+        user_id: userId,
+        service_type: 'facebook',
+        connection_status: 'connected',
+        access_token: access_token, // Token del usuario
+        expires_at: expiresAt,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'user_id,service_type' });
+
+    // 6. Suscribir la App a los Webhooks de la Página
+    // Esto activa el envío de eventos de Feed, Mensajes y Comentarios hacia tu endpoint
+    console.log('Suscribiendo la página a webhooks...');
+    const subResponse = await fetch(
+  `https://graph.facebook.com/${pageId}/subscribed_apps?subscribed_fields=feed,messages,comments&access_token=${pageAccessToken}`,
+  { method: 'POST' }
+);
+    const subResult = await subResponse.json();
+    console.log('Resultado suscripción webhooks:', subResult);
+
+    console.log('--- CALLBACK FINALIZADO CON ÉXITO ---');
+
+    // Redirección final
+    const successUrl = new URL('/dashboard/settings', baseUrl);
+    successUrl.searchParams.set('facebook_connected', 'true');
+    successUrl.searchParams.set('tab', 'connections');
+    return NextResponse.redirect(successUrl.toString());
+
+  } catch (error: any) {
+    console.error('Error fatal en Facebook Callback:', error.message);
+    
+    if (userId) {
+      await supabaseAdmin
+        .from('api_connections')
+        .upsert({
           user_id: userId,
           service_type: 'facebook',
-          connection_status: 'connected',
-          access_token: access_token,
-          expires_at: expiresAt, // Guardamos la fecha de expiración
-          profile_email: profileEmail,
-          profile_name: profileName,
-          last_used_at: new Date().toISOString(), // Actualiza la fecha de último uso
-          updated_at: new Date().toISOString(), // Para actualizaciones
-          created_at: new Date().toISOString(), // Para nuevas inserciones
-        },
-        {
-          onConflict: 'user_id,service_type', // Clave primaria compuesta para el conflicto
-        }
-      )
-      .select(); // Opcional: para obtener el registro actualizado/insertado
-
-    // Redirección final de éxito
-    const redirectUrl = new URL('/dashboard/settings', baseUrl);
-    redirectUrl.searchParams.set('facebook_connected', 'true');
-    redirectUrl.searchParams.set('tab', 'connections');
-
-    return NextResponse.redirect(redirectUrl.toString());
-
-  } catch (error) {
-    console.error('Facebook OAuth callback error (general catch):', error);
-
-    const errorMessage = error instanceof Error ? error.message : 'facebook_connection_failed';
-
-    // Intenta guardar el error en la base de datos si tenemos el userId
-    if (userId) { 
-      try {
-        await supabaseAdmin
-          .from('api_connections')
-          .upsert(
-            {
-              user_id: userId,
-              service_type: 'facebook',
-              connection_status: 'error',
-              error: errorMessage,
-              updated_at: new Date().toISOString(),
-              created_at: new Date().toISOString(), // Para nuevas inserciones si no existe
-            },
-            {
-              onConflict: 'user_id,service_type',
-            }
-          );
-      } catch (dbError) {
-        console.error('Failed to save error to database during Facebook callback:', dbError);
-      }
+          connection_status: 'error',
+          error: error.message,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'user_id,service_type' });
     }
 
-    // Redirección final de error
-    return NextResponse.redirect(
-      new URL(`/dashboard/settings?error=${encodeURIComponent(errorMessage)}&tab=connections`, baseUrl)
-    );
+    const errorUrl = new URL('/dashboard/settings', baseUrl);
+    errorUrl.searchParams.set('error', error.message || 'callback_failed');
+    errorUrl.searchParams.set('tab', 'connections');
+    return NextResponse.redirect(errorUrl.toString());
   }
-}
-
-// Bloquea otros métodos explícitamente si no se usan
-export async function POST() {
-  return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
-}
-
-export async function PUT() {
-  return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
-}
-
-export async function DELETE() {
-  return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
 }
