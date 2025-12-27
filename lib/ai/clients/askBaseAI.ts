@@ -66,7 +66,7 @@ export async function askBaseAI({
    * 🎯 ESTRATEGIA DE MODELOS GEMINI 2025
    * Gemini 2.5 Pro para contextos densos, Gemini 2.0 Flash para velocidad.
    */
-  const model = (files && files.length > 0) || intent.intent === 'context_question' 
+  const model = (files && files.length > 0) || (intent as any) === 'context_question' || (intent as any).intent === 'context_question'
     ? 'gemini-2.5-pro'   
     : 'gemini-2.0-flash';
 
@@ -121,7 +121,7 @@ export async function askBaseAI({
    * * ¿Por qué? Si Gemini 2.0 empieza a streamear texto, a veces "olvida" enviar el JSON 
    * de la herramienta. Forzando la respuesta completa capturamos el modal 100% de las veces.
    */
-  const isInitialToolRequest = intent.intent === 'tool_call' && !isModalConfirmation;
+  const isInitialToolRequest = ((intent as any) === 'tool_call' || (intent as any).intent === 'tool_call') && !isModalConfirmation;
 
   if (isInitialToolRequest) {
     console.log("🛠️ Tool Intent detectada: Forzando modo síncrono para capturar Function Calling.");
