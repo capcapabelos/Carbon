@@ -1,121 +1,59 @@
 import { NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
+import { createOutlookSubscriptions } from '@/lib/integrations/outlook/subscriptionService';
 
-// Nota: Asume que las siguientes variables de entorno están cargadas en Vercel
-if (!process.env.NEXT_PUBLIC_BASE_URL) { throw new Error('Missing NEXT_PUBLIC_BASE_URL environment variable.'); }
-if (!process.env.OUTLOOK_CLIENT_ID) { throw new Error('Missing OUTLOOK_CLIENT_ID environment variable.'); }
-if (!process.env.OUTLOOK_CLIENT_SECRET) { throw new Error('Missing OUTLOOK_CLIENT_SECRET environment variable.'); }
-
-const OUTLOOK_REDIRECT_URI = `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/outlook/callback`;
-
-// Endpoint para el intercambio de código (TOKEN) de Microsoft
 const TOKEN_ENDPOINT = 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
-
-// 🎯 CORRECCIÓN: Definimos los SCOPES aquí para pasarlos en la solicitud de tokens
-const SCOPES = [
-    'Mail.ReadWrite',
-    'Calendars.ReadWrite',
-    'User.Read',
-    'Mail.Send',
-    'offline_access' // CRUCIAL para el refresh_token
-];
-
+const SCOPES = ['Mail.ReadWrite', 'Calendars.ReadWrite', 'User.Read', 'Mail.Send', 'offline_access'];
 
 export async function GET(request: Request) {
-    let userId: string | null = null;
-    const errorFromMicrosoft = new URL(request.url).searchParams.get('error');
+    const { searchParams } = new URL(request.url);
+    const code = searchParams.get('code');
+    const userId = searchParams.get('state');
+    const OUTLOOK_REDIRECT_URI = `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/outlook/callback`;
+
+    if (!code || !userId) {
+        return NextResponse.redirect(new URL('/dashboard/settings?error=missing_data', request.url));
+    }
 
     try {
-        const { searchParams } = new URL(request.url);
-        const code = searchParams.get('code');
-        userId = searchParams.get('state'); // user_id viene en el 'state'
-
-        // ... (Manejo de errores iniciales, sin cambios) ...
-
-        if (!code || !userId) {
-            console.error('Missing authorization code or user ID in Outlook callback URL.');
-            return NextResponse.redirect(
-                new URL('/dashboard/settings?error=missing_code_or_user_id&tab=connections', request.url)
-            );
-        }
-
-        // 1. Intercambiar código por tokens
+        // 1. Intercambio de Tokens
         const response = await fetch(TOKEN_ENDPOINT, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
-            },
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: new URLSearchParams({
                 client_id: process.env.OUTLOOK_CLIENT_ID!,
                 client_secret: process.env.OUTLOOK_CLIENT_SECRET!,
-                code: code!,
+                code,
                 redirect_uri: OUTLOOK_REDIRECT_URI,
                 grant_type: 'authorization_code',
-                scope: SCOPES.join(' '), // 🎯 CORRECCIÓN APLICADA: Incluimos el parámetro scope
-            }).toString(),
+                scope: SCOPES.join(' '),
+            }),
         });
 
         const tokens = await response.json();
+        if (tokens.error || !response.ok) throw new Error(tokens.error_description);
 
-        if (tokens.error || !response.ok) {
-            console.error('Error exchanging Outlook code for tokens:', tokens);
-            throw new Error(tokens.error_description || 'Failed to exchange Outlook code.');
-        }
-
-        // 2. Calcular la fecha de expiración
         const expiryDate = new Date(Date.now() + tokens.expires_in * 1000);
         
-        // 3. Almacenar tokens en Supabase
-        const { data: connectionData, error: upsertError } = await supabaseAdmin
-            .from('api_connections')
-            .upsert(
-                {
-                    user_id: userId,
-                    service_type: 'outlook', 
-                    connection_status: 'connected',
-                    access_token: tokens.access_token,
-                    refresh_token: tokens.refresh_token || null,
-                    expires_at: expiryDate.toISOString(),
-                    updated_at: new Date().toISOString(),
-                    created_at: new Date().toISOString(), 
-                },
-                { onConflict: 'user_id,service_type' }
-            )
-            .select()
-            .single();
+        // 2. Guardar Conexión
+        await supabaseAdmin.from('api_connections').upsert({
+            user_id: userId,
+            service_type: 'outlook', 
+            connection_status: 'connected',
+            access_token: tokens.access_token,
+            refresh_token: tokens.refresh_token || null,
+            expires_at: expiryDate.toISOString(),
+            updated_at: new Date().toISOString(),
+        }, { onConflict: 'user_id,service_type' });
 
-        if (upsertError) {
-            console.error('Error saving Outlook tokens to Supabase:', upsertError);
-            throw new Error('Failed to save connection data.');
-        }
+        // 3. Crear Suscripciones (Llamada al Servicio Directa)
+        // Usamos await para asegurar que se crean antes de redirigir
+        await createOutlookSubscriptions(userId);
 
-        // 4. Disparar el endpoint de suscripción de Webhook (¡CLAVE!)
-        // 🎯 CORRECCIÓN APLICADA: Forzamos la URL interna a localhost:3000
-        const subscribeUrl = `http://localhost:3000/api/integrations/outlook/webhooks/subscribe`;
-        
-        fetch(subscribeUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId: userId })
-        }).catch(err => console.error('Error dispatching webhook subscription:', err));
-
-        // 5. Redirigir al usuario al dashboard
-        return NextResponse.redirect(
-            new URL('/dashboard/settings?outlook_connected=true&tab=connections', request.url)
-        );
+        return NextResponse.redirect(new URL('/dashboard/settings?outlook_connected=true&tab=connections', request.url));
         
     } catch (error) {
-        // ... (Manejo de errores) ...
-        const errorMessage = error instanceof Error ? error.message : 'outlook_connection_failed';
-        if (userId) { /* ... lógica de upsert de error ... */ }
-
-        return NextResponse.redirect(
-            new URL(`/dashboard/settings?error=${encodeURIComponent(errorMessage)}&tab=connections`, request.url)
-        );
+        console.error('Callback error:', error);
+        return NextResponse.redirect(new URL('/dashboard/settings?error=outlook_failed', request.url));
     }
 }
-
-// Bloquea otros métodos (por seguridad)
-export async function POST() { return NextResponse.json({ message: 'Method not allowed' }, { status: 405 }); }
-export async function PUT() { return NextResponse.json({ message: 'Method not allowed' }, { status: 405 }); }
-export async function DELETE() { return NextResponse.json({ message: 'Method not allowed' }, { status: 405 }); }
