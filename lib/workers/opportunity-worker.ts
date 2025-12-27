@@ -1,20 +1,27 @@
 /**
  * Opportunity Evaluator Worker (The Brain 2.1)
  * El "Sensor" del sistema: Detecta señales y despierta al Orquestador vía Batching.
+ * Migrado a: Gemini 2.0 Flash SDK (2025) con Logs de Auditoría.
  */
 
 import { Worker, Job } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 import {
   QUEUE_NAMES,
-  getOrchestratorQueue // 🚀 Nueva cola para Batching
+  getOrchestratorQueue
 } from '@/lib/queues/definitions';
 import { workerLogger } from '@/lib/logger';
 import supabaseAdmin from '@/lib/db/client';
-import OpenAI from 'openai';
+import { GoogleGenerativeAI } from "@google/generative-ai";
 
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
+// Configuración de Gemini 2.0 Flash
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
+const model = genAI.getGenerativeModel({ 
+  model: "gemini-2.0-flash",
+  generationConfig: {
+    responseMimeType: "application/json",
+    temperature: 0.2,
+  }
 });
 
 interface OpportunityJobData {
@@ -25,82 +32,92 @@ interface OpportunityJobData {
 }
 
 const BRAIN_SYSTEM_PROMPT = `
-Eres el **Analista de Potencial de Orquestación** del negocio.
-Tu objetivo es detectar situaciones donde una inteligencia artificial pueda **asumir, asistir o coordinar acciones** dentro del sistema operativo del negocio.
+ROLE: Technical Intent Parser & Executor Bridge.
+TASK: Transform input into an actionable EXECUTION PAYLOAD with high traceability.
 
-Piensa en términos de **flujos, decisiones y fricciones**, no solo en eventos explícitos.
+LANGUAGE_RULE:
+- MIRROR_LANGUAGE: You must detect the language of the input data and generate the final output strictly in that same language.
 
-### FOCO OPERATIVO
-Detecta señales que indiquen:
-- **Fricción operativa** (procesos manuales, repetitivos o costosos en atención humana)
-- **Puntos de decisión** (elecciones implícitas o no formalizadas)
-- **Desviaciones** (estados inesperados o inconsistentes)
-- **Dependencias o bloqueos** (acciones detenidas por falta de inputs o sincronización)
-- **Patrones recurrentes** (situaciones automatizables)
-- **Oportunidades de anticipación** (actuar antes de que la urgencia sea explícita)
+LOGIC_PIPELINE:
+1. ENTITY_DETECTION: Identify key values (names, platforms, specifications).
+2. TRACEABILITY_ANALYSIS: Develop a detailed technical justification based on the extracted data and the requested logical flow.
+3. NATURAL_COMMAND_SYNTHESIS: Write a suggested action in imperative natural language, avoiding code syntax or curly braces.
 
-### CRITERIO DE FUERZA
-- **8–10**: Alta probabilidad de intervención inmediata por impacto o bloqueo.
-- **4–7**: Señal relevante para contexto u orquestación futura.
-- **1–3**: RUIDO (información descriptiva sin implicaciones operativas).
-
-### SALIDA JSON
+OUTPUT SCHEMA (JSON):
 {
-  "category": "ORCHESTRATION_POTENTIAL" | "DECISION_POINT" | "OPERATIONAL_FRICTION" | "NOISE",
+  "category": "EXECUTION_COMMAND",
   "signal_strength": 1-10,
-  "reason": "Por qué esta señal importa para el sistema.",
-  "suggested_action": "Acción que una inteligencia podría iniciar o preparar.",
+  "reason": "Exhaustive analysis of detected parameters and technical workflow",
+  "suggested_action": "Direct instruction in natural language for the operator",
   "payload": {
-    "key_trigger": "disparador_semántico",
-    "urgency": "low | high | critical",
-    "impact_level": 1-5,
-    "automation_candidate": true | false,
-    "is_contextual_link": true | false
+    "intent": "PRIMARY_VERB",
+    "technical_params": { "key": "value" },
+    "urgency": "low|high"
   }
 }
-
-REGLA DE ORO:
-Si no hay fricción, decisión, dependencia, desviación, patrón u oportunidad de automatización, es RUIDO.
 `;
 
 async function evaluateOpportunity(job: Job<OpportunityJobData>): Promise<void> {
   const { userId, sourceTable, sourceId, content } = job.data;
 
   try {
-    workerLogger.info({ sourceId, userId }, '🧠 Sensor analyzing potential signal...');
+    workerLogger.info({ sourceId, userId }, '🧠 [DEBUG] Sensor iniciando análisis con Gemini 2.0 Flash...');
 
     // 1. Obtener Perfil Vital para contexto
-    const { data: businessProfile } = await supabaseAdmin
+    const { data: businessProfile, error: profileError } = await supabaseAdmin
       .from('business_profiles_summary')
       .select('core_identity, active_context, operational_rules')
       .eq('user_id', userId)
       .single();
 
+    if (profileError) {
+      workerLogger.warn({ userId, profileError }, '⚠️ [DEBUG] No se encontró perfil de negocio o hubo un error.');
+    }
+
     const businessContext = businessProfile
       ? `CONTEXTO ACTUAL DEL NEGOCIO:\n${businessProfile.core_identity}`
       : 'Sin contexto previo.';
 
-    // 2. Triage con GPT-4o-mini
-    const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
-      messages: [
-        { role: "system", content: `${BRAIN_SYSTEM_PROMPT}\n\n${businessContext}` },
-        { role: "user", content: `FUENTE: ${sourceTable}\nCONTENIDO:\n${content}` }
+    // 2. Triage con Gemini 2.0 Flash
+    workerLogger.info({ sourceId }, '📡 [DEBUG] Enviando prompt a Gemini...');
+    
+    const result = await model.generateContent({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: `${BRAIN_SYSTEM_PROMPT}\n\n${businessContext}\n\nFUENTE: ${sourceTable}\nCONTENIDO:\n${content}` }
+          ],
+        },
       ],
-      response_format: { type: "json_object" },
-      temperature: 0.2,
     });
 
-    const analysis = JSON.parse(completion.choices[0].message.content || '{}');
+    const responseText = result.response.text();
+    
+    // LOG CRÍTICO: Ver qué respondió la IA exactamente
+    workerLogger.info({ sourceId, responseText }, '🤖 [DEBUG] Respuesta RAW de Gemini recibida');
+
+    let analysis;
+    try {
+        analysis = JSON.parse(responseText || '{}');
+    } catch (parseError) {
+        workerLogger.error({ sourceId, responseText }, '❌ [DEBUG] Error parseando JSON de Gemini');
+        return;
+    }
 
     // Filtro permisivo (> 3)
     if (analysis.category === 'RUIDO' || analysis.signal_strength <= 3) {
-      workerLogger.debug({ sourceId }, '🧹 Noise filtered.');
+      workerLogger.info({ 
+        sourceId, 
+        cat: analysis.category, 
+        strength: analysis.signal_strength 
+      }, '🧹 [DEBUG] Señal filtrada por ser RUIDO o baja intensidad.');
       return;
     }
 
-    // 3. PERSISTENCIA CON MANEJO DE CONFLICTOS
-    // 🚀 MEJORA: Evita el error 23505 actualizando la señal si ya existe.
+    // 3. PERSISTENCIA EN business_signals
+    workerLogger.info({ sourceId }, '💾 [DEBUG] Intentando persistir señal en Supabase...');
+    
     const { error: persistError } = await supabaseAdmin.from('business_signals').upsert({
       user_id: userId,
       source_table: sourceTable,
@@ -116,28 +133,25 @@ async function evaluateOpportunity(job: Job<OpportunityJobData>): Promise<void> 
     });
 
     if (persistError) {
+        workerLogger.error({ sourceId, persistError }, '❌ [DEBUG] Error de base de datos al guardar señal');
         if (persistError.code === '23505') {
-            workerLogger.warn({ sourceId }, '⚠️ Signal conflict detected during upsert, skipping.');
+            workerLogger.warn({ sourceId }, '⚠️ Conflicto 23505 detectado, saltando.');
             return;
         }
         throw persistError;
     }
 
-    workerLogger.info({ sourceId, cat: analysis.category }, '📡 Signal Persisted');
+    workerLogger.info({ sourceId, cat: analysis.category }, '📡 ✅ Signal Persisted Successfully');
 
-    // 🚀 4. DISPARO DEL ORQUESTADOR CON BATCHING Y HARD LIMIT
-    // En lugar de resetear el delay con cada señal, garantizamos una ejecución fija.
+    // 4. DISPARO DEL ORQUESTADOR
     if (analysis.signal_strength >= 5 || analysis.payload?.is_contextual_link) {
       const orchestratorQueue = getOrchestratorQueue();
       const jobId = `batch-orchestrate-${userId}`;
 
-      // Verificamos si ya hay un plan de orquestación en espera para este usuario
       const existingJob = await orchestratorQueue.getJob(jobId);
 
       if (!existingJob) {
-        // --- ⏱️ CONFIGURACIÓN DE LA VENTANA DE TIEMPO ---
-        // 1000ms * 60s * 20m = 1,200,000 ms
-        const BATCH_DELAY = 1000; // 1 segundo en lugar de 20 minutos
+        const BATCH_DELAY = 1000; 
 
         await orchestratorQueue.add(
           'process-signals',
@@ -149,22 +163,19 @@ async function evaluateOpportunity(job: Job<OpportunityJobData>): Promise<void> 
           }
         );
         
-        workerLogger.info({ userId }, `⏳ Primera señal detectada. Orquestador programado para ejecutarse en 20 min.`);
+        workerLogger.info({ userId }, `⏳ Orquestador programado (Batching iniciado).`);
       } else {
-        // Si ya hay un job con este ID, BullMQ lo ignora automáticamente.
-        // Esto garantiza que el orquestador se ejecute 20 min después del PRIMER evento importante.
-        workerLogger.info({ userId, sourceId }, '📥 Señal acumulada. El cronómetro de 20 min sigue su curso.');
+        workerLogger.info({ userId, sourceId }, '📥 Señal acumulada en el batch existente.');
       }
     }
 
   } catch (error: any) {
-    // Protección contra Race Conditions
     if (error.code === '23505') {
         workerLogger.warn({ sourceId }, 'Race condition: signal already exists.');
         return;
     }
 
-    workerLogger.error({ error: error.message, sourceId }, 'Error in Opportunity Sensor Worker');
+    workerLogger.error({ error: error.message, stack: error.stack, sourceId }, '❌ ERROR CRÍTICO en Opportunity Sensor Worker');
     throw error;
   }
 }

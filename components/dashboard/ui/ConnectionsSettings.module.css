@@ -311,3 +311,30 @@
     width: 100%; /* Botones de ancho completo */
   }
 }
+
+.connectionLogo {
+  object-fit: contain !important; /* Mantiene la proporción original */
+  background-color: transparent;
+  flex-shrink: 0;
+}
+
+/* Contenedor del logo para asegurar centrado */
+.logoContainer {
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+/* Para la vista detallada */
+.logoContainerLarge {
+  width: 64px;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  margin-bottom: 1rem;
+}

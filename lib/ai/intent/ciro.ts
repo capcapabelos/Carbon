@@ -1,19 +1,25 @@
-import { askCoreAI } from '@/lib/ai/clients/askCore';
+import { GoogleGenerativeAI } from "@google/generative-ai";
 import type { AiIntent } from '@/lib/ai/types';
 
-// Tipos de intención actualizados
+// Inicialización del SDK con la clave de entorno
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
+
+// Tipos de intención soportados por StorelyAI
 type CiroIntent = 'tool_call' | 'fast_question' | 'context_question';
 
 interface CiroIntentResult {
     intent: CiroIntent;
-    model: 'gpt-4o' | 'gpt-4' | 'gpt-3.5-turbo';
+    // ✅ MIGRACIÓN: Actualizamos a la serie 2.0/2.5 que es la funcional en tu Tier 1
+    model: 'gemini-2.0-flash' | 'gemini-2.5-pro'; 
     tool: string;
 }
 
-// 🎯 CAMBIO 1: La función de clasificación ahora acepta el contexto proactivo
+/**
+ * 🎯 CLASIFICACIÓN CON GEMINI 2.0 FLASH
+ * Este modelo reemplaza al antiguo 1.5 Flash, ofreciendo latencia casi nula.
+ */
 async function classifyIntentWithAI(prompt: string, outlookContext: string): Promise<CiroIntent> {
-    // ⭐ MODIFICACIÓN CLAVE EN EL PROMPT: Inyectamos el contexto de Outlook y las nuevas reglas.
-   const classificationPrompt = `
+    const classificationPrompt = `
 Classify the user's intent for routing.
 
 Categories:
@@ -25,74 +31,65 @@ Rule:
 - If no external app or real-world system is needed → fast_question.
 - Use tool_call ONLY if an integration is likely needed.
 
-Respond ONLY with: tool_call, fast_question, or context_question.
+Respond ONLY with the category name: tool_call, fast_question, or context_question.
 
 User query: "${prompt}"
-Intent:
-`;
+Outlook Context: "${outlookContext}"
+Intent:`;
 
     try {
-        // Se asume que askCoreAI está importado correctamente en este archivo
-        const response = await askCoreAI({
-            messages: [{ role: 'user', content: classificationPrompt }],
-            model: 'gpt-4o',
-            max_tokens: 20,
-            stream: false,
-            tools: [],
-            userId: 'system'
+        // ✅ USAMOS GEMINI 2.0 FLASH: El alias estable para evitar el 404
+        const model = genAI.getGenerativeModel({ 
+            model: "gemini-2.0-flash", 
+            generationConfig: {
+                temperature: 0.1,
+                maxOutputTokens: 25, // Un poco más de margen para la serie 2.x
+            }
         });
 
-        const classification = (response as string).trim().toLowerCase().replace(/['"`*]/g, '');
+        const result = await model.generateContent(classificationPrompt);
+        const response = await result.response;
+        const text = response.text().trim().toLowerCase();
+        
+        // Limpieza profunda de formato Markdown que la serie 2.0 a veces incluye
+        const classification = text.replace(/['"`*#]/g, '');
 
-        switch (classification) {
-            case 'tool_call':
-                return 'tool_call';
-            case 'fast_question':
-            case 'general_question':
-            case 'conversational':
-                return 'fast_question';
-            case 'context_question':
-            case 'content_generation':
-            case 'data_analysis':
-                return 'context_question';
-            default:
-                console.warn(`⚠️ Unknown LLM intent classification: ${classification}. Defaulting to 'context_question'.`);
-                return 'context_question';
-        }
+        if (classification.includes('tool_call')) return 'tool_call';
+        if (classification.includes('fast_question')) return 'fast_question';
+        if (classification.includes('context_question')) return 'context_question';
+
+        // Fallback dinámico si la respuesta es ambigua
+        return 'context_question';
     } catch (error) {
-        console.error('❌ Error in AI intent classification:', error);
+        console.error('❌ Error en la clasificación de intención con Gemini 2.0:', error);
         return 'context_question';
     }
 }
 
-// 🎯 CAMBIO 2: detectCiroIntent ahora recibe el contexto
+/**
+ * 🎯 DETECT CIRO INTENT
+ * Punto de entrada principal para determinar el flujo de la conversación.
+ */
 export async function detectCiroIntent(prompt: string, fromUser: boolean, outlookContext: string): Promise<CiroIntentResult> {
     if (!fromUser) {
         return {
             intent: 'fast_question',
-            model: 'gpt-4o',
+            model: 'gemini-2.0-flash',
             tool: 'general_question'
         };
     }
 
-    // 🎯 CAMBIO 3: Pasamos el contexto a la función de clasificación
     const intent = await classifyIntentWithAI(prompt, outlookContext);
 
+    // ✅ MAPEO ACTUALIZADO A GENERACIÓN 2.x
+    // Usamos Pro para tareas de contexto (equivalente a GPT-4o)
     const intentMap: Record<CiroIntent, { model: CiroIntentResult['model']; tool: string }> = {
-        'tool_call': { model: 'gpt-4o', tool: 'tool_call' },
-        'fast_question': { model: 'gpt-4o', tool: 'fast_question' },
-        'context_question': { model: 'gpt-4o', tool: 'context_question' },
+        'tool_call': { model: 'gemini-2.0-flash', tool: 'tool_call' },
+        'fast_question': { model: 'gemini-2.0-flash', tool: 'fast_question' },
+        'context_question': { model: 'gemini-2.5-pro', tool: 'context_question' },
     };
 
-    const result = intentMap[intent];
-
-    if (!result) {
-        return {
-            intent: 'context_question',
-            model: 'gpt-4o',
-            tool: 'context_question'
-        };
-    }
+    const result = intentMap[intent] || { model: 'gemini-2.0-flash', tool: 'context_question' };
 
     return {
         intent: intent,

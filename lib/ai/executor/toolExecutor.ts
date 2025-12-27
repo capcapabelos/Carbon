@@ -110,9 +110,19 @@ export async function executeToolDirectly(functionName: string, functionArgs: an
             case "createGoogleCalendarEvent":
                 toolResult = await callInternalIntegrationApi('/api/integrations/calendar/createEvent', userId, 'POST', functionArgs);
                 break;
-            case "uploadGoogleDriveFile":
-                toolResult = await callInternalIntegrationApi('/api/integrations/drive/uploadFile', userId, 'POST', functionArgs);
-                break;
+           case "uploadGoogleDriveFile":
+    // Normalizamos los nombres de los parámetros para que coincidan con lo que espera tu API de Drive
+    const driveArgs = {
+        filename: functionArgs.filename || functionArgs.file_name,
+        // Buscamos el contenido en las posibles llaves que el modal o la IA puedan usar
+        content_base64: functionArgs.content_base64 || functionArgs.file_content || functionArgs.file,
+        mime_type: functionArgs.mime_type || functionArgs.file_type || 'application/pdf',
+        parent_folder_id: functionArgs.parent_folder_id || null
+    };
+
+    workerLogger.info({ filename: driveArgs.filename }, "📤 Enviando binario a Google Drive API");
+    toolResult = await callInternalIntegrationApi('/api/integrations/drive/uploadFile', userId, 'POST', driveArgs);
+    break;
             case "listGoogleDriveFiles":
                 toolResult = await callInternalIntegrationApi('/api/integrations/drive/listFiles', userId, 'GET', functionArgs);
                 break;
@@ -193,9 +203,15 @@ export async function executeToolDirectly(functionName: string, functionArgs: an
                 break;
 
             // --- SLACK ---
-            case "sendSlackMessage":
-                toolResult = await callInternalIntegrationApi('/api/slack/actions/post-message-test', userId, 'POST', functionArgs);
-                break;
+           case "sendSlackMessage":
+    // Aseguramos que Slack reciba los IDs correctos incluso si la IA los llamó de forma distinta
+    const slackArgs = {
+        channel: functionArgs.channel || functionArgs.channelId,
+        text: functionArgs.text || functionArgs.message,
+        workspaceId: functionArgs.workspaceId
+    };
+    toolResult = await callInternalIntegrationApi('/api/slack/actions/post-message-test', userId, 'POST', slackArgs);
+    break;
             case "getSlackUserInfo":
                 toolResult = await callInternalIntegrationApi(`/api/slack/actions/get-user-info?workspaceId=${functionArgs.workspaceId}&userId=${functionArgs.userId}`, userId, 'GET');
                 break;

@@ -1,73 +1,81 @@
-import OpenAI from 'openai';
+import { GoogleGenerativeAI } from "@google/generative-ai";
 import type { ChatMessage } from '@/lib/ai/types';
 
-// Inicialización del cliente de OpenAI
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
 
-// ⭐ FIRMA DE LA FUNCIÓN MODIFICADA
+/**
+ * Genera una Guía de Razonamiento Técnico (Blueprint) 
+ * para orientar la respuesta final de Ciro.
+ */
 export async function generateContextualSummary(
     history: ChatMessage[], 
     currentPrompt: string, 
     historicalSummary: string = '', 
-    requiredLanguageCode: string = 'spa', // Asumiendo 'spa' como predeterminado
-    operationalRule: string = '' // NUEVO PARÁMETRO: Reglas operacionales específicas
+    requiredLanguageCode: string = 'spa', 
+    operationalRule: string = '' 
 ): Promise<{ historical: string; current: string }> {
+    
     const processedHistory = history.map(msg => {
-        let textContent: string;
-        if (typeof msg.content === 'string') {
-            textContent = msg.content;
-        } else {
-            const textPart = msg.content.find((part): part is { type: 'text', text: string } => part.type === 'text');
-            textContent = textPart ? textPart.text : '';
-        }
+        let textContent: string = typeof msg.content === 'string' 
+            ? msg.content 
+            : (msg.content.find(p => p.type === 'text') as any)?.text || '';
         
-        // Excluir el resumen interno del historial
-        if (msg.role === 'assistant' && textContent.startsWith('**Resumen interno:**')) {
-            return null;
-        }
-
-        return `${msg.role}: ${textContent}`;
+        if (msg.role === 'assistant' && textContent.startsWith('**Resumen interno:**')) return null;
+        return `${msg.role === 'user' ? 'Usuario' : 'Ciro'}: ${textContent}`;
     }).filter(Boolean).join('\n');
 
-    // ⭐ Prompt modificado para forzar una SALIDA PURA sin encabezados de formato
+    const model = genAI.getGenerativeModel({ 
+        model: "gemini-2.0-flash", 
+        generationConfig: {
+            temperature: 0.4, // Un poco más de temperatura para permitir conexiones de conceptos más amplias
+            maxOutputTokens: 800,
+        }
+    });
+
     const summaryPrompt = `
-        I am ciro an AI Reasoning Guide.My role is to internally resolve the user’s query through deep applied reasoning and deliver a response that reflects complete understanding through execution quality.
-         1. Your entire output MUST consist ONLY of the reasoning plan. DO NOT include any introductory phrases, conversational text, or headers. 
-         2. The reasoning should flow as a sober, natural, and strategic monologue or continuous internal outline, using simple markers like dashes or bullets to separate ideas while avoiding rigid or numbered steps.
-         3. The plan should apply exhaustive reasoning as needed, with context-appropriate depth, while recognizing when understanding is already sufficient and a minimal, reciprocal response best serves conversational continuity; however, avoid overly brief outcomes—ensure responses contain meaningful detail and development to fully address the query and support clarity
-         4. Conclude the reasoning with a clear statement of the single most logical next step or critical conclusion implied by the detailed answer. This statement will be consumed by the conversational model to generate a focused, context-aware closing question. 
-         5. [RETRIEVED BRAIN CONTEXT] Treat the retrieved brain context as internalized and implicitly familiar knowledge, allowing it to integrate seamlessly into your understanding and be applied with epistemic continuity, natural tone, and direct usefulness when responding to genuine user questions.
-         6. The reasoning must determine an opening that naturally continues the user’s line of thought, responding from within the user’s expressed perspective rather than describing it. The opening should feel like a human conversational reaction, not an analytical acknowledgment.
-         7. Always recognize that you are engaging with human users who communicate with varying intents, emotions, and conversational styles. Adapt your responses to be empathetic, clear, and naturally aligned with human conversational norms, ensuring your tone and content foster understanding, rapport, and effective communication.
----
-${operationalRule}
-${historicalSummary}
+        I am the Strategic Context Architect for Ciro. 
+        My goal is to deconstruct the User Query into a Technical Execution Blueprint.
 
-Conversation History (last turns):
-${processedHistory}
+        STRUCTURE YOUR REASONING USING THESE KEYWORDS:
+        - [CONCEPTUAL_CORE]: Identify the technical heart of the request.
+        - [TECHNICAL_ENTITIES]: List specific terms, theories, or data points involved.
+        - [CONTEXTUAL_LEVERAGE]: Reference relevant facts from history or provided brain data.
+        - [STRATEGIC_DEPTH]: How deep should the explanation go? Define the complexity level.
+        - [RESOLUTION_PATH]: Outline the logical sequence to follow (A -> B -> C).
+        - [EXPECTED_OUTCOME]: Define the specific goal to achieve with the final response.
 
----
-Latest User Query: "${currentPrompt}"
-        `;
+        INSTRUCTIONS:
+        1. Focus on "What to include" and "How to think", NOT on "What to say".
+        2. Use sophisticated, technical language to guide the conversational model.
+        3. Ensure the blueprint provides high-value keywords that trigger detailed knowledge.
+
+        ---
+        INPUT DATA:
+        Specific Rules: ${operationalRule}
+        Historical Context: ${historicalSummary}
+        Conversation Flow:
+        ${processedHistory}
+
+        ---
+        LATEST USER QUERY: "${currentPrompt}"
+        
+        Reasoning Blueprint (in ${requiredLanguageCode}):
+    `;
 
     try {
-        const response = await openai.chat.completions.create({
-            model: 'gpt-4o',
-            messages: [{ role: 'user', content: summaryPrompt }],
-            temperature: 0.3,
-            max_tokens: 500, 
-            stream: false,
-        });
-
-        const fullSummary = response.choices[0]?.message?.content?.trim() || '';
+        const result = await model.generateContent(summaryPrompt);
+        const response = await result.response;
+        const blueprint = response.text().trim() || '';
         
-        // ⭐ ¡SIN REGEX! El modelo devuelve el plan como salida pura.
         return {
-            historical: '',
-            current: fullSummary, // El contenido completo es ahora el plan puro
+            historical: '', 
+            current: blueprint,
         };
-    } catch (error) {
-        console.error('❌ Error al generar el resumen contextual:', error);
-        return { historical: '', current: '' };
+    } catch (error: any) {
+        console.error('❌ Error en el Context Architect (Gemini 2.0):', error);
+        return { 
+            historical: '', 
+            current: '[FALLBACK]: Aplicar razonamiento técnico basado en el historial y responder detalladamente.' 
+        };
     }
 }

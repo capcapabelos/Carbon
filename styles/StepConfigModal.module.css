@@ -1,0 +1,262 @@
+/* === Variables de Componente (Scope Local) === */
+.neoOverlay {
+  /* Estas variables se adaptan según el data-theme del body */
+  --modal-bg: #0f1115;
+  --modal-border: rgba(255, 255, 255, 0.1);
+  --modal-text: #ffffff;
+  --modal-subtext: #94a3b8;
+  --card-bg: rgba(255, 255, 255, 0.03);
+  --card-border: rgba(255, 255, 255, 0.06);
+  --input-bg: #16191f;
+  --input-border: #2d333d;
+  --header-footer-bg: rgba(255, 255, 255, 0.02);
+  --overlay-bg: rgba(0, 0, 0, 0.7);
+
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  background-color: var(--overlay-bg);
+  backdrop-filter: blur(12px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 99999;
+  padding: 20px;
+  animation: fadeIn 0.3s ease-out;
+}
+
+/* Redefinición para Light Mode cuando el body tiene data-theme='light' */
+:global(body[data-theme='light']) .neoOverlay {
+  --modal-bg: #ffffff;
+  --modal-border: rgba(0, 0, 0, 0.08);
+  --modal-text: #1a202c;
+  --modal-subtext: #64748b;
+  --card-bg: #f8fafc;
+  --card-border: rgba(0, 0, 0, 0.05);
+  --input-bg: #ffffff;
+  --input-border: #e2e8f0;
+  --header-footer-bg: #f1f5f9;
+  --overlay-bg: rgba(0, 0, 0, 0.3);
+}
+
+/* === Caja del Modal (Maestro) === */
+.neoModal {
+  background-color: var(--modal-bg);
+  border: 1px solid var(--modal-border);
+  border-radius: 28px;
+  width: 100%;
+  max-width: 1100px;
+  height: 85vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 40px 100px -20px rgba(0, 0, 0, 0.4);
+  animation: slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: hidden;
+  color: var(--modal-text);
+  transition: background-color 0.3s ease, border-color 0.3s ease;
+}
+
+/* === Cabecera Fija === */
+.neoHeader {
+  padding: 32px 40px;
+  background: var(--header-footer-bg);
+  border-bottom: 1px solid var(--modal-border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.iconBadge {
+  width: 48px;
+  height: 48px;
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 16px rgba(59, 130, 246, 0.3);
+}
+
+/* === Cuerpo con Grid === */
+.neoBody {
+  padding: 40px;
+  overflow-y: auto;
+  flex-grow: 1;
+  scrollbar-width: thin;
+  scrollbar-color: var(--modal-border) transparent;
+}
+
+.neoBody::-webkit-scrollbar {
+  width: 5px;
+}
+.neoBody::-webkit-scrollbar-thumb {
+  background: var(--modal-border);
+  border-radius: 10px;
+}
+
+/* === Tarjetas de Pasos (Step Cards) === */
+.neoStepCard {
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 24px;
+  padding: 24px;
+  transition: all 0.3s ease;
+  height: fit-content;
+}
+
+.neoStepCard:hover {
+  border-color: rgba(59, 130, 246, 0.4);
+  background: var(--card-bg);
+  transform: translateY(-2px);
+}
+
+.stepHeader {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  margin-bottom: 24px;
+}
+
+.stepNumber {
+  width: 28px;
+  height: 28px;
+  background: #3b82f6;
+  color: white;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.techBadge {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  padding: 3px 8px;
+  background: rgba(0, 0, 0, 0.1);
+  border: 1px solid var(--modal-border);
+  border-radius: 4px;
+  color: var(--modal-subtext);
+}
+
+/* === Inputs Neo-Modernos === */
+.neoInputWrapper {
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.neoInputWrapper:focus-within {
+  border-color: #3b82f6;
+  background: var(--input-bg);
+  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.1);
+}
+
+.inputRequired {
+  border-color: rgba(59, 130, 246, 0.3);
+}
+
+.neoIcon {
+  color: var(--modal-subtext);
+  margin-right: 12px;
+}
+
+.neoInput, .neoSelect {
+  width: 100%;
+  padding: 14px 0;
+  background: transparent;
+  border: none;
+  color: var(--modal-text);
+  font-size: 14px;
+  outline: none;
+}
+
+.neoTextarea {
+  width: 100%;
+  min-height: 100px;
+  background: transparent;
+  border: none;
+  color: var(--modal-text);
+  font-size: 14px;
+  padding: 14px 0;
+  outline: none;
+  resize: none;
+}
+
+/* === Pie de Modal === */
+.neoFooter {
+  padding: 24px 40px;
+  background: var(--header-footer-bg);
+  border-top: 1px solid var(--modal-border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.btnSecondary {
+  padding: 12px 24px;
+  color: var(--modal-subtext);
+  font-weight: 600;
+  font-size: 14px;
+  transition: color 0.2s;
+}
+
+.btnSecondary:hover {
+  color: var(--modal-text);
+}
+
+.btnPrimary {
+  background: #3b82f6;
+  color: white;
+  padding: 14px 32px;
+  border-radius: 14px;
+  font-weight: 700;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 10px 20px -5px rgba(59, 130, 246, 0.4);
+  transition: all 0.3s ease;
+}
+
+.btnPrimary:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 15px 30px -5px rgba(59, 130, 246, 0.5);
+  background: #2563eb;
+}
+
+.btnPrimary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.closeBtn {
+  color: var(--modal-subtext);
+  transition: color 0.2s;
+  padding: 8px;
+  border-radius: 50%;
+}
+
+.closeBtn:hover {
+  color: var(--modal-text);
+  background: var(--card-border);
+}
+
+/* === Animaciones === */
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(40px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

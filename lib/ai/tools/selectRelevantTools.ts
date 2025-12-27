@@ -3,19 +3,15 @@ import { searchRelevantChunks } from '@/lib/brain/searchRelevantChunks';
 import { generateEmbeddings } from '@/lib/brain/saveEmbedding';
 import { askCoreAI } from '@/lib/ai/clients/askCore';
 import { refineContext } from '@/lib/brain/refineContext';
-import OpenAI from 'openai'; // Importar OpenAI
 
 // 🔑 Importación del helper que debe analizar el cuerpo del correo de Outlook
 import { analyzeEmailForWorkflow } from '@/lib/outlook/analyzeEmailForWorkflow'; 
-
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
 // ⭐ MEJORA: Caché en memoria para los embeddings de consultas recientes.
 const queryEmbeddingCache = new Map<string, { embedding: number[]; timestamp: number }>();
 const CACHE_EXPIRY_SECONDS = 300; // 5 minutos de validez
 
 // --- CAPA 2: REGLAS DE PRIORIDAD (VÍA RÁPIDA) ---
-// Reglas para identificar intenciones claras de uso de herramientas sin ambigüedad.
 const fastTrackRules = [
     { regex: /envi.*correo a .*/i, toolName: 'sendGmailEmail' },
     { regex: /mand.* un email a/i, toolName: 'sendGmailEmail' },
@@ -31,23 +27,16 @@ const fastTrackRules = [
 ];
 
 /**
- * Función para encontrar las mejores herramientas candidatas usando búsqueda semántica.
+ * Función para encontrar las mejores herramientas candidatas usando búsqueda semántica y Gemini.
  */
 async function findBestTools(userQuery: string, userId: string): Promise<Tool[]> {
-    // ... (Tu lógica de optimización de consulta, embedding y búsqueda semántica se mantiene sin cambios) ...
     try {
-      const actionExtractionPrompt = `  You are an **Action Extractor**.
-
+       const actionExtractionPrompt = `  You are an **Action Extractor**.
 Convert the USER PROMPT into a **single clear execution order**.
-
 The output must focus strictly on the **action to be executed**, NOT on the subject matter or content details.
-
 The Description field should describe the action **without elaboration or content interpretation**.
-
  Output must be in English only.
-
 Apps/Apis availables:
-
 Notion
 Drive
 Shopify
@@ -58,43 +47,43 @@ Internet, Google
 Slack
 Image
 Outlook
-
 actions availables:
-- Use "create" 
+- Use "create"
 - Use "update"
-- Use "extract" 
-- Use "search" 
+- Use "extract"
+- Use "search"
 - Use "share"
 - Use "list"
 - Use "upload"
 - Use "retrieve"
-- Use "reply" 
+- Use "reply"
 - Use "Send"
 - Use "read"
 - Use "Generate"
 - Use "Select"
-
 ### Required output format:
 App: <app name or None>
 Action: <single action keyword>
 Target: <object if applicable>
 Description: <precise natural-language statement of the action to perform>
-
 USER PROMPT:
 ${userQuery}
-EXECUTION ORDER:`; 
-
+EXECUTION ORDER:`;
+        /**
+         * ✅ MIGRACIÓN: Cambiamos GPT-3.5 por Gemini 2.0 Flash a través de askCoreAI.
+         * El modelo 'gemini-2.0-flash' se resolverá internamente en askCoreAI.
+         */
         const actionQueryResponse = await askCoreAI({
             messages: [{ role: 'user', content: actionExtractionPrompt }],
-            model: 'gpt-3.5-turbo', // Usamos un modelo rápido y económico
-            max_tokens: 50,
+            model: 'gemini-2.0-flash', 
+            max_tokens: 60,
             stream: false,
             tools: [],
             userId: 'system'
         });
 
         const optimizedQuery = (actionQueryResponse as string).trim();
-        console.log(`✅ Consulta optimizada para búsqueda de herramientas: "${optimizedQuery}"`);
+        console.log(`✅ Consulta optimizada (Gemini 2.0): "${optimizedQuery}"`);
         
         let queryEmbedding: number[];
         const cacheKey = optimizedQuery.toLowerCase().trim();
@@ -123,7 +112,7 @@ EXECUTION ORDER:`;
         const candidateNames = relevantToolChunks.map(chunk => chunk.metadata?.tool_name as string).filter(Boolean);
         const foundTools = allAvailableTools.filter(tool => candidateNames.includes(tool.function.name));
 
-        console.log(`✅ Herramientas candidatas encontradas (por similitud): [${foundTools.map(t => t.function.name).join(', ')}]`);
+        console.log(`✅ Herramientas candidatas encontradas: [${foundTools.map(t => t.function.name).join(', ')}]`);
         
         return foundTools;
 
@@ -134,21 +123,14 @@ EXECUTION ORDER:`;
 }
 
 
-// --- EL NUEVO ORQUESTADOR INTELIGENTE (FUNCIÓN PRINCIPAL) ---
-/**
- * Selecciona de forma inteligente la herramienta más relevante para una consulta del usuario,
- * priorizando las reglas de vía rápida para reducir la latencia.
- * @param userQuery La consulta del usuario O el contexto enriquecido (con cuerpo de Outlook).
- */
+// --- EL ORQUESTADOR INTELIGENTE ---
 export async function intelligentToolSelector(userQuery: string, userId: string): Promise<Tool[]> {
     console.log(`🚀 Iniciando selección inteligente para: "${userQuery.substring(0, 50)}..."`);
 
-    // 🔑 Extracción de información clave para el análisis
     const isProactiveWorkflow = userQuery.includes('[CONTENIDO COMPLETO DEL MENSAJE (LIMITADO');
-    const isExplicitCommand = !isProactiveWorkflow; // Si no es proactivo, asumimos que es un comando explícito del usuario.
+    const isExplicitCommand = !isProactiveWorkflow;
 
-
-    // ⭐ PASO 1: PRIORIZAR REGLAS DE ACCESO RÁPIDO (Comando Explícito)
+    // ⭐ PASO 1: PRIORIZAR REGLAS DE ACCESO RÁPIDO
     if (isExplicitCommand) {
         const ruleMatch = fastTrackRules.find(r => r.regex.test(userQuery));
         if (ruleMatch) {
@@ -158,91 +140,85 @@ export async function intelligentToolSelector(userQuery: string, userId: string)
         }
     }
     
-    // ⭐ PASO 2: ANÁLISIS DE WORKFLOW PROACTIVO (EL SALTO DE INTELIGENCIA)
+    // ⭐ PASO 2: ANÁLISIS DE WORKFLOW PROACTIVO (Análisis de Email)
     if (isProactiveWorkflow) {
-        // En este punto, el userQuery contiene el cuerpo completo del correo.
-        
-        // Asumimos que podemos extraer el cuerpo para el LLM Orquestador
         const bodyMatch = userQuery.match(/\[CONTENIDO COMPLETO DEL MENSAJE \(LIMITADO[^]*---*\s*(.*?)\s*---*/s);
         const emailBodyForAnalysis = bodyMatch ? bodyMatch[1].trim() : userQuery;
         
-        // Asumimos que la clasificación de valor y keywords se hizo en getOutlookContext
         const classificationMatch = userQuery.match(/Clasificado:\s*([A-Z_]+)/);
         const classificationType = classificationMatch ? classificationMatch[1] : 'ALTO_VALOR: PROCESOS';
         
-        // Lógica de análisis de multi-tool
-        console.log(`🧠 WORKFLOW DETECTED: Iniciando análisis de multi-herramienta para ${classificationType}.`);
+        console.log(`🧠 WORKFLOW DETECTED: Iniciando análisis para ${classificationType}.`);
 
-        // 2a. Llamada a la nueva función de análisis de workflow
+        // Llamada a la función de análisis (asegúrate de que analyzeEmailForWorkflow use Gemini internamente)
         const llmResponseToolNames = await analyzeEmailForWorkflow('Asunto Desconocido', emailBodyForAnalysis, classificationType);
 
-        // Parseamos la respuesta del LLM (nombres separados por coma)
         const toolNames = llmResponseToolNames.split(',').map(name => name.trim()).filter(name => name.length > 0);
         
         try {
-            // Filtramos las herramientas reales de tu lista
             const selectedTools = allAvailableTools.filter(tool => toolNames.includes(tool.function.name));
-
             if (selectedTools.length > 0) {
-                console.log(`✅ WORKFLOW PROPUESTO POR LLM: ${selectedTools.map(t => t.function.name).join(', ')}`);
+                console.log(`✅ WORKFLOW PROPUESTO POR GEMINI: ${selectedTools.map(t => t.function.name).join(', ')}`);
                 return selectedTools; 
             }
         } catch (error) {
-            console.error("❌ Error en el análisis de Workflow por LLM:", error);
-            // Si el Orquestador falla, el LLM principal (Ciro) debe formular la pregunta sin tools.
+            console.error("❌ Error en el análisis de Workflow:", error);
         }
     }
 
-    // ⭐ PASO 3: REALIZAR LA BÚSQUEDA SEMÁNTICA DIRECTA (Fallback si no es proactivo o si falla el LLM Orquestador)
-    
-    // Si no hubo workflow proactivo o si falló, volvemos al modo reactivo normal.
+    // ⭐ PASO 3: REALIZAR LA BÚSQUEDA SEMÁNTICA DIRECTA
     const candidateTools = await findBestTools(userQuery, userId);
 
-    // ⭐ PASO 4: AÑADIR CAPA DE VALIDACIÓN CON LLM SI HAY MÁS DE UNA HERRAMIENTA CANDIDATA (Se mantiene)
+    // ⭐ PASO 4: VALIDACIÓN CON GEMINI SI HAY MÁS DE UNA HERRAMIENTA CANDIDATA
     if (candidateTools.length > 1) {
-        console.log(`⚙️ Se encontraron ${candidateTools.length} candidatas. Usando LLM para validar la mejor opción.`);
+        console.log(`⚙️ Se encontraron ${candidateTools.length} candidatas. Usando Gemini 2.0 Flash para validar.`);
 
-        // ... (Lógica de validación se mantiene) ...
         const toolsForLLM = candidateTools.map(tool => ({ name: tool.function.name, description: tool.function.description }));
         
         const validationPrompt = `
             El usuario ha solicitado: "${userQuery}".
-            Tu tarea es seleccionar la herramienta más apropiada de la lista de candidatas para ejecutar la acción. Solo responde con el nombre de la herramienta, sin explicaciones ni formato adicional. Si ninguna herramienta es apropiada, responde "ninguna".
+            Tu tarea es seleccionar la herramienta más apropiada de la lista de candidatas para ejecutar la acción. 
+            Responde SOLO con el nombre de la herramienta. Si ninguna es apropiada, responde "ninguna".
             
             Herramientas candidatas:
             ${JSON.stringify(toolsForLLM, null, 2)}
             
-            Herramienta seleccionada:
-        `;
+            Herramienta seleccionada:`;
 
         try {
-            const response = await openai.chat.completions.create({
-                model: 'gpt-3.5-turbo',
+            /**
+             * ✅ MIGRACIÓN: Sustituimos OpenAI por Gemini 2.0 Flash.
+             * Usamos askCoreAI para mantener la coherencia de la arquitectura.
+             */
+            const response = await askCoreAI({
                 messages: [{ role: 'user', content: validationPrompt }],
-                temperature: 0.1,
-                max_tokens: 50,
+                model: 'gemini-2.0-flash',
+                max_tokens: 30,
+                stream: false,
+                tools: [],
+                userId: 'system'
             });
 
-            const selectedToolName = response.choices[0]?.message?.content?.trim() || 'ninguna';
+            const selectedToolName = (response as string).trim().toLowerCase().replace(/['"`*]/g, '');
             
             if (selectedToolName !== 'ninguna') {
-                const finalTool = allAvailableTools.find(t => t.function.name === selectedToolName);
+                const finalTool = allAvailableTools.find(t => t.function.name.toLowerCase() === selectedToolName);
                 if (finalTool) {
-                    console.log(`✅ LLM ha seleccionado la herramienta: ${selectedToolName}`);
+                    console.log(`✅ Gemini ha seleccionado la herramienta: ${finalTool.function.name}`);
                     return [finalTool];
                 }
             }
         } catch (error) {
-            console.error("❌ Error en la validación de herramientas por LLM:", error);
+            console.error("❌ Error en la validación por Gemini:", error);
         }
     }
 
     // ⭐ PASO 5: Devolver la única candidata o lista vacía.
     if (candidateTools.length > 0) {
-      console.log(`✨ Se encontró una única herramienta candidata. Devolviendo:`, candidateTools.map(t => t.function.name));
+      console.log(`✨ Única herramienta encontrada:`, candidateTools[0].function.name);
       return [candidateTools[0]];
     }
 
-    console.log(`⚠️ No se seleccionaron herramientas relevantes después de la validación.`);
+    console.log(`⚠️ No se seleccionaron herramientas.`);
     return [];
 }

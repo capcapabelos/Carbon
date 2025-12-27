@@ -3,40 +3,36 @@
 import Image from 'next/image';
 import { useRef, useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { toast } from 'sonner'; // Importación de Sonner
 import AddInfoButton from '@/components/dashboard/ui/AddInfoButton';
 import KnowledgeList from '@/components/dashboard/brain/KnowledgeList';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useKnowledgeStats } from '@/hooks/useKnowledgeStats';
 import { useUser } from '@clerk/nextjs';
-import { useWindowWidth } from '@/hooks/useWindowWidth'; // Import the new hook
-import FloatingButtom from '@/components/dashboard/answers/buttom'; // Importamos el componente del botón flotante original
-import ProactiveButton from '@/components/dashboard/answers/ProactiveButton'; // Importamos el nuevo botón de ideas proactivas
+import { useWindowWidth } from '@/hooks/useWindowWidth';
+import FloatingButtom from '@/components/dashboard/answers/buttom'; 
+import ProactiveButton from '@/components/dashboard/answers/ProactiveButton'; 
 
 export default function StorelyBrainPage() {
   const { darkMode } = useDarkMode();
   const { user, isLoaded } = useUser();
-  const windowWidth = useWindowWidth(); // Get current window width
+  const windowWidth = useWindowWidth();
 
   const [activeCard, setActiveCard] = useState<'purple' | 'blue'>('purple');
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false); // New state for mobile menu
-  // Correct type for useRef when referencing a component with a method
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  
   const knowledgeListRef = useRef<{ refetch: () => void }>(null);
 
-  // Define breakpoints
   const isTabletOrLarger = windowWidth >= 768;
 
   // @ts-ignore
   const { stats, refetch } = useKnowledgeStats(activeCard, user?.id);
 
-  // Colores ajustados para mayor pulcritud y serenidad
   const backgroundColor = darkMode ? '#1A1A1A' : '#fcfbfc';
   const primaryPurple = '#5C2D91';
   const primaryBlue = '#1E88E5';
   const textColorLight = '#ffffff';
   const textColorDark = '#222222';
-
-  // Determinamos el color del botón principal basado en la tarjeta activa, similar a Card5
-  const actionButtonColor = activeCard === 'purple' ? primaryPurple : primaryBlue;
 
   const handleToggle = (card: 'purple' | 'blue') => {
     setActiveCard(card);
@@ -101,7 +97,6 @@ export default function StorelyBrainPage() {
       gap: isTabletOrLarger ? '2.5rem' : '2rem',
       position: 'relative',
     }}>
-      {/* Title and subtitle for Cerbero */}
       <motion.div
         initial={{ opacity: 0, y: -20 }}
         animate={{ opacity: 1, y: 0 }}
@@ -135,7 +130,6 @@ export default function StorelyBrainPage() {
         </p>
       </motion.div>
 
-      {/* Card Selection for Mobile (Dropdown) */}
       {!isTabletOrLarger && (
         <div style={{ position: 'relative', zIndex: 5 }}>
           <button
@@ -157,7 +151,7 @@ export default function StorelyBrainPage() {
               transition: 'background 0.3s ease, color 0.3s ease',
             }}
           >
-            {activeCard === 'purple' ? 'Estado del Conocimiento (Activo)' : 'Estado del Conocimiento (Pasivo)'}
+            {activeCard === 'purple' ? 'Conocimiento Activo' : 'Conocimiento Pasivo'}
             <span style={{ marginLeft: '0.5rem', transform: isMobileMenuOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.3s ease' }}>▼</span>
           </button>
           <AnimatePresence>
@@ -188,10 +182,9 @@ export default function StorelyBrainPage() {
                       background: activeCard === 'purple' ? (darkMode ? '#444' : '#ddd') : 'transparent',
                       borderRadius: '0.5rem',
                       margin: '0 0.5rem',
-                      transition: 'background 0.2s ease',
                     }}
                   >
-                    Estado del Conocimiento (Activo)
+                    Conocimiento Activo
                   </li>
                   <li
                     onClick={() => handleToggle('blue')}
@@ -203,10 +196,9 @@ export default function StorelyBrainPage() {
                       background: activeCard === 'blue' ? (darkMode ? '#444' : '#ddd') : 'transparent',
                       borderRadius: '0.5rem',
                       margin: '0 0.5rem',
-                      transition: 'background 0.2s ease',
                     }}
                   >
-                    Estado del Conocimiento (Pasivo)
+                    Conocimiento Pasivo
                   </li>
                 </ul>
               </motion.div>
@@ -215,7 +207,6 @@ export default function StorelyBrainPage() {
         </div>
       )}
 
-      {/* Cards for Tablet and Desktop */}
       {isTabletOrLarger && (
         <div style={{
           position: 'relative',
@@ -223,10 +214,8 @@ export default function StorelyBrainPage() {
           marginTop: '1rem',
           display: 'block',
         }}>
-          {/* Purple Card */}
           <motion.div
             onClick={() => handleToggle('purple')}
-            initial={false}
             animate={{
               top: activeCard === 'purple' ? 0 : 80,
               zIndex: activeCard === 'purple' ? 2 : 1,
@@ -253,10 +242,9 @@ export default function StorelyBrainPage() {
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -10 }}
-                  transition={{ duration: 0.4 }}
                 >
                   <p style={{ fontSize: '1rem', color: textColorLight, opacity: 0.95, marginBottom: '0.25rem' }}>
-                    Estado del Conocimiento (Activo)
+                    Conocimiento Activo
                   </p>
                   <div style={{
                     display: 'flex',
@@ -276,23 +264,12 @@ export default function StorelyBrainPage() {
             </AnimatePresence>
 
             <div style={{ flexShrink: 0 }}>
-              <Image
-                src="/icons/brain.png"
-                alt="Brain"
-                width={isTabletOrLarger ? 130 : 100}
-                height={isTabletOrLarger ? 130 : 100}
-                style={{
-                  objectFit: 'contain',
-                  filter: 'drop-shadow(0 6px 12px rgba(0,0,0,0.2))',
-                }}
-              />
+              <Image src="/icons/brain.png" alt="Brain" width={130} height={130} style={{ objectFit: 'contain', filter: 'drop-shadow(0 6px 12px rgba(0,0,0,0.2))' }} />
             </div>
           </motion.div>
 
-          {/* Blue Card */}
           <motion.div
             onClick={() => handleToggle('blue')}
-            initial={false}
             animate={{
               top: activeCard === 'blue' ? 0 : 80,
               zIndex: activeCard === 'blue' ? 2 : 1,
@@ -319,10 +296,9 @@ export default function StorelyBrainPage() {
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -10 }}
-                  transition={{ duration: 0.4 }}
                 >
                   <p style={{ fontSize: '1rem', color: textColorLight, opacity: 0.95, marginBottom: '0.25rem' }}>
-                    Estado del Conocimiento (Pasivo)
+                    Conocimiento Pasivo
                   </p>
                   <div style={{
                     display: 'flex',
@@ -342,22 +318,12 @@ export default function StorelyBrainPage() {
             </AnimatePresence>
 
             <div style={{ flexShrink: 0 }}>
-              <Image
-                src="/icons/brain.png"
-                alt="Brain"
-                width={isTabletOrLarger ? 130 : 100}
-                height={isTabletOrLarger ? 130 : 100}
-                style={{
-                  objectFit: 'contain',
-                  filter: 'drop-shadow(0 6px 12px rgba(0,0,0,0.2))',
-                }}
-              />
+              <Image src="/icons/brain.png" alt="Brain" width={130} height={130} style={{ objectFit: 'contain', filter: 'drop-shadow(0 6px 12px rgba(0,0,0,0.2))' }} />
             </div>
           </motion.div>
         </div>
       )}
 
-      {/* Content */}
       <div style={{
         background: darkMode ? '#282828' : '#ffffff',
         borderRadius: '1.75rem',
@@ -378,14 +344,16 @@ export default function StorelyBrainPage() {
           storeKey={activeCard}
           // @ts-ignore
           userId={user.id}
-          onItemDeleted={() => refetch()}
+          onItemDeleted={() => {
+            refetch();
+            toast.info('Information removed from Cerbero');
+          }}
         />
         
-        {/* Contenedor del Botón AddInfoButton ensanchado */}
         <div style={{ 
           marginTop: '2rem', 
           width: '100%', 
-          maxWidth: '500px', // Ocupa un ancho generoso
+          maxWidth: '500px', 
           display: 'flex',
           justifyContent: 'center'
         }}>
@@ -394,20 +362,15 @@ export default function StorelyBrainPage() {
             onInfoAdded={() => {
               knowledgeListRef.current?.refetch();
               refetch();
+              // ✨ Feedback con Sonner al añadir información
+              toast.success('Knowledge successfully added to Cerbero');
             }}
-            // He añadido estilos aquí que podrías aplicar dentro del componente AddInfoButton
-            // para que se vea igual que el de Card5:
-            // width: '100%', height: '46px', fontWeight: 600, borderRadius: '0.6rem'
           />
         </div>
       </div>
       
-      {/* Botones Flotantes */}
       <div style={{ zIndex: 100 }}>
-        {/* Botón de Preguntas Diarias (Morado) */}
         <FloatingButtom />
-        
-        {/* Botón de Ideas Proactivas (Ámbar) - Colocado al lado */}
         <ProactiveButton />
       </div>
       

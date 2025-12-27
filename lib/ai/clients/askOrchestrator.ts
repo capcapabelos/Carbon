@@ -1,20 +1,72 @@
-import OpenAI from 'openai';
+/**
+ * Orchestrator Service (The Brain 2.2)
+ * Corregido para evitar el error 400 de Schema dinámico en Gemini 2.0
+ */
+
+import { GoogleGenerativeAI } from "@google/generative-ai";
 import supabaseAdmin from '@/lib/db/client';
 import { allAvailableTools } from '@/lib/ai/tools/availableTools';
 import { workerLogger } from '@/lib/logger';
 
-const openai = new OpenAI({
-    apiKey: process.env.OPENAI_API_KEY,
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
+const model = genAI.getGenerativeModel({ 
+    model: "gemini-2.0-flash"
+    // 💡 Quitamos la configuración global restrictiva para permitir objetos dinámicos en 'params'
 });
 
 const MAX_WORKFLOWS_PER_USER = 15;
 
+function hydrateAndValidateSteps(generatedSteps: any[]) {
+    return generatedSteps.map(step => {
+        const toolDef = allAvailableTools.find(t => t.function.name === step.technical_action);
+        
+        if (!toolDef) {
+            return {
+                ...step,
+                status: 'incomplete',
+                technical_action: 'manual_task_fallback',
+                missing_params: [{
+                    key: "manual_validation",
+                    label: "ACCIÓN MANUAL",
+                    type: "string",
+                    description: `No hay una herramienta exacta para '${step.technical_action}'.`
+                }]
+            };
+        }
+
+        const requiredFields = toolDef.function.parameters.required || [];
+        const missingParams: any[] = [];
+        const currentParams = step.params || {};
+
+        requiredFields.forEach((field: string) => {
+            const value = currentParams[field];
+            const isMissing = !value || (typeof value === 'string' && (value.includes("{{") || value.includes("MISSING")));
+
+            if (isMissing) {
+                const paramDef = toolDef.function.parameters.properties[field];
+                missingParams.push({
+                    key: field,
+                    label: field.replace(/_/g, ' ').toUpperCase(),
+                    type: paramDef?.type || 'string',
+                    description: paramDef?.description || `Requerido`,
+                    enum: paramDef?.enum || null
+                });
+            }
+        });
+
+        return {
+            ...step,
+            status: missingParams.length > 0 ? 'incomplete' : 'ready',
+            missing_params: missingParams,
+            params: currentParams
+        };
+    });
+}
+
 export async function askOrchestrator(userId: string) {
     try {
-        workerLogger.info({ userId }, "🛡️ Iniciando Orquestador de Fragmentación Lógica...");
+        workerLogger.info({ userId }, "🛡️ Iniciando Orquestador Gemini 2.0...");
 
-        // 1. OBTENER CONTEXTO Y SEÑALES
-        // Nota: userId aquí es el string "user_2wb9..."
         const { data: profile } = await supabaseAdmin.from('business_profiles_summary').select('*').eq('user_id', userId).single();
         const { data: existingWorkflows } = await supabaseAdmin.from('proposed_workflows').select('id, metadata').eq('user_id', userId);
         
@@ -23,95 +75,88 @@ export async function askOrchestrator(userId: string) {
         
         const freshSignals = allSignals?.filter(s => !signalIdsAlreadyProcessed.has(s.id)) || [];
 
-        if (freshSignals.length === 0) {
-            workerLogger.info({ userId }, "💤 No hay señales nuevas para procesar.");
-            return { has_workflow: false };
-        }
+        if (freshSignals.length === 0) return { has_workflow: false };
 
-        // --- CAPA 1: EL CLASIFICADOR ---
-        const classificationResponse = await openai.chat.completions.create({
-            model: "gpt-4o",
-            messages: [
-                { 
-                    role: "system", 
-                    content: "Eres un clasificador de tareas. Tu único trabajo es agrupar señales relacionadas. Responde JSON: { \"groups\": [ { \"mission_name\": \"\", \"signal_ids\": [] } ] }" 
-                },
-                { 
-                    role: "user", 
-                    content: `Señales a clasificar: ${JSON.stringify(freshSignals.map(s => ({ id: s.id, resumen: s.reason })))}` 
-                }
-            ],
-            response_format: { type: "json_object" }
+        // --- CAPA 1: CLASIFICADOR ---
+        const classificationResult = await model.generateContent({
+            contents: [{ role: 'user', parts: [{ text: `Clasifica estas señales en grupos lógicos. RESPONDE SOLO JSON.\nSeñales: ${JSON.stringify(freshSignals.map(s => ({ id: s.id, resumen: s.reason })))}` }]}],
+            generationConfig: { responseMimeType: "application/json" }
         });
 
-        const groups = JSON.parse(classificationResponse.choices[0].message.content || '{"groups": []}').groups;
-        workerLogger.info({ userId, totalGroups: groups.length }, "📂 Señales fragmentadas en grupos lógicos.");
-
+        const groups = JSON.parse(classificationResult.response.text() || '{"groups": []}').groups;
         const toolCatalog = allAvailableTools.map(t => ({ name: t.function.name, description: t.function.description }));
-        const workflowsToPersist = [];
 
-        // --- CAPA 2: GENERACIÓN INDEPENDIENTE ---
-        for (const group of groups) {
+        // --- CAPA 2: GENERACIÓN ---
+        const workflowPromises = groups.map(async (group: any) => {
             const groupSignals = freshSignals.filter(s => group.signal_ids.includes(s.id));
-            if (groupSignals.length === 0) continue;
+            if (groupSignals.length === 0) return null;
 
-            workerLogger.info({ group: group.mission_name }, "🧠 Generando workflow atómico...");
+            try {
+                const prompt = `Eres un Arquitecto de Soluciones. Diseña un workflow JSON para estas señales.
+                
+                REGLA TÉCNICA: El campo 'params' DEBE ser un objeto plano con pares clave-valor.
+                
+                CATÁLOGO: ${JSON.stringify(toolCatalog)}
+                SEÑALES: ${JSON.stringify(groupSignals)}
 
-            const genResponse = await openai.chat.completions.create({
-                model: "gpt-4o",
-                messages: [
-                    { 
-                        role: "system", 
-                        content: "Crea UN SOLO workflow corto (máximo 3 pasos). Responde JSON: { \"title\": \"\", \"reasoning\": \"\", \"steps\": [] }" 
-                    },
-                    { 
-                        role: "user", 
-                        content: `CONTEXTO: ${profile?.core_identity}\nSEÑALES: ${JSON.stringify(groupSignals)}\nTOOLS: ${JSON.stringify(toolCatalog)}` 
-                    }
-                ],
-                response_format: { type: "json_object" }
-            });
+                FORMATO:
+                {
+                  "title": "...",
+                  "reasoning": "...",
+                  "steps": [{
+                      "display_title": "...",
+                      "human_description": "...",
+                      "technical_action": "...",
+                      "params": {} 
+                  }]
+                }`;
 
-            const wf = JSON.parse(genResponse.choices[0].message.content || '{}');
-
-            if (wf.title) {
-                workflowsToPersist.push({
-                    user_id: userId, // Ahora enviamos el string "user_2wb9..." directamente a la columna TEXT
-                    title: wf.title,
-                    reasoning: wf.reasoning,
-                    steps: wf.steps,
-                    status: 'pending',
-                    metadata: { 
-                        origin_signals: group.signal_ids,
-                        generated_at: new Date().toISOString()
+                const genResult = await model.generateContent({
+                    contents: [{ role: 'user', parts: [{ text: prompt }]}],
+                    generationConfig: { 
+                        responseMimeType: "application/json"
+                        // ❌ Eliminamos cualquier restricción de schema que cause el error 400
                     }
                 });
-            }
-        }
 
-        // 3. PERSISTENCIA MULTI-ROW
+                const wf = JSON.parse(genResult.response.text() || '{}');
+
+                if (wf.title) {
+                    const validatedSteps = hydrateAndValidateSteps(wf.steps);
+                    const needsConfig = validatedSteps.some(s => s.status === 'incomplete');
+
+                    return {
+                        user_id: userId,
+                        title: wf.title,
+                        reasoning: wf.reasoning,
+                        steps: validatedSteps,
+                        status: needsConfig ? 'needs_configuration' : 'pending',
+                        metadata: {
+                            origin_signals: group.signal_ids,
+                            generated_at: new Date().toISOString()
+                        }
+                    };
+                }
+                return null;
+            } catch (error: any) {
+                workerLogger.error({ error: error.message }, "❌ Error en generación de workflow.");
+                return null;
+            }
+        });
+
+        const results = await Promise.all(workflowPromises);
+        const workflowsToPersist = results.filter(w => w !== null);
+
         if (workflowsToPersist.length > 0) {
-            if (existingWorkflows && (existingWorkflows.length + workflowsToPersist.length) > MAX_WORKFLOWS_PER_USER) {
-                const toDelete = (existingWorkflows.length + workflowsToPersist.length) - MAX_WORKFLOWS_PER_USER;
-                const idsToDelete = existingWorkflows.slice(0, toDelete).map(w => w.id);
-                await supabaseAdmin.from('proposed_workflows').delete().in('id', idsToDelete);
-            }
-
-            const { data: inserted, error } = await supabaseAdmin
-                .from('proposed_workflows')
-                .insert(workflowsToPersist)
-                .select();
-
+            const { data: inserted, error } = await supabaseAdmin.from('proposed_workflows').insert(workflowsToPersist).select();
             if (error) throw error;
-
-            workerLogger.info({ userId, rowsCreated: inserted.length }, "✅ Éxito: Se han creado múltiples filas independientes.");
             return { success: true, count: inserted.length };
         }
 
         return { has_workflow: false };
 
     } catch (error: any) {
-        workerLogger.error({ error: error.message, userId }, "❌ Error en Orquestador");
-        return { has_workflow: false, error: error.message };
+        workerLogger.error({ error: error.message }, "❌ Error crítico");
+        return { has_workflow: false };
     }
 }

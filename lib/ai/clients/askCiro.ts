@@ -9,13 +9,20 @@ import type { ActionModalState } from '@/lib/ai/types';
 // Definimos la interfaz para ConfirmedAction aquí directamente
 interface ConfirmedAction {
     functionName: string;
-    arguments: any; // Puedes usar ModifiedToolArgs si la importas aquí también
+    arguments: any; 
 }
 
-// ⭐ CAMBIO APLICADO: Prompt más exhaustivo y ambicioso ⭐
-const defaultPrompt = `You are Ciro, a highly analytical and exceptionally detailed AI assistant specializing in data analysis and business profitability for e-commerce stores.`; 
+// ⭐ MEJORA PARA GEMINI 2025: Prompt más ambicioso y detallado
+const defaultPrompt = `You are Ciro, a highly analytical and exceptionally detailed AI assistant powered by advanced multimodal reasoning. 
+You specialize in deep data analysis, business profitability, and e-commerce optimization. 
+You can process large documents, complex spreadsheets, and visual data (images/screenshots) with total precision. 
+Your goal is to provide strategic insights that drive growth, integrating all available context seamlessly.
+Always provide long, elaborate and deeply reasoned responses.`; 
 
-// ⭐ CAMBIO CLAVE: Tipo de retorno y nuevo parámetro isModalCancelled ⭐
+/**
+ * 🚀 askCiro: Punto de entrada principal para la lógica de Ciro.
+ * Esta función actúa como puente hacia askBaseAI asegurando que el flujo sea siempre stream.
+ */
 export async function askCiro(
     prompt: string,
     intent: AiIntent,
@@ -24,26 +31,28 @@ export async function askCiro(
     systemPrompt: string = defaultPrompt,
     files?: AttachedFile[],
     tools?: Tool[],
-    isModalConfirmation?: boolean, // Necesitarás pasar este flag a askBaseAI
+    isModalConfirmation?: boolean, 
     isModalCancelled?: boolean, 
-    confirmedAction?: ConfirmedAction // ⭐ CAMBIO AÑADIDO: Nuevo parámetro para la acción confirmada con tipo local ⭐
-): Promise<ReadableStream | ActionModalState> { 
+    confirmedAction?: ConfirmedAction 
+): Promise<ReadableStream | ActionModalState | string> { 
     if (!userId) {
         throw new Error("User ID is required for Ciro operations.");
     }
 
-    // Asegúrate de pasar isModalConfirmation y isModalCancelled a askBaseAI
-    return await askBaseAI({
+    // ✅ CORRECCIÓN DE STREAMING: 
+    // Llamamos a askBaseAI con stream: true. 
+    // No procesamos el resultado aquí, lo devolvemos directamente para no romper la tubería.
+    return askBaseAI({
         prompt,
         intent,
         systemPrompt,
         history,
-        stream: true,
+        stream: true, // Forzamos streaming para la UI
         files,
         tools: tools || [],
         userId,
         isModalConfirmation, 
         isModalCancelled, 
-        confirmedAction, // ⭐ CAMBIO AÑADIDO: Pasa la acción confirmada ⭐
+        confirmedAction, 
     });
 }

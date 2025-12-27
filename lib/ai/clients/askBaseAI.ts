@@ -1,52 +1,41 @@
-// lib/ai/clients/askBaseAI.ts
-
 import { askCoreAI } from '@/lib/ai/clients/askCore';
 import type { AiIntent, ChatMessage, ContentPart } from '@/lib/ai/types';
-
-// Importa AttachedFile si no está ya en types.ts
 import type { AttachedFile } from '@/lib/ai/types';
-
-// Importa la interfaz Tool desde su fuente única de verdad
 import type { Tool } from '@/lib/ai/tools/availableTools';
-
-// ⭐ CORRECCIÓN QUIRÚRGICA: Importa ActionModalState desde tu archivo de tipos centralizado ⭐
 import type { ActionModalState } from '@/lib/ai/types';
 
-// NO DEFINIR interface Tool {} AQUÍ. DEBE SER IMPORTADA.
+// --- SOBRECARGAS ---
 
-// ⭐ CAMBIO CLAVE: Añadir isModalCancelled y confirmedAction a las sobrecargas y al tipo de entrada ⭐
-// La primera sobrecarga para cuando se pide streaming explícitamente.
 export async function askBaseAI(input: {
   prompt: string;
   intent: AiIntent;
   systemPrompt: string;
   history: ChatMessage[];
-  stream: true; // Aquí se espera 'true' literal
+  stream: true;
   files?: AttachedFile[];
   tools?: Tool[];
   userId: string;
   isModalConfirmation?: boolean;
-  isModalCancelled?: boolean; // ⭐ AÑADIDO ⭐
-  confirmedAction?: { functionName: string; arguments: any; }; // ⭐ AÑADIDO ⭐
-}): Promise<ReadableStream | ActionModalState>; // Tipo de retorno si 'stream' es true
+  isModalCancelled?: boolean;
+  confirmedAction?: { functionName: string; arguments: any; };
+}): Promise<ReadableStream | ActionModalState>;
 
-// La segunda sobrecarga para cuando no se pide streaming (o se pide 'false')
 export async function askBaseAI(input: {
   prompt: string;
   intent: AiIntent;
   systemPrompt: string;
   history: ChatMessage[];
-  stream?: false; // Aquí se espera 'false' literal o undefined
+  stream?: false;
   files?: AttachedFile[];
   tools?: Tool[];
   userId: string;
   isModalConfirmation?: boolean;
-  isModalCancelled?: boolean; // ⭐ AÑADIDO ⭐
-  confirmedAction?: { functionName: string; arguments: any; }; // ⭐ AÑADIDO ⭐
+  isModalCancelled?: boolean;
+  confirmedAction?: { functionName: string; arguments: any; };
 }): Promise<string | ActionModalState>;
 
+// --- IMPLEMENTACIÓN ---
 
-// Implementación de la función askBaseAI
 export async function askBaseAI({
   prompt,
   intent,
@@ -57,22 +46,29 @@ export async function askBaseAI({
   tools,
   userId,
   isModalConfirmation = false,
-  isModalCancelled = false, // ⭐ AÑADIDO ⭐
-  confirmedAction, // ⭐ AÑADIDO ⭐
+  isModalCancelled = false,
+  confirmedAction,
 }: {
   prompt: string;
   intent: AiIntent;
   systemPrompt: string;
   history: ChatMessage[];
-  stream?: boolean; // Aquí la variable `stream` es un booleano normal
+  stream?: boolean;
   files?: AttachedFile[];
   tools?: Tool[];
   userId: string;
   isModalConfirmation?: boolean;
-  isModalCancelled?: boolean; // ⭐ AÑADIDO ⭐
-  confirmedAction?: { functionName: string; arguments: any; }; // ⭐ AÑADIDO ⭐
+  isModalCancelled?: boolean;
+  confirmedAction?: { functionName: string; arguments: any; };
 }) {
-  const model = (files && files.length > 0) ? 'gpt-4o' : (intent.model === 'gpt-4' ? 'gpt-4' : 'gpt-3.5-turbo');
+  
+  /**
+   * 🎯 ESTRATEGIA DE MODELOS GEMINI 2025
+   * Gemini 2.5 Pro para contextos densos, Gemini 2.0 Flash para velocidad.
+   */
+  const model = (files && files.length > 0) || intent.intent === 'context_question' 
+    ? 'gemini-2.5-pro'   
+    : 'gemini-2.0-flash';
 
   const userContentParts: ContentPart[] = [];
 
@@ -80,67 +76,62 @@ export async function askBaseAI({
     userContentParts.push({ type: 'text', text: prompt });
   }
 
+  // Procesamiento Multimodal
   if (files && files.length > 0) {
     for (const file of files) {
       if (file.type.startsWith('image/') && file.base64) {
-        const imageUrl = file.base64.startsWith('data:') ? file.base64 : `data:${file.type};base64,${file.base64}`;
+        const base64Data = file.base64.includes('base64,') 
+          ? file.base64.split('base64,')[1] 
+          : file.base64;
+
         userContentParts.push({
-          type: 'image_url',
-          image_url: { url: imageUrl }
+          type: 'image_url', 
+          image_url: { url: `data:${file.type};base64,${base64Data}` }
         });
       }
     }
   }
 
   if (userContentParts.length === 0) {
-    userContentParts.push({ type: 'text', text: prompt || 'Empty message' });
+    userContentParts.push({ type: 'text', text: '...' });
   }
 
   const messages: ChatMessage[] = [
-    {
-      role: 'system',
-      content: systemPrompt,
-    },
+    { role: 'system', content: systemPrompt },
     ...history,
-    {
-      role: 'user',
-      content: userContentParts,
-    },
+    { role: 'user', content: userContentParts },
   ];
 
-  const desiredCompletionMaxTokens = 600;
+  const commonArgs = {
+    messages,
+    model,
+    max_tokens: 1000,
+    tools,
+    userId,
+    files,
+    isModalConfirmation,
+    isModalCancelled,
+    confirmedAction,
+  };
 
-  let result: string | ReadableStream | ActionModalState; // Añadido ActionModalState al tipo de `result`
+  /**
+   * 🚨 FIX CRÍTICO PARA DISPARO DE MODALES:
+   * Si la intención es 'tool_call' y NO estamos confirmando un modal ya abierto,
+   * forzamos stream: false. 
+   * * ¿Por qué? Si Gemini 2.0 empieza a streamear texto, a veces "olvida" enviar el JSON 
+   * de la herramienta. Forzando la respuesta completa capturamos el modal 100% de las veces.
+   */
+  const isInitialToolRequest = intent.intent === 'tool_call' && !isModalConfirmation;
 
-  // ⭐⭐ CORRECCIÓN QUIRÚRGICA: Llamada a askCoreAI con literales de tipo 'stream', isModalCancelled y confirmedAction ⭐⭐
-  if (stream === true) { // Si stream es true, llamamos la sobrecarga que espera `stream: true`
-    result = await askCoreAI({
-      messages,
-      model,
-      max_tokens: desiredCompletionMaxTokens,
-      stream: true, // Literal `true`
-      tools,
-      userId,
-      files,
-      isModalConfirmation,
-      isModalCancelled, // ⭐ PASANDO EL NUEVO FLAG ⭐
-      confirmedAction, // ⭐ PASANDO LA ACCIÓN CONFIRMADA ⭐
-    });
-  } else { // Si stream es false (o undefined, que por defecto lo convierte a false)
-    result = await askCoreAI({
-      messages,
-      model,
-      max_tokens: desiredCompletionMaxTokens,
-      stream: false, // Literal `false`
-      tools,
-      userId,
-      files,
-      isModalConfirmation,
-      isModalCancelled, // ⭐ PASANDO EL NUEVO FLAG ⭐
-      confirmedAction, // ⭐ PASANDO LA ACCIÓN CONFIRMADA ⭐
-    });
+  if (isInitialToolRequest) {
+    console.log("🛠️ Tool Intent detectada: Forzando modo síncrono para capturar Function Calling.");
+    return await askCoreAI({ ...commonArgs, stream: false });
   }
-  // ⭐⭐ FIN CORRECCIÓN QUIRÚRGICA ⭐⭐
 
-  return result;
+  // Para el resto de casos (texto normal o confirmaciones), respetamos el flag original
+  if (stream === true) {
+    return await askCoreAI({ ...commonArgs, stream: true });
+  } else {
+    return await askCoreAI({ ...commonArgs, stream: false });
+  }
 }

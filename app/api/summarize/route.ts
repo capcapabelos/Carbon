@@ -1,47 +1,82 @@
 import { NextRequest, NextResponse } from 'next/server';
-import OpenAI from 'openai';
+import { GoogleGenerativeAI } from "@google/generative-ai";
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+// Inicialización fuera del handler para optimizar Cold Starts
+const apiKey = process.env.GEMINI_API_KEY;
+// ✅ MIGRACIÓN: El SDK por defecto usará la versión v1 estable si no se especifica otra
+const genAI = apiKey ? new GoogleGenerativeAI(apiKey) : null;
 
 export async function POST(req: NextRequest) {
-    const { textToSummarize } = await req.json();
+    // 1. Verificación de la API KEY
+    if (!genAI) {
+        console.error("❌ Configuración de API KEY ausente.");
+        return NextResponse.json({ error: 'Configuración del servidor incompleta.' }, { status: 500 });
+    }
 
-    if (!textToSummarize) {
-        return NextResponse.json({ error: 'Falta el texto para procesar.' }, { status: 400 });
-    }
+    try {
+        const body = await req.json();
+        const { textToSummarize } = body;
 
-    // ⭐ Prompt modificado para usar el idioma de entrada
-    const summaryPrompt = `
-        The following is a response that a virtual assistant just gave. Your sole task is to describe your action literally and in the first person, using the SAME language as the assistant's response.
+        // 2. Validación de entrada
+        if (!textToSummarize || typeof textToSummarize !== 'string') {
+            return NextResponse.json({ error: 'Se requiere un texto válido para procesar.' }, { status: 400 });
+        }
 
-        The description must start with one of the following phrases, translated to the corresponding language:
-        - "Acabo de decir..." / "I just said..." / "Я только что сказал..."
-        - "He dicho..." / "I said..." / "Я сказал..."
-        - "He preguntado..." / "I asked..." / "Я спросил..."
+        // 3. Prompt Optimizado para Gemini 2.0
+        const summaryPrompt = `
+            Task: Describe the following assistant response literally and in the first person.
+            Constraint: Use the SAME language as the response provided.
+            Required Starting Phrases (translated): "I just said...", "I said...", or "I asked...".
 
-        Example format (language must match the response):
-        If the response is: "Hello!", the description should be: "I said Hello!".
-        If the response is: "¡Hola! ¿En qué puedo ayudarte hoy?", the description should be: "Acabo de preguntarle al usuario en qué puedo ayudarle hoy.".
-        If the response is: "Here is the report", the description should be: "I provided the report.".
+            Response to process: "${textToSummarize}"
 
-        Assistant's Response: "${textToSummarize}"
-        
-        Action Description:
-    `;
+            Action Description (direct output only):
+        `;
 
-    try {
-        const response = await openai.chat.completions.create({
-            model: 'gpt-3.5-turbo',
-            messages: [{ role: 'user', content: summaryPrompt }],
-            temperature: 0.2, // Mantener la temperatura baja para ser más determinista
-            max_tokens: 50, 
-        });
+        /**
+         * 4. Configuración del modelo
+         * ✅ MIGRACIÓN CRÍTICA: Cambiamos "gemini-1.5-flash" por "gemini-2.0-flash"
+         * Esto elimina el error 404 reportado en tus logs de diciembre de 2025.
+         */
+        const model = genAI.getGenerativeModel({ 
+            model: "gemini-2.0-flash", 
+            generationConfig: {
+                temperature: 0.1, // Baja para evitar alucinaciones en el resumen literal
+                maxOutputTokens: 200, // Margen suficiente para respuestas elaboradas
+                topP: 0.8,
+                topK: 40,
+            }
+        });
 
-        const summary = response.choices[0]?.message?.content?.trim() || 'Could not generate action description.';
-        
-        return NextResponse.json({ summary });
-    } catch (error) {
-        console.error('Error al generar la descripción de la acción:', error);
-        return NextResponse.json({ summary: '' }, { status: 500 });
-    }
+        // 5. Generación de contenido
+        const result = await model.generateContent(summaryPrompt);
+        const response = result.response;
+        const summary = response.text().trim();
+
+        if (!summary) {
+            throw new Error('Empty response from Gemini');
+        }
+        
+        return NextResponse.json({ summary });
+
+    } catch (error: any) {
+        console.error('❌ Error en el proceso de Gemini (Summarize):', error.message);
+        
+        // Manejo específico del error 404 que tenías
+        if (error.message?.includes('404')) {
+            return NextResponse.json({ 
+                error: 'Modelo no encontrado. Asegúrate de usar gemini-2.0-flash.' 
+            }, { status: 404 });
+        }
+
+        // Manejo de cuota
+        if (error.message?.includes('429')) {
+            return NextResponse.json({ error: 'Límite de cuota excedido.' }, { status: 429 });
+        }
+
+        return NextResponse.json({ 
+            summary: 'Lo siento, no pude procesar la descripción de la acción.',
+            details: process.env.NODE_ENV === 'development' ? error.message : undefined 
+        }, { status: 500 });
+    }
 }

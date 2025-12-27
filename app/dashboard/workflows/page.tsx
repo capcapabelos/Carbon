@@ -3,140 +3,233 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import styles from '@/styles/WorkflowCard.module.css';
 import { createClient } from '@supabase/supabase-js';
-import { useUser } from "@clerk/nextjs"; 
-import { BrainCircuit, Calendar, Activity, Trash2, Play, Loader2, RefreshCcw, AlertCircle } from 'lucide-react';
+import { useUser } from "@clerk/nextjs";
+import { Toaster, toast } from "sonner";
 
-// --- INTERFACES ----
-interface ProposedWorkflow {
-  id: string;
-  user_id: string;
-  title: string;
-  reasoning: string | null;
-  status: string;
-  steps: any[];
-  created_at: string;
-}
+// IMPORTACIÓN DEL MODAL MAESTRO
+import StepConfigModal from '@/components/dashboard/modals/StepConfigModal'; 
+
+import { 
+  BrainCircuit, Trash2, Play, Loader2, RefreshCcw, 
+  Calendar, CheckCircle2, Settings, AlertCircle 
+} from 'lucide-react';
 
 export default function WorkflowsPage() {
   const { user, isLoaded: isUserLoaded } = useUser();
-  const [workflows, setWorkflows] = useState<ProposedWorkflow[]>([]);
+  const [workflows, setWorkflows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [processingId, setProcessingId] = useState<string | null>(null);
+  
+  // AHORA: Solo guardamos el ID del Workflow. El modal se encarga de mostrar todos los pasos.
+  const [activeConfigId, setActiveConfigId] = useState<string | null>(null);
 
-  // 🛡️ SOLUCIÓN AL WARNING "MULTIPLE INSTANCES":
-  // Usamos useMemo para crear el cliente SOLO UNA VEZ.
   const supabase = useMemo(() => {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-    // 🔍 DEBUG: Esto imprimirá en la consola del navegador (F12) qué está pasando con tus claves
-    console.log("--- DEBUG SUPABASE ---");
-    console.log("URL Configurada:", supabaseUrl ? "✅ Sí" : "❌ NO (Undefined)");
-    console.log("Key Configurada:", supabaseKey ? "✅ Sí (Inicia con: " + supabaseKey.substring(0, 5) + "...)" : "❌ NO (Undefined)");
-
-    if (!supabaseUrl || !supabaseKey) {
-      console.error("🚨 FATAL: Faltan variables de entorno NEXT_PUBLIC_...");
-      return null;
-    }
-
-    return createClient(supabaseUrl, supabaseKey);
+    return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
   }, []);
 
   const fetchWorkflows = async () => {
     if (!user || !supabase) return;
-
     try {
       setLoading(true);
-      
-      console.log("🆔 ID Clerk:", user.id);
-
       const { data, error } = await supabase
         .from('proposed_workflows')
         .select('*')
         .eq('user_id', user.id)
         .order('created_at', { ascending: false });
 
-      if (error) {
-        console.error("❌ Error devuelto por Supabase:", error.message, error.details);
-        // Si el error es Auth, es que la Key sigue mal
-        throw error;
-      }
-
-      console.log("✅ Datos recibidos:", data?.length);
+      if (error) throw error;
       setWorkflows(data || []);
-    } catch (err: any) {
-      console.error("❌ Error Catch:", err.message);
     } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => {
-    if (isUserLoaded && user) {
+  useEffect(() => { if (isUserLoaded && user) fetchWorkflows(); }, [isUserLoaded, user]);
+
+  /**
+   * SELECTOR DE ESTRATEGIA ACTIVA
+   * Encuentra el workflow completo para pasárselo al modal.
+   */
+  const activeWorkflow = useMemo(() => {
+    if (!activeConfigId) return null;
+    return workflows.find(w => w.id === activeConfigId);
+  }, [activeConfigId, workflows]);
+
+  /**
+   * GUARDADO MASIVO DE PARÁMETROS
+   * Envía el objeto con todos los pasos configurados/aprobados al backend.
+   */
+  const handleUpdateWorkflowParams = async (allStepsData: Record<string, any>) => {
+    if (!activeConfigId || !user) return;
+    
+    try {
+      setProcessingId(activeConfigId);
+      
+      const response = await fetch('/api/workflows/update-params', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workflowId: activeConfigId,
+          stepsData: allStepsData, // Objeto con { step_0, step_1... }
+          userId: user.id
+        }),
+      });
+
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+
+      setActiveConfigId(null);
+      await fetchWorkflows();
+      
+      toast.success("Estrategia validada", {
+        description: "El flujo de trabajo ha sido actualizado y está listo."
+      });
+
+    } catch (error: any) {
+      toast.error("Error al actualizar estrategia", { description: error.message });
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const handleDiscard = async (id: string) => {
+    if (!supabase || !user) return;
+    if (!confirm("¿Descartar este plan proactivo?")) return;
+    setProcessingId(id);
+    await supabase.from('proposed_workflows').delete().eq('id', id);
+    setWorkflows(prev => prev.filter(w => w.id !== id));
+    setProcessingId(null);
+    toast.success("Estrategia descartada");
+  };
+
+  const handleExecute = async (id: string) => {
+    setProcessingId(id);
+    try {
+      const res = await fetch('/api/workflows/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workflowId: id }),
+      });
+      if (res.ok) toast.success("Ejecución iniciada", { icon: "🚀" });
+      else throw new Error("Fallo en el servidor de ejecución");
+    } catch (err: any) {
+      toast.error("Error de ejecución", { description: err.message });
+    } finally {
+      setProcessingId(null);
       fetchWorkflows();
     }
-  }, [isUserLoaded, user]);
-
-  // Manejadores de botones (simplificados para el ejemplo)
-  const handleDiscard = async (id: string) => {
-     if(!supabase) return;
-     await supabase.from('proposed_workflows').delete().eq('id', id);
-     fetchWorkflows();
   };
-  const handleExecute = (id: string) => alert("Conectar a API Route aquí");
-
-
-  if (!isUserLoaded || loading) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
-        <Loader2 size={40} className="animate-spin text-indigo-600" />
-        <p className="text-slate-500 font-medium">Verificando credenciales...</p>
-      </div>
-    );
-  }
-
-  // Si falló la carga de claves, mostramos error visual
-  if (!supabase) {
-    return (
-      <div className="p-10 text-center text-red-600">
-        <h2 className="text-xl font-bold">Error de Configuración</h2>
-        <p>Las variables <code>NEXT_PUBLIC_SUPABASE_...</code> no se están leyendo.</p>
-        <p className="text-sm mt-2">Revisa la consola (F12) para ver los logs de debug.</p>
-      </div>
-    );
-  }
 
   return (
-    <div className="p-8 max-w-7xl mx-auto font-sans">
-      <header className="flex justify-between items-center mb-10">
+    <div className="p-8 max-w-7xl mx-auto min-h-screen">
+      <Toaster position="top-right" richColors />
+      
+      {/* MODAL MAESTRO: Solo se monta si hay un workflow activo y tiene pasos */}
+      {activeConfigId && activeWorkflow?.steps && (
+        <StepConfigModal 
+          steps={activeWorkflow.steps}
+          onClose={() => setActiveConfigId(null)}
+          onSave={handleUpdateWorkflowParams}
+        />
+      )}
+
+      <header className="flex justify-between items-end mb-12">
         <div>
-          <h1 className="text-3xl font-extrabold text-slate-900">Workflows</h1>
-          <p className="text-slate-500 text-sm">ID: {user?.id}</p>
+          <h1 className="text-4xl font-extrabold mb-2 text-[var(--text-color-primary)] tracking-tight">Estrategias</h1>
+          <p className="text-[var(--text-color-secondary)]">Resolución proactiva de fricciones operativas detectadas.</p>
         </div>
-        <button onClick={fetchWorkflows} className="border px-3 py-1 rounded hover:bg-slate-50">
-          <RefreshCcw size={16}/>
+        <button onClick={fetchWorkflows} className="p-3 border rounded-xl hover:bg-[var(--card-bg-light)] transition-all active:scale-95 shadow-sm">
+          <RefreshCcw size={20} className={loading ? "animate-spin text-blue-500" : ""} />
         </button>
       </header>
-      
-      {workflows.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {workflows.map((wf) => (
-            <div key={wf.id} className={styles.card}>
-                <div className="p-4 border-b bg-slate-50 font-bold">{wf.title}</div>
-                <div className="p-4 text-sm">{wf.reasoning}</div>
-                <div className="p-4 border-t flex justify-end gap-2">
-                    <button onClick={() => handleDiscard(wf.id)} className="text-red-500"><Trash2 size={16}/></button>
-                    <button onClick={() => handleExecute(wf.id)} className="text-indigo-600"><Play size={16}/></button>
-                </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+        {workflows.map((wf) => (
+          <div key={wf.id} className={`${styles.card} ${processingId === wf.id ? styles.processing : ''}`}>
+            
+            <div className={styles.header}>
+              <div className={styles.headerTop}>
+                <h3 className={styles.title}>{wf.title}</h3>
+                <span className={`${styles.badge} ${
+                  wf.status === 'completed' ? styles.badgeCompleted : 
+                  wf.status === 'needs_configuration' ? styles.badgeWarning : styles.badgePending
+                }`}>
+                  {wf.status === 'completed' ? 'Ejecutado' : 
+                   wf.status === 'needs_configuration' ? 'Configurar' : 'Listo'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 text-[10px] text-[var(--text-color-secondary)] mt-2 font-medium">
+                <Calendar size={12} /> {new Date(wf.created_at).toLocaleDateString()}
+              </div>
             </div>
-          ))}
-        </div>
-      ) : (
-        <div className="flex flex-col items-center justify-center p-20 border-2 border-dashed rounded-xl">
-           <AlertCircle size={40} className="text-slate-300 mb-2"/>
-           <p className="text-slate-500">No hay datos (o falló la conexión).</p>
-           <p className="text-xs text-slate-400 mt-2">Revisa la consola del navegador.</p>
-        </div>
-      )}
+
+            <div className={styles.body}>
+              <div className={styles.reasoningBox}>
+                <BrainCircuit size={20} className="text-blue-500 shrink-0 mt-1" />
+                <p className={styles.reasoningText}>{wf.reasoning}</p>
+              </div>
+
+              <div className={styles.stepsContainer}>
+                {wf.steps?.map((step: any, idx: number) => (
+                  <div key={idx} className={`${styles.stepItem} ${step.status === 'incomplete' ? styles.stepIncomplete : ''}`}>
+                    <div className={styles.stepNumber}>{idx + 1}</div>
+                    <div className={styles.stepContent}>
+                      <h4 className="font-bold text-[13px]">{step.display_title}</h4>
+                      <p className="text-[11px] text-[var(--text-color-secondary)] line-clamp-2 leading-relaxed">
+                        {step.human_description}
+                      </p>
+                      {/* Al hacer clic en CUALQUIER paso incompleto, abrimos el modal maestro */}
+                      {step.status === 'incomplete' && (
+                        <button 
+                          onClick={() => setActiveConfigId(wf.id)}
+                          className={styles.setupRequiredLabel}
+                        >
+                          <Settings size={12} className="animate-spin-slow" /> 
+                          <span>Configurar estrategia</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className={styles.footer}>
+              <button onClick={() => handleDiscard(wf.id)} className={styles.btnDiscard}>
+                <Trash2 size={18} />
+                <span>Descartar</span>
+              </button>
+
+              {wf.status === 'needs_configuration' ? (
+                <button
+                  onClick={() => setActiveConfigId(wf.id)}
+                  className={styles.btnConfigure}
+                >
+                  <AlertCircle size={18} />
+                  <span>Configurar</span>
+                </button>
+              ) : (
+                <button
+                  onClick={() => handleExecute(wf.id)}
+                  disabled={processingId === wf.id || wf.status === 'completed'}
+                  className={styles.btnExecute}
+                >
+                  {processingId === wf.id ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : wf.status === 'completed' ? (
+                    <CheckCircle2 size={18} />
+                  ) : (
+                    <>
+                      <span>Ejecutar</span>
+                      <Play size={16} fill="currentColor" />
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
