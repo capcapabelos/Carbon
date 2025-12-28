@@ -47,7 +47,6 @@ const nextConfig: NextConfig = {
             "base-uri 'self';",
             "form-action 'self';",
             "block-all-mixed-content;",
-            "upgrade-insecure-requests;",
             "worker-src blob:;"
         ].join(" ");
 
