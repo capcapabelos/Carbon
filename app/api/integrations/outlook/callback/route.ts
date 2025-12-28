@@ -1,36 +1,31 @@
 import { NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 
-// Nota: Asume que las siguientes variables de entorno están cargadas en Vercel
+// Validación de variables de entorno críticas
 if (!process.env.NEXT_PUBLIC_BASE_URL) { throw new Error('Missing NEXT_PUBLIC_BASE_URL environment variable.'); }
 if (!process.env.OUTLOOK_CLIENT_ID) { throw new Error('Missing OUTLOOK_CLIENT_ID environment variable.'); }
 if (!process.env.OUTLOOK_CLIENT_SECRET) { throw new Error('Missing OUTLOOK_CLIENT_SECRET environment variable.'); }
 
 const OUTLOOK_REDIRECT_URI = `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/outlook/callback`;
-
-// Endpoint para el intercambio de código (TOKEN) de Microsoft
 const TOKEN_ENDPOINT = 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
 
-// 🎯 CORRECCIÓN: Definimos los SCOPES aquí para pasarlos en la solicitud de tokens
 const SCOPES = [
     'Mail.ReadWrite',
     'Calendars.ReadWrite',
     'User.Read',
     'Mail.Send',
-    'offline_access' // CRUCIAL para el refresh_token
+    'offline_access'
 ];
-
 
 export async function GET(request: Request) {
     let userId: string | null = null;
-    const errorFromMicrosoft = new URL(request.url).searchParams.get('error');
+    const { searchParams } = new URL(request.url);
+    const errorFromMicrosoft = searchParams.get('error');
+    const code = searchParams.get('code');
+    userId = searchParams.get('state'); // user_id viene en el 'state'
 
     try {
-        const { searchParams } = new URL(request.url);
-        const code = searchParams.get('code');
-        userId = searchParams.get('state'); // user_id viene en el 'state'
-
-        // Manejo de errores si Microsoft devuelve un error en la URL
+        // 1. Manejo de errores de Microsoft
         if (errorFromMicrosoft) {
             console.error('Microsoft OAuth Error:', errorFromMicrosoft);
             return NextResponse.redirect(
@@ -45,7 +40,7 @@ export async function GET(request: Request) {
             );
         }
 
-        // 1. Intercambiar código por tokens
+        // 2. Intercambiar código por tokens
         const response = await fetch(TOKEN_ENDPOINT, {
             method: 'POST',
             headers: {
@@ -57,7 +52,7 @@ export async function GET(request: Request) {
                 code: code!,
                 redirect_uri: OUTLOOK_REDIRECT_URI,
                 grant_type: 'authorization_code',
-                scope: SCOPES.join(' '), // 🎯 CORRECCIÓN APLICADA: Incluimos el parámetro scope
+                scope: SCOPES.join(' '),
             }).toString(),
         });
 
@@ -68,11 +63,10 @@ export async function GET(request: Request) {
             throw new Error(tokens.error_description || 'Failed to exchange Outlook code.');
         }
 
-        // 2. Calcular la fecha de expiración
         const expiryDate = new Date(Date.now() + tokens.expires_in * 1000);
         
         // 3. Almacenar tokens en Supabase
-        const { data: connectionData, error: upsertError } = await supabaseAdmin
+        const { error: upsertError } = await supabaseAdmin
             .from('api_connections')
             .upsert(
                 {
@@ -86,24 +80,24 @@ export async function GET(request: Request) {
                     created_at: new Date().toISOString(),
                 },
                 { onConflict: 'user_id,service_type' }
-            )
-            .select()
-            .single();
+            );
 
         if (upsertError) {
             console.error('Error saving Outlook tokens to Supabase:', upsertError);
             throw new Error('Failed to save connection data.');
         }
 
-        // 4. Disparar el endpoint de suscripción de Webhook (¡CLAVE!)
-        // 🎯 CORRECCIÓN APLICADA: Forzamos la URL interna a localhost:3000
-        const subscribeUrl = `http://localhost:3000/api/integrations/outlook/webhooks/subscribe`;
+        // 4. Disparar el endpoint de suscripción de Webhook (CORREGIDO PARA PRODUCCIÓN)
+        // 🎯 Usamos NEXT_PUBLIC_BASE_URL en lugar de localhost para que funcione en Vercel
+        const subscribeUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/outlook/webhooks/subscribe`;
         
+        // Ejecutamos el fetch sin await para no bloquear la redirección del usuario,
+        // pero apuntando a la URL pública para que el DNS de Vercel lo resuelva correctamente.
         fetch(subscribeUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ userId: userId })
-        }).catch(err => console.error('Error dispatching webhook subscription:', err));
+        }).catch(err => console.error('Error dispatching webhook subscription in production:', err));
 
         // 5. Redirigir al usuario al dashboard
         return NextResponse.redirect(
@@ -112,8 +106,8 @@ export async function GET(request: Request) {
         
     } catch (error) {
         const errorMessage = error instanceof Error ? error.message : 'outlook_connection_failed';
-        
-        // Lógica de respaldo para marcar el error en la base de datos si el userId existe
+        console.error('Catch block error in Outlook callback:', errorMessage);
+
         if (userId) {
             await supabaseAdmin
                 .from('api_connections')
@@ -131,7 +125,7 @@ export async function GET(request: Request) {
     }
 }
 
-// Bloquea otros métodos (por seguridad)
+// Bloqueo de métodos no permitidos
 export async function POST() { return NextResponse.json({ message: 'Method not allowed' }, { status: 405 }); }
 export async function PUT() { return NextResponse.json({ message: 'Method not allowed' }, { status: 405 }); }
 export async function DELETE() { return NextResponse.json({ message: 'Method not allowed' }, { status: 405 }); }
