@@ -34,7 +34,7 @@ export async function POST(request: Request) {
             const clientState = `${userId}-${Math.random().toString(36).substring(2)}`;
             // Calculamos la fecha de expiración
             const expirationDateTime = new Date(Date.now() + MAX_SUBSCRIPTION_MINUTES * 60 * 1000).toISOString();
-            const notificationUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/outlook/webhooks/listener/`;
+            const notificationUrl = `https://www.storely.ai/api/integrations/outlook/webhooks/listener`;
 
             const subscriptionPayload = {
                 changeType: 'created,updated,deleted',
