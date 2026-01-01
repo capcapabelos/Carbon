@@ -118,10 +118,10 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
 
           // Estandarización de respuesta
           // Asumimos que executeToolDirectly devuelve { success: boolean, data: any }
-          if (result && (result.success || result.status === 'success')) {
-              lastResult = { status: 'success', data: result.data || result };
-              stepSuccess = true;
-          } else {
+        if (result && ('success' in result ? result.success : result.status === 'success')) {
+    lastResult = { status: 'success', data: (result as any).data || result };
+    stepSuccess = true;
+} else {
               throw new Error(result?.error || result?.message || "Error desconocido en tool");
           }
 
