@@ -76,7 +76,7 @@ export default function CalendarEventModal({
   const [editedEndTime, setEditedEndTime] = useState(initialArgs?.end_time ? initialArgs.end_time.substring(0, 16) : '');
 
   // LOGICA DE ERROR: Detecta si la fecha de fin es anterior a la de inicio
-  const isDateError = editedStartTime && editedEndTime && new Date(editedEndTime) < new Date(editedStartTime);
+  const isDateError = !!(editedStartTime && editedEndTime && new Date(editedEndTime) < new Date(editedStartTime));
 
   useEffect(() => {
     if (initialArgs) {
