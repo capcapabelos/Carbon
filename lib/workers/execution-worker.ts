@@ -31,8 +31,6 @@ function resolveDynamicParams(params: any, executionContext: any[]) {
         const value = resolved[key];
         // Si el valor es un string y parece una variable de contexto {{...}}
         if (typeof value === 'string' && value.startsWith('{{') && value.includes('.output.')) {
-            // Ejemplo: {{step_0.output.file_url}}
-            // Extraemos índice y key: step_0 -> 0, file_url
             try {
                 const cleaned = value.replace(/{{|}}/g, ''); // step_0.output.file_url
                 const parts = cleaned.split('.output.'); // ['step_0', 'file_url']
@@ -42,7 +40,7 @@ function resolveDynamicParams(params: any, executionContext: any[]) {
                     const outputKey = parts[1]; // 'file_url'
                     const stepIndex = parseInt(stepIndexStr);
 
-                    // Busamos en el historial de ejecución
+                    // Buscamos en el historial de ejecución
                     const sourceOutput = executionContext[stepIndex]?.detail;
                     
                     if (sourceOutput && sourceOutput[outputKey]) {
@@ -79,7 +77,7 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
     }
 
     const steps = workflow.steps || [];
-    const executionResults: any[] = []; // Aquí acumulamos la memoria de ejecución
+    const executionResults: any[] = []; // Memoria de ejecución
     let globalFailure = false;
 
     // 2. Bucle de Ejecución
@@ -87,10 +85,9 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
       const step = steps[i];
       let attempt = 0;
       let stepSuccess = false;
-      let lastResult = null;
+      let lastResult: any = null;
 
       // --- A. RESOLUCIÓN DE DEPENDENCIAS ---
-      // Antes de ejecutar, inyectamos datos de pasos anteriores
       const activeParams = resolveDynamicParams(step.params, executionResults);
 
       workerLogger.info({ 
@@ -99,7 +96,8 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
           action: step.technical_action 
       }, `🛠️ Ejecutando paso ${i + 1}/${steps.length}`);
 
-      // --- B. RETRY LOOP ---
+      // --- B. RETRY LOOP (Con Exponential Backoff) ---
+      
       while (attempt < MAX_RETRIES_PER_STEP && !stepSuccess) {
         attempt++;
         try {
@@ -109,20 +107,22 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
             workerLogger.info({ workflowId, attempt }, "🔄 Reintentando paso...");
           }
 
-          // Ejecutamos la herramienta con los parámetros YA resueltos
+          // Ejecutamos la herramienta
           const result = await executeToolDirectly(
             step.technical_action,
-            activeParams, // <--- Usamos params inyectados
+            activeParams,
             userId
           );
 
-          // Estandarización de respuesta
-          // Asumimos que executeToolDirectly devuelve { success: boolean, data: any }
-        if (result && ('success' in result ? result.success : result.status === 'success')) {
-    lastResult = { status: 'success', data: (result as any).data || result };
-    stepSuccess = true;
-} else {
-              throw new Error(result?.error || result?.message || "Error desconocido en tool");
+          // Estandarización de respuesta (MEJORA DE TIPADO PARA BUILD)
+          const res = result as any;
+          if (res && (res.success === true || res.status === 'success')) {
+              lastResult = { status: 'success', data: res.data || res };
+              stepSuccess = true;
+          } else {
+              // MEJORA: Captura robusta del mensaje de error para lanzar la excepción
+              const errorMsg = res?.error || res?.message || "Error desconocido en tool";
+              throw new Error(errorMsg);
           }
 
         } catch (err: any) {
@@ -134,24 +134,23 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
       // --- C. REGISTRO DE RESULTADO (MEMORIA) ---
       const stepLog = {
         step_index: i,
-        step_id: `step_${i}`, // Identificador para referencias futuras
+        step_id: `step_${i}`,
         action: step.technical_action,
         status: stepSuccess ? 'success' : 'error',
         detail: stepSuccess ? lastResult.data : { error: lastResult.message },
-        used_params: activeParams, // Guardamos qué params se usaron realmente (auditoría)
+        used_params: activeParams,
         attempts: attempt,
         timestamp: new Date().toISOString()
       };
       
       executionResults.push(stepLog);
 
-      // --- D. PERSISTENCIA PARCIAL (Feedback UI) ---
-      // Actualizamos la DB para que el frontend vea la barra de progreso
+      // --- D. PERSISTENCIA PARCIAL (Feedback en tiempo real para el usuario) ---
       await supabaseAdmin
         .from('proposed_workflows')
         .update({ 
           metadata: { 
-            ...workflow.metadata, // Mantenemos metadata original
+            ...workflow.metadata, 
             current_step_index: i,
             execution_results: executionResults 
           } 
@@ -160,12 +159,12 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
 
       if (!stepSuccess) {
         globalFailure = true;
-        workerLogger.error({ workflowId, step: step.technical_action }, "❌ Cadena rota. Abortando.");
-        break; // Stop execution
+        workerLogger.error({ workflowId, step: step.technical_action }, "❌ Cadena rota. Abortando flujo.");
+        break; 
       }
     }
 
-    // 3. Finalización
+    // 3. Finalización del Workflow
     const finalStatus = globalFailure ? 'failed' : 'completed';
     
     await supabaseAdmin
@@ -177,13 +176,12 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
           execution_results: executionResults,
           executed_at: new Date().toISOString(),
           success: !globalFailure,
-          // Guardamos cuántos pasos se completaron vs total
           completion_rate: `${executionResults.filter(r => r.status === 'success').length}/${steps.length}`
         } 
       })
       .eq('id', workflowId);
 
-    workerLogger.info({ workflowId, finalStatus }, `✅ Workflow finalizado.`);
+    workerLogger.info({ workflowId, finalStatus }, `✅ Proceso de workflow terminado.`);
 
   } catch (error: any) {
     workerLogger.error({ workflowId, error: error.message }, "❌ CRITICAL WORKER FAILURE");
@@ -201,10 +199,10 @@ export function startWorkflowExecutionWorker(): Worker {
     processWorkflowExecution,
     {
       connection: getRedisConnection(),
-      concurrency: 10, // Subido a 10 ya que la mayoría del tiempo es I/O wait (esperando a APIs)
+      concurrency: 10,
       limiter: {
-        max: 50, // Max trabajos por intervalo
-        duration: 1000 // por segundo (Rate limiting global para proteger APIs)
+        max: 50,
+        duration: 1000 
       }
     }
   );
