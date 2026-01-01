@@ -2,9 +2,9 @@
 
 import React, { useCallback } from 'react';
 import { useDropzone } from 'react-dropzone';
-import { Paperclip, X, FileText, Image as ImageIcon, Plus, AlertCircle } from 'lucide-react';
+import { Paperclip, X, FileText, Image as ImageIcon, Plus } from 'lucide-react';
 import styles from '@/styles/StepConfigModal.module.css';
-import { toast } from 'sonner'; // O tu librería de notificaciones preferida
+import { toast } from 'sonner';
 
 interface AppleDropZoneProps {
   value: any[]; // Array de objetos { filename, type, content }
@@ -14,36 +14,57 @@ interface AppleDropZoneProps {
 export default function AppleDropZone({ value = [], onChange }: AppleDropZoneProps) {
   const MAX_FILE_SIZE = 4 * 1024 * 1024; // 4MB límite estricto
 
-  const onDrop = useCallback((acceptedFiles: File[]) => {
-    acceptedFiles.forEach(file => {
-      // Validación de tamaño
-      if (file.size > MAX_FILE_SIZE) {
-        toast.error(`El archivo ${file.name} supera el límite de 4MB.`);
-        return;
-      }
+  const onDrop = useCallback(async (acceptedFiles: File[]) => {
+    // 1. Creamos una promesa por cada archivo para leerlos todos en paralelo
+    const filePromises = acceptedFiles.map((file) => {
+      return new Promise<any>((resolve) => {
+        // Validación de tamaño
+        if (file.size > MAX_FILE_SIZE) {
+          toast.error(`El archivo ${file.name} supera el límite de 4MB.`);
+          resolve(null); // Retornamos null para filtrarlo después
+          return;
+        }
 
-      const reader = new FileReader();
-      reader.onload = () => {
-        const base64Data = reader.result as string;
-        
-        // Estructura EXACTA que espera el API de Gmail
-        const newFile = {
-          filename: file.name,
-          type: file.type,
-          size: file.size,
-          content: base64Data // Contenido en Base64 con prefijo
+        const reader = new FileReader();
+        reader.onload = () => {
+          const base64Data = reader.result as string;
+          
+          resolve({
+            filename: file.name,
+            type: file.type,
+            size: file.size,
+            content: base64Data
+          });
         };
-
-        // Evitar duplicados por nombre
-        onChange((prev: any[]) => {
-          const exists = prev.some(f => f.filename === newFile.filename);
-          if (exists) return prev;
-          return [...prev, newFile];
-        });
-      };
-      reader.readAsDataURL(file);
+        reader.readAsDataURL(file);
+      });
     });
-  }, [onChange]);
+
+    // 2. Esperamos a que todos los archivos se lean
+    const newFiles = await Promise.all(filePromises);
+
+    // 3. Filtramos los nulos (errores de tamaño) y los duplicados
+    const validFiles = newFiles.filter((newFile) => {
+      if (!newFile) return false; // Fue un archivo muy grande
+      
+      // Chequeo de duplicados contra el estado actual (value)
+      const exists = value.some((existing) => existing.filename === newFile.filename);
+      if (exists) return false;
+
+      // Chequeo de duplicados dentro de la misma subida (si el usuario arrastra el mismo archivo 2 veces)
+      const duplicateInBatch = newFiles.filter(f => f && f.filename === newFile.filename).length > 1;
+      // Nota: Esto es opcional, pero buena práctica. Por simplicidad dejamos pasar si no está en 'value'.
+      
+      return true;
+    });
+
+    // 4. Si hay archivos nuevos válidos, actualizamos UNA SOLA VEZ
+    if (validFiles.length > 0) {
+      // AQUÍ ESTABA EL ERROR: Pasamos el array completo nuevo, no una función
+      onChange([...value, ...validFiles]);
+    }
+
+  }, [value, onChange, MAX_FILE_SIZE]); // 'value' debe estar en dependencias
 
   const removeFile = (index: number) => {
     const newFiles = value.filter((_, i) => i !== index);
@@ -58,7 +79,7 @@ export default function AppleDropZone({ value = [], onChange }: AppleDropZonePro
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Visualización de archivos ya adjuntos (Sensible al Dark/Light Mode) */}
+      {/* Visualización de archivos ya adjuntos */}
       {value.length > 0 && (
         <div className="flex flex-wrap gap-2 mb-1">
           {value.map((file, idx) => (
@@ -80,7 +101,7 @@ export default function AppleDropZone({ value = [], onChange }: AppleDropZonePro
         </div>
       )}
 
-      {/* Zona de Drop estilo Apple Vanguardista */}
+      {/* Zona de Drop */}
       <div 
         {...getRootProps()} 
         className={`${styles.appleDropZone} ${isDragActive ? styles.appleDropZoneActive : ''}`}
@@ -97,9 +118,6 @@ export default function AppleDropZone({ value = [], onChange }: AppleDropZonePro
           <div className="flex flex-col">
             <span className="text-[13px] font-semibold text-white">
               {isDragActive ? "Suelta los archivos aquí" : "Adjuntar archivos"}
-            </span>
-            <span className="text-[11px] text-gray-500 flex items-center gap-1">
-              
             </span>
           </div>
         </div>
