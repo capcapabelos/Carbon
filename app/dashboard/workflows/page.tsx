@@ -190,7 +190,13 @@ export default function WorkflowsPage() {
           });
         },
       },
-      cancel: { label: "Cancelar" },
+      // SOLUCIÓN: Agregamos un onClick aunque sea una función vacía
+      cancel: { 
+        label: "Cancelar",
+        onClick: () => {
+          // No es necesario realizar ninguna acción, Sonner cerrará el toast automáticamente
+        }
+      },
     });
   };
 
