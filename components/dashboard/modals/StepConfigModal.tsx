@@ -442,7 +442,7 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
             <div className="flex gap-3">
                 <button onClick={onClose} className={styles.btnSecondary} disabled={isSubmitting}>Cancelar</button>
                 <button onClick={handleFinalSave} className={styles.btnPrimary} disabled={isSubmitting || workflowSteps.length === 0}>
-                {isSubmitting ? <FidgetSpinner size={18} color="#ffffff" duration={2} /> : <CheckCircle2 size={18} />}
+               {isSubmitting ? <FidgetSpinner size={18} color="#ffffff" /> : <CheckCircle2 size={18} />}
                 <span>{isSubmitting ? 'Guardando...' : 'Confirmar'}</span>
                 </button>
             </div>
