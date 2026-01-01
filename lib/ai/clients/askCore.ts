@@ -326,7 +326,6 @@ export async function askCoreAI({
                 case "listLinkedInManagedOrganizations": toolResult = await callInternalIntegrationApi('/api/integrations/linkedin/listManagedOrganizations', userId, 'GET'); break;
                 case "customerChatResponder": toolResult = await callInternalIntegrationApi('/api/integrations/customer/chatResponder', userId, 'POST', functionArgs); break;
                 case "customerEmailResponder": toolResult = await callInternalIntegrationApi('/api/integrations/customer/emailResponder', userId, 'POST', functionArgs); break;
-                case "checkSlackConnection": toolResult = await callInternalIntegrationApi('/api/integrations/slack/checkConnection', userId); break;
                 case "sendSlackMessage": toolResult = await callInternalIntegrationApi('/api/slack/actions/post-message-test', userId, 'POST', functionArgs); break;
                 case "getSlackUserInfo": toolResult = await callInternalIntegrationApi(`/api/slack/actions/get-user-info?workspaceId=${functionArgs.workspaceId}&userId=${functionArgs.userId}`, userId, 'GET'); break;
                 case "getSlackFileInfo": toolResult = await callInternalIntegrationApi(`/api/integrations/slack/actions/get-file-info?userId=${functionArgs.userId}&fileId=${functionArgs.fileId}`, userId, 'GET'); break;

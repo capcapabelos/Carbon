@@ -1,6 +1,6 @@
 /* === Variables de Componente (Scope Local) === */
 .neoOverlay {
-  /* Estas variables se adaptan según el data-theme del body */
+  /* Dark Mode Default */
   --modal-bg: #0f1115;
   --modal-border: rgba(255, 255, 255, 0.1);
   --modal-text: #ffffff;
@@ -10,7 +10,10 @@
   --input-bg: #16191f;
   --input-border: #2d333d;
   --header-footer-bg: rgba(255, 255, 255, 0.02);
-  --overlay-bg: rgba(0, 0, 0, 0.7);
+  --overlay-bg: rgba(0, 0, 0, 0.8);
+  --danger: #ef4444;
+  --primary: #3b82f6;
+  --magic: #a855f7; /* Color para vinculación de datos */
 
   position: fixed;
   top: 0;
@@ -18,7 +21,7 @@
   width: 100vw;
   height: 100vh;
   background-color: var(--overlay-bg);
-  backdrop-filter: blur(12px);
+  backdrop-filter: blur(16px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -27,7 +30,7 @@
   animation: fadeIn 0.3s ease-out;
 }
 
-/* Redefinición para Light Mode cuando el body tiene data-theme='light' */
+/* Redefinición para Light Mode */
 :global(body[data-theme='light']) .neoOverlay {
   --modal-bg: #ffffff;
   --modal-border: rgba(0, 0, 0, 0.08);
@@ -38,29 +41,27 @@
   --input-bg: #ffffff;
   --input-border: #e2e8f0;
   --header-footer-bg: #f1f5f9;
-  --overlay-bg: rgba(0, 0, 0, 0.3);
+  --overlay-bg: rgba(0, 0, 0, 0.4);
+  --danger: #e11d48;
 }
 
-/* === Caja del Modal (Maestro) === */
 .neoModal {
   background-color: var(--modal-bg);
   border: 1px solid var(--modal-border);
-  border-radius: 28px;
+  border-radius: 32px;
   width: 100%;
   max-width: 1100px;
-  height: 85vh;
+  height: 90vh;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 40px 100px -20px rgba(0, 0, 0, 0.4);
-  animation: slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 0 50px 100px -20px rgba(0, 0, 0, 0.5);
+  animation: slideUp 0.5s cubic-bezier(0.16, 1, 0.3, 1);
   overflow: hidden;
   color: var(--modal-text);
-  transition: background-color 0.3s ease, border-color 0.3s ease;
 }
 
-/* === Cabecera Fija === */
 .neoHeader {
-  padding: 32px 40px;
+  padding: 24px 40px;
   background: var(--header-footer-bg);
   border-bottom: 1px solid var(--modal-border);
   display: flex;
@@ -72,7 +73,7 @@
 .iconBadge {
   width: 48px;
   height: 48px;
-  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  background: linear-gradient(135deg, var(--primary) 0%, #2563eb 100%);
   border-radius: 14px;
   display: flex;
   align-items: center;
@@ -80,70 +81,92 @@
   box-shadow: 0 8px 16px rgba(59, 130, 246, 0.3);
 }
 
-/* === Cuerpo con Grid === */
 .neoBody {
-  padding: 40px;
+  padding: 30px 40px;
   overflow-y: auto;
   flex-grow: 1;
-  scrollbar-width: thin;
-  scrollbar-color: var(--modal-border) transparent;
+  background: radial-gradient(circle at top right, rgba(59, 130, 246, 0.03), transparent);
 }
 
-.neoBody::-webkit-scrollbar {
-  width: 5px;
-}
-.neoBody::-webkit-scrollbar-thumb {
-  background: var(--modal-border);
-  border-radius: 10px;
-}
-
-/* === Tarjetas de Pasos (Step Cards) === */
+/* === Cards de Pasos === */
 .neoStepCard {
   background: var(--card-bg);
   border: 1px solid var(--card-border);
   border-radius: 24px;
   padding: 24px;
+  position: relative; 
   transition: all 0.3s ease;
-  height: fit-content;
 }
 
 .neoStepCard:hover {
-  border-color: rgba(59, 130, 246, 0.4);
-  background: var(--card-bg);
-  transform: translateY(-2px);
+  border-color: rgba(59, 130, 246, 0.3);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.stepDeleteBtn {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(239, 68, 68, 0.1);
+  color: var(--danger);
+  border: 1px solid rgba(239, 68, 68, 0.1);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.stepDeleteBtn:hover {
+  background: var(--danger);
+  color: white;
 }
 
 .stepHeader {
   display: flex;
   gap: 16px;
   align-items: center;
-  margin-bottom: 24px;
+  margin-bottom: 20px;
 }
 
 .stepNumber {
-  width: 28px;
-  height: 28px;
-  background: #3b82f6;
+  width: 32px;
+  height: 32px;
+  background: var(--primary);
   color: white;
-  border-radius: 50%;
+  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
-  font-weight: 900;
+  font-size: 14px;
+  font-weight: 800;
 }
 
 .techBadge {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9px;
-  padding: 3px 8px;
-  background: rgba(0, 0, 0, 0.1);
-  border: 1px solid var(--modal-border);
-  border-radius: 4px;
-  color: var(--modal-subtext);
+  font-size: 10px;
+  padding: 4px 10px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  color: var(--primary);
+  font-weight: 700;
 }
 
-/* === Inputs Neo-Modernos === */
+/* === Inputs y Formulario === */
+.neoLabel {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--modal-subtext);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 8px;
+  display: block;
+}
+
 .neoInputWrapper {
   background: var(--input-bg);
   border: 1px solid var(--input-border);
@@ -151,47 +174,105 @@
   display: flex;
   align-items: center;
   padding: 0 16px;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: all 0.2s ease;
 }
 
 .neoInputWrapper:focus-within {
-  border-color: #3b82f6;
-  background: var(--input-bg);
+  border-color: var(--primary);
   box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.1);
 }
 
 .inputRequired {
-  border-color: rgba(59, 130, 246, 0.3);
+  border-left: 3px solid var(--primary);
 }
 
-.neoIcon {
+.inputValid {
+  border-color: rgba(34, 197, 94, 0.4);
+}
+
+.neoInput, .neoSelect, .neoTextarea {
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: var(--modal-text);
+  font-size: 14px;
+  outline: none;
+  font-weight: 500;
+}
+
+.neoInput, .neoSelect { padding: 14px 0; }
+.neoTextarea { min-height: 100px; padding: 14px 0; resize: none; }
+
+/* FIX: Desplegable Blanco */
+.neoSelect option {
+  background-color: var(--input-bg);
+  color: var(--modal-text);
+}
+
+/* === MAGIC CHIPS (Vincular Datos) === */
+.dynamicChipWrapper {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: rgba(168, 85, 247, 0.1);
+  border: 1px solid rgba(168, 85, 247, 0.3);
+  padding: 12px 16px;
+  border-radius: 16px;
+  animation: fadeIn 0.2s ease;
+}
+
+.dynamicChipIcon {
+  color: var(--magic);
+  display: flex;
+  align-items: center;
+}
+
+.dynamicChipRemove {
+  background: rgba(255, 255, 255, 0.05);
+  border: none;
   color: var(--modal-subtext);
-  margin-right: 12px;
+  padding: 6px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
 }
 
-.neoInput, .neoSelect {
+.dynamicChipRemove:hover {
+  background: var(--danger);
+  color: white;
+}
+
+.variableSelectorContainer {
+  position: relative;
+  display: inline-block;
+  padding: 4px 8px;
+}
+
+.variableSelectOverlay {
+  position: absolute;
+  top: 0;
+  left: 0;
   width: 100%;
-  padding: 14px 0;
-  background: transparent;
-  border: none;
-  color: var(--modal-text);
-  font-size: 14px;
-  outline: none;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
 
-.neoTextarea {
-  width: 100%;
-  min-height: 100px;
-  background: transparent;
-  border: none;
-  color: var(--modal-text);
-  font-size: 14px;
-  padding: 14px 0;
-  outline: none;
-  resize: none;
+/* === Tiempo y Fechas === */
+.timeBadge {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: rgba(59, 130, 246, 0.2);
+  color: #60a5fa;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 6px;
 }
 
-/* === Pie de Modal === */
+/* === Footer y Botones === */
 .neoFooter {
   padding: 24px 40px;
   background: var(--header-footer-bg);
@@ -199,64 +280,200 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-shrink: 0;
+}
+
+.btnPrimary {
+  background: var(--primary);
+  color: white;
+  padding: 14px 28px;
+  border-radius: 16px;
+  font-weight: 700;
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition: all 0.2s;
+}
+
+.btnPrimary:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(59, 130, 246, 0.4);
 }
 
 .btnSecondary {
-  padding: 12px 24px;
+  padding: 12px 20px;
   color: var(--modal-subtext);
   font-weight: 600;
-  font-size: 14px;
-  transition: color 0.2s;
+  background: transparent;
+  border: none;
+  cursor: pointer;
 }
 
 .btnSecondary:hover {
   color: var(--modal-text);
 }
 
-.btnPrimary {
-  background: #3b82f6;
-  color: white;
-  padding: 14px 32px;
-  border-radius: 14px;
-  font-weight: 700;
-  font-size: 14px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  box-shadow: 0 10px 20px -5px rgba(59, 130, 246, 0.4);
-  transition: all 0.3s ease;
-}
-
-.btnPrimary:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: 0 15px 30px -5px rgba(59, 130, 246, 0.5);
-  background: #2563eb;
-}
-
-.btnPrimary:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.closeBtn {
-  color: var(--modal-subtext);
-  transition: color 0.2s;
-  padding: 8px;
-  border-radius: 50%;
-}
-
-.closeBtn:hover {
-  color: var(--modal-text);
-  background: var(--card-border);
-}
-
 /* === Animaciones === */
 @keyframes slideUp {
-  from { opacity: 0; transform: translateY(40px) scale(0.95); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes fadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
+}
+
+/* Scroll */
+.neoBody::-webkit-scrollbar { width: 6px; }
+.neoBody::-webkit-scrollbar-thumb {
+  background: var(--modal-border);
+  border-radius: 10px;
+}
+
+/* === APPLE DROP ZONE === */
+.appleDropZone {
+  background: rgba(255, 255, 255, 0.02);
+  border: 1.5px dashed var(--input-border);
+  border-radius: 18px;
+  padding: 16px;
+  cursor: pointer;
+  transition: all 0.4s cubic-bezier(0.23, 1, 0.32, 1);
+  position: relative;
+  overflow: hidden;
+}
+
+.appleDropZone:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--primary);
+  transform: scale(1.01);
+}
+
+.appleDropZoneActive {
+  background: rgba(59, 130, 246, 0.1) !important;
+  border-color: var(--primary) !important;
+  border-style: solid;
+}
+
+.appleDropZoneContent {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.appleDropZoneIcon {
+  width: 40px;
+  height: 40px;
+  background: var(--input-bg);
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--modal-subtext);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+}
+
+/* === FILE CHIPS === */
+.fileChip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* Fondo sutil que se adapta al tema */
+  background: var(--card-bg); 
+  backdrop-filter: blur(10px);
+  padding: 6px 12px;
+  border-radius: 10px;
+  /* Borde dinámico */
+  border: 1px solid var(--card-border);
+  font-size: 11px;
+  font-weight: 600;
+  /* COLOR DE TEXTO SENSIBLE AL TEMA */
+  color: var(--modal-text); 
+  animation: slideIn 0.3s ease-out;
+  transition: all 0.2s ease;
+}
+
+/* Iconos dentro del chip también sensibles */
+.fileChip svg {
+  color: var(--primary);
+  opacity: 0.8;
+}
+
+.fileRemoveBtn {
+  background: rgba(239, 68, 68, 0.15);
+  color: var(--danger);
+  border: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.fileRemoveBtn:hover {
+  background: var(--danger);
+  color: white;
+}
+
+/* Ajuste específico para el texto en Light Mode si fuera necesario */
+:global(body[data-theme='light']) .fileChip {
+  background: #f1f5f9;
+  border-color: rgba(0, 0, 0, 0.1);
+  box-shadow: 0 2px 4px rgba(0,0,0,0.02);
+}
+
+@keyframes slideIn {
+  from { opacity: 0; transform: translateX(-10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* === NUEVO: Botón Disclaimer estilo Apple === */
+.helpRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.appleDisclaimerBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 99px; /* Pill shape */
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--modal-subtext);
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.appleDisclaimerBtn:hover {
+  background: rgba(59, 130, 246, 0.1); /* Tinte azul sutil al hover */
+  border-color: rgba(59, 130, 246, 0.3);
+  color: var(--primary);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+.appleDisclaimerIcon {
+  opacity: 0.7;
+}
+
+/* Ajuste para tema claro */
+:global(body[data-theme='light']) .appleDisclaimerBtn {
+  background: rgba(0, 0, 0, 0.04);
+  border-color: rgba(0, 0, 0, 0.06);
+  color: #64748b;
 }

@@ -4,20 +4,40 @@ import { workerLogger } from '@/lib/logger';
 import { allAvailableTools } from '@/lib/ai/tools/availableTools';
 
 /**
- * LÓGICA DE VALIDACIÓN DETERMINISTA POST-CONFIGURACIÓN
- * Verifica paso a paso si los parámetros requeridos por la herramienta 
- * están presentes y no son placeholders.
+ * LÓGICA DE VALIDACIÓN DETERMINISTA (Mejorada)
  */
 function checkCompletion(steps: any[]) {
+    if (!steps || steps.length === 0) return false;
+
     for (const step of steps) {
+        // 1. Las tareas manuales siempre se consideran "listas" o configuradas,
+        // ya que dependen del humano en tiempo de ejecución, no de parámetros previos.
+        if (step.technical_action === 'manual_task_fallback') {
+            continue; 
+        }
+
         const toolDef = allAvailableTools.find(t => t.function.name === step.technical_action);
-        if (!toolDef) continue;
+        
+        // 2. Seguridad: Si hay una tool que NO es manual y NO está en el catálogo,
+        // algo va mal (alucinación o error de código). Bloqueamos el workflow.
+        if (!toolDef) {
+            console.warn(`Tool desconocida detectada: ${step.technical_action}`);
+            return false; 
+        }
 
         const requiredFields = toolDef.function.parameters.required || [];
+        
         for (const field of requiredFields) {
             const value = step.params?.[field];
-            // No es válido si está vacío, es nulo o contiene el placeholder de la IA {{...}}
-            if (!value || (typeof value === 'string' && value.includes("{{"))) {
+            
+            // 3. Validación estricta: No vacío, no null, no placeholders sin resolver
+            const isInvalid = !value || 
+                              (typeof value === 'string' && (
+                                  value.includes("{{REQUIRES_INPUT}}") || 
+                                  value.includes("{{MISSING}}")
+                              ));
+
+            if (isInvalid) {
                 return false;
             }
         }
@@ -27,69 +47,36 @@ function checkCompletion(steps: any[]) {
 
 export async function POST(req: Request) {
     try {
-        // Ahora recibimos stepsData (el mapa de pasos del modal)
-        const { workflowId, stepsData, userId } = await req.json();
+        const { workflowId, steps, userId } = await req.json();
 
-        if (!workflowId || !stepsData || !userId) {
-            return NextResponse.json({ error: "Faltan datos críticos: workflowId, stepsData o userId" }, { status: 400 });
+        if (!workflowId || !steps || !userId) {
+            return NextResponse.json({ error: "Datos insuficientes" }, { status: 400 });
         }
 
-        // 1. Obtener el workflow actual desde Supabase
-        const { data: workflow, error: fetchError } = await supabaseAdmin
-            .from('proposed_workflows')
-            .select('*')
-            .eq('id', workflowId)
-            .single();
+        // workerLogger.info({ workflowId, userId }, "🔄 Sincronizando workflow...");
 
-        if (fetchError || !workflow) throw new Error("Workflow no encontrado en la base de datos");
-
-        // 2. Procesar la actualización masiva de pasos
-        const updatedSteps = workflow.steps.map((step: any, index: number) => {
-            const stepKey = `step_${index}`;
-            const incomingParams = stepsData[stepKey];
-
-            // Si este paso no viene en el stepsData, lo dejamos como estaba
-            if (!incomingParams) return step;
-
-            // Fusionamos los parámetros existentes con los nuevos (soporta Base64, IDs, etc.)
-            const mergedParams = {
-                ...step.params,
-                ...incomingParams
-            };
-
-            // Marcamos este paso individual como listo inicialmente
-            // La función checkCompletion hará la validación final y real
-            return {
-                ...step,
-                params: mergedParams,
-                status: 'ready',
-                missing_params: [] // Limpiamos la lista de faltantes para este paso
-            };
-        });
-
-        // 3. Validación Global
-        // Comprobamos si, tras el merge, el workflow completo es ejecutable
-        const isFullyConfigured = checkCompletion(updatedSteps);
+        // 1. Validar completitud
+        const isFullyConfigured = checkCompletion(steps);
+        
+        // Si está todo listo, pasa a 'pending' (listo para cola). Si no, 'needs_configuration'.
         const newGlobalStatus = isFullyConfigured ? 'pending' : 'needs_configuration';
 
-        // 4. Persistir los cambios
+        // 2. Persistencia
         const { error: updateError } = await supabaseAdmin
             .from('proposed_workflows')
             .update({ 
-                steps: updatedSteps, 
+                steps: steps, 
                 status: newGlobalStatus,
                 metadata: {
-                    ...workflow.metadata,
                     last_configured_at: new Date().toISOString(),
-                    is_ready_for_execution: isFullyConfigured
+                    is_ready_for_execution: isFullyConfigured,
+                    step_count: steps.length
                 }
             })
             .eq('id', workflowId)
-            .eq('user_id', userId); // Refuerzo de seguridad por userId
+            .eq('user_id', userId);
 
         if (updateError) throw updateError;
-
-        workerLogger.info({ workflowId, userId, isFullyConfigured }, "✅ Workflow actualizado masivamente.");
 
         return NextResponse.json({ 
             success: true, 
@@ -98,7 +85,7 @@ export async function POST(req: Request) {
         });
 
     } catch (error: any) {
-        workerLogger.error({ error: error.message }, "❌ Error en update-params-bulk");
+        workerLogger.error({ error: error.message }, "❌ Error en update-params");
         return NextResponse.json({ error: error.message }, { status: 500 });
     }
 }

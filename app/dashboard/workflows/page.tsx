@@ -1,17 +1,21 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import styles from '@/styles/WorkflowCard.module.css';
 import { createClient } from '@supabase/supabase-js';
 import { useUser } from "@clerk/nextjs";
-import { Toaster, toast } from "sonner";
+import { toast } from "sonner";
 
-// IMPORTACIÓN DEL MODAL MAESTRO
-import StepConfigModal from '@/components/dashboard/modals/StepConfigModal'; 
+// COMPONENTES HIJOS
+import StepConfigModal from '@/components/dashboard/modals/StepConfigModal';
+import CompletedWorkflows from '@/components/dashboard/modals/CompletedWorkflows';
+import WorkflowDetailsModal from '@/components/dashboard/modals/WorkflowDetailsModal';
 
-import { 
-  BrainCircuit, Trash2, Play, Loader2, RefreshCcw, 
-  Calendar, CheckCircle2, Settings, AlertCircle 
+import {
+  Zap, Trash2, Play, Loader2, RefreshCcw,
+  ChevronDown, SlidersHorizontal,
+  Archive, CheckCircle2, MoreHorizontal,
+  User, Bot, FileJson // <--- NUEVOS ICONOS IMPORTADOS
 } from 'lucide-react';
 
 export default function WorkflowsPage() {
@@ -19,15 +23,46 @@ export default function WorkflowsPage() {
   const [workflows, setWorkflows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [processingId, setProcessingId] = useState<string | null>(null);
-  
-  // AHORA: Solo guardamos el ID del Workflow. El modal se encarga de mostrar todos los pasos.
   const [activeConfigId, setActiveConfigId] = useState<string | null>(null);
+  
+  // Estados para el nuevo modal de detalles
+  const [detailsModalOpen, setDetailsModalOpen] = useState(false);
+  const [selectedWorkflow, setSelectedWorkflow] = useState<any>(null);
+  
+  const [exitingIds, setExitingIds] = useState<string[]>([]);
+  const [collapsedWorkflows, setCollapsedWorkflows] = useState<Record<string, boolean>>({});
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const STORAGE_KEY = 'workflow_collapsed_state';
 
   const supabase = useMemo(() => {
-    return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
+    return createClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    );
   }, []);
 
-  const fetchWorkflows = async () => {
+  // --- PERSISTENCIA DE ESTADO ---
+  useEffect(() => {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      try {
+        setCollapsedWorkflows(JSON.parse(saved));
+      } catch (e) {
+        console.error("Error parsing layout state", e);
+      }
+    }
+  }, []);
+
+  const toggleExpand = (id: string) => {
+    setCollapsedWorkflows(prev => {
+      const newState = { ...prev, [id]: !prev[id] };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(newState));
+      return newState;
+    });
+  };
+
+  // --- CARGA DE DATOS Y REALTIME ---
+  const fetchWorkflows = useCallback(async () => {
     if (!user || !supabase) return;
     try {
       setLoading(true);
@@ -42,194 +77,377 @@ export default function WorkflowsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [user, supabase]);
 
-  useEffect(() => { if (isUserLoaded && user) fetchWorkflows(); }, [isUserLoaded, user]);
+  useEffect(() => {
+    if (isUserLoaded && user) {
+      fetchWorkflows();
 
-  /**
-   * SELECTOR DE ESTRATEGIA ACTIVA
-   * Encuentra el workflow completo para pasárselo al modal.
-   */
-  const activeWorkflow = useMemo(() => {
+      const channel = supabase
+        .channel(`workflow-updates-${user.id}`)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'proposed_workflows',
+            filter: `user_id=eq.${user.id}`,
+          },
+          (payload) => {
+            if (payload.eventType === 'UPDATE') {
+              setWorkflows((prev) =>
+                prev.map((w) => (w.id === payload.new.id ? payload.new : w))
+              );
+            } else if (payload.eventType === 'INSERT') {
+              setWorkflows((prev) => [payload.new, ...prev]);
+            } else if (payload.eventType === 'DELETE') {
+              setWorkflows((prev) => prev.filter((w) => w.id !== payload.old.id));
+            }
+          }
+        )
+        .subscribe();
+
+      return () => {
+        supabase.removeChannel(channel);
+      };
+    }
+  }, [isUserLoaded, user, supabase, fetchWorkflows]);
+
+  const activeWorkflows = useMemo(() =>
+    workflows.filter(w => w.status !== 'completed' && w.status !== 'failed'),
+  [workflows]);
+
+  const completedWorkflows = useMemo(() =>
+    workflows.filter(w => w.status === 'completed' || w.status === 'failed'),
+  [workflows]);
+
+  const activeWorkflowForModal = useMemo(() => {
     if (!activeConfigId) return null;
     return workflows.find(w => w.id === activeConfigId);
   }, [activeConfigId, workflows]);
 
-  /**
-   * GUARDADO MASIVO DE PARÁMETROS
-   * Envía el objeto con todos los pasos configurados/aprobados al backend.
-   */
-  const handleUpdateWorkflowParams = async (allStepsData: Record<string, any>) => {
+  const animateExit = (id: string, callback: () => void) => {
+    setExitingIds(prev => [...prev, id]);
+    setTimeout(() => {
+      callback();
+      setTimeout(() => setExitingIds(prev => prev.filter(eid => eid !== id)), 100);
+    }, 500);
+  };
+
+  // --- HANDLERS ---
+  const handleUpdateWorkflowParams = async (updatedSteps: any[]) => {
     if (!activeConfigId || !user) return;
-    
+    const currentId = activeConfigId;
+
     try {
-      setProcessingId(activeConfigId);
-      
+      setProcessingId(currentId);
       const response = await fetch('/api/workflows/update-params', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workflowId: activeConfigId,
-          stepsData: allStepsData, // Objeto con { step_0, step_1... }
-          userId: user.id
-        }),
+        body: JSON.stringify({ workflowId: currentId, steps: updatedSteps, userId: user.id }),
       });
 
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
 
-      setActiveConfigId(null);
-      await fetchWorkflows();
-      
-      toast.success("Estrategia validada", {
-        description: "El flujo de trabajo ha sido actualizado y está listo."
-      });
+      setWorkflows((prev) =>
+        prev.map((wf) =>
+          wf.id === currentId
+            ? { ...wf, steps: updatedSteps, status: result.status, metadata: { ...wf.metadata, is_ready_for_execution: result.isReady } }
+            : wf
+        )
+      );
 
+      setActiveConfigId(null);
+      toast.success("Estrategia sincronizada");
     } catch (error: any) {
-      toast.error("Error al actualizar estrategia", { description: error.message });
+      toast.error("Error al actualizar", { description: error.message });
     } finally {
       setProcessingId(null);
     }
   };
 
-  const handleDiscard = async (id: string) => {
-    if (!supabase || !user) return;
-    if (!confirm("¿Descartar este plan proactivo?")) return;
-    setProcessingId(id);
-    await supabase.from('proposed_workflows').delete().eq('id', id);
-    setWorkflows(prev => prev.filter(w => w.id !== id));
-    setProcessingId(null);
-    toast.success("Estrategia descartada");
+  const handleDiscard = (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    toast.warning("¿Descartar este plan?", {
+      description: "Esta acción eliminará la estrategia de forma permanente.",
+      action: {
+        label: "Eliminar",
+        onClick: () => {
+          animateExit(id, async () => {
+            if (!supabase || !user) return;
+            setWorkflows(prev => prev.filter(w => w.id !== id));
+            try {
+              const { error } = await supabase.from('proposed_workflows').delete().eq('id', id);
+              if (error) {
+                fetchWorkflows();
+                throw error;
+              }
+              toast.success("Estrategia eliminada");
+            } catch (err) {
+              toast.error("No se pudo eliminar de la base de datos");
+            }
+          });
+        },
+      },
+      cancel: { label: "Cancelar" },
+    });
   };
 
-  const handleExecute = async (id: string) => {
-    setProcessingId(id);
+  const handleExecute = async (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
     try {
+      setProcessingId(id);
       const res = await fetch('/api/workflows/execute', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workflowId: id }),
+        body: JSON.stringify({ workflowId: id, userId: user?.id }),
       });
-      if (res.ok) toast.success("Ejecución iniciada", { icon: "🚀" });
-      else throw new Error("Fallo en el servidor de ejecución");
+      
+      if (res.ok) {
+        toast.success("Ejecución enviada", { icon: "🚀" });
+        animateExit(id, () => {
+          setWorkflows(prev => prev.map(wf => wf.id === id ? { ...wf, status: 'completed' } : wf));
+        });
+      } else {
+        throw new Error("Fallo al encolar");
+      }
     } catch (err: any) {
-      toast.error("Error de ejecución", { description: err.message });
+      toast.error("Error", { description: err.message });
     } finally {
       setProcessingId(null);
-      fetchWorkflows();
     }
   };
 
   return (
-    <div className="p-8 max-w-7xl mx-auto min-h-screen">
-      <Toaster position="top-right" richColors />
+    <div className="p-6 md:p-10 max-w-7xl mx-auto min-h-screen font-sans">
       
-      {/* MODAL MAESTRO: Solo se monta si hay un workflow activo y tiene pasos */}
-      {activeConfigId && activeWorkflow?.steps && (
-        <StepConfigModal 
-          steps={activeWorkflow.steps}
+      {/* MODALES */}
+      {activeConfigId && activeWorkflowForModal?.steps && (
+        <StepConfigModal
+          steps={activeWorkflowForModal.steps}
           onClose={() => setActiveConfigId(null)}
           onSave={handleUpdateWorkflowParams}
         />
       )}
 
-      <header className="flex justify-between items-end mb-12">
-        <div>
-          <h1 className="text-4xl font-extrabold mb-2 text-[var(--text-color-primary)] tracking-tight">Estrategias</h1>
-          <p className="text-[var(--text-color-secondary)]">Resolución proactiva de fricciones operativas detectadas.</p>
+      <WorkflowDetailsModal 
+        isOpen={detailsModalOpen} 
+        onClose={() => setDetailsModalOpen(false)} 
+        workflow={selectedWorkflow} 
+      />
+
+      {/* HEADER */}
+      <header className={styles.headerGlass}>
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-3 mb-1">
+             <span className={styles.eyebrow}>AI Neural Engine</span>
+             <div className="h-px bg-gradient-to-r from-[var(--primary)] to-transparent w-12 opacity-50" />
+          </div>
+          
+          <div className="flex items-center gap-4">
+            <h1 className={styles.heroTitle}>Workflows</h1>
+            <span className={styles.countBadge}>{activeWorkflows.length} Activos</span>
+          </div>
+          
+          <p className={styles.heroSubtitle}>
+            Centro de comando para la orquestación inteligente y ejecución autónoma.
+          </p>
         </div>
-        <button onClick={fetchWorkflows} className="p-3 border rounded-xl hover:bg-[var(--card-bg-light)] transition-all active:scale-95 shadow-sm">
-          <RefreshCcw size={20} className={loading ? "animate-spin text-blue-500" : ""} />
+        
+        <button onClick={fetchWorkflows} className={styles.refreshBtn} aria-label="Refrescar">
+          <RefreshCcw size={18} className={loading ? "animate-spin text-[var(--primary)]" : "text-current"} />
         </button>
       </header>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-        {workflows.map((wf) => (
-          <div key={wf.id} className={`${styles.card} ${processingId === wf.id ? styles.processing : ''}`}>
-            
-            <div className={styles.header}>
-              <div className={styles.headerTop}>
-                <h3 className={styles.title}>{wf.title}</h3>
-                <span className={`${styles.badge} ${
-                  wf.status === 'completed' ? styles.badgeCompleted : 
-                  wf.status === 'needs_configuration' ? styles.badgeWarning : styles.badgePending
-                }`}>
-                  {wf.status === 'completed' ? 'Ejecutado' : 
-                   wf.status === 'needs_configuration' ? 'Configurar' : 'Listo'}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 text-[10px] text-[var(--text-color-secondary)] mt-2 font-medium">
-                <Calendar size={12} /> {new Date(wf.created_at).toLocaleDateString()}
-              </div>
-            </div>
-
-            <div className={styles.body}>
-              <div className={styles.reasoningBox}>
-                <BrainCircuit size={20} className="text-blue-500 shrink-0 mt-1" />
-                <p className={styles.reasoningText}>{wf.reasoning}</p>
-              </div>
-
-              <div className={styles.stepsContainer}>
-                {wf.steps?.map((step: any, idx: number) => (
-                  <div key={idx} className={`${styles.stepItem} ${step.status === 'incomplete' ? styles.stepIncomplete : ''}`}>
-                    <div className={styles.stepNumber}>{idx + 1}</div>
-                    <div className={styles.stepContent}>
-                      <h4 className="font-bold text-[13px]">{step.display_title}</h4>
-                      <p className="text-[11px] text-[var(--text-color-secondary)] line-clamp-2 leading-relaxed">
-                        {step.human_description}
-                      </p>
-                      {/* Al hacer clic en CUALQUIER paso incompleto, abrimos el modal maestro */}
-                      {step.status === 'incomplete' && (
-                        <button 
-                          onClick={() => setActiveConfigId(wf.id)}
-                          className={styles.setupRequiredLabel}
-                        >
-                          <Settings size={12} className="animate-spin-slow" /> 
-                          <span>Configurar estrategia</span>
-                        </button>
-                      )}
-                    </div>
+      {/* GRID */}
+      <div className={styles.gridContainer}>
+        {activeWorkflows.length === 0 && !loading && (
+          <div className={styles.emptyStateContainer}>
+            <div className={styles.emptyStateCard}>
+              <div className={styles.meshGradient} />
+              <div className={styles.emptyContent}>
+                <div className="relative w-20 h-20 mb-2 flex items-center justify-center">
+                  <div className="absolute inset-0 rounded-2xl bg-[var(--primary)] opacity-20 blur-xl animate-pulse" />
+                  <div className={styles.staticIcon}>
+                    <Zap size={32} strokeWidth={1.5} className="text-[var(--primary)] drop-shadow-sm" />
                   </div>
-                ))}
+                </div>
+                <h3 className={styles.emptyTitle}>Sistemas Nominales</h3>
+                <p className={styles.emptyDescription}>
+                  El motor de inteligencia está en espera de nuevas señales de negocio.
+                </p>
+                <button onClick={fetchWorkflows} className={styles.emptyActionBtn}>
+                  Escanear ahora
+                </button>
               </div>
-            </div>
-
-            <div className={styles.footer}>
-              <button onClick={() => handleDiscard(wf.id)} className={styles.btnDiscard}>
-                <Trash2 size={18} />
-                <span>Descartar</span>
-              </button>
-
-              {wf.status === 'needs_configuration' ? (
-                <button
-                  onClick={() => setActiveConfigId(wf.id)}
-                  className={styles.btnConfigure}
-                >
-                  <AlertCircle size={18} />
-                  <span>Configurar</span>
-                </button>
-              ) : (
-                <button
-                  onClick={() => handleExecute(wf.id)}
-                  disabled={processingId === wf.id || wf.status === 'completed'}
-                  className={styles.btnExecute}
-                >
-                  {processingId === wf.id ? (
-                    <Loader2 size={16} className="animate-spin" />
-                  ) : wf.status === 'completed' ? (
-                    <CheckCircle2 size={18} />
-                  ) : (
-                    <>
-                      <span>Ejecutar</span>
-                      <Play size={16} fill="currentColor" />
-                    </>
-                  )}
-                </button>
-              )}
             </div>
           </div>
-        ))}
+        )}
+
+        {activeWorkflows.map((wf) => {
+          const isOpen = !collapsedWorkflows[wf.id];
+          const isProcessing = wf.status === 'processing';
+          const isExiting = exitingIds.includes(wf.id);
+          const executionResults = wf.metadata?.execution_results || [];
+          const progressPercent = wf.steps?.length > 0 ? (executionResults.length / wf.steps.length) * 100 : 0;
+
+          return (
+            <div
+              key={wf.id}
+              className={`${styles.cardWrapper} ${isExiting ? 'opacity-0 scale-95 pointer-events-none' : ''}`}
+            >
+              <div className={`${styles.card} ${isProcessing ? 'border-[var(--primary)]' : ''}`}>
+                <div className={styles.cardContentWrapper}>
+                  {/* CARD HEADER */}
+                  <div className={styles.header} onClick={() => toggleExpand(wf.id)}>
+                    <div className="flex justify-between items-start w-full">
+                      <div className="flex items-center gap-3 min-w-0 pr-4">
+                        <span className={`${styles.statusDot} ${
+                          wf.status === 'needs_configuration' ? 'bg-amber-400' :
+                          isProcessing ? 'bg-[var(--primary)] animate-pulse' : 'bg-emerald-400'
+                        }`} />
+                        <h3 className={styles.title}>{wf.title}</h3>
+                      </div>
+                      
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button 
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedWorkflow(wf);
+                            setDetailsModalOpen(true);
+                          }}
+                          className="p-1.5 hover:bg-[var(--color-background-main)] rounded-lg text-[var(--text-color-secondary)] transition-colors"
+                        >
+                          <MoreHorizontal size={18} />
+                        </button>
+                        
+                        <div className={`transition-transform duration-300 text-[var(--text-color-secondary)] ${isOpen ? 'rotate-180' : ''}`}>
+                          <ChevronDown size={18} />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* BODY EXPANDIBLE */}
+                  <div className={`${styles.collapsibleBody} ${isOpen ? styles.isExpanded : ''}`}>
+                    <div className={styles.body}>
+                      {isProcessing && (
+                        <div className={styles.progressBarContainer}>
+                           <div className={styles.progressBarFill} style={{ width: `${progressPercent}%` }} />
+                        </div>
+                      )}
+                      
+                      <div className={styles.reasoningBox}>
+                        <div className="flex items-center gap-2 mb-2">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)]"></span>
+                            <span className="text-[10px] font-bold text-[var(--primary)] uppercase tracking-wider">Análisis IA</span>
+                        </div>
+                        <p className={styles.reasoningText}>{wf.reasoning}</p>
+                      </div>
+
+                      <div className={styles.stepsContainer}>
+                        {wf.steps?.map((step: any, idx: number) => {
+                          const isDone = executionResults.find((r: any) => r.action === step.technical_action)?.status === 'success';
+                          // --- LÓGICA DE UI "APPLE-LIKE" ---
+                          const isManual = step.technical_action === 'manual_task_fallback';
+                          
+                          return (
+                            <div key={idx} className={`${styles.stepItem} ${isDone ? styles.stepDone : ''}`}>
+                              {/* 1. ÍCONO INTELIGENTE: Si es Manual, mostramos un usuario. Si es Auto, el número o check */}
+                              <div className={`${isDone ? styles.stepIndexDone : styles.stepIndex} ${isManual && !isDone ? 'bg-amber-100 text-amber-600 border-amber-200' : ''}`}>
+                                {isDone ? <CheckCircle2 size={12} /> : (isManual ? <User size={12} /> : idx + 1)}
+                              </div>
+
+                              <div className="flex-1 min-w-0">
+                                {/* 2. TÍTULO DEL PASO */}
+                                <h4 className={`text-xs font-semibold truncate ${isDone ? 'text-[var(--color-success)]' : 'text-[var(--text-color-primary)]'}`}>
+                                  {step.display_title}
+                                </h4>
+
+                                {/* 3. SUBTÍTULO "SANITIZADO": Ocultamos el snake_case */}
+                                <div className="mt-0.5 flex items-center gap-1.5">
+                                    {isManual ? (
+                                        <div className="flex items-center gap-1 bg-amber-50 px-1.5 py-0.5 rounded-md border border-amber-100">
+                                            <span className="w-1 h-1 rounded-full bg-amber-500 animate-pulse"></span>
+                                            <p className="text-[9px] font-medium text-amber-700 uppercase tracking-tight">Intervención Humana</p>
+                                        </div>
+                                    ) : (
+                                        <div className="flex items-center gap-1 opacity-60">
+    <p className="text-[10px] text-[var(--text-color-secondary)] truncate font-mono">
+      {step.technical_action}
+    </p>
+</div>
+                                    )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* FOOTER ACCIONES */}
+                <div className={styles.footer}>
+                  <button onClick={(e) => handleDiscard(e, wf.id)} className={styles.btnGhost} disabled={isProcessing}>
+                    <Trash2 size={16} />
+                    <span>Descartar</span>
+                  </button>
+
+                  <div className={styles.actionWrapper}>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setActiveConfigId(wf.id); }}
+                      className={`${styles.btnPrimary} ${styles.btnActionOverlay} ${wf.status === 'needs_configuration' ? styles.btnVisible : styles.btnHidden}`}
+                    >
+                      <SlidersHorizontal size={16} />
+                      <span>Configurar</span>
+                    </button>
+
+                    <button
+                      onClick={(e) => handleExecute(e, wf.id)}
+                      disabled={isProcessing || processingId === wf.id}
+                      className={`${styles.btnAction} ${styles.btnActionOverlay} ${styles.shimmerEffect} ${wf.status !== 'needs_configuration' ? styles.btnVisible : styles.btnHidden}`}
+                    >
+                      {isProcessing || processingId === wf.id ? (
+                        <><Loader2 size={16} className="animate-spin" /><span>Ejecutando</span></>
+                      ) : (
+                        <><Play size={16} fill="currentColor" /><span>Ejecutar</span></>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
       </div>
+
+      {/* SECCIÓN DE HISTORIAL */}
+      <section className={styles.historySection}>
+        <div onClick={() => setHistoryOpen(!historyOpen)} className={styles.historyHeader}>
+            <div className="flex items-center gap-4">
+                <div className="bg-[var(--primary)]/10 text-[var(--primary)] p-2.5 rounded-xl">
+                    <Archive size={20} />
+                </div>
+                <div className="flex flex-col">
+                    <h2 className="text-sm font-bold text-[var(--text-color-primary)] tracking-tight">Archivo de Ejecuciones</h2>
+                    <p className="text-xs text-[var(--text-color-secondary)] font-medium mt-0.5">
+                        {completedWorkflows.length} procesos finalizados
+                    </p>
+                </div>
+            </div>
+            <div className={`transition-all duration-300 ${historyOpen ? 'rotate-180 text-[var(--primary)]' : 'text-[var(--text-color-secondary)]'}`}>
+              <ChevronDown size={20} />
+            </div>
+        </div>
+        <div className={`${styles.historyBody} ${historyOpen ? styles.historyExpanded : ''}`}>
+            <div className="p-4 border-t border-[var(--border-color-light)]">
+                <CompletedWorkflows workflows={completedWorkflows} />
+            </div>
+        </div>
+      </section>
     </div>
   );
 }

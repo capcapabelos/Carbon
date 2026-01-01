@@ -58,45 +58,45 @@ export default function ChamaTeamSection() {
   return (
     <section
       style={{
-        backgroundColor: '#1B3766', // Color azul extraído de la imagen
-        padding: '4rem 1rem', // Reduced vertical padding
+        backgroundColor: '#000000', // NEGRO ABSOLUTO
+        padding: '4rem 1rem',
         position: 'relative',
         overflow: 'hidden',
       }}
     >
-      {/* Puntos en el lado izquierdo */}
+      {/* Puntos en el lado izquierdo - Opacidad ajustada para fondo negro */}
       <div
         style={{
           position: 'absolute',
           top: 0,
           left: 0,
-          width: '50%', // Cubre la mitad izquierda
+          width: '50%',
           height: '100%',
           zIndex: 0,
           pointerEvents: 'none',
-          backgroundImage: `radial-gradient(circle at 1.5px 1.5px, rgba(255, 255, 255, 0.07) 1.5px, transparent 1.5px)`,
-          backgroundSize: '30px 30px', // Espaciado de los puntos
+          backgroundImage: `radial-gradient(circle at 1.5px 1.5px, rgba(255, 255, 255, 0.04) 1.5px, transparent 1.5px)`,
+          backgroundSize: '30px 30px',
           backgroundRepeat: 'repeat',
-          WebkitMaskImage: `linear-gradient(to right, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%)`, // Fade out hacia el centro
-          maskImage: `linear-gradient(to right, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%)`, // Fade out hacia el centro
+          WebkitMaskImage: `linear-gradient(to right, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%)`,
+          maskImage: `linear-gradient(to right, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%)`,
         }}
       />
 
-      {/* Puntos en el lado derecho */}
+      {/* Puntos en el lado derecho - Opacidad ajustada para fondo negro */}
       <div
         style={{
           position: 'absolute',
           top: 0,
           right: 0,
-          width: '50%', // Cubre la mitad derecha
+          width: '50%',
           height: '100%',
           zIndex: 0,
           pointerEvents: 'none',
-          backgroundImage: `radial-gradient(circle at 1.5px 1.5px, rgba(255, 255, 255, 0.07) 1.5px, transparent 1.5px)`,
-          backgroundSize: '30px 30px', // Espaciado de los puntos
+          backgroundImage: `radial-gradient(circle at 1.5px 1.5px, rgba(255, 255, 255, 0.04) 1.5px, transparent 1.5px)`,
+          backgroundSize: '30px 30px',
           backgroundRepeat: 'repeat',
-          WebkitMaskImage: `linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%)`, // Fade out hacia el centro
-          maskImage: `linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%)`, // Fade out hacia el centro
+          WebkitMaskImage: `linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%)`,
+          maskImage: `linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%)`,
         }}
       />
 
@@ -109,7 +109,7 @@ export default function ChamaTeamSection() {
             letterSpacing: '-1px',
             lineHeight: 1.2,
             marginBottom: '3rem',
-            background: 'linear-gradient(to right, #ffffff, #888888)',
+            background: 'linear-gradient(to bottom, #ffffff 30%, #666666 100%)', // Degradado más dramático sobre negro
             WebkitBackgroundClip: 'text',
             WebkitTextFillColor: 'transparent',
           }}
@@ -128,7 +128,9 @@ export default function ChamaTeamSection() {
                       aspectRatio: '2 / 3',
                       position: 'relative',
                       overflow: 'hidden',
-                      borderRadius: '1rem',
+                      borderRadius: '1.2rem', // Ligeramente más redondeado (Apple style)
+                      border: '1px solid rgba(255, 255, 255, 0.1)', // Borde fino para dar relieve sobre negro
+                      backgroundColor: '#111111',
                     }}
                   >
                     <video
@@ -147,9 +149,9 @@ export default function ChamaTeamSection() {
                     />
                   </div>
                   <div className={styles.textBlock}>
-                    <h3>{chama.name}</h3>
-                    <p className={styles.role}>{chama.role}</p>
-                    <p className={styles.desc}>{chama.description}</p>
+                    <h3 style={{ color: '#ffffff' }}>{chama.name}</h3>
+                    <p className={styles.role} style={{ color: '#888888' }}>{chama.role}</p>
+                    <p className={styles.desc} style={{ color: '#aaaaaa' }}>{chama.description}</p>
                   </div>
                 </div>
               ))}

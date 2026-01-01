@@ -1,130 +1,53 @@
 import { NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
+import { getWorkflowExecutionQueue } from '@/lib/queues/definitions';
 import { workerLogger } from '@/lib/logger';
-import { executeToolDirectly } from '@/lib/ai/executor/toolExecutor';
-
-// Configuración de Resiliencia
-const MAX_RETRIES = 3;
-const INITIAL_WAIT = 1000; // 1 segundo
-
-/**
- * Función utilitaria para esperar (sleep)
- */
-const wait = (ms: number) => new Promise(res => setTimeout(res, ms));
 
 export async function POST(req: Request) {
     try {
-        const { workflowId } = await req.json();
+        const { workflowId, userId } = await req.json();
 
-        if (!workflowId) {
-            return NextResponse.json({ error: "ID de workflow requerido" }, { status: 400 });
+        if (!workflowId || !userId) {
+            return NextResponse.json({ error: "Datos requeridos faltantes" }, { status: 400 });
         }
 
-        workerLogger.info({ workflowId }, "🚀 Iniciando ejecución resiliente de workflow...");
-
-        // 1. Obtener el workflow
-        const { data: workflow, error: fetchError } = await supabaseAdmin
+        // 1. Validar existencia y estado previo
+        const { data: workflow } = await supabaseAdmin
             .from('proposed_workflows')
-            .select('*')
+            .select('status')
             .eq('id', workflowId)
             .single();
 
-        if (fetchError || !workflow) {
-            return NextResponse.json({ error: "Workflow no encontrado" }, { status: 404 });
+        if (workflow?.status === 'processing') {
+            return NextResponse.json({ error: "El workflow ya está en ejecución" }, { status: 409 });
         }
 
-        // 2. Bloqueo de seguridad
+        // 2. Marcado preventivo en DB
         await supabaseAdmin
             .from('proposed_workflows')
             .update({ status: 'processing' })
             .eq('id', workflowId);
 
-        const results = [];
-        const steps = workflow.steps || [];
-        let globalFailure = false;
-
-        // 3. Ejecución Secuencial con Reintentos
-        for (const step of steps) {
-            let attempt = 0;
-            let stepSuccess = false;
-            let lastResult = null;
-
-            workerLogger.info({ tool: step.technical_action }, `🛠️ Preparando paso técnico...`);
-
-            while (attempt < MAX_RETRIES && !stepSuccess) {
-                attempt++;
-                try {
-                    // Si no es el primer intento, esperamos un tiempo exponencial
-                    if (attempt > 1) {
-                        const waitTime = INITIAL_WAIT * Math.pow(2, attempt - 2);
-                        workerLogger.warn({ tool: step.technical_action, attempt }, `⏳ Reintentando en ${waitTime}ms...`);
-                        await wait(waitTime);
-                    }
-
-                    // EJECUCIÓN REAL
-                    const result = await executeToolDirectly(
-                        step.technical_action,
-                        step.params,
-                        workflow.user_id
-                    );
-
-                    lastResult = result;
-
-                    if (result.status === 'success') {
-                        stepSuccess = true;
-                        workerLogger.info({ tool: step.technical_action }, `✅ Paso completado con éxito.`);
-                    } else {
-                        workerLogger.warn({ tool: step.technical_action, attempt }, `⚠️ Intento fallido: ${result.message}`);
-                    }
-
-                } catch (err: any) {
-                    workerLogger.error({ tool: step.technical_action, attempt, error: err.message }, `🔥 Error de red/sistema en intento`);
-                    lastResult = { status: 'error', message: err.message };
-                }
+        // 3. Delegar al Worker vía BullMQ
+        const executionQueue = getWorkflowExecutionQueue();
+        await executionQueue.add(
+            `execute-${workflowId}`,
+            { workflowId, userId },
+            { 
+                removeOnComplete: true,
+                attempts: 1 // Los reintentos se manejan a nivel de paso, no de workflow completo
             }
+        );
 
-            // Registrar resultado del paso tras agotar intentos
-            results.push({
-                action: step.technical_action,
-                status: stepSuccess ? 'success' : 'error',
-                detail: lastResult?.data || lastResult?.message,
-                attempts: attempt,
-                timestamp: new Date().toISOString()
-            });
-
-            if (!stepSuccess) {
-                globalFailure = true;
-                workerLogger.error({ tool: step.technical_action }, `❌ Paso fallido definitivamente tras ${MAX_RETRIES} intentos.`);
-                break; // Cortamos la cadena si un eslabón se rompe tras los reintentos
-            }
-        }
-
-        // 4. Actualización final
-        const finalStatus = globalFailure ? 'failed' : 'completed';
-        const { error: updateError } = await supabaseAdmin
-            .from('proposed_workflows')
-            .update({ 
-                status: finalStatus,
-                metadata: { 
-                    ...workflow.metadata,
-                    execution_results: results,
-                    executed_at: new Date().toISOString(),
-                    success: !globalFailure,
-                    total_attempts: results.reduce((acc, curr) => acc + curr.attempts, 0)
-                }
-            })
-            .eq('id', workflowId);
-
-        if (updateError) throw updateError;
+        workerLogger.info({ workflowId }, "📥 Workflow enviado a la cola de ejecución asíncrona.");
 
         return NextResponse.json({ 
-            success: !globalFailure, 
-            status: finalStatus,
-            steps_processed: results.length 
+            success: true, 
+            message: "Ejecución iniciada correctamente" 
         });
 
     } catch (error: any) {
-        workerLogger.error({ error: error.message }, "❌ Error crítico en ruta de ejecución");
-        return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+        workerLogger.error({ error: error.message }, "❌ Error al encolar ejecución");
+        return NextResponse.json({ error: error.message }, { status: 500 });
     }
 }

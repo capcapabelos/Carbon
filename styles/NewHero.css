@@ -1,0 +1,284 @@
+/* =========================================
+   1. VARIABLES Y ANIMACIONES DE VANGUARDIA
+   ========================================= */
+:root {
+  /* Fuente del sistema Apple para máxima nitidez */
+  --font-stack: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  
+  /* Gradiente Dorado Metálico (Más rico y profundo) */
+  --gold-gradient: linear-gradient(
+    135deg, 
+    #FFF8E1 0%,   /* Blanco cálido (brillo) */
+    #FFD700 25%,  /* Oro puro */
+    #FDB931 50%,  /* Oro anaranjado */
+    #D4AF37 75%,  /* Oro metálico oscuro */
+    #B8860B 100%  /* Sombra dorada */
+  );
+
+  --text-primary: #FFFFFF;
+  --text-body: #F5F5F7; /* Un blanco humo, muy legible pero no quemado */
+  
+  /* Curva de animación de Apple (Spring physics simulada) */
+  --apple-ease: cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+@keyframes fadeInUp {
+  0% { opacity: 0; transform: translateY(40px); filter: blur(8px); }
+  100% { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+
+@keyframes textShimmer {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+
+/* =========================================
+   2. ESTRUCTURA Y FONDO CINEMÁTICO
+   ========================================= */
+
+.hero-section {
+  position: relative;
+  height: 100vh;
+  width: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  background-color: #000;
+  font-family: var(--font-stack);
+}
+
+.video-container {
+  position: absolute;
+  top: 0; left: 0;
+  width: 100%; height: 100%;
+  z-index: 0;
+}
+
+.hero-video {
+  width: 100%; height: 100%;
+  object-fit: cover;
+  /* Un toque muy sutil de escala para dar profundidad si el video es estático */
+  transform: scale(1.05); 
+}
+
+/* OVERLAY INTELIGENTE 
+   Mejorado para dar soporte al Navbar arriba y legibilidad abajo */
+.hero-overlay {
+  position: absolute;
+  top: 0; left: 0;
+  width: 100%; height: 100%;
+  background: radial-gradient(
+    circle at center,
+    rgba(0,0,0,0) 0%,
+    rgba(0,0,0,0.3) 60%,
+    rgba(0,0,0,0.8) 100%
+  ),
+  linear-gradient(
+    to bottom,
+    rgba(0,0,0,0.7) 0%,     /* Oscuro arriba para el NAVBAR */
+    rgba(0,0,0,0.0) 25%,    /* Claro en el medio para el video */
+    rgba(0,0,0,0.4) 60%,    /* Inicio del gradiente de texto */
+    rgba(0,0,0,0.95) 100%   /* Base sólida */
+  );
+  z-index: 1;
+  pointer-events: none;
+}
+
+/* =========================================
+   3. CONTENIDO Y TIPOGRAFÍA
+   ========================================= */
+
+.hero-content-wrapper {
+  position: relative;
+  z-index: 10;
+  max-width: 980px; /* Ancho estándar de lectura Apple */
+  padding: 0 2rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.5rem; /* Espaciado más ajustado y elegante */
+}
+
+/* --- PILL (Etiqueta) --- */
+.hero-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.4rem 0.5rem 0.4rem 0.4rem; /* Padding asimétrico */
+  background: rgba(255, 255, 255, 0.08); /* Más sutil */
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-radius: 100px;
+  font-size: 0.8rem;
+  color: #fff;
+  opacity: 0;
+  animation: fadeInUp 1s var(--apple-ease) forwards;
+  box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+}
+
+.hero-pill-highlight {
+  background: #fff;
+  color: #000;
+  font-weight: 700;
+  padding: 0.15rem 0.5rem;
+  border-radius: 100px;
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.hero-pill-text {
+  padding-right: 0.5rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+/* --- TÍTULO PRINCIPAL (H1) --- */
+.hero-title {
+  margin: 0.5rem 0;
+  font-size: clamp(3.5rem, 8vw, 6.5rem); /* Grande e impactante */
+  font-weight: 700; 
+  line-height: 1.05;
+  letter-spacing: -0.03em; /* Tracking negativo crucial para el look Apple */
+  color: var(--text-primary);
+  
+  /* Sombra suave para separar del fondo sin parecer sucio */
+  text-shadow: 0 20px 40px rgba(0,0,0,0.6);
+  
+  opacity: 0;
+  animation: fadeInUp 1s var(--apple-ease) 0.1s forwards;
+}
+
+/* --- GRADIENTE DORADO MEJORADO --- */
+.hero-title-gradient {
+  background: var(--gold-gradient);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  
+  /* Animación sutil de brillo que recorre el texto */
+  animation: textShimmer 4s ease-in-out infinite alternate;
+  
+  /* Filtro drop-shadow para que el gradiente tenga sombra (background-clip quita text-shadow) */
+  filter: drop-shadow(0 0 40px rgba(255, 215, 0, 0.2));
+}
+
+/* --- DESCRIPCIÓN (BODY TEXT) --- */
+.hero-description {
+  margin: 0;
+  max-width: 620px;
+  font-size: clamp(1.25rem, 2.5vw, 1.5rem); /* Texto grande y legible */
+  line-height: 1.4;
+  color: var(--text-body); /* Blanco casi puro */
+  font-weight: 500; /* Medium weight es clave para legibilidad sobre video */
+  letter-spacing: -0.01em;
+  
+  /* Truco de legibilidad: Sombra negra suave detrás del texto */
+  text-shadow: 0 2px 4px rgba(0,0,0,0.5), 0 8px 16px rgba(0,0,0,0.5);
+  
+  opacity: 0;
+  animation: fadeInUp 1s var(--apple-ease) 0.2s forwards;
+}
+
+/* =========================================
+   4. BOTONES (INTERACCIÓN APPLE)
+   ========================================= */
+
+.hero-actions {
+  display: flex;
+  gap: 1.5rem;
+  margin-top: 2.5rem;
+  opacity: 0;
+  animation: fadeInUp 1s var(--apple-ease) 0.3s forwards;
+}
+
+.hero-button-primary {
+  padding: 1rem 2.8rem;
+  border-radius: 100px;
+  background: #ffffff;
+  color: #000;
+  font-weight: 600;
+  font-size: 1.1rem;
+  border: none;
+  cursor: pointer;
+  transition: all 0.4s cubic-bezier(0.25, 1, 0.5, 1);
+  box-shadow: 0 4px 15px rgba(255, 255, 255, 0.2), 0 10px 30px rgba(0,0,0,0.4);
+}
+
+.hero-button-primary:hover {
+  transform: scale(1.04); /* Escala sutil */
+  box-shadow: 0 8px 25px rgba(255, 255, 255, 0.4), 0 20px 40px rgba(0,0,0,0.5);
+}
+
+.hero-button-secondary {
+  padding: 1rem 2.8rem;
+  border-radius: 100px;
+  background: rgba(255, 255, 255, 0.05); /* Ultra glass */
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #fff;
+  font-weight: 500;
+  font-size: 1.1rem;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  transition: all 0.3s ease;
+}
+
+.hero-button-secondary:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.6);
+  transform: translateY(-1px);
+}
+
+/* =========================================
+   5. RESPONSIVIDAD
+   ========================================= */
+
+@media (max-width: 768px) {
+  .hidden-mobile { display: none; }
+  
+  .hero-content-wrapper {
+    gap: 1.2rem;
+  }
+  
+  .hero-title {
+    font-size: 3rem;
+    line-height: 1.1;
+  }
+  
+  .hero-description {
+    font-size: 1.1rem;
+    max-width: 90%;
+    /* En móvil, aumentamos un poco la sombra del texto porque el fondo suele ser más caótico */
+    text-shadow: 0 2px 4px rgba(0,0,0,0.8);
+  }
+
+  .hero-actions {
+    flex-direction: column;
+    width: 100%;
+    max-width: 320px;
+    gap: 1rem;
+  }
+
+  .hero-button-primary, 
+  .hero-button-secondary {
+    width: 100%;
+    padding: 1.1rem;
+  }
+  
+  /* Gradiente más fuerte en móvil para garantizar lectura */
+  .hero-overlay {
+     background: linear-gradient(
+      to bottom,
+      rgba(0,0,0,0.4) 0%,
+      rgba(0,0,0,0.1) 30%,
+      rgba(0,0,0,0.7) 70%, 
+      #000 100%
+    );
+  }
+}

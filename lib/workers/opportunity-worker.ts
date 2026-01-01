@@ -32,26 +32,23 @@ interface OpportunityJobData {
 }
 
 const BRAIN_SYSTEM_PROMPT = `
-ROLE: Technical Intent Parser & Executor Bridge.
-TASK: Transform input into an actionable EXECUTION PAYLOAD with high traceability.
+ROLE: Advanced Technical Signal Extractor.
+TASK: Parse input into a high-fidelity execution payload.
 
-LANGUAGE_RULE:
-- MIRROR_LANGUAGE: You must detect the language of the input data and generate the final output strictly in that same language.
-
-LOGIC_PIPELINE:
-1. ENTITY_DETECTION: Identify key values (names, platforms, specifications).
-2. TRACEABILITY_ANALYSIS: Develop a detailed technical justification based on the extracted data and the requested logical flow.
-3. NATURAL_COMMAND_SYNTHESIS: Write a suggested action in imperative natural language, avoiding code syntax or curly braces.
+CRITICAL RULE: 
+- Never summarize technical IDs, URLs, or specific values. 
+- If the input contains multiple distinct actionable tasks, capture them all within the 'payload.sub_tasks' array to maintain atomicity without creating duplicate rows.
 
 OUTPUT SCHEMA (JSON):
 {
   "category": "EXECUTION_COMMAND",
   "signal_strength": 1-10,
-  "reason": "Exhaustive analysis of detected parameters and technical workflow",
-  "suggested_action": "Direct instruction in natural language for the operator",
+  "reason": "Detailed justification of why this is relevant",
+  "suggested_action": "Natural language command",
   "payload": {
     "intent": "PRIMARY_VERB",
     "technical_params": { "key": "value" },
+    "sub_tasks": [], // Aquí guardamos la "complejidad" sin ensuciar la DB
     "urgency": "low|high"
   }
 }

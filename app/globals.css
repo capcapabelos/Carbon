@@ -96,9 +96,9 @@ select:focus {
 /* Variables por defecto (Light Mode) */
 :root {
   /* Colores Principales */
-  --primary: #6f3ff5; /* Púrpura vibrante, tu acento principal */
-  --primary-rgb: 111, 63, 245;
-  --color-primary-hover: #5d33d9;
+ --primary: #3b82f6; /* El azul estándar de antes */
+  --primary-rgb: 59, 130, 246;
+  --color-primary-hover: #2563eb;
 
   --color-danger: #dc3545; /* Rojo para acciones de peligro */
   --color-danger-hover: #c82333;
@@ -229,8 +229,7 @@ body[data-theme='dark'] {
   --scrollbar-thumb-color: #555;
   --scrollbar-thumb-hover-color: #777;
 
-  /* Ajustes de Colores Primarios y de Peligro en Dark Mode */
-  --primary: #9d7dfd;
+ --primary: #9d7dfd; /* El morado que te gusta para el modo oscuro */
   --primary-rgb: 157, 125, 253;
   --color-primary-hover: #8e6ee8;
 

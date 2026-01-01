@@ -33,10 +33,13 @@ import {
   createBusinessProfileWorker,
 } from '../lib/workers/business-profile-worker';
 
-// 🚀 NUEVA IMPORTACIÓN: El encargado del Batching de 5 minutos
+// 🚀 IMPORTACIONES DE ORQUESTACIÓN Y EJECUCIÓN
 import {
   startOrchestratorWorker,
 } from '../lib/workers/orchestrator-worker';
+import {
+  startWorkflowExecutionWorker,
+} from '../lib/workers/execution-worker';
 
 import { closeAllQueues } from '../lib/queues/definitions';
 import { closeRedisConnection, checkRedisHealth } from '../lib/queues/redis';
@@ -94,9 +97,13 @@ async function startWorkers(): Promise<void> {
     workerLogger.info('Starting Opportunity Evaluator worker (The Brain)...');
     workers.push(startOpportunityWorker());
 
-    // 🚀 START ORCHESTRATOR BATCH (El nuevo Orquestador por tiempo)
+    // 🚀 START ORCHESTRATOR BATCH (El Orquestador por tiempo)
     workerLogger.info('Starting Orchestrator Batch worker (The COO)...');
     workers.push(startOrchestratorWorker());
+
+    // ⚡ START WORKFLOW EXECUTION (El Actuador asíncrono)
+    workerLogger.info('Starting Workflow Execution worker (The Executor)...');
+    workers.push(startWorkflowExecutionWorker());
 
     // --- Capa de Perfil y Contexto ---
     workerLogger.info('Starting Business Profile Sync worker...');
@@ -156,7 +163,7 @@ async function shutdown(): Promise<void> {
         } else if (worker.name.includes('persistence')) {
           await shutdownPersistenceWorker(worker);
         } else {
-          // Slack, Gmail, Outlook, Opportunity, Profile Sync y Orchestrator usan close estándar
+          // Slack, Gmail, Outlook, Opportunity, Profile Sync, Orchestrator y Execution usan close estándar
           await worker.close();
         }
         
@@ -197,6 +204,8 @@ console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
 console.log('Intelligence:');
 console.log('   - 🧠 Opportunity Evaluator (The Brain)');
 console.log('   - 🎯 Orchestrator Batch (The COO) - 5min Window');
+console.log('Execution:');
+console.log('   - ⚡ Workflow Execution (The Executor)');
 console.log('System:');
 console.log('   - Persistence, Profile Sync');
 console.log('\nPress Ctrl+C to stop\n');

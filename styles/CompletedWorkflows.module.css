@@ -1,0 +1,186 @@
+/* CompletedWorkflows.module.css */
+
+.historyList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding-bottom: 2rem;
+}
+
+.historyCard {
+  background: var(--card-bg-light);
+  border: 1px solid var(--border-color-light);
+  border-radius: 10px;
+  overflow: hidden;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.historyCard:hover {
+  border-color: var(--primary);
+  /* Sutil tinte del color primario al fondo */
+  background: linear-gradient(0deg, rgba(var(--primary-rgb), 0.02), rgba(var(--primary-rgb), 0.02)), var(--card-bg-light);
+}
+
+.cardExpanded {
+  border-color: var(--border-color-dark);
+  box-shadow: var(--shadow-default);
+}
+
+.cardHeader {
+  padding: 0.85rem 1.25rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+}
+
+.headerInfo {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+/* Colores de estado usando variables globales */
+.statusIconSuccess { color: var(--color-success); display: flex; align-items: center; }
+.statusIconError { color: var(--color-danger); display: flex; align-items: center; }
+
+.workflowTitle {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-color-primary);
+}
+
+.workflowId {
+    font-family: 'SFMono-Regular', Consolas, monospace;
+    font-size: 0.65rem;
+    color: var(--text-color-secondary);
+    letter-spacing: 0.02em;
+}
+
+.headerMeta {
+  display: flex;
+  align-items: center;
+  color: var(--text-color-secondary);
+}
+
+.dateText {
+  font-size: 0.7rem;
+  font-family: 'SFMono-Regular', Consolas, monospace;
+  font-weight: 500;
+}
+
+.chevron {
+    transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    opacity: 0.5;
+    color: var(--text-color-secondary);
+}
+
+.chevronOpen {
+    transform: rotate(180deg);
+}
+
+/* COLAPSABLE ANIMATION */
+.collapsibleBody {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.isExpanded {
+    grid-template-rows: 1fr;
+}
+
+.cardBody {
+    overflow: hidden;
+    padding: 0 1.25rem 1.25rem 1.25rem;
+}
+
+.reasoningSection {
+  padding: 1rem;
+  background: var(--color-background-main); /* Fondo dinámico */
+  border-radius: 8px;
+  margin-bottom: 1.25rem;
+  border: 1px solid var(--border-color-light);
+}
+
+.reasoningText {
+  font-size: 0.75rem;
+  line-height: 1.6;
+  color: var(--text-color-secondary);
+  margin: 0;
+}
+
+.sectionTitle {
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text-color-primary);
+  font-weight: 700;
+}
+
+.stepsLog {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+/* ESTILO DE LOGS "TIPO TERMINAL" ADAPTABLE */
+.logItem {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  /* Fondo que contrasta ligeramente con la tarjeta en ambos modos */
+  background: var(--color-background-main); 
+  border-radius: 6px;
+  border: 1px solid var(--border-color-light);
+  border-left: 3px solid var(--border-color-dark);
+  transition: border-color 0.2s;
+}
+
+.logItem:hover {
+    border-left-color: var(--primary);
+}
+
+.logLineNumber {
+  font-family: monospace;
+  font-size: 0.65rem;
+  color: var(--text-color-secondary);
+  opacity: 0.5;
+  user-select: none;
+  padding-top: 2px;
+}
+
+.logContent {
+  flex: 1;
+  min-width: 0; /* Para evitar desbordamientos de texto */
+}
+
+.actionName {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--text-color-primary);
+  letter-spacing: 0.05em;
+}
+
+.attemptsBadge {
+  font-size: 0.65rem;
+  color: var(--text-color-secondary);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-family: monospace;
+}
+
+.statusSuccess { font-size: 0.65rem; color: var(--color-success); font-weight: 700; text-transform: uppercase; }
+.statusError { font-size: 0.65rem; color: var(--color-danger); font-weight: 700; text-transform: uppercase; }
+
+.detailText {
+  font-size: 0.75rem;
+  color: var(--text-color-secondary);
+  margin-top: 6px;
+  font-family: 'SFMono-Regular', Consolas, monospace;
+  line-height: 1.5;
+  word-break: break-all;
+}

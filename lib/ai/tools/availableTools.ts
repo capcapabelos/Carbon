@@ -252,54 +252,56 @@ export const searchShopifyProductTool: Tool = {  // ✅
 // --- DEFINICIONES DE HERRAMIENTAS DE ACCIÓN DE GMAIL ---
 
 // Gmail: 1. Enviar Email
-export const sendGmailEmailTool: Tool = { // ✅
+export const sendGmailEmailTool: Tool = {
   type: "function",
   function: {
     name: "sendGmailEmail",
     category: "action:gmail",
+    description: `Envía correos electrónicos de forma profesional. 
+    INSTRUCCIÓN CRÍTICA: Si el usuario es vago o no proporciona 'subject' o 'body', el modelo DEBE utilizar su razonamiento para redactar un asunto conciso y un cuerpo de mensaje completo, cortés y profesional que cumpla con la intención del usuario. 
+    Nunca envíes un cuerpo de mensaje vacío o un simple resumen; redacta el correo íntegro.`,
 
-    description: "A tool for sending emails to an address. It is activated with commands such as 'send an email to...', 'dispatch a mail to...', or 'write and send a message to...'. Critical Instruction: If the user does not explicitly provide the complete 'subject' or 'body', the model MUST use its reasoning capacity and artificial intelligence to INFER and GENERATE an appropriate subject and a complete, professional, and coherent body consistent with the user's intent. 'To', 'subject', and 'body' are always required",
-    
     parameters: {
       type: "object",
       properties: {
         to: {
           type: "array",
           items: { type: "string" },
-          description: "La dirección de correo electrónico del destinatario principal. Ejemplo: ['ejemplo@gmail.com']"
+          description: "Lista de destinatarios principales (emails). Ejemplo: ['contacto@empresa.com']"
         },
         subject: {
           type: "string",
-          description: "El título o asunto del correo electrónico. DEBE ser generado por el modelo si el usuario no lo especifica."
+          description: "El asunto del correo. Si no se proporciona, genéralo de forma que sea atractivo y descriptivo."
         },
         body: {
           type: "string",
-          description: "El contenido COMPLETO y redactado del mensaje. DEBE ser generado y completado por el modelo si el usuario solo da una idea vaga."
+          description: "El contenido completo del correo en texto plano o HTML. Debe ser redactado profesionalmente por el modelo si el usuario solo da una instrucción breve."
         },
         cc: {
           type: "array",
           items: { type: "string" },
-          description: "Opcional. Lista de correos para enviar una copia."
+          description: "Lista opcional de correos para copia (CC)."
         },
         bcc: {
           type: "array",
           items: { type: "string" },
-          description: "Opcional. Lista de correos para enviar una copia oculta."
+          description: "Lista opcional de correos para copia oculta (BCC)."
         },
         attachments: {
           type: "array",
           items: {
             type: "object",
             properties: {
-              filename: { type: "string", description: "El nombre del archivo adjunto." },
-              content: { type: "string", description: "El contenido del archivo adjunto codificado en base64." },
+              filename: { type: "string", description: "Nombre del archivo con extensión (ej. reporte.pdf)." },
+              content: { type: "string", description: "Contenido del archivo codificado en base64." },
             },
             required: ["filename", "content"],
           },
-          description: "Opcional. Una lista de archivos para adjuntar al correo."
+          description: "Archivos adjuntos opcionales."
         },
       },
-      required: ["to", "body"], 
+      // He añadido "subject" como requerido para forzar al LLM a generarlo siempre.
+      required: ["to", "subject", "body"],
     },
   },
 };
@@ -2131,20 +2133,6 @@ export const listOutlookEmailsTool: Tool = {
     }
 };
 
-// Slack: 1. Conexión Base
-export const slackConnectTool: Tool = {
-    type: "function",
-    function: {
-        name: "checkSlackConnection",
-        category: "connection:check",
-        description: "Checks if the Slack integration is active. Useful for confirming that the @Storely Bot is installed in your workspace and can send messages or access channels.",
-        parameters: {
-            type: "object",
-            properties: {},
-            required: []
-        }
-    }
-};
 
 // Slack: 2. Enviar Mensaje (chat:write)  //✅ 
 export const sendSlackMessageTool: Tool = {
@@ -2295,7 +2283,6 @@ export const allAvailableTools: Tool[] = [
   sendOutlookEmailTool,       // ✅ 
   createOutlookCalendarEventTool, // ✅ 
   listOutlookEmailsTool,      // ✅ 
-  slackConnectTool,  // ✅
   sendSlackMessageTool, // ✅
   getSlackUserInfoTool, // ✅
   getSlackFileInfoTool // ✅

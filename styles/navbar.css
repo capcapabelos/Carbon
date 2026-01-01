@@ -1,0 +1,133 @@
+/* === New Navbar Styles - Clean Version === */
+
+.navbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 1000;
+    /* Efecto de desenfoque Apple para que el contenido no choque con el fondo */
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    /* Usamos un fondo semitransparente basado en el tema oscuro/claro */
+    background-color: rgba(0, 0, 0, 0.2); 
+    border-bottom: 1px solid var(--border-color-light);
+    transition: all var(--transition-ease);
+}
+
+.navbar-wrapper {
+    max-width: 1200px;
+    margin: 0 auto;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 2rem;
+    height: 75px; /* Altura controlada para evitar el caos visual */
+}
+
+/* --- Navegación Desktop --- */
+.nav-desktop {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+}
+
+.nav-link, .nav-link-logout {
+    color: var(--nav-text-white, #ffffff);
+    font-weight: var(--font-weight-medium);
+    font-size: 0.95rem;
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 0.6rem 1rem;
+    border-radius: var(--radius-sm);
+    transition: opacity var(--transition-ease);
+}
+
+.nav-link:hover {
+    opacity: 0.7;
+}
+
+/* --- Botón Get Started (Vanguardista y Vinculado al Sistema) --- */
+.get-started-button {
+    /* Usamos el color cian claro que tenías o el primary del sistema */
+    background-color: #E0FFFF; 
+    color: #000;
+    font-weight: var(--font-weight-bold);
+    font-size: 0.85rem;
+    padding: 0.7rem 1.5rem;
+    border-radius: 50px; /* Estilo píldora tipo Apple */
+    border: none;
+    letter-spacing: 0.05em;
+    cursor: pointer;
+    text-transform: uppercase;
+    /* Brillo sutil */
+    box-shadow: 0 4px 15px rgba(224, 255, 255, 0.3);
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.get-started-button:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 8px 25px rgba(224, 255, 255, 0.5);
+    filter: brightness(1.05);
+}
+
+/* --- Menú Hamburguesa (Mobile) --- */
+.menu-toggle {
+    display: none;
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+}
+
+.menu-toggle span {
+    width: 26px;
+    height: 2px;
+    background-color: #ffffff;
+    display: block;
+    border-radius: 2px;
+    transition: var(--transition-ease);
+}
+
+/* --- Menú Desplegable Mobile (Estilo Card) --- */
+.mobile-menu {
+    position: absolute;
+    top: 85px;
+    right: 1.5rem;
+    background-color: var(--card-bg-light);
+    border: 1px solid var(--border-color-light);
+    border-radius: var(--border-radius-card);
+    padding: 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.2rem;
+    box-shadow: var(--shadow-hover);
+    z-index: 1001;
+    min-width: 220px;
+}
+
+.mobile-button {
+    background: none;
+    color: var(--color-text-main) !important;
+    font-size: 1.05rem;
+    font-weight: var(--font-weight-medium);
+    border: none;
+    padding: 0.5rem;
+    text-align: left;
+}
+
+/* --- Media Queries para Responsividad --- */
+@media (max-width: 768px) {
+    .menu-toggle {
+        display: flex;
+    }
+    .nav-desktop {
+        display: none;
+    }
+    .navbar-wrapper {
+        padding: 0 1.2rem;
+    }
+}

@@ -1,0 +1,210 @@
+.overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  background: rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(8px);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: fadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  padding: 1rem;
+}
+
+.modal {
+  background: var(--card-bg-light);
+  width: 100%;
+  max-width: 600px;
+  max-height: 90vh;
+  border-radius: 16px;
+  border: 1px solid var(--border-color-light);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.2);
+  display: flex;
+  flex-direction: column;
+  animation: scaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: hidden;
+  position: relative;
+}
+
+/* HEADER */
+.header {
+  padding: 1.25rem 1.5rem;
+  border-bottom: 1px solid var(--border-color-light);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  background: rgba(var(--card-bg-light-rgb), 0.8);
+}
+
+.iconWrapper {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(var(--primary-rgb), 0.1);
+  color: var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.title {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-color-primary);
+  margin: 0;
+}
+
+.subtitle {
+  font-size: 0.8rem;
+  color: var(--text-color-secondary);
+  margin: 0;
+}
+
+.closeBtn {
+  background: transparent;
+  border: none;
+  color: var(--text-color-secondary);
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 6px;
+  transition: all 0.2s;
+}
+
+.closeBtn:hover {
+  background: rgba(0,0,0,0.05);
+  color: var(--text-color-primary);
+}
+
+/* BODY */
+.body {
+  padding: 1.5rem;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--text-color-secondary);
+  display: block;
+}
+
+/* GRID DE METADATOS */
+.metaGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 1rem;
+  margin-bottom: 2rem;
+}
+
+.metaCard {
+  background: var(--color-background-main); /* Usando fondo sutil */
+  border: 1px solid var(--border-color-light);
+  padding: 0.8rem;
+  border-radius: 10px;
+  transition: border-color 0.2s;
+}
+
+.metaCard:hover {
+  border-color: var(--primary);
+}
+
+.codeText {
+  font-family: monospace;
+  font-size: 0.85rem;
+  color: var(--text-color-primary);
+  background: rgba(0,0,0,0.05);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.valueText {
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--text-color-primary);
+  margin: 0;
+}
+
+/* SECCIONES */
+.section {
+  margin-top: 1.5rem;
+}
+
+.sectionTitle {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-color-primary);
+  margin: 0;
+}
+
+.reasoningBox {
+  background: linear-gradient(180deg, rgba(var(--primary-rgb), 0.03) 0%, transparent 100%);
+  border-left: 3px solid var(--primary);
+  padding: 1rem;
+  border-radius: 0 8px 8px 0;
+  margin-top: 0.5rem;
+}
+
+.reasoningText {
+  font-size: 0.9rem;
+  line-height: 1.6;
+  color: var(--text-color-secondary);
+  white-space: pre-wrap;
+  margin: 0;
+}
+
+.stepBadge {
+  font-size: 0.75rem;
+  padding: 4px 10px;
+  background: var(--color-background-main);
+  border: 1px solid var(--border-color-light);
+  border-radius: 20px;
+  color: var(--text-color-secondary);
+}
+
+/* FOOTER */
+.footer {
+  padding: 1rem 1.5rem;
+  border-top: 1px solid var(--border-color-light);
+  background: var(--card-bg-light);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.btnSecondary {
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color-light);
+  background: transparent;
+  color: var(--text-color-primary);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btnSecondary:hover {
+  background: var(--color-background-main);
+  border-color: var(--text-color-secondary);
+}
+
+/* ANIMATIONS */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes scaleIn {
+  from { transform: scale(0.95) translateY(10px); opacity: 0; }
+  to { transform: scale(1) translateY(0); opacity: 1; }
+}
+
+/* UTILIDAD */
+.capitalize {
+  text-transform: capitalize;
+}

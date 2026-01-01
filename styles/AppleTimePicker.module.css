@@ -1,0 +1,128 @@
+/* === 1. Contenedor Principal con Soporte para Vibración === */
+.pickerContainer {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    /* Usamos el color de fondo de inputs del tema */
+    background: var(--input-bg-color);
+    border-radius: var(--radius);
+    padding: var(--spacing-sm);
+    border: 1px solid var(--border-color-light);
+    user-select: none;
+    /* Transiciones fluidas para cambios de tema y errores */
+    transition:
+        background-color var(--transition-ease),
+        border-color var(--transition-ease),
+        transform 0.4s cubic-bezier(.36,.07,.19,.97);
+}
+
+/* === 2. Máscara de Desvanecimiento (Efecto Rueda 3D) === */
+.pickerWrapper {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    height: 120px;
+    overflow: hidden;
+    /* Gradiente para ocultar los números superiores e inferiores */
+    mask-image: linear-gradient(
+        to bottom,
+        transparent,
+        black 40%,
+        black 60%,
+        transparent
+    );
+    -webkit-mask-image: linear-gradient(
+        to bottom,
+        transparent,
+        black 40%,
+        black 60%,
+        transparent
+    );
+}
+
+/* === 3. Contenedores de Scroll (Ruedas) === */
+.wheelContainer {
+    overflow-y: scroll;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    width: 60px;
+    scroll-snap-type: y mandatory;
+    cursor: grab;
+}
+
+.wheelContainer::-webkit-scrollbar {
+    display: none;
+}
+
+.wheelItem {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.2rem;
+    font-weight: var(--font-weight-medium);
+    /* Color de texto secundario para los elementos no seleccionados */
+    color: var(--text-color-secondary);
+    scroll-snap-align: center;
+    transition: color var(--transition-ease), transform 0.2s ease;
+}
+
+.separator {
+    font-size: 1.2rem;
+    font-weight: var(--font-weight-bold);
+    color: var(--color-text-main);
+    transition: color var(--transition-ease);
+}
+
+/* === 4. Overlay de Selección (Líneas Centrales) === */
+.selectionOverlay {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    right: 0;
+    height: 40px;
+    transform: translateY(-50%);
+    /* Usamos una versión sutil del color activo/primario para el fondo */
+    background: rgba(var(--primary-rgb), 0.1);
+    /* Borde basado en el color primario del tema actual */
+    border-top: 1px solid var(--active-color);
+    border-bottom: 1px solid var(--active-color);
+    pointer-events: none;
+    border-radius: var(--radius-sm);
+    z-index: 0;
+    /* Suaviza el cambio de color cuando pasa a rojo */
+    transition: border-color var(--transition-ease), background-color var(--transition-ease);
+}
+
+.wheelSpace {
+    flex-shrink: 0;
+}
+
+/* === 5. ESTADOS DE ERROR (Selectores Puros para CSS Modules) === */
+
+/* Disparo de la animación y cambio de bordes al detectar data-invalid */
+.pickerContainer[data-invalid="true"] {
+    animation: appleShake 0.5s cubic-bezier(.36,.07,.19,.97) both;
+    border-color: var(--color-danger) !important;
+}
+
+/* Cambio de las líneas centrales a Rojo (Light/Dark dinámico) */
+.pickerContainer[data-invalid="true"] .selectionOverlay {
+    border-top-color: var(--color-danger) !important;
+    border-bottom-color: var(--color-danger) !important;
+    background: rgba(var(--color-danger-rgb), 0.1);
+}
+
+/* Los números y el ":" también se tiñen de rojo para coherencia visual */
+.pickerContainer[data-invalid="true"] .separator,
+.pickerContainer[data-invalid="true"] .wheelItem {
+    color: var(--color-danger) !important;
+}
+
+/* === 6. Animación Shake Estilo iOS === */
+@keyframes appleShake {
+    10%, 90% { transform: translate3d(-1px, 0, 0); }
+    20%, 80% { transform: translate3d(2px, 0, 0); }
+    30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }
+    40%, 60% { transform: translate3d(4px, 0, 0); }
+}

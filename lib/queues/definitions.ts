@@ -19,7 +19,8 @@ export const QUEUE_NAMES = {
   META_WEBHOOKS: 'meta-webhooks',
   PERSISTENCE_LOW_PRIORITY: 'persistence-low-priority',
   OPPORTUNITY_EVALUATION: 'opportunity-evaluation', 
-  ORCHESTRATOR_BATCH: 'orchestrator-batch', // 🚀 NUEVA: Para agrupación de señales
+  ORCHESTRATOR_BATCH: 'orchestrator-batch', 
+  WORKFLOW_EXECUTION: 'workflow-execution', // 🚀 NUEVA: Para ejecución asíncrona de workflows
   PROFILE_SYNC: 'profile-sync', 
 } as const;
 
@@ -102,8 +103,24 @@ const orchestratorBatchQueueConfig: QueueOptions = {
       type: 'exponential',
       delay: 2000,
     },
-    priority: JobPriority.CRITICAL, // Prioridad alta una vez que cierra la ventana
+    priority: JobPriority.CRITICAL,
     removeOnComplete: true,
+  },
+};
+
+/**
+ * ⚡ Workflow Execution Queue Configuration
+ */
+const workflowExecutionQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.WORKFLOW_EXECUTION),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.WORKFLOW_EXECUTION).defaultJobOptions,
+    attempts: 2, // Reintentos globales del workflow (los pasos tienen sus propios reintentos)
+    backoff: {
+      type: 'exponential',
+      delay: 5000,
+    },
+    priority: JobPriority.HIGH,
   },
 };
 
@@ -214,6 +231,7 @@ let metaWebhooksQueue: Queue | null = null;
 let persistenceQueue: Queue | null = null;
 let opportunityQueue: Queue | null = null;
 let orchestratorBatchQueue: Queue | null = null;
+let workflowExecutionQueue: Queue | null = null;
 let profileSyncQueue: Queue | null = null;
 
 /**
@@ -256,6 +274,20 @@ export const getOrchestratorQueue = (): Queue => {
     queueLogger.info({ queue: QUEUE_NAMES.ORCHESTRATOR_BATCH }, 'Queue initialized');
   }
   return orchestratorBatchQueue;
+};
+
+/**
+ * Get or create Workflow Execution Queue
+ */
+export const getWorkflowExecutionQueue = (): Queue => {
+  if (!workflowExecutionQueue) {
+    workflowExecutionQueue = new Queue(QUEUE_NAMES.WORKFLOW_EXECUTION, workflowExecutionQueueConfig);
+    workflowExecutionQueue.on('error', (error) => {
+      queueLogger.error({ error: error.message, queue: QUEUE_NAMES.WORKFLOW_EXECUTION }, 'Queue error');
+    });
+    queueLogger.info({ queue: QUEUE_NAMES.WORKFLOW_EXECUTION }, 'Queue initialized');
+  }
+  return workflowExecutionQueue;
 };
 
 /**
@@ -356,6 +388,7 @@ export const getAllQueues = (): Queue[] => {
     getPersistenceQueue(),
     getOpportunityQueue(),
     getOrchestratorQueue(),
+    getWorkflowExecutionQueue(),
     getProfileSyncQueue(),
   ];
 };
@@ -373,6 +406,7 @@ export const closeAllQueues = async (): Promise<void> => {
     persistenceQueue,
     opportunityQueue,
     orchestratorBatchQueue,
+    workflowExecutionQueue,
     profileSyncQueue,
   ].filter((q): q is Queue => q !== null);
 
@@ -397,6 +431,7 @@ export const closeAllQueues = async (): Promise<void> => {
   persistenceQueue = null;
   opportunityQueue = null;
   orchestratorBatchQueue = null;
+  workflowExecutionQueue = null;
   profileSyncQueue = null;
 };
 
@@ -430,6 +465,9 @@ export const getQueueMetrics = async (queueName: string): Promise<Record<string,
       break;
     case QUEUE_NAMES.ORCHESTRATOR_BATCH:
       queue = getOrchestratorQueue();
+      break;
+    case QUEUE_NAMES.WORKFLOW_EXECUTION:
+      queue = getWorkflowExecutionQueue();
       break;
     case QUEUE_NAMES.PROFILE_SYNC:
       queue = getProfileSyncQueue();
@@ -469,6 +507,9 @@ export const pauseQueue = async (queueName: string): Promise<void> => {
     case QUEUE_NAMES.ORCHESTRATOR_BATCH:
       queue = getOrchestratorQueue();
       break;
+    case QUEUE_NAMES.WORKFLOW_EXECUTION:
+      queue = getWorkflowExecutionQueue();
+      break;
     case QUEUE_NAMES.PROFILE_SYNC:
       queue = getProfileSyncQueue();
       break;
@@ -507,6 +548,9 @@ export const resumeQueue = async (queueName: string): Promise<void> => {
       break;
     case QUEUE_NAMES.ORCHESTRATOR_BATCH:
       queue = getOrchestratorQueue();
+      break;
+    case QUEUE_NAMES.WORKFLOW_EXECUTION:
+      queue = getWorkflowExecutionQueue();
       break;
     case QUEUE_NAMES.PROFILE_SYNC:
       queue = getProfileSyncQueue();
@@ -549,6 +593,9 @@ export const cleanQueue = async (
       break;
     case QUEUE_NAMES.ORCHESTRATOR_BATCH:
       queue = getOrchestratorQueue();
+      break;
+    case QUEUE_NAMES.WORKFLOW_EXECUTION:
+      queue = getWorkflowExecutionQueue();
       break;
     case QUEUE_NAMES.PROFILE_SYNC:
       queue = getProfileSyncQueue();

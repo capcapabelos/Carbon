@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 
-// Validación de variables de entorno críticas
+// 1. Validaciones de entorno
 if (!process.env.NEXT_PUBLIC_BASE_URL) { throw new Error('Missing NEXT_PUBLIC_BASE_URL environment variable.'); }
 if (!process.env.OUTLOOK_CLIENT_ID) { throw new Error('Missing OUTLOOK_CLIENT_ID environment variable.'); }
 if (!process.env.OUTLOOK_CLIENT_SECRET) { throw new Error('Missing OUTLOOK_CLIENT_SECRET environment variable.'); }
 
 const OUTLOOK_REDIRECT_URI = `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/outlook/callback`;
+
+// Endpoint para el intercambio de código (TOKEN) de Microsoft
 const TOKEN_ENDPOINT = 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
 
 const SCOPES = [
@@ -14,18 +16,19 @@ const SCOPES = [
     'Calendars.ReadWrite',
     'User.Read',
     'Mail.Send',
-    'offline_access'
+    'offline_access' // CRUCIAL para el refresh_token
 ];
 
 export async function GET(request: Request) {
     let userId: string | null = null;
-    const { searchParams } = new URL(request.url);
-    const errorFromMicrosoft = searchParams.get('error');
-    const code = searchParams.get('code');
-    userId = searchParams.get('state'); // user_id viene en el 'state'
+    const errorFromMicrosoft = new URL(request.url).searchParams.get('error');
 
     try {
-        // 1. Manejo de errores de Microsoft
+        const { searchParams } = new URL(request.url);
+        const code = searchParams.get('code');
+        userId = searchParams.get('state'); // user_id viene en el 'state'
+
+        // Manejo de errores si Microsoft devuelve un error en la URL
         if (errorFromMicrosoft) {
             console.error('Microsoft OAuth Error:', errorFromMicrosoft);
             return NextResponse.redirect(
@@ -63,9 +66,10 @@ export async function GET(request: Request) {
             throw new Error(tokens.error_description || 'Failed to exchange Outlook code.');
         }
 
+        // 3. Calcular la fecha de expiración
         const expiryDate = new Date(Date.now() + tokens.expires_in * 1000);
         
-        // 3. Almacenar tokens en Supabase
+        // 4. Almacenar tokens en Supabase
         const { error: upsertError } = await supabaseAdmin
             .from('api_connections')
             .upsert(
@@ -87,27 +91,29 @@ export async function GET(request: Request) {
             throw new Error('Failed to save connection data.');
         }
 
-        // 4. Disparar el endpoint de suscripción de Webhook (CORREGIDO PARA PRODUCCIÓN)
-        // 🎯 Usamos NEXT_PUBLIC_BASE_URL en lugar de localhost para que funcione en Vercel
-        const subscribeUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/outlook/webhooks/subscribe`;
+        // 5. Disparar el endpoint de suscripción de Webhook
+        // ✅ CORRECCIÓN CRÍTICA: Usamos la URL base real, no localhost
+        const baseUrl = process.env.NEXT_PUBLIC_BASE_URL;
+        const subscribeUrl = `${baseUrl}/api/integrations/outlook/webhooks/subscribe`;
         
-        // Ejecutamos el fetch sin await para no bloquear la redirección del usuario,
-        // pero apuntando a la URL pública para que el DNS de Vercel lo resuelva correctamente.
+        console.log(`Attempting to trigger subscription at: ${subscribeUrl}`);
+
+        // Hacemos la llamada "fire and forget" (sin await bloqueante crítico)
         fetch(subscribeUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ userId: userId })
-        }).catch(err => console.error('Error dispatching webhook subscription in production:', err));
+        }).catch(err => console.error('Error dispatching webhook subscription:', err));
 
-        // 5. Redirigir al usuario al dashboard
+        // 6. Redirigir al usuario al dashboard
         return NextResponse.redirect(
             new URL('/dashboard/settings?outlook_connected=true&tab=connections', request.url)
         );
         
     } catch (error) {
         const errorMessage = error instanceof Error ? error.message : 'outlook_connection_failed';
-        console.error('Catch block error in Outlook callback:', errorMessage);
-
+        
+        // Lógica de respaldo para marcar el error en la base de datos si el userId existe
         if (userId) {
             await supabaseAdmin
                 .from('api_connections')
@@ -125,7 +131,7 @@ export async function GET(request: Request) {
     }
 }
 
-// Bloqueo de métodos no permitidos
+// Bloquea otros métodos
 export async function POST() { return NextResponse.json({ message: 'Method not allowed' }, { status: 405 }); }
 export async function PUT() { return NextResponse.json({ message: 'Method not allowed' }, { status: 405 }); }
 export async function DELETE() { return NextResponse.json({ message: 'Method not allowed' }, { status: 405 }); }

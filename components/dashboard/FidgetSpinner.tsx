@@ -6,77 +6,63 @@ import { motion } from 'framer-motion';
 interface FidgetSpinnerProps {
   size?: number;
   color?: string;
-  duration?: number;
 }
 
 const FidgetSpinner: React.FC<FidgetSpinnerProps> = ({
-  size = 60,
-  color = '#42A5F5',
-  duration = 3,
+  size = 50, // Estándar habitual en interfaces (40px-60px)
+  color = '#42A5F5', // Tu azul preferido
 }) => {
-  const strokeWidth = size * 0.08;
-  const radius = size / 2 - strokeWidth / 2;
+  // --- CONSTANTES FÍSICAS ---
+  const strokeWidth = size * 0.1; // 10% del tamaño para buena visibilidad
+  const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
+  
+  // --- DURACIÓN ESTÁNDAR DE GOOGLE / MATERIAL DESIGN ---
+  // 1.5s es el "sweet spot" de la industria. 
+  // Menos de 1s causa ansiedad; más de 2s parece que la app es lenta.
+  const SPEED = 1.5; 
 
-  // --- 🔑 CLAVES PARA UN LOOP LIMPIO: Ajuste de Keyframes ---
-  // Los dash arrays deben empezar y terminar igual para que la transición de vuelta sea invisible.
-  // El último keyframe es el mismo que el primero.
+  // --- MATEMÁTICAS DEL LOOP (Material Design Indeterminate) ---
+  // 1. La línea respira: de muy corta a muy larga y vuelta a corta.
   const dashArrayKeyframes = [
-    `${circumference * 0.2} ${circumference * 0.8}`, // 0%
-    `${circumference * 0.7} ${circumference * 0.3}`, // 20%
-    `${circumference * 0.4} ${circumference * 0.6}`, // 40%
-    `${circumference * 0.95} ${circumference * 0.05}`, // 60%
-    `${circumference * 0.15} ${circumference * 0.85}`, // 80%
-    `${circumference * 0.2} ${circumference * 0.8}` // 100% (Igual que el 0%)
+    `1 ${circumference - 1}`,           // 0%: Un punto
+    `${circumference * 0.75} ${circumference * 0.25}`, // 50%: 75% del círculo
+    `1 ${circumference - 1}`,           // 100%: Un punto de nuevo
   ];
 
-  // Para el offset, se requiere un ciclo que no solo vuelva al estado inicial, sino que continúe.
-  // El valor final debe ser un desplazamiento total (ej. una vuelta completa o más)
-  // en relación al desplazamiento inicial (0), para que la transición sea lineal y continua.
-  // Mantenemos tu secuencia, pero ajustamos el final.
+  // 2. El desplazamiento: SIMULA la rotación interna.
+  // El truco de Google es que la línea viaja más rápido de lo que se encoge.
   const dashOffsetKeyframes = [
-    0,
-    -circumference * 0.4,
-    -circumference * 1.1,
-    -circumference * 1.8,
-    -circumference * 2.5,
-    -circumference * 3.2,
+    0,                        
+    -circumference * 0.5,     // A mitad de camino se ha movido medio círculo
+    -circumference            // Al final ha dado una vuelta completa "interna"
   ];
-
-  // El array 'times' debe tener un punto menos que los keyframes para el ciclo,
-  // O tener el mismo número pero asegurando que el último valor sea 1 para cerrar el ciclo.
-  // Ajustamos los keyframes para que sean 6 y los times también (de 0 a 1).
-  const timesArray = [0, 0.2, 0.4, 0.6, 0.8, 1]; // 6 valores para 6 keyframes
-  const easeFunction = 'easeInOut';
 
   return (
     <motion.div
       style={{
         width: size,
         height: size,
-        position: 'relative',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
+        position: 'relative',
       }}
     >
+      {/* CAPA 1: Rotación Estructural (La base que siempre gira) */}
       <motion.svg
         width={size}
         height={size}
         viewBox={`0 0 ${size} ${size}`}
-        style={{
-          position: 'absolute',
-          transformOrigin: 'center',
-        }}
-        animate={{
-          rotate: [0, 360],
-        }}
+        style={{ originX: '50%', originY: '50%' }}
+        animate={{ rotate: 360 }}
         transition={{
+          duration: SPEED * 1.5, // 2.25s: Desincronizado con la respiración para que no sea repetitivo
           repeat: Infinity,
-          ease: 'linear', // Esencial para una rotación sin saltos
-          duration: duration,
+          ease: "linear",
         }}
       >
+        {/* CAPA 2: La Línea Viva (Expansion/Contracción) */}
         <motion.circle
           cx={size / 2}
           cy={size / 2}
@@ -84,22 +70,18 @@ const FidgetSpinner: React.FC<FidgetSpinnerProps> = ({
           fill="none"
           stroke={color}
           strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          initial={{
-            strokeDasharray: dashArrayKeyframes[0], // Usamos el primer keyframe
-            strokeDashoffset: 0,
-          }}
+          strokeLinecap="round" // El toque Apple
+          
           animate={{
             strokeDasharray: dashArrayKeyframes,
             strokeDashoffset: dashOffsetKeyframes,
           }}
           transition={{
+            duration: SPEED, // 1.5s clavados
             repeat: Infinity,
-            times: timesArray, // Array ajustado (6 elementos)
-            ease: easeFunction,
-            duration: duration,
-            // ⚠️ CLAVE: Para asegurar la continuidad en loops complejos.
-            repeatType: "reverse", // o "loop" si quieres una repetición directa
+            ease: "easeInOut", // Aceleración suave al estilo iOS/Material
+            times: [0, 0.5, 1],
+            repeatType: "loop", // Siempre hacia adelante
           }}
         />
       </motion.svg>

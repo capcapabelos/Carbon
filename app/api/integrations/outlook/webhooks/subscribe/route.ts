@@ -28,19 +28,13 @@ export async function POST(request: Request) {
         );
     }
 
-    // --- MEJORA DE SEGURIDAD PARA LA URL (EVITA TEMPORARY REDIRECT) ---
-    // Limpiamos cualquier slash final de la base URL para evitar dobles slashes //
-    const cleanBaseUrl = process.env.NEXT_PUBLIC_BASE_URL?.replace(/\/$/, "");
-    // Definimos la ruta del listener. IMPORTANTE: Sin slash final para evitar redirecciones 307 de Next.js
-    const notificationUrl = `${cleanBaseUrl}/api/integrations/outlook/webhooks/listener`;
-    // -----------------------------------------------------------------
-
     // 2. Crear suscripciones
     for (const resource of OUTLOOK_RESOURCES) {
         try {
             const clientState = `${userId}-${Math.random().toString(36).substring(2)}`;
             // Calculamos la fecha de expiración
             const expirationDateTime = new Date(Date.now() + MAX_SUBSCRIPTION_MINUTES * 60 * 1000).toISOString();
+            const notificationUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/outlook/webhooks/listener/`;
 
             const subscriptionPayload = {
                 changeType: 'created,updated,deleted',
@@ -49,9 +43,6 @@ export async function POST(request: Request) {
                 expirationDateTime: expirationDateTime,
                 clientState: clientState
             };
-
-            // Log de depuración para verificar la URL exacta en los logs de Vercel
-            console.log(`Subscribing resource ${resource} to URL: ${notificationUrl}`);
 
             const graphResponse = await fetch(GRAPH_SUBSCRIPTION_URL, {
                 method: 'POST',
@@ -65,13 +56,15 @@ export async function POST(request: Request) {
             const subscriptionData = await graphResponse.json();
 
             if (!graphResponse.ok) {
-                console.error(`Graph Error for ${resource}:`, subscriptionData);
+                console.error('Graph Error:', subscriptionData);
                 throw new Error(subscriptionData.error?.message || `Graph API failed for resource ${resource}.`);
             }
 
             // ============================================================
-            // 3. GUARDAR EN SUPABASE
+            // 3. GUARDAR EN SUPABASE (CORREGIDO)
             // ============================================================
+            // Aquí mapeamos los datos EXACTAMENTE como los definimos en el SQL
+            
             const { error: dbError } = await supabase.from('outlook_subscriptions')
                 .insert({
                     user_id: userId,
@@ -79,17 +72,19 @@ export async function POST(request: Request) {
                     resource: resource,
                     change_type: 'created,updated,deleted',      // Requerido por la tabla
                     notification_url: notificationUrl,
-                    expiration_datetime: subscriptionData.expirationDateTime, 
+                    expiration_datetime: subscriptionData.expirationDateTime, // Nombre de columna correcto
                     client_state: clientState,
-                    subscription_data: subscriptionData           
+                    subscription_data: subscriptionData           // Guardamos todo el JSON por si acaso (incluye tenantId)
                 });
+                // NOTA: Cambié .upsert por .insert para simplificar la prueba.
+                // Si quieres evitar duplicados, asegúrate de borrar suscripciones viejas antes
+                // o manejar la lógica de borrado de Graph antes de crear una nueva.
 
             if (dbError) {
                 console.error(`Error saving subscription to DB for ${resource}:`, dbError);
                 failureMessages.push(`DB_FAIL:${resource} - ${dbError.message}`);
             } else {
                 successCount++;
-                console.log(`Successfully created and saved subscription for ${resource}`);
             }
 
         } catch (error: any) {
