@@ -450,7 +450,7 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
         </div>
         </div>
 
-        {/* INTEGRACIÓN DEL SUB-MODAL DE AYUDA */}
+        {/* INTEGRACIÓN DEL SUB-MODAL DE AYUDA s*/}
         {showHelpModal && (
             <DataChainingHelpModal 
                 isOpen={true} 
