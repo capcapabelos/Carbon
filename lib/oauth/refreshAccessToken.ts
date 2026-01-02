@@ -4,7 +4,7 @@ import { google } from 'googleapis';
 type RefreshResult = {
     accessToken: string;
     expiresAt: Date;
-    newRefreshToken?: string; // Ahora capturamos el refresh token si rota
+    newRefreshToken?: string; // Propiedad para manejar la rotación de tokens
 };
 
 const MICROSOFT_TOKEN_ENDPOINT = 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
@@ -14,6 +14,7 @@ export async function refreshAccessToken(provider: string, refreshToken: string)
         case 'calendar':
         case 'gmail':
         case 'drive': {
+            // --- Lógica de Google ---
             let clientId = process.env.GOOGLE_GMAIL_CLIENT_ID;
             let clientSecret = process.env.GOOGLE_GMAIL_CLIENT_SECRET;
             let redirectUri = process.env.GOOGLE_GMAIL_REDIRECT_URI;
@@ -29,7 +30,7 @@ export async function refreshAccessToken(provider: string, refreshToken: string)
             }
 
             if (!clientId || !clientSecret || !redirectUri) {
-                throw new Error(`Missing Google OAuth env vars for ${provider}`);
+                throw new Error(`Missing Google OAuth environment variables for ${provider}`);
             }
 
             const oauth2Client = new google.auth.OAuth2(clientId, clientSecret, redirectUri);
@@ -38,17 +39,19 @@ export async function refreshAccessToken(provider: string, refreshToken: string)
             const { credentials } = await oauth2Client.refreshAccessToken();
             
             if (!credentials.access_token || !credentials.expiry_date) {
-                throw new Error('Missing credentials from Google token refresh');
+                throw new Error('Google API did not return access_token or expiry_date');
             }
 
             return {
                 accessToken: credentials.access_token,
                 expiresAt: new Date(credentials.expiry_date),
-                newRefreshToken: credentials.refresh_token || undefined,
+                // Google a veces devuelve un nuevo refresh_token si se configuró rotación
+                newRefreshToken: credentials.refresh_token || undefined, 
             };
         }
 
         case 'outlook': {
+            // --- Lógica de Microsoft Graph ---
             const outlookClientId = process.env.OUTLOOK_CLIENT_ID;
             const outlookClientSecret = process.env.OUTLOOK_CLIENT_SECRET;
             
@@ -70,18 +73,18 @@ export async function refreshAccessToken(provider: string, refreshToken: string)
             const tokens = await response.json();
 
             if (!response.ok || tokens.error) {
-                console.error('Outlook refresh error payload:', tokens);
-                throw new Error(tokens.error_description || tokens.error || 'Failed to refresh Outlook token.');
+                console.error('[Refresh] Outlook error response:', tokens);
+                throw new Error(tokens.error_description || tokens.error || 'Microsoft token refresh failed.');
             }
 
             return {
                 accessToken: tokens.access_token,
                 expiresAt: new Date(Date.now() + tokens.expires_in * 1000),
-                newRefreshToken: tokens.refresh_token || undefined, // Microsoft suele rotar el refresh_token
+                newRefreshToken: tokens.refresh_token || undefined, // Microsoft ROTA tokens frecuentemente
             };
         }
 
         default:
-            throw new Error(`Unsupported OAuth provider: ${provider}`);
+            throw new Error(`Unsupported OAuth provider for refresh: ${provider}`);
     }
 }

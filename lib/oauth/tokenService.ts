@@ -13,13 +13,14 @@ type BotTokenResult = {
 };
 
 /**
- * Obtiene un Access Token válido, refrescándolo si expira en menos de 5 minutos.
+ * Obtiene un Access Token válido para un usuario y servicio.
+ * Refresca el token JIT (Just-In-Time) si expira en menos de 5 minutos.
  */
 export async function getAccessTokenForService(userId: string, serviceType: string): Promise<TokenResult> {
     const logPrefix = `[TokenService] [${userId}:${serviceType}]`;
     
     try {
-        // 1. Obtener conexión actual
+        // 1. Obtener la conexión actual desde Supabase
         const { data: connection, error: fetchError } = await supabase
             .from('api_connections')
             .select('id, access_token, refresh_token, expires_at')
@@ -28,17 +29,17 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
             .maybeSingle();
 
         if (fetchError || !connection) {
-            console.error(`${logPrefix} Connection not found in DB.`);
-            return { accessToken: null, error: `Connection not found.` };
+            console.error(`${logPrefix} Connection not found.`);
+            return { accessToken: null, error: `Connection not found for ${serviceType}.` };
         }
 
         const { access_token, refresh_token, expires_at } = connection;
 
         if (!refresh_token) {
-            throw new Error("re-authentication_required: No refresh token found.");
+            throw new Error("re-authentication_required: No refresh token available.");
         }
 
-        // 2. Verificar expiración (Margen de 5 min)
+        // 2. Verificar si el token actual sigue siendo válido (margen de 5 min)
         const expiresAtDate = expires_at ? new Date(expires_at) : null;
         const needsRefresh = !expiresAtDate || (expiresAtDate.getTime() - Date.now() < 5 * 60 * 1000);
 
@@ -46,15 +47,16 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
             return { accessToken: access_token, error: null };
         }
 
-        // 3. Ejecutar refresco
-        console.log(`${logPrefix} Token expired or near expiry. Refreshing...`);
+        // 3. REFRESCO DE TOKEN
+        console.log(`${logPrefix} Token expired or near expiry. Initiating refresh...`);
+        
         const { 
             accessToken: newAccessToken, 
             expiresAt: newExpiresAt, 
-            newRefreshToken 
+            newRefreshToken // IMPORTANTE: Capturamos la rotación
         } = await refreshAccessToken(serviceType, refresh_token);
 
-        // 4. Actualizar Base de Datos
+        // 4. Actualizar Base de Datos con los nuevos valores
         const updatePayload: any = {
             access_token: newAccessToken,
             expires_at: newExpiresAt.toISOString(),
@@ -63,9 +65,9 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
             error: null 
         };
 
-        // Si el proveedor rotó el Refresh Token (común en Outlook), lo actualizamos
+        // Si el proveedor (especialmente Outlook) rotó el Refresh Token, lo actualizamos
         if (newRefreshToken) {
-            console.log(`${logPrefix} Refresh token rotated by provider.`);
+            console.log(`${logPrefix} Refresh token rotated by provider. Updating DB...`);
             updatePayload.refresh_token = newRefreshToken;
         }
 
@@ -75,23 +77,22 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
             .eq('id', connection.id);
 
         if (updateError) {
-            console.error(`${logPrefix} DB Update failed during refresh:`, updateError);
-            // No bloqueamos el retorno porque ya tenemos el token nuevo para la operación actual
+            console.error(`${logPrefix} Failed to persist new tokens to DB:`, updateError);
         }
 
         return { accessToken: newAccessToken, error: null };
 
     } catch (error: any) {
         const errorMessage = error.message || 'Unknown error';
-        console.error(`${logPrefix} Critical error:`, errorMessage);
+        console.error(`${logPrefix} Auth failure:`, errorMessage);
 
-        // Determinamos si el error invalida la conexión para siempre
+        // Determinamos si el error es fatal (requiere intervención del usuario)
         const isFatal = 
             errorMessage.includes('invalid_grant') || 
             errorMessage.includes('revoked') || 
             errorMessage.includes('re-authentication_required');
 
-        // Actualizamos estado de error en DB para feedback al usuario
+        // Actualización de estado de error en la DB
         const errorData: any = {
             connection_status: 'error',
             error: errorMessage,
@@ -112,13 +113,13 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
 
         return { 
             accessToken: null, 
-            error: `Auth failed: ${isFatal ? 'Manual reconnection required.' : 'Temporary provider issue.'}` 
+            error: `Authentication failed. ${isFatal ? 'Please reconnect manually.' : 'Temporary error.'}` 
         };
     }
 }
 
 /**
- * Obtiene el Bot Token de Slack (xoxb) - No expira.
+ * Obtiene el Bot Token de Slack (xoxb) - No requiere refresh.
  */
 export async function getBotTokenForWorkspace(workspaceId: string, serviceType: string = 'slack'): Promise<BotTokenResult> {
     try {
@@ -130,7 +131,7 @@ export async function getBotTokenForWorkspace(workspaceId: string, serviceType: 
             .limit(1);
 
         if (fetchError || !tokens || tokens.length === 0) {
-            return { accessToken: null, error: 'Slack token not found.' };
+            return { accessToken: null, error: 'Slack token not found for this workspace.' };
         }
 
         return { accessToken: tokens[0].access_token, error: null };
