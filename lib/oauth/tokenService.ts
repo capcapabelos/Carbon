@@ -53,7 +53,7 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
         const { 
             accessToken: newAccessToken, 
             expiresAt: newExpiresAt, 
-            newRefreshToken // IMPORTANTE: Capturamos la rotación
+            newRefreshToken 
         } = await refreshAccessToken(serviceType, refresh_token);
 
         // 4. Actualizar Base de Datos con los nuevos valores
@@ -65,7 +65,6 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
             error: null 
         };
 
-        // Si el proveedor (especialmente Outlook) rotó el Refresh Token, lo actualizamos
         if (newRefreshToken) {
             console.log(`${logPrefix} Refresh token rotated by provider. Updating DB...`);
             updatePayload.refresh_token = newRefreshToken;
@@ -86,13 +85,11 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
         const errorMessage = error.message || 'Unknown error';
         console.error(`${logPrefix} Auth failure:`, errorMessage);
 
-        // Determinamos si el error es fatal (requiere intervención del usuario)
         const isFatal = 
             errorMessage.includes('invalid_grant') || 
             errorMessage.includes('revoked') || 
             errorMessage.includes('re-authentication_required');
 
-        // Actualización de estado de error en la DB
         const errorData: any = {
             connection_status: 'error',
             error: errorMessage,
@@ -104,12 +101,16 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
             errorData.refresh_token = null;
         }
 
-        await supabase
+        // CORRECCIÓN LÍNEA 112: Manejo de error sin .catch() incompatible
+        const { error: dbLogError } = await supabase
             .from('api_connections')
             .update(errorData)
             .eq('user_id', userId)
-            .eq('service_type', serviceType)
-            .catch(e => console.error(`${logPrefix} Failed to log error to DB`, e));
+            .eq('service_type', serviceType);
+        
+        if (dbLogError) {
+            console.error(`${logPrefix} Failed to log error to DB:`, dbLogError);
+        }
 
         return { 
             accessToken: null, 

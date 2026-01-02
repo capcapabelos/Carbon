@@ -4,7 +4,7 @@ import { google } from 'googleapis';
 type RefreshResult = {
     accessToken: string;
     expiresAt: Date;
-    newRefreshToken?: string; // Propiedad para manejar la rotación de tokens
+    newRefreshToken?: string;
 };
 
 const MICROSOFT_TOKEN_ENDPOINT = 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
@@ -14,7 +14,6 @@ export async function refreshAccessToken(provider: string, refreshToken: string)
         case 'calendar':
         case 'gmail':
         case 'drive': {
-            // --- Lógica de Google ---
             let clientId = process.env.GOOGLE_GMAIL_CLIENT_ID;
             let clientSecret = process.env.GOOGLE_GMAIL_CLIENT_SECRET;
             let redirectUri = process.env.GOOGLE_GMAIL_REDIRECT_URI;
@@ -45,13 +44,11 @@ export async function refreshAccessToken(provider: string, refreshToken: string)
             return {
                 accessToken: credentials.access_token,
                 expiresAt: new Date(credentials.expiry_date),
-                // Google a veces devuelve un nuevo refresh_token si se configuró rotación
                 newRefreshToken: credentials.refresh_token || undefined, 
             };
         }
 
         case 'outlook': {
-            // --- Lógica de Microsoft Graph ---
             const outlookClientId = process.env.OUTLOOK_CLIENT_ID;
             const outlookClientSecret = process.env.OUTLOOK_CLIENT_SECRET;
             
@@ -80,7 +77,7 @@ export async function refreshAccessToken(provider: string, refreshToken: string)
             return {
                 accessToken: tokens.access_token,
                 expiresAt: new Date(Date.now() + tokens.expires_in * 1000),
-                newRefreshToken: tokens.refresh_token || undefined, // Microsoft ROTA tokens frecuentemente
+                newRefreshToken: tokens.refresh_token || undefined,
             };
         }
 
