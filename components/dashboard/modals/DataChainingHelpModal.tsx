@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import styles from '@/styles/modals/DataChainingHelpModal.module.css';
 import { 
   X, Link2, Sparkles, BrainCircuit, 
-  ArrowRight, History, Fingerprint 
+  ArrowRight, History, Zap, Fingerprint 
 } from 'lucide-react';
 
 interface DataChainingHelpModalProps {
@@ -28,7 +28,7 @@ export default function DataChainingHelpModal({ isOpen, onClose }: DataChainingH
         {/* Header Minimalista */}
         <header className={styles.header}>
           <div className={styles.titleGroup}>
-            <BrainCircuit size={22} className="text-purple-400" />
+            <Zap size={22} className="text-purple-400" />
             <h3 className={styles.title}>Arquitectura de Memoria</h3>
           </div>
           <button className={styles.closeBtn} onClick={onClose}>
@@ -110,7 +110,7 @@ export default function DataChainingHelpModal({ isOpen, onClose }: DataChainingH
         {/* Footer */}
         <footer className={styles.footer}>
           <button className={styles.btnPrimary} onClick={onClose}>
-            Entendido, soy el arquitecto
+            Entendido
           </button>
         </footer>
 

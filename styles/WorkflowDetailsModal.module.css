@@ -1,210 +1,341 @@
+/* VARIABLES LOCALES MAPEADAS A GLOBALES */
 .overlay {
+  /* Mapeo de variables globales para uso local */
+  --local-bg: var(--card-bg-light); 
+  --local-border: var(--border-color-light);
+  --local-text-main: var(--text-color-primary);
+  --local-text-sec: var(--text-color-secondary);
+  --local-primary: var(--primary);
+  
+  /* Radios */
+  --radius-window: var(--border-radius-card, 20px);
+  --radius-card: var(--radius);
+  
+  /* Configuración del Overlay */
   position: fixed;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  height: 100vh;
+  inset: 0;
   background: rgba(0, 0, 0, 0.4);
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(6px);
   z-index: 9999;
   display: flex;
   align-items: center;
   justify-content: center;
-  animation: fadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: fadeIn 0.25s ease-out;
   padding: 1rem;
 }
 
-.modal {
-  background: var(--card-bg-light);
+/* VENTANA PRINCIPAL (Glassmorphism Adaptativo) */
+.window {
   width: 100%;
   max-width: 600px;
-  max-height: 90vh;
-  border-radius: 16px;
-  border: 1px solid var(--border-color-light);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.2);
+  max-height: 85vh;
+  
+  /* MAGIA APPLE: Usamos color-mix para tomar el color de fondo de tu tema 
+     (blanco o azul oscuro) y hacerlo 85% opaco para el efecto blur.
+  */
+  background: color-mix(in srgb, var(--local-bg), transparent 15%);
+  backdrop-filter: blur(25px) saturate(180%);
+  
+  border-radius: var(--radius-window);
+  border: 1px solid var(--local-border);
+  box-shadow: var(--shadow-default), 0 0 0 1px rgba(255,255,255,0.05) inset;
+  
   display: flex;
   flex-direction: column;
-  animation: scaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: scaleUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
   overflow: hidden;
-  position: relative;
+  color: var(--local-text-main);
 }
 
-/* HEADER */
-.header {
-  padding: 1.25rem 1.5rem;
-  border-bottom: 1px solid var(--border-color-light);
+/* HEADER / TITLE BAR */
+.titleBar {
+  padding: 1rem 1.25rem;
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: flex-start;
-  background: rgba(var(--card-bg-light-rgb), 0.8);
+  border-bottom: 1px solid var(--local-border);
+  background: color-mix(in srgb, var(--local-bg), transparent 50%);
+  flex-shrink: 0;
 }
 
-.iconWrapper {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: rgba(var(--primary-rgb), 0.1);
-  color: var(--primary);
+.windowControls, .windowActions {
+  width: 40px; 
+  display: flex;
+}
+
+.windowTitle {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--local-text-main);
+  letter-spacing: -0.01em;
+}
+
+.closeButton {
+  background: color-mix(in srgb, var(--local-text-sec), transparent 90%);
+  border: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.title {
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--text-color-primary);
-  margin: 0;
-}
-
-.subtitle {
-  font-size: 0.8rem;
-  color: var(--text-color-secondary);
-  margin: 0;
-}
-
-.closeBtn {
-  background: transparent;
-  border: none;
-  color: var(--text-color-secondary);
-  cursor: pointer;
-  padding: 6px;
-  border-radius: 6px;
+  color: var(--local-text-sec);
   transition: all 0.2s;
 }
 
-.closeBtn:hover {
-  background: rgba(0,0,0,0.05);
-  color: var(--text-color-primary);
+.closeButton:hover {
+  background: color-mix(in srgb, var(--local-text-sec), transparent 80%);
+  color: var(--local-text-main);
 }
 
-/* BODY */
-.body {
-  padding: 1.5rem;
-  overflow-y: auto;
+/* CONTENIDO */
+.content {
   flex: 1;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-color-dark) transparent;
 }
 
-.label {
-  font-size: 0.7rem;
-  text-transform: uppercase;
+/* HERO SECTION */
+.heroSection {
+  padding: 2.5rem 2rem 2rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.25rem;
+}
+
+.iconContainer {
+  width: 68px;
+  height: 68px;
+  /* Gradiente usando tu variable primaria */
+  background: linear-gradient(135deg, var(--local-primary), color-mix(in srgb, var(--local-primary), white 20%));
+  color: #fff; /* Siempre blanco el icono sobre el primario */
+  border-radius: 22px; /* Superelipse estilo iOS */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 10px 20px -5px color-mix(in srgb, var(--local-primary), transparent 60%);
+}
+
+.mainTitle {
+  font-size: 1.75rem;
   font-weight: 700;
-  letter-spacing: 0.05em;
-  color: var(--text-color-secondary);
-  display: block;
-}
-
-/* GRID DE METADATOS */
-.metaGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 1rem;
-  margin-bottom: 2rem;
-}
-
-.metaCard {
-  background: var(--color-background-main); /* Usando fondo sutil */
-  border: 1px solid var(--border-color-light);
-  padding: 0.8rem;
-  border-radius: 10px;
-  transition: border-color 0.2s;
-}
-
-.metaCard:hover {
-  border-color: var(--primary);
-}
-
-.codeText {
-  font-family: monospace;
-  font-size: 0.85rem;
-  color: var(--text-color-primary);
-  background: rgba(0,0,0,0.05);
-  padding: 2px 6px;
-  border-radius: 4px;
-}
-
-.valueText {
-  font-size: 0.9rem;
-  font-weight: 500;
-  color: var(--text-color-primary);
+  color: var(--local-text-main);
+  line-height: 1.2;
   margin: 0;
+  letter-spacing: -0.02em;
 }
 
-/* SECCIONES */
+.dateLabel {
+  font-size: 0.85rem;
+  color: var(--local-text-sec);
+  font-weight: 500;
+}
+
+/* STATUS BADGES */
+.statusBadge {
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 4px 12px;
+  border-radius: 20px;
+  text-transform: capitalize;
+  letter-spacing: 0.03em;
+}
+
+/* Derivamos colores suaves basados en tus variables globales de success/primary */
+.statusSuccess { 
+  background: color-mix(in srgb, var(--color-success), transparent 85%); 
+  color: var(--color-success); 
+  border: 1px solid color-mix(in srgb, var(--color-success), transparent 80%);
+}
+.statusProcessing { 
+  background: color-mix(in srgb, var(--primary), transparent 85%); 
+  color: var(--primary); 
+  border: 1px solid color-mix(in srgb, var(--primary), transparent 80%);
+}
+.statusPending { 
+  background: color-mix(in srgb, var(--primary-duo-color), transparent 85%); 
+  color: var(--primary-duo-color);
+  border: 1px solid color-mix(in srgb, var(--primary-duo-color), transparent 80%);
+}
+
+/* BENTO GRID */
+.bentoGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  padding: 0 1.5rem 1.5rem;
+}
+
+.card {
+  /* Fondo sutilmente diferente al de la ventana */
+  background: color-mix(in srgb, var(--local-bg), transparent 40%);
+  border: 1px solid var(--local-border);
+  padding: 1rem;
+  border-radius: var(--radius-card);
+  cursor: pointer;
+  transition: transform 0.2s ease, border-color 0.2s;
+}
+
+.card:hover {
+  background: color-mix(in srgb, var(--local-bg), transparent 10%);
+  transform: scale(1.02);
+  border-color: var(--local-primary);
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.cardLabel {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--local-text-sec);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.idCode {
+  font-family: 'SF Mono', 'Menlo', monospace;
+  font-size: 0.85rem;
+  color: var(--local-text-main);
+  opacity: 0.9;
+}
+
+/* SECTIONS */
 .section {
-  margin-top: 1.5rem;
+  padding: 0 1.5rem 1.5rem;
 }
 
-.sectionTitle {
+.sectionHeader {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--local-text-sec);
+  margin: 0 0 0.75rem 0.5rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* NOTE PAPER */
+.notePaper {
+  /* Fondo un poco más sólido para el texto */
+  background: color-mix(in srgb, var(--local-bg), var(--local-text-sec) 3%);
+  border: 1px solid var(--local-border);
+  padding: 1.25rem;
+  border-radius: var(--radius-card);
+}
+
+.textBody {
+  font-size: 0.95rem;
+  line-height: 1.6;
+  color: var(--local-text-main);
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+/* LIST GROUP */
+.listGroup {
+  background: color-mix(in srgb, var(--local-bg), var(--local-text-sec) 3%);
+  border: 1px solid var(--local-border);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+
+.listItem {
+  display: flex;
+  align-items: center;
+  padding: 1rem;
+  gap: 1rem;
+  border-bottom: 1px solid var(--local-border);
+  transition: background 0.2s;
+}
+
+.listItem:last-child {
+  border-bottom: none;
+}
+
+.listItem:hover {
+  background: color-mix(in srgb, var(--local-text-sec), transparent 95%);
+}
+
+.stepIndex {
+  width: 26px;
+  height: 26px;
+  background: var(--local-text-sec);
+  color: var(--card-bg-light); /* Texto inverso al fondo */
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.stepTitle {
   font-size: 0.9rem;
   font-weight: 600;
-  color: var(--text-color-primary);
+  color: var(--local-text-main);
+  margin: 0 0 2px 0;
+}
+
+.stepSubtitle {
+  font-size: 0.8rem;
+  color: var(--local-text-sec);
   margin: 0;
-}
-
-.reasoningBox {
-  background: linear-gradient(180deg, rgba(var(--primary-rgb), 0.03) 0%, transparent 100%);
-  border-left: 3px solid var(--primary);
-  padding: 1rem;
-  border-radius: 0 8px 8px 0;
-  margin-top: 0.5rem;
-}
-
-.reasoningText {
-  font-size: 0.9rem;
-  line-height: 1.6;
-  color: var(--text-color-secondary);
-  white-space: pre-wrap;
-  margin: 0;
-}
-
-.stepBadge {
-  font-size: 0.75rem;
-  padding: 4px 10px;
-  background: var(--color-background-main);
-  border: 1px solid var(--border-color-light);
-  border-radius: 20px;
-  color: var(--text-color-secondary);
+  font-family: monospace; /* Toque técnico para "technical_action" */
 }
 
 /* FOOTER */
 .footer {
   padding: 1rem 1.5rem;
-  border-top: 1px solid var(--border-color-light);
-  background: var(--card-bg-light);
+  border-top: 1px solid var(--local-border);
   display: flex;
   justify-content: flex-end;
+  /* Fondo un poco más sólido para el footer */
+  background: color-mix(in srgb, var(--local-bg), transparent 30%);
+  backdrop-filter: blur(10px);
 }
 
-.btnSecondary {
-  padding: 8px 16px;
-  border-radius: 8px;
-  border: 1px solid var(--border-color-light);
-  background: transparent;
-  color: var(--text-color-primary);
-  font-size: 0.85rem;
+.primaryButton {
+  background: var(--local-primary);
+  color: #ffffff; /* Siempre blanco sobre el primario */
+  border: none;
+  padding: 0.7rem 1.8rem;
+  font-size: 0.95rem;
   font-weight: 500;
+  border-radius: 30px;
   cursor: pointer;
-  transition: all 0.2s;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--local-primary), transparent 60%);
+  transition: transform 0.1s, box-shadow 0.2s, filter 0.2s;
 }
 
-.btnSecondary:hover {
-  background: var(--color-background-main);
-  border-color: var(--text-color-secondary);
+.primaryButton:hover {
+  filter: brightness(1.1);
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--local-primary), transparent 50%);
 }
 
-/* ANIMATIONS */
+.primaryButton:active {
+  transform: scale(0.96);
+}
+
+/* ANIMACIONES */
 @keyframes fadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
 }
 
-@keyframes scaleIn {
-  from { transform: scale(0.95) translateY(10px); opacity: 0; }
-  to { transform: scale(1) translateY(0); opacity: 1; }
-}
-
-/* UTILIDAD */
-.capitalize {
-  text-transform: capitalize;
+@keyframes scaleUp {
+  from { 
+    opacity: 0;
+    transform: scale(0.95) translateY(10px);
+  }
+  to { 
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
 }

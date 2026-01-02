@@ -32,8 +32,11 @@ export default function CompletedWorkflows({ workflows }: CompletedWorkflowsProp
           : '—';
 
         return (
-          <div key={wf.id} className={`${styles.historyCard} ${isExpanded ? styles.cardExpanded : ''}`}>
-            {/* CABECERA SIMPLIFICADA */}
+          <div 
+            key={wf.id} 
+            className={`${styles.historyCard} ${isExpanded ? styles.cardExpanded : ''}`}
+          >
+            {/* CABECERA DE LA TARJETA */}
             <div 
               className={styles.cardHeader} 
               onClick={() => toggleExpand(wf.id)}
@@ -59,22 +62,22 @@ export default function CompletedWorkflows({ workflows }: CompletedWorkflowsProp
               </div>
             </div>
 
-            {/* CUERPO TÉCNICO DESPLEGABLE */}
+            {/* CUERPO COLAPSABLE (CONTENEDOR DE ANIMACIÓN) */}
             <div className={`${styles.collapsibleBody} ${isExpanded ? styles.isExpanded : ''}`}>
               <div className={styles.cardBody}>
-                {/* RAZONAMIENTO */}
+                
+                {/* SECCIÓN DE RAZONAMIENTO / RESUMEN */}
                 <div className={styles.reasoningSection}>
                   <div className="flex items-center gap-2 mb-2 text-[var(--text-color-secondary)]">
                     <Info size={12} />
-                    <span className="text-[9px] font-bold uppercase tracking-widest">Post-Mortem / Resumen</span>
+                    <span className="text-[9px] font-bold uppercase tracking-widest">Resumen de ejecución</span>
                   </div>
                   <p className={styles.reasoningText}>{wf.reasoning}</p>
                 </div>
 
-                {/* LOGS DE EJECUCIÓN */}
+                {/* LOGS TÉCNICOS DE CADA PASO */}
                 <div className={styles.resultsSection}>
                   <div className="flex items-center gap-2 mb-3">
-                    {/* AQUÍ ESTÁ EL CAMBIO CLAVE: Usa --primary */}
                     <Terminal size={14} className="text-[var(--primary)]" />
                     <h4 className={styles.sectionTitle}>Trazabilidad de la ejecución</h4>
                   </div>
@@ -105,6 +108,7 @@ export default function CompletedWorkflows({ workflows }: CompletedWorkflowsProp
                     ))}
                   </div>
                 </div>
+
               </div>
             </div>
           </div>

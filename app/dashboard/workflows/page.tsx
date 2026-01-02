@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useMemo, useCallback } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import styles from '@/styles/WorkflowCard.module.css';
 import { createClient } from '@supabase/supabase-js';
 import { useUser } from "@clerk/nextjs";
@@ -10,18 +10,24 @@ import { toast } from "sonner";
 import StepConfigModal from '@/components/dashboard/modals/StepConfigModal';
 import CompletedWorkflows from '@/components/dashboard/modals/CompletedWorkflows';
 import WorkflowDetailsModal from '@/components/dashboard/modals/WorkflowDetailsModal';
+// Importamos el nuevo spinner
+import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 
 import {
   Zap, Trash2, Play, Loader2, RefreshCcw,
   ChevronDown, SlidersHorizontal,
   Archive, CheckCircle2, MoreHorizontal,
-  User, Bot, FileJson // <--- NUEVOS ICONOS IMPORTADOS
+  User, Bot, FileJson, SearchCheck // Añadido SearchCheck para el toast
 } from 'lucide-react';
 
 export default function WorkflowsPage() {
   const { user, isLoaded: isUserLoaded } = useUser();
   const [workflows, setWorkflows] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  
+  // SEPARACIÓN DE ESTADOS DE CARGA
+  const [loading, setLoading] = useState(true); // Carga inicial de la página
+  const [isScanning, setIsScanning] = useState(false); // Acción manual de escaneo
+  
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [activeConfigId, setActiveConfigId] = useState<string | null>(null);
   
@@ -32,6 +38,10 @@ export default function WorkflowsPage() {
   const [exitingIds, setExitingIds] = useState<string[]>([]);
   const [collapsedWorkflows, setCollapsedWorkflows] = useState<Record<string, boolean>>({});
   const [historyOpen, setHistoryOpen] = useState(false);
+  
+  // REF para comparar resultados del escaneo sin causar re-renders
+  const prevWorkflowsCount = useRef(0);
+  
   const STORAGE_KEY = 'workflow_collapsed_state';
 
   const supabase = useMemo(() => {
@@ -62,10 +72,16 @@ export default function WorkflowsPage() {
   };
 
   // --- CARGA DE DATOS Y REALTIME ---
-  const fetchWorkflows = useCallback(async () => {
+  // Aceptamos un flag 'isManual' para diferenciar el comportamiento
+  const fetchWorkflows = useCallback(async (isManual = false) => {
     if (!user || !supabase) return;
+    
     try {
-      setLoading(true);
+      // Solo activamos loading global si NO es manual (evita que la UI desaparezca)
+      if (!isManual) setLoading(true);
+      // Activamos el estado de escaneo si es manual
+      if (isManual) setIsScanning(true);
+
       const { data, error } = await supabase
         .from('proposed_workflows')
         .select('*')
@@ -73,15 +89,45 @@ export default function WorkflowsPage() {
         .order('created_at', { ascending: false });
 
       if (error) throw error;
-      setWorkflows(data || []);
+      
+      const newData = data || [];
+
+      // Lógica de Feedback inteligente
+      if (isManual) {
+        const currentCount = prevWorkflowsCount.current;
+        const newCount = newData.length;
+        // Filtramos solo los activos para el conteo de "novedades" visuales
+        const newActiveCount = newData.filter(w => w.status !== 'completed' && w.status !== 'failed').length;
+        
+        if (newCount > currentCount) {
+            toast.success("Nuevas señales detectadas", {
+                description: `${newCount - currentCount} estrategias añadidas al panel.`
+            });
+        } else if (newActiveCount === 0 && activeWorkflows.length === 0) {
+            // Caso específico: Estaba vacío y sigue vacío
+            toast.info("Escaneo finalizado", {
+                description: "No se han encontrado nuevas estrategias pendientes.",
+                icon: <SearchCheck size={18} className="text-blue-400"/>
+            });
+        } else {
+             toast.success("Sistemas actualizados");
+        }
+      }
+
+      setWorkflows(newData);
+      prevWorkflowsCount.current = newData.length;
+
+    } catch (err: any) {
+        toast.error("Error de conexión", { description: err.message });
     } finally {
       setLoading(false);
+      setIsScanning(false);
     }
-  }, [user, supabase]);
+  }, [user, supabase]); // Eliminamos 'workflows' de dependencias para evitar loops, usamos refs
 
   useEffect(() => {
     if (isUserLoaded && user) {
-      fetchWorkflows();
+      fetchWorkflows(false); // Carga inicial automática
 
       const channel = supabase
         .channel(`workflow-updates-${user.id}`)
@@ -95,13 +141,23 @@ export default function WorkflowsPage() {
           },
           (payload) => {
             if (payload.eventType === 'UPDATE') {
-              setWorkflows((prev) =>
-                prev.map((w) => (w.id === payload.new.id ? payload.new : w))
-              );
+              setWorkflows((prev) => {
+                const updated = prev.map((w) => (w.id === payload.new.id ? payload.new : w));
+                prevWorkflowsCount.current = updated.length;
+                return updated;
+              });
             } else if (payload.eventType === 'INSERT') {
-              setWorkflows((prev) => [payload.new, ...prev]);
+              setWorkflows((prev) => {
+                const updated = [payload.new, ...prev];
+                prevWorkflowsCount.current = updated.length;
+                return updated;
+              });
             } else if (payload.eventType === 'DELETE') {
-              setWorkflows((prev) => prev.filter((w) => w.id !== payload.old.id));
+              setWorkflows((prev) => {
+                const updated = prev.filter((w) => w.id !== payload.old.id);
+                prevWorkflowsCount.current = updated.length;
+                return updated;
+              });
             }
           }
         )
@@ -176,11 +232,15 @@ export default function WorkflowsPage() {
         onClick: () => {
           animateExit(id, async () => {
             if (!supabase || !user) return;
-            setWorkflows(prev => prev.filter(w => w.id !== id));
+            // Optimistic update
+            const newWorkflows = workflows.filter(w => w.id !== id);
+            setWorkflows(newWorkflows);
+            prevWorkflowsCount.current = newWorkflows.length; // Actualizar ref
+
             try {
               const { error } = await supabase.from('proposed_workflows').delete().eq('id', id);
               if (error) {
-                fetchWorkflows();
+                fetchWorkflows(false); // Revertir si falla
                 throw error;
               }
               toast.success("Estrategia eliminada");
@@ -190,12 +250,9 @@ export default function WorkflowsPage() {
           });
         },
       },
-      // SOLUCIÓN: Agregamos un onClick aunque sea una función vacía
       cancel: { 
         label: "Cancelar",
-        onClick: () => {
-          // No es necesario realizar ninguna acción, Sonner cerrará el toast automáticamente
-        }
+        onClick: () => {}
       },
     });
   };
@@ -261,13 +318,23 @@ export default function WorkflowsPage() {
           </p>
         </div>
         
-        <button onClick={fetchWorkflows} className={styles.refreshBtn} aria-label="Refrescar">
-          <RefreshCcw size={18} className={loading ? "animate-spin text-[var(--primary)]" : "text-current"} />
+        {/* BOTÓN REFRESCAR CABECERA */}
+        <button 
+            onClick={() => fetchWorkflows(true)} 
+            className={styles.refreshBtn} 
+            aria-label="Refrescar"
+            disabled={loading || isScanning}
+        >
+          <RefreshCcw 
+            size={18} 
+            className={`${loading || isScanning ? "animate-spin text-[var(--primary)]" : "text-current"}`} 
+          />
         </button>
       </header>
 
       {/* GRID */}
       <div className={styles.gridContainer}>
+        {/* LÓGICA CORREGIDA: No ocultamos si está escaneando manualmente */}
         {activeWorkflows.length === 0 && !loading && (
           <div className={styles.emptyStateContainer}>
             <div className={styles.emptyStateCard}>
@@ -283,8 +350,21 @@ export default function WorkflowsPage() {
                 <p className={styles.emptyDescription}>
                   El motor de inteligencia está en espera de nuevas señales de negocio.
                 </p>
-                <button onClick={fetchWorkflows} className={styles.emptyActionBtn}>
-                  Escanear ahora
+                
+                {/* BOTÓN ESCANEAR DEL EMPTY STATE */}
+                <button 
+                    onClick={() => fetchWorkflows(true)} 
+                    className={styles.emptyActionBtn}
+                    disabled={isScanning}
+                >
+                  {isScanning ? (
+                     <div className="flex items-center gap-2">
+                        <Loader2 className="animate-spin" size={16} />
+                        <span>Escaneando...</span>
+                     </div>
+                  ) : (
+                     "Escanear ahora"
+                  )}
                 </button>
               </div>
             </div>
@@ -360,7 +440,7 @@ export default function WorkflowsPage() {
                           
                           return (
                             <div key={idx} className={`${styles.stepItem} ${isDone ? styles.stepDone : ''}`}>
-                              {/* 1. ÍCONO INTELIGENTE: Si es Manual, mostramos un usuario. Si es Auto, el número o check */}
+                              {/* 1. ÍCONO INTELIGENTE */}
                               <div className={`${isDone ? styles.stepIndexDone : styles.stepIndex} ${isManual && !isDone ? 'bg-amber-100 text-amber-600 border-amber-200' : ''}`}>
                                 {isDone ? <CheckCircle2 size={12} /> : (isManual ? <User size={12} /> : idx + 1)}
                               </div>
@@ -371,7 +451,7 @@ export default function WorkflowsPage() {
                                   {step.display_title}
                                 </h4>
 
-                                {/* 3. SUBTÍTULO "SANITIZADO": Ocultamos el snake_case */}
+                                {/* 3. SUBTÍTULO "SANITIZADO" */}
                                 <div className="mt-0.5 flex items-center gap-1.5">
                                     {isManual ? (
                                         <div className="flex items-center gap-1 bg-amber-50 px-1.5 py-0.5 rounded-md border border-amber-100">
@@ -380,10 +460,10 @@ export default function WorkflowsPage() {
                                         </div>
                                     ) : (
                                         <div className="flex items-center gap-1 opacity-60">
-    <p className="text-[10px] text-[var(--text-color-secondary)] truncate font-mono">
-      {step.technical_action}
-    </p>
-</div>
+                                            <p className="text-[10px] text-[var(--text-color-secondary)] truncate font-mono">
+                                              {step.technical_action}
+                                            </p>
+                                        </div>
                                     )}
                                 </div>
                               </div>
@@ -417,9 +497,15 @@ export default function WorkflowsPage() {
                       className={`${styles.btnAction} ${styles.btnActionOverlay} ${styles.shimmerEffect} ${wf.status !== 'needs_configuration' ? styles.btnVisible : styles.btnHidden}`}
                     >
                       {isProcessing || processingId === wf.id ? (
-                        <><Loader2 size={16} className="animate-spin" /><span>Ejecutando</span></>
+                        <>
+                          <FidgetSpinner size={20} color="#ffffff" />
+                          <span>Ejecutando</span>
+                        </>
                       ) : (
-                        <><Play size={16} fill="currentColor" /><span>Ejecutar</span></>
+                        <>
+                          <Play size={16} fill="currentColor" />
+                          <span>Ejecutar</span>
+                        </>
                       )}
                     </button>
                   </div>

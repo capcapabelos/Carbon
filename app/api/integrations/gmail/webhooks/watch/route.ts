@@ -41,6 +41,8 @@ export async function POST(request: Request) {
         });
         
         const historyId = response.data.historyId; 
+        // 1. CAPTURAR LA EXPIRACIÓN DE LA RESPUESTA DE GOOGLE
+        const expiration = response.data.expiration; // <--- NUEVO
         
         if (!historyId) {
              throw new Error("Gmail watch response did not contain a historyId.");
@@ -59,8 +61,6 @@ export async function POST(request: Request) {
             throw new Error(`Profile email not found for user ${userId}`);
         }
 
-        // 🚀 MEJORA: Eliminamos 'client_token' para evitar el error PGRST204
-        // Solo enviamos las columnas que confirmamos que existen en tu esquema
         const { error: dbError } = await supabaseAdmin
             .from('gmail_watch_channels') 
             .upsert(
@@ -68,8 +68,11 @@ export async function POST(request: Request) {
                     user_id: userId,
                     email_address: userEmail,
                     history_id: historyId,
+                    // 2. GUARDAR LA EXPIRACIÓN EN LA BASE DE DATOS
+                    // Google la envía como string de milisegundos, hay que convertirla a fecha ISO
+                    expiration: expiration ? new Date(parseInt(expiration)).toISOString() : null, // <--- NUEVO
                     last_updated: new Date().toISOString(),
-                    watch_status: 'active' // Asegúrate que esta columna exista, si no, quítala también
+                    watch_status: 'active' 
                 },
                 { onConflict: 'user_id' }
             );

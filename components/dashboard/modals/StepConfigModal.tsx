@@ -6,14 +6,13 @@ import ToolSelector from './ToolSelector';
 import AppleTimePicker from './AppleTimePicker';
 import AppleDropZone from '@/components/dashboard/AppleDropZone';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
-// IMPORTACIÓN NUEVA: El modal de ayuda que creaste
 import DataChainingHelpModal from '@/components/dashboard/modals/DataChainingHelpModal'; 
 import * as chrono from 'chrono-node';
 import { allAvailableTools } from '@/lib/ai/tools/availableTools';
 import {
   X, Type, ChevronDown, CheckCircle2,
   Trash2, Zap, ArrowRight, Clock,
-  Link2, Unlink, Info, Sparkles // Añadido Sparkles para feedback visual
+  Link2, Unlink, Info, Sparkles 
 } from 'lucide-react';
 
 interface StepConfigModalProps {
@@ -32,11 +31,7 @@ const getLocalDateString = (date: Date) => {
 export default function StepConfigModal({ steps: initialSteps, onSave, onClose }: StepConfigModalProps) {
   const [workflowSteps, setWorkflowSteps] = useState<any[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  
-  // ESTADO NUEVO: Controla la visibilidad del modal de ayuda
   const [showHelpModal, setShowHelpModal] = useState(false);
-
-  // MEJORA: Buffer de respaldo para no perder el texto manual del usuario
   const [paramBackups, setParamBackups] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -65,17 +60,12 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
     setWorkflowSteps(hydrated);
   }, [initialSteps]);
 
-  /**
-   * MEJORA: Aprendizaje Inteligente Filtrado
-   * Evita que el sistema aprenda archivos Base64 o datos pesados.
-   */
   const learnUserPreferences = async (steps: any[]) => {
     try {
       const preferences = steps.flatMap(step =>
         Object.entries(step.params)
           .filter(([key, val]) => {
             const k = key.toLowerCase();
-            // Filtramos explícitamente adjuntos y valores masivos para no saturar el contexto
             const isHeavyField = k.includes('attachment') || k.includes('file') || k.includes('content');
             const isBase64 = typeof val === 'string' && val.startsWith('data:');
             
@@ -129,21 +119,18 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
     setWorkflowSteps(prev => prev.filter((_, i) => i !== index));
   };
 
-  // MEJORA: Lógica de actualización con memoria de respaldo
   const updateStepParam = useCallback((stepIndex: number, paramKey: string, value: any) => {
     setWorkflowSteps(prev => {
       const currentStep = prev[stepIndex];
       const currentValue = currentStep?.params[paramKey] || '';
       const backupKey = `${stepIndex}-${paramKey}`;
 
-      // Si estamos conectando una variable dinámica, guardamos el texto manual actual
       if (typeof value === 'string' && value.includes('.output.')) {
         if (typeof currentValue === 'string' && !currentValue.includes('.output.') && currentValue !== '') {
           setParamBackups(pb => ({ ...pb, [backupKey]: currentValue }));
         }
       }
 
-      // Si estamos desconectando (valor vacío), restauramos el backup si existe
       let finalValue = value;
       if (finalValue === '' || finalValue === null) {
         if (paramBackups[backupKey]) {
@@ -167,7 +154,6 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
       const stepsToSave = workflowSteps.map(step => {
           const processedParams = { ...step.params };
           
-          // Procesamiento de fechas
           if (processedParams.start_time && processedParams.end_time) {
             const start = chrono.es.parseDate(processedParams.start_time);
             const end = chrono.es.parseDate(processedParams.end_time);
@@ -179,7 +165,6 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
 
           Object.keys(processedParams).forEach(key => {
               const val = processedParams[key];
-              // Si es una fecha y no es dinámica, la convertimos a ISO
               if (val && typeof val === 'string' && !val.includes('{{')) {
                 if (key.toLowerCase().includes('time') || key.toLowerCase().includes('date')) {
                     const parsed = chrono.es.parseDate(val);
@@ -190,7 +175,6 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
           return { ...step, params: processedParams };
       });
 
-      // Ejecutamos el aprendizaje y el guardado en paralelo
       await Promise.all([
         learnUserPreferences(stepsToSave),
         onSave(stepsToSave)
@@ -235,45 +219,43 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
     const isRequired = step.missing_params?.some((m: any) => m.key === paramKey);
     const previousSteps = workflowSteps.slice(0, stepIndex);
     
-    // MEJORA: Detección de Archivos Adjuntos
     const isAttachments = keyLower.includes('attachments') || keyLower.includes('files') || keyLower.includes('adjuntos');
     const isDateTime = keyLower.includes('time') || keyLower.includes('date');
     const isDynamic = typeof val === 'string' && val.includes('.output.');
     const readableToken = isDynamic ? getReadableToken(val, previousSteps) : null;
     const inputStatusClass = isRequired && !val ? styles.inputRequired : val ? styles.inputValid : '';
 
-    // 1. RENDER DE DATO VINCULADO (CHIP) - Mejorado con backup info
+    // 1. RENDER DE DATO VINCULADO (CHIP)
     if (isDynamic && readableToken) {
         const hasBackup = !!paramBackups[`${stepIndex}-${paramKey}`];
         return (
-            <div className={styles.dynamicChipWrapper}>
-                <div className={styles.dynamicChipIcon}><Sparkles size={14} className="text-purple-400" /></div>
-                <div className="flex flex-col flex-1 min-w-0">
-                    <span className="text-[10px] text-purple-300 font-bold uppercase tracking-wider">Conexión Inteligente Activa</span>
-                    <span className="text-sm font-semibold text-white truncate">
-                        {readableToken.title} <span className="text-gray-500 mx-1">/</span> {readableToken.subtitle}
-                    </span>
-                    {hasBackup && (
-                        <span className="text-[9px] text-gray-500 italic mt-0.5"></span>
-                    )}
+            <div className="mb-2">
+                <div className={styles.dynamicChipWrapper}>
+                    <div className={styles.dynamicChipIcon}><Sparkles size={14} className="text-purple-400" /></div>
+                    <div className="flex flex-col flex-1 min-w-0">
+                        <span className="text-[10px] text-purple-300 font-bold uppercase tracking-wider">Conexión Inteligente Activa</span>
+                        <span className="text-sm font-semibold text-white truncate">
+                            {readableToken.title} <span className="text-gray-500 mx-1">/</span> {readableToken.subtitle}
+                        </span>
+                    </div>
+                    <button onClick={() => updateStepParam(stepIndex, paramKey, '')} className={styles.dynamicChipRemove} title="Restaurar valor manual">
+                        <Unlink size={14} />
+                    </button>
                 </div>
-                <button onClick={() => updateStepParam(stepIndex, paramKey, '')} className={styles.dynamicChipRemove} title="Restaurar valor manual">
-                    <Unlink size={14} />
-                </button>
             </div>
         );
     }
 
-    // 2. RENDER DE SELECTOR DE VARIABLES (Modificado con Botón de Ayuda Apple Style)
+    // 2. RENDER DE SELECTOR DE VARIABLES (NUEVO DISEÑO MAC PILL)
     const variableSelector = previousSteps.length > 0 && !isAttachments && (
-      <div className={styles.variableSelectorContainer}>
-        {/* Contenedor Flex para separar el link del botón de ayuda */}
-        <div className={styles.helpRow}> 
-            
-            {/* Parte A: El selector funcional */}
-            <div className="flex items-center gap-1.5 text-[10px] text-gray-500 font-medium hover:text-purple-400 transition-colors cursor-pointer relative group">
-                <Link2 size={12} />
-                <span>Conectar dato de paso anterior...</span>
+      <div className={styles.helpRow}>
+          {/* BOTÓN PÚRPURA PRINCIPAL */}
+          <div className={styles.macConnectBtn} title="Vincular dato de paso anterior">
+                <div className={styles.macConnectLabel}>
+                    <Link2 size={12} strokeWidth={2.5} />
+                    <span>Conectar dato...</span>
+                </div>
+                
                 <select
                     className={styles.variableSelectOverlay}
                     value=""
@@ -282,28 +264,26 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
                     <option value="" disabled>Seleccionar origen de dato...</option>
                     {previousSteps.map((prev, pIdx) => (
                         <optgroup key={pIdx} label={`${pIdx + 1}. ${prev.display_title}`}>
-                            <option value={`{{step_${pIdx}.output.id}}`}>🔗 ID (Identificador)</option>
+                            <option value={`{{step_${pIdx}.output.id}}`}>⚡ ID (Identificador)</option>
                             <option value={`{{step_${pIdx}.output.url}}`}>🔗 URL (Enlace web)</option>
-                            <option value={`{{step_${pIdx}.output.text}}`}>🔗 Texto / Resumen</option>
+                            <option value={`{{step_${pIdx}.output.text}}`}>📝 Texto / Resumen</option>
                         </optgroup>
                     ))}
                 </select>
-            </div>
+          </div>
 
-            {/* Parte B: El Botón de Ayuda "Apple Disclaimer" */}
-            <button 
-                onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setShowHelpModal(true);
-                }}
-                className={styles.appleDisclaimerBtn}
-                title="Aprender sobre Chaining"
-            >
-                <Info size={10} className={styles.appleDisclaimerIcon}/>
-                <span>¿Cómo funciona?</span>
-            </button>
-         </div>
+          {/* BOTÓN DE AYUDA DISCRETO */}
+          <button 
+              onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setShowHelpModal(true);
+              }}
+              className={styles.appleDisclaimerBtn}
+          >
+              <Info size={11} strokeWidth={2}/>
+              <span>¿Cómo funciona?</span>
+          </button>
       </div>
     );
 
@@ -311,7 +291,6 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
     let inputComponent = null;
 
     if (isAttachments) {
-        // MEJORA: Apple Style Drag & Drop
         inputComponent = (
             <AppleDropZone
                 value={Array.isArray(val) ? val : []}
@@ -372,7 +351,7 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
     }
 
     return (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-1.5 mb-1">
             {inputComponent}
             {variableSelector}
         </div>
@@ -450,7 +429,6 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
         </div>
         </div>
 
-        {/* INTEGRACIÓN DEL SUB-MODAL DE AYUDA s*/}
         {showHelpModal && (
             <DataChainingHelpModal 
                 isOpen={true} 

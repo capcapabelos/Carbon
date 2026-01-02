@@ -488,6 +488,11 @@
   cursor: pointer;
   transition: all 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
   box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+  display: inline-flex;       /* Asegura que el flex interno funcione */
+  align-items: center;
+  justify-content: center;
+  min-width: 160px;          /* Evita que el botón cambie de ancho drásticamente al cambiar el texto */
+  gap: 8px;
 }
 
 .emptyActionBtn:hover {
@@ -514,10 +519,30 @@
   align-items: center;
   background: transparent;
   transition: background 0.3s;
+  user-select: none;
 }
 
 .historyHeader:hover {
   background: rgba(var(--primary-rgb), 0.02);
+}
+
+/* --- ESTAS SON LAS CLASES QUE TE FALTABAN --- */
+.historyBody {
+  display: grid;
+  grid-template-rows: 0fr; /* Altura inicial 0 */
+  transition: grid-template-rows 0.5s cubic-bezier(0.19, 1, 0.22, 1); /* Tu curva de animación Apple */
+  background: var(--color-background-main); /* Fondo interior sutilmente diferente */
+}
+
+.historyExpanded {
+  grid-template-rows: 1fr; /* Altura automática al expandir */
+  border-top: 1px solid var(--border-color-light); /* Línea separadora solo al abrir */
+}
+
+/* REGLA CRÍTICA: Necesaria para que el truco de grid funcione */
+.historyBody > div {
+  min-height: 0;
+  overflow: hidden;
 }
 
 .progressBarContainer {

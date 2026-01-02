@@ -3,12 +3,17 @@ import supabaseAdmin from '@/lib/db/client';
 import { getGmailOAuthClient } from '@/lib/google-auth';
 import { google } from 'googleapis';
 
+// Asegúrate de que estas variables estén en tu .env
+const GCP_PROJECT_ID = process.env.GCP_PROJECT_ID;
+const GMAIL_PUBSUB_TOPIC = process.env.GMAIL_PUBSUB_TOPIC;
+
 export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const code = searchParams.get('code');
     const userId: string | null = searchParams.get('state');
     const errorFromGoogle = searchParams.get('error');
 
+    // 1. Manejo de Errores de Google
     if (errorFromGoogle) {
         console.error('Gmail OAuth error from Google redirect:', errorFromGoogle);
         if (userId) {
@@ -32,20 +37,20 @@ export async function GET(request: Request) {
     try {
         const client = getGmailOAuthClient();
 
+        // 2. Intercambio de Code por Tokens
         const { tokens } = await client.getToken({
             code,
             redirect_uri: `${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/gmail/callback`
         });
 
-        let userEmail: string | null = null;
-        if (tokens.access_token) {
-            client.setCredentials(tokens);
-            const oauth2 = google.oauth2({ auth: client, version: 'v2' });
-            const userInfo = await oauth2.userinfo.get();
-            userEmail = userInfo.data.email || null;
-        }
+        client.setCredentials(tokens); // Configuramos el cliente inmediatamente
+        
+        // 3. Obtener info del usuario
+        const oauth2 = google.oauth2({ auth: client, version: 'v2' });
+        const userInfo = await oauth2.userinfo.get();
+        const userEmail = userInfo.data.email || null;
 
-        // 5. Guardar Credenciales en api_connections
+        // 4. Guardar Credenciales en DB
         await supabaseAdmin
             .from('api_connections')
             .upsert(
@@ -54,7 +59,7 @@ export async function GET(request: Request) {
                     service_type: 'gmail',
                     connection_status: 'connected',
                     access_token: tokens.access_token,
-                    refresh_token: tokens.refresh_token || null,
+                    refresh_token: tokens.refresh_token || null, // Importante: Google a veces no devuelve refresh_token si ya diste permisos antes
                     expires_at: tokens.expiry_date ? new Date(tokens.expiry_date).toISOString() : null,
                     profile_email: userEmail, 
                     updated_at: new Date().toISOString(),
@@ -62,37 +67,51 @@ export async function GET(request: Request) {
                 { onConflict: 'user_id,service_type' }
             );
 
-        // 🚀 5.5. VINCULAR CONTEXTO DE USUARIO (SOLUCIÓN AL ERROR PGRST116)
-        // Creamos la entrada en gmail_watch_channels para que el Worker pueda encontrar al usuario
-        if (userEmail) {
-            const { error: contextError } = await supabaseAdmin
-                .from('gmail_watch_channels')
-                .upsert({
-                    user_id: userId,
-                    email_address: userEmail,
-                    // Inicializamos con 1 o 0 si no tenemos el historyId real aún. 
-                    // El proceso 'watch' lo actualizará al valor correcto en segundos.
-                    history_id: '0', 
-                    last_updated: new Date().toISOString()
-                }, { onConflict: 'user_id' });
+        // ---------------------------------------------------------
+        // 🚀 CAMBIO CLAVE: EJECUTAR WATCH AQUÍ DIRECTAMENTE (INLINE)
+        // ---------------------------------------------------------
+        let historyId = '0';
+        
+        if (userEmail && tokens.access_token) {
+            try {
+                const gmail = google.gmail({ version: 'v1', auth: client }); // Usamos el cliente que YA tiene los tokens
+                const topicName = `projects/${GCP_PROJECT_ID}/topics/${GMAIL_PUBSUB_TOPIC}`;
+                
+                console.log(`[Gmail Callback] Initiating Watch for ${userEmail} on topic ${topicName}`);
 
-            if (contextError) {
-                console.error('Error linking Gmail user context:', contextError);
-                // No bloqueamos el flujo, pero lo logueamos para debug
-            } else {
-                console.log(`User context linked for ${userEmail}`);
+                const watchResponse = await gmail.users.watch({
+                    userId: 'me',
+                    requestBody: {
+                        topicName: topicName,
+                        labelIds: ['INBOX'],
+                    },
+                });
+
+                historyId = watchResponse.data.historyId || '0';
+                const expiration = watchResponse.data.expiration; // Capturamos la expiración real
+                
+                console.log(`[Gmail Callback] Watch successful. HistoryID: ${historyId}`);
+
+                // 5. Guardar el estado del Watch en DB
+                await supabaseAdmin
+                    .from('gmail_watch_channels')
+                    .upsert({
+                        user_id: userId,
+                        email_address: userEmail,
+                        history_id: historyId,
+                        expiration: expiration ? new Date(parseInt(expiration)).toISOString() : null,
+                        last_updated: new Date().toISOString(),
+                        watch_status: 'active'
+                    }, { onConflict: 'user_id' });
+
+            } catch (watchError: any) {
+                console.error('[Gmail Callback] Watch initialization failed:', watchError);
+                // No bloqueamos el redirect, pero logueamos el error. 
+                // El usuario quedará "Connected" pero sin "Watch" (se arreglará con el Cron diario).
             }
         }
 
-        // 6. DISPARAR LA SUSCRIPCIÓN DE WEBHOOK
-        fetch(`${process.env.NEXT_PUBLIC_BASE_URL}/api/integrations/gmail/webhooks/watch`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId: userId })
-        }).catch(watchError => {
-            console.error('Error initiating Gmail watch subscription (async):', watchError);
-        });
-
+        // 6. Redireccionar al éxito
         return NextResponse.redirect(new URL('/dashboard/settings?gmail_connected=true&tab=connections', request.url));
 
     } catch (error) {
@@ -111,5 +130,3 @@ export async function GET(request: Request) {
         return NextResponse.redirect(new URL(`/settings?error=${encodeURIComponent(errorMessage)}&tab=connections`, request.url));
     }
 }
-
-export async function POST() { return NextResponse.json({ message: 'Method not allowed' }, { status: 405 }); }

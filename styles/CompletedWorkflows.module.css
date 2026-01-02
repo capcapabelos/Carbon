@@ -10,24 +10,23 @@
 .historyCard {
   background: var(--card-bg-light);
   border: 1px solid var(--border-color-light);
-  border-radius: 10px;
+  border-radius: 12px;
   overflow: hidden;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .historyCard:hover {
   border-color: var(--primary);
-  /* Sutil tinte del color primario al fondo */
-  background: linear-gradient(0deg, rgba(var(--primary-rgb), 0.02), rgba(var(--primary-rgb), 0.02)), var(--card-bg-light);
+  background: linear-gradient(0deg, rgba(66, 165, 245, 0.02), rgba(66, 165, 245, 0.02)), var(--card-bg-light);
 }
 
 .cardExpanded {
   border-color: var(--border-color-dark);
-  box-shadow: var(--shadow-default);
+  box-shadow: 0 4px 20px -5px rgba(0, 0, 0, 0.1);
 }
 
 .cardHeader {
-  padding: 0.85rem 1.25rem;
+  padding: 1rem 1.25rem;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -41,21 +40,20 @@
   gap: 1rem;
 }
 
-/* Colores de estado usando variables globales */
 .statusIconSuccess { color: var(--color-success); display: flex; align-items: center; }
 .statusIconError { color: var(--color-danger); display: flex; align-items: center; }
 
 .workflowTitle {
-  font-size: 0.8rem;
+  font-size: 0.85rem;
   font-weight: 600;
   color: var(--text-color-primary);
 }
 
 .workflowId {
-    font-family: 'SFMono-Regular', Consolas, monospace;
-    font-size: 0.65rem;
-    color: var(--text-color-secondary);
-    letter-spacing: 0.02em;
+  font-family: 'SFMono-Regular', Consolas, monospace;
+  font-size: 0.65rem;
+  color: var(--text-color-secondary);
+  opacity: 0.6;
 }
 
 .headerMeta {
@@ -71,41 +69,48 @@
 }
 
 .chevron {
-    transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    opacity: 0.5;
-    color: var(--text-color-secondary);
+  transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+  opacity: 0.5;
+  color: var(--text-color-secondary);
 }
 
 .chevronOpen {
-    transform: rotate(180deg);
+  transform: rotate(180deg);
+  opacity: 1;
+  color: var(--primary);
 }
 
-/* COLAPSABLE ANIMATION */
+/* --- ANIMACIÓN CLAVE: COLAPSO INTELIGENTE --- */
 .collapsibleBody {
-    display: grid;
-    grid-template-rows: 0fr;
-    transition: grid-template-rows 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+  display: grid;
+  grid-template-rows: 0fr; /* Estado inicial cerrado */
+  transition: grid-template-rows 0.35s cubic-bezier(0.4, 0, 0.2, 1), 
+              opacity 0.25s ease;
+  opacity: 0;
 }
 
 .isExpanded {
-    grid-template-rows: 1fr;
+  grid-template-rows: 1fr; /* Estado expandido */
+  opacity: 1;
 }
 
 .cardBody {
-    overflow: hidden;
-    padding: 0 1.25rem 1.25rem 1.25rem;
+  min-height: 0; /* Crucial para que el grid colapse correctamente */
+  overflow: hidden;
+  padding: 0 1.25rem 1.25rem 1.25rem;
 }
 
+/* SECCIÓN INTERNA */
 .reasoningSection {
   padding: 1rem;
-  background: var(--color-background-main); /* Fondo dinámico */
-  border-radius: 8px;
+  background: var(--color-background-main);
+  border-radius: 10px;
   margin-bottom: 1.25rem;
   border: 1px solid var(--border-color-light);
 }
 
 .reasoningText {
-  font-size: 0.75rem;
+  font-size: 0.78rem;
   line-height: 1.6;
   color: var(--text-color-secondary);
   margin: 0;
@@ -114,7 +119,7 @@
 .sectionTitle {
   font-size: 0.65rem;
   text-transform: uppercase;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   color: var(--text-color-primary);
   font-weight: 700;
 }
@@ -122,38 +127,36 @@
 .stepsLog {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.6rem;
 }
 
-/* ESTILO DE LOGS "TIPO TERMINAL" ADAPTABLE */
 .logItem {
   display: flex;
   gap: 0.75rem;
-  padding: 0.75rem;
-  /* Fondo que contrasta ligeramente con la tarjeta en ambos modos */
+  padding: 0.85rem;
   background: var(--color-background-main); 
-  border-radius: 6px;
+  border-radius: 8px;
   border: 1px solid var(--border-color-light);
-  border-left: 3px solid var(--border-color-dark);
-  transition: border-color 0.2s;
+  border-left: 3px solid var(--border-color-light);
+  transition: all 0.2s ease;
 }
 
 .logItem:hover {
-    border-left-color: var(--primary);
+  border-left-color: var(--primary);
+  transform: translateX(2px);
 }
 
 .logLineNumber {
   font-family: monospace;
   font-size: 0.65rem;
   color: var(--text-color-secondary);
-  opacity: 0.5;
-  user-select: none;
+  opacity: 0.4;
   padding-top: 2px;
 }
 
 .logContent {
   flex: 1;
-  min-width: 0; /* Para evitar desbordamientos de texto */
+  min-width: 0;
 }
 
 .actionName {
@@ -161,7 +164,6 @@
   font-weight: 700;
   text-transform: uppercase;
   color: var(--text-color-primary);
-  letter-spacing: 0.05em;
 }
 
 .attemptsBadge {
@@ -170,7 +172,6 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  font-family: monospace;
 }
 
 .statusSuccess { font-size: 0.65rem; color: var(--color-success); font-weight: 700; text-transform: uppercase; }
@@ -179,8 +180,9 @@
 .detailText {
   font-size: 0.75rem;
   color: var(--text-color-secondary);
-  margin-top: 6px;
+  margin-top: 8px;
   font-family: 'SFMono-Regular', Consolas, monospace;
   line-height: 1.5;
-  word-break: break-all;
+  word-break: break-word;
+  opacity: 0.85;
 }

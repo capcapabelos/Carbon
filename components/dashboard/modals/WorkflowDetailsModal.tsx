@@ -2,8 +2,8 @@
 
 import React, { useEffect, useState } from 'react';
 import { 
-  X, Calendar, Hash, BrainCircuit, 
-  Activity, Copy, Check, Clock 
+  X, Calendar, Hash, Zap, // <--- Nuevo icono Zap
+  Activity, Copy, Check, ChevronRight, Layers 
 } from 'lucide-react';
 import styles from '@/styles/WorkflowDetailsModal.module.css';
 import { toast } from "sonner";
@@ -31,7 +31,6 @@ interface WorkflowDetailsModalProps {
 export default function WorkflowDetailsModal({ isOpen, onClose, workflow }: WorkflowDetailsModalProps) {
   const [copied, setCopied] = useState(false);
 
-  // Cerrar con tecla Escape
   useEffect(() => {
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -40,7 +39,6 @@ export default function WorkflowDetailsModal({ isOpen, onClose, workflow }: Work
     return () => window.removeEventListener('keydown', handleEsc);
   }, [isOpen, onClose]);
 
-  // Evitar scroll del body cuando el modal está abierto
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = 'hidden';
@@ -55,131 +53,126 @@ export default function WorkflowDetailsModal({ isOpen, onClose, workflow }: Work
   const handleCopyId = () => {
     navigator.clipboard.writeText(workflow.id);
     setCopied(true);
-    toast.success("ID copiado al portapapeles");
+    toast.success("ID copiado");
     setTimeout(() => setCopied(false), 2000);
   };
 
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleString('es-ES', {
-      day: '2-digit', month: 'long', year: 'numeric',
+      day: 'numeric', month: 'short', year: 'numeric',
       hour: '2-digit', minute: '2-digit'
     });
+  };
+
+  // Usamos clases helper para colorear los estados basándonos en tus variables
+  const getStatusClass = (status: string) => {
+    switch(status) {
+      case 'completed': return styles.statusSuccess;
+      case 'processing': return styles.statusProcessing;
+      default: return styles.statusPending;
+    }
   };
 
   return (
     <div className={styles.overlay} onClick={onClose}>
       <div 
-        className={styles.modal} 
+        className={styles.window} 
         onClick={(e) => e.stopPropagation()}
       >
-        {/* HEADER */}
-        <div className={styles.header}>
-          <div className="flex items-center gap-3">
-            <div className={styles.iconWrapper}>
-              <BrainCircuit size={20} />
-            </div>
-            <div>
-              <h2 className={styles.title}>Detalles de Estrategia</h2>
-              <p className={styles.subtitle}>Información técnica y metadatos</p>
-            </div>
+        {/* WINDOW HEADER */}
+        <div className={styles.titleBar}>
+          <div className={styles.windowControls}>
+            <button onClick={onClose} className={styles.closeButton} aria-label="Cerrar">
+              <X size={14} />
+            </button>
           </div>
-          <button onClick={onClose} className={styles.closeBtn}>
-            <X size={18} />
-          </button>
+          <span className={styles.windowTitle}>Detalles de Estrategia</span>
+          <div className={styles.windowActions} />
         </div>
 
-        {/* BODY */}
-        <div className={styles.body}>
+        {/* SCROLLABLE CONTENT */}
+        <div className={styles.content}>
           
-          {/* Título Principal del Workflow */}
-          <div className="mb-6">
-             <label className={styles.label}>Nombre del Flujo</label>
-             <h1 className="text-xl font-semibold text-[var(--text-color-primary)] leading-tight">
-               {workflow.title}
-             </h1>
+          {/* HERO SECTION */}
+          <div className={styles.heroSection}>
+            <div className={styles.iconContainer}>
+              {/* Usamos ZAP como pediste */}
+              <Zap size={32} strokeWidth={1.5} fill="currentColor" className="opacity-90" />
+            </div>
+            <div className="flex flex-col gap-2 items-center text-center">
+              <h1 className={styles.mainTitle}>{workflow.title}</h1>
+              <div className="flex items-center gap-2">
+                <span className={`${styles.statusBadge} ${getStatusClass(workflow.status)}`}>
+                  {workflow.status.replace('_', ' ')}
+                </span>
+                <span className={styles.dateLabel}>{formatDate(workflow.created_at)}</span>
+              </div>
+            </div>
           </div>
 
-          {/* Grid de Metadatos (ID, Fecha, Estado) */}
-          <div className={styles.metaGrid}>
+          {/* BENTO GRID */}
+          <div className={styles.bentoGrid}>
             
-            {/* ID con Copiar */}
-            <div className={styles.metaCard}>
-              <div className="flex items-center gap-2 mb-1">
-                <Hash size={14} className="text-[var(--primary)]" />
-                <span className={styles.label}>Workflow ID</span>
+            {/* Card ID */}
+            <div className={styles.card} onClick={handleCopyId}>
+              <div className={styles.cardHeader}>
+                <Hash size={14} className="text-[var(--text-color-secondary)] opacity-70" />
+                <span className={styles.cardLabel}>Identificador</span>
               </div>
-              <div className="flex items-center justify-between group cursor-pointer" onClick={handleCopyId}>
-                <code className={styles.codeText}>{workflow.id}</code>
-                <div className="text-[var(--text-color-secondary)] opacity-0 group-hover:opacity-100 transition-opacity">
-                  {copied ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} />}
+              <div className="flex items-center justify-between mt-2">
+                <code className={styles.idCode}>{workflow.id}</code>
+                <div className={`transition-all duration-300 ${copied ? 'text-[var(--color-success)] scale-110' : 'text-[var(--text-color-secondary)]'}`}>
+                  {copied ? <Check size={16} /> : <Copy size={16} />}
                 </div>
               </div>
             </div>
 
-            {/* Fecha */}
-            <div className={styles.metaCard}>
-              <div className="flex items-center gap-2 mb-1">
-                <Calendar size={14} className="text-[var(--primary)]" />
-                <span className={styles.label}>Fecha de Creación</span>
+            {/* Card Pasos */}
+            <div className={styles.card}>
+              <div className={styles.cardHeader}>
+                <Layers size={14} className="text-[var(--text-color-secondary)] opacity-70" />
+                <span className={styles.cardLabel}>Pasos Totales</span>
               </div>
-              <p className={styles.valueText}>{formatDate(workflow.created_at)}</p>
-            </div>
-
-            {/* Estado */}
-            <div className={styles.metaCard}>
-              <div className="flex items-center gap-2 mb-1">
-                <Activity size={14} className="text-[var(--primary)]" />
-                <span className={styles.label}>Estado Actual</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full ${
-                  workflow.status === 'completed' ? 'bg-emerald-500' : 
-                  workflow.status === 'processing' ? 'bg-blue-500 animate-pulse' : 
-                  'bg-amber-500'
-                }`} />
-                <p className={`${styles.valueText} ${styles.capitalize}`}>
-                  {workflow.status.replace('_', ' ')}
-                </p>
+              <div className="mt-2 text-2xl font-bold text-[var(--text-color-primary)]">
+                {workflow.steps?.length || 0}
               </div>
             </div>
           </div>
 
-          {/* Análisis IA */}
+          {/* ANÁLISIS IA */}
           <div className={styles.section}>
-            <div className="flex items-center gap-2 mb-3">
-              <BrainCircuit size={16} className="text-[var(--primary)]" />
-              <h3 className={styles.sectionTitle}>Análisis de Inteligencia Artificial</h3>
-            </div>
-            <div className={styles.reasoningBox}>
-              <p className={styles.reasoningText}>
+            <h3 className={styles.sectionHeader}>Análisis de IA</h3>
+            <div className={styles.notePaper}>
+              <p className={styles.textBody}>
                 {workflow.reasoning}
               </p>
             </div>
           </div>
 
-          {/* Resumen de Pasos (Opcional, visualmente atractivo) */}
+          {/* LISTA DE PASOS */}
           {workflow.steps && workflow.steps.length > 0 && (
             <div className={styles.section}>
-              <div className="flex items-center gap-2 mb-3">
-                <Clock size={16} className="text-[var(--text-color-secondary)]" />
-                <h3 className={styles.sectionTitle}>Secuencia ({workflow.steps.length} pasos)</h3>
-              </div>
-              <div className="flex flex-wrap gap-2">
+              <h3 className={styles.sectionHeader}>Secuencia de Ejecución</h3>
+              <div className={styles.listGroup}>
                 {workflow.steps.map((step, idx) => (
-                  <span key={idx} className={styles.stepBadge}>
-                    <span className="opacity-50 mr-1">{idx + 1}.</span> {step.display_title}
-                  </span>
+                  <div key={idx} className={styles.listItem}>
+                    <div className={styles.stepIndex}>{idx + 1}</div>
+                    <div className="flex-1 min-w-0">
+                      <p className={styles.stepTitle}>{step.display_title}</p>
+                      <p className={styles.stepSubtitle}>{step.technical_action}</p>
+                    </div>
+                    <ChevronRight size={14} className="text-[var(--text-color-secondary)] opacity-50" />
+                  </div>
                 ))}
               </div>
             </div>
           )}
-
         </div>
-
+        
         {/* FOOTER */}
         <div className={styles.footer}>
-          <button onClick={onClose} className={styles.btnSecondary}>
-            Cerrar
+          <button onClick={onClose} className={styles.primaryButton}>
+            Hecho
           </button>
         </div>
       </div>
