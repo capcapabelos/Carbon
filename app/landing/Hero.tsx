@@ -104,7 +104,7 @@ export default function NewHero() {
       
       <div className="hero-banner-container">
         <img 
-            src="/images/ciro-space.png"  
+            src="/images/ciro-space.webp"  
             alt="Storely AI Space Background" 
             className="hero-banner-img" 
         />
