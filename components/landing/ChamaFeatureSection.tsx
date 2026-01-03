@@ -40,7 +40,7 @@ export default function ChamaFeatureSection() {
           position: 'relative',
         }}
       >
-        Built for the future.
+        Built for the present.
       </h2>
 
       {/* 🔝 CARD PRINCIPAL - Presentando a Thalia */}

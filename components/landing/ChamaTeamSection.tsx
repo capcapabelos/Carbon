@@ -37,7 +37,7 @@ const chamas = [
     name: 'Ciro',
     role: '',
     description: '',
-    video: '/avatars/ciro.mp4',
+    video: '/blue-camaleon-hero.mp4',
     poster: '/posters/ciro.jpg',
   },
   {
