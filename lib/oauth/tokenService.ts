@@ -1,7 +1,6 @@
 // lib/oauth/tokenService.ts
 
-// 🚨 CAMBIO IMPORTANTE: Usamos el cliente ADMIN (Service Role)
-// Asegúrate de que este import apunte a tu cliente configurado con process.env.SUPABASE_SERVICE_ROLE_KEY
+// Usamos el cliente ADMIN para saltar RLS (Seguridad)
 import supabaseAdmin from '@/lib/db/client'; 
 import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken';
 
@@ -24,22 +23,28 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
     
     try {
         // 1. Obtener la conexión usando ADMIN (saltando RLS)
+        // ❌ CORREGIDO: Quitamos 'id' del select porque no existe en tu tabla
         const { data: connection, error: fetchError } = await supabaseAdmin
             .from('api_connections')
-            .select('id, access_token, refresh_token, expires_at')
+            .select('access_token, refresh_token, expires_at') 
             .eq('user_id', userId)
             .eq('service_type', serviceType)
             .maybeSingle();
 
-        if (fetchError || !connection) {
-            console.error(`${logPrefix} Connection not found (Admin check). Error:`, fetchError);
+        if (fetchError) {
+            console.error(`${logPrefix} DB Error (Admin check):`, fetchError);
+            return { accessToken: null, error: `Database error: ${fetchError.message}` };
+        }
+
+        if (!connection) {
+            console.warn(`${logPrefix} Connection not found.`);
             return { accessToken: null, error: `Connection not found for ${serviceType}.` };
         }
 
         const { access_token, refresh_token, expires_at } = connection;
 
         if (!refresh_token) {
-            // Si no hay refresh token, no podemos hacer nada automático
+            // Si no hay refresh token, el usuario debe reconectar
             throw new Error("re-authentication_required: No refresh token available.");
         }
 
@@ -60,7 +65,7 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
             newRefreshToken 
         } = await refreshAccessToken(serviceType, refresh_token);
 
-        // 4. Actualizar Base de Datos con los nuevos valores (Usando Admin)
+        // 4. Actualizar Base de Datos con los nuevos valores
         const updatePayload: any = {
             access_token: newAccessToken,
             expires_at: newExpiresAt.toISOString(),
@@ -74,10 +79,12 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
             updatePayload.refresh_token = newRefreshToken;
         }
 
+        // ❌ CORREGIDO: Actualizamos usando la clave compuesta (user_id + service_type) en lugar de 'id'
         const { error: updateError } = await supabaseAdmin
             .from('api_connections')
             .update(updatePayload)
-            .eq('id', connection.id);
+            .eq('user_id', userId)
+            .eq('service_type', serviceType);
 
         if (updateError) {
             console.error(`${logPrefix} Failed to persist new tokens to DB:`, updateError);
@@ -105,7 +112,7 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
             errorData.refresh_token = null;
         }
 
-        // Usamos Admin también para registrar el error
+        // Log de error en DB (también corregido para usar clave compuesta)
         const { error: dbLogError } = await supabaseAdmin
             .from('api_connections')
             .update(errorData)
@@ -128,7 +135,6 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
  */
 export async function getBotTokenForWorkspace(workspaceId: string, serviceType: string = 'slack'): Promise<BotTokenResult> {
     try {
-        // Usamos Admin aquí también
         const { data: tokens, error: fetchError } = await supabaseAdmin
             .from('api_connections')
             .select('access_token')
