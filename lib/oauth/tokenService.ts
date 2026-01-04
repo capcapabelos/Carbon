@@ -1,5 +1,8 @@
 // lib/oauth/tokenService.ts
-import { supabase } from '@/lib/token-db'; 
+
+// 🚨 CAMBIO IMPORTANTE: Usamos el cliente ADMIN (Service Role)
+// Asegúrate de que este import apunte a tu cliente configurado con process.env.SUPABASE_SERVICE_ROLE_KEY
+import supabaseAdmin from '@/lib/db/client'; 
 import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken';
 
 type TokenResult = {
@@ -20,8 +23,8 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
     const logPrefix = `[TokenService] [${userId}:${serviceType}]`;
     
     try {
-        // 1. Obtener la conexión actual desde Supabase
-        const { data: connection, error: fetchError } = await supabase
+        // 1. Obtener la conexión usando ADMIN (saltando RLS)
+        const { data: connection, error: fetchError } = await supabaseAdmin
             .from('api_connections')
             .select('id, access_token, refresh_token, expires_at')
             .eq('user_id', userId)
@@ -29,13 +32,14 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
             .maybeSingle();
 
         if (fetchError || !connection) {
-            console.error(`${logPrefix} Connection not found.`);
+            console.error(`${logPrefix} Connection not found (Admin check). Error:`, fetchError);
             return { accessToken: null, error: `Connection not found for ${serviceType}.` };
         }
 
         const { access_token, refresh_token, expires_at } = connection;
 
         if (!refresh_token) {
+            // Si no hay refresh token, no podemos hacer nada automático
             throw new Error("re-authentication_required: No refresh token available.");
         }
 
@@ -56,7 +60,7 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
             newRefreshToken 
         } = await refreshAccessToken(serviceType, refresh_token);
 
-        // 4. Actualizar Base de Datos con los nuevos valores
+        // 4. Actualizar Base de Datos con los nuevos valores (Usando Admin)
         const updatePayload: any = {
             access_token: newAccessToken,
             expires_at: newExpiresAt.toISOString(),
@@ -70,7 +74,7 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
             updatePayload.refresh_token = newRefreshToken;
         }
 
-        const { error: updateError } = await supabase
+        const { error: updateError } = await supabaseAdmin
             .from('api_connections')
             .update(updatePayload)
             .eq('id', connection.id);
@@ -101,8 +105,8 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
             errorData.refresh_token = null;
         }
 
-        // CORRECCIÓN LÍNEA 112: Manejo de error sin .catch() incompatible
-        const { error: dbLogError } = await supabase
+        // Usamos Admin también para registrar el error
+        const { error: dbLogError } = await supabaseAdmin
             .from('api_connections')
             .update(errorData)
             .eq('user_id', userId)
@@ -124,7 +128,8 @@ export async function getAccessTokenForService(userId: string, serviceType: stri
  */
 export async function getBotTokenForWorkspace(workspaceId: string, serviceType: string = 'slack'): Promise<BotTokenResult> {
     try {
-        const { data: tokens, error: fetchError } = await supabase
+        // Usamos Admin aquí también
+        const { data: tokens, error: fetchError } = await supabaseAdmin
             .from('api_connections')
             .select('access_token')
             .eq('slack_workspace_id', workspaceId)

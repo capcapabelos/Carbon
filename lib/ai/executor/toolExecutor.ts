@@ -182,8 +182,6 @@ export async function executeToolDirectly(functionName: string, rawArgs: any, us
             // --- REDES SOCIALES ---
             case "createInstagramPost":
             case "createFacebookPagePost":
-            case "createLinkedInPost":
-            case "linkedInSender":
             case "xPostGenerator":
                 toolResult = await callInternalIntegrationApi(`/api/integrations/${functionName.toLowerCase().includes('instagram') ? 'instagram' : functionName.toLowerCase().includes('facebook') ? 'facebook' : 'social'}/${functionName.replace('create', '').replace('Generator', '').toLowerCase()}`, userId, 'POST', functionArgs);
                 break;
