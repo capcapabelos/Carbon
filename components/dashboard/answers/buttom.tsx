@@ -3,7 +3,7 @@
 import { motion, AnimatePresence } from 'framer-motion';
 import { useState, useEffect, useCallback } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
-import { useRouter } from 'next/navigation'; // Hook para la redirección
+import { useRouter } from 'next/navigation'; 
 import styles from '@/styles/modals/GenericModal.module.css';
 import { useUser } from '@clerk/nextjs';
 
@@ -30,13 +30,13 @@ const API_URL = '/api/daily-question';
 export default function FloatingButton() {
     const { darkMode } = useDarkMode();
     const { user, isLoaded } = useUser();
-    const router = useRouter(); // Inicializamos el router
+    const router = useRouter(); 
     
     const [questionsLeft, setQuestionsLeft] = useState(0);
     const [questionsStack, setQuestionsStack] = useState<string[]>([]);
     const [currentQuestion, setCurrentQuestion] = useState<string | null>(null);
     const [isCardVisible, setIsCardVisible] = useState(false);
-    const [isInCooldown, setIsInCooldown] = useState(false); // Estado para cooldown visual
+    const [isInCooldown, setIsInCooldown] = useState(false); 
     const [currentCardComponent, setCurrentCardComponent] = useState<CardComponentType | null>(null);
 
     const primaryPurple = '#5C2D91';
@@ -51,7 +51,6 @@ export default function FloatingButton() {
             
             const data = await response.json();
 
-            // Seteamos si está en cooldown basado en la respuesta stackable del backend
             setIsInCooldown(!!data.cooldown);
 
             if (data.questions && data.questions.length > 0) {
@@ -127,7 +126,7 @@ export default function FloatingButton() {
         } else {
             setCurrentQuestion(null);
             setIsCardVisible(false);
-            fetchQuestions(); // Actualizar estado para activar cooldown si ya no hay más
+            fetchQuestions(); 
         }
     };
 
@@ -137,7 +136,6 @@ export default function FloatingButton() {
         } else if (questionsLeft > 0) {
             setIsCardVisible(true); 
         } else {
-            // REDIRECCIÓN: Si no hay preguntas, enviamos a la página de status
             router.push('/dashboard/daily-status');
         }
     };
@@ -154,7 +152,7 @@ export default function FloatingButton() {
                 style={{
                     position: 'fixed',
                     bottom: '2rem',
-                    right: '2rem',
+                    left: '5rem', // Aumentado de 2rem a 5rem para traerlo más al centro
                     background: isInCooldown ? '#2a2a2a' : primaryPurple,
                     color: textColorLight,
                     borderRadius: '50%',
@@ -190,7 +188,7 @@ export default function FloatingButton() {
                         style={{
                             position: 'absolute',
                             top: '-5px',
-                            left: '-5px',
+                            right: '-5px', // CAMBIADO: De left a right para que no se salga de la pantalla
                             background: '#FF5722',
                             color: '#fff',
                             borderRadius: '50%',

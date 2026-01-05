@@ -1,15 +1,12 @@
 /**
- * Opportunity Evaluator Worker (The Brain 2.1)
- * El "Sensor" del sistema: Detecta señales y despierta al Orquestador vía Batching.
- * Migrado a: Gemini 2.0 Flash SDK (2025) con Logs de Auditoría.
+ * Opportunity Evaluator Worker (The Brain 2.4 - Volume Trigger Edition)
+ * Estrategia: "Silent Accumulator".
+ * Solo despierta al Orquestador cuando se alcanza una masa crítica de 5 señales pendientes.
  */
 
 import { Worker, Job } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
-import {
-  QUEUE_NAMES,
-  getOrchestratorQueue
-} from '@/lib/queues/definitions';
+import { QUEUE_NAMES, getOrchestratorQueue } from '@/lib/queues/definitions';
 import { workerLogger } from '@/lib/logger';
 import supabaseAdmin from '@/lib/db/client';
 import { GoogleGenerativeAI } from "@google/generative-ai";
@@ -20,7 +17,7 @@ const model = genAI.getGenerativeModel({
   model: "gemini-2.0-flash",
   generationConfig: {
     responseMimeType: "application/json",
-    temperature: 0.2,
+    temperature: 0.1, 
   }
 });
 
@@ -31,90 +28,81 @@ interface OpportunityJobData {
   content: string;
 }
 
+// Mantenemos el PROMPT basado en Principios (Funcionaba bien)
 const BRAIN_SYSTEM_PROMPT = `
-ROLE: Advanced Technical Signal Extractor.
-TASK: Parse input into a high-fidelity execution payload.
+ROLE: Senior Data Engineer & Intent Extraction Specialist.
+OBJECTIVE: Distill raw unstructured text into High-Fidelity Business Signals.
 
-CRITICAL RULE: 
-- Never summarize technical IDs, URLs, or specific values. 
-- If the input contains multiple distinct actionable tasks, capture them all within the 'payload.sub_tasks' array to maintain atomicity without creating duplicate rows.
+CORE DIRECTIVES:
+1. **SEMANTIC ENTITY CANONICALIZATION**: 
+   - Detect and extract business entities. 
+   - **CRITICAL**: Strictly correct spelling errors/typos to match standard industry terminology within the payload.
+
+2. **OPERATIONAL RELEVANCE FILTER**:
+   - **Transaction vs. Notification**: Distinguish Active State Changes vs Passive Info.
+   - **Passive Info** -> Classify as LOW RELEVANCE.
+   - **Active Transaction** -> Classify as HIGH RELEVANCE.
+
+3. **INTENT ATOMICITY**:
+   - Extract the single most critical verb.
 
 OUTPUT SCHEMA (JSON):
 {
-  "category": "EXECUTION_COMMAND",
-  "signal_strength": 1-10,
-  "reason": "Detailed justification of why this is relevant",
-  "suggested_action": "Natural language command",
+  "category": "EXECUTION_COMMAND" | "INFORMATION" | "NOISE",
+  "signal_strength": 1-10, 
+  "reason": "Brief technical justification.",
+  "suggested_action": "Concise imperative action title.",
   "payload": {
-    "intent": "PRIMARY_VERB",
-    "technical_params": { "key": "value" },
-    "sub_tasks": [], // Aquí guardamos la "complejidad" sin ensuciar la DB
-    "urgency": "low|high"
+    "intent": "Standardized Verb",
+    "entities": { "key": "canonical_value" },
+    "urgency": "low" | "medium" | "high"
   }
 }
 `;
+
+// CONFIGURACIÓN DEL TRIGGER
+const BATCH_THRESHOLD = 5; // <--- EL NÚMERO MÁGICO
 
 async function evaluateOpportunity(job: Job<OpportunityJobData>): Promise<void> {
   const { userId, sourceTable, sourceId, content } = job.data;
 
   try {
-    workerLogger.info({ sourceId, userId }, '🧠 [DEBUG] Sensor iniciando análisis con Gemini 2.0 Flash...');
+    workerLogger.info({ sourceId, userId }, '🧠 [SENSOR] Iniciando análisis de señal...');
 
-    // 1. Obtener Perfil Vital para contexto
-    const { data: businessProfile, error: profileError } = await supabaseAdmin
+    // 1. Contexto de Negocio
+    const { data: businessProfile } = await supabaseAdmin
       .from('business_profiles_summary')
-      .select('core_identity, active_context, operational_rules')
+      .select('core_identity, active_context')
       .eq('user_id', userId)
       .single();
 
-    if (profileError) {
-      workerLogger.warn({ userId, profileError }, '⚠️ [DEBUG] No se encontró perfil de negocio o hubo un error.');
-    }
+    const context = businessProfile 
+      ? `BUSINESS CONTEXT:\n${businessProfile.core_identity}\nACTIVE CONTEXT: ${businessProfile.active_context}` 
+      : 'CONTEXT: General Business Operations';
 
-    const businessContext = businessProfile
-      ? `CONTEXTO ACTUAL DEL NEGOCIO:\n${businessProfile.core_identity}`
-      : 'Sin contexto previo.';
-
-    // 2. Triage con Gemini 2.0 Flash
-    workerLogger.info({ sourceId }, '📡 [DEBUG] Enviando prompt a Gemini...');
-    
+    // 2. Análisis Gemini
     const result = await model.generateContent({
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            { text: `${BRAIN_SYSTEM_PROMPT}\n\n${businessContext}\n\nFUENTE: ${sourceTable}\nCONTENIDO:\n${content}` }
-          ],
-        },
-      ],
+      contents: [{
+        role: 'user',
+        parts: [{ text: `${BRAIN_SYSTEM_PROMPT}\n\n${context}\n\nSOURCE METADATA: ${sourceTable}\nRAW CONTENT:\n${content}` }]
+      }],
     });
-
-    const responseText = result.response.text();
-    
-    // LOG CRÍTICO: Ver qué respondió la IA exactamente
-    workerLogger.info({ sourceId, responseText }, '🤖 [DEBUG] Respuesta RAW de Gemini recibida');
 
     let analysis;
     try {
-        analysis = JSON.parse(responseText || '{}');
-    } catch (parseError) {
-        workerLogger.error({ sourceId, responseText }, '❌ [DEBUG] Error parseando JSON de Gemini');
+        analysis = JSON.parse(result.response.text() || '{}');
+    } catch (e) {
+        workerLogger.error({ sourceId }, '❌ [SENSOR] Error JSON Gemini');
         return;
     }
 
-    // Filtro permisivo (> 3)
-    if (analysis.category === 'RUIDO' || analysis.signal_strength <= 3) {
-      workerLogger.info({ 
-        sourceId, 
-        cat: analysis.category, 
-        strength: analysis.signal_strength 
-      }, '🧹 [DEBUG] Señal filtrada por ser RUIDO o baja intensidad.');
+    // 3. Filtrado de Ruido (Hard Filter)
+    if (analysis.category === 'NOISE' || analysis.signal_strength < 4) {
+      workerLogger.info({ sourceId }, '🧹 [SENSOR] Descartado (Ruido).');
       return;
     }
 
-    // 3. PERSISTENCIA EN business_signals
-    workerLogger.info({ sourceId }, '💾 [DEBUG] Intentando persistir señal en Supabase...');
-    
+    // 4. Persistencia
     const { error: persistError } = await supabaseAdmin.from('business_signals').upsert({
       user_id: userId,
       source_table: sourceTable,
@@ -124,72 +112,63 @@ async function evaluateOpportunity(job: Job<OpportunityJobData>): Promise<void> 
       reason: analysis.reason,
       suggested_action: analysis.suggested_action,
       payload: analysis.payload,
-      created_at: new Date().toISOString()
-    }, {
-      onConflict: 'user_id, source_table, source_id'
-    });
+      created_at: new Date().toISOString(),
+      status: 'pending' 
+    }, { onConflict: 'user_id, source_table, source_id' });
 
-    if (persistError) {
-        workerLogger.error({ sourceId, persistError }, '❌ [DEBUG] Error de base de datos al guardar señal');
-        if (persistError.code === '23505') {
-            workerLogger.warn({ sourceId }, '⚠️ Conflicto 23505 detectado, saltando.');
-            return;
-        }
-        throw persistError;
-    }
+    if (persistError && persistError.code !== '23505') throw persistError;
 
-    workerLogger.info({ sourceId, cat: analysis.category }, '📡 ✅ Signal Persisted Successfully');
+    workerLogger.info({ sourceId }, '💎 [SENSOR] Señal guardada.');
 
-    // 4. DISPARO DEL ORQUESTADOR
-    if (analysis.signal_strength >= 5 || analysis.payload?.is_contextual_link) {
+    // 5. LÓGICA DE DISPARO POR VOLUMEN (BATCH TRIGGER)
+    // Consultamos cuántas señales PENDIENTES hay en total para este usuario.
+    const { count, error: countError } = await supabaseAdmin
+      .from('business_signals')
+      .select('*', { count: 'exact', head: true }) // head: true es mucho más rápido, solo cuenta
+      .eq('user_id', userId)
+      .eq('status', 'pending');
+
+    if (countError) throw countError;
+
+    const pendingCount = count || 0;
+
+    if (pendingCount >= BATCH_THRESHOLD) {
+      // HEMOS ALCANZADO LA MASA CRÍTICA
+      workerLogger.info({ userId, pendingCount }, `🚀 [SENSOR] TRIGGER ACTIVADO (Umbral ${BATCH_THRESHOLD} alcanzado).`);
+      
       const orchestratorQueue = getOrchestratorQueue();
-      const jobId = `batch-orchestrate-${userId}`;
+      const jobId = `orchestrate-${userId}-${Date.now()}`; // ID único para asegurar ejecución inmediata
 
-      const existingJob = await orchestratorQueue.getJob(jobId);
-
-      if (!existingJob) {
-        const BATCH_DELAY = 1000; 
-
-        await orchestratorQueue.add(
-          'process-signals',
-          { userId },
-          {
-            jobId: `batch-orchestrate-${userId}`,
-            delay: BATCH_DELAY,
-            removeOnComplete: true
-          }
-        );
-        
-        workerLogger.info({ userId }, `⏳ Orquestador programado (Batching iniciado).`);
-      } else {
-        workerLogger.info({ userId, sourceId }, '📥 Señal acumulada en el batch existente.');
-      }
+      await orchestratorQueue.add(
+        'process-signals',
+        { userId },
+        { 
+          jobId: jobId,
+          removeOnComplete: true 
+          // SIN DELAY: La masa crítica ya existe.
+        }
+      );
+    } else {
+      // AÚN NO ES SUFICIENTE
+      workerLogger.info(
+        { userId, pendingCount, threshold: BATCH_THRESHOLD }, 
+        `zzz [SENSOR] Acumulando señales (${pendingCount}/${BATCH_THRESHOLD}).`
+      );
     }
 
   } catch (error: any) {
-    if (error.code === '23505') {
-        workerLogger.warn({ sourceId }, 'Race condition: signal already exists.');
-        return;
-    }
-
-    workerLogger.error({ error: error.message, stack: error.stack, sourceId }, '❌ ERROR CRÍTICO en Opportunity Sensor Worker');
-    throw error;
+    workerLogger.error({ error: error.message, sourceId }, '❌ ERROR CRÍTICO Opportunity Worker');
   }
 }
 
-/**
- * Worker Setup
- */
 export function startOpportunityWorker(): Worker {
   return new Worker(
     QUEUE_NAMES.OPPORTUNITY_EVALUATION,
     evaluateOpportunity,
     {
       connection: getRedisConnection(),
-      concurrency: parseInt(process.env.OPPORTUNITY_WORKER_CONCURRENCY || '10', 10),
-      settings: {
-        backoffStrategy: (attempts: number) => attempts * 1000,
-      }
+      concurrency: parseInt(process.env.OPPORTUNITY_WORKER_CONCURRENCY || '5', 10),
+      settings: { backoffStrategy: (attempts) => attempts * 1000 }
     }
   );
 }

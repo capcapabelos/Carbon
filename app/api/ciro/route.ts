@@ -155,7 +155,7 @@ async function getBrainContextForQuery({ query, filter }: RAGQuery, userId: stri
 
 
 // --- PROMPTS DE SISTEMA ---
-const generalSystemPrompt = `I am Ciro, an advanced language model. Always provide long, elaborate and deeply reasoned responses using appropriate emojis and Markdown. Respond always in the language the user is speaking.`;
+const generalSystemPrompt = `I am Ciro, an advanced language model. Always provide long, elaborate and deeply reasoned responses Markdown. Respond always in the language the user is speaking.`;
 
 // =================================================================================
 // 🚀 CONTROLADOR PRINCIPAL MIGRADO A GEMINI

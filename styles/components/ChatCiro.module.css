@@ -1,0 +1,295 @@
+/* ChatCiro.module.css */
+
+/* --- CONTENEDOR PRINCIPAL --- */
+.chatContainer {
+  flex: 1;
+  overflow-y: auto;
+  padding-bottom: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  scrollbar-width: thin;
+  /* Transición suave para cuando cambia la justificación */
+  transition: justify-content 0.5s ease-in-out;
+}
+
+/* Scrollbar condicional (se puede manejar con clases globales o variables, 
+   pero aquí usamos la lógica básica de scrollbar-color) */
+.chatContainer.dark {
+  scrollbar-color: #4A4A4A transparent;
+}
+.chatContainer.light {
+  scrollbar-color: #C4C4C4 transparent;
+}
+
+/* --- FILAS DE MENSAJES --- */
+.messageBlock {
+  display: flex;
+  gap: 0.75rem;
+  width: 100%;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.messageInner {
+  display: flex;
+  gap: 0.75rem;
+  max-width: 800px;
+  width: 100%;
+}
+
+.userRow {
+  flex-direction: row-reverse;
+}
+
+.assistantRow {
+  flex-direction: row;
+}
+
+/* --- AVATARES --- */
+.avatarContainer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  position: relative;
+}
+
+.userAvatar {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.assistantAvatar {
+  width: 2.25rem;
+  height: 2.25rem;
+}
+
+/* Loader spinner wrapper */
+.spinnerWrapper {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.ciroIconWrapper {
+  position: absolute;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+}
+
+/* --- BURBUJAS Y CONTENIDO --- */
+.contentColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: auto;
+}
+
+.contentMobile {
+  max-width: 90%;
+}
+
+.contentDesktop {
+  max-width: 75%;
+}
+
+.alignEnd {
+  align-items: flex-end;
+}
+
+.alignStart {
+  align-items: flex-start;
+}
+
+/* Burbuja de Usuario */
+.userBubble {
+  padding: 0.75rem 1rem;
+  border-radius: 1.25rem;
+  border-top-left-radius: 1.25rem;
+  border-top-right-radius: 0.5rem;
+  max-width: 100%;
+  box-shadow: 0 3px 8px rgba(0,0,0,0.1);
+  position: relative;
+  transition: all 0.2s ease;
+  word-break: break-word;
+  align-self: flex-end;
+}
+
+/* Burbuja de Asistente (Transparente) */
+.assistantBubble {
+  background: none;
+  padding: 0;
+  border-radius: 0;
+  max-width: 100%;
+  box-shadow: none;
+  transition: all 0.2s ease;
+  word-break: break-word;
+  align-self: flex-start;
+}
+
+/* Mensajes Efímeros */
+.ephemeralMessage {
+  align-self: center;
+  font-size: 0.85rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 0.5rem;
+  transition: color 0.3s ease;
+  text-align: center;
+  font-style: italic;
+  width: 100%;
+  max-width: 300px;
+}
+
+/* --- ADJUNTOS (FILES) --- */
+.attachmentsWrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-self: flex-end;
+  max-width: 300px;
+  width: 100%;
+  align-items: flex-end;
+}
+
+.attachmentCard {
+  border-radius: 0.75rem;
+  overflow: hidden;
+  width: 100%;
+  display: flex;
+  justify-content: flex-end;
+  max-width: 250px;
+  transition: background-color 0.2s, border-color 0.2s;
+}
+
+/* Estilos para adjuntos tipo archivo (no preview de imagen) */
+.fileCard {
+  padding: 0.6rem 0.8rem;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.1);
+  cursor: default;
+}
+
+.fileCardContent {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-grow: 1;
+  font-size: 0.9rem;
+  min-width: 0;
+  width: 100%;
+}
+
+.fileName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0%;
+  flex-grow: 1;
+}
+
+/* Estilos para preview de imagen */
+.imagePreviewCard {
+  background-color: transparent;
+  padding: 0;
+  box-shadow: none;
+  border: none;
+  cursor: pointer;
+}
+
+.imageNext {
+  max-width: 100%;
+  max-height: 180px;
+  width: auto;
+  height: auto;
+  display: block;
+  border-radius: 0.4rem;
+  object-fit: contain;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+}
+
+/* --- IMAGEN GENERADA (ASISTENTE) --- */
+.generatedImageWrapper {
+  max-width: 100%;
+  width: auto;
+  height: auto;
+  padding: 0.5rem 0;
+  align-self: flex-start;
+  cursor: pointer;
+}
+
+.generatedImage {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 400px;
+  border-radius: 0.75rem;
+  object-fit: contain;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+}
+
+/* --- YOUTUBE EMBED --- */
+.youtubeWrapper {
+  position: relative;
+  padding-top: 56.25%; /* 16:9 Aspect Ratio */
+  width: 100%;
+  max-width: 480px;
+  align-self: flex-start;
+  border-radius: 0.75rem;
+  overflow: hidden;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+}
+
+.youtubeIframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+/* --- ESTADOS DE CARGA Y EFECTO CHROME --- */
+.loadingBlock {
+  display: flex;
+  flex-direction: row;
+  gap: 0.75rem;
+  width: 100%;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.streamingContainer {
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  max-width: 100%;
+  box-shadow: none;
+  word-break: break-word;
+  display: flex;
+  align-items: center;
+}
+
+/* Animación del texto cromado */
+@keyframes shine {
+  to {
+    background-position: -200% center;
+  }
+}
+
+.chromeText {
+  background: linear-gradient(90deg, #555 0%, #aaa 20%, #555 40%, #888 60%, #555 80%, #aaa 100%);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: shine 2s linear infinite;
+  display: inline-block;
+  margin-left: 0.5rem;
+  display: block;
+}

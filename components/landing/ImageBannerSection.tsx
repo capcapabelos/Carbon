@@ -7,7 +7,7 @@ export default function ImageBannerSection() {
     <section className="image-banner-section">
       <div className="image-wrapper">
         <Image
-          src="/images/banner-grande.png" // Asegúrate de que la ruta a tu imagen sea correcta
+          src="/images/a.png" // Asegúrate de que la ruta a tu imagen sea correcta
           alt="Banner principal"
           fill
           priority

@@ -20,7 +20,7 @@ export default function StorelyBrainPage() {
 
   const [activeCard, setActiveCard] = useState<'purple' | 'blue'>('purple');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  
+   
   const knowledgeListRef = useRef<{ refetch: () => void }>(null);
 
   const isTabletOrLarger = windowWidth >= 768;
@@ -91,7 +91,7 @@ export default function StorelyBrainPage() {
       background: backgroundColor,
       padding: isTabletOrLarger ? '3.5rem 3.5rem' : '2rem',
       borderRadius: '2rem',
-      overflow: 'hidden',
+      overflow: 'hidden', // Nota: Si los botones se cortan, cambia esto a 'visible' o mueve los botones fuera de este div principal
       display: 'flex',
       flexDirection: 'column',
       gap: isTabletOrLarger ? '2.5rem' : '2rem',
@@ -349,7 +349,7 @@ export default function StorelyBrainPage() {
             toast.info('Information removed from Cerbero');
           }}
         />
-        
+         
         <div style={{ 
           marginTop: '2rem', 
           width: '100%', 
@@ -369,7 +369,20 @@ export default function StorelyBrainPage() {
         </div>
       </div>
       
-      <div style={{ zIndex: 100 }}>
+      {/* 👇 SECCIÓN MODIFICADA: Botones Flotantes a la Izquierda 
+        Se usa 'position: fixed' para que floten sobre todo el contenido y
+        'left: 2rem' para anclarlos a la izquierda.
+      */}
+      <div style={{ 
+        position: 'fixed',
+        left: '5rem',   // Alineado con el valor del componente interno
+        bottom: '2rem',
+        zIndex: 100,
+        display: 'flex',
+        flexDirection: 'column', 
+        gap: '1.2rem',  // Un poco más de espacio entre botones
+        alignItems: 'center' // Asegura que estén centrados uno respecto al otro
+      }}>
         <FloatingButtom />
         <ProactiveButton />
       </div>

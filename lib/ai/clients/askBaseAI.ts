@@ -5,7 +5,6 @@ import type { Tool } from '@/lib/ai/tools/availableTools';
 import type { ActionModalState } from '@/lib/ai/types';
 
 // --- SOBRECARGAS ---
-
 export async function askBaseAI(input: {
   prompt: string;
   intent: AiIntent;
@@ -35,7 +34,6 @@ export async function askBaseAI(input: {
 }): Promise<string | ActionModalState>;
 
 // --- IMPLEMENTACIÓN ---
-
 export async function askBaseAI({
   prompt,
   intent,
@@ -63,10 +61,14 @@ export async function askBaseAI({
 }) {
   
   /**
-   * 🎯 ESTRATEGIA DE MODELOS GEMINI 2025
-   * Gemini 2.5 Pro para contextos densos, Gemini 2.0 Flash para velocidad.
+   * 🎯 ESTRATEGIA DE MODELOS DINÁMICA
+   * No necesitamos llamar a otra IA para elegir modelo. 
+   * Si hay archivos complejos o la intención es 'context_question' (que ya detectamos en el route), 
+   * usamos Pro. Si es una tarea rápida o de herramientas, Flash es imbatible.
    */
-  const model = (files && files.length > 0) || (intent as any) === 'context_question' || (intent as any).intent === 'context_question'
+  const intentName = (intent as any).intent || intent;
+  
+  const model = (files && files.length > 0) || intentName === 'context_question'
     ? 'gemini-2.5-pro'   
     : 'gemini-2.0-flash';
 
@@ -76,7 +78,7 @@ export async function askBaseAI({
     userContentParts.push({ type: 'text', text: prompt });
   }
 
-  // Procesamiento Multimodal
+  // Procesamiento Multimodal (Imágenes para visión directa)
   if (files && files.length > 0) {
     for (const file of files) {
       if (file.type.startsWith('image/') && file.base64) {
@@ -105,7 +107,7 @@ export async function askBaseAI({
   const commonArgs = {
     messages,
     model,
-    max_tokens: 1000,
+    max_tokens: 4000, // Aumentado para permitir respuestas "Ciro" (largas y detalladas)
     tools,
     userId,
     files,
@@ -115,23 +117,17 @@ export async function askBaseAI({
   };
 
   /**
-   * 🚨 FIX CRÍTICO PARA DISPARO DE MODALES:
-   * Si la intención es 'tool_call' y NO estamos confirmando un modal ya abierto,
-   * forzamos stream: false. 
-   * * ¿Por qué? Si Gemini 2.0 empieza a streamear texto, a veces "olvida" enviar el JSON 
-   * de la herramienta. Forzando la respuesta completa capturamos el modal 100% de las veces.
+   * 🚨 FIX DE MODALES:
+   * Mantenemos el stream: false para peticiones iniciales de herramientas.
+   * Esto asegura que el JSON del Function Calling llegue íntegro antes de procesar el modal.
    */
-  const isInitialToolRequest = ((intent as any) === 'tool_call' || (intent as any).intent === 'tool_call') && !isModalConfirmation;
+  const isInitialToolRequest = intentName === 'tool_call' && !isModalConfirmation;
 
   if (isInitialToolRequest) {
-    console.log("🛠️ Tool Intent detectada: Forzando modo síncrono para capturar Function Calling.");
+    console.log("🛠️ Tool Intent detectada: Modo síncrono activo.");
     return await askCoreAI({ ...commonArgs, stream: false });
   }
 
-  // Para el resto de casos (texto normal o confirmaciones), respetamos el flag original
-  if (stream === true) {
-    return await askCoreAI({ ...commonArgs, stream: true });
-  } else {
-    return await askCoreAI({ ...commonArgs, stream: false });
-  }
+  // Resto de casos: Respetamos el streaming para UI fluida
+  return await askCoreAI({ ...commonArgs, stream: stream as any });
 }

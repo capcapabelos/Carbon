@@ -4,9 +4,25 @@ import useEmblaCarousel from 'embla-carousel-react'
 import { useCallback } from 'react'
 import styles from './ChamaCarousel.module.css'
 
+// 1. REORDENAMIENTO DEL ARRAY
+// Ordenamos para que la secuencia sea: Thalia -> Ciro -> Tariq
 const chamas = [
   {
-    name: 'Tariq',
+    name: 'Thalia', // Índice 0 (Aparecerá a la izquierda)
+    role: '',
+    description: '',
+    video: '/avatars/thalia.mp4',
+    poster: '/posters/thalia.jpg',
+  },
+  {
+    name: 'Ciro',   // Índice 1 (CENTRO - Inicio del carrusel)
+    role: '',
+    description: '',
+    video: '/blue-camaleon-hero.mp4',
+    poster: '/posters/ciro.jpg',
+  },
+  {
+    name: 'Tariq',  // Índice 2 (Aparecerá a la derecha)
     role: '',
     description: '',
     video: '/avatars/tariq.mp4',
@@ -27,20 +43,6 @@ const chamas = [
     poster: '/posters/mara.jpg',
   },
   {
-    name: 'Thalia',
-    role: '',
-    description: '',
-    video: '/avatars/thalia.mp4',
-    poster: '/posters/thalia.jpg',
-  },
-  {
-    name: 'Ciro',
-    role: '',
-    description: '',
-    video: '/blue-camaleon-hero.mp4',
-    poster: '/posters/ciro.jpg',
-  },
-  {
     name: 'Echo',
     role: '',
     description: '',
@@ -50,7 +52,15 @@ const chamas = [
 ]
 
 export default function ChamaTeamSection() {
-  const [emblaRef, emblaApi] = useEmblaCarousel({ loop: true, slidesToScroll: 1 })
+  // 2. CONFIGURACIÓN DEL HOOK
+  // align: 'center' -> Fuerza a que el slide activo esté en el medio.
+  // startIndex: 1 -> Le dice que empiece seleccionando a "Ciro" (índice 1 del array).
+  const [emblaRef, emblaApi] = useEmblaCarousel({ 
+    loop: true, 
+    align: 'center', 
+    startIndex: 1,
+    slidesToScroll: 1 
+  })
 
   const scrollPrev = useCallback(() => emblaApi?.scrollPrev(), [emblaApi])
   const scrollNext = useCallback(() => emblaApi?.scrollNext(), [emblaApi])
@@ -58,13 +68,13 @@ export default function ChamaTeamSection() {
   return (
     <section
       style={{
-        backgroundColor: '#000000', // NEGRO ABSOLUTO
+        backgroundColor: '#000000',
         padding: '4rem 1rem',
         position: 'relative',
         overflow: 'hidden',
       }}
     >
-      {/* Puntos en el lado izquierdo - Opacidad ajustada para fondo negro */}
+      {/* Puntos en el lado izquierdo */}
       <div
         style={{
           position: 'absolute',
@@ -82,7 +92,7 @@ export default function ChamaTeamSection() {
         }}
       />
 
-      {/* Puntos en el lado derecho - Opacidad ajustada para fondo negro */}
+      {/* Puntos en el lado derecho */}
       <div
         style={{
           position: 'absolute',
@@ -109,7 +119,7 @@ export default function ChamaTeamSection() {
             letterSpacing: '-1px',
             lineHeight: 1.2,
             marginBottom: '3rem',
-            background: 'linear-gradient(to bottom, #ffffff 30%, #666666 100%)', // Degradado más dramático sobre negro
+            background: 'linear-gradient(to bottom, #ffffff 30%, #666666 100%)',
             WebkitBackgroundClip: 'text',
             WebkitTextFillColor: 'transparent',
           }}
@@ -128,8 +138,8 @@ export default function ChamaTeamSection() {
                       aspectRatio: '2 / 3',
                       position: 'relative',
                       overflow: 'hidden',
-                      borderRadius: '1.2rem', // Ligeramente más redondeado (Apple style)
-                      border: '1px solid rgba(255, 255, 255, 0.1)', // Borde fino para dar relieve sobre negro
+                      borderRadius: '1.2rem',
+                      border: '1px solid rgba(255, 255, 255, 0.1)',
                       backgroundColor: '#111111',
                     }}
                   >
