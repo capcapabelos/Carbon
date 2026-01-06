@@ -2,10 +2,10 @@
 
 import React, { useMemo } from 'react';
 import {
-  Trash2, Play, ChevronDown, SlidersHorizontal, CheckCircle2, MoreHorizontal, User
-} from 'lucide-react';
-import { useDraggable } from '@dnd-kit/core'; // 👈 IMPORTANTE
-import { CSS } from '@dnd-kit/utilities';    // 👈 IMPORTANTE
+  Trash2, Play, ChevronDown, SlidersHorizontal, CheckCircle2, MoreHorizontal, User, GripHorizontal
+} from 'lucide-react'; // 👈 Agregamos GripHorizontal para el icono de arrastre
+import { useDraggable } from '@dnd-kit/core';
+import { CSS } from '@dnd-kit/utilities';
 import styles from '@/styles/WorkflowCard.module.css';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 
@@ -19,7 +19,8 @@ interface WorkflowCardProps {
   onDiscard: (e: React.MouseEvent, id: string) => void;
   onConfigure: (e: React.MouseEvent, id: string) => void;
   onExecute: (e: React.MouseEvent, id: string) => void;
-  isDragOverlay?: boolean; // 👈 Prop para saber si es la versión flotante
+  isDragOverlay?: boolean;
+  isDocked?: boolean; // 👈 NUEVA PROP: Define si la card está en la barra de ejecución o en la lista
 }
 
 export default function WorkflowCard({
@@ -32,20 +33,20 @@ export default function WorkflowCard({
   onDiscard,
   onConfigure,
   onExecute,
-  isDragOverlay = false
+  isDragOverlay = false,
+  isDocked = false // 👈 Por defecto es false (comportamiento de Lista)
 }: WorkflowCardProps) {
   
   // --- 1. CONFIGURACIÓN DND KIT ---
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: workflow.id,
-    data: workflow, // 👈 Aquí viaja el JSON completo
-    disabled: isExpanded || workflow.status === 'processing' // Desactivar drag si está expandida o procesando
+    data: workflow,
+    // Desactivamos el drag nativo SOLO si está expandida, procesando O si está Docked (ya en destino)
+    disabled: isExpanded || workflow.status === 'processing' || isDocked 
   });
 
   const style = {
-    // Aplicamos transform solo si NO es el overlay (el overlay se mueve solo)
     transform: transform ? CSS.Translate.toString(transform) : undefined,
-    // Si se está arrastrando el original, bajamos opacidad (efecto "fantasma")
     opacity: isDragging ? 0.3 : 1,
     zIndex: isDragging ? 99 : 'auto',
     touchAction: 'none', 
@@ -60,16 +61,24 @@ export default function WorkflowCard({
     ? (executionResults.length / workflow.steps.length) * 100 
     : 0;
 
+  // Lógica para el botón "Drag me": Si le dan click, colapsamos la card si estaba abierta
+  const handleDragHintClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (isExpanded) {
+      onToggleExpand(workflow.id);
+    }
+    // Opcional: Podrías añadir un toast aquí diciendo "Arrastra la tarjeta a la barra inferior"
+  };
+
   return (
     <div
       ref={setNodeRef}
-      style={!isDragOverlay ? style : undefined} // Estilos de posición
-      {...attributes}
-      {...listeners}
+      style={!isDragOverlay ? style : undefined}
+      // Solo pasamos listeners de arrastre si NO está docked y no es overlay
+      {...(!isDocked ? attributes : {})}
+      {...(!isDocked ? listeners : {})}
       className={`${styles.cardWrapper} ${isExiting ? 'opacity-0 scale-95 pointer-events-none' : ''}`}
     >
-      {/* Añadimos la clase .isDragging si es el overlay para activar el CSS Glassmorphism 
-      */}
       <div className={`${styles.card} ${isProcessing ? 'border-[var(--primary)]' : ''} ${isDragOverlay ? styles.isDragging : ''}`}>
         <div className={styles.cardContentWrapper}>
           
@@ -91,7 +100,6 @@ export default function WorkflowCard({
                     onOpenDetails(workflow);
                   }}
                   className="p-1.5 hover:bg-[var(--color-background-main)] rounded-lg text-[var(--text-color-secondary)] transition-colors"
-                  // Evitamos que iniciar el drag ocurra al hacer click en opciones
                   onPointerDown={(e) => e.stopPropagation()} 
                 >
                   <MoreHorizontal size={18} />
@@ -106,7 +114,6 @@ export default function WorkflowCard({
 
           {/* --- BODY EXPANDIBLE --- */}
           <div className={`${styles.collapsibleBody} ${isExpanded ? styles.isExpanded : ''}`}>
-             {/* ... (Todo tu contenido interior igual que antes) ... */}
             <div className={styles.body}>
               {isProcessing && (
                 <div className={styles.progressBarContainer}>
@@ -165,24 +172,42 @@ export default function WorkflowCard({
               <span>Configurar</span>
             </button>
 
-            <button
-              onClick={(e) => onExecute(e, workflow.id)}
-              disabled={isProcessing || isExecutingCurrent}
-              className={`${styles.btnAction} ${styles.btnActionOverlay} ${styles.shimmerEffect} ${workflow.status !== 'needs_configuration' ? styles.btnVisible : styles.btnHidden}`}
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              {isProcessing || isExecutingCurrent ? (
-                <>
-                  <FidgetSpinner size={20} color="#ffffff" />
-                  <span>Ejecutando</span>
-                </>
-              ) : (
-                <>
-                  <Play size={16} fill="currentColor" />
-                  <span>Ejecutar</span>
-                </>
-              )}
-            </button>
+            {/* LOGICA DE BOTONES: EJECUTAR vs ARRASTRAR */}
+            {isDocked ? (
+              /* CASO 1: MODO DOCKED (EN CIRO BAR) -> MOSTRAR EJECUTAR */
+              <button
+                onClick={(e) => onExecute(e, workflow.id)}
+                disabled={isProcessing || isExecutingCurrent}
+                className={`${styles.btnAction} ${styles.btnActionOverlay} ${styles.shimmerEffect} ${workflow.status !== 'needs_configuration' ? styles.btnVisible : styles.btnHidden}`}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                {isProcessing || isExecutingCurrent ? (
+                  <>
+                    <FidgetSpinner size={20} color="#ffffff" />
+                    <span>Ejecutando</span>
+                  </>
+                ) : (
+                  <>
+                    <Play size={16} fill="currentColor" />
+                    <span>Ejecutar</span>
+                  </>
+                )}
+              </button>
+            ) : (
+              /* CASO 2: MODO LISTA (ORIGEN) -> MOSTRAR "ARRASTRAME!" */
+              <div 
+                className={`${styles.btnActionOverlay} ${workflow.status !== 'needs_configuration' ? styles.btnVisible : styles.btnHidden}`}
+                // Importante: No detenemos la propagación aquí para que el drag funcione si agarran el botón
+                // Pero si es un click normal, ejecutamos handleDragHintClick
+                onClick={handleDragHintClick}
+              >
+                  <div className={styles.btnDrag}>
+                     <GripHorizontal size={16} />
+                     <span>¡Arrástrame!</span>
+                  </div>
+              </div>
+            )}
+            
           </div>
         </div>
       </div>

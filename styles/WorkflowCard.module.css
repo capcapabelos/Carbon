@@ -626,3 +626,45 @@
     0 50px 100px -20px rgba(0, 0, 0, 0.6), 
     inset 0 0 0 1px rgba(255, 255, 255, 0.1) !important;
 }
+
+.btnDrag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.6); /* Transparencia Apple */
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  padding: 8px 16px;
+  border-radius: 999px; /* Pill shape */
+  color: var(--text-color-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: grab; /* Cursor de mano abierta */
+  transition: all 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
+  user-select: none;
+}
+
+.btnDrag:hover {
+  background: rgba(255, 255, 255, 0.85);
+  transform: scale(1.02);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  color: var(--text-color-primary);
+}
+
+.btnDrag:active {
+  cursor: grabbing; /* Mano cerrada al pulsar */
+  transform: scale(0.96);
+}
+
+/* Ajuste para modo oscuro */
+:global(body[data-theme='dark']) .btnDrag {
+  background: rgba(40, 40, 40, 0.5);
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #e5e5e5;
+}
+
+:global(body[data-theme='dark']) .btnDrag:hover {
+  background: rgba(60, 60, 60, 0.7);
+}

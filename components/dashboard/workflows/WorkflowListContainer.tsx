@@ -11,7 +11,9 @@ import WorkflowCard from '@/components/dashboard/workflows/WorkflowCard';
 
 // IMPORTAMOS LOS CONTEXTOS
 import { useWorkflowModal } from '@/context/WorkflowModalContext';
-import { useDarkMode } from '@/context/DarkModeContext'; // <--- ESTO ES CLAVE
+import { useDarkMode } from '@/context/DarkModeContext';
+// 🟢 IMPORTAMOS EL CONTEXTO GLOBAL DE WORKFLOW PARA SABER QUÉ ESTÁ DOCKED
+import { useWorkflow } from '@/context/WorkflowContext';
 
 interface WorkflowListContainerProps {
   onBack: () => void;
@@ -32,6 +34,9 @@ export default function WorkflowListContainer({ onBack }: WorkflowListContainerP
   
   // AQUI CONSUMIMOS EL ESTADO DARK MODE
   const { darkMode } = useDarkMode(); 
+
+  // 🟢 CONSUMIMOS EL WORKFLOW QUE ESTÁ ACTUALMENTE EN LA BARRA
+  const { droppedWorkflow } = useWorkflow();
 
   const supabase = useMemo(() => createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -150,6 +155,11 @@ export default function WorkflowListContainer({ onBack }: WorkflowListContainerP
     openEditModal(workflow, saveLogic);
   };
 
+  // 🟢 FILTRO: Ocultamos los workflows que están siendo "docked" en la barra
+  const visibleWorkflows = useMemo(() => {
+      return workflows.filter(wf => wf.id !== droppedWorkflow?.id);
+  }, [workflows, droppedWorkflow]);
+
   return (
     <div className="flex flex-col h-full w-full">
       {/* Navbar Interno */}
@@ -163,8 +173,8 @@ export default function WorkflowListContainer({ onBack }: WorkflowListContainerP
             transition-all duration-300 ease-out
             active:scale-95 shadow-sm border
             ${darkMode 
-              ? 'bg-zinc-800 border-zinc-700 text-zinc-100 hover:bg-zinc-700' // Estilo DARK (Gris oscuro estilo Apple)
-              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100 hover:shadow-md' // Estilo LIGHT (Blanco limpio)
+              ? 'bg-zinc-800 border-zinc-700 text-zinc-100 hover:bg-zinc-700' // Estilo DARK
+              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100 hover:shadow-md' // Estilo LIGHT
             }
           `}
           aria-label="Volver atrás"
@@ -172,7 +182,6 @@ export default function WorkflowListContainer({ onBack }: WorkflowListContainerP
           <ArrowLeft 
             size={20} 
             strokeWidth={2}
-            // La flecha se mueve un poquito a la izquierda al hacer hover
             className="transition-transform duration-300 group-hover:-translate-x-0.5" 
           /> 
         </button>
@@ -185,14 +194,16 @@ export default function WorkflowListContainer({ onBack }: WorkflowListContainerP
               <Loader2 className="animate-spin" size={24} />
               <span className="text-sm">Sincronizando...</span>
           </div>
-        ) : workflows.length === 0 ? (
+        ) : visibleWorkflows.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-center gap-3 opacity-60 mt-10">
               <Inbox size={40} strokeWidth={1} />
-              <div className="text-sm">No hay acciones pendientes</div>
+              <div className="text-sm">
+                  {workflows.length > 0 ? "Workflow en uso" : "No hay acciones pendientes"}
+              </div>
           </div>
         ) : (
            <div className="flex flex-col gap-4 w-full"> 
-              {workflows.map(wf => (
+              {visibleWorkflows.map(wf => (
                   <WorkflowCard 
                       key={wf.id}
                       workflow={wf}

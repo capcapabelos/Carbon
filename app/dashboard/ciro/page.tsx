@@ -22,6 +22,9 @@ import ActionModalManager from '@/components/dashboard/modals/ActionModalManager
 import type { ModifiedToolArgs } from '@/components/dashboard/modals/ActionModalManager';
 import ChatCiro from '@/components/dashboard/chat/ChatCiro';
 
+// 🟢 1. IMPORTAMOS EL CONTEXTO GLOBAL DEL WORKFLOW
+import { useWorkflow } from '@/context/WorkflowContext';
+
 interface ChatMessageWithFile extends ChatMessage {
     fileAttachments?: {
         name: string;
@@ -45,6 +48,9 @@ export default function CiroPage() {
     const { darkMode } = useDarkMode();
     const { user, isLoaded } = useUser();
     const { t } = useLanguage();
+
+    // 🟢 2. CONSUMIMOS EL CONTEXTO (ESTADO GLOBAL)
+    const { droppedWorkflow, clearDroppedWorkflow } = useWorkflow();
 
     const assistantName = "Ciro";
     const savedMessagesStoreKey = 'ciro';
@@ -942,6 +948,19 @@ export default function CiroPage() {
         }
     };
 
+    // 🟢 3. MANEJADOR PARA EJECUTAR WORKFLOWS (Click en Play)
+    const handleExecuteDroppedWorkflow = (workflow: any) => {
+        console.log("🚀 Ejecutando workflow desde chat:", workflow.title || workflow.name);
+        // Construimos un prompt automático para que el agente ejecute el workflow
+        const prompt = `Ejecutar workflow: ${workflow.title || workflow.name}`;
+        
+        // Enviamos el mensaje
+        handleSubmit(prompt, []); 
+        
+        // Limpiamos la barra
+        clearDroppedWorkflow();
+    };
+
     if (!isLoaded) {
         return (
             <div style={{ display: 'flex', height: 'calc(100dvh - 4rem)', background: pageBg, justifyContent: 'center', alignItems: 'center' }}>
@@ -1096,6 +1115,7 @@ export default function CiroPage() {
                         setMessages={setMessages}
                     />
                     
+                    {/* 🟢 4. PASAMOS LAS PROPS DEL WORKFLOW A CIROBAR */}
                     <CiroBar
                         loading={loading}
                         streamingAssistantText={streamingAssistantText}
@@ -1106,6 +1126,11 @@ export default function CiroPage() {
                         t={t}
                         onSendMessage={handleSubmit}
                         onCancelResponse={handleCancelResponse}
+                        
+                        // 🔥 NUEVAS PROPS CONECTADAS AL CONTEXTO
+                        droppedWorkflow={droppedWorkflow}
+                        onExecuteWorkflow={handleExecuteDroppedWorkflow}
+                        onClearWorkflow={clearDroppedWorkflow}
                     />
 
                 </section>
