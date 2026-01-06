@@ -145,6 +145,7 @@
   align-items: flex-end;
   width: 100%;
   padding: 0 0.5rem;
+  position: relative; /* <--- CRUCIAL: Esto ancla el modal */
 }
 
 .attachButton {
@@ -349,4 +350,95 @@
   20%, 80% { transform: translate3d(2px, 0, 0); }
   30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }
   40%, 60% { transform: translate3d(4px, 0, 0); }
+}
+.modal {
+  position: absolute;
+  bottom: calc(100% + 12px); /* Aparece justo encima del botón + con un margen */
+  left: 0.5rem; /* Alineado con el inicio del botón + */
+  
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 1rem;
+  padding: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  
+  min-width: 240px; /* Ancho similar a la captura de referencia */
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
+  z-index: 100;
+  overflow: hidden;
+}
+
+.modal.dark {
+  background-color: #232323; /* Un gris muy oscuro como el de ChatGPT */
+  border-color: #333;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
+}
+
+.modalOption {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.7rem 1rem;
+  width: 100%;
+  border: none;
+  background: none;
+  border-radius: 0.6rem;
+  color: #374151;
+  font-size: 0.95rem;
+  cursor: pointer;
+  transition: background-color 0.2s;
+  text-align: left;
+}
+
+.modalOption.dark {
+  color: #ececec;
+}
+
+.modalOption:hover {
+  background-color: #f3f4f6;
+}
+
+.modalOption.dark:hover {
+  background-color: #2f2f2f;
+}
+
+/* Iconos dentro del modal */
+.modalOption svg, .modalOption img {
+  flex-shrink: 0;
+  color: #6b7280;
+}
+
+.modalOption.dark svg {
+  color: #b4b4b4;
+}
+
+.tagItem {
+  background-color: rgba(59, 130, 246, 0.1) !important; /* Azul tenue */
+  border-color: rgba(59, 130, 246, 0.3) !important;
+  border-radius: 2rem !important; /* Más redondeado tipo cápsula */
+}
+
+.tagItem.dark {
+  background-color: rgba(96, 165, 250, 0.15) !important;
+  border-color: rgba(96, 165, 250, 0.4) !important;
+}
+
+.tagIcon {
+  color: #3b82f6; /* Color azul para destacar la función */
+}
+
+.dark .tagIcon {
+  color: #60a5fa;
+}
+
+/* Asegurar que la barra se dilate suavemente */
+.filesContainer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0 0.5rem;
+  width: 100%;
+  transition: all 0.3s ease; /* Dilatación suave */
 }
