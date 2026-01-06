@@ -317,3 +317,36 @@
   50% { transform: scale(1); opacity: 1; box-shadow: 0 0 20px rgba(59, 130, 246, 0.2); }
   100% { transform: scale(0.96); opacity: 0.8; }
 }
+
+/* ESTADO DE ERROR (ROJO) */
+.dragOverlayError {
+  background: linear-gradient(135deg, rgba(254, 226, 226, 0.8), rgba(254, 202, 202, 0.6)); /* Fondo rojizo */
+  border: 2px dashed #ef4444; /* Borde rojo discontinuo */
+  color: #b91c1c;
+}
+
+.dragOverlayError.dark {
+  background: linear-gradient(135deg, rgba(69, 10, 10, 0.8), rgba(127, 29, 29, 0.6));
+  border-color: #f87171;
+  color: #fca5a5;
+}
+
+/* Icono de error animado */
+.dragIconWrapperError {
+  background: rgba(239, 68, 68, 0.15);
+  color: #ef4444;
+  animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both;
+}
+
+.dragOverlayError.dark .dragIconWrapperError {
+  background: rgba(248, 113, 113, 0.2);
+  color: #f87171;
+}
+
+/* Animación de negación (shake) */
+@keyframes shake {
+  10%, 90% { transform: translate3d(-1px, 0, 0); }
+  20%, 80% { transform: translate3d(2px, 0, 0); }
+  30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }
+  40%, 60% { transform: translate3d(4px, 0, 0); }
+}
