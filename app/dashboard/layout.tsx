@@ -211,11 +211,6 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
         setIsChatOpen={setIsChatOpen}
         chatMode={chatMode}
         setChatMode={setChatMode}
-        // Nota: Los datos de workflow ya se manejan internamente por el Contexto
-        // pero se pueden pasar aquí si FabMenu los necesita para otros componentes.
-        droppedWorkflow={droppedWorkflow}
-        onExecuteWorkflow={handleExecuteDroppedWorkflow}
-        onClearWorkflow={clearDroppedWorkflow}
       />
 
       {/* MODAL GLOBAL DE EDICIÓN DE STEPS */}
