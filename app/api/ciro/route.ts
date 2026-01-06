@@ -195,7 +195,7 @@ export async function POST(req: NextRequest) {
     let historicalSummary = lastSummaryMessage ? String(lastSummaryMessage.content).replace('**Resumen interno:**', '').trim() : '';
 
     // 2. DETECCIÓN DE INTENCIÓN Y RAZONAMIENTO (CoT)
-    const intentResult = await detectCiroIntent(effectivePrompt, true, '');
+    const intentResult = await detectCiroIntent(effectivePrompt, true);
     const finalCoTResult = await generateContextualSummary(history, effectivePrompt, historicalSummary);
     const cotLog = finalCoTResult?.current || '';
 

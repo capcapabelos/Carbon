@@ -10,14 +10,11 @@ import { toast } from "sonner";
 import StepConfigModal from '@/components/dashboard/modals/StepConfigModal';
 import CompletedWorkflows from '@/components/dashboard/modals/CompletedWorkflows';
 import WorkflowDetailsModal from '@/components/dashboard/modals/WorkflowDetailsModal';
-// Importamos el nuevo spinner
-import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
+import WorkflowCard from '@/components/dashboard/workflows/WorkflowCard'; // <--- IMPORTACIÓN DEL NUEVO COMPONENTE
 
 import {
-  Zap, Trash2, Play, Loader2, RefreshCcw,
-  ChevronDown, SlidersHorizontal,
-  Archive, CheckCircle2, MoreHorizontal,
-  User, Bot, FileJson, SearchCheck // Añadido SearchCheck para el toast
+  Zap, Loader2, RefreshCcw,
+  Archive, ChevronDown, SearchCheck
 } from 'lucide-react';
 
 export default function WorkflowsPage() {
@@ -72,14 +69,11 @@ export default function WorkflowsPage() {
   };
 
   // --- CARGA DE DATOS Y REALTIME ---
-  // Aceptamos un flag 'isManual' para diferenciar el comportamiento
   const fetchWorkflows = useCallback(async (isManual = false) => {
     if (!user || !supabase) return;
     
     try {
-      // Solo activamos loading global si NO es manual (evita que la UI desaparezca)
       if (!isManual) setLoading(true);
-      // Activamos el estado de escaneo si es manual
       if (isManual) setIsScanning(true);
 
       const { data, error } = await supabase
@@ -92,11 +86,9 @@ export default function WorkflowsPage() {
       
       const newData = data || [];
 
-      // Lógica de Feedback inteligente
       if (isManual) {
         const currentCount = prevWorkflowsCount.current;
         const newCount = newData.length;
-        // Filtramos solo los activos para el conteo de "novedades" visuales
         const newActiveCount = newData.filter(w => w.status !== 'completed' && w.status !== 'failed').length;
         
         if (newCount > currentCount) {
@@ -104,7 +96,6 @@ export default function WorkflowsPage() {
                 description: `${newCount - currentCount} estrategias añadidas al panel.`
             });
         } else if (newActiveCount === 0 && activeWorkflows.length === 0) {
-            // Caso específico: Estaba vacío y sigue vacío
             toast.info("Escaneo finalizado", {
                 description: "No se han encontrado nuevas estrategias pendientes.",
                 icon: <SearchCheck size={18} className="text-blue-400"/>
@@ -123,11 +114,11 @@ export default function WorkflowsPage() {
       setLoading(false);
       setIsScanning(false);
     }
-  }, [user, supabase]); // Eliminamos 'workflows' de dependencias para evitar loops, usamos refs
+  }, [user, supabase]); 
 
   useEffect(() => {
     if (isUserLoaded && user) {
-      fetchWorkflows(false); // Carga inicial automática
+      fetchWorkflows(false);
 
       const channel = supabase
         .channel(`workflow-updates-${user.id}`)
@@ -232,15 +223,14 @@ export default function WorkflowsPage() {
         onClick: () => {
           animateExit(id, async () => {
             if (!supabase || !user) return;
-            // Optimistic update
             const newWorkflows = workflows.filter(w => w.id !== id);
             setWorkflows(newWorkflows);
-            prevWorkflowsCount.current = newWorkflows.length; // Actualizar ref
+            prevWorkflowsCount.current = newWorkflows.length;
 
             try {
               const { error } = await supabase.from('proposed_workflows').delete().eq('id', id);
               if (error) {
-                fetchWorkflows(false); // Revertir si falla
+                fetchWorkflows(false);
                 throw error;
               }
               toast.success("Estrategia eliminada");
@@ -318,7 +308,6 @@ export default function WorkflowsPage() {
           </p>
         </div>
         
-        {/* BOTÓN REFRESCAR CABECERA */}
         <button 
             onClick={() => fetchWorkflows(true)} 
             className={styles.refreshBtn} 
@@ -334,7 +323,8 @@ export default function WorkflowsPage() {
 
       {/* GRID */}
       <div className={styles.gridContainer}>
-        {/* LÓGICA CORREGIDA: No ocultamos si está escaneando manualmente */}
+        
+        {/* EMPTY STATE */}
         {activeWorkflows.length === 0 && !loading && (
           <div className={styles.emptyStateContainer}>
             <div className={styles.emptyStateCard}>
@@ -351,19 +341,18 @@ export default function WorkflowsPage() {
                   El motor de inteligencia está en espera de nuevas señales de negocio.
                 </p>
                 
-                {/* BOTÓN ESCANEAR DEL EMPTY STATE */}
                 <button 
                     onClick={() => fetchWorkflows(true)} 
                     className={styles.emptyActionBtn}
                     disabled={isScanning}
                 >
                   {isScanning ? (
-                     <div className="flex items-center gap-2">
-                        <Loader2 className="animate-spin" size={16} />
-                        <span>Escaneando...</span>
-                     </div>
+                      <div className="flex items-center gap-2">
+                         <Loader2 className="animate-spin" size={16} />
+                         <span>Escaneando...</span>
+                      </div>
                   ) : (
-                     "Escanear ahora"
+                      "Escanear ahora"
                   )}
                 </button>
               </div>
@@ -371,149 +360,24 @@ export default function WorkflowsPage() {
           </div>
         )}
 
-        {activeWorkflows.map((wf) => {
-          const isOpen = !collapsedWorkflows[wf.id];
-          const isProcessing = wf.status === 'processing';
-          const isExiting = exitingIds.includes(wf.id);
-          const executionResults = wf.metadata?.execution_results || [];
-          const progressPercent = wf.steps?.length > 0 ? (executionResults.length / wf.steps.length) * 100 : 0;
-
-          return (
-            <div
-              key={wf.id}
-              className={`${styles.cardWrapper} ${isExiting ? 'opacity-0 scale-95 pointer-events-none' : ''}`}
-            >
-              <div className={`${styles.card} ${isProcessing ? 'border-[var(--primary)]' : ''}`}>
-                <div className={styles.cardContentWrapper}>
-                  {/* CARD HEADER */}
-                  <div className={styles.header} onClick={() => toggleExpand(wf.id)}>
-                    <div className="flex justify-between items-start w-full">
-                      <div className="flex items-center gap-3 min-w-0 pr-4">
-                        <span className={`${styles.statusDot} ${
-                          wf.status === 'needs_configuration' ? 'bg-amber-400' :
-                          isProcessing ? 'bg-[var(--primary)] animate-pulse' : 'bg-emerald-400'
-                        }`} />
-                        <h3 className={styles.title}>{wf.title}</h3>
-                      </div>
-                      
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button 
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedWorkflow(wf);
-                            setDetailsModalOpen(true);
-                          }}
-                          className="p-1.5 hover:bg-[var(--color-background-main)] rounded-lg text-[var(--text-color-secondary)] transition-colors"
-                        >
-                          <MoreHorizontal size={18} />
-                        </button>
-                        
-                        <div className={`transition-transform duration-300 text-[var(--text-color-secondary)] ${isOpen ? 'rotate-180' : ''}`}>
-                          <ChevronDown size={18} />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* BODY EXPANDIBLE */}
-                  <div className={`${styles.collapsibleBody} ${isOpen ? styles.isExpanded : ''}`}>
-                    <div className={styles.body}>
-                      {isProcessing && (
-                        <div className={styles.progressBarContainer}>
-                           <div className={styles.progressBarFill} style={{ width: `${progressPercent}%` }} />
-                        </div>
-                      )}
-                      
-                      <div className={styles.reasoningBox}>
-                        <div className="flex items-center gap-2 mb-2">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)]"></span>
-                            <span className="text-[10px] font-bold text-[var(--primary)] uppercase tracking-wider">Análisis IA</span>
-                        </div>
-                        <p className={styles.reasoningText}>{wf.reasoning}</p>
-                      </div>
-
-                      <div className={styles.stepsContainer}>
-                        {wf.steps?.map((step: any, idx: number) => {
-                          const isDone = executionResults.find((r: any) => r.action === step.technical_action)?.status === 'success';
-                          // --- LÓGICA DE UI "APPLE-LIKE" ---
-                          const isManual = step.technical_action === 'manual_task_fallback';
-                          
-                          return (
-                            <div key={idx} className={`${styles.stepItem} ${isDone ? styles.stepDone : ''}`}>
-                              {/* 1. ÍCONO INTELIGENTE */}
-                              <div className={`${isDone ? styles.stepIndexDone : styles.stepIndex} ${isManual && !isDone ? 'bg-amber-100 text-amber-600 border-amber-200' : ''}`}>
-                                {isDone ? <CheckCircle2 size={12} /> : (isManual ? <User size={12} /> : idx + 1)}
-                              </div>
-
-                              <div className="flex-1 min-w-0">
-                                {/* 2. TÍTULO DEL PASO */}
-                                <h4 className={`text-xs font-semibold truncate ${isDone ? 'text-[var(--color-success)]' : 'text-[var(--text-color-primary)]'}`}>
-                                  {step.display_title}
-                                </h4>
-
-                                {/* 3. SUBTÍTULO "SANITIZADO" */}
-                                <div className="mt-0.5 flex items-center gap-1.5">
-                                    {isManual ? (
-                                        <div className="flex items-center gap-1 bg-amber-50 px-1.5 py-0.5 rounded-md border border-amber-100">
-                                            <span className="w-1 h-1 rounded-full bg-amber-500 animate-pulse"></span>
-                                            <p className="text-[9px] font-medium text-amber-700 uppercase tracking-tight">Intervención Humana</p>
-                                        </div>
-                                    ) : (
-                                        <div className="flex items-center gap-1 opacity-60">
-                                            <p className="text-[10px] text-[var(--text-color-secondary)] truncate font-mono">
-                                              {step.technical_action}
-                                            </p>
-                                        </div>
-                                    )}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* FOOTER ACCIONES */}
-                <div className={styles.footer}>
-                  <button onClick={(e) => handleDiscard(e, wf.id)} className={styles.btnGhost} disabled={isProcessing}>
-                    <Trash2 size={16} />
-                    <span>Descartar</span>
-                  </button>
-
-                  <div className={styles.actionWrapper}>
-                    <button
-                      onClick={(e) => { e.stopPropagation(); setActiveConfigId(wf.id); }}
-                      className={`${styles.btnPrimary} ${styles.btnActionOverlay} ${wf.status === 'needs_configuration' ? styles.btnVisible : styles.btnHidden}`}
-                    >
-                      <SlidersHorizontal size={16} />
-                      <span>Configurar</span>
-                    </button>
-
-                    <button
-                      onClick={(e) => handleExecute(e, wf.id)}
-                      disabled={isProcessing || processingId === wf.id}
-                      className={`${styles.btnAction} ${styles.btnActionOverlay} ${styles.shimmerEffect} ${wf.status !== 'needs_configuration' ? styles.btnVisible : styles.btnHidden}`}
-                    >
-                      {isProcessing || processingId === wf.id ? (
-                        <>
-                          <FidgetSpinner size={20} color="#ffffff" />
-                          <span>Ejecutando</span>
-                        </>
-                      ) : (
-                        <>
-                          <Play size={16} fill="currentColor" />
-                          <span>Ejecutar</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-        })}
+        {/* WORKFLOW CARDS (Componente Hijo) */}
+        {activeWorkflows.map((wf) => (
+          <WorkflowCard
+            key={wf.id}
+            workflow={wf}
+            isExpanded={!collapsedWorkflows[wf.id]}
+            isExiting={exitingIds.includes(wf.id)}
+            processingId={processingId}
+            onToggleExpand={toggleExpand}
+            onOpenDetails={(w) => {
+              setSelectedWorkflow(w);
+              setDetailsModalOpen(true);
+            }}
+            onDiscard={handleDiscard}
+            onConfigure={(e, id) => setActiveConfigId(id)}
+            onExecute={handleExecute}
+          />
+        ))}
       </div>
 
       {/* SECCIÓN DE HISTORIAL */}

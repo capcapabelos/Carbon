@@ -1,11 +1,10 @@
 /* =========================================
-   NEWHERO.CSS - VERSIÓN "ORGANIC MOTION" (SIN ZOOM INICIAL)
+   NEWHERO.CSS - VERSIÓN "APPLE MINIMALIST"
    ========================================= */
 
 .hero-section {
-  --font-stack: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-stack: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
   --gold-gradient: linear-gradient(135deg, #FFF8E1 0%, #FFD700 25%, #FDB931 50%, #D4AF37 75%, #B8860B 100%);
-  /* Apple Ease para suavidad extrema */
   --apple-ease: cubic-bezier(0.25, 1, 0.5, 1);
   
   position: relative;
@@ -15,9 +14,8 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: center; /* Centra el contenedor hijo verticalmente */
   justify-content: center;
-  text-align: center;
   font-family: var(--font-stack);
   background-color: #0b0514;
   color: #ffffff;
@@ -35,7 +33,6 @@
   z-index: 2; overflow: hidden;
 }
 
-/* MODIFICADO: Imagen estática, sin animación de zoom */
 .hero-banner-img {
   width: 100%; 
   height: 100%; 
@@ -44,7 +41,120 @@
 }
 
 /* =========================================
-   ESTRELLAS INTELIGENTES (MOTION)
+   ESTRUCTURA Y ALINEACIÓN (EL CAMBIO CLAVE)
+   ========================================= */
+
+.hero-content-wrapper {
+  position: relative; 
+  z-index: 20; 
+  width: 100%;
+  max-width: 1200px; /* Ancho estándar desktop */
+  padding: 0 5vw;    /* Margen lateral responsivo */
+  
+  /* ALINEACIÓN A LA IZQUIERDA */
+  display: flex; 
+  flex-direction: column; 
+  align-items: flex-start; /* Todo alineado al inicio (izquierda) */
+  text-align: left;        /* Texto justificado a la izquierda */
+  gap: 0;                  /* El espaciado lo manejamos con margins para más control */
+}
+
+/* =========================================
+   TIPOGRAFÍA Y ELEMENTOS
+   ========================================= */
+
+/* Pill sutil y elegante */
+.hero-pill {
+  display: inline-flex; align-items: center; gap: 0.6rem;
+  padding: 0.35rem 0.8rem 0.35rem 0.35rem; /* Padding asimétrico */
+  margin-bottom: 1.5rem;
+  
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border-radius: 100px; font-size: 0.8rem; color: #fff;
+  
+  box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+  opacity: 0; animation: fadeInUp 1s var(--apple-ease) forwards;
+}
+
+.hero-pill-highlight {
+  background: #fff; color: #000; font-weight: 600; padding: 0.15rem 0.6rem;
+  border-radius: 100px; font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.5px;
+}
+
+/* TÍTULO MONUMENTAL */
+.hero-title {
+  font-size: clamp(3.2rem, 5.5vw, 5.5rem); /* Grande pero controlado */
+  font-weight: 600; 
+  
+  /* El secreto de Apple: Tight Leading & Tracking */
+  line-height: 0.95; 
+  letter-spacing: -0.03em;
+  
+  color: #ffffff;
+  margin-bottom: 1.5rem;
+  text-shadow: 0 20px 40px rgba(0,0,0,0.5); 
+  
+  opacity: 0; animation: fadeInUp 1s var(--apple-ease) 0.1s forwards;
+}
+
+.hero-title-sub {
+  display: block; /* Fuerza salto de línea natural */
+  font-weight: 400; /* Contraste de peso: "is" más delgado */
+  color: rgba(255, 255, 255, 0.95);
+}
+
+.hero-title-gradient {
+  font-weight: 600;
+  background: var(--gold-gradient); background-size: 200% auto;
+  -webkit-background-clip: text; background-clip: text;
+  color: transparent; -webkit-text-fill-color: transparent;
+  animation: textShimmer 4s ease-in-out infinite alternate;
+  /* Glow dorado sutil */
+  filter: drop-shadow(0 0 25px rgba(255, 215, 0, 0.2));
+}
+
+.hero-description {
+  max-width: 480px; /* Ancho limitado para legibilidad perfecta */
+  font-size: clamp(1.1rem, 1.2vw, 1.25rem);
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.75); /* Gris claro, no blanco puro */
+  font-weight: 400;
+  margin-bottom: 2.5rem;
+  
+  opacity: 0; animation: fadeInUp 1s var(--apple-ease) 0.2s forwards;
+}
+
+/* Botones */
+.hero-actions {
+  display: flex; gap: 1rem;
+  opacity: 0; animation: fadeInUp 1s var(--apple-ease) 0.3s forwards;
+}
+
+.hero-button-primary {
+  padding: 0.9rem 2.2rem; border-radius: 100px;
+  background: #fff; color: #000; font-weight: 500; font-size: 1rem;
+  border: none; cursor: pointer; 
+  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.3s ease;
+}
+.hero-button-primary:hover { 
+  transform: scale(1.03); 
+  box-shadow: 0 0 25px rgba(255,255,255,0.3); 
+}
+
+.hero-button-secondary {
+  padding: 0.9rem 2.2rem; border-radius: 100px;
+  background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.2);
+  color: #fff; font-weight: 500; font-size: 1rem; backdrop-filter: blur(10px);
+  transition: all 0.3s ease;
+}
+.hero-button-secondary:hover { 
+  background: rgba(255,255,255,0.15); border-color: #fff;
+}
+
+/* =========================================
+   ANIMACIONES Y ESTRELLAS (MANTENIDAS)
    ========================================= */
 
 .sky-particle {
@@ -53,156 +163,64 @@
   border-radius: 50%;
   z-index: 10;
   pointer-events: none;
-  
-  /* GLOW MEJORADO: Tono azul hielo estilo Apple/Space */
-  box-shadow: 
-    0 0 2px 0px rgba(255, 255, 255, 1), 
-    0 0 8px 1px rgba(100, 200, 255, 0.4); 
-
-  /* Combinamos dos animaciones: Flotación (movimiento) + Twinkle (brillo) */
+  box-shadow: 0 0 2px 0px rgba(255, 255, 255, 1), 0 0 8px 1px rgba(100, 200, 255, 0.4); 
   animation-name: inherit, starTwinkle; 
   animation-timing-function: ease-in-out, ease-in-out;
   animation-iteration-count: infinite, infinite;
 }
 
-/* Tipos de movimiento */
 .float-1 { animation-name: floatOne, starTwinkle; }
 .float-2 { animation-name: floatTwo, starTwinkle; }
 .float-3 { animation-name: floatThree, starTwinkle; }
 
-/* Patrón 1: Círculo lento */
-@keyframes floatOne {
-  0% { transform: translate(0, 0); }
-  50% { transform: translate(15px, -10px); }
-  100% { transform: translate(0, 0); }
-}
+@keyframes floatOne { 0% { transform: translate(0, 0); } 50% { transform: translate(15px, -10px); } 100% { transform: translate(0, 0); } }
+@keyframes floatTwo { 0% { transform: translate(0, 0); } 50% { transform: translate(-10px, 15px); } 100% { transform: translate(0, 0); } }
+@keyframes floatThree { 0% { transform: translate(0, 0); } 50% { transform: translate(10px, 10px); } 100% { transform: translate(0, 0); } }
+@keyframes starTwinkle { 0%, 100% { opacity: 0.5; transform: scale(0.9); } 50% { opacity: 1; transform: scale(1.1); box-shadow: 0 0 12px 2px rgba(150, 220, 255, 0.6); } }
 
-/* Patrón 2: Elipse horizontal */
-@keyframes floatTwo {
-  0% { transform: translate(0, 0); }
-  50% { transform: translate(-10px, 15px); }
-  100% { transform: translate(0, 0); }
-}
-
-/* Patrón 3: Diagonal suave */
-@keyframes floatThree {
-  0% { transform: translate(0, 0); }
-  50% { transform: translate(10px, 10px); }
-  100% { transform: translate(0, 0); }
-}
-
-/* Animación de Brillo (Respiración) */
-@keyframes starTwinkle {
-  0%, 100% { opacity: 0.5; transform: scale(0.9); }
-  50% { opacity: 1; transform: scale(1.1); box-shadow: 0 0 12px 2px rgba(150, 220, 255, 0.6); }
-}
-
-/* =========================================
-   ESTRELLA FUGAZ (SHOOTING STAR)
-   ========================================= */
+/* Estrella Fugaz */
 .shooting-star-container {
-  position: absolute;
-  top: 0; left: 0; width: 100%; height: 50%;
-  z-index: 9;
-  transform: rotate(-45deg); /* Ángulo de caída */
-  pointer-events: none;
+  position: absolute; top: 0; left: 0; width: 100%; height: 50%;
+  z-index: 9; transform: rotate(-45deg); pointer-events: none;
 }
-
 .shooting-star {
-  position: absolute;
-  top: 0; left: 50%; /* Inicio centro */
-  width: 100px; height: 1px;
+  position: absolute; top: 0; left: 50%; width: 100px; height: 1px;
   background: linear-gradient(to right, rgba(255,255,255,0), rgba(255,255,255,1));
-  opacity: 0;
-  animation: shoot 8s ease-in-out infinite; /* Pasa cada 8 segundos */
-  animation-delay: 2s;
+  opacity: 0; animation: shoot 8s ease-in-out infinite; animation-delay: 2s;
 }
+@keyframes shoot { 0% { transform: translateX(0); opacity: 0; } 10% { opacity: 1; } 20% { transform: translateX(-300px); opacity: 0; } 100% { opacity: 0; } }
 
-@keyframes shoot {
-  0% { transform: translateX(0); opacity: 0; }
-  10% { opacity: 1; }
-  20% { transform: translateX(-300px); opacity: 0; } /* Viaje rápido */
-  100% { opacity: 0; }
-}
-
-/* =========================================
-   RESTO DEL CSS (OVERLAY Y CONTENIDO)
-   ========================================= */
 .hero-overlay {
   position: absolute; top: 0; left: 0; width: 100%; height: 100%;
-  background: linear-gradient(to bottom, rgba(0,0,0,0) 20%, rgba(0,0,0,0.7) 100%);
+  background: linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0.6) 100%);
   z-index: 3; pointer-events: none;
 }
 
-.hero-content-wrapper {
-  position: relative; z-index: 20; max-width: 980px; padding: 0 2rem;
-  display: flex; flex-direction: column; align-items: center; gap: 1.5rem;
-  margin-top: 5vh;
-}
-
-/* Textos y Botones (Estética Apple) */
-.hero-pill {
-  display: inline-flex; align-items: center; gap: 0.6rem;
-  padding: 0.4rem 0.5rem 0.4rem 0.4rem;
-  background: rgba(255, 255, 255, 0.08); /* Más sutil */
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
-  border-radius: 100px; font-size: 0.8rem; color: #fff;
-  opacity: 0; animation: fadeInUp 1s var(--apple-ease) forwards;
-  box-shadow: 0 4px 20px rgba(0,0,0,0.2);
-}
-.hero-pill-highlight {
-  background: #fff; color: #000; font-weight: 600; padding: 0.15rem 0.6rem;
-  border-radius: 100px; font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.5px;
-}
-
-.hero-title {
-  font-size: clamp(3.5rem, 7vw, 6rem);
-  font-weight: 700; line-height: 1.05; letter-spacing: -0.02em;
-  text-shadow: 0 20px 40px rgba(0,0,0,0.6); 
-  opacity: 0; animation: fadeInUp 1s var(--apple-ease) 0.1s forwards;
-}
-
-.hero-title-gradient {
-  background: var(--gold-gradient); background-size: 200% auto;
-  -webkit-background-clip: text; background-clip: text;
-  color: transparent; -webkit-text-fill-color: transparent;
-  animation: textShimmer 4s ease-in-out infinite alternate;
-}
-
-.hero-description {
-  max-width: 580px; font-size: clamp(1.1rem, 1.5vw, 1.3rem);
-  line-height: 1.5; color: rgba(255, 255, 255, 0.9);
-  font-weight: 400; text-shadow: 0 2px 10px rgba(0,0,0,0.8);
-  opacity: 0; animation: fadeInUp 1s var(--apple-ease) 0.2s forwards;
-}
-
-/* Botones Glassmorphism */
-.hero-actions {
-  display: flex; gap: 1.2rem; margin-top: 2rem;
-  opacity: 0; animation: fadeInUp 1s var(--apple-ease) 0.3s forwards;
-}
-.hero-button-primary {
-  padding: 1rem 2.5rem; border-radius: 100px;
-  background: #fff; color: #000; font-weight: 500; font-size: 1.05rem;
-  border: none; cursor: pointer; transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-.hero-button-primary:hover { transform: scale(1.05); box-shadow: 0 0 20px rgba(255,255,255,0.4); }
-
-.hero-button-secondary {
-  padding: 1rem 2.5rem; border-radius: 100px;
-  background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.2);
-  color: #fff; font-weight: 500; font-size: 1.05rem; backdrop-filter: blur(10px);
-  transition: all 0.3s ease;
-}
-.hero-button-secondary:hover { background: rgba(255,255,255,0.15); transform: translateY(-2px); }
-
-/* Animaciones Generales */
 @keyframes fadeInUp { from { opacity: 0; transform: translateY(30px); filter: blur(10px); } to { opacity: 1; transform: translateY(0); filter: blur(0); } }
 @keyframes textShimmer { 0% { background-position: 0% 50%; } 100% { background-position: 100% 50%; } }
 
-@media (max-width: 768px) {
-  .hidden-mobile { display: none; }
-  .hero-actions { flex-direction: column; width: 100%; max-width: 320px; }
-  .sky-particle { transform: scale(0.6) !important; } /* Más pequeñas en móvil */
+/* =========================================
+   RESPONSIVE (VUELTA AL CENTRO EN MÓVIL)
+   ========================================= */
+@media (max-width: 900px) {
+  .hero-content-wrapper {
+    align-items: center; /* Vuelve al centro en tablet/móvil */
+    text-align: center;
+    padding: 0 1.5rem;
+  }
+  
+  .hero-title {
+    font-size: 3rem; /* Ligeramente más pequeño */
+  }
+  
+  .hero-description {
+    margin-left: auto; margin-right: auto; text-align: center;
+  }
+  
+  .hero-actions {
+    justify-content: center;
+    width: 100%;
+  }
+  
+  .sky-particle { transform: scale(0.6) !important; }
 }

@@ -25,10 +25,10 @@
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   
   /* Asegura que se pueda hacer clic en el modal */
-  pointer-events: auto !important; 
+  pointer-events: auto !important;
 }
 
-/* LÓGICA DARK MODE CORREGIDA 
+/* LÓGICA DARK MODE CORREGIDA
    Aplica variables oscuras si:
    1. El sistema operativo lo prefiere (@media)
    2. O si existe la clase .dark en el body/html (:global(.dark))
@@ -61,18 +61,20 @@
   width: 440px;
   height: 650px;
   border-radius: 24px;
+  border: 1px solid var(--border-light);
 }
 
 .sidebarMode {
   top: 0;
   right: 0;
   bottom: 0;
-  width: 450px;
-  height: 100vh;
-  border-radius: 0;
+  width: 450px; /* Ancho fijo sincronizado con DashboardLayout */
+  height: 100dvh; /* dynamic viewport height para móviles */
+  border-radius: 0; /* Recto */
   border-left: 1px solid var(--border-light);
-  border-top: none; 
+  border-top: none;
   border-bottom: none;
+  box-shadow: -10px 0 40px rgba(0,0,0,0.05); /* Sombra hacia la izquierda para dar profundidad sobre el dashboard */
 }
 
 /* --- HEADER --- */
@@ -260,7 +262,7 @@
   /* ELIMINADO: flex: 1; -> Esto causaba el estiramiento */
   
   /* NUEVO: La burbuja solo ocupa lo que necesita el texto */
-  width: fit-content; 
+  width: fit-content;
   max-width: 75%; /* Evita que el mensaje ocupe el 100% de la pantalla */
   
   font-size: 0.95rem;
@@ -272,7 +274,7 @@
 /* --- ESTILOS ESPECÍFICOS DEL USUARIO (DERECHA) --- */
 .userRow {
   /* Esto pone el avatar a la derecha y el texto a su izquierda automáticamente */
-  flex-direction: row-reverse; 
+  flex-direction: row-reverse;
 }
 
 .userRow .bubble {
@@ -283,7 +285,7 @@
   border-radius: 18px 4px 18px 18px;
   
   /* Alineación del texto dentro de la burbuja */
-  text-align: right; 
+  text-align: right;
   
   /* Opcional: si quieres que textos multilinea se lean a la izq, quita el text-align anterior */
 }
@@ -303,7 +305,7 @@
   padding: 0 4px; /* Menos padding si es transparente */
   
   /* Bordes: Esquina superior izquierda recta (hacia el avatar) */
-  border-radius: 4px 18px 18px 18px; 
+  border-radius: 4px 18px 18px 18px;
 }
 
 .aiRow .avatar {

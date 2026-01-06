@@ -19,32 +19,32 @@ export default function NewHero() {
   const router = useRouter()
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
-  // --- CONFIGURACIÓN DE PARTÍCULAS "ORGÁNICAS" (AUMENTADA) ---
+  // --- CONFIGURACIÓN DE PARTÍCULAS "ORGÁNICAS" ---
   const skyParticles: SkyParticle[] = [
     // Zona Izquierda (Cielo Profundo)
     { id: 1, top: '15%', left: '10%', size: 3, delay: '0s', opacity: 0.9, floatDuration: '15s', floatType: 'float-1' },
     { id: 2, top: '8%', left: '20%', size: 2, delay: '1.5s', opacity: 0.7, floatDuration: '20s', floatType: 'float-2' },
     { id: 3, top: '25%', left: '5%', size: 2.5, delay: '0.5s', opacity: 0.8, floatDuration: '18s', floatType: 'float-3' },
-    { id: 12, top: '35%', left: '2%', size: 1.5, delay: '2s', opacity: 0.5, floatDuration: '22s', floatType: 'float-1' }, // Nueva
+    { id: 12, top: '35%', left: '2%', size: 1.5, delay: '2s', opacity: 0.5, floatDuration: '22s', floatType: 'float-1' },
     
-    // Zona Centro (Sobre montañas y título)
+    // Zona Centro (Sobre montañas)
     { id: 4, top: '30%', left: '25%', size: 3, delay: '2.2s', opacity: 0.6, floatDuration: '25s', floatType: 'float-1' },
     { id: 5, top: '12%', left: '35%', size: 4, delay: '3s', opacity: 0.9, floatDuration: '22s', floatType: 'float-2' },
-    { id: 13, top: '5%', left: '50%', size: 2, delay: '4.5s', opacity: 0.6, floatDuration: '29s', floatType: 'float-3' }, // Nueva (Centro arriba)
+    { id: 13, top: '5%', left: '50%', size: 2, delay: '4.5s', opacity: 0.6, floatDuration: '29s', floatType: 'float-3' },
     
     // Zona Derecha (Claros)
     { id: 6, top: '5%', left: '45%', size: 2, delay: '1s', opacity: 0.8, floatDuration: '19s', floatType: 'float-3' },
     { id: 7, top: '20%', left: '40%', size: 3, delay: '0.2s', opacity: 0.7, floatDuration: '16s', floatType: 'float-1' },
     { id: 8, top: '10%', left: '60%', size: 2, delay: '4s', opacity: 0.6, floatDuration: '28s', floatType: 'float-2' },
-    { id: 14, top: '28%', left: '85%', size: 2.5, delay: '1.8s', opacity: 0.7, floatDuration: '21s', floatType: 'float-1' }, // Nueva
-    { id: 15, top: '15%', left: '90%', size: 2, delay: '3.2s', opacity: 0.6, floatDuration: '26s', floatType: 'float-2' }, // Nueva
+    { id: 14, top: '28%', left: '85%', size: 2.5, delay: '1.8s', opacity: 0.7, floatDuration: '21s', floatType: 'float-1' },
+    { id: 15, top: '15%', left: '90%', size: 2, delay: '3.2s', opacity: 0.6, floatDuration: '26s', floatType: 'float-2' },
     
-    // Micro Estrellas (Relleno sutil disperso)
+    // Micro Estrellas (Relleno sutil)
     { id: 10, top: '18%', left: '15%', size: 1.5, delay: '1.2s', opacity: 0.5, floatDuration: '30s', floatType: 'float-3' },
     { id: 11, top: '35%', left: '12%', size: 1.5, delay: '3.5s', opacity: 0.5, floatDuration: '24s', floatType: 'float-1' },
-    { id: 16, top: '8%', left: '75%', size: 1.5, delay: '0.8s', opacity: 0.4, floatDuration: '32s', floatType: 'float-3' }, // Nueva
-    { id: 17, top: '40%', left: '92%', size: 1.8, delay: '2.5s', opacity: 0.5, floatDuration: '23s', floatType: 'float-2' }, // Nueva
-    { id: 18, top: '22%', left: '68%', size: 1.5, delay: '1.1s', opacity: 0.5, floatDuration: '27s', floatType: 'float-1' }, // Nueva
+    { id: 16, top: '8%', left: '75%', size: 1.5, delay: '0.8s', opacity: 0.4, floatDuration: '32s', floatType: 'float-3' },
+    { id: 17, top: '40%', left: '92%', size: 1.8, delay: '2.5s', opacity: 0.5, floatDuration: '23s', floatType: 'float-2' },
+    { id: 18, top: '22%', left: '68%', size: 1.5, delay: '1.1s', opacity: 0.5, floatDuration: '27s', floatType: 'float-1' },
   ]
 
   // Canvas: Fondo de "ruido" estelar (Deep Space)
@@ -63,12 +63,11 @@ export default function NewHero() {
       canvas.width = width
       canvas.height = height
       
-      // AUMENTADO: De 40 a 150 estrellas para mayor densidad en el fondo
       stars = Array.from({ length: 150 }, () => ({
         x: Math.random() * width,
-        y: Math.random() * (height * 0.6), // Expandido ligeramente hacia abajo (60% altura)
-        size: Math.random() * 1.5,         // Ligeramente más variedad en tamaño
-        opacity: Math.random() * 0.6,      // Un poco más visibles
+        y: Math.random() * (height * 0.7), // 70% altura
+        size: Math.random() * 1.5,
+        opacity: Math.random() * 0.6,
         speed: Math.random() * 0.05 
       }))
     }
@@ -109,7 +108,7 @@ export default function NewHero() {
             className="hero-banner-img" 
         />
         
-        {/* --- PARTÍCULAS DEL CIELO (FLOTANTES) --- */}
+        {/* --- PARTÍCULAS DEL CIELO --- */}
         {skyParticles.map((p) => (
           <div 
             key={p.id}
@@ -134,18 +133,24 @@ export default function NewHero() {
 
       <div className="hero-overlay" />
 
+      {/* AQUÍ ESTÁ EL CAMBIO PRINCIPAL: ESTRUCTURA MEJORADA */}
       <div className="hero-content-wrapper">
         <div className="hero-pill">
           <span className="hero-pill-highlight">New</span>
           <span className="hero-pill-text">Storely 2.0 is here</span>
         </div>
+        
         <h1 className="hero-title">
-          Automate your <br className="hidden-mobile"/>
-          <span className="hero-title-gradient">Commerce</span>
+          Business automation <br />
+          <span className="hero-title-sub">
+            is <span className="hero-title-gradient">here.</span>
+          </span>
         </h1>
+        
         <p className="hero-description">
-          Desbloquea el verdadero potencial de tu negocio con agentes autónomos.
+          Desbloquea el verdadero potencial de tu negocio con agentes autónomos que trabajan mientras tú descansas.
         </p>
+        
         <div className="hero-actions">
           <button onClick={() => router.push('/sign-up')} className="hero-button-primary">
             Empezar Ahora
