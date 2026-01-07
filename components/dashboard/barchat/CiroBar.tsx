@@ -106,17 +106,14 @@ export default function CiroBar({
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   
-  // Estado para detectar archivos externos (fotos/docs) arrastrados
   const [isDraggingExternalFile, setIsDraggingExternalFile] = useState(false);
 
   const [isGeneratingImage, setIsGeneratingImage] = useState(false);
   const [isSearchingWeb, setIsSearchingWeb] = useState(false);
 
-  // CONTEXTO DND (Workflows internos)
   const { active } = useDndContext();
   const { setNodeRef, isOver } = useDroppable({ id: 'ciro-drop-zone' });
 
-  // 🛡️ POTESTAD DE REPUDIO
   const isInvalidWorkflow = droppedWorkflow?.status === 'needs_configuration';
   const effectiveWorkflow = isInvalidWorkflow ? null : droppedWorkflow;
 
@@ -130,23 +127,17 @@ export default function CiroBar({
     }
   }, [isInvalidWorkflow, onClearWorkflow, t]);
 
-  // Lógica de estados de arrastre combinada
   const draggedWorkflow = active?.data?.current;
   const draggedNeedsConfig = draggedWorkflow?.status === 'needs_configuration';
   
-  // Se activa visualmente si hay un workflow encima O un archivo externo
   const isAnyDragActive = isOver || isDraggingExternalFile;
   const isDragConflict = isOver && effectiveWorkflow;
   const isConfigError = isOver && draggedNeedsConfig;
   
-  // Aceptamos si es un workflow válido O si es un archivo externo (y no hay un workflow ya acoplado)
   const isDragAccept = (isOver && !effectiveWorkflow && !draggedNeedsConfig) || (isDraggingExternalFile && !effectiveWorkflow);
 
   const cx = (...classes: (string | undefined | null | false)[]) => classes.filter(Boolean).join(" ");
 
-  // --------------------------------------------------------------------------
-  // LÓGICA DE PROCESAMIENTO DE ARCHIVOS
-  // --------------------------------------------------------------------------
   const processFiles = useCallback((incomingFiles: File[]) => {
     let newFiles = [...attachedFiles];
     let newPreviews = [...attachedFilePreviews];
@@ -173,13 +164,9 @@ export default function CiroBar({
     if (newPreviews.length > attachedFilePreviews.length) setAttachedFilePreviews(newPreviews);
   }, [attachedFiles, attachedFilePreviews, t]);
 
-  // --------------------------------------------------------------------------
-  // HANDLERS DE ARRASTRE NATIVO (Archivos/Fotos)
-  // --------------------------------------------------------------------------
   const handleDragEnter = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    // Verificamos que lo que se arrastra sean archivos reales
     if (e.dataTransfer.types.includes("Files")) {
       setIsDraggingExternalFile(true);
     }
@@ -188,13 +175,12 @@ export default function CiroBar({
   const handleDragLeave = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    // Solo quitamos el estado si salimos del contenedor principal
     if (e.currentTarget.contains(e.relatedTarget as Node)) return;
     setIsDraggingExternalFile(false);
   };
 
   const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault(); // Necesario para permitir el drop
+    e.preventDefault();
     e.stopPropagation();
   };
 
@@ -203,7 +189,6 @@ export default function CiroBar({
     e.stopPropagation();
     setIsDraggingExternalFile(false);
     
-    // Si ya hay un workflow, priorizamos el workflow y no dejamos tirar archivos encima
     if (effectiveWorkflow || loading || streamingAssistantText) return;
 
     const files = Array.from(e.dataTransfer.files);
@@ -212,7 +197,6 @@ export default function CiroBar({
     }
   };
 
-  // ... (handleAttachFile, onFileChange, handleFormSubmit, handleKeyDown, removeFile, handleMicClick permanecen igual)
   const handleAttachFile = (fileType: "image" | "drive" | "web" | "generate") => {
     setShowAttachModal(false);
     if (fileInputRef.current) {
@@ -308,8 +292,7 @@ export default function CiroBar({
       className={styles.container}
       initial={{ y: 0 }}
       animate={{
-        // Se levanta la barra si está centrada y NO hay workflow O NO hay un arrastre activo
-        y: (isInputCentered && !effectiveWorkflow && !isAnyDragActive) ? (isMobile ? -250 : -200) : 0
+        y: (isInputCentered && !effectiveWorkflow && attachedFiles.length === 0) ? (isMobile ? -250 : -200) : 0
       }}
       transition={{ type: "spring", stiffness: 100, damping: 20 }}
     >
@@ -330,8 +313,10 @@ export default function CiroBar({
         onDrop={handleDrop}
 
         animate={{
-          width: effectiveWorkflow || isAnyDragActive ? 'auto' : (isMobile ? '95%' : '60%'),
-          maxWidth: effectiveWorkflow || isAnyDragActive ? '95%' : '800px',
+          // MEJORA: Evitamos que se contraiga a 'auto' durante el drag
+          // Si hay drag activo, le damos un ancho generoso (85%) en lugar de auto.
+          width: effectiveWorkflow ? 'auto' : isAnyDragActive ? (isMobile ? '95%' : '85%') : (isMobile ? '95%' : '60%'),
+          maxWidth: effectiveWorkflow ? '95%' : isAnyDragActive ? '1000px' : '800px',
           borderRadius: effectiveWorkflow || isAnyDragActive ? '24px' : '2rem',
           padding: effectiveWorkflow || isAnyDragActive ? '0' : '0.25rem',
         }}
@@ -428,23 +413,33 @@ export default function CiroBar({
                       const logoSrc = getLogoSrc(file.type, file.name);
                       const previewUrl = attachedFilePreviews[index];
                       return (
-                        <div key={index} className={styles.previewItem}>
-                          {isImage && previewUrl && logoSrc === null ? (
-                            <img src={previewUrl} alt="Preview" className={styles.previewImg} style={{ width: 24, height: 24, borderRadius: 4 }} />
-                          ) : (
-                            <ImageNext src={logoSrc || '/logos/file.png'} alt="File" width={20} height={20} />
-                          )}
-                          <span className={styles.fileName}>{file.name}</span>
-                          <button type="button" onClick={() => removeFile(index)}><XCircle size={14} /></button>
-                        </div>
+                        <div key={index} className={cx(styles.previewItem, darkMode && styles.dark)}>
+  {isImage && previewUrl && logoSrc === null ? (
+    <img 
+      src={previewUrl} 
+      alt="Preview" 
+      className={styles.previewImg} 
+      style={{ width: 24, height: 24, borderRadius: 4, objectFit: 'cover' }} 
+    />
+  ) : (
+    <ImageNext src={logoSrc || '/logos/file.png'} alt="File" width={20} height={20} />
+  )}
+  <span className={styles.fileName}>{file.name}</span>
+  <button type="button" onClick={() => removeFile(index)}>
+    <XCircle size={14} />
+  </button>
+</div>
                       );
                     })}
                     {isSearchingWeb && (
-                      <div className={cx(styles.previewItem, styles.tagItem)}>
-                        <Globe size={14} /> <span>{t("Búsqueda por internet")}</span>
-                        <button type="button" onClick={() => { setIsSearchingWeb(false); setInputValue(""); }}><XCircle size={14} /></button>
-                      </div>
-                    )}
+  <div className={cx(styles.previewItem, styles.tagItem, darkMode && styles.dark)}>
+    <Globe size={14} className={styles.tagIcon} /> 
+    <span className={styles.fileName}>{t("Búsqueda por internet")}</span>
+    <button type="button" onClick={() => { setIsSearchingWeb(false); setInputValue(""); }}>
+      <XCircle size={14} />
+    </button>
+  </div>
+)}
                     {isGeneratingImage && (
                       <div className={cx(styles.previewItem, styles.tagItem)}>
                         <ImageIcon size={14} /> <span>{t("Generar Imagen")}</span>
