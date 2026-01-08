@@ -133,25 +133,59 @@ export default function WorkflowListContainer({ onBack }: WorkflowListContainerP
     setCollapsedWorkflows(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
+  /**
+   * MEJORA: handleConfigureClick ahora utiliza la API Route 'update-params'
+   * para validar la completitud del workflow antes de actualizar el estado local.
+   */
   const handleConfigureClick = (e: React.MouseEvent, workflow: any) => {
     e.stopPropagation();
+
     const saveLogic = async (updatedSteps: any[]) => {
         try {
-            const { error } = await supabase
-                .from('proposed_workflows')
-                .update({ steps: updatedSteps })
-                .eq('id', workflow.id);
-            if (error) throw error;
+            // 1. Llamada a la API de validación determinista
+            const response = await fetch('/api/workflows/update-params', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ 
+                    workflowId: workflow.id, 
+                    steps: updatedSteps, 
+                    userId: user?.id 
+                }),
+            });
+
+            const result = await response.json();
+
+            if (!response.ok) throw new Error(result.error || "Error al sincronizar");
+
+            // 2. Actualizamos el estado local basándonos en la respuesta de la API
+            // El status devuelto (ej: 'pending') activará el modo "¡Arrástrame!" en la Card
             setWorkflows(prev => prev.map(w => 
-                w.id === workflow.id ? { ...w, steps: updatedSteps } : w
+                w.id === workflow.id 
+                    ? { 
+                        ...w, 
+                        steps: updatedSteps, 
+                        status: result.status, // Sincronizamos con el 'newGlobalStatus' del backend
+                        metadata: { 
+                            ...w.metadata, 
+                            is_ready_for_execution: result.isReady 
+                        } 
+                      } 
+                    : w
             ));
-            toast.success("Estrategia actualizada correctamente");
-        } catch (error) {
-            console.error("Error updating steps:", error);
-            toast.error("Error al guardar la configuración");
-            throw error;
+
+            if (result.isReady) {
+                toast.success("Estrategia validada y lista para ejecutar", { icon: "🎯" });
+            } else {
+                toast.warning("Configuración guardada, pero aún faltan parámetros obligatorios.");
+            }
+
+        } catch (error: any) {
+            console.error("Error updating steps via API:", error);
+            toast.error("Error al guardar la configuración", { description: error.message });
+            throw error; // Re-lanzar para que el modal maneje el estado de carga/error interno
         }
     };
+
     openEditModal(workflow, saveLogic);
   };
 
@@ -166,15 +200,14 @@ export default function WorkflowListContainer({ onBack }: WorkflowListContainerP
       <div className="flex items-center justify-between mb-4 px-4 pt-4 shrink-0">
         <button 
           onClick={onBack}
-          // Lógica de estilos dinámica basada en la variable darkMode
           className={`
             group flex items-center justify-center 
             w-10 h-10 rounded-full 
             transition-all duration-300 ease-out
             active:scale-95 shadow-sm border
             ${darkMode 
-              ? 'bg-zinc-800 border-zinc-700 text-zinc-100 hover:bg-zinc-700' // Estilo DARK
-              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100 hover:shadow-md' // Estilo LIGHT
+              ? 'bg-zinc-800 border-zinc-700 text-zinc-100 hover:bg-zinc-700' 
+              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100 hover:shadow-md'
             }
           `}
           aria-label="Volver atrás"

@@ -52,9 +52,6 @@ export default function WorkflowCard({
   };
 
   // --- 2. LÓGICA DE NORMALIZACIÓN DE DATOS (FRONTEND ADAPTER) ---
-  // Esto soluciona el problema de que la IA envíe nombres de claves distintos sin tocar el backend.
-  
-  // A) Recuperación robusta del "Reasoning"
   const safeReasoning = useMemo(() => {
     return workflow.reasoning 
       || workflow.metadata?.ai_analysis 
@@ -63,8 +60,6 @@ export default function WorkflowCard({
       || "El orquestador ha generado este flujo basado en la convergencia de señales detectadas.";
   }, [workflow]);
 
-  // B) Recuperación robusta de los pasos (Steps)
-  // Si steps no existe, intentamos buscarlo dentro de metadata por si acaso
   const safeSteps = workflow.steps || workflow.metadata?.steps || [];
 
   const isProcessing = workflow.status === 'processing';
@@ -72,7 +67,6 @@ export default function WorkflowCard({
   
   const executionResults = useMemo(() => workflow.metadata?.execution_results || [], [workflow.metadata]);
   
-  // Calculamos progreso basado en los pasos seguros
   const progressPercent = safeSteps.length > 0 
     ? (executionResults.length / safeSteps.length) * 100 
     : 0;
@@ -103,21 +97,25 @@ export default function WorkflowCard({
                   workflow.status === 'needs_configuration' ? 'bg-amber-400' :
                   isProcessing ? 'bg-[var(--primary)] animate-pulse' : 'bg-emerald-400'
                 }`} />
-                {/* Fallback para el título principal también */}
                 <h3 className={styles.title}>{workflow.title || workflow.name || "Workflow Sin Título"}</h3>
               </div>
               
               <div className="flex items-center gap-2 shrink-0">
-                <button 
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenDetails(workflow);
-                  }}
-                  className="p-1.5 hover:bg-[var(--color-background-main)] rounded-lg text-[var(--text-color-secondary)] transition-colors"
-                  onPointerDown={(e) => e.stopPropagation()} 
-                >
-                  <MoreHorizontal size={18} />
-                </button>
+                {/* 🟢 MEJORA: El botón de detalles (tres puntos) solo se muestra si NO está Docked */}
+                {!isDocked && (
+                  <button 
+                    type="button" // Evita submit accidental en CiroBar
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onOpenDetails(workflow);
+                    }}
+                    className="p-1.5 hover:bg-[var(--color-background-main)] rounded-lg text-[var(--text-color-secondary)] transition-colors"
+                    onPointerDown={(e) => e.stopPropagation()} 
+                  >
+                    <MoreHorizontal size={18} />
+                  </button>
+                )}
                 
                 <div className={`transition-transform duration-300 text-[var(--text-color-secondary)] ${isExpanded ? 'rotate-180' : ''}`}>
                   <ChevronDown size={18} />
@@ -140,14 +138,11 @@ export default function WorkflowCard({
                     <span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)]"></span>
                     <span className="text-[10px] font-bold text-[var(--primary)] uppercase tracking-wider">Análisis IA</span>
                 </div>
-                {/* Usamos la variable segura safeReasoning */}
                 <p className={styles.reasoningText}>{safeReasoning}</p>
               </div>
 
               <div className={styles.stepsContainer}>
                 {safeSteps.map((step: any, idx: number) => {
-                  // --- ADAPTADOR DE PROPIEDADES DE PASO ---
-                  // Intentamos leer todas las posibles variantes que la IA pudo haber generado
                   const stepTitle = step.display_title || step.title || step.name || step.label || `Paso ${idx + 1}`;
                   const stepAction = step.technical_action || step.action || step.function || step.tool || "internal_process";
                   
@@ -160,12 +155,10 @@ export default function WorkflowCard({
                         {isDone ? <CheckCircle2 size={12} /> : (isManual ? <User size={12} /> : idx + 1)}
                       </div>
                       <div className="flex-1 min-w-0">
-                        {/* Renderizamos el título seguro */}
                         <h4 className={`text-xs font-semibold truncate ${isDone ? 'text-[var(--color-success)]' : 'text-[var(--text-color-primary)]'}`}>
                           {stepTitle}
                         </h4>
                         <div className="mt-0.5 flex items-center gap-1.5">
-                           {/* Renderizamos la acción técnica segura */}
                            <p className="text-[10px] text-[var(--text-color-secondary)] truncate font-mono">
                              {stepAction}
                            </p>
@@ -175,7 +168,6 @@ export default function WorkflowCard({
                   );
                 })}
                 
-                {/* Feedback visual si no hay pasos */}
                 {safeSteps.length === 0 && (
                    <div className="text-center py-4 text-xs text-gray-400 italic">
                      No se han definido pasos ejecutables.
@@ -188,14 +180,32 @@ export default function WorkflowCard({
 
         {/* --- FOOTER ACCIONES --- */}
         <div className={styles.footer}>
-          <button onClick={(e) => onDiscard(e, workflow.id)} className={styles.btnGhost} disabled={isProcessing} onPointerDown={(e) => e.stopPropagation()}>
-            <Trash2 size={16} />
-            <span>Descartar</span>
-          </button>
+          
+          {/* 🟢 MEJORA APLICADA: Botón Descartar condicional a !isDocked */}
+          {!isDocked && (
+            <button 
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                onDiscard(e, workflow.id);
+              }}
+              className={styles.btnGhost} 
+              disabled={isProcessing} 
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <Trash2 size={16} />
+              <span>Descartar</span>
+            </button>
+          )}
 
-          <div className={styles.actionWrapper}>
+          <div className={styles.actionWrapper} style={isDocked ? { width: '100%' } : {}}>
             <button
-              onClick={(e) => { e.stopPropagation(); onConfigure(e, workflow.id); }}
+              type="button"
+              onClick={(e) => { 
+                e.preventDefault();
+                e.stopPropagation(); 
+                onConfigure(e, workflow.id); 
+              }}
               className={`${styles.btnPrimary} ${styles.btnActionOverlay} ${workflow.status === 'needs_configuration' ? styles.btnVisible : styles.btnHidden}`}
               onPointerDown={(e) => e.stopPropagation()}
             >
@@ -205,7 +215,11 @@ export default function WorkflowCard({
 
             {isDocked ? (
               <button
-                onClick={(e) => onExecute(e, workflow.id)}
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onExecute(e, workflow.id);
+                }}
                 disabled={isProcessing || isExecutingCurrent}
                 className={`${styles.btnAction} ${styles.btnActionOverlay} ${styles.shimmerEffect} ${workflow.status !== 'needs_configuration' ? styles.btnVisible : styles.btnHidden}`}
                 onPointerDown={(e) => e.stopPropagation()}
