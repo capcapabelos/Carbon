@@ -3,7 +3,7 @@
 import React, { useMemo } from 'react';
 import {
   Trash2, Play, ChevronDown, SlidersHorizontal, CheckCircle2, MoreHorizontal, User, GripHorizontal
-} from 'lucide-react'; // 👈 Agregamos GripHorizontal para el icono de arrastre
+} from 'lucide-react';
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import styles from '@/styles/WorkflowCard.module.css';
@@ -20,7 +20,7 @@ interface WorkflowCardProps {
   onConfigure: (e: React.MouseEvent, id: string) => void;
   onExecute: (e: React.MouseEvent, id: string) => void;
   isDragOverlay?: boolean;
-  isDocked?: boolean; // 👈 NUEVA PROP: Define si la card está en la barra de ejecución o en la lista
+  isDocked?: boolean;
 }
 
 export default function WorkflowCard({
@@ -34,14 +34,13 @@ export default function WorkflowCard({
   onConfigure,
   onExecute,
   isDragOverlay = false,
-  isDocked = false // 👈 Por defecto es false (comportamiento de Lista)
+  isDocked = false
 }: WorkflowCardProps) {
   
   // --- 1. CONFIGURACIÓN DND KIT ---
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: workflow.id,
     data: workflow,
-    // Desactivamos el drag nativo SOLO si está expandida, procesando O si está Docked (ya en destino)
     disabled: isExpanded || workflow.status === 'processing' || isDocked 
   });
 
@@ -52,29 +51,43 @@ export default function WorkflowCard({
     touchAction: 'none', 
   };
 
-  // --- LÓGICA EXISTENTE ---
+  // --- 2. LÓGICA DE NORMALIZACIÓN DE DATOS (FRONTEND ADAPTER) ---
+  // Esto soluciona el problema de que la IA envíe nombres de claves distintos sin tocar el backend.
+  
+  // A) Recuperación robusta del "Reasoning"
+  const safeReasoning = useMemo(() => {
+    return workflow.reasoning 
+      || workflow.metadata?.ai_analysis 
+      || workflow.metadata?.reasoning 
+      || workflow.description
+      || "El orquestador ha generado este flujo basado en la convergencia de señales detectadas.";
+  }, [workflow]);
+
+  // B) Recuperación robusta de los pasos (Steps)
+  // Si steps no existe, intentamos buscarlo dentro de metadata por si acaso
+  const safeSteps = workflow.steps || workflow.metadata?.steps || [];
+
   const isProcessing = workflow.status === 'processing';
   const isExecutingCurrent = processingId === workflow.id;
   
   const executionResults = useMemo(() => workflow.metadata?.execution_results || [], [workflow.metadata]);
-  const progressPercent = workflow.steps?.length > 0 
-    ? (executionResults.length / workflow.steps.length) * 100 
+  
+  // Calculamos progreso basado en los pasos seguros
+  const progressPercent = safeSteps.length > 0 
+    ? (executionResults.length / safeSteps.length) * 100 
     : 0;
 
-  // Lógica para el botón "Drag me": Si le dan click, colapsamos la card si estaba abierta
   const handleDragHintClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (isExpanded) {
       onToggleExpand(workflow.id);
     }
-    // Opcional: Podrías añadir un toast aquí diciendo "Arrastra la tarjeta a la barra inferior"
   };
 
   return (
     <div
       ref={setNodeRef}
       style={!isDragOverlay ? style : undefined}
-      // Solo pasamos listeners de arrastre si NO está docked y no es overlay
       {...(!isDocked ? attributes : {})}
       {...(!isDocked ? listeners : {})}
       className={`${styles.cardWrapper} ${isExiting ? 'opacity-0 scale-95 pointer-events-none' : ''}`}
@@ -90,7 +103,8 @@ export default function WorkflowCard({
                   workflow.status === 'needs_configuration' ? 'bg-amber-400' :
                   isProcessing ? 'bg-[var(--primary)] animate-pulse' : 'bg-emerald-400'
                 }`} />
-                <h3 className={styles.title}>{workflow.title}</h3>
+                {/* Fallback para el título principal también */}
+                <h3 className={styles.title}>{workflow.title || workflow.name || "Workflow Sin Título"}</h3>
               </div>
               
               <div className="flex items-center gap-2 shrink-0">
@@ -116,40 +130,57 @@ export default function WorkflowCard({
           <div className={`${styles.collapsibleBody} ${isExpanded ? styles.isExpanded : ''}`}>
             <div className={styles.body}>
               {isProcessing && (
-                <div className={styles.progressBarContainer}>
-                   <div className={styles.progressBarFill} style={{ width: `${progressPercent}%` }} />
+                <div className="w-full h-1 bg-gray-100 rounded-full overflow-hidden mb-4">
+                   <div className="h-full bg-[var(--primary)] transition-all duration-500" style={{ width: `${progressPercent}%` }} />
                 </div>
               )}
+              
               <div className={styles.reasoningBox}>
                 <div className="flex items-center gap-2 mb-2">
                     <span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)]"></span>
                     <span className="text-[10px] font-bold text-[var(--primary)] uppercase tracking-wider">Análisis IA</span>
                 </div>
-                <p className={styles.reasoningText}>{workflow.reasoning}</p>
+                {/* Usamos la variable segura safeReasoning */}
+                <p className={styles.reasoningText}>{safeReasoning}</p>
               </div>
 
               <div className={styles.stepsContainer}>
-                {workflow.steps?.map((step: any, idx: number) => {
-                  const isDone = executionResults.find((r: any) => r.action === step.technical_action)?.status === 'success';
-                  const isManual = step.technical_action === 'manual_task_fallback';
+                {safeSteps.map((step: any, idx: number) => {
+                  // --- ADAPTADOR DE PROPIEDADES DE PASO ---
+                  // Intentamos leer todas las posibles variantes que la IA pudo haber generado
+                  const stepTitle = step.display_title || step.title || step.name || step.label || `Paso ${idx + 1}`;
+                  const stepAction = step.technical_action || step.action || step.function || step.tool || "internal_process";
+                  
+                  const isDone = executionResults.find((r: any) => r.action === stepAction)?.status === 'success';
+                  const isManual = stepAction === 'manual_task_fallback';
+
                   return (
                     <div key={idx} className={`${styles.stepItem} ${isDone ? styles.stepDone : ''}`}>
                       <div className={`${isDone ? styles.stepIndexDone : styles.stepIndex} ${isManual && !isDone ? 'bg-amber-100 text-amber-600 border-amber-200' : ''}`}>
                         {isDone ? <CheckCircle2 size={12} /> : (isManual ? <User size={12} /> : idx + 1)}
                       </div>
                       <div className="flex-1 min-w-0">
+                        {/* Renderizamos el título seguro */}
                         <h4 className={`text-xs font-semibold truncate ${isDone ? 'text-[var(--color-success)]' : 'text-[var(--text-color-primary)]'}`}>
-                          {step.display_title}
+                          {stepTitle}
                         </h4>
                         <div className="mt-0.5 flex items-center gap-1.5">
+                           {/* Renderizamos la acción técnica segura */}
                            <p className="text-[10px] text-[var(--text-color-secondary)] truncate font-mono">
-                             {step.technical_action}
+                             {stepAction}
                            </p>
                         </div>
                       </div>
                     </div>
                   );
                 })}
+                
+                {/* Feedback visual si no hay pasos */}
+                {safeSteps.length === 0 && (
+                   <div className="text-center py-4 text-xs text-gray-400 italic">
+                     No se han definido pasos ejecutables.
+                   </div>
+                )}
               </div>
             </div>
           </div>
@@ -172,9 +203,7 @@ export default function WorkflowCard({
               <span>Configurar</span>
             </button>
 
-            {/* LOGICA DE BOTONES: EJECUTAR vs ARRASTRAR */}
             {isDocked ? (
-              /* CASO 1: MODO DOCKED (EN CIRO BAR) -> MOSTRAR EJECUTAR */
               <button
                 onClick={(e) => onExecute(e, workflow.id)}
                 disabled={isProcessing || isExecutingCurrent}
@@ -194,16 +223,13 @@ export default function WorkflowCard({
                 )}
               </button>
             ) : (
-              /* CASO 2: MODO LISTA (ORIGEN) -> MOSTRAR "ARRASTRAME!" */
               <div 
                 className={`${styles.btnActionOverlay} ${workflow.status !== 'needs_configuration' ? styles.btnVisible : styles.btnHidden}`}
-                // Importante: No detenemos la propagación aquí para que el drag funcione si agarran el botón
-                // Pero si es un click normal, ejecutamos handleDragHintClick
                 onClick={handleDragHintClick}
               >
                   <div className={styles.btnDrag}>
-                     <GripHorizontal size={16} />
-                     <span>¡Arrástrame!</span>
+                      <GripHorizontal size={16} />
+                      <span>¡Arrástrame!</span>
                   </div>
               </div>
             )}

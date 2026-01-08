@@ -7,6 +7,7 @@ import ImageNext from 'next/image';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import MessageActions from '@/components/dashboard/MessageActions';
+import WorkflowCard from '@/components/dashboard/workflows/WorkflowCard'; // 🟢 Mejora: Integración de WorkflowCard
 import CiroImage from '@/public/avatars/azulcortado.webp';
 import type { ChatMessage } from '@/lib/ai/types';
 
@@ -24,6 +25,7 @@ interface ChatMessageWithFile extends ChatMessage {
     isInternalSummary?: boolean;
     userFeedback?: 'like' | 'dislike' | null;
     originalContent?: string;
+    workflow?: any; // 🟢 Mejora: Soporte para data de workflow en el mensaje
 }
 
 interface ChatCiroProps {
@@ -52,6 +54,7 @@ interface ChatCiroProps {
     t: (key: string) => string;
     userId: string;
     setMessages: (messages: ChatMessageWithFile[]) => void;
+    processingWorkflowId?: string | null; // 🟢 Mejora: ID para mostrar spinner en la card específica
 }
 
 // --- Helpers ---
@@ -107,7 +110,8 @@ export default function ChatCiro({
     setSelectedImage,
     messageRefs,
     scrollRef,
-    t
+    t,
+    processingWorkflowId // 🟢 Mejora: Recibimos el estado de ejecución
 }: ChatCiroProps) {
 
     // 1. Scroll Effect
@@ -197,6 +201,9 @@ export default function ChatCiro({
                     contentString = extracted.cleanedContent;
                     imageUrl = extracted.imageUrl;
                 }
+
+                // 🟢 Mejora: Verificamos si el mensaje contiene un objeto workflow
+                const messageHasWorkflow = !!msg.workflow;
                 
                 return (
                     <div 
@@ -217,7 +224,7 @@ export default function ChatCiro({
                             {msg.role !== 'user' && (
                                 <div className={`${styles.avatarContainer} ${styles.assistantAvatar}`}>
                                     <AnimatePresence>
-                                        {loading && streamingAssistantText === null && i === messages.length && (
+                                        {loading && streamingAssistantText === null && i === messages.length - 1 && (
                                             <motion.div
                                                 initial={{ opacity: 0, scale: 0.5 }}
                                                 animate={{ opacity: 1, scale: 1 }}
@@ -231,7 +238,7 @@ export default function ChatCiro({
                                     </AnimatePresence>
                                     <motion.div
                                         initial={{ scale: 1 }}
-                                        animate={{ scale: (loading || streamingAssistantText) && i === messages.length ? 0.75 : 1 }}
+                                        animate={{ scale: (loading || streamingAssistantText) && i === messages.length - 1 ? 0.75 : 1 }}
                                         transition={{ duration: 0.8, type: "spring", stiffness: 80, damping: 15 }}
                                         className={styles.ciroIconWrapper}
                                     >
@@ -242,113 +249,111 @@ export default function ChatCiro({
 
                             <div className={`${styles.contentColumn} ${isMobile ? styles.contentMobile : styles.contentDesktop} ${msg.role === 'user' ? styles.alignEnd : styles.alignStart}`}>
                                 
-                                {/* Archivos adjuntos del USUARIO */}
-                                {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
-                                    <div className={styles.attachmentsWrapper}>
-                                        {msg.fileAttachments.map((attachment, idx) => {
-                                            const logoSrc = getLogoSrc(attachment.type, attachment.name);
-                                            const isImageForPreview = attachment.type.startsWith('image/') && logoSrc === null;
-                                            
-                                            // Estilos dinámicos para DarkMode que son difíciles de pasar a CSS puro sin variables globales
-                                            const fileBg = isImageForPreview ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)');
-                                            const fileBorder = isImageForPreview ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)');
-
-                                            return (
-                                                <div
-                                                    key={`attachment-${i}-${idx}`}
-                                                    className={`${styles.attachmentCard} ${isImageForPreview ? styles.imagePreviewCard : styles.fileCard}`}
-                                                    style={{ backgroundColor: fileBg, border: fileBorder }}
-                                                    onClick={() => { if (isImageForPreview && attachment.previewUrl) setSelectedImage(attachment.previewUrl); }}
-                                                >
-                                                    {isImageForPreview && attachment.previewUrl ? (
-                                                        <ImageNext
-                                                            src={attachment.previewUrl}
-                                                            alt={`Archivo adjunto: ${attachment.name}`}
-                                                            width={250} height={180}
-                                                            className={styles.imageNext}
-                                                        />
-                                                    ) : logoSrc ? (
-                                                        <div className={styles.fileCardContent}>
-                                                            <ImageNext src={logoSrc} alt="Icono" width={24} height={24} style={{ flexShrink: 0 }} />
-                                                            <span className={styles.fileName}>{attachment.name}</span>
-                                                        </div>
-                                                    ) : (
-                                                        <div className={styles.fileCardContent} style={{ color: darkMode ? userBubbleText : assistantBubbleText }}>
-                                                            <span style={{ flexShrink: 0, fontSize: '1.2rem' }}>📄</span>
-                                                            <span className={styles.fileName}>{attachment.name}</span>
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            );
-                                        })}
+                                {/* 🟢 MEJORA: Renderizado de WorkflowCard en el Chat */}
+                                {messageHasWorkflow ? (
+                                    <div className="w-full max-w-[550px] my-2 transition-all">
+                                        <WorkflowCard 
+                                            workflow={msg.workflow}
+                                            isExpanded={false}
+                                            isExiting={false}
+                                            // Sincronizamos con el ID que se está procesando actualmente
+                                            processingId={processingWorkflowId} 
+                                            isDocked={true} // Obligamos modo docked para que no sea draggable y muestre botón ejecutar
+                                            onToggleExpand={() => {}}
+                                            onOpenDetails={() => setSelectedImage(null)} // Opcional: acción personalizada
+                                            onDiscard={(e) => e.stopPropagation()}
+                                            onConfigure={(e) => e.stopPropagation()}
+                                            onExecute={(e) => e.stopPropagation()}
+                                        />
                                     </div>
+                                ) : (
+                                    <>
+                                        {/* Archivos adjuntos del USUARIO */}
+                                        {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
+                                            <div className={styles.attachmentsWrapper}>
+                                                {msg.fileAttachments.map((attachment, idx) => {
+                                                    const logoSrc = getLogoSrc(attachment.type, attachment.name);
+                                                    const isImageForPreview = attachment.type.startsWith('image/') && logoSrc === null;
+                                                    const fileBg = isImageForPreview ? 'transparent' : (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.03)');
+                                                    const fileBorder = isImageForPreview ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)');
+
+                                                    return (
+                                                        <div
+                                                            key={`attachment-${i}-${idx}`}
+                                                            className={`${styles.attachmentCard} ${isImageForPreview ? styles.imagePreviewCard : styles.fileCard}`}
+                                                            style={{ backgroundColor: fileBg, border: fileBorder }}
+                                                            onClick={() => { if (isImageForPreview && attachment.previewUrl) setSelectedImage(attachment.previewUrl); }}
+                                                        >
+                                                            {isImageForPreview && attachment.previewUrl ? (
+                                                                <ImageNext
+                                                                    src={attachment.previewUrl}
+                                                                    alt={`Archivo adjunto: ${attachment.name}`}
+                                                                    width={250} height={180}
+                                                                    className={styles.imageNext}
+                                                                />
+                                                            ) : (
+                                                                <div className={styles.fileCardContent}>
+                                                                    <ImageNext src={logoSrc || '/logos/file.png'} alt="Icono" width={24} height={24} style={{ flexShrink: 0 }} />
+                                                                    <span className={styles.fileName}>{attachment.name}</span>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+
+                                        {/* Mensaje de Texto */}
+                                        {contentString.trim().length > 0 && (
+                                            <div
+                                                className={msg.role === 'user' ? styles.userBubble : styles.assistantBubble}
+                                                style={msg.role === 'user' 
+                                                    ? { background: userBubbleBg, color: userBubbleText, fontSize: isMobile ? '0.95rem' : 'inherit' }
+                                                    : { color: assistantBubbleText, fontSize: isMobile ? '0.95rem' : 'inherit' }
+                                                }
+                                            >
+                                                <MarkdownMessage text={contentString} />
+                                            </div>
+                                        )}
+                                    </>
                                 )}
-                                
+
                                 {/* Imagen Generada (Asistente) */}
                                 {isAssistantMessage && imageUrl && (
                                     <div className={styles.generatedImageWrapper} onClick={() => setSelectedImage(imageUrl!)}>
                                         <ImageNext
                                             src={imageUrl}
-                                            alt="Imagen generada por la IA"
+                                            alt="Imagen generada"
                                             width={300} height={300}
-                                            priority={true}
                                             className={styles.generatedImage}
                                         />
                                     </div>
                                 )}
-                                
-                                {/* Video de YouTube (Asistente) */}
+
+                                {/* Video de YouTube */}
                                 {isAssistantMessage && (() => {
                                     if (typeof msg.content !== 'string') return null;
                                     const youtubeId = extractYoutubeId(msg.content);
-                                    if (youtubeId) {
-                                        return (
-                                            <div key={`youtube-embed-${i}`} className={styles.youtubeWrapper}>
-                                                <iframe
-                                                    className={styles.youtubeIframe}
-                                                    src={`https://www.youtube.com/embed/${youtubeId}?rel=0&showinfo=0&autoplay=0`}
-                                                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                                                    allowFullScreen
-                                                    title="Embedded YouTube Video"
-                                                />
-                                            </div>
-                                        );
-                                    }
-                                    return null;
+                                    if (youtubeId) return (
+                                        <div className={styles.youtubeWrapper}>
+                                            <iframe
+                                                className={styles.youtubeIframe}
+                                                src={`https://www.youtube.com/embed/${youtubeId}`}
+                                                allowFullScreen
+                                                title="YouTube Video"
+                                            />
+                                        </div>
+                                    );
                                 })()}
                                 
-                                {/* Mensajes de texto (Normales y Efímeros) */}
-                                {msg.isEphemeral ? (
-                                    <div className={styles.ephemeralMessage} style={{ color: ephemeralMessageColor }}>
-                                        <MarkdownMessage text={contentString} />
-                                    </div>
-                                ) : (
-                                    contentString.trim().length > 0 && (
-                                        <div
-                                            className={msg.role === 'user' ? styles.userBubble : styles.assistantBubble}
-                                            style={msg.role === 'user' 
-                                                ? { background: userBubbleBg, color: userBubbleText, fontSize: isMobile ? '0.95rem' : 'inherit' }
-                                                : { color: assistantBubbleText, fontSize: isMobile ? '0.95rem' : 'inherit' }
-                                            }
-                                        >
-                                            <MarkdownMessage text={contentString} />
-                                        </div>
-                                    )
-                                )}
-                                
-                                {/* Acciones del Mensaje (Copiar, Regenerar, etc) */}
-                                {msg.role !== 'user' && !msg.isEphemeral && (
+                                {/* Acciones del Mensaje */}
+                                {msg.role !== 'user' && !msg.isEphemeral && !messageHasWorkflow && (
                                     <div style={{ alignSelf: 'flex-start', marginTop: '0.5rem' }}>
                                         <MessageActions
-                                            messageContent={typeof msg.content === 'string' ? msg.content : msg.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('')}
+                                            messageContent={contentString}
                                             messageId={i}
                                             onRegenerate={() => {
-                                                const messageToRegenerate = messages[i];
-                                                if (messageToRegenerate.originalContent) {
-                                                    onRegenerate(i, messageToRegenerate.originalContent);
-                                                } else {
-                                                    alert(t('chatActions.noOriginalContentToRegenerate') || "No hay contenido original para regenerar.");
-                                                }
+                                                if (messages[i].originalContent) onRegenerate(i, messages[i].originalContent!);
                                             }}
                                             onShare={onShare}
                                             currentUserFeedback={msg.userFeedback}
@@ -363,7 +368,7 @@ export default function ChatCiro({
                 );
             })}
             
-            {/* Bloque de carga final */}
+            {/* Bloque de carga final (Status Assistant) */}
             {loading && (
                 <div className={styles.loadingBlock}>
                     <div className={styles.messageInner}>
@@ -381,13 +386,8 @@ export default function ChatCiro({
                                     </motion.div>
                                 )}
                             </AnimatePresence>
-                            <motion.div
-                                initial={{ scale: 1 }}
-                                animate={{ scale: (loading || streamingAssistantText) ? 0.75 : 1 }}
-                                transition={{ duration: 0.8, type: "spring", stiffness: 80, damping: 15 }}
-                                className={styles.ciroIconWrapper}
-                            >
-                                <ImageNext src={CiroImage} alt="Ciro Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+                            <motion.div className={styles.ciroIconWrapper}>
+                                <ImageNext src={CiroImage} alt="Ciro Icon" width={36} height={36} />
                             </motion.div>
                         </div>
                         
@@ -398,13 +398,11 @@ export default function ChatCiro({
                                 <AnimatePresence initial={false}>
                                     {statusMessage && (
                                         <motion.span
-                                            key={`status-message-ciro-${statusMessage}`}
+                                            key={`status-${statusMessage}`}
                                             initial={{ opacity: 0, y: 10 }}
                                             animate={{ opacity: 1, y: 0 }}
                                             exit={{ opacity: 0, y: 10 }}
-                                            transition={{ duration: 0.3 }}
                                             className={styles.chromeText}
-                                            style={{ fontSize: isMobile ? '0.95rem' : 'inherit' }}
                                         >
                                             {getStatusText(statusMessage)}
                                         </motion.span>

@@ -36,7 +36,12 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
 
   useEffect(() => {
     const hydrated = initialSteps.map((step) => {
-      const cleanParams = { ...step.params };
+      // NORMALIZACIÓN DE ENTRADA (Mapear tool/args de Gemini a technical_action/params)
+      const actionName = step.technical_action || step.tool || '';
+      const rawParams = step.params || step.args || {};
+      
+      const toolDef = allAvailableTools.find(t => t.function.name === actionName);
+      const cleanParams = { ...rawParams };
 
       if (cleanParams.start_time && !cleanParams.end_time) {
         const startDate = chrono.es.parseDate(cleanParams.start_time) || new Date();
@@ -55,7 +60,20 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
           }
         }
       });
-      return { ...step, params: cleanParams };
+
+      return { 
+        ...step, 
+        technical_action: actionName,
+        display_title: step.display_title || actionName.replace(/([A-Z])/g, ' $1').trim(),
+        params: cleanParams,
+        // Reconstruimos missing_params para que el modal sepa qué inputs mostrar
+        missing_params: toolDef ? Object.entries(toolDef.function.parameters.properties).map(([key, prop]: [string, any]) => ({
+          key,
+          type: prop.type,
+          description: prop.description,
+          enum: prop.enum || null
+        })) : []
+      };
     });
     setWorkflowSteps(hydrated);
   }, [initialSteps]);
@@ -152,7 +170,9 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
     setIsSubmitting(true);
     try {
       const stepsToSave = workflowSteps.map(step => {
-          const processedParams = { ...step.params };
+          // NORMALIZACIÓN DE SALIDA: Aseguramos technical_action y params para el backend
+          const action = step.technical_action || step.tool;
+          const processedParams = { ...(step.params || step.args || {}) };
           
           if (processedParams.start_time && processedParams.end_time) {
             const start = chrono.es.parseDate(processedParams.start_time);
@@ -172,7 +192,12 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
                 }
               }
           });
-          return { ...step, params: processedParams };
+
+          return { 
+            ...step, 
+            technical_action: action, 
+            params: processedParams 
+          };
       });
 
       await Promise.all([
@@ -225,9 +250,7 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
     const readableToken = isDynamic ? getReadableToken(val, previousSteps) : null;
     const inputStatusClass = isRequired && !val ? styles.inputRequired : val ? styles.inputValid : '';
 
-    // 1. RENDER DE DATO VINCULADO (CHIP)
     if (isDynamic && readableToken) {
-        const hasBackup = !!paramBackups[`${stepIndex}-${paramKey}`];
         return (
             <div className="mb-2">
                 <div className={styles.dynamicChipWrapper}>
@@ -246,10 +269,8 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
         );
     }
 
-    // 2. RENDER DE SELECTOR DE VARIABLES (NUEVO DISEÑO MAC PILL)
     const variableSelector = previousSteps.length > 0 && !isAttachments && (
       <div className={styles.helpRow}>
-          {/* BOTÓN PÚRPURA PRINCIPAL */}
           <div className={styles.macConnectBtn} title="Vincular dato de paso anterior">
                 <div className={styles.macConnectLabel}>
                     <Link2 size={12} strokeWidth={2.5} />
@@ -272,7 +293,6 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
                 </select>
           </div>
 
-          {/* BOTÓN DE AYUDA DISCRETO */}
           <button 
               onClick={(e) => {
                   e.preventDefault();
@@ -281,13 +301,11 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
               }}
               className={styles.appleDisclaimerBtn}
           >
-              <Info size={11} strokeWidth={2}/>
-              <span>¿Cómo funciona?</span>
+              <span className="flex items-center gap-1"><Info size={11} strokeWidth={2}/> ¿Cómo funciona?</span>
           </button>
       </div>
     );
 
-    // 3. RENDER DE COMPONENTE SEGÚN TIPO
     let inputComponent = null;
 
     if (isAttachments) {
@@ -308,13 +326,13 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
           </div>
        );
     } else if (isDateTime) {
-       let displayTime = "";
-       const parsed = chrono.es.parseDate(val);
-       if (parsed && !val.includes(':')) parsed.setHours(9,0,0,0);
-       if (parsed) displayTime = parsed.toLocaleTimeString('es-ES', {hour:'2-digit', minute:'2-digit'});
+        let displayTime = "";
+        const parsed = chrono.es.parseDate(val);
+        if (parsed && !val.includes(':')) parsed.setHours(9,0,0,0);
+        if (parsed) displayTime = parsed.toLocaleTimeString('es-ES', {hour:'2-digit', minute:'2-digit'});
 
-       inputComponent = (
-        <div className="flex flex-col gap-2">
+        inputComponent = (
+         <div className="flex flex-col gap-2">
             <div className={`${styles.neoInputWrapper} ${inputStatusClass} relative`}>
                 <Clock size={14} className={styles.neoIcon} />
                 <input
@@ -332,8 +350,8 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
                     updateStepParam(stepIndex, paramKey, `${getLocalDateString(d)} ${t}`);
                 }} />
             </div>
-        </div>
-       );
+         </div>
+        );
     } else {
         const isLongText = keyLower.includes('body') || keyLower.includes('message');
         inputComponent = (
