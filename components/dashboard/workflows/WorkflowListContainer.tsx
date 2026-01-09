@@ -9,10 +9,8 @@ import {
 } from 'lucide-react';
 import WorkflowCard from '@/components/dashboard/workflows/WorkflowCard';
 
-// IMPORTAMOS LOS CONTEXTOS
 import { useWorkflowModal } from '@/context/WorkflowModalContext';
 import { useDarkMode } from '@/context/DarkModeContext';
-// 🟢 IMPORTAMOS EL CONTEXTO GLOBAL DE WORKFLOW PARA SABER QUÉ ESTÁ DOCKED
 import { useWorkflow } from '@/context/WorkflowContext';
 
 interface WorkflowListContainerProps {
@@ -26,24 +24,19 @@ export default function WorkflowListContainer({ onBack }: WorkflowListContainerP
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [exitingIds, setExitingIds] = useState<string[]>([]);
   
-  // Estado local para colapsado
   const [collapsedWorkflows, setCollapsedWorkflows] = useState<Record<string, boolean>>({});
 
-  // USAMOS EL HOOK DEL CONTEXTO
   const { openEditModal } = useWorkflowModal();
-  
-  // AQUI CONSUMIMOS EL ESTADO DARK MODE
   const { darkMode } = useDarkMode(); 
 
-  // 🟢 CONSUMIMOS EL WORKFLOW QUE ESTÁ ACTUALMENTE EN LA BARRA
-  const { droppedWorkflow } = useWorkflow();
+  // 🟢 MEJORA: Consumimos droppedWorkflow y executingIds para el filtrado
+  const { droppedWorkflow, executingIds, setAsExecuting } = useWorkflow();
 
   const supabase = useMemo(() => createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
   ), []);
 
-  // --- FETCH DATA ---
   const fetchWorkflows = useCallback(async () => {
     if (!user) return;
     try {
@@ -77,7 +70,6 @@ export default function WorkflowListContainer({ onBack }: WorkflowListContainerP
     return () => { supabase.removeChannel(channel); };
   }, [fetchWorkflows, user, supabase]);
 
-  // --- HANDLERS ---
   const animateExit = (id: string, callback: () => void) => {
     setExitingIds(prev => [...prev, id]);
     setTimeout(() => {
@@ -90,6 +82,9 @@ export default function WorkflowListContainer({ onBack }: WorkflowListContainerP
     e.stopPropagation();
     try {
       setProcessingId(id);
+      // 🟢 Opcional: También bloqueamos localmente si se ejecuta desde aquí
+      setAsExecuting(id); 
+
       const res = await fetch('/api/workflows/execute', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -133,16 +128,10 @@ export default function WorkflowListContainer({ onBack }: WorkflowListContainerP
     setCollapsedWorkflows(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
-  /**
-   * MEJORA: handleConfigureClick ahora utiliza la API Route 'update-params'
-   * para validar la completitud del workflow antes de actualizar el estado local.
-   */
   const handleConfigureClick = (e: React.MouseEvent, workflow: any) => {
     e.stopPropagation();
-
     const saveLogic = async (updatedSteps: any[]) => {
         try {
-            // 1. Llamada a la API de validación determinista
             const response = await fetch('/api/workflows/update-params', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -152,19 +141,15 @@ export default function WorkflowListContainer({ onBack }: WorkflowListContainerP
                     userId: user?.id 
                 }),
             });
-
             const result = await response.json();
-
             if (!response.ok) throw new Error(result.error || "Error al sincronizar");
 
-            // 2. Actualizamos el estado local basándonos en la respuesta de la API
-            // El status devuelto (ej: 'pending') activará el modo "¡Arrástrame!" en la Card
             setWorkflows(prev => prev.map(w => 
                 w.id === workflow.id 
                     ? { 
                         ...w, 
                         steps: updatedSteps, 
-                        status: result.status, // Sincronizamos con el 'newGlobalStatus' del backend
+                        status: result.status, 
                         metadata: { 
                             ...w.metadata, 
                             is_ready_for_execution: result.isReady 
@@ -178,49 +163,35 @@ export default function WorkflowListContainer({ onBack }: WorkflowListContainerP
             } else {
                 toast.warning("Configuración guardada, pero aún faltan parámetros obligatorios.");
             }
-
         } catch (error: any) {
-            console.error("Error updating steps via API:", error);
             toast.error("Error al guardar la configuración", { description: error.message });
-            throw error; // Re-lanzar para que el modal maneje el estado de carga/error interno
+            throw error;
         }
     };
-
     openEditModal(workflow, saveLogic);
   };
 
-  // 🟢 FILTRO: Ocultamos los workflows que están siendo "docked" en la barra
+  // 🟢 MEJORA DE FILTRADO: Ocultamos si está Docked O si está en ejecución global
   const visibleWorkflows = useMemo(() => {
-      return workflows.filter(wf => wf.id !== droppedWorkflow?.id);
-  }, [workflows, droppedWorkflow]);
+      return workflows.filter(wf => {
+        const isDocked = wf.id === droppedWorkflow?.id;
+        const isExecuting = executingIds.includes(wf.id);
+        return !isDocked && !isExecuting;
+      });
+  }, [workflows, droppedWorkflow, executingIds]);
 
   return (
     <div className="flex flex-col h-full w-full">
-      {/* Navbar Interno */}
       <div className="flex items-center justify-between mb-4 px-4 pt-4 shrink-0">
         <button 
           onClick={onBack}
-          className={`
-            group flex items-center justify-center 
-            w-10 h-10 rounded-full 
-            transition-all duration-300 ease-out
-            active:scale-95 shadow-sm border
-            ${darkMode 
-              ? 'bg-zinc-800 border-zinc-700 text-zinc-100 hover:bg-zinc-700' 
-              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100 hover:shadow-md'
-            }
-          `}
+          className={`group flex items-center justify-center w-10 h-10 rounded-full transition-all duration-300 ease-out active:scale-95 shadow-sm border ${darkMode ? 'bg-zinc-800 border-zinc-700 text-zinc-100 hover:bg-zinc-700' : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100 hover:shadow-md'}`}
           aria-label="Volver atrás"
         >
-          <ArrowLeft 
-            size={20} 
-            strokeWidth={2}
-            className="transition-transform duration-300 group-hover:-translate-x-0.5" 
-          /> 
+          <ArrowLeft size={20} strokeWidth={2} className="transition-transform duration-300 group-hover:-translate-x-0.5" /> 
         </button>
       </div>
 
-      {/* LISTA SCROLLABLE */}
       <div className="flex-1 overflow-y-auto px-4 pb-4 w-full scroll-smooth">
         {loading && workflows.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-40 gap-3 text-[var(--text-secondary)]">
@@ -231,7 +202,7 @@ export default function WorkflowListContainer({ onBack }: WorkflowListContainerP
           <div className="flex flex-col items-center justify-center h-full text-center gap-3 opacity-60 mt-10">
               <Inbox size={40} strokeWidth={1} />
               <div className="text-sm">
-                  {workflows.length > 0 ? "Workflow en uso" : "No hay acciones pendientes"}
+                  {workflows.length > 0 ? "Workflow en ejecución o acoplado" : "No hay acciones pendientes"}
               </div>
           </div>
         ) : (

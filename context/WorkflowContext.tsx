@@ -16,16 +16,18 @@ import {
 import { createPortal } from 'react-dom';
 import WorkflowCard from '@/components/dashboard/workflows/WorkflowCard';
 
-// 1. Definimos qué datos y funciones compartiremos con toda la app
+// 1. Definimos los datos, incluyendo el nuevo estado de ejecución global
 interface WorkflowContextType {
   droppedWorkflow: any | null;
+  executingIds: string[]; // IDs que están en proceso de ejecución
+  setAsExecuting: (id: string) => void; // Función para bloquear un ID
+  removeFromExecuting: (id: string) => void; // Función para desbloquear si es necesario
   clearDroppedWorkflow: () => void;
   executeWorkflow: () => void;
 }
 
 const WorkflowContext = createContext<WorkflowContextType | undefined>(undefined);
 
-// Animación de caída (la que ya tenías)
 const dropAnimation: DropAnimation = {
   sideEffects: defaultDropAnimationSideEffects({
     styles: {
@@ -35,11 +37,11 @@ const dropAnimation: DropAnimation = {
 };
 
 export function WorkflowProvider({ children }: { children: ReactNode }) {
-  // 2. Estado GLOBAL del workflow droppeado
   const [droppedWorkflow, setDroppedWorkflow] = useState<any | null>(null);
-  
-  // Estado local para el elemento que se está arrastrando visualmente
   const [activeWorkflow, setActiveWorkflow] = useState<any | null>(null);
+  
+  // 🟢 MEJORA: Estado para rastrear qué workflows están ejecutándose actualmente
+  const [executingIds, setExecutingIds] = useState<string[]>([]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -49,16 +51,21 @@ export function WorkflowProvider({ children }: { children: ReactNode }) {
     })
   );
 
-  // Lógica interna para limpiar
-  const clearDroppedWorkflow = () => setDroppedWorkflow(null);
-  
-  // Lógica interna para ejecutar (puedes expandirla luego)
-  const executeWorkflow = () => {
-     console.log("Ejecutando:", droppedWorkflow);
-     // Aquí podrías llamar a una API global si fuera necesario
+  // Helpers para la gestión de estados
+  const setAsExecuting = (id: string) => {
+    setExecutingIds(prev => [...prev, id]);
   };
 
-  // 3. Handlers de DndKit
+  const removeFromExecuting = (id: string) => {
+    setExecutingIds(prev => prev.filter(eid => eid !== id));
+  };
+
+  const clearDroppedWorkflow = () => setDroppedWorkflow(null);
+  
+  const executeWorkflow = () => {
+     console.log("Ejecutando:", droppedWorkflow);
+  };
+
   const handleDragStart = (event: DragStartEvent) => {
     if (event.active.data.current) {
       setActiveWorkflow(event.active.data.current);
@@ -68,10 +75,8 @@ export function WorkflowProvider({ children }: { children: ReactNode }) {
   const handleDragEnd = (event: DragEndEvent) => {
     const { over, active } = event;
 
-    // Si soltamos sobre la zona de CiroBar...
     if (over && over.id === 'ciro-drop-zone') {
       console.log("✅ Workflow soltado exitosamente en CiroBar");
-      // ACTUALIZAMOS EL ESTADO DEL CONTEXTO
       setDroppedWorkflow(active.data.current);
     }
     
@@ -79,7 +84,14 @@ export function WorkflowProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <WorkflowContext.Provider value={{ droppedWorkflow, clearDroppedWorkflow, executeWorkflow }}>
+    <WorkflowContext.Provider value={{ 
+      droppedWorkflow, 
+      executingIds, 
+      setAsExecuting, 
+      removeFromExecuting,
+      clearDroppedWorkflow, 
+      executeWorkflow 
+    }}>
       <DndContext
         sensors={sensors}
         collisionDetection={pointerWithin}
@@ -88,7 +100,6 @@ export function WorkflowProvider({ children }: { children: ReactNode }) {
       >
         {children}
 
-        {/* Overlay Visual */}
         {typeof document !== 'undefined' && createPortal(
           <DragOverlay
             dropAnimation={dropAnimation}
@@ -107,7 +118,6 @@ export function WorkflowProvider({ children }: { children: ReactNode }) {
                   onDiscard={() => {}}
                   onConfigure={() => {}}
                   onExecute={() => {}}
-                  // isDragOverlay={true} // Si tu carta soporta esta prop, úsala
                 />
               </div>
             ) : null}
@@ -119,7 +129,6 @@ export function WorkflowProvider({ children }: { children: ReactNode }) {
   );
 }
 
-// 4. Hook para consumir los datos en CiroPage/CiroBar
 export function useWorkflow() {
   const context = useContext(WorkflowContext);
   if (context === undefined) {

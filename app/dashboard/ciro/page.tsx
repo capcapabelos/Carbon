@@ -20,7 +20,7 @@ import ActionModalManager from '@/components/dashboard/modals/ActionModalManager
 import type { ModifiedToolArgs } from '@/components/dashboard/modals/ActionModalManager';
 import ChatCiro from '@/components/dashboard/chat/ChatCiro';
 
-// 🟢 CAMBIO CRÍTICO: Usamos el cliente 'supabase' (Anon) en lugar de 'supabaseAdmin'
+// 🟢 MEJORA: Importamos setAsExecuting del contexto
 import { useWorkflow } from '@/context/WorkflowContext';
 import { supabase } from '@/lib/db/supabase'; 
 
@@ -46,7 +46,9 @@ export default function CiroPage() {
     const { darkMode } = useDarkMode();
     const { user, isLoaded } = useUser();
     const { t } = useLanguage();
-    const { droppedWorkflow, clearDroppedWorkflow } = useWorkflow();
+    
+    // 🟢 MEJORA: Obtenemos setAsExecuting para bloquear el ID globalmente al ejecutar
+    const { droppedWorkflow, clearDroppedWorkflow, setAsExecuting } = useWorkflow();
 
     const assistantName = "Ciro";
     const savedMessagesStoreKey = 'ciro';
@@ -73,7 +75,6 @@ export default function CiroPage() {
 
     const [processingWorkflowId, setProcessingWorkflowId] = useState<string | null>(null);
 
-    // 🟢 SUSCRIPCIÓN REALTIME CORREGIDA (Usando el cliente seguro)
     useEffect(() => {
         if (!user?.id) return;
 
@@ -444,10 +445,20 @@ export default function CiroPage() {
         setCurrentSessionId(null); await fetchChatSessions();
     };
 
+    // 🟢 MEJORA CRÍTICA: Lógica de ejecución sincronizada
     const handleExecuteDroppedWorkflow = (workflow: any) => {
         const prompt = `Ejecutar workflow: ${workflow.title || workflow.name}`;
+        
+        // 1. Marcamos el ID como 'en ejecución' globalmente para que el ListContainer lo bloquee
+        setAsExecuting(workflow.id);
+        
+        // 2. Establecemos el estado local de procesamiento
         setProcessingWorkflowId(workflow.id);
+        
+        // 3. Enviamos el mensaje al chat
         handleSubmit(prompt, [], workflow); 
+        
+        // 4. Limpiamos el dock del CiroBar inmediatamente
         clearDroppedWorkflow();
     };
 
