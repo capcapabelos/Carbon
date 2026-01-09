@@ -1,8 +1,7 @@
-// app/api/integrations/drive/uploadFile/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { google } from 'googleapis';
-import { ensureDriveTokensAreValid } from '@/lib/google-auth'; // Imports the token validation function
-import { Readable } from 'stream'; // ⭐⭐⭐ ADDED: Import Readable from 'stream' ⭐⭐⭐
+import { ensureDriveTokensAreValid } from '@/lib/google-auth'; 
+import { Readable } from 'stream'; 
 
 export async function POST(req: NextRequest) {
     const userId = req.headers.get('X-User-Id');
@@ -10,35 +9,31 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ status: "error", message: 'User ID missing. Authentication required.' }, { status: 401 });
     }
 
-    // --- KEY CHANGE HERE! We capture the full body before destructuring ---
     const requestBody = await req.json();
     
-    // ⭐⭐ MEJORA CLAVE: NO IMPRIMIR LA CADENA COMPLETA BASE64 ⭐⭐
+    // ⭐⭐ LOG SEGURO: Evita saturar la consola con Base64 ⭐⭐
     const base64Length = requestBody.content_base64 ? requestBody.content_base64.length : 0;
     console.log(`DEBUG: Request body received in uploadFile: Filename: ${requestBody.filename}, MIME Type: ${requestBody.mime_type}, Base64 Length: ${base64Length} characters.`); 
-    // ^^^ El log ahora es seguro y no satura el contexto ^^^
 
-    const { filename, mime_type, content_base64, parent_folder_id } = requestBody; // <-- Destructure from the captured body
+    const { filename, mime_type, content_base64, parent_folder_id } = requestBody; 
 
-    if (!filename || !mime_type || !content_base64) {
-        console.log('DEBUG: Failure in required parameter validation:', { filename, mime_type, content_base64: 'omitted for length' }); // <-- Log saneado
-        return NextResponse.json({ status: "error", message: 'Missing required parameters: filename, mime_type, and content_base64.' }, { status: 400 });
+    if (!filename || !mime_type || !content_base64 || base64Length === 0) {
+        console.log('DEBUG: Failure in required parameter validation:', { filename, mime_type, content_base64_empty: base64Length === 0 }); 
+        return NextResponse.json({ status: "error", message: 'Missing required parameters or empty file content.' }, { status: 400 });
     }
 
     try {
-        // ⭐ KEY CHANGE: Get the validated OAuth2 client and tokens from the centralized function
         const { client: oauth2Client } = await ensureDriveTokensAreValid(userId);
         const drive = google.drive({ version: 'v3', auth: oauth2Client });
 
-        // Extract Base64 content without the "data:mime_type;base64," prefix
-        const base64Data = content_base64.split(',')[1] || content_base64;
+        // Limpieza de prefijo Base64
+        const base64Data = content_base64.includes(',') ? content_base64.split(',')[1] : content_base64;
         const decodedContent = Buffer.from(base64Data, 'base64');
 
-        // ⭐⭐⭐ START: KEY SURGICAL MODIFICATION (Create Readable stream from Buffer) ⭐⭐⭐
+        // Creación de Stream Readable desde el Buffer
         const fileStream = new Readable();
         fileStream.push(decodedContent);
-        fileStream.push(null); // Indicates the end of the stream
-        // ⭐⭐⭐ END: KEY SURGICAL MODIFICATION ⭐⭐⭐
+        fileStream.push(null); 
 
         const fileMetadata: any = {
             name: filename,
@@ -53,15 +48,15 @@ export async function POST(req: NextRequest) {
             requestBody: fileMetadata,
             media: {
                 mimeType: mime_type,
-                body: fileStream, // <-- Now we pass the stream to the body!
+                body: fileStream, 
             },
-            fields: 'id, name, mimeType, webViewLink, parents', // Request specific fields
+            fields: 'id, name, mimeType, webViewLink, parents',
         });
 
-        console.log(`✅ File uploaded to Google Drive successfully for user ${userId}:`, res.data.id);
+        console.log(`✅ File uploaded to Google Drive successfully:`, res.data.id);
         return NextResponse.json({
             status: "success",
-            message: `File "${res.data.name}" uploaded to Google Drive successfully.`,
+            message: `File "${res.data.name}" uploaded successfully.`,
             action_details: {
                 file_id: res.data.id,
                 file_name: res.data.name,
@@ -73,7 +68,7 @@ export async function POST(req: NextRequest) {
 
     } catch (error: any) {
         console.error('Error uploading Google Drive file:', error.message || error);
-        const errorMessage = error.message || 'Unknown error during Google Drive file upload.';
-        return NextResponse.json({ status: "error", message: `Error uploading file to Google Drive: ${errorMessage}` }, { status: 200 });
+        const errorMessage = error.message || 'Unknown error during upload.';
+        return NextResponse.json({ status: "error", message: `Drive Error: ${errorMessage}` }, { status: 200 });
     }
 }

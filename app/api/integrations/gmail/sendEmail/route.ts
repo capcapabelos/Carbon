@@ -10,10 +10,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: "error", message: "User ID missing" }, { status: 401 });
   }
 
-  // Desestructuramos attachments del body
   const { to, subject, body, cc, bcc, attachments } = await req.json();
 
-  if (!to || to.length === 0 || !subject || !body) {
+  if (!to || (Array.isArray(to) && to.length === 0) || !subject || !body) {
     return NextResponse.json({ status: "error", message: "Missing required parameters: to, subject, or body." }, { status: 400 });
   }
 
@@ -65,12 +64,23 @@ export async function POST(req: NextRequest) {
 
     const gmail = google.gmail({ version: 'v1', auth: oauth2Client });
 
-    // 3. Construcción del Email MIME (Compatible con Adjuntos Base64)
+    // 3. Construcción del Email MIME (Con corrección de Arrays)
     const emailLines: string[] = [];
     emailLines.push(`From: ${profile_email || 'me'}`);
-    emailLines.push(`To: ${to.join(',')}`);
-    if (cc && cc.length > 0) emailLines.push(`Cc: ${cc.join(',')}`);
-    if (bcc && bcc.length > 0) emailLines.push(`Bcc: ${bcc.join(',')}`);
+    
+    // 🟢 MEJORA: Manejo robusto de destinatarios
+    emailLines.push(`To: ${Array.isArray(to) ? to.join(',') : to}`);
+    
+    if (cc) {
+        const ccValue = Array.isArray(cc) ? cc.join(',') : cc;
+        if (ccValue && ccValue.length > 0) emailLines.push(`Cc: ${ccValue}`);
+    }
+    
+    if (bcc) {
+        const bccValue = Array.isArray(bcc) ? bcc.join(',') : bcc;
+        if (bccValue && bccValue.length > 0) emailLines.push(`Bcc: ${bccValue}`);
+    }
+
     emailLines.push(`Subject: =?utf-8?B?${Buffer.from(subject).toString('base64')}?=`);
     emailLines.push('MIME-Version: 1.0');
     
@@ -87,13 +97,11 @@ export async function POST(req: NextRequest) {
 
       for (const attachment of attachments) {
         emailLines.push(`--${boundary}`);
-        // Usamos filename y type que vienen del frontend
         emailLines.push(`Content-Type: ${attachment.type || 'application/octet-stream'}; name="${attachment.filename}"`);
         emailLines.push('Content-Transfer-Encoding: base64');
         emailLines.push(`Content-Disposition: attachment; filename="${attachment.filename}"`);
         emailLines.push('');
         
-        // LIMPIEZA CRÍTICA: Quitamos el prefijo 'data:image/png;base64,' si existe
         const base64Content = attachment.content.includes('base64,') 
           ? attachment.content.split('base64,')[1] 
           : attachment.content;

@@ -8,22 +8,21 @@ import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import { useUser } from '@clerk/nextjs';
 import { useLanguage } from '@/context/LanguageContext';
 import { ChatMessage, Role, ContentPart } from '@/lib/ai/types';
-import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
 import ImageNext from 'next/image';
 import CiroImage from '@/public/avatars/azulcortado.png';
 
 import MessageActions from '@/components/dashboard/MessageActions';
 import type { ActionModalState } from '@/lib/ai/types';
-import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import CiroSidebar from '@/components/dashboard/sidebar/CiroSidebar';
 import CiroBar from '@/components/dashboard/barchat/CiroBar';
 import ActionModalManager from '@/components/dashboard/modals/ActionModalManager';
 import type { ModifiedToolArgs } from '@/components/dashboard/modals/ActionModalManager';
 import ChatCiro from '@/components/dashboard/chat/ChatCiro';
 
-// 🟢 1. IMPORTAMOS EL CONTEXTO GLOBAL DEL WORKFLOW
+// 🟢 CAMBIO CRÍTICO: Usamos el cliente 'supabase' (Anon) en lugar de 'supabaseAdmin'
 import { useWorkflow } from '@/context/WorkflowContext';
+import { supabase } from '@/lib/db/supabase'; 
 
 interface ChatMessageWithFile extends ChatMessage {
     fileAttachments?: {
@@ -34,23 +33,19 @@ interface ChatMessageWithFile extends ChatMessage {
     isEphemeral?: boolean;
     userFeedback?: 'like' | 'dislike' | null;
     originalContent?: string;
-    workflow?: any; // 🟢 Mejora integrada: Soporte para objetos workflow en el mensaje
+    workflow?: any;
 }
 
-// Interfaz para la sesión de chat
 interface ChatSession {
     id: string;
     summary: string;
     isPinned: boolean; 
-    // ... otras propiedades de la sesión
 }
 
 export default function CiroPage() {
     const { darkMode } = useDarkMode();
     const { user, isLoaded } = useUser();
     const { t } = useLanguage();
-
-    // 🟢 2. CONSUMIMOS EL CONTEXTO (ESTADO GLOBAL)
     const { droppedWorkflow, clearDroppedWorkflow } = useWorkflow();
 
     const assistantName = "Ciro";
@@ -61,7 +56,7 @@ export default function CiroPage() {
     const [loading, setLoading] = useState(false);
     const [streamingAssistantText, setStreamingAssistantText] = useState<string | null>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
-    const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0) + (messages.filter(m => m.role === 'user' && m.fileAttachments).length));
+    const messageRefs = useMessageRefs(messages.length + (streamingAssistantText ? 1 : 0));
     const abortControllerRef = useRef<AbortController | null>(null);
 
     const [isMobile, setIsMobile] = useState(false);
@@ -76,8 +71,35 @@ export default function CiroPage() {
     const [isSessionLoading, setIsSessionLoading] = useState(false);
     const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
 
-    // 🟢 ESTADO PARA EL SPINNER DE LA CARD
     const [processingWorkflowId, setProcessingWorkflowId] = useState<string | null>(null);
+
+    // 🟢 SUSCRIPCIÓN REALTIME CORREGIDA (Usando el cliente seguro)
+    useEffect(() => {
+        if (!user?.id) return;
+
+        const channel = supabase
+            .channel('workflow-updates')
+            .on(
+                'postgres_changes',
+                { event: 'UPDATE', schema: 'public', table: 'proposed_workflows' },
+                (payload) => {
+                    const updatedWorkflow = payload.new;
+                    setMessages(prev => prev.map(msg => {
+                        if (msg.workflow?.id === updatedWorkflow.id) {
+                            return { ...msg, workflow: updatedWorkflow };
+                        }
+                        return msg;
+                    }));
+
+                    if (updatedWorkflow.id === processingWorkflowId && updatedWorkflow.status !== 'processing') {
+                        setProcessingWorkflowId(null);
+                    }
+                }
+            )
+            .subscribe();
+
+        return () => { supabase.removeChannel(channel); };
+    }, [user?.id, processingWorkflowId]);
 
     const welcomeMessages = [
         { text: "Hola, soy Ciro.", weight: 55 },
@@ -91,11 +113,8 @@ export default function CiroPage() {
     const getRandomWelcomeMessage = () => {
         const totalWeight = welcomeMessages.reduce((sum, msg) => sum + msg.weight, 0);
         let randomNum = Math.random() * totalWeight;
-
         for (const msg of welcomeMessages) {
-            if (randomNum < msg.weight) {
-                return msg.text;
-            }
+            if (randomNum < msg.weight) return msg.text;
             randomNum -= msg.weight;
         }
         return "Hola, soy Ciro.";
@@ -110,7 +129,6 @@ export default function CiroPage() {
         hasUnsavedMessages.current = true;
     }, [messages]);
 
-    // Función de ordenación para poner las sesiones fijadas primero
     const sortChatSessions = (sessions: ChatSession[]) => {
         return sessions.sort((a, b) => (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0));
     };
@@ -118,27 +136,19 @@ export default function CiroPage() {
     const handlePinSession = async (sessionId: string, currentPinnedState: boolean) => {
         if (!user || !user.id) return;
         const newPinnedState = !currentPinnedState;
-
         setChatSessions(prevSessions => {
             const updatedSessions = prevSessions.map(session => 
                 session.id === sessionId ? { ...session, isPinned: newPinnedState } : session
             );
             return sortChatSessions(updatedSessions);
         });
-
         try {
-            const res = await fetch(`/api/chat-sessions/pin`, {
+            await fetch(`/api/chat-sessions/pin`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ sessionId: sessionId, userId: user.id, isPinned: newPinnedState }),
+                body: JSON.stringify({ sessionId, userId: user.id, isPinned: newPinnedState }),
             });
-            if (!res.ok) {
-                const responseText = await res.text();
-                let errorData;
-                try { errorData = JSON.parse(responseText); } catch (e) { errorData = responseText; }
-                console.error('❌ Error pin:', errorData);
-            }
-        } catch (err) { console.error('❌ Error de red pin:', err); }
+        } catch (err) { console.error('❌ Error pin:', err); }
     };
     
     const fetchChatSessions = useCallback(async () => {
@@ -156,7 +166,7 @@ export default function CiroPage() {
         let summaryPayload = {};
         if (!currentSessionId) {
             const firstUserMessage = messagesRef.current.find(m => m.role === 'user');
-            const userPrompt = firstUserMessage ? (typeof firstUserMessage.content === 'string' ? firstUserMessage.content : firstUserMessage.content.find(p => p.type === 'text')?.text || 'Conversación sin título') : 'Conversación sin título';
+            const userPrompt = firstUserMessage ? (typeof firstUserMessage.content === 'string' ? firstUserMessage.content : (firstUserMessage.content as any).find((p:any) => p.type === 'text')?.text || 'Conversación sin título') : 'Conversación sin título';
             try {
                 const res = await fetch('/api/ciro-summary', {
                     method: 'POST',
@@ -282,7 +292,6 @@ export default function CiroPage() {
         if (!user?.id) return;
         const summary = await fetch('/api/summarize', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ textToSummarize: assistantResponse }) })
             .then(res => res.json()).then(data => data.summary).catch(() => 'No se pudo generar un resumen.');
-        console.log("📝 Resumen Interno Generado:", summary);
         const summaryMessage = { role: 'assistant' as Role, content: `**Resumen interno:** ${summary}`, isInternalSummary: true };
         setMessages(prev => {
             const updatedHistory = [...prev, summaryMessage];
@@ -291,7 +300,6 @@ export default function CiroPage() {
         });
     }, [user, assistantName]);
     
-    // 🟢 handleSubmit ACTUALIZADO PARA INYECTAR WORKFLOW
     const handleSubmit = async (value: string, files: File[], workflowData?: any) => {
         const trimmedValue = value || '';
         if (!trimmedValue && files.length === 0 && !workflowData) return;
@@ -305,7 +313,6 @@ export default function CiroPage() {
         const filesToSend: any[] = [];
     
         if (trimmedValue) contentParts.push({ type: 'text', text: trimmedValue });
-    
         if (files.length > 0) {
             try {
                 const resolvedFiles = await Promise.all(files.map(file => new Promise<any>((resolve, reject) => {
@@ -320,10 +327,13 @@ export default function CiroPage() {
             } catch (err) { setLoading(false); return; }
         }
     
-        // 🟢 INYECCIÓN DE LA DATA DEL WORKFLOW EN EL MENSAJE LOCAL
+        const finalPrompt = workflowData 
+            ? `[SISTEMA: ACCIÓN REQUERIDA] Ejecuta el workflow "${workflowData.title || 'Sin Título'}" con ID ${workflowData.id}. Confirma el inicio y usa la herramienta trigger_workflow_execution.`
+            : trimmedValue;
+
         const userMessage: ChatMessageWithFile = {
             role: 'user',
-            content: contentParts,
+            content: finalPrompt,
             fileAttachments: messageFileAttachments.length > 0 ? messageFileAttachments : undefined,
             workflow: workflowData 
         };
@@ -335,29 +345,16 @@ export default function CiroPage() {
         const controller = new AbortController(); abortControllerRef.current = controller;
     
         try {
-            // 🟢 DECISIÓN DE RUTA: Si hay workflowData, vamos al nuevo endpoint ejecutor
-            const targetApi = workflowData ? '/api/ciro/workflow-executor' : '/api/ciro';
-
+            const targetApi = '/api/workflows/chat'; 
             const historyToSend = updatedMessagesWithUser.map(m => ({
                 role: m.role,
-                content: typeof m.content === 'string' ? m.content : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ')
+                content: typeof m.content === 'string' ? m.content : (m.content as any).filter((part:any) => part.type === 'text').map((part:any) => part.text).join(' ')
             }));
 
-            const body: any = { 
-                prompt: trimmedValue, 
-                userId: currentUserId, 
-                history: historyToSend,
-                workflow: workflowData // 👈 Pasamos el objeto completo para el procesador especializado
-            };
+            const body: any = { prompt: finalPrompt, userId: currentUserId, history: historyToSend, workflowId: workflowData?.id };
             if (filesToSend.length > 0) body.files = filesToSend;
     
-            const res = await fetch(targetApi, { 
-                method: 'POST', 
-                headers: { 'Content-Type': 'application/json' }, 
-                body: JSON.stringify(body), 
-                signal: controller.signal 
-            });
-
+            const res = await fetch(targetApi, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: controller.signal });
             if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
             
             const contentType = res.headers.get('content-type');
@@ -377,7 +374,6 @@ export default function CiroPage() {
         } catch (error: any) {
             if (error.name === 'AbortError') {
                 if (accumulatedContent.trim().length > 0) setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
-                else setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('Has pausado la respuesta'), isEphemeral: true, originalContent: t('Has pausado la respuesta') }]);
             }
         } finally { abortControllerRef.current = null; setLoading(false); setProcessingWorkflowId(null); }
     };
@@ -393,14 +389,13 @@ export default function CiroPage() {
         setLoading(true); setStreamingAssistantText(null);
         let accumulatedContent = '';
         const controller = new AbortController(); abortControllerRef.current = controller;
-
         try {
-            const historyToSend = messages.map(m => ({ role: m.role, content: typeof m.content === 'string' ? m.content : m.content.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join(' ') }));
+            const historyToSend = messages.map(m => ({ role: m.role, content: typeof m.content === 'string' ? m.content : (m.content as any).filter((part:any) => part.type === 'text').map((part:any) => part.text).join(' ') }));
             let requestBody = status === 'cancelled' 
                 ? { prompt: `El usuario ha cancelado la acción '${originalModalState.functionName}'.`, userId: user.id, history: historyToSend, isModalCancelled: true }
                 : { prompt: `El usuario ha confirmado la acción '${originalModalState.functionName}'.`, userId: user.id, history: historyToSend, isModalConfirmation: true, confirmedAction: { functionName: originalModalState.functionName, arguments: modifiedArgs || originalModalState.arguments } };
 
-            const res = await fetch('/api/ciro', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(requestBody), signal: controller.signal });
+            const res = await fetch('/api/workflows/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(requestBody), signal: controller.signal });
             const contentType = res.headers.get('content-type');
             if (contentType?.includes('application/json')) { setShowActionModal(await res.json()); setLoading(false); return; }
             const reader = res.body!.getReader(); const decoder = new TextDecoder();
@@ -411,7 +406,7 @@ export default function CiroPage() {
             }
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
             handleStreamEnd(accumulatedContent); setStreamingAssistantText(null);
-        } catch (error: any) { /* handle error */ } finally { abortControllerRef.current = null; setLoading(false); }
+        } catch (error: any) { } finally { abortControllerRef.current = null; setLoading(false); }
     };
 
     const handleRegenerateStream = async (messageId: number, contentToRegenerate: string) => {
@@ -423,11 +418,10 @@ export default function CiroPage() {
         setLoading(true); setStreamingAssistantText(null);
         let accumulatedContent = '';
         const controller = new AbortController(); abortControllerRef.current = controller;
-
         try {
             const prevHistory = messages.slice(0, userMessageIndex + 1);
-            const originalUserPrompt = typeof originalUserMessage.content === 'string' ? originalUserMessage.content : originalUserMessage.content.map(part => (part as { text: string }).text).join(' ');
-            const res = await fetch('/api/ciro', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: originalUserPrompt, userId: user.id, history: prevHistory }), signal: controller.signal });
+            const originalUserPrompt = typeof originalUserMessage.content === 'string' ? originalUserMessage.content : (originalUserMessage.content as any).map((part:any) => part.text).join(' ');
+            const res = await fetch('/api/workflows/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: originalUserPrompt, userId: user.id, history: prevHistory }), signal: controller.signal });
             const contentType = res.headers.get('content-type');
             if (contentType?.includes('application/json')) { setShowActionModal(await res.json()); setLoading(false); return; }
             const reader = res.body!.getReader(); const decoder = new TextDecoder();
@@ -438,7 +432,7 @@ export default function CiroPage() {
             }
             setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
             handleStreamEnd(accumulatedContent); setStreamingAssistantText(null);
-        } catch (error: any) { /* handle error */ } finally { abortControllerRef.current = null; setLoading(false); }
+        } catch (error: any) { } finally { abortControllerRef.current = null; setLoading(false); }
     };
 
     const handleNewChat = async () => {
@@ -450,38 +444,18 @@ export default function CiroPage() {
         setCurrentSessionId(null); await fetchChatSessions();
     };
 
-    const scrollToMessage = (index: number) => {
-        const messageElement = messageRefs[index]?.current; const container = scrollRef.current;
-        if (messageElement && container) {
-            container.scrollTo({ top: messageElement.offsetTop - container.offsetTop - 40, behavior: 'smooth' });
-            if (isMobile) setShowMobileSidebar(false);
-        }
-    };
-
-    // 🟢 3. MANEJADOR PARA EJECUTAR WORKFLOWS (CON MEJORAS)
     const handleExecuteDroppedWorkflow = (workflow: any) => {
-        console.log("🚀 Ejecutando workflow desde chat:", workflow.title || workflow.name);
         const prompt = `Ejecutar workflow: ${workflow.title || workflow.name}`;
-        
-        // Activamos el ID para que ChatCiro muestre el spinner en la card correspondiente
         setProcessingWorkflowId(workflow.id);
-
-        // Enviamos el mensaje pasando el objeto completo como tercer argumento
         handleSubmit(prompt, [], workflow); 
-        
         clearDroppedWorkflow();
     };
 
     if (!isLoaded) return <div style={{ display: 'flex', height: 'calc(100dvh - 4rem)', background: pageBg, justifyContent: 'center', alignItems: 'center' }}>Cargando asistente...</div>;
     if (!user) return <div style={{ display: 'flex', height: 'calc(100dvh - 4rem)', background: pageBg, justifyContent: 'center', alignItems: 'center' }}>{t('ciroPage.notAuthenticated')}</div>;
 
-    const allMessagesToRender = [...messages];
-    if (regeneratingMessage) allMessagesToRender.push({ role: assistantName.toLowerCase() as Role, content: regeneratingMessage.content, isEphemeral: true });
-    const ephemeralMessageColor = darkMode ? '#7a7a7a' : '#999999';
-
+    const dynamicMessage = initialWelcomeMessage.current ? (initialWelcomeMessage.current.includes("Me alegro de verte") || initialWelcomeMessage.current.includes("¿En qué puedo ayudar?")) && displayedUserName ? `${initialWelcomeMessage.current}, ${displayedUserName}` : initialWelcomeMessage.current : 'Cargando...';
     const titleGradient = { background: 'linear-gradient(90deg, #001F54, #004AAD, #2E8BFF)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' };
-    const welcomeMessageText = initialWelcomeMessage.current;
-    const dynamicMessage = welcomeMessageText ? (welcomeMessageText.includes("Me alegro de verte") || welcomeMessageText.includes("¿En qué puedo ayudar?")) && displayedUserName ? `${welcomeMessageText}, ${displayedUserName}` : welcomeMessageText : 'Cargando...';
 
     return (
         <>
@@ -519,7 +493,7 @@ export default function CiroPage() {
                         hasSentFirstMessage={hasSentFirstMessage}
                         isMobile={isMobile}
                         darkMode={darkMode}
-                        ephemeralMessageColor={ephemeralMessageColor}
+                        ephemeralMessageColor={darkMode ? '#7a7a7a' : '#999999'}
                         userBubbleBg={userBubbleBg}
                         userBubbleText={userBubbleText}
                         assistantBubbleText={assistantBubbleText}
@@ -535,7 +509,6 @@ export default function CiroPage() {
                         t={t}
                         userId={user.id}
                         setMessages={setMessages}
-                        // 🟢 PROPS DEL WORKFLOW PASADAS AL CHAT
                         processingWorkflowId={processingWorkflowId} 
                     />
                     
@@ -553,16 +526,14 @@ export default function CiroPage() {
                         onExecuteWorkflow={handleExecuteDroppedWorkflow}
                         onClearWorkflow={clearDroppedWorkflow}
                     />
-
                 </section>
                 
                 <ActionModalManager modalState={showActionModal} onModalAction={handleModalCloseAndAssistantResponse} t={t} modalBg={modalBg} />
                 
                 {selectedImage && (
-                    <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.85)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 200, backdropFilter: 'blur(5px)', animation: 'fadeIn 0.3s forwards' }} onClick={() => setSelectedImage(null)}>
-                        <style>{`@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } } @keyframes zoomIn { from { transform: scale(0.9); opacity: 0.8; } to { transform: scale(1); opacity: 1; } }`}</style>
-                        <img src={selectedImage} alt="Preview" style={{ maxWidth: '90%', maxHeight: '90%', objectFit: 'contain', borderRadius: '0.75rem', boxShadow: '0 8px 30px rgba(0,0,0,0.5)', animation: 'zoomIn 0.3s forwards' }} onClick={(e) => e.stopPropagation()} />
-                        <button onClick={() => setSelectedImage(null)} style={{ position: 'absolute', top: isMobile ? '10px' : '20px', right: isMobile ? '10px' : '20px', background: 'rgba(255, 255, 255, 0.2)', border: 'none', borderRadius: '50%', padding: '10px', cursor: 'pointer', color: '#fff', display: 'flex', justifyContent: 'center', alignItems: 'center' }}><XCircle size={30} /></button>
+                    <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.85)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 200, backdropFilter: 'blur(5px)' }} onClick={() => setSelectedImage(null)}>
+                        <img src={selectedImage} alt="Preview" style={{ maxWidth: '90%', maxHeight: '90%', objectFit: 'contain', borderRadius: '0.75rem', boxShadow: '0 8px 30px rgba(0,0,0,0.5)' }} onClick={(e) => e.stopPropagation()} />
+                        <button onClick={() => setSelectedImage(null)} style={{ position: 'absolute', top: '20px', right: '20px', background: 'rgba(255, 255, 255, 0.2)', border: 'none', borderRadius: '50%', padding: '10px', color: '#fff' }}><XCircle size={30} /></button>
                     </div>
                 )}
             </div>

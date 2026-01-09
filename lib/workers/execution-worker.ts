@@ -1,7 +1,8 @@
 /**
  * Workflow Execution Worker (The Actuator 2.5 - Resilient Edition)
  * Se encarga de la ejecución secuencial, resiliente y CONSCIENTE DEL CONTEXTO.
- * Soporta: Re-entry logic (Checkpoints), Smart Data Resolution y Exponential Backoff.
+ * Soporta: Re-entry logic (Checkpoints), Smart Data Resolution, Exponential Backoff
+ * y COMUNICACIÓN EN TIEMPO REAL (NARRATIVA) con el Stream del Chat.
  */
 
 import { Worker, Job } from 'bullmq';
@@ -17,13 +18,13 @@ const INITIAL_BACKOFF = 2000;
 interface WorkflowExecutionData {
   workflowId: string;
   userId: string;
+  logChannel?: string; // 🟢 Canal de Redis Pub/Sub para hablar con el stream del chat
 }
 
 const wait = (ms: number) => new Promise(res => setTimeout(res, ms));
 
 /**
  * HELPER: Resolvedor de Variables Dinámicas (SMART TRAVERSAL)
- * Sustituye placeholders como {{step_0.output.id}} manejando Arrays y Objetos anidados.
  */
 function resolveDynamicParams(params: any, executionContext: any[]) {
     const resolved = { ...params };
@@ -47,30 +48,23 @@ function resolveDynamicParams(params: any, executionContext: any[]) {
                     if (sourceOutput) {
                         let extractedValue = undefined;
 
-                        // 1. Intento Directo
                         if (sourceOutput[outputKey] !== undefined) {
                             extractedValue = sourceOutput[outputKey];
                         } 
-                        // 2. Intento Inteligente (Listas de Shopify, etc)
                         else {
                             const listKeys = ['products', 'orders', 'items', 'data', 'results'];
                             const foundListKey = listKeys.find(k => Array.isArray(sourceOutput[k]) && sourceOutput[k].length > 0);
 
                             if (foundListKey) {
                                 extractedValue = sourceOutput[foundListKey][0][outputKey];
-                                workerLogger.info(`🧠 [SMART RESOLVER] Extrayendo '${outputKey}' del primer elemento de '${foundListKey}'`);
                             } 
-                            // 3. Intento: Array Raíz
                             else if (Array.isArray(sourceOutput) && sourceOutput.length > 0) {
                                 extractedValue = sourceOutput[0][outputKey];
-                                workerLogger.info(`🧠 [SMART RESOLVER] Extrayendo '${outputKey}' del primer elemento del Array raíz`);
                             }
                         }
 
                         if (extractedValue !== undefined) {
                             resolved[key] = extractedValue;
-                        } else {
-                            workerLogger.warn(`⚠️ Variable no resuelta: ${value} en paso ${stepIndex}.`);
                         }
                     }
                 }
@@ -87,12 +81,20 @@ function resolveDynamicParams(params: any, executionContext: any[]) {
  * PROCESADOR PRINCIPAL DEL WORKFLOW
  */
 async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promise<void> {
-  const { workflowId, userId } = job.data;
+  const { workflowId, userId, logChannel } = job.data;
+  const redis = getRedisConnection();
+
+  // 🟢 Helper para enviar feedback al chat en tiempo real como string puro
+  const notifyChat = async (message: string) => {
+    if (logChannel) {
+      await redis.publish(logChannel, message);
+    }
+  };
 
   try {
     workerLogger.info({ workflowId }, "🚀 [EXECUTION] Iniciando proceso asíncrono...");
-
-    // 1. Obtener estado actual del workflow (Check de seguridad y re-entrada)
+    
+    // 1. Obtener estado actual del workflow
     const { data: workflow, error: fetchError } = await supabaseAdmin
       .from('proposed_workflows')
       .select('*')
@@ -100,33 +102,27 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
       .single();
 
     if (fetchError || !workflow) {
-      workerLogger.error({ workflowId }, "❌ Workflow no encontrado.");
+      await notifyChat("❌ Error crítico: No he podido localizar la configuración del flujo en la base de datos.");
       return;
     }
 
-    const steps = workflow.steps || [];
-    
-    // --- LÓGICA DE RE-ENTRADA (CHECKPOINTS) ---
-    // Cargamos lo que ya se hizo para saltar pasos exitosos pero mantener su contexto
+    const steps = workflow.steps || workflow.metadata?.steps || [];
     const executionResults: any[] = workflow.metadata?.execution_results || []; 
     const startIndex = executionResults.length; 
 
-    if (startIndex > 0 && startIndex < steps.length) {
-      workerLogger.info({ workflowId, startIndex }, `🔄 Reanudando workflow desde el paso ${startIndex + 1}`);
-    } else if (startIndex >= steps.length && workflow.status === 'completed') {
-      workerLogger.info({ workflowId }, "✅ El workflow ya estaba completado. Saltando.");
-      return;
+    if (startIndex === 0) {
+        await notifyChat("Sincronizando con el orquestador... Preparando motores de ejecución.");
+    } else if (startIndex < steps.length) {
+        await notifyChat(`🔄 Reanudando el flujo desde el paso ${startIndex + 1}.`);
     }
 
     let globalFailure = false;
 
-    // 2. Bucle de Ejecución
+    // 2. Bucle de Ejecución con NARRATIVA DINÁMICA
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i];
       
-      // SALTO DE PASOS: Si ya existe un éxito para este índice, no lo repetimos
       if (i < startIndex && executionResults[i]?.status === 'success') {
-        workerLogger.info({ workflowId, stepIndex: i }, `⏭️ Saltando paso ${i + 1} (Ya completado con éxito)`);
         continue; 
       }
 
@@ -134,23 +130,28 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
       let stepSuccess = false;
       let lastResult: any = null;
 
-      // RESOLUCIÓN DE DEPENDENCIAS
-      const activeParams = resolveDynamicParams(step.params, executionResults);
+      const activeParams = resolveDynamicParams(step.params || step.parameters || {}, executionResults);
+      const stepTitle = step.display_title || step.technical_action;
 
-      workerLogger.info({ 
-          workflowId, 
-          stepIndex: i, 
-          action: step.technical_action 
-      }, `🛠️ Ejecutando paso ${i + 1}/${steps.length}`);
+      // 🟢 MEJORA: Narrativa de acción específica por tipo de tool
+      if (step.technical_action === 'sendGmailEmail') {
+          await notifyChat(`Redactando correo electrónico para **${activeParams.to || 'el destinatario'}** y estableciendo conexión con los servidores de Google...`);
+      } else if (step.technical_action.includes('Shopify')) {
+          await notifyChat(`Accediendo a la API de Shopify para procesar la acción: **${stepTitle}**...`);
+      } else if (step.technical_action.includes('Notion')) {
+          await notifyChat(`Organizando datos y actualizando tu espacio de trabajo en **Notion**...`);
+      } else {
+          await notifyChat(`Ejecutando acción técnica: **${stepTitle}**...`);
+      }
 
-      // RETRY LOOP (Con Exponential Backoff por paso)
+      // RETRY LOOP
       while (attempt < MAX_RETRIES_PER_STEP && !stepSuccess) {
         attempt++;
         try {
           if (attempt > 1) {
             const delay = INITIAL_BACKOFF * Math.pow(2, attempt - 2);
+            await notifyChat(`⚠️ Intento ${attempt} fallido. Reintentando de forma automática en ${delay/1000}s...`);
             await wait(delay);
-            workerLogger.info({ workflowId, attempt }, "🔄 Reintentando paso...");
           }
 
           const result = await executeToolDirectly(step.technical_action, activeParams, userId);
@@ -160,8 +161,7 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
               lastResult = { status: 'success', data: res.data || res };
               stepSuccess = true;
           } else {
-              const errorMsg = res?.error || res?.message || "Error desconocido en tool";
-              throw new Error(errorMsg);
+              throw new Error(res?.error || res?.message || "La herramienta devolvió un estado no exitoso.");
           }
         } catch (err: any) {
           lastResult = { status: 'error', message: err.message };
@@ -183,8 +183,7 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
       
       executionResults[i] = stepLog;
 
-      // --- PERSISTENCIA PARCIAL (CHECKPOINT CRÍTICO) ---
-      // Guardamos tras cada paso para proteger el progreso contra timeouts de Vercel
+      // --- PERSISTENCIA (Checkpoints) ---
       await supabaseAdmin
         .from('proposed_workflows')
         .update({ 
@@ -196,14 +195,16 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
         })
         .eq('id', workflowId);
 
-      if (!stepSuccess) {
+      if (stepSuccess) {
+        await notifyChat(`✅ **${stepTitle}** completado correctamente.`);
+      } else {
         globalFailure = true;
-        workerLogger.error({ workflowId, step: step.technical_action }, "❌ Cadena rota. Abortando flujo.");
+        await notifyChat(`❌ El proceso se ha detenido en el paso: **${stepTitle}**. Error: ${lastResult.message}`);
         break; 
       }
     }
 
-    // 3. Finalización del Workflow
+    // 3. Finalización y Mensaje de Cierre
     const finalStatus = globalFailure ? 'failed' : 'completed';
     
     await supabaseAdmin
@@ -220,12 +221,17 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
       })
       .eq('id', workflowId);
 
-    workerLogger.info({ workflowId, finalStatus }, `✅ Proceso de workflow terminado.`);
+    if (!globalFailure) {
+      await notifyChat("✨ **¡Misión cumplida!** He terminado de ejecutar todos los pasos del flujo. ¿Hay algo más en lo que pueda ayudarte ahora mismo?");
+    } else {
+      await notifyChat("He finalizado el intento de ejecución, pero algunos pasos requieren tu atención manual o una revisión de la configuración.");
+    }
+
+    workerLogger.info({ workflowId, finalStatus }, `✅ Proceso de ejecución terminado.`);
 
   } catch (error: any) {
     workerLogger.error({ workflowId, error: error.message }, "❌ CRITICAL WORKER FAILURE");
-    // Al lanzar el error, BullMQ reintentará el Job. 
-    // Gracias a startIndex, el nuevo intento retomará desde el último checkpoint.
+    await notifyChat(`🚨 Ha ocurrido un error inesperado en mi núcleo de ejecución: ${error.message}`);
     throw error;
   }
 }
