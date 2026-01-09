@@ -103,7 +103,7 @@ export default function StepConfigModal({ steps: initialSteps, onSave, onClose }
 
       if (preferences.length === 0) return;
 
-      await fetch('/api/worklows/user/learn-context', {
+      await fetch('/api/workflows/user/learn-context', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ preferences })

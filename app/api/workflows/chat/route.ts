@@ -6,21 +6,18 @@ import { getRedisConnection } from '@/lib/queues/redis';
 import { workerLogger } from '@/lib/logger';
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
+const STREAM_TERMINATOR = "|||WORKFLOW_FINISHED|||";
 
-/**
- * 🛠️ CONFIGURACIÓN DE HERRAMIENTAS (Function Calling)
- */
 const tools = [
   {
     functionDeclarations: [
       {
         name: "trigger_workflow_execution",
-        description: "Activa la ejecución técnica de un workflow en la cola de Redis. Úsalo cuando el usuario confirme la ejecución de un plan o estrategia.",
+        description: "Activa la ejecución técnica de un workflow.",
         parameters: {
           type: SchemaType.OBJECT,
           properties: {
-            workflowId: { type: SchemaType.STRING, description: "ID único del workflow a procesar." },
-            description: { type: SchemaType.STRING, description: "Breve comentario sobre la acción." }
+            workflowId: { type: SchemaType.STRING, description: "ID del workflow." },
           },
           required: ["workflowId"]
         }
@@ -32,40 +29,18 @@ const tools = [
 export async function POST(req: NextRequest) {
   try {
     const { prompt, history, userId, workflowId: directWorkflowId } = await req.json();
-
-    if (!prompt) {
-      return NextResponse.json({ error: 'Prompt is required' }, { status: 400 });
-    }
-
-    /**
-     * 1. PREPARACIÓN DE REDIS (Pub/Sub)
-     * Usamos el Singleton y duplicamos para la suscripción de logs en tiempo real.
-     */
     const redis = getRedisConnection();
     const subClient = redis.duplicate();
 
     if (subClient.status === 'wait') {
-        try {
-            await subClient.connect();
-        } catch (e) {
-            // Silenciamos posibles errores de re-conexión en caliente
-        }
+        try { await subClient.connect(); } catch (e) {}
     }
 
-    // Canal único basado en el ID de usuario y timestamp para el flujo de logs
     const logChannel = `exec_logs:${userId}:${Date.now()}`;
 
-    // 2. CONFIGURACIÓN GEMINI 2.0 (MODO AGENTE ORQUESTADOR)
     const model = genAI.getGenerativeModel({ 
       model: "gemini-2.0-flash", 
-      systemInstruction: `Eres Ciro, un asistente de IA de élite orientado a resultados. 
-      Tu objetivo principal es la EJECUCIÓN exitosa de flujos de trabajo.
-      
-      PROTOCOLO DE PRODUCCIÓN:
-      1. Al detectar una intención de ejecución, utiliza siempre 'trigger_workflow_execution'.
-      2. Tu narrativa inicial debe ser: "Conectando con los sistemas técnicos para procesar [Nombre del Workflow]..."
-      3. Importante: El stream se mantendrá abierto para recibir logs del sistema. 
-      4. NO cierres la sesión con despedidas genéricas hasta que el motor técnico reporte progreso.`,
+      systemInstruction: `Eres Ciro. Tu objetivo es la EJECUCIÓN. Usa 'trigger_workflow_execution' y mantén el stream abierto.`,
       tools: tools,
     });
 
@@ -74,82 +49,88 @@ export async function POST(req: NextRequest) {
         role: msg.role === 'assistant' || msg.role === 'model' ? 'model' : 'user',
         parts: [{ text: typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content) }],
       })),
-      generationConfig: {
-        maxOutputTokens: 4000,
-        temperature: 0.3, // Temperatura baja para asegurar precisión en la ejecución
-      },
     });
 
     const result = await chat.sendMessageStream(prompt);
 
-    // 3. ORQUESTACIÓN DEL STREAM HÍBRIDO (Narrativa + Logs en Vivo)
     const stream = new ReadableStream({
       async start(controller) {
         const encoder = new TextEncoder();
+        let isWorkflowTriggered = false;
 
-        // 📡 Suscripción a Redis: Inyectamos los logs del Worker directamente en el chat
-        await subClient.subscribe(logChannel, (message) => {
-          // El Worker envía strings puros que formateamos como bloques de sistema
-          const logFormatted = `\n\n> ⚙️ **[SISTEMA]:** ${message}\n\n`;
-          controller.enqueue(encoder.encode(logFormatted));
+        /**
+         * 🟢 MEJORA MAESTRA: Queue de mensajes para el Stream
+         * Esto evita que el stream se cierre si Redis envía mensajes muy rápido.
+         */
+        const messageQueue: string[] = [];
+        let resolveNextMessage: ((value: boolean) => void) | null = null;
+
+        await subClient.subscribe(logChannel);
+
+        // Escuchamos Redis y empujamos a nuestra propia cola interna
+        subClient.on("message", (channel, message: string) => {
+          if (channel === logChannel) {
+            messageQueue.push(message);
+            if (resolveNextMessage) {
+              resolveNextMessage(true);
+              resolveNextMessage = null;
+            }
+          }
         });
 
         try {
+          // 1. Procesar Gemini
           for await (const chunk of result.stream) {
-            
-            // --- DETECCIÓN DE DISPARO TÉCNICO ---
             const calls = chunk.functionCalls();
             if (calls && calls.length > 0) {
               for (const call of calls) {
                 if (call.name === "trigger_workflow_execution") {
+                  isWorkflowTriggered = true;
                   const args = call.args as any;
                   const finalWorkflowId = args.workflowId || directWorkflowId;
 
-                  workerLogger.info({ finalWorkflowId, logChannel }, "⚡ Disparando ejecución técnica vía BullMQ");
-
-                  // Añadimos el Job a la cola de BullMQ incluyendo el logChannel
                   const executionQueue = getWorkflowExecutionQueue();
-                  await executionQueue.add(
-                    `execute-${finalWorkflowId}`,
-                    { 
-                        workflowId: finalWorkflowId, 
-                        userId, 
-                        logChannel 
-                    },
-                    { removeOnComplete: true }
-                  );
+                  await executionQueue.add(`execute-${finalWorkflowId}`, { 
+                    workflowId: finalWorkflowId, userId, logChannel 
+                  }, { removeOnComplete: true });
                   
-                  // Inyección visual inmediata
-                  controller.enqueue(encoder.encode("\n\n*Conexión establecida con éxito. Iniciando secuencia de pasos...*\n\n"));
+                  controller.enqueue(encoder.encode("\n\n*Conexión establecida. Recibiendo señales...*\n\n"));
                 }
               }
             }
-
-            // --- TRANSMISIÓN DE TEXTO GENERATIVO ---
             const text = chunk.text();
-            if (text) {
-              controller.enqueue(encoder.encode(text));
+            if (text) controller.enqueue(encoder.encode(text));
+          }
+
+          // 2. 🚀 BUCLE DE ITERACIÓN SOBRE REDIS (El Corazón del Feedback)
+          if (isWorkflowTriggered) {
+            let finished = false;
+            while (!finished) {
+              // Si no hay mensajes en la cola, esperamos a que llegue uno
+              if (messageQueue.length === 0) {
+                await new Promise((resolve) => { resolveNextMessage = resolve; });
+              }
+
+              // Procesamos todos los mensajes acumulados
+              while (messageQueue.length > 0) {
+                const msg = messageQueue.shift();
+                if (msg === STREAM_TERMINATOR) {
+                  finished = true;
+                  break;
+                }
+                if (msg) {
+                  controller.enqueue(encoder.encode(`\n\n${msg}\n\n`));
+                }
+              }
             }
           }
+
         } catch (err) {
-          workerLogger.error({ err }, "Fallo en el stream del Chat Handler");
+          workerLogger.error({ err }, "Error en el stream");
         } finally {
-          /**
-           * 🔌 CIERRE GRACIOSO Y DIFERIDO
-           * Aumentamos el tiempo a 60 segundos (60000ms).
-           * Esto permite que pasos lentos de APIs externas (Gmail, Drive, Shopify) 
-           * puedan reportar sus logs antes de que se corte la conexión HTTP.
-           */
-          setTimeout(async () => {
-            try {
-              await subClient.unsubscribe(logChannel);
-              await subClient.quit();
-              workerLogger.info({ logChannel }, "🔌 Canal de logs cerrado tras ejecución.");
-            } catch (err) {
-              console.error("Error al limpiar recursos de Redis:", err);
-            }
-            controller.close();
-          }, 60000); 
+          await subClient.unsubscribe(logChannel);
+          await subClient.quit();
+          controller.close();
         }
       },
     });
@@ -158,12 +139,11 @@ export async function POST(req: NextRequest) {
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
         'Transfer-Encoding': 'chunked',
-        'Cache-Control': 'no-cache',
+        'Cache-Control': 'no-cache, no-transform',
       },
     });
 
   } catch (error: any) {
-    workerLogger.error({ error: error.message }, "❌ Error Crítico en Chat API Handler");
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

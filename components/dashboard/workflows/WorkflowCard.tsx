@@ -60,13 +60,19 @@ export default function WorkflowCard({
       || "El orquestador ha generado este flujo basado en la convergencia de señales detectadas.";
   }, [workflow]);
 
-  const safeSteps = workflow.steps || workflow.metadata?.steps || [];
-
-  const isProcessing = workflow.status === 'processing';
-  const isExecutingCurrent = processingId === workflow.id;
-  
+  const safeSteps = useMemo(() => workflow.steps || workflow.metadata?.steps || [], [workflow]);
   const executionResults = useMemo(() => workflow.metadata?.execution_results || [], [workflow.metadata]);
+
+  // 🟢 MEJORA MAESTRA: Sincronización de estado real
+  // Consideramos que ha terminado si el número de resultados es igual o mayor al de pasos definidos
+  const isActuallyFinished = safeSteps.length > 0 && executionResults.length >= safeSteps.length;
   
+  // El estado de procesamiento es verdadero si el status es 'processing' O si el ID coincide con el que estamos ejecutando,
+  // PERO solo si aún no hemos marcado todos los pasos como finalizados.
+  const isActuallyProcessing = (workflow.status === 'processing' || processingId === workflow.id) && !isActuallyFinished;
+  
+  const isExecutingCurrent = processingId === workflow.id && !isActuallyFinished;
+
   const progressPercent = safeSteps.length > 0 
     ? (executionResults.length / safeSteps.length) * 100 
     : 0;
@@ -86,7 +92,7 @@ export default function WorkflowCard({
       {...(!isDocked ? listeners : {})}
       className={`${styles.cardWrapper} ${isExiting ? 'opacity-0 scale-95 pointer-events-none' : ''}`}
     >
-      <div className={`${styles.card} ${isProcessing ? 'border-[var(--primary)]' : ''} ${isDragOverlay ? styles.isDragging : ''}`}>
+      <div className={`${styles.card} ${isActuallyProcessing ? 'border-[var(--primary)] shadow-md' : ''} ${isDragOverlay ? styles.isDragging : ''}`}>
         <div className={styles.cardContentWrapper}>
           
           {/* --- CARD HEADER --- */}
@@ -95,16 +101,16 @@ export default function WorkflowCard({
               <div className="flex items-center gap-3 min-w-0 pr-4">
                 <span className={`${styles.statusDot} ${
                   workflow.status === 'needs_configuration' ? 'bg-amber-400' :
-                  isProcessing ? 'bg-[var(--primary)] animate-pulse' : 'bg-emerald-400'
+                  isActuallyProcessing ? 'bg-[var(--primary)] animate-pulse' : 
+                  isActuallyFinished ? 'bg-emerald-500' : 'bg-emerald-400'
                 }`} />
                 <h3 className={styles.title}>{workflow.title || workflow.name || "Workflow Sin Título"}</h3>
               </div>
               
               <div className="flex items-center gap-2 shrink-0">
-                {/* 🟢 MEJORA: El botón de detalles (tres puntos) solo se muestra si NO está Docked */}
                 {!isDocked && (
                   <button 
-                    type="button" // Evita submit accidental en CiroBar
+                    type="button" 
                     onClick={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
@@ -127,9 +133,13 @@ export default function WorkflowCard({
           {/* --- BODY EXPANDIBLE --- */}
           <div className={`${styles.collapsibleBody} ${isExpanded ? styles.isExpanded : ''}`}>
             <div className={styles.body}>
-              {isProcessing && (
-                <div className="w-full h-1 bg-gray-100 rounded-full overflow-hidden mb-4">
-                   <div className="h-full bg-[var(--primary)] transition-all duration-500" style={{ width: `${progressPercent}%` }} />
+              {/* Barra de progreso visual durante la ejecución */}
+              {isActuallyProcessing && (
+                <div className="w-full h-1.5 bg-gray-100 dark:bg-gray-800 rounded-full overflow-hidden mb-4">
+                   <div 
+                    className="h-full bg-[var(--primary)] transition-all duration-500 ease-out" 
+                    style={{ width: `${progressPercent}%` }} 
+                   />
                 </div>
               )}
               
@@ -146,7 +156,9 @@ export default function WorkflowCard({
                   const stepTitle = step.display_title || step.title || step.name || step.label || `Paso ${idx + 1}`;
                   const stepAction = step.technical_action || step.action || step.function || step.tool || "internal_process";
                   
-                  const isDone = executionResults.find((r: any) => r.action === stepAction)?.status === 'success';
+                  // Verificamos si este paso específico ya fue completado con éxito
+                  const stepResult = executionResults.find((r: any) => r.step_index === idx || r.action === stepAction);
+                  const isDone = stepResult?.status === 'success';
                   const isManual = stepAction === 'manual_task_fallback';
 
                   return (
@@ -155,11 +167,11 @@ export default function WorkflowCard({
                         {isDone ? <CheckCircle2 size={12} /> : (isManual ? <User size={12} /> : idx + 1)}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <h4 className={`text-xs font-semibold truncate ${isDone ? 'text-[var(--color-success)]' : 'text-[var(--text-color-primary)]'}`}>
+                        <h4 className={`text-xs font-semibold truncate ${isDone ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--text-color-primary)]'}`}>
                           {stepTitle}
                         </h4>
                         <div className="mt-0.5 flex items-center gap-1.5">
-                           <p className="text-[10px] text-[var(--text-color-secondary)] truncate font-mono">
+                           <p className="text-[10px] text-[var(--text-color-secondary)] truncate font-mono opacity-70">
                              {stepAction}
                            </p>
                         </div>
@@ -180,8 +192,6 @@ export default function WorkflowCard({
 
         {/* --- FOOTER ACCIONES --- */}
         <div className={styles.footer}>
-          
-          {/* 🟢 MEJORA APLICADA: Botón Descartar condicional a !isDocked */}
           {!isDocked && (
             <button 
               type="button"
@@ -190,7 +200,7 @@ export default function WorkflowCard({
                 onDiscard(e, workflow.id);
               }}
               className={styles.btnGhost} 
-              disabled={isProcessing} 
+              disabled={isActuallyProcessing} 
               onPointerDown={(e) => e.stopPropagation()}
             >
               <Trash2 size={16} />
@@ -220,11 +230,11 @@ export default function WorkflowCard({
                   e.preventDefault();
                   onExecute(e, workflow.id);
                 }}
-                disabled={isProcessing || isExecutingCurrent}
+                disabled={isActuallyProcessing || isExecutingCurrent}
                 className={`${styles.btnAction} ${styles.btnActionOverlay} ${styles.shimmerEffect} ${workflow.status !== 'needs_configuration' ? styles.btnVisible : styles.btnHidden}`}
                 onPointerDown={(e) => e.stopPropagation()}
               >
-                {isProcessing || isExecutingCurrent ? (
+                {isActuallyProcessing || isExecutingCurrent ? (
                   <>
                     <FidgetSpinner size={20} color="#ffffff" />
                     <span>Ejecutando</span>
@@ -232,7 +242,7 @@ export default function WorkflowCard({
                 ) : (
                   <>
                     <Play size={16} fill="currentColor" />
-                    <span>Ejecutar</span>
+                    <span>{isActuallyFinished ? 'Re-ejecutar' : 'Ejecutar'}</span>
                   </>
                 )}
               </button>
@@ -247,7 +257,6 @@ export default function WorkflowCard({
                   </div>
               </div>
             )}
-            
           </div>
         </div>
       </div>

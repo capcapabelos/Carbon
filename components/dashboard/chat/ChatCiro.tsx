@@ -122,7 +122,7 @@ export default function ChatCiro({
                 scrollContainer.scrollTo({ top: scrollContainer.scrollHeight, behavior: 'smooth' });
             }, 100);
         }
-    }, [messages, isInputCentered, scrollRef]);
+    }, [messages, isInputCentered, scrollRef, streamingAssistantText]);
 
     // 2. Logic for loading status
     const lastUserMessage = messages.length > 0 ? messages[messages.length - 1] : null;
@@ -256,11 +256,10 @@ export default function ChatCiro({
                                             workflow={msg.workflow}
                                             isExpanded={false}
                                             isExiting={false}
-                                            // Sincronizamos con el ID que se está procesando actualmente
                                             processingId={processingWorkflowId} 
-                                            isDocked={true} // Obligamos modo docked para que no sea draggable y muestre botón ejecutar
+                                            isDocked={true} 
                                             onToggleExpand={() => {}}
-                                            onOpenDetails={() => setSelectedImage(null)} // Opcional: acción personalizada
+                                            onOpenDetails={() => setSelectedImage(null)} 
                                             onDiscard={(e) => e.stopPropagation()}
                                             onConfigure={(e) => e.stopPropagation()}
                                             onExecute={(e) => e.stopPropagation()}
