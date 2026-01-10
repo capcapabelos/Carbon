@@ -75,6 +75,8 @@ function resolveDynamicParams(params: any, executionContext: any[]) {
                     if (sourceOutput) {
                         let extracted = sourceOutput[outputKey];
                         if (extracted === undefined) {
+                            console.log(`⚠️ Advertencia: No se pudo encontrar ${outputKey} en el paso previo.`);
+    console.log(`Estructura disponible:`, JSON.stringify(sourceOutput).substring(0, 200));
                             const listKeys = ['products', 'orders', 'items', 'data', 'results'];
                             const foundKey = listKeys.find(k => Array.isArray(sourceOutput[k]) && sourceOutput[k][0]);
                             extracted = foundKey ? sourceOutput[foundKey][0][outputKey] : sourceOutput[0]?.[outputKey];

@@ -34,7 +34,6 @@ export default function ConnectionsSettings() {
     const { gmail, shopify, facebook, notion, drive, microsoft, calendar, slack, refetch } = useIntegrationStatus(userId ?? '');
 
     const [isReconnecting, setIsReconnecting] = useState(false);
-    const [selectedIntegration, setSelectedIntegration] = useState<Integration | null>(null);
     
     const SHOPIFY_SHOP_URL = 'prueba-storely.myshopify.com';
 
@@ -85,19 +84,17 @@ export default function ConnectionsSettings() {
     const handleDisconnect = (id: string) => {
         if (!userId) return;
 
-        toast(`Desconectar ${id}`, {
-            description: `¿Estás seguro de que quieres eliminar esta conexión? Se perderán las automatizaciones activas.`,
+        toast(`Disconnect ${id}`, {
+            description: `¿Estás seguro de que quieres eliminar esta conexión?`,
             action: {
                 label: 'Confirmar',
                 onClick: async () => {
                     const disconnectPromise = async () => {
-                        // Llama a /api/integrations/microsoft/disconnect para el caso de Microsoft
                         const response = await fetch(`/api/integrations/${id}/disconnect?userId=${userId}`, { 
                             method: 'DELETE' 
                         });
                         if (!response.ok) throw new Error(`Error HTTP: ${response.status} al desconectar.`);
                         await refetch();
-                        setSelectedIntegration(null);
                         return id;
                     };
 
@@ -112,8 +109,8 @@ export default function ConnectionsSettings() {
         });
     };
 
-    // --- MANEJO DE RECONEXIÓN (CONNECT) ---
-    const handleReconnect = async (id: string) => {
+    // --- MANEJO DE CONEXIÓN (CONNECT) ---
+    const handleConnect = async (id: string) => {
         if (!userId) {
             toast.error("Debes estar autenticado.");
             return;
@@ -121,14 +118,11 @@ export default function ConnectionsSettings() {
 
         setIsReconnecting(true);
         try {
-            // Lógica especial para Shopify por parámetros de URL
             if (id === 'shopify') {
                 window.location.href = `/api/integrations/shopify/connect?userId=${userId}&shop=${SHOPIFY_SHOP_URL}`;
                 return;
             }
 
-            // Lógica unificada para Microsoft y el resto que usan POST
-            // Ahora apunta correctamente a la subcarpeta /connect (Ej: /api/integrations/microsoft/connect)
             const response = await fetch(`/api/integrations/${id}/connect`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -177,70 +171,48 @@ export default function ConnectionsSettings() {
 
             <hr className={styles.horizontalRule} />
 
-            {!selectedIntegration ? (
-                <div className={styles.section}>
-                    <h2 className={styles.subTitle}>Tus Integraciones Activas</h2>
-                    <div className={styles.connectionsGrid}>
-                        {integrations.map((integration) => (
-                            <div
-                                key={integration.id}
-                                className={`${styles.connectionCard} ${darkMode ? styles.dark : styles.light}`}
-                                onClick={() => setSelectedIntegration(integration)}
-                            >
-                                <div className={styles.connectionHeader}>
-                                    <Image src={integration.logo} alt={integration.name} width={48} height={48} className={styles.connectionLogo} />
-                                    <span className={styles.appName}>{integration.name}</span>
-                                </div>
-                                <div className={styles.connectionStatus}>
-                                    <span className={`${styles.statusIndicator} ${getStatusClass(integration.status)}`}></span>
-                                    <span className={`${styles.statusText} ${getStatusClass(integration.status)}`}>{getStatusText(integration.status)}</span>
-                                </div>
-                                <p className={styles.connectionMeta}>
-                                    {integration.description}
-                                </p>
-                                <div className={styles.cardActions}>
-                                    {integration.status === 'connected' ? (
-                                        <button className={`${styles.button} ${styles.danger}`} onClick={(e) => { e.stopPropagation(); handleDisconnect(integration.id); }}>
-                                            Desconectar
-                                        </button>
-                                    ) : (
-                                        <button className={`${styles.button} ${styles.primary}`} onClick={(e) => { e.stopPropagation(); setSelectedIntegration(integration); }}>
-                                            {integration.status === 'pending' ? 'Configurar' : 'Reconectar'}
-                                        </button>
-                                    )}
-                                </div>
+            <div className={styles.section}>
+                <h2 className={styles.subTitle}>Tus Integraciones Activas</h2>
+                <div className={styles.connectionsGrid}>
+                    {integrations.map((integration) => (
+                        <div
+                            key={integration.id}
+                            className={`${styles.connectionCard} ${darkMode ? styles.dark : styles.light}`}
+                            style={{ cursor: 'default' }} // Evitamos el cursor de puntero ya que la card no es clickeable
+                        >
+                            <div className={styles.connectionHeader}>
+                                <Image src={integration.logo} alt={integration.name} width={48} height={48} className={styles.connectionLogo} />
+                                <span className={styles.appName}>{integration.name}</span>
                             </div>
-                        ))}
-                    </div>
+                            <div className={styles.connectionStatus}>
+                                <span className={`${styles.statusIndicator} ${getStatusClass(integration.status)}`}></span>
+                                <span className={`${styles.statusText} ${getStatusClass(integration.status)}`}>{getStatusText(integration.status)}</span>
+                            </div>
+                            <p className={styles.connectionMeta}>
+                                {integration.description}
+                            </p>
+                            <div className={styles.cardActions}>
+                                {integration.status === 'connected' ? (
+                                    <button 
+                                        className={`${styles.button} ${styles.danger}`} 
+                                        onClick={() => handleDisconnect(integration.id)}
+                                    >
+                                        Disconnect
+                                    </button>
+                                ) : (
+                                    <button 
+                                        className={`${styles.button} ${styles.primary}`} 
+                                        onClick={() => handleConnect(integration.id)}
+                                        disabled={isReconnecting}
+                                    >
+                                        {isReconnecting ? 'Cargando...' : 'Connect'}
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    ))}
                 </div>
-            ) : (
-                <div className={styles.section}>
-                    <button className={`${styles.button} ${styles.secondary}`} onClick={() => setSelectedIntegration(null)} style={{ marginBottom: '1.5rem' }}>
-                        ← Volver a la lista
-                    </button>
-                    <div className={styles.connectionHeader}>
-                        <Image src={selectedIntegration.logo} alt={selectedIntegration.name} width={64} height={64} className={styles.connectionLogo} />
-                        <h2 className={styles.subTitle}>{selectedIntegration.name}</h2>
-                    </div>
-                    
-                    <div className={styles.connectionStatus} style={{ margin: '1.5rem 0' }}>
-                        <span className={`${styles.statusIndicator} ${getStatusClass(selectedIntegration.status)}`}></span>
-                        <span className={`${styles.statusText}`}>Estado actual: <strong>{getStatusText(selectedIntegration.status)}</strong></span>
-                    </div>
-
-                    <div className={styles.cardActions} style={{ borderTop: 'none' }}>
-                        {selectedIntegration.status === 'connected' ? (
-                            <button className={`${styles.button} ${styles.danger}`} onClick={() => handleDisconnect(selectedIntegration.id)}>
-                                Desconectar ahora
-                            </button>
-                        ) : (
-                            <button className={`${styles.button} ${styles.primary}`} onClick={() => handleReconnect(selectedIntegration.id)} disabled={isReconnecting}>
-                                {isReconnecting ? 'Conectando...' : 'Establecer Conexión'}
-                            </button>
-                        )}
-                    </div>
-                </div>
-            )}
+            </div>
         </div>
     );
 }

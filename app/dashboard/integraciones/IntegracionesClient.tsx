@@ -10,7 +10,6 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
 import Spinner from '@/components/Spinner';
 
-// Interfaz para los objetos de integración
 interface Integration {
     id: string;
     name: string;
@@ -29,24 +28,15 @@ export default function IntegracionesClient() {
     const { darkMode } = useDarkMode();
     const { isLoaded, user } = useUser();
     const userId = user?.id;
-    const searchParams = useSearchParams();
     const router = useRouter();
 
     const [shop, setShop] = useState('');
-    const [gmailLastUsed, setGmailLastUsed] = useState(null);
     const [notionMessage, setNotionMessage] = useState('');
-    const codeProcessed = useRef(false);
+    // ⭐ NUEVO ESTADO: Para controlar si se piden permisos de Teams
+    const [isEnterprise, setIsEnterprise] = useState(false);
 
-    // ⭐ MIGRACIÓN: Extracción de 'microsoft' desde el hook unificado
     const { gmail, shopify, facebook, notion, drive, microsoft, calendar, slack } = useIntegrationStatus(userId ?? '');
 
-    // Funciones de manejo (Placeholders para mantener la estructura original)
-    const handleSendGmailEmail = async () => { /* ... */ };
-    const handleConnectGmail = async () => { /* ... */ };
-    const handleDisconnectGmail = async () => { /* ... */ };
-    const fetchConnectionStatus = async () => { /* ... */ };
-
-    // 🎯 LISTA CONSOLIDADA CON RUTAS DE SUBCARPETAS CORREGIDAS
     const [integrations, setIntegrations] = useState<Integration[]>([
         {
             id: 'slack',
@@ -69,15 +59,14 @@ export default function IntegracionesClient() {
             loading: shopify.isLoading,
             installUrl: SHOPIFY_APP_STORE_URL,
         },
-        // ⭐ MIGRACIÓN Y RUTA CORREGIDA: Microsoft apuntando a /connect
         {
             id: 'microsoft',
             name: 'Microsoft 365',
-            description: 'Conecta tu cuenta de Microsoft 365 (Outlook, Teams, Calendar)',
+            description: 'Outlook, Calendario y archivos. (Opcional: Microsoft Teams)',
             logo: '/logos/microsoft.png',
             connected: microsoft.connected,
             error: microsoft.error,
-            connectPath: '/api/integrations/microsoft/connect', // RUTA CORREGIDA
+            connectPath: '/api/integrations/microsoft/connect',
             loading: microsoft.isLoading
         },
         {
@@ -132,23 +121,14 @@ export default function IntegracionesClient() {
         },
     ]);
 
-    // 🎯 SINCRONIZACIÓN DE ESTADOS CON EL HOOK
     useEffect(() => {
         setIntegrations(prevIntegrations =>
             prevIntegrations.map(integration => {
                 const hookDataMap = new Map<string, any>([
-                    ['gmail', gmail],
-                    ['drive', drive],
-                    ['notion', notion],
-                    ['shopify', shopify],
-                    ['meta', facebook],
-                    ['calendar', calendar],
-                    ['microsoft', microsoft],
-                    ['slack', slack], 
+                    ['gmail', gmail], ['drive', drive], ['notion', notion], ['shopify', shopify],
+                    ['meta', facebook], ['calendar', calendar], ['microsoft', microsoft], ['slack', slack], 
                 ]);
-
                 const statusData = hookDataMap.get(integration.id);
-
                 if (statusData) {
                     return { 
                         ...integration, 
@@ -157,13 +137,11 @@ export default function IntegracionesClient() {
                         error: statusData.error 
                     };
                 }
-
                 return integration;
             })
         );
     }, [gmail, notion, facebook, drive, shopify, calendar, microsoft, slack]); 
 
-    // MANEJO DE CONEXIÓN
     const handleConnectIntegration = async (integrationId: string) => {
         const integration = integrations.find(int => int.id === integrationId);
         if (!integration) return;
@@ -180,11 +158,14 @@ export default function IntegracionesClient() {
         }
 
         try {
-            // Lógica de conexión unificada para Microsoft, Slack, Meta, etc.
+            // ⭐ LÓGICA HÍBRIDA: Enviamos 'isEnterprise' al backend
             const response = await fetch(integration.connectPath, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ userId }),
+                body: JSON.stringify({ 
+                    userId,
+                    isEnterprise: integrationId === 'microsoft' ? isEnterprise : false 
+                }),
             });
 
             if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
@@ -197,7 +178,7 @@ export default function IntegracionesClient() {
         }
     };
 
-    return (
+      return (
         <div className={`${styles.integrationsPageContainer} ${darkMode ? styles.darkMode : ''}`}>
             
             <section className={styles.heroSection}>
