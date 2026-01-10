@@ -1,6 +1,5 @@
-// app/api/ciro/workflows/chat/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { GoogleGenerativeAI, SchemaType } from "@google/generative-ai";
+import { GoogleGenerativeAI, SchemaType, Tool } from "@google/generative-ai";
 import { getWorkflowExecutionQueue } from '@/lib/queues/definitions';
 import { getRedisConnection } from '@/lib/queues/redis';
 import { workerLogger } from '@/lib/logger';
@@ -8,7 +7,7 @@ import { workerLogger } from '@/lib/logger';
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
 const STREAM_TERMINATOR = "|||WORKFLOW_FINISHED|||";
 
-const tools = [
+const tools: Tool[] = [
   {
     functionDeclarations: [
       {
@@ -108,7 +107,7 @@ export async function POST(req: NextRequest) {
             while (!finished) {
               // Si no hay mensajes en la cola, esperamos a que llegue uno
               if (messageQueue.length === 0) {
-                await new Promise((resolve) => { resolveNextMessage = resolve; });
+                await new Promise((resolve) => { resolveNextMessage = resolve as any; });
               }
 
               // Procesamos todos los mensajes acumulados
