@@ -54,7 +54,8 @@ interface ChatCiroProps {
     t: (key: string) => string;
     userId: string;
     setMessages: (messages: ChatMessageWithFile[]) => void;
-    processingWorkflowId?: string | null; // 🟢 Mejora: ID para mostrar spinner en la card específica
+    // 🟢 CORRECCIÓN: Cambiamos ? por una definición que incluya null para evitar el Type Error
+    processingWorkflowId: string | null | undefined; 
 }
 
 // --- Helpers ---
@@ -256,7 +257,8 @@ export default function ChatCiro({
                                             workflow={msg.workflow}
                                             isExpanded={false}
                                             isExiting={false}
-                                            processingId={processingWorkflowId} 
+                                            // ✅ Usamos null como fallback para evitar el Type Error con undefined
+                                            processingId={processingWorkflowId ?? null} 
                                             isDocked={true} 
                                             onToggleExpand={() => {}}
                                             onOpenDetails={() => setSelectedImage(null)} 
