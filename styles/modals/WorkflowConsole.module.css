@@ -1,0 +1,245 @@
+/* --- CONTENEDOR PRINCIPAL (VENTANA) --- */
+.consoleContainer {
+  width: 100%;
+  max-width: 100%; /* Se adapta al contenedor padre */
+  margin: 0.5rem 0;
+  border-radius: var(--radius); /* Usa tu variable global (12px) */
+  overflow: hidden;
+  font-family: 'SF Mono', 'Menlo', 'Monaco', 'Courier New', monospace; /* Tipografía Apple-like */
+  font-size: 0.8rem;
+  line-height: 1.5;
+  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+  
+  /* El borde se define por tema abajo para sutileza */
+  border: 1px solid transparent; 
+}
+
+/* --- TEMA DARK (Glassmorphism Oscuro) --- */
+.dark {
+  /* Fondo semitransparente oscuro */
+  background: rgba(20, 20, 30, 0.65);
+  /* El efecto de vidrio clave de Apple */
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  /* Borde sutil para definir límites */
+  border-color: rgba(255, 255, 255, 0.08);
+  /* Sombra suave */
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+}
+
+/* --- TEMA LIGHT (Glassmorphism Claro) --- */
+.light {
+  /* Fondo semitransparente claro (casi blanco) */
+  background: rgba(255, 255, 255, 0.75);
+  /* Efecto vidrio esmerilado */
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  /* Borde muy sutil */
+  border-color: rgba(0, 0, 0, 0.06);
+  /* Sombra delicada pero presente */
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
+}
+
+
+/* --- BARRA DE TÍTULO (HEADER) --- */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.65rem 1rem;
+  /* Separador sutil */
+  border-bottom: 1px solid;
+  user-select: none;
+}
+
+.dark .header {
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+}
+
+.light .header {
+  background: rgba(0, 0, 0, 0.02);
+  border-bottom-color: rgba(0, 0, 0, 0.04);
+}
+
+/* --- CONTROLES DE VENTANA (Semáforo) --- */
+.controls {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  position: relative;
+}
+
+/* Colores macOS exactos */
+.red { background-color: #ff5f57; border: 1px solid rgba(0,0,0,0.1); }
+.amber { background-color: #febc2e; border: 1px solid rgba(0,0,0,0.1); }
+.emerald { background-color: #28c840; border: 1px solid rgba(0,0,0,0.1); }
+
+/* Título de la ventana */
+.headerTitle {
+  font-family: var(--font-family-base); /* Inter/System font para el título */
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  opacity: 0.6;
+}
+
+.dark .headerTitle { color: var(--color-text-main); }
+.light .headerTitle { color: var(--text-color-secondary); }
+
+
+/* --- BADGE DE ESTADO (LIVE) --- */
+.badgeLive {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 99px;
+  font-family: var(--font-family-base);
+  
+  /* Animación de entrada */
+  animation: fadeIn 0.5s ease-out;
+}
+
+.dark .badgeLive {
+  background: rgba(59, 130, 246, 0.15); /* Azul muy suave */
+  border: 1px solid rgba(59, 130, 246, 0.3);
+}
+
+.light .badgeLive {
+  background: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(59, 130, 246, 0.2);
+}
+
+.liveText {
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--primary); /* Usa tu variable global */
+}
+
+
+/* --- CUERPO DE LOGS --- */
+.body {
+  padding: 1rem 1.25rem;
+  max-height: 350px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  
+  /* Scrollbar fina estilo Mac */
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent; /* Oculta por defecto en Firefox */
+  transition: scrollbar-color 0.3s;
+}
+
+/* Mostrar scrollbar al hover */
+.body:hover {
+  scrollbar-color: rgba(128, 128, 128, 0.3) transparent;
+}
+
+/* Webkit Scrollbar (Chrome/Safari) */
+.body::-webkit-scrollbar {
+  width: 5px;
+}
+.body::-webkit-scrollbar-track {
+  background: transparent;
+}
+.body::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 10px;
+}
+.body:hover::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.3);
+}
+
+
+/* --- LÍNEAS DE LOG --- */
+.logLine {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  padding: 0.15rem 0;
+  will-change: transform, opacity;
+}
+
+.iconWrapper {
+  margin-top: 0.15rem; /* Alineación óptica con el texto */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.textContainer {
+  flex: 1;
+  word-break: break-word;
+  white-space: pre-wrap; /* Mantiene formato si es necesario */
+}
+
+.timestamp {
+  font-size: 0.65rem;
+  margin-left: 0.5rem;
+  font-variant-numeric: tabular-nums; /* Números alineados */
+  opacity: 0.4;
+  user-select: none;
+}
+
+/* --- COLORES DE TEXTO SEGÚN TEMA Y ESTADO --- */
+
+/* Texto Base */
+.logInfo {
+  color: var(--text-color-secondary); /* Usa tus variables globales */
+}
+.dark .logInfo { color: #d1d5db; }
+.light .logInfo { color: #374151; }
+
+/* Éxito */
+.logSuccess {
+  color: var(--color-success); /* Variable global verde */
+}
+
+/* Error */
+.logError {
+  color: var(--color-danger); /* Variable global roja */
+}
+
+/* Sistema/Info */
+.logSystem {
+  color: #f59e0b; /* Amber-500 manual o usa una variable si tienes */
+}
+
+/* Procesando */
+.logProcessing {
+  color: var(--primary); /* Tu azul/morado global */
+}
+
+
+/* --- CURSOR PARPADEANTE (Solo streaming) --- */
+.cursor {
+  display: inline-block;
+  width: 0.5em;
+  height: 1.1em;
+  background-color: var(--primary);
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  animation: blink 1s step-end infinite;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: translateY(0); }
+}

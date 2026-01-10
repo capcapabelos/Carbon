@@ -7,7 +7,8 @@ import ImageNext from 'next/image';
 import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import MessageActions from '@/components/dashboard/MessageActions';
-import WorkflowCard from '@/components/dashboard/workflows/WorkflowCard'; // 🟢 Mejora: Integración de WorkflowCard
+import WorkflowCard from '@/components/dashboard/workflows/WorkflowCard';
+import WorkflowConsole from '@/components/dashboard/workflows/WorkflowConsole'; // 🟢 Nueva Mejora
 import CiroImage from '@/public/avatars/azulcortado.webp';
 import type { ChatMessage } from '@/lib/ai/types';
 
@@ -25,7 +26,7 @@ interface ChatMessageWithFile extends ChatMessage {
     isInternalSummary?: boolean;
     userFeedback?: 'like' | 'dislike' | null;
     originalContent?: string;
-    workflow?: any; // 🟢 Mejora: Soporte para data de workflow en el mensaje
+    workflow?: any; 
 }
 
 interface ChatCiroProps {
@@ -54,7 +55,6 @@ interface ChatCiroProps {
     t: (key: string) => string;
     userId: string;
     setMessages: (messages: ChatMessageWithFile[]) => void;
-    // 🟢 CORRECCIÓN: Cambiamos ? por una definición que incluya null para evitar el Type Error
     processingWorkflowId: string | null | undefined; 
 }
 
@@ -90,6 +90,21 @@ const extractImageUrlAndCleanContent = (content: string): { cleanedContent: stri
     return { cleanedContent: content, imageUrl: null };
 }
 
+/**
+ * 🟢 Helper para detectar si un mensaje es un log de ejecución técnica
+ */
+const isExecutionLog = (content: string): boolean => {
+    const executionKeywords = [
+        "Conexión establecida",
+        "Recebiendo señales",
+        "Iniciando:",
+        "Detenido:",
+        "Misión cumplida",
+        "workflow-executor"
+    ];
+    return executionKeywords.some(keyword => content.includes(keyword));
+};
+
 // --- Componente Principal ---
 export default function ChatCiro({
     messages,
@@ -112,7 +127,7 @@ export default function ChatCiro({
     messageRefs,
     scrollRef,
     t,
-    processingWorkflowId // 🟢 Mejora: Recibimos el estado de ejecución
+    processingWorkflowId 
 }: ChatCiroProps) {
 
     // 1. Scroll Effect
@@ -203,8 +218,9 @@ export default function ChatCiro({
                     imageUrl = extracted.imageUrl;
                 }
 
-                // 🟢 Mejora: Verificamos si el mensaje contiene un objeto workflow
                 const messageHasWorkflow = !!msg.workflow;
+                // 🟢 MEJORA: Detección de si el mensaje es un log de ejecución
+                const isLog = isAssistantMessage && isExecutionLog(contentString);
                 
                 return (
                     <div 
@@ -250,14 +266,13 @@ export default function ChatCiro({
 
                             <div className={`${styles.contentColumn} ${isMobile ? styles.contentMobile : styles.contentDesktop} ${msg.role === 'user' ? styles.alignEnd : styles.alignStart}`}>
                                 
-                                {/* 🟢 MEJORA: Renderizado de WorkflowCard en el Chat */}
+                                {/* MEJORA: Renderizado de WorkflowCard en el Chat */}
                                 {messageHasWorkflow ? (
                                     <div className="w-full max-w-[550px] my-2 transition-all">
                                         <WorkflowCard 
                                             workflow={msg.workflow}
                                             isExpanded={false}
                                             isExiting={false}
-                                            // ✅ Usamos null como fallback para evitar el Type Error con undefined
                                             processingId={processingWorkflowId ?? null} 
                                             isDocked={true} 
                                             onToggleExpand={() => {}}
@@ -304,17 +319,25 @@ export default function ChatCiro({
                                             </div>
                                         )}
 
-                                        {/* Mensaje de Texto */}
+                                        {/* 🟢 MEJORA: Renderizado condicional (Texto o Consola) */}
                                         {contentString.trim().length > 0 && (
-                                            <div
-                                                className={msg.role === 'user' ? styles.userBubble : styles.assistantBubble}
-                                                style={msg.role === 'user' 
-                                                    ? { background: userBubbleBg, color: userBubbleText, fontSize: isMobile ? '0.95rem' : 'inherit' }
-                                                    : { color: assistantBubbleText, fontSize: isMobile ? '0.95rem' : 'inherit' }
-                                                }
-                                            >
-                                                <MarkdownMessage text={contentString} />
-                                            </div>
+                                            isLog ? (
+                                                <WorkflowConsole 
+                                                    rawText={contentString} 
+                                                    isStreaming={false} 
+                                                    darkMode={darkMode} 
+                                                />
+                                            ) : (
+                                                <div
+                                                    className={msg.role === 'user' ? styles.userBubble : styles.assistantBubble}
+                                                    style={msg.role === 'user' 
+                                                        ? { background: userBubbleBg, color: userBubbleText, fontSize: isMobile ? '0.95rem' : 'inherit' }
+                                                        : { color: assistantBubbleText, fontSize: isMobile ? '0.95rem' : 'inherit' }
+                                                    }
+                                                >
+                                                    <MarkdownMessage text={contentString} />
+                                                </div>
+                                            )
                                         )}
                                     </>
                                 )}
@@ -348,7 +371,7 @@ export default function ChatCiro({
                                 })()}
                                 
                                 {/* Acciones del Mensaje */}
-                                {msg.role !== 'user' && !msg.isEphemeral && !messageHasWorkflow && (
+                                {msg.role !== 'user' && !msg.isEphemeral && !messageHasWorkflow && !isLog && (
                                     <div style={{ alignSelf: 'flex-start', marginTop: '0.5rem' }}>
                                         <MessageActions
                                             messageContent={contentString}
@@ -369,7 +392,7 @@ export default function ChatCiro({
                 );
             })}
             
-            {/* Bloque de carga final (Status Assistant) */}
+            {/* Bloque de carga final (Status Assistant / Streaming) */}
             {loading && (
                 <div className={styles.loadingBlock}>
                     <div className={styles.messageInner}>
@@ -392,9 +415,18 @@ export default function ChatCiro({
                             </motion.div>
                         </div>
                         
-                        <div className={styles.streamingContainer} style={{ color: assistantBubbleText }}>
+                        <div className={styles.streamingContainer} style={{ color: assistantBubbleText, width: '100%' }}>
                             {streamingAssistantText ? (
-                                <MarkdownMessage text={streamingAssistantText} />
+                                // 🟢 MEJORA: Soporte para consola durante el streaming
+                                isExecutionLog(streamingAssistantText) ? (
+                                    <WorkflowConsole 
+                                        rawText={streamingAssistantText} 
+                                        isStreaming={true} 
+                                        darkMode={darkMode} 
+                                    />
+                                ) : (
+                                    <MarkdownMessage text={streamingAssistantText} />
+                                )
                             ) : (
                                 <AnimatePresence initial={false}>
                                     {statusMessage && (

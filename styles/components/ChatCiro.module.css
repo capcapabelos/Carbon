@@ -89,11 +89,17 @@
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  width: auto;
+  /* Cambio: permitir que la consola ocupe el ancho necesario */
+  width: 100%; 
+  max-width: 100%;
+}
+
+.assistantRow .contentColumn {
+    align-items: flex-start;
 }
 
 .contentMobile {
-  max-width: 90%;
+  max-width: 95%;
 }
 
 .contentDesktop {
@@ -268,8 +274,8 @@
   padding: 0;
   background: transparent;
   border-radius: 0;
+  width: 100%; /* Asegurar 100% */
   max-width: 100%;
-  box-shadow: none;
   word-break: break-word;
   display: flex;
   align-items: center;
