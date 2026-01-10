@@ -1,4 +1,4 @@
-// app/api/integrations/outlook/disconnect/route.ts
+// app/api/integrations/microsoft/disconnect/route.ts
 import { NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 
@@ -22,7 +22,7 @@ export async function DELETE(request: Request) {
             .eq('service_type', 'outlook'); // <-- Usar el service_type correcto
 
         if (error) {
-            console.error('Error disconnecting Outlook from Supabase DB:', error);
+            console.error('Error disconnecting Microsoft from Supabase DB:', error);
             return NextResponse.json({ message: error.message || 'Failed to disconnect connection status' }, { status: 500 });
         }
 

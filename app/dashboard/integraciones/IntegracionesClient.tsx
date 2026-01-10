@@ -10,8 +10,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
 import Spinner from '@/components/Spinner';
 
-
-// Define a type for integration data
+// Interfaz para los objetos de integración
 interface Integration {
     id: string;
     name: string;
@@ -24,7 +23,6 @@ interface Integration {
     installUrl?: string;
 }
 
-// 🔑 MODIFICACIÓN: La constante de Shopify se mantiene (aunque la lógica de conexión ya no la usa como botón principal).
 const SHOPIFY_APP_STORE_URL = 'https://apps.shopify.com/your-app-listing-url';
 
 export default function IntegracionesClient() {
@@ -32,31 +30,24 @@ export default function IntegracionesClient() {
     const { isLoaded, user } = useUser();
     const userId = user?.id;
     const searchParams = useSearchParams();
-
     const router = useRouter();
 
-    // ⭐ CAMBIO 1: Reintroducimos el estado 'shop' de la primera versión.
     const [shop, setShop] = useState('');
-
     const [gmailLastUsed, setGmailLastUsed] = useState(null);
     const [notionMessage, setNotionMessage] = useState('');
-
-    // 🔐 Evita doble fetch para los callbacks de OAuth (Gmail y Notion)
     const codeProcessed = useRef(false);
 
-    // Usamos las integraciones del segundo componente, pero con las dependencias del primero para Shopify.
-    const { gmail, shopify, facebook, notion, drive, outlook, calendar, slack } = useIntegrationStatus(userId ?? '');
+    // ⭐ MIGRACIÓN: Extracción de 'microsoft' desde el hook unificado
+    const { gmail, shopify, facebook, notion, drive, microsoft, calendar, slack } = useIntegrationStatus(userId ?? '');
 
-    // NOTA: Se omiten las funciones de manejo de Gmail para concisión, ya que no se modifican.
-    const handleSendGmailEmail = async () => { /* ... (Lógica sin cambios) ... */ };
-    const handleConnectGmail = async () => { /* ... (Lógica sin cambios) ... */ };
-    const handleDisconnectGmail = async () => { /* ... (Lógica sin cambios) ... */ };
-    const fetchConnectionStatus = async () => { /* ... (Lógica sin cambios) ... */ };
+    // Funciones de manejo (Placeholders para mantener la estructura original)
+    const handleSendGmailEmail = async () => { /* ... */ };
+    const handleConnectGmail = async () => { /* ... */ };
+    const handleDisconnectGmail = async () => { /* ... */ };
+    const fetchConnectionStatus = async () => { /* ... */ };
 
-
-    // 🎯 CAMBIO 2: Lista consolidada de 8 integraciones
+    // 🎯 LISTA CONSOLIDADA CON RUTAS DE SUBCARPETAS CORREGIDAS
     const [integrations, setIntegrations] = useState<Integration[]>([
-        // SLACK (Sin cambios)
         {
             id: 'slack',
             name: 'Slack',
@@ -67,30 +58,28 @@ export default function IntegracionesClient() {
             connectPath: '/api/integrations/slack/connect',
             loading: slack.isLoading
         },
-        // ⭐ CAMBIO 2.1: SHOPIFY (Volvemos a la descripción y estructura de la primera versión)
         {
             id: 'shopify',
             name: 'Shopify',
-            description: '', // Descripción vacía de la primera versión
+            description: '', 
             logo: '/logos/shopify-white.png',
             connected: shopify.connected,
             error: shopify.error,
             connectPath: '/api/shopify/auth',
             loading: shopify.isLoading,
-            installUrl: SHOPIFY_APP_STORE_URL, // Mantener por si acaso, aunque la lógica de renderizado cambia.
+            installUrl: SHOPIFY_APP_STORE_URL,
         },
-        // OUTLOOK (Sin cambios)
+        // ⭐ MIGRACIÓN Y RUTA CORREGIDA: Microsoft apuntando a /connect
         {
-            id: 'outlook',
-            name: 'Outlook',
-            description: 'Conecta servicios de Microsoft 365.',
-            logo: '/logos/outlook.png',
-            connected: outlook.connected,
-            error: outlook.error,
-            connectPath: '/api/integrations/outlook/connect',
-            loading: outlook.isLoading
+            id: 'microsoft',
+            name: 'Microsoft 365',
+            description: 'Conecta tu cuenta de Microsoft 365 (Outlook, Teams, Calendar)',
+            logo: '/logos/microsoft.png',
+            connected: microsoft.connected,
+            error: microsoft.error,
+            connectPath: '/api/integrations/microsoft/connect', // RUTA CORREGIDA
+            loading: microsoft.isLoading
         },
-        // CALENDAR (Sin cambios)
         {
             id: 'calendar',
             name: 'Google Calendar',
@@ -101,7 +90,6 @@ export default function IntegracionesClient() {
             connectPath: '/api/calendar/auth',
             loading: calendar.isLoading
         },
-        // META (Sin cambios)
         {
             id: 'meta',
             name: 'Meta',
@@ -112,7 +100,6 @@ export default function IntegracionesClient() {
             connectPath: '/api/integrations/meta/connect',
             loading: facebook.isLoading
         },
-        // GMAIL (Sin cambios)
         {
             id: 'gmail',
             name: 'Gmail',
@@ -123,7 +110,6 @@ export default function IntegracionesClient() {
             connectPath: '/api/integrations/gmail/connect',
             loading: gmail.isLoading
         },
-        // DRIVE (Sin cambios)
         {
             id: 'drive',
             name: 'Google Drive',
@@ -134,7 +120,6 @@ export default function IntegracionesClient() {
             connectPath: '/api/drive/auth',
             loading: drive.isLoading
         },
-        // NOTION (Sin cambios)
         {
             id: 'notion',
             name: 'Notion',
@@ -147,7 +132,7 @@ export default function IntegracionesClient() {
         },
     ]);
 
-    // 🎯 CAMBIO 3: Actualizar el useEffect para manejar el nuevo estado 'meta' (sin cambios)
+    // 🎯 SINCRONIZACIÓN DE ESTADOS CON EL HOOK
     useEffect(() => {
         setIntegrations(prevIntegrations =>
             prevIntegrations.map(integration => {
@@ -156,60 +141,53 @@ export default function IntegracionesClient() {
                     ['drive', drive],
                     ['notion', notion],
                     ['shopify', shopify],
-                    ['meta', facebook], // Mapeamos 'meta' (ID de la tarjeta) a 'facebook' (estado del hook)
+                    ['meta', facebook],
                     ['calendar', calendar],
-                    ['outlook', outlook],
+                    ['microsoft', microsoft],
                     ['slack', slack], 
                 ]);
 
                 const statusData = hookDataMap.get(integration.id);
 
                 if (statusData) {
-                    return { ...integration, connected: statusData.connected, loading: statusData.isLoading, error: statusData.error };
+                    return { 
+                        ...integration, 
+                        connected: statusData.connected, 
+                        loading: statusData.isLoading, 
+                        error: statusData.error 
+                    };
                 }
 
                 return integration;
             })
         );
-    }, [gmail, notion, facebook, drive, shopify, calendar, outlook, slack]); 
+    }, [gmail, notion, facebook, drive, shopify, calendar, microsoft, slack]); 
 
-    // ⭐ CAMBIO 4: Revertimos la lógica de handleConnectIntegration SOLO para Shopify.
+    // MANEJO DE CONEXIÓN
     const handleConnectIntegration = async (integrationId: string) => {
-        console.log(`Intentando conectar: ${integrationId}`);
         const integration = integrations.find(int => int.id === integrationId);
-        
         if (!integration) return;
 
-        // Lógica de Shopify de la primera versión
         if (integrationId === 'shopify') {
-            // Usamos la variable shop del estado para el redirect (como en la primera versión)
             window.location.href = `/api/integrations/shopify/connect?userId=${userId}&shop=${shop}`;
             return;
         }
 
-        // Lógica específica para Notion (construye la URL manualmente) (Sin cambios)
         if (integrationId === 'notion') {
             const redirectUri = `${window.location.origin}/api/integrations/notion/callback`
-
-            window.location.href = `https://api.notion.com/v1/oauth/authorize?
-            client_id=${process.env.NEXT_PUBLIC_NOTION_CLIENT_ID}&redirect_uri=${redirectUri}&response_type=code&owner=user&state=${userId}`.replace(/\s+/g, '');
+            window.location.href = `https://api.notion.com/v1/oauth/authorize?client_id=${process.env.NEXT_PUBLIC_NOTION_CLIENT_ID}&redirect_uri=${redirectUri}&response_type=code&owner=user&state=${userId}`.replace(/\s+/g, '');
             return;
         }
 
-        // Lógica para otras integraciones (Google, Outlook, Meta, Slack, etc.) que usan POST (Sin cambios)
         try {
-            // USAMOS EL connectPath DEFINIDO EN LA LISTA DE INTEGRACIONES
+            // Lógica de conexión unificada para Microsoft, Slack, Meta, etc.
             const response = await fetch(integration.connectPath, {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ userId }),
             });
 
-            if (!response.ok) {
-                throw new Error(`HTTP error! status: ${response.status}`);
-            }
+            if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
 
             const { authUrl } = await response.json();
             window.location.href = authUrl;
@@ -222,7 +200,6 @@ export default function IntegracionesClient() {
     return (
         <div className={`${styles.integrationsPageContainer} ${darkMode ? styles.darkMode : ''}`}>
             
-            {/* Hero Section (Sin cambios) */}
             <section className={styles.heroSection}>
                 <h1 className={styles.heroHeadline}>
                     Conecta tus Herramientas Favoritas y <span className={styles.lineBreakMobile}></span> Libera el Potencial de tu IA
@@ -232,23 +209,17 @@ export default function IntegracionesClient() {
                 </p>
             </section>
 
-            {/* MODIFICACIÓN PARA NOTION: Mensaje de estado de conexión de Notion (Sin cambios) */}
             {notionMessage && (
                 <div className={`mb-4 p-3 rounded-lg text-center ${notion.connected ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
                     <p>{notionMessage}</p>
                 </div>
             )}
 
-            {/* Featured Integrations Section */}
             <section className={styles.section}>
                 <h2 className={styles.sectionTitle}>Integraciones Destacadas</h2>
                 <div className={styles.featuredIntegrationsGrid}>
-                    {/* Se asume que quieres mostrar las 4 primeras integraciones */}
                     {integrations.slice(0, 4).map((integration) => (
-                        <div
-                            key={integration.id}
-                            className={styles.integrationCard}
-                        >
+                        <div key={integration.id} className={styles.integrationCard}>
                             <div className={styles.integrationLogoWrapper}>
                                 <Image
                                     src={integration.logo}
@@ -262,26 +233,7 @@ export default function IntegracionesClient() {
                             <div className={styles.integrationActions}>
                                 {
                                     integration.loading ? <Spinner color='blue' /> : integration.connected === 'connected' ? (
-                                        <span className={styles.connectedStatus}>
-                                            Conectado
-                                        </span>
-                                    ) : integration.id === 'shopify' ? (
-                                        // ⭐ CAMBIO 5: Revertimos el renderizado de Shopify a la primera versión (input y botón).
-                                        <div className={styles.shopifyConnectForm}>
-                                            <input
-                                                type="text"
-                                                value={shop}
-                                                onChange={(e) => setShop(e.target.value)}
-                                                placeholder="tutienda.myshopify.com"
-                                                className={styles.shopifyInput}
-                                            />
-                                            <button
-                                                onClick={() => handleConnectIntegration(integration.id)}
-                                                className={styles.connectButton}
-                                            >
-                                                Conectar {integration.name}
-                                            </button>
-                                        </div>
+                                        <span className={styles.connectedStatus}>Conectado</span>
                                     ) : (
                                         <button
                                             onClick={() => handleConnectIntegration(integration.id)}
@@ -297,9 +249,6 @@ export default function IntegracionesClient() {
                 </div>
             </section>
 
-            
-
-            {/* All Integrations Section */}
             <section className={styles.section}>
                 <h2 className={styles.sectionTitle}>Todas las Integraciones</h2>
                 <div className={styles.allIntegrationsGrid}>
@@ -320,17 +269,7 @@ export default function IntegracionesClient() {
                             <p className={styles.integrationDescriptionSmall}>{integration.description}</p>
                             <div className={styles.integrationActions}>
                                 {integration.loading ? <Spinner color='blue' /> : integration.connected === 'connected' ? (
-                                    <span className={styles.connectedStatusSmall}>
-                                        Conectado
-                                    </span>
-                                ) : integration.id === 'shopify' ? (
-                                    // ⭐ CAMBIO 6: Revertimos el renderizado de Shopify a la primera versión (input y botón).
-                                    <button
-                                        onClick={() => handleConnectIntegration(integration.id)}
-                                        className={`${styles.buttonSmall} ${styles.connectButtonSmall}`}
-                                    >
-                                        Conectar {integration.name}
-                                    </button>
+                                    <span className={styles.connectedStatusSmall}>Conectado</span>
                                 ) : (
                                     <button
                                         onClick={() => handleConnectIntegration(integration.id)}

@@ -5,7 +5,7 @@ import { getAccessTokenForService } from '@/lib/oauth/tokenService';
 const GRAPH_URL = 'https://graph.microsoft.com/v1.0/subscriptions';
 const RENEWAL_MINUTES = 2800; 
 // IMPORTANTE: Asegúrate de que esta URL use 'www'
-const NOTIFICATION_URL = `https://www.storely.ai/api/integrations/outlook/webhooks/listener`;
+const NOTIFICATION_URL = `https://www.storely.ai/api/integrations/microsoft/webhooks/listener`;
 
 export async function POST(request: Request) {
     const authHeader = request.headers.get('authorization');

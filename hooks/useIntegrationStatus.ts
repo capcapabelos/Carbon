@@ -11,30 +11,31 @@ export type IntegrationStatus = {
     error?: string | null;
 };
 
-// --- MODIFICACIÓN 1: Actualizar la Interfaz AllIntegrationData (Slack AÑADIDO) ---
+// --- MODIFICACIÓN: Actualizar la Interfaz AllIntegrationData (Mantenemos outlook como clave de entrada de la API) ---
 interface AllIntegrationData {
     gmail: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
     shopify: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
     notion: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
     facebook: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
     drive: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
+    // Mantenemos la clave 'outlook' aquí porque es la que devuelve tu API /status/all actualmente
     outlook: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
     calendar: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
-    slack: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string }; // 🆕 AÑADIDO: Slack
+    slack: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
 }
-// ------------------------------------------------------------------
-
 
 export function useIntegrationStatus(userId: string) {
-    // --- MODIFICACIÓN 2: Añadir el estado de 'slack' ---
     const [gmail, setGmail] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
     const [shopify, setShopify] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
     const [notion, setNotion] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
     const [facebook, setFacebook] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
     const [drive, setDrive] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
-    const [outlook, setOutlook] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
+    
+    // --- CAMBIO SEMÁNTICO: El estado interno se llama 'microsoft' ---
+    const [microsoft, setMicrosoft] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
+    
     const [calendar, setCalendar] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
-    const [slack, setSlack] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true }); // 🆕 AÑADIDO
+    const [slack, setSlack] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
 
     const [refreshCount, setRefreshCount] = useState(0);
 
@@ -44,38 +45,34 @@ export function useIntegrationStatus(userId: string) {
 
     useEffect(() => {
         if (!userId) {
-            // Si no hay userId, establece todos los estados a 'disconnected'
             setGmail({ connected: 'disconnected', isLoading: false });
             setShopify({ connected: 'disconnected', isLoading: false });
             setNotion({ connected: 'disconnected', isLoading: false });
             setFacebook({ connected: 'disconnected', isLoading: false });
             setDrive({ connected: 'disconnected', isLoading: false });
-            setOutlook({ connected: 'disconnected', isLoading: false });
+            setMicrosoft({ connected: 'disconnected', isLoading: false }); // Actualizado
             setCalendar({ connected: 'disconnected', isLoading: false });
-            setSlack({ connected: 'disconnected', isLoading: false }); // 🆕 AÑADIDO
+            setSlack({ connected: 'disconnected', isLoading: false });
             return;
         }
 
         const fetchAllIntegrationStatuses = async () => {
-            // Primero, establece todos los estados a 'loading'
             setGmail(prev => ({ ...prev, connected: 'loading', isLoading: true }));
             setShopify(prev => ({ ...prev, connected: 'loading', isLoading: true }));
             setNotion(prev => ({ ...prev, connected: 'loading', isLoading: true }));
             setFacebook(prev => ({ ...prev, connected: 'loading', isLoading: true }));
             setDrive(prev => ({ ...prev, connected: 'loading', isLoading: true }));
-            setOutlook(prev => ({ ...prev, connected: 'loading', isLoading: true }));
+            setMicrosoft(prev => ({ ...prev, connected: 'loading', isLoading: true })); // Actualizado
             setCalendar(prev => ({ ...prev, connected: 'loading', isLoading: true }));
-            setSlack(prev => ({ ...prev, connected: 'loading', isLoading: true })); // 🆕 AÑADIDO
+            setSlack(prev => ({ ...prev, connected: 'loading', isLoading: true }));
 
             try {
                 const res = await fetch(`/api/integrations/status/all?userId=${userId}`);
                 if (!res.ok) {
                     throw new Error(`HTTP error! status: ${res.status}`);
                 }
-                // El tipo `AllIntegrationData` ya incluye 'slack'
                 const data: AllIntegrationData = await res.json();
 
-                // --- MODIFICACIÓN 3: Lógica de actualización de estados (Slack AÑADIDO) ---
                 setGmail({
                     connected: data.gmail.connected as IntegrationStatus['connected'],
                     lastUsed: data.gmail.lastUsed ? new Date(data.gmail.lastUsed) : null,
@@ -107,7 +104,8 @@ export function useIntegrationStatus(userId: string) {
                     isLoading: false
                 });
 
-                setOutlook({
+                // --- MAPEO CRÍTICO: Mapeamos la data de 'outlook' al estado 'microsoft' ---
+                setMicrosoft({
                     connected: data.outlook.connected as IntegrationStatus['connected'],
                     lastUsed: data.outlook.lastUsed ? new Date(data.outlook.lastUsed) : null,
                     error: data.outlook.error || null,
@@ -121,7 +119,6 @@ export function useIntegrationStatus(userId: string) {
                     isLoading: false
                 });
 
-                // 🆕 Actualización para Slack
                 setSlack({
                     connected: data.slack.connected as IntegrationStatus['connected'],
                     lastUsed: data.slack.lastUsed ? new Date(data.slack.lastUsed) : null,
@@ -131,8 +128,6 @@ export function useIntegrationStatus(userId: string) {
 
             } catch (error: any) {
                 console.error('Error fetching all integration statuses:', error);
-
-                // Si hay un error, actualiza todos los estados a 'error'
                 const errorStatus: IntegrationStatus = { connected: 'error', isLoading: false, error: error.message || 'Error fetching status' };
 
                 setGmail(errorStatus);
@@ -140,15 +135,15 @@ export function useIntegrationStatus(userId: string) {
                 setNotion(errorStatus);
                 setFacebook(errorStatus);
                 setDrive(errorStatus);
-                setOutlook(errorStatus);
+                setMicrosoft(errorStatus); // Actualizado
                 setCalendar(errorStatus);
-                setSlack(errorStatus); // 🆕 AÑADIDO
+                setSlack(errorStatus);
             }
         };
 
         fetchAllIntegrationStatuses();
     }, [userId, refreshCount]);
 
-    // --- MODIFICACIÓN 4: Actualizar el return del hook (Slack AÑADIDO) ---
-    return { gmail, shopify, notion, facebook, drive, calendar, outlook, slack, refetch };
+    // --- RETURN: Ahora exponemos 'microsoft' en lugar de 'outlook' ---
+    return { gmail, shopify, notion, facebook, drive, calendar, microsoft, slack, refetch };
 }

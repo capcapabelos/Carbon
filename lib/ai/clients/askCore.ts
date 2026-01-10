@@ -364,9 +364,9 @@ export async function askCoreAI({
                 case "investorUpdatesEmailWriter": toolResult = await callInternalIntegrationApi('/api/integrations/investor/investorUpdatesEmailWriter', userId, 'POST', functionArgs); break;
                 case "reelsScriptWriter": toolResult = await callInternalIntegrationApi('/api/integrations/social/reelsScriptWriter', userId, 'POST', functionArgs); break;
                 case "marginCalculator": toolResult = await callInternalIntegrationApi('/api/integrations/finance/marginCalculator', userId, 'POST', functionArgs); break;
-                case "sendOutlookEmail": toolResult = await callInternalIntegrationApi('/api/integrations/outlook/email/send', userId, 'POST', { userId, ...functionArgs }); break;
-                case "createOutlookCalendarEvent": toolResult = await callInternalIntegrationApi('/api/integrations/outlook/calendar/create', userId, 'POST', functionArgs); break;
-                case "listOutlookEmails": toolResult = await callInternalIntegrationApi(`/api/integrations/outlook/email/list?userId=${userId}&filter=${functionArgs.filter || ''}`, userId, 'GET'); break;
+                case "sendOutlookEmail": toolResult = await callInternalIntegrationApi('/api/integrations/microsoft/email/send', userId, 'POST', { userId, ...functionArgs }); break;
+                case "createOutlookCalendarEvent": toolResult = await callInternalIntegrationApi('/api/integrations/microsoft/calendar/create', userId, 'POST', functionArgs); break;
+                case "listOutlookEmails": toolResult = await callInternalIntegrationApi(`/api/integrations/microsoft/email/list?userId=${userId}&filter=${functionArgs.filter || ''}`, userId, 'GET'); break;
                 case "profitLossCalculator": toolResult = await callInternalIntegrationApi('/api/integrations/finance/profitLossCalculator', userId, 'POST', functionArgs); break;
                 case "roiCalculator": toolResult = await callInternalIntegrationApi('/api/integrations/finance/roiCalculator', userId, 'POST', functionArgs); break;
                 case "salesForecaster": toolResult = await callInternalIntegrationApi('/api/integrations/finance/salesForecaster', userId, 'POST', functionArgs); break;
