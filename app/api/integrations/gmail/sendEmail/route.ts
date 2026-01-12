@@ -107,8 +107,68 @@ export async function POST(req: NextRequest) {
     const emailLines: string[] = [];
     emailLines.push(`From: ${profile_email || 'me'}`);
     
-    // Manejo flexible de destinatarios (String o Array)
-    const formattedTo = Array.isArray(to) ? to.join(', ') : to;
+    // 🔍 DIAGNÓSTICO: Log detallado del campo 'to'
+    console.log('🔍 [Gmail Debug] Raw "to" value:', JSON.stringify(to));
+    console.log('🔍 [Gmail Debug] Type of "to":', typeof to);
+    console.log('🔍 [Gmail Debug] Is Array?:', Array.isArray(to));
+    
+    // 🔥 MEJORA: Limpieza y sanitización del campo 'to'
+    let formattedTo: string;
+    
+    if (Array.isArray(to)) {
+      // Filtrar elementos vacíos, null, undefined
+      const cleanedEmails = to
+        .filter(email => email && typeof email === 'string' && email.trim() !== '')
+        .map(email => email.trim());
+      
+      if (cleanedEmails.length === 0) {
+        return NextResponse.json({ 
+          status: "error", 
+          message: "The 'to' array contains no valid email addresses",
+          debug_info: { raw_to: to }
+        }, { status: 400 });
+      }
+      
+      formattedTo = cleanedEmails.join(', ');
+    } else if (typeof to === 'string') {
+      formattedTo = to.trim();
+    } else {
+      return NextResponse.json({ 
+        status: "error", 
+        message: `Invalid 'to' field type. Expected string or array, got ${typeof to}`,
+        debug_info: { raw_to: to }
+      }, { status: 400 });
+    }
+    
+    console.log('🔍 [Gmail Debug] Formatted "to":', formattedTo);
+    console.log('🔍 [Gmail Debug] "to" length:', formattedTo?.length);
+    
+    // Validación final del formato del email
+    if (!formattedTo || formattedTo === '') {
+      return NextResponse.json({ 
+        status: "error", 
+        message: "The 'to' field resulted in an empty value after processing",
+        debug_info: { raw_to: to, formatted_to: formattedTo }
+      }, { status: 400 });
+    }
+    
+    // Validación básica de formato de email
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const emails = formattedTo.split(',').map(e => e.trim());
+    const invalidEmails = emails.filter(email => !emailRegex.test(email));
+    
+    if (invalidEmails.length > 0) {
+      return NextResponse.json({ 
+        status: "error", 
+        message: `Invalid email format detected: ${invalidEmails.join(', ')}`,
+        debug_info: { 
+          raw_to: to, 
+          formatted_to: formattedTo,
+          invalid_emails: invalidEmails 
+        }
+      }, { status: 400 });
+    }
+    
     emailLines.push(`To: ${formattedTo}`);
     
     if (cc) {
@@ -166,6 +226,8 @@ export async function POST(req: NextRequest) {
       .replace(/\+/g, '-')
       .replace(/\//g, '_')
       .replace(/=+$/, '');
+
+    console.log('✉️ [Gmail Debug] Final MIME message first 500 chars:', rawMessage.substring(0, 500));
 
     // 8. Envío a Google
     await gmail.users.messages.send({

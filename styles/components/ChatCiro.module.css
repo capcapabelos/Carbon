@@ -9,12 +9,9 @@
   flex-direction: column;
   gap: 1rem;
   scrollbar-width: thin;
-  /* Transición suave para cuando cambia la justificación */
   transition: justify-content 0.5s ease-in-out;
 }
 
-/* Scrollbar condicional (se puede manejar con clases globales o variables, 
-   pero aquí usamos la lógica básica de scrollbar-color) */
 .chatContainer.dark {
   scrollbar-color: #4A4A4A transparent;
 }
@@ -68,7 +65,6 @@
   height: 2.25rem;
 }
 
-/* Loader spinner wrapper */
 .spinnerWrapper {
   position: absolute;
   z-index: 2;
@@ -89,7 +85,6 @@
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  /* Cambio: permitir que la consola ocupe el ancho necesario */
   width: 100%; 
   max-width: 100%;
 }
@@ -114,7 +109,6 @@
   align-items: flex-start;
 }
 
-/* Burbuja de Usuario */
 .userBubble {
   padding: 0.75rem 1rem;
   border-radius: 1.25rem;
@@ -128,7 +122,6 @@
   align-self: flex-end;
 }
 
-/* Burbuja de Asistente (Transparente) */
 .assistantBubble {
   background: none;
   padding: 0;
@@ -140,7 +133,6 @@
   align-self: flex-start;
 }
 
-/* Mensajes Efímeros */
 .ephemeralMessage {
   align-self: center;
   font-size: 0.85rem;
@@ -174,7 +166,6 @@
   transition: background-color 0.2s, border-color 0.2s;
 }
 
-/* Estilos para adjuntos tipo archivo (no preview de imagen) */
 .fileCard {
   padding: 0.6rem 0.8rem;
   box-shadow: 0 1px 4px rgba(0,0,0,0.1);
@@ -199,7 +190,6 @@
   flex-grow: 1;
 }
 
-/* Estilos para preview de imagen */
 .imagePreviewCard {
   background-color: transparent;
   padding: 0;
@@ -242,7 +232,7 @@
 /* --- YOUTUBE EMBED --- */
 .youtubeWrapper {
   position: relative;
-  padding-top: 56.25%; /* 16:9 Aspect Ratio */
+  padding-top: 56.25%;
   width: 100%;
   max-width: 480px;
   align-self: flex-start;
@@ -274,14 +264,13 @@
   padding: 0;
   background: transparent;
   border-radius: 0;
-  width: 100%; /* Asegurar 100% */
+  width: 100%;
   max-width: 100%;
   word-break: break-word;
   display: flex;
   align-items: center;
 }
 
-/* Animación del texto cromado */
 @keyframes shine {
   to {
     background-position: -200% center;
@@ -298,4 +287,121 @@
   display: inline-block;
   margin-left: 0.5rem;
   display: block;
+}
+
+/* =========================================
+   🔥 MENSAJE DE RESPUESTA CANCELADA
+   Estilo top-notch como ChatGPT/Claude/Gemini
+   ========================================= */
+
+.cancelledMessageContainer {
+  display: flex;
+  align-items: center;
+  padding: 0;
+  width: 100%;
+}
+
+.cancelledMessage {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.85rem;
+  border-radius: 1rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  
+  /* Light mode */
+  background: linear-gradient(
+    135deg,
+    rgba(0, 0, 0, 0.04),
+    rgba(0, 0, 0, 0.06)
+  );
+  color: var(--text-color-secondary, #6b7280);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  
+  /* Efecto sutil de glassmorphism */
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  
+  /* Transición suave */
+  transition: all 0.2s ease;
+}
+
+.cancelledMessage.dark {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.05),
+    rgba(255, 255, 255, 0.08)
+  );
+  color: var(--text-color-secondary, #9ca3af);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cancelledIcon {
+  color: var(--text-color-secondary, #9ca3af);
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+
+.cancelledMessage.dark .cancelledIcon {
+  color: var(--text-color-secondary, #6b7280);
+  opacity: 0.8;
+}
+
+/* Hover sutil (por si se quiere hacer clickeable en el futuro) */
+.cancelledMessage:hover {
+  background: linear-gradient(
+    135deg,
+    rgba(0, 0, 0, 0.06),
+    rgba(0, 0, 0, 0.08)
+  );
+}
+
+.cancelledMessage.dark:hover {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.07),
+    rgba(255, 255, 255, 0.1)
+  );
+}
+
+/* =========================================
+   Variante alternativa: Estilo más minimalista
+   (como Claude/Gemini - solo texto sin fondo)
+   ========================================= */
+
+.cancelledMessageMinimal {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0;
+  font-size: 0.875rem;
+  font-weight: 400;
+  color: var(--text-color-secondary, #9ca3af);
+  font-style: italic;
+}
+
+.cancelledMessageMinimal.dark {
+  color: var(--text-color-secondary, #6b7280);
+}
+
+/* =========================================
+   Animación de fade-out progresivo
+   (el mensaje desaparece gradualmente)
+   ========================================= */
+
+@keyframes fadeOutDelayed {
+  0%, 70% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+}
+
+.cancelledMessageAutoHide {
+  animation: fadeOutDelayed 4s ease-out forwards;
 }

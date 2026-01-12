@@ -13,7 +13,7 @@ import {
   ImageIcon,
   Globe,
 } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, useMotionValue, useTransform, useSpring } from "framer-motion";
 import ImageNext from "next/image";
 import DriveLogo from "@/public/logos/drive.png";
 import { useDarkMode } from "@/context/DarkModeContext";
@@ -23,7 +23,6 @@ import { useGooglePicker } from "@/hooks/useGooglePicker";
 import { useDroppable, useDndContext } from "@dnd-kit/core";
 import { toast } from "sonner";
 
-// Importamos la carta
 import WorkflowCard from "@/components/dashboard/workflows/WorkflowCard";
 
 // ============================================================================
@@ -80,6 +79,280 @@ const getLogoSrc = (mimeType: string, fileName: string): string | null => {
   return '/logos/file.png';
 };
 
+// ============================================================================
+// Configuración de Animaciones Apple-Level
+// ============================================================================
+const springConfig = {
+  // Spring suave y natural - como iOS
+  gentle: { type: "spring" as const, stiffness: 120, damping: 20, mass: 1 },
+  // Spring con rebote sutil
+  bouncy: { type: "spring" as const, stiffness: 400, damping: 25, mass: 0.8 },
+  // Spring muy suave para transformaciones grandes
+  smooth: { type: "spring" as const, stiffness: 80, damping: 20, mass: 1.2 },
+  // Spring rápido para micro-interacciones
+  snappy: { type: "spring" as const, stiffness: 500, damping: 30, mass: 0.5 },
+  // Spring para entrada/salida de elementos
+  entrance: { type: "spring" as const, stiffness: 200, damping: 22, mass: 0.9 },
+};
+
+// Variantes para el contenedor principal del formulario
+const formVariants = {
+  chat: (isMobile: boolean) => ({
+    width: isMobile ? '95%' : '60%',
+    maxWidth: '800px',
+    borderRadius: '2rem',
+    padding: '0.25rem',
+  }),
+  chatExpanded: (isMobile: boolean) => ({
+    width: isMobile ? '95%' : '70%',
+    maxWidth: '900px',
+    borderRadius: '1.75rem',
+    padding: '0.5rem',
+  }),
+  dragging: (isMobile: boolean) => ({
+    width: isMobile ? '95%' : '85%',
+    maxWidth: '1000px',
+    borderRadius: '1.5rem',
+    padding: '0',
+  }),
+  docked: {
+    width: 'auto',
+    maxWidth: '95%',
+    borderRadius: '1.5rem',
+    padding: '0',
+  },
+};
+
+// Variantes para archivos individuales
+const fileItemVariants = {
+  initial: { 
+    opacity: 0, 
+    scale: 0.3, 
+    y: 20,
+    filter: "blur(10px)",
+  },
+  animate: { 
+    opacity: 1, 
+    scale: 1, 
+    y: 0,
+    filter: "blur(0px)",
+  },
+  exit: { 
+    opacity: 0, 
+    scale: 0.5, 
+    x: -30,
+    filter: "blur(8px)",
+  },
+  hover: {
+    scale: 1.02,
+    y: -2,
+    boxShadow: "0 8px 25px rgba(0, 0, 0, 0.15)",
+  },
+};
+
+// Variantes para el drag overlay
+const dragOverlayVariants = {
+  initial: { 
+    opacity: 0, 
+    scale: 0.95,
+    backdropFilter: "blur(0px)",
+  },
+  animate: { 
+    opacity: 1, 
+    scale: 1,
+    backdropFilter: "blur(20px)",
+    transition: {
+      duration: 0.3,
+      ease: [0.23, 1, 0.32, 1], // Curva de Apple
+    }
+  },
+  exit: { 
+    opacity: 0, 
+    scale: 0.98,
+    backdropFilter: "blur(0px)",
+    transition: {
+      duration: 0.2,
+      ease: [0.23, 1, 0.32, 1],
+    }
+  },
+};
+
+// Variantes para el workflow card cuando se acopla
+const workflowDockVariants = {
+  initial: { 
+    opacity: 0, 
+    scale: 0.6, 
+    y: 40,
+    rotateX: 15,
+    filter: "blur(12px)",
+  },
+  animate: { 
+    opacity: 1, 
+    scale: 1, 
+    y: 0,
+    rotateX: 0,
+    filter: "blur(0px)",
+    transition: {
+      ...springConfig.bouncy,
+      opacity: { duration: 0.25 },
+      filter: { duration: 0.3 },
+    }
+  },
+  exit: { 
+    opacity: 0, 
+    scale: 0.7, 
+    y: 30,
+    rotateX: -10,
+    filter: "blur(10px)",
+    transition: {
+      ...springConfig.snappy,
+      opacity: { duration: 0.15 },
+    }
+  },
+};
+
+// Variantes para el botón de desacoplar
+const undockButtonVariants = {
+  initial: { 
+    opacity: 0, 
+    scale: 0,
+    rotate: -180,
+  },
+  animate: { 
+    opacity: 1, 
+    scale: 1,
+    rotate: 0,
+    transition: {
+      ...springConfig.bouncy,
+      delay: 0.15,
+    }
+  },
+  exit: { 
+    opacity: 0, 
+    scale: 0,
+    rotate: 180,
+    transition: {
+      duration: 0.2,
+    }
+  },
+  hover: {
+    scale: 1.15,
+    rotate: 90,
+    transition: springConfig.snappy,
+  },
+  tap: {
+    scale: 0.85,
+  },
+};
+
+// Variantes para los botones de acción (send, mic, etc.)
+const actionButtonVariants = {
+  initial: { scale: 0, opacity: 0, rotate: -90 },
+  animate: { 
+    scale: 1, 
+    opacity: 1, 
+    rotate: 0,
+    transition: springConfig.bouncy,
+  },
+  exit: { 
+    scale: 0, 
+    opacity: 0, 
+    rotate: 90,
+    transition: { duration: 0.15 },
+  },
+  hover: {
+    scale: 1.08,
+    transition: springConfig.snappy,
+  },
+  tap: {
+    scale: 0.92,
+  },
+};
+
+// Variantes para el icono del drag
+const dragIconVariants = {
+  initial: { scale: 0.8, opacity: 0 },
+  animate: { 
+    scale: [0.96, 1.02, 0.96],
+    opacity: 1,
+    transition: {
+      scale: {
+        repeat: Infinity,
+        duration: 2.5,
+        ease: "easeInOut",
+      },
+      opacity: { duration: 0.3 },
+    }
+  },
+  error: {
+    x: [0, -4, 4, -4, 4, -2, 2, 0],
+    transition: {
+      duration: 0.5,
+      ease: "easeOut",
+    }
+  },
+};
+
+// Variantes para el modal de adjuntar
+const modalVariants = {
+  initial: { 
+    opacity: 0, 
+    y: 15, 
+    scale: 0.9,
+    filter: "blur(8px)",
+  },
+  animate: { 
+    opacity: 1, 
+    y: 0, 
+    scale: 1,
+    filter: "blur(0px)",
+    transition: {
+      ...springConfig.entrance,
+      staggerChildren: 0.05,
+    }
+  },
+  exit: { 
+    opacity: 0, 
+    y: 10, 
+    scale: 0.95,
+    filter: "blur(4px)",
+    transition: {
+      duration: 0.15,
+    }
+  },
+};
+
+const modalItemVariants = {
+  initial: { opacity: 0, x: -10 },
+  animate: { opacity: 1, x: 0 },
+  exit: { opacity: 0, x: -5 },
+};
+
+// Variantes para el contenedor de archivos
+const filesContainerVariants = {
+  initial: { height: 0, opacity: 0 },
+  animate: { 
+    height: "auto", 
+    opacity: 1,
+    transition: {
+      height: springConfig.gentle,
+      opacity: { duration: 0.2 },
+      staggerChildren: 0.08,
+      delayChildren: 0.1,
+    }
+  },
+  exit: { 
+    height: 0, 
+    opacity: 0,
+    transition: {
+      height: springConfig.gentle,
+      opacity: { duration: 0.15 },
+      staggerChildren: 0.05,
+      staggerDirection: -1,
+    }
+  },
+};
+
 export default function CiroBar({
   loading,
   streamingAssistantText,
@@ -107,9 +380,11 @@ export default function CiroBar({
   const [isRecording, setIsRecording] = useState(false);
   
   const [isDraggingExternalFile, setIsDraggingExternalFile] = useState(false);
-
   const [isGeneratingImage, setIsGeneratingImage] = useState(false);
   const [isSearchingWeb, setIsSearchingWeb] = useState(false);
+  
+  // Estado para animación de error en drag
+  const [isDragError, setIsDragError] = useState(false);
 
   const { active } = useDndContext();
   const { setNodeRef, isOver } = useDroppable({ id: 'ciro-drop-zone' });
@@ -117,15 +392,34 @@ export default function CiroBar({
   const isInvalidWorkflow = droppedWorkflow?.status === 'needs_configuration';
   const effectiveWorkflow = isInvalidWorkflow ? null : droppedWorkflow;
 
+  // Spring values para animaciones fluidas
+  const formScale = useSpring(1, springConfig.gentle);
+  const glowIntensity = useSpring(0, springConfig.smooth);
+
   useEffect(() => {
     if (isInvalidWorkflow && onClearWorkflow) {
+      setIsDragError(true);
       toast.error(t("Configuración requerida"), {
         description: t("Debes configurar la estrategia antes de ejecutarla."),
         duration: 4000,
       });
-      onClearWorkflow();
+      setTimeout(() => {
+        setIsDragError(false);
+        onClearWorkflow();
+      }, 500);
     }
   }, [isInvalidWorkflow, onClearWorkflow, t]);
+
+  // Actualizar efectos visuales según el estado de drag
+  useEffect(() => {
+    if (isOver || isDraggingExternalFile) {
+      formScale.set(1.02);
+      glowIntensity.set(1);
+    } else {
+      formScale.set(1);
+      glowIntensity.set(0);
+    }
+  }, [isOver, isDraggingExternalFile, formScale, glowIntensity]);
 
   const draggedWorkflow = active?.data?.current;
   const draggedNeedsConfig = draggedWorkflow?.status === 'needs_configuration';
@@ -287,14 +581,22 @@ export default function CiroBar({
   const showPauseButton = loading || streamingAssistantText !== null || regeneratingMessage;
   const hasContent = attachedFiles.length > 0 || isGeneratingImage || isSearchingWeb;
 
+  // Determinar el estado actual del formulario para animaciones
+  const getFormState = () => {
+    if (effectiveWorkflow) return 'docked';
+    if (isAnyDragActive) return 'dragging';
+    if (hasContent) return 'chatExpanded';
+    return 'chat';
+  };
+
   return (
     <motion.div
       className={styles.container}
-      initial={{ y: 0 }}
+      initial={{ y: 0, opacity: 1 }}
       animate={{
-        y: (isInputCentered && !effectiveWorkflow && attachedFiles.length === 0) ? (isMobile ? -250 : -200) : 0
+        y: (isInputCentered && !effectiveWorkflow && attachedFiles.length === 0) ? (isMobile ? -250 : -200) : 0,
       }}
-      transition={{ type: "spring", stiffness: 100, damping: 20 }}
+      transition={springConfig.smooth}
     >
       <motion.form
         ref={setNodeRef}
@@ -311,17 +613,19 @@ export default function CiroBar({
         onDragLeave={handleDragLeave}
         onDragOver={handleDragOver}
         onDrop={handleDrop}
-
-        animate={{
-          // MEJORA: Evitamos que se contraiga a 'auto' durante el drag
-          // Si hay drag activo, le damos un ancho generoso (85%) en lugar de auto.
-          width: effectiveWorkflow ? 'auto' : isAnyDragActive ? (isMobile ? '95%' : '85%') : (isMobile ? '95%' : '60%'),
-          maxWidth: effectiveWorkflow ? '95%' : isAnyDragActive ? '1000px' : '800px',
-          borderRadius: effectiveWorkflow || isAnyDragActive ? '24px' : '2rem',
-          padding: effectiveWorkflow || isAnyDragActive ? '0' : '0.25rem',
-        }}
-        transition={{ type: "spring", stiffness: 300, damping: 25 }}
+        variants={formVariants}
+        custom={isMobile}
+        animate={getFormState()}
+        transition={springConfig.gentle}
+        style={{ scale: formScale }}
       >
+        {/* Glow effect para drag */}
+        <motion.div 
+          className={cx(styles.formGlow, darkMode && styles.dark)}
+          style={{ opacity: glowIntensity }}
+        />
+
+        {/* Drag Overlay con animaciones mejoradas */}
         <AnimatePresence>
           {isAnyDragActive && (
             <motion.div
@@ -330,12 +634,20 @@ export default function CiroBar({
                 darkMode && styles.dark,
                 (isDragConflict || isConfigError) && styles.dragOverlayError
               )}
-              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              variants={dragOverlayVariants}
+              initial="initial"
+              animate="animate"
+              exit="exit"
             >
-              <div className={cx(
-                styles.dragIconWrapper,
-                (isDragConflict || isConfigError) && styles.dragIconWrapperError
-              )}>
+              <motion.div 
+                className={cx(
+                  styles.dragIconWrapper,
+                  (isDragConflict || isConfigError) && styles.dragIconWrapperError
+                )}
+                variants={dragIconVariants}
+                initial="initial"
+                animate={(isDragConflict || isConfigError) ? "error" : "animate"}
+              >
                 {isDragConflict ? (
                   <AlertCircle size={28} />
                 ) : isConfigError ? (
@@ -343,8 +655,13 @@ export default function CiroBar({
                 ) : (
                   <Upload size={28} strokeWidth={2.5} />
                 )}
-              </div>
-              <span className={styles.dragText}>
+              </motion.div>
+              <motion.span 
+                className={styles.dragText}
+                initial={{ opacity: 0, y: 5 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.1 }}
+              >
                 {isDragConflict
                   ? t("Solo se permite un workflow")
                   : isConfigError
@@ -353,7 +670,30 @@ export default function CiroBar({
                       ? t("Soltar archivos aquí") 
                       : t("Soltar para acoplar")
                 }
-              </span>
+              </motion.span>
+              
+              {/* Partículas decorativas */}
+              <div className={styles.dragParticles}>
+                {[...Array(6)].map((_, i) => (
+                  <motion.div
+                    key={i}
+                    className={cx(styles.particle, darkMode && styles.dark)}
+                    initial={{ opacity: 0, scale: 0 }}
+                    animate={{ 
+                      opacity: [0.3, 0.6, 0.3],
+                      scale: [0.8, 1.2, 0.8],
+                      x: Math.sin(i * 60 * Math.PI / 180) * 60,
+                      y: Math.cos(i * 60 * Math.PI / 180) * 60,
+                    }}
+                    transition={{
+                      duration: 2,
+                      repeat: Infinity,
+                      delay: i * 0.15,
+                      ease: "easeInOut",
+                    }}
+                  />
+                ))}
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -364,128 +704,258 @@ export default function CiroBar({
           {effectiveWorkflow ? (
             <motion.div
               key="workflow-dock"
-              initial={{ opacity: 0, scale: 0.9, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.9, y: 10 }}
-              transition={{ type: "spring", stiffness: 400, damping: 30 }}
+              variants={workflowDockVariants}
+              initial="initial"
+              animate="animate"
+              exit="exit"
               className={styles.dockWrapper}
+              style={{ perspective: 1000 }}
             >
-              <button
+              <motion.button
                 type="button"
                 onClick={(e) => {
                   e.preventDefault(); e.stopPropagation();
                   if (onClearWorkflow) onClearWorkflow();
                 }}
                 className={cx(styles.undockButton, darkMode && styles.dark)}
+                variants={undockButtonVariants}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                whileHover="hover"
+                whileTap="tap"
               >
                 <X size={16} strokeWidth={3} />
-              </button>
+              </motion.button>
 
-              <WorkflowCard
-                workflow={effectiveWorkflow}
-                isExpanded={false}
-                isExiting={false}
-                processingId={null}
-                isDocked={true}
-                onToggleExpand={() => { }}
-                onOpenDetails={() => { }}
-                onDiscard={() => { }}
-                onConfigure={() => { }}
-                onExecute={(e) => {
-                  e.preventDefault();
-                  if (onExecuteWorkflow) onExecuteWorkflow(effectiveWorkflow);
+              <motion.div
+                initial={{ boxShadow: "0 4px 20px rgba(0,0,0,0.1)" }}
+                animate={{ 
+                  boxShadow: [
+                    "0 4px 20px rgba(59, 130, 246, 0.15)",
+                    "0 8px 30px rgba(59, 130, 246, 0.25)",
+                    "0 4px 20px rgba(59, 130, 246, 0.15)",
+                  ]
                 }}
-              />
+                transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
+                style={{ borderRadius: '1rem' }}
+              >
+                <WorkflowCard
+                  workflow={effectiveWorkflow}
+                  isExpanded={false}
+                  isExiting={false}
+                  processingId={null}
+                  isDocked={true}
+                  onToggleExpand={() => { }}
+                  onOpenDetails={() => { }}
+                  onDiscard={() => { }}
+                  onConfigure={() => { }}
+                  onExecute={(e) => {
+                    e.preventDefault();
+                    if (onExecuteWorkflow) onExecuteWorkflow(effectiveWorkflow);
+                  }}
+                />
+              </motion.div>
             </motion.div>
           ) : (
             <motion.div
               key="input-mode"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={springConfig.entrance}
               className={styles.chatModeWrapper}
             >
+              {/* Contenedor de archivos con animaciones escalonadas */}
               <AnimatePresence>
                 {hasContent && (
-                  <motion.div className={styles.filesContainer} initial={{ height: 0 }} animate={{ height: "auto" }} exit={{ height: 0 }}>
+                  <motion.div 
+                    className={styles.filesContainer}
+                    variants={filesContainerVariants}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                  >
                     {attachedFiles.map((file, index) => {
                       const isImage = file.type.startsWith("image/");
                       const logoSrc = getLogoSrc(file.type, file.name);
                       const previewUrl = attachedFilePreviews[index];
                       return (
-                        <div key={index} className={cx(styles.previewItem, darkMode && styles.dark)}>
-  {isImage && previewUrl && logoSrc === null ? (
-    <img 
-      src={previewUrl} 
-      alt="Preview" 
-      className={styles.previewImg} 
-      style={{ width: 24, height: 24, borderRadius: 4, objectFit: 'cover' }} 
-    />
-  ) : (
-    <ImageNext src={logoSrc || '/logos/file.png'} alt="File" width={20} height={20} />
-  )}
-  <span className={styles.fileName}>{file.name}</span>
-  <button type="button" onClick={() => removeFile(index)}>
-    <XCircle size={14} />
-  </button>
-</div>
+                        <motion.div 
+                          key={`${file.name}-${index}`} 
+                          className={cx(styles.previewItem, darkMode && styles.dark)}
+                          variants={fileItemVariants}
+                          initial="initial"
+                          animate="animate"
+                          exit="exit"
+                          whileHover="hover"
+                          layout
+                        >
+                          <motion.div
+                            className={styles.fileIconWrapper}
+                            initial={{ rotate: -10, scale: 0.8 }}
+                            animate={{ rotate: 0, scale: 1 }}
+                            transition={springConfig.bouncy}
+                          >
+                            {isImage && previewUrl && logoSrc === null ? (
+                              <img 
+                                src={previewUrl} 
+                                alt="Preview" 
+                                className={styles.previewImg} 
+                                style={{ width: 24, height: 24, borderRadius: 6, objectFit: 'cover' }} 
+                              />
+                            ) : (
+                              <ImageNext src={logoSrc || '/logos/file.png'} alt="File" width={20} height={20} />
+                            )}
+                          </motion.div>
+                          <span className={styles.fileName}>{file.name}</span>
+                          <motion.button 
+                            type="button" 
+                            onClick={() => removeFile(index)}
+                            className={styles.removeFileButton}
+                            whileHover={{ scale: 1.2, rotate: 90 }}
+                            whileTap={{ scale: 0.8 }}
+                            transition={springConfig.snappy}
+                          >
+                            <XCircle size={14} />
+                          </motion.button>
+                        </motion.div>
                       );
                     })}
+                    
                     {isSearchingWeb && (
-  <div className={cx(styles.previewItem, styles.tagItem, darkMode && styles.dark)}>
-    <Globe size={14} className={styles.tagIcon} /> 
-    <span className={styles.fileName}>{t("Búsqueda por internet")}</span>
-    <button type="button" onClick={() => { setIsSearchingWeb(false); setInputValue(""); }}>
-      <XCircle size={14} />
-    </button>
-  </div>
-)}
+                      <motion.div 
+                        className={cx(styles.previewItem, styles.tagItem, darkMode && styles.dark)}
+                        variants={fileItemVariants}
+                        initial="initial"
+                        animate="animate"
+                        exit="exit"
+                        whileHover="hover"
+                        layout
+                      >
+                        <motion.div
+                          animate={{ rotate: [0, 360] }}
+                          transition={{ duration: 8, repeat: Infinity, ease: "linear" }}
+                        >
+                          <Globe size={14} className={styles.tagIcon} />
+                        </motion.div>
+                        <span className={styles.fileName}>{t("Búsqueda por internet")}</span>
+                        <motion.button 
+                          type="button" 
+                          onClick={() => { setIsSearchingWeb(false); setInputValue(""); }}
+                          whileHover={{ scale: 1.2, rotate: 90 }}
+                          whileTap={{ scale: 0.8 }}
+                        >
+                          <XCircle size={14} />
+                        </motion.button>
+                      </motion.div>
+                    )}
+                    
                     {isGeneratingImage && (
-                      <div className={cx(styles.previewItem, styles.tagItem)}>
-                        <ImageIcon size={14} /> <span>{t("Generar Imagen")}</span>
-                        <button type="button" onClick={() => { setIsGeneratingImage(false); setInputValue(""); }}><XCircle size={14} /></button>
-                      </div>
+                      <motion.div 
+                        className={cx(styles.previewItem, styles.tagItem, darkMode && styles.dark)}
+                        variants={fileItemVariants}
+                        initial="initial"
+                        animate="animate"
+                        exit="exit"
+                        whileHover="hover"
+                        layout
+                      >
+                        <motion.div
+                          animate={{ 
+                            scale: [1, 1.2, 1],
+                            filter: ["brightness(1)", "brightness(1.3)", "brightness(1)"]
+                          }}
+                          transition={{ duration: 1.5, repeat: Infinity }}
+                        >
+                          <ImageIcon size={14} className={styles.tagIcon} />
+                        </motion.div>
+                        <span className={styles.fileName}>{t("Generar Imagen")}</span>
+                        <motion.button 
+                          type="button" 
+                          onClick={() => { setIsGeneratingImage(false); setInputValue(""); }}
+                          whileHover={{ scale: 1.2, rotate: 90 }}
+                          whileTap={{ scale: 0.8 }}
+                        >
+                          <XCircle size={14} />
+                        </motion.button>
+                      </motion.div>
                     )}
                   </motion.div>
                 )}
               </AnimatePresence>
 
               <div className={styles.actionArea}>
+                {/* Modal de adjuntar con animaciones mejoradas */}
                 <AnimatePresence>
                   {showAttachModal && (
                     <motion.div
-                      initial={{ opacity: 0, y: 10, scale: 0.95 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                      variants={modalVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
                       className={cx(styles.modal, isMobile && styles.mobile, darkMode && styles.dark)}
                     >
-                      <button type="button" onClick={() => handleAttachFile("image")} className={cx(styles.modalOption, darkMode && styles.dark)}>
-                        <ImageIcon size={18} /> <span>Insertar archivo</span>
-                      </button>
-                      <button type="button" onClick={() => handleAttachFile("drive")} className={cx(styles.modalOption, darkMode && styles.dark)}>
-                        <ImageNext src={DriveLogo} alt="Drive" width={18} height={18} /> <span>Añadir desde Drive</span>
-                      </button>
-                      <button type="button" onClick={() => handleAttachFile("web")} disabled={attachedFiles.length > 0} className={cx(styles.modalOption, darkMode && styles.dark)}>
-                        <Globe size={18} /> <span>Búsqueda por internet</span>
-                      </button>
-                      <button type="button" onClick={() => handleAttachFile("generate")} className={cx(styles.modalOption, darkMode && styles.dark)}>
-                        <ImageIcon size={18} /> <span>Generar Imagen</span>
-                      </button>
+                      {[
+                        { type: "image" as const, icon: <ImageIcon size={18} />, label: "Insertar archivo" },
+                        { type: "drive" as const, icon: <ImageNext src={DriveLogo} alt="Drive" width={18} height={18} />, label: "Añadir desde Drive" },
+                        { type: "web" as const, icon: <Globe size={18} />, label: "Búsqueda por internet", disabled: attachedFiles.length > 0 },
+                        { type: "generate" as const, icon: <ImageIcon size={18} />, label: "Generar Imagen" },
+                      ].map((item, index) => (
+                        <motion.button
+                          key={item.type}
+                          type="button"
+                          onClick={() => handleAttachFile(item.type)}
+                          disabled={item.disabled}
+                          className={cx(styles.modalOption, darkMode && styles.dark)}
+                          variants={modalItemVariants}
+                          whileHover={{ 
+                            x: 4, 
+                            backgroundColor: darkMode ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.04)",
+                            transition: { duration: 0.15 }
+                          }}
+                          whileTap={{ scale: 0.98 }}
+                        >
+                          <motion.span
+                            initial={{ scale: 1 }}
+                            whileHover={{ scale: 1.1, rotate: 5 }}
+                            transition={springConfig.snappy}
+                          >
+                            {item.icon}
+                          </motion.span>
+                          <span>{item.label}</span>
+                        </motion.button>
+                      ))}
                     </motion.div>
                   )}
                 </AnimatePresence>
 
-                <button
+                <motion.button
                   type="button"
                   onClick={() => setShowAttachModal(!showAttachModal)}
                   className={cx(styles.attachButton, darkMode && styles.dark)}
+                  whileHover={{ scale: 1.1, backgroundColor: darkMode ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.05)" }}
+                  whileTap={{ scale: 0.9 }}
+                  animate={{ rotate: showAttachModal ? 45 : 0 }}
+                  transition={springConfig.snappy}
                 >
                   <Plus size={22} />
-                </button>
+                </motion.button>
+                
                 <div className={styles.inputWrapper}>
-                  {inputValue.trim().length === 0 && !isRecording && !hasContent && (
-                    <span className={cx(styles.placeholder, darkMode && styles.dark)}>{t("Pregunta a Ciro")}</span>
-                  )}
+                  <AnimatePresence>
+                    {inputValue.trim().length === 0 && !isRecording && !hasContent && (
+                      <motion.span 
+                        className={cx(styles.placeholder, darkMode && styles.dark)}
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 0.7 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.2 }}
+                      >
+                        {t("Pregunta a Ciro")}
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
                   <textarea
                     ref={inputRef}
                     value={inputValue}
@@ -506,8 +976,9 @@ export default function CiroBar({
           )}
         </AnimatePresence>
 
+        {/* Botones de acción con animaciones mejoradas */}
         {!effectiveWorkflow && (
-          <div style={{ paddingRight: '0.5rem', paddingBottom: '0.2rem', display: 'flex', alignItems: 'flex-end', height: '100%' }}>
+          <div className={styles.actionButtonsContainer}>
             <AnimatePresence mode="wait">
               {showPauseButton ? (
                 <motion.button
@@ -515,17 +986,32 @@ export default function CiroBar({
                   type="button"
                   onClick={(e) => { e.preventDefault(); onCancelResponse(); }}
                   className={cx(styles.actionButton, styles.primaryButton)}
-                  initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }}
+                  variants={actionButtonVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  whileHover="hover"
+                  whileTap="tap"
                 >
-                  <Square size={20} fill="white" strokeWidth={0} />
+                  <motion.div
+                    animate={{ scale: [1, 0.9, 1] }}
+                    transition={{ duration: 1, repeat: Infinity }}
+                  >
+                    <Square size={20} fill="white" strokeWidth={0} />
+                  </motion.div>
                 </motion.button>
               ) : isRecording ? (
                 <motion.button
                   key="stop"
                   type="button"
                   onClick={handleMicClick}
-                  className={cx(styles.actionButton, styles.primaryButton)}
-                  initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }}
+                  className={cx(styles.actionButton, styles.primaryButton, styles.recordingButton)}
+                  variants={actionButtonVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  whileHover="hover"
+                  whileTap="tap"
                 >
                   <Square size={20} fill="white" strokeWidth={0} />
                 </motion.button>
@@ -534,9 +1020,19 @@ export default function CiroBar({
                   key="send"
                   type="submit"
                   className={cx(styles.actionButton, styles.primaryButton)}
-                  initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }}
+                  variants={actionButtonVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  whileHover="hover"
+                  whileTap="tap"
                 >
-                  <Send size={20} />
+                  <motion.div
+                    whileHover={{ x: 2, y: -2 }}
+                    transition={springConfig.snappy}
+                  >
+                    <Send size={20} />
+                  </motion.div>
                 </motion.button>
               ) : (
                 <motion.button
@@ -544,7 +1040,12 @@ export default function CiroBar({
                   type="button"
                   onClick={handleMicClick}
                   className={cx(styles.actionButton, styles.secondaryButton, darkMode && styles.dark)}
-                  initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }}
+                  variants={actionButtonVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  whileHover="hover"
+                  whileTap="tap"
                 >
                   <Mic size={22} />
                 </motion.button>

@@ -20,10 +20,10 @@ import ActionModalManager from '@/components/dashboard/modals/ActionModalManager
 import type { ModifiedToolArgs } from '@/components/dashboard/modals/ActionModalManager';
 import ChatCiro from '@/components/dashboard/chat/ChatCiro';
 
-// 🟢 MEJORA: Importamos setAsExecuting del contexto
 import { useWorkflow } from '@/context/WorkflowContext';
 import { supabase } from '@/lib/db/supabase'; 
 
+// 🔥 MEJORA: Interface actualizada con flags de logs
 interface ChatMessageWithFile extends ChatMessage {
     fileAttachments?: {
         name: string;
@@ -31,6 +31,9 @@ interface ChatMessageWithFile extends ChatMessage {
         previewUrl?: string;
     }[];
     isEphemeral?: boolean;
+    isExecutionLog?: boolean;
+    isSystemLog?: boolean;
+    isCancelledMessage?: boolean; // 🔥 NUEVO: Flag para mensaje de cancelación
     userFeedback?: 'like' | 'dislike' | null;
     originalContent?: string;
     workflow?: any;
@@ -47,7 +50,6 @@ export default function CiroPage() {
     const { user, isLoaded } = useUser();
     const { t } = useLanguage();
     
-    // 🟢 MEJORA: Obtenemos setAsExecuting para bloquear el ID globalmente al ejecutar
     const { droppedWorkflow, clearDroppedWorkflow, setAsExecuting } = useWorkflow();
 
     const assistantName = "Ciro";
@@ -301,10 +303,17 @@ export default function CiroPage() {
         });
     }, [user, assistantName]);
     
+    // 🔥 FUNCIÓN PRINCIPAL MEJORADA CON SEPARACIÓN DE LOGS
     const handleSubmit = async (value: string, files: File[], workflowData?: any) => {
         const trimmedValue = value || '';
         if (!trimmedValue && files.length === 0 && !workflowData) return;
-        if (!isLoaded || !user?.id) { setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: t('maraPage.authError') }]); return; }
+        if (!isLoaded || !user?.id) { 
+            setMessages(prev => [...prev, { 
+                role: assistantName.toLowerCase() as Role, 
+                content: t('maraPage.authError') 
+            }]); 
+            return; 
+        }
         if (!hasSentFirstMessage) setHasSentFirstMessage(true);
         setIsInputCentered(false);
     
@@ -318,8 +327,14 @@ export default function CiroPage() {
             try {
                 const resolvedFiles = await Promise.all(files.map(file => new Promise<any>((resolve, reject) => {
                     const reader = new FileReader();
-                    reader.onloadend = () => resolve({ base64: reader.result as string, name: file.name, type: file.type, previewUrl: file.type.startsWith('image/') ? reader.result : undefined });
-                    reader.onerror = reject; reader.readAsDataURL(file);
+                    reader.onloadend = () => resolve({ 
+                        base64: reader.result as string, 
+                        name: file.name, 
+                        type: file.type, 
+                        previewUrl: file.type.startsWith('image/') ? reader.result : undefined 
+                    });
+                    reader.onerror = reject; 
+                    reader.readAsDataURL(file);
                 })));
                 resolvedFiles.forEach(f => {
                     filesToSend.push({ base64: f.base64, name: f.name, type: f.type });
@@ -341,57 +356,182 @@ export default function CiroPage() {
     
         const updatedMessagesWithUser = [...messages, userMessage];
         setMessages(updatedMessagesWithUser);
-        setLoading(true); setStreamingAssistantText(null);
-        let accumulatedContent = '';
-        const controller = new AbortController(); abortControllerRef.current = controller;
+        setLoading(true); 
+        setStreamingAssistantText(null);
+        
+        // 🔥 VARIABLES SEPARADAS PARA CONTENIDO CONVERSACIONAL Y LOGS
+        let conversationalContent = '';
+        let executionLogsContent = '';
+        let isInExecutionLogs = false;
+        
+        const controller = new AbortController(); 
+        abortControllerRef.current = controller;
     
         try {
             const targetApi = '/api/workflows/chat'; 
+            
+            // 🔥 PASAR FLAGS AL BACKEND
             const historyToSend = updatedMessagesWithUser.map(m => ({
                 role: m.role,
-                content: typeof m.content === 'string' ? m.content : (m.content as any).filter((part:any) => part.type === 'text').map((part:any) => part.text).join(' ')
+                content: typeof m.content === 'string' ? m.content : (m.content as any)
+                    .filter((part:any) => part.type === 'text')
+                    .map((part:any) => part.text)
+                    .join(' '),
+                isExecutionLog: m.isExecutionLog,
+                isSystemLog: m.isSystemLog
             }));
 
-            const body: any = { prompt: finalPrompt, userId: currentUserId, history: historyToSend, workflowId: workflowData?.id };
+            const body: any = { 
+                prompt: finalPrompt, 
+                userId: currentUserId, 
+                history: historyToSend, 
+                workflowId: workflowData?.id 
+            };
             if (filesToSend.length > 0) body.files = filesToSend;
     
-            const res = await fetch(targetApi, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: controller.signal });
+            const res = await fetch(targetApi, { 
+                method: 'POST', 
+                headers: { 'Content-Type': 'application/json' }, 
+                body: JSON.stringify(body), 
+                signal: controller.signal 
+            });
+            
             if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
             
             const contentType = res.headers.get('content-type');
             if (contentType?.includes('application/json')) {
-                setShowActionModal(await res.json()); setLoading(false); return;
+                setShowActionModal(await res.json()); 
+                setLoading(false); 
+                return;
             } else {
-                const reader = res.body!.getReader(); const decoder = new TextDecoder();
+                const reader = res.body!.getReader(); 
+                const decoder = new TextDecoder();
+                
+                // 🔥 PROCESAR STREAM CON SEPARACIÓN DE LOGS
                 while (true) {
                     const { done, value } = await reader.read();
                     if (done) break;
+                    
                     const chunk = decoder.decode(value, { stream: true });
-                    accumulatedContent += chunk; setStreamingAssistantText(accumulatedContent);
+                    
+                    // Detectar inicio de logs de ejecución
+                    if (chunk.includes('___EXECUTION_LOGS_START___')) {
+                        isInExecutionLogs = true;
+                        conversationalContent += chunk.replace('___EXECUTION_LOGS_START___', '');
+                        continue;
+                    }
+                    
+                    // Detectar fin de logs de ejecución
+                    if (chunk.includes('___EXECUTION_LOGS_END___')) {
+                        isInExecutionLogs = false;
+                        
+                        // 🔥 Guardar logs como mensaje separado
+                        if (executionLogsContent.trim()) {
+                            setMessages(prev => [...prev, {
+                                role: assistantName.toLowerCase() as Role,
+                                content: executionLogsContent.trim(),
+                                isExecutionLog: true,
+                                isSystemLog: true,
+                                originalContent: executionLogsContent.trim()
+                            }]);
+                        }
+                        
+                        executionLogsContent = '';
+                        conversationalContent += chunk.replace('___EXECUTION_LOGS_END___', '');
+                        continue;
+                    }
+                    
+                    // Acumular contenido según el contexto
+                    if (isInExecutionLogs) {
+                        executionLogsContent += chunk;
+                        // Mostrar logs en tiempo real
+                        setStreamingAssistantText(executionLogsContent);
+                    } else {
+                        conversationalContent += chunk;
+                        // Mostrar respuesta conversacional en tiempo real
+                        setStreamingAssistantText(conversationalContent);
+                    }
                 }
-                setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
-                handleStreamEnd(accumulatedContent); setStreamingAssistantText(null);
+                
+                // 🔥 Al final, guardar solo el mensaje conversacional
+                if (conversationalContent.trim()) {
+                    setMessages(prev => [...prev, { 
+                        role: assistantName.toLowerCase() as Role, 
+                        content: conversationalContent.trim(), 
+                        isExecutionLog: false,
+                        originalContent: conversationalContent.trim() 
+                    }]);
+                    handleStreamEnd(conversationalContent); 
+                }
+                
+                setStreamingAssistantText(null);
             }
         } catch (error: any) {
             if (error.name === 'AbortError') {
-                if (accumulatedContent.trim().length > 0) setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
+                // 🔥 Si se cancela, guardar lo que tengamos
+                const contentToSave = isInExecutionLogs ? executionLogsContent : conversationalContent;
+                if (contentToSave.trim().length > 0) {
+                    setMessages(prev => [...prev, { 
+                        role: assistantName.toLowerCase() as Role, 
+                        content: contentToSave, 
+                        isExecutionLog: isInExecutionLogs,
+                        originalContent: contentToSave 
+                    }]);
+                }
             }
-        } finally { abortControllerRef.current = null; setLoading(false); setProcessingWorkflowId(null); }
+        } finally { 
+            abortControllerRef.current = null; 
+            setLoading(false); 
+            setProcessingWorkflowId(null); 
+        }
     };
     
+    // 🔥 MEJORADO: handleCancelResponse ahora añade mensaje persistente al array
     const handleCancelResponse = () => {
-        if (abortControllerRef.current) { abortControllerRef.current.abort(); setLoading(false); setStreamingAssistantText(null); }
-        if (regeneratingMessage) { setRegeneratingMessage(null); setMessages(prev => prev.map((msg, i) => i === regeneratingMessage.id ? { ...msg, content: regeneratingMessage.content } : msg)); }
+        // Solo añadir mensaje si estábamos en loading y NO había streaming
+        const wasWaitingForResponse = loading && streamingAssistantText === null;
+        
+        if (abortControllerRef.current) { 
+            abortControllerRef.current.abort(); 
+            
+            // 🔥 Añadir mensaje de cancelación al array de mensajes
+            if (wasWaitingForResponse) {
+                setMessages(prev => [...prev, {
+                    role: assistantName.toLowerCase() as Role,
+                    content: t('Has pausado la respuesta') || 'Has detenido la respuesta',
+                    isEphemeral: false,
+                    isCancelledMessage: true, // 🔥 Flag especial para estilo gris cristalino
+                    originalContent: t('Has pausado la respuesta') || 'Has detenido la respuesta'
+                }]);
+            }
+            
+            setLoading(false); 
+            setStreamingAssistantText(null); 
+        }
+        
+        if (regeneratingMessage) { 
+            setRegeneratingMessage(null); 
+            setMessages(prev => prev.map((msg, i) => 
+                i === regeneratingMessage.id ? { ...msg, content: regeneratingMessage.content } : msg
+            )); 
+        }
     };
 
     const handleModalCloseAndAssistantResponse = async (status: 'confirmed' | 'cancelled', modifiedArgs?: ModifiedToolArgs, originalModalState?: ActionModalState) => {
         setShowActionModal(null);
+        
         if (!user?.id || !originalModalState) { setLoading(false); return; }
         setLoading(true); setStreamingAssistantText(null);
         let accumulatedContent = '';
         const controller = new AbortController(); abortControllerRef.current = controller;
         try {
-            const historyToSend = messages.map(m => ({ role: m.role, content: typeof m.content === 'string' ? m.content : (m.content as any).filter((part:any) => part.type === 'text').map((part:any) => part.text).join(' ') }));
+            const historyToSend = messages.map(m => ({ 
+                role: m.role, 
+                content: typeof m.content === 'string' ? m.content : (m.content as any)
+                    .filter((part:any) => part.type === 'text')
+                    .map((part:any) => part.text)
+                    .join(' ') 
+            }));
             let requestBody = status === 'cancelled' 
                 ? { prompt: `El usuario ha cancelado la acción '${originalModalState.functionName}'.`, userId: user.id, history: historyToSend, isModalCancelled: true }
                 : { prompt: `El usuario ha confirmado la acción '${originalModalState.functionName}'.`, userId: user.id, history: historyToSend, isModalConfirmation: true, confirmedAction: { functionName: originalModalState.functionName, arguments: modifiedArgs || originalModalState.arguments } };
@@ -403,15 +543,27 @@ export default function CiroPage() {
             while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
-                accumulatedContent += decoder.decode(value, { stream: true }); setStreamingAssistantText(accumulatedContent);
+                accumulatedContent += decoder.decode(value, { stream: true }); 
+                setStreamingAssistantText(accumulatedContent);
             }
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
-            handleStreamEnd(accumulatedContent); setStreamingAssistantText(null);
-        } catch (error: any) { } finally { abortControllerRef.current = null; setLoading(false); }
+            setMessages(prev => [...prev, { 
+                role: assistantName.toLowerCase() as Role, 
+                content: accumulatedContent, 
+                originalContent: accumulatedContent 
+            }]);
+            handleStreamEnd(accumulatedContent); 
+            setStreamingAssistantText(null);
+        } catch (error: any) { 
+            console.error('Modal response error:', error);
+        } finally { 
+            abortControllerRef.current = null; 
+            setLoading(false); 
+        }
     };
 
     const handleRegenerateStream = async (messageId: number, contentToRegenerate: string) => {
         if (!user?.id) return;
+        
         const userMessageIndex = messages.findLastIndex((m, i) => m.role === 'user' && i < messageId);
         if (userMessageIndex === -1) return;
         const originalUserMessage = messages[userMessageIndex];
@@ -429,71 +581,221 @@ export default function CiroPage() {
             while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
-                accumulatedContent += decoder.decode(value, { stream: true }); setStreamingAssistantText(accumulatedContent);
+                accumulatedContent += decoder.decode(value, { stream: true }); 
+                setStreamingAssistantText(accumulatedContent);
             }
-            setMessages(prev => [...prev, { role: assistantName.toLowerCase() as Role, content: accumulatedContent, originalContent: accumulatedContent }]);
-            handleStreamEnd(accumulatedContent); setStreamingAssistantText(null);
-        } catch (error: any) { } finally { abortControllerRef.current = null; setLoading(false); }
+            setMessages(prev => [...prev, { 
+                role: assistantName.toLowerCase() as Role, 
+                content: accumulatedContent, 
+                originalContent: accumulatedContent 
+            }]);
+            handleStreamEnd(accumulatedContent); 
+            setStreamingAssistantText(null);
+        } catch (error: any) { 
+            console.error('Regenerate error:', error);
+        } finally { 
+            abortControllerRef.current = null; 
+            setLoading(false); 
+        }
     };
 
     const handleNewChat = async () => {
         if (messages.length > 0) await saveChatSession();
-        setMessages([]); setStreamingAssistantText(null); setSelectedImage(null); setShowActionModal(null); setRegeneratingMessage(null);
+        setMessages([]); 
+        setStreamingAssistantText(null); 
+        setSelectedImage(null); 
+        setShowActionModal(null); 
+        setRegeneratingMessage(null);
         if (abortControllerRef.current) abortControllerRef.current.abort();
         if (isMobile) setShowMobileSidebar(false);
-        setIsInputCentered(true); setHasSentFirstMessage(false); initialWelcomeMessage.current = getRandomWelcomeMessage();
-        setCurrentSessionId(null); await fetchChatSessions();
+        setIsInputCentered(true); 
+        setHasSentFirstMessage(false); 
+        initialWelcomeMessage.current = getRandomWelcomeMessage();
+        setCurrentSessionId(null); 
+        await fetchChatSessions();
     };
 
-    // 🟢 MEJORA CRÍTICA: Lógica de ejecución sincronizada
     const handleExecuteDroppedWorkflow = (workflow: any) => {
         const prompt = `Ejecutar workflow: ${workflow.title || workflow.name}`;
-        
-        // 1. Marcamos el ID como 'en ejecución' globalmente para que el ListContainer lo bloquee
         setAsExecuting(workflow.id);
-        
-        // 2. Establecemos el estado local de procesamiento
         setProcessingWorkflowId(workflow.id);
-        
-        // 3. Enviamos el mensaje al chat
         handleSubmit(prompt, [], workflow); 
-        
-        // 4. Limpiamos el dock del CiroBar inmediatamente
         clearDroppedWorkflow();
     };
 
-    if (!isLoaded) return <div style={{ display: 'flex', height: 'calc(100dvh - 4rem)', background: pageBg, justifyContent: 'center', alignItems: 'center' }}>Cargando asistente...</div>;
-    if (!user) return <div style={{ display: 'flex', height: 'calc(100dvh - 4rem)', background: pageBg, justifyContent: 'center', alignItems: 'center' }}>{t('ciroPage.notAuthenticated')}</div>;
+    if (!isLoaded) return (
+        <div style={{ 
+            display: 'flex', 
+            height: 'calc(100dvh - 4rem)', 
+            background: pageBg, 
+            justifyContent: 'center', 
+            alignItems: 'center' 
+        }}>
+            Cargando asistente...
+        </div>
+    );
+    
+    if (!user) return (
+        <div style={{ 
+            display: 'flex', 
+            height: 'calc(100dvh - 4rem)', 
+            background: pageBg, 
+            justifyContent: 'center', 
+            alignItems: 'center' 
+        }}>
+            {t('ciroPage.notAuthenticated')}
+        </div>
+    );
 
-    const dynamicMessage = initialWelcomeMessage.current ? (initialWelcomeMessage.current.includes("Me alegro de verte") || initialWelcomeMessage.current.includes("¿En qué puedo ayudar?")) && displayedUserName ? `${initialWelcomeMessage.current}, ${displayedUserName}` : initialWelcomeMessage.current : 'Cargando...';
-    const titleGradient = { background: 'linear-gradient(90deg, #001F54, #004AAD, #2E8BFF)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' };
+    const dynamicMessage = initialWelcomeMessage.current 
+        ? (initialWelcomeMessage.current.includes("Me alegro de verte") || initialWelcomeMessage.current.includes("¿En qué puedo ayudar?")) && displayedUserName 
+            ? `${initialWelcomeMessage.current}, ${displayedUserName}` 
+            : initialWelcomeMessage.current 
+        : 'Cargando...';
+    
+    const titleGradient = { 
+        background: 'linear-gradient(90deg, #001F54, #004AAD, #2E8BFF)', 
+        WebkitBackgroundClip: 'text', 
+        WebkitTextFillColor: 'transparent' 
+    };
 
     return (
         <>
-            <div style={{ display: 'flex', height: 'calc(100dvh - 4rem)', background: pageBg, color: textColor, fontFamily: `'Inter', 'Segoe UI', sans-serif`, borderRadius: isMobile ? '0' : '1rem', overflow: 'hidden', boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', flexDirection: isMobile ? 'column' : 'row' }}>
+            <div style={{ 
+                display: 'flex', 
+                height: 'calc(100dvh - 4rem)', 
+                background: pageBg, 
+                color: textColor, 
+                fontFamily: `'Inter', 'Segoe UI', sans-serif`, 
+                borderRadius: isMobile ? '0' : '1rem', 
+                overflow: 'hidden', 
+                boxShadow: isMobile ? 'none' : '0 8px 30px rgba(0,0,0,0.2)', 
+                flexDirection: isMobile ? 'column' : 'row' 
+            }}>
                 {isMobile && !showMobileSidebar && (
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1rem', borderBottom: `1px solid ${borderColor}`, flexShrink: 0 }}>
-                        <button onClick={() => setShowMobileSidebar(true)} style={{ background: 'none', border: 'none', color: textColor, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                            <Menu size={24} /> <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{assistantName}</span>
+                    <div style={{ 
+                        display: 'flex', 
+                        alignItems: 'center', 
+                        justifyContent: 'space-between', 
+                        padding: '1rem', 
+                        borderBottom: `1px solid ${borderColor}`, 
+                        flexShrink: 0 
+                    }}>
+                        <button 
+                            onClick={() => setShowMobileSidebar(true)} 
+                            style={{ 
+                                background: 'none', 
+                                border: 'none', 
+                                color: textColor, 
+                                cursor: 'pointer', 
+                                display: 'flex', 
+                                alignItems: 'center', 
+                                gap: '0.5rem' 
+                            }}
+                        >
+                            <Menu size={24} /> 
+                            <span style={{ fontSize: '1.2rem', fontWeight: 600 }}>{assistantName}</span>
                         </button>
                     </div>
                 )}
-                <CiroSidebar assistantName={assistantName} chatSessions={chatSessions} isSessionLoading={isSessionLoading} handleNewChat={handleNewChat} loadChatSession={loadChatSession} onDeleteSession={handleDeleteSession} onPinSession={handlePinSession} isMobile={isMobile} showMobileSidebar={showMobileSidebar} setShowMobileSidebar={setShowMobileSidebar} isLoaded={isLoaded} user={user} />
-                <section style={{ flex: 1, display: isMobile && showMobileSidebar ? 'none' : 'flex', flexDirection: 'column', paddingTop: isMobile ? '1rem' : '2.5rem', width: '100%', minWidth: 0, overflow: 'hidden', position: 'relative' }}>
-                    <div style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: isInputCentered ? '250px' : '0', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', pointerEvents: 'none', zIndex: 1, transition: 'all 0.5s ease-in-out' }}>
+                
+                <CiroSidebar 
+                    assistantName={assistantName} 
+                    chatSessions={chatSessions} 
+                    isSessionLoading={isSessionLoading} 
+                    handleNewChat={handleNewChat} 
+                    loadChatSession={loadChatSession} 
+                    onDeleteSession={handleDeleteSession} 
+                    onPinSession={handlePinSession} 
+                    isMobile={isMobile} 
+                    showMobileSidebar={showMobileSidebar} 
+                    setShowMobileSidebar={setShowMobileSidebar} 
+                    isLoaded={isLoaded} 
+                    user={user} 
+                />
+                
+                <section style={{ 
+                    flex: 1, 
+                    display: isMobile && showMobileSidebar ? 'none' : 'flex', 
+                    flexDirection: 'column', 
+                    paddingTop: isMobile ? '1rem' : '2.5rem', 
+                    width: '100%', 
+                    minWidth: 0, 
+                    overflow: 'hidden', 
+                    position: 'relative' 
+                }}>
+                    <div style={{ 
+                        position: 'absolute', 
+                        top: 0, 
+                        left: 0, 
+                        right: 0, 
+                        bottom: isInputCentered ? '250px' : '0', 
+                        display: 'flex', 
+                        flexDirection: 'column', 
+                        justifyContent: 'center', 
+                        alignItems: 'center', 
+                        pointerEvents: 'none', 
+                        zIndex: 1, 
+                        transition: 'all 0.5s ease-in-out' 
+                    }}>
                         <AnimatePresence>
                             {isInputCentered && !hasSentFirstMessage && (
-                                <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.5, ease: "easeInOut" }} style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem' }}>
+                                <motion.div 
+                                    initial={{ opacity: 0, y: 10 }} 
+                                    animate={{ opacity: 1, y: 0 }} 
+                                    exit={{ opacity: 0, y: -10 }} 
+                                    transition={{ duration: 0.5, ease: "easeInOut" }} 
+                                    style={{ 
+                                        textAlign: 'center', 
+                                        display: 'flex', 
+                                        flexDirection: 'column', 
+                                        alignItems: 'center', 
+                                        gap: '1rem' 
+                                    }}
+                                >
                                     <div style={{ position: 'relative', width: '200px', height: '300px' }}>
-                                        <ImageNext src={CiroImage} alt="Ciro Avatar" width={200} height={300} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'center bottom' }} />
-                                        <div style={{ content: '""', position: 'absolute', bottom: 0, left: 0, width: '100%', height: '1px', background: darkMode ? `linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,0.6) 25%, rgba(255,255,255,0.9) 50%, rgba(255,255,255,0.6) 75%, rgba(255,255,255,0) 100%)` : `linear-gradient(to right, rgba(0,31,84,0) 0%, rgba(0,74,173,0.6) 25%, rgba(46,139,255,0.9) 50%, rgba(0,74,173,0.6) 75%, rgba(0,31,84,0) 100%)`, filter: 'blur(0.5px)', pointerEvents: 'none' }} />
+                                        <ImageNext 
+                                            src={CiroImage} 
+                                            alt="Ciro Avatar" 
+                                            width={200} 
+                                            height={300} 
+                                            style={{ 
+                                                display: 'block', 
+                                                width: '100%', 
+                                                height: '100%', 
+                                                objectFit: 'contain', 
+                                                objectPosition: 'center bottom' 
+                                            }} 
+                                        />
+                                        <div style={{ 
+                                            content: '""', 
+                                            position: 'absolute', 
+                                            bottom: 0, 
+                                            left: 0, 
+                                            width: '100%', 
+                                            height: '1px', 
+                                            background: darkMode 
+                                                ? `linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,0.6) 25%, rgba(255,255,255,0.9) 50%, rgba(255,255,255,0.6) 75%, rgba(255,255,255,0) 100%)` 
+                                                : `linear-gradient(to right, rgba(0,31,84,0) 0%, rgba(0,74,173,0.6) 25%, rgba(46,139,255,0.9) 50%, rgba(0,74,173,0.6) 75%, rgba(0,31,84,0) 100%)`, 
+                                            filter: 'blur(0.5px)', 
+                                            pointerEvents: 'none' 
+                                        }} />
                                     </div>
-                                    <h1 style={{ fontSize: '2.8rem', fontWeight: 800, letterSpacing: '-0.03em', opacity: 0.8, ...(!darkMode && titleGradient) }}>{dynamicMessage}</h1>
+                                    <h1 style={{ 
+                                        fontSize: '2.8rem', 
+                                        fontWeight: 800, 
+                                        letterSpacing: '-0.03em', 
+                                        opacity: 0.8, 
+                                        ...(!darkMode && titleGradient) 
+                                    }}>
+                                        {dynamicMessage}
+                                    </h1>
                                 </motion.div>
                             )}
                         </AnimatePresence>
                     </div>
 
+                    {/* 🔥 ACTUALIZADO: Ya NO pasamos wasCancelled a ChatCiro */}
                     <ChatCiro
                         messages={messages}
                         streamingAssistantText={streamingAssistantText}
@@ -520,7 +822,7 @@ export default function CiroPage() {
                         t={t}
                         userId={user.id}
                         setMessages={setMessages}
-                        processingWorkflowId={processingWorkflowId} 
+                        processingWorkflowId={processingWorkflowId}
                     />
                     
                     <CiroBar
@@ -539,12 +841,58 @@ export default function CiroPage() {
                     />
                 </section>
                 
-                <ActionModalManager modalState={showActionModal} onModalAction={handleModalCloseAndAssistantResponse} t={t} modalBg={modalBg} />
+                <ActionModalManager 
+                    modalState={showActionModal} 
+                    onModalAction={handleModalCloseAndAssistantResponse} 
+                    t={t} 
+                    modalBg={modalBg} 
+                />
                 
                 {selectedImage && (
-                    <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.85)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 200, backdropFilter: 'blur(5px)' }} onClick={() => setSelectedImage(null)}>
-                        <img src={selectedImage} alt="Preview" style={{ maxWidth: '90%', maxHeight: '90%', objectFit: 'contain', borderRadius: '0.75rem', boxShadow: '0 8px 30px rgba(0,0,0,0.5)' }} onClick={(e) => e.stopPropagation()} />
-                        <button onClick={() => setSelectedImage(null)} style={{ position: 'absolute', top: '20px', right: '20px', background: 'rgba(255, 255, 255, 0.2)', border: 'none', borderRadius: '50%', padding: '10px', color: '#fff' }}><XCircle size={30} /></button>
+                    <div 
+                        style={{ 
+                            position: 'fixed', 
+                            top: 0, 
+                            left: 0, 
+                            width: '100%', 
+                            height: '100%', 
+                            backgroundColor: 'rgba(0, 0, 0, 0.85)', 
+                            display: 'flex', 
+                            justifyContent: 'center', 
+                            alignItems: 'center', 
+                            zIndex: 200, 
+                            backdropFilter: 'blur(5px)' 
+                        }} 
+                        onClick={() => setSelectedImage(null)}
+                    >
+                        <img 
+                            src={selectedImage} 
+                            alt="Preview" 
+                            style={{ 
+                                maxWidth: '90%', 
+                                maxHeight: '90%', 
+                                objectFit: 'contain', 
+                                borderRadius: '0.75rem', 
+                                boxShadow: '0 8px 30px rgba(0,0,0,0.5)' 
+                            }} 
+                            onClick={(e) => e.stopPropagation()} 
+                        />
+                        <button 
+                            onClick={() => setSelectedImage(null)} 
+                            style={{ 
+                                position: 'absolute', 
+                                top: '20px', 
+                                right: '20px', 
+                                background: 'rgba(255, 255, 255, 0.2)', 
+                                border: 'none', 
+                                borderRadius: '50%', 
+                                padding: '10px', 
+                                color: '#fff',
+                                cursor: 'pointer'
+                            }}
+                        >
+                            <XCircle size={30} />
+                        </button>
                     </div>
                 )}
             </div>

@@ -8,11 +8,10 @@ import MarkdownMessage from '@/components/dashboard/MarkdownMessage';
 import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
 import MessageActions from '@/components/dashboard/MessageActions';
 import WorkflowCard from '@/components/dashboard/workflows/WorkflowCard';
-import WorkflowConsole from '@/components/dashboard/workflows/WorkflowConsole'; // 🟢 Nueva Mejora
+import WorkflowConsole from '@/components/dashboard/workflows/WorkflowConsole';
 import CiroImage from '@/public/avatars/azulcortado.webp';
 import type { ChatMessage } from '@/lib/ai/types';
 
-// Importamos el CSS Module
 import styles from '@/styles/components/ChatCiro.module.css';
 
 // --- Interfaces ---
@@ -24,6 +23,9 @@ interface ChatMessageWithFile extends ChatMessage {
     }[];
     isEphemeral?: boolean;
     isInternalSummary?: boolean;
+    isExecutionLog?: boolean;
+    isSystemLog?: boolean;
+    isCancelledMessage?: boolean; // 🔥 NUEVO: Flag para mensaje de cancelación
     userFeedback?: 'like' | 'dislike' | null;
     originalContent?: string;
     workflow?: any; 
@@ -90,17 +92,22 @@ const extractImageUrlAndCleanContent = (content: string): { cleanedContent: stri
     return { cleanedContent: content, imageUrl: null };
 }
 
-/**
- * 🟢 Helper para detectar si un mensaje es un log de ejecución técnica
- */
-const isExecutionLog = (content: string): boolean => {
+const isExecutionLog = (content: string, msg?: ChatMessageWithFile): boolean => {
+    if (msg?.isExecutionLog || msg?.isSystemLog) return true;
     const executionKeywords = [
+        "___EXECUTION_LOGS_START___",
+        "___EXECUTION_LOGS_END___",
         "Conexión establecida",
-        "Recebiendo señales",
+        "Recibiendo señales",
         "Iniciando:",
         "Detenido:",
         "Misión cumplida",
-        "workflow-executor"
+        "workflow-executor",
+        "🎬",
+        "⚙️",
+        "✅",
+        "❌",
+        "✨"
     ];
     return executionKeywords.some(keyword => content.includes(keyword));
 };
@@ -127,7 +134,7 @@ export default function ChatCiro({
     messageRefs,
     scrollRef,
     t,
-    processingWorkflowId 
+    processingWorkflowId,
 }: ChatCiroProps) {
 
     // 1. Scroll Effect
@@ -219,25 +226,48 @@ export default function ChatCiro({
                 }
 
                 const messageHasWorkflow = !!msg.workflow;
-                // 🟢 MEJORA: Detección de si el mensaje es un log de ejecución
-                const isLog = isAssistantMessage && isExecutionLog(contentString);
+                const isLog = msg.isExecutionLog || msg.isSystemLog || isExecutionLog(contentString, msg);
+                const isCancelledMsg = msg.isCancelledMessage; // 🔥 Detectar mensaje de cancelación
+                
+                const userMessageVariants = {
+                    hidden: { opacity: 0, y: 20, scale: 0.95 },
+                    visible: { 
+                        opacity: 1, y: 0, scale: 1,
+                        transition: { duration: 0.4, ease: [0.25, 0.1, 0.25, 1] }
+                    }
+                };
+
+                const assistantMessageVariants = {
+                    hidden: { opacity: 0, x: -10 },
+                    visible: { 
+                        opacity: 1, x: 0,
+                        transition: { duration: 0.3, ease: "easeOut" }
+                    }
+                };
                 
                 return (
-                    <div 
+                    <motion.div 
                         key={`message-block-${i}`} 
                         ref={messageRefs[i]}
                         className={`${styles.messageBlock} ${msg.role === 'user' ? styles.userRow : styles.assistantRow}`}
+                        variants={msg.role === 'user' ? userMessageVariants : assistantMessageVariants}
+                        initial="hidden"
+                        animate="visible"
                     >
                         <div className={`${styles.messageInner} ${msg.role === 'user' ? styles.userRow : styles.assistantRow}`}>
                             
-                            {/* Icono del usuario */}
                             {msg.role === 'user' && (
-                                <div className={styles.avatarContainer} style={{ border: `1px solid ${userIconColor}`, borderRadius: '50%' }}>
+                                <motion.div 
+                                    className={styles.avatarContainer} 
+                                    style={{ border: `1px solid ${userIconColor}`, borderRadius: '50%' }}
+                                    initial={{ scale: 0.8, opacity: 0 }}
+                                    animate={{ scale: 1, opacity: 1 }}
+                                    transition={{ duration: 0.3, delay: 0.1 }}
+                                >
                                     <User2 size={24} color={userIconColor} />
-                                </div>
+                                </motion.div>
                             )}
 
-                            {/* Icono del asistente */}
                             {msg.role !== 'user' && (
                                 <div className={`${styles.avatarContainer} ${styles.assistantAvatar}`}>
                                     <AnimatePresence>
@@ -259,16 +289,26 @@ export default function ChatCiro({
                                         transition={{ duration: 0.8, type: "spring", stiffness: 80, damping: 15 }}
                                         className={styles.ciroIconWrapper}
                                     >
-                                        <ImageNext src={CiroImage} alt="Ciro Icon" width={36} height={36} style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} />
+                                        <ImageNext 
+                                            src={CiroImage} 
+                                            alt="Ciro Icon" 
+                                            width={36} 
+                                            height={36} 
+                                            style={{ display: 'block', objectFit: 'contain', width: '100%', height: '100%' }} 
+                                        />
                                     </motion.div>
                                 </div>
                             )}
 
                             <div className={`${styles.contentColumn} ${isMobile ? styles.contentMobile : styles.contentDesktop} ${msg.role === 'user' ? styles.alignEnd : styles.alignStart}`}>
                                 
-                                {/* MEJORA: Renderizado de WorkflowCard en el Chat */}
                                 {messageHasWorkflow ? (
-                                    <div className="w-full max-w-[550px] my-2 transition-all">
+                                    <motion.div 
+                                        className="w-full max-w-[550px] my-2 transition-all"
+                                        initial={{ opacity: 0, scale: 0.95 }}
+                                        animate={{ opacity: 1, scale: 1 }}
+                                        transition={{ duration: 0.3 }}
+                                    >
                                         <WorkflowCard 
                                             workflow={msg.workflow}
                                             isExpanded={false}
@@ -281,12 +321,16 @@ export default function ChatCiro({
                                             onConfigure={(e) => e.stopPropagation()}
                                             onExecute={(e) => e.stopPropagation()}
                                         />
-                                    </div>
+                                    </motion.div>
                                 ) : (
                                     <>
-                                        {/* Archivos adjuntos del USUARIO */}
                                         {msg.role === 'user' && msg.fileAttachments && msg.fileAttachments.length > 0 && (
-                                            <div className={styles.attachmentsWrapper}>
+                                            <motion.div 
+                                                className={styles.attachmentsWrapper}
+                                                initial={{ opacity: 0, y: 10 }}
+                                                animate={{ opacity: 1, y: 0 }}
+                                                transition={{ duration: 0.3, delay: 0.1 }}
+                                            >
                                                 {msg.fileAttachments.map((attachment, idx) => {
                                                     const logoSrc = getLogoSrc(attachment.type, attachment.name);
                                                     const isImageForPreview = attachment.type.startsWith('image/') && logoSrc === null;
@@ -294,85 +338,117 @@ export default function ChatCiro({
                                                     const fileBorder = isImageForPreview ? 'none' : (darkMode ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(0,0,0,0.08)');
 
                                                     return (
-                                                        <div
+                                                        <motion.div
                                                             key={`attachment-${i}-${idx}`}
                                                             className={`${styles.attachmentCard} ${isImageForPreview ? styles.imagePreviewCard : styles.fileCard}`}
                                                             style={{ backgroundColor: fileBg, border: fileBorder }}
                                                             onClick={() => { if (isImageForPreview && attachment.previewUrl) setSelectedImage(attachment.previewUrl); }}
+                                                            initial={{ opacity: 0, scale: 0.9 }}
+                                                            animate={{ opacity: 1, scale: 1 }}
+                                                            transition={{ duration: 0.2, delay: idx * 0.05 }}
                                                         >
                                                             {isImageForPreview && attachment.previewUrl ? (
                                                                 <ImageNext
                                                                     src={attachment.previewUrl}
                                                                     alt={`Archivo adjunto: ${attachment.name}`}
-                                                                    width={250} height={180}
+                                                                    width={250} 
+                                                                    height={180}
                                                                     className={styles.imageNext}
                                                                 />
                                                             ) : (
                                                                 <div className={styles.fileCardContent}>
-                                                                    <ImageNext src={logoSrc || '/logos/file.png'} alt="Icono" width={24} height={24} style={{ flexShrink: 0 }} />
+                                                                    <ImageNext 
+                                                                        src={logoSrc || '/logos/file.png'} 
+                                                                        alt="Icono" 
+                                                                        width={24} 
+                                                                        height={24} 
+                                                                        style={{ flexShrink: 0 }} 
+                                                                    />
                                                                     <span className={styles.fileName}>{attachment.name}</span>
                                                                 </div>
                                                             )}
-                                                        </div>
+                                                        </motion.div>
                                                     );
                                                 })}
-                                            </div>
+                                            </motion.div>
                                         )}
 
-                                        {/* 🟢 MEJORA: Renderizado condicional (Texto o Consola) */}
                                         {contentString.trim().length > 0 && (
-                                            isLog ? (
+                                            isLog && !isCancelledMsg ? (
                                                 <WorkflowConsole 
                                                     rawText={contentString} 
                                                     isStreaming={false} 
                                                     darkMode={darkMode} 
                                                 />
                                             ) : (
-                                                <div
+                                                <motion.div
                                                     className={msg.role === 'user' ? styles.userBubble : styles.assistantBubble}
                                                     style={msg.role === 'user' 
                                                         ? { background: userBubbleBg, color: userBubbleText, fontSize: isMobile ? '0.95rem' : 'inherit' }
-                                                        : { color: assistantBubbleText, fontSize: isMobile ? '0.95rem' : 'inherit' }
+                                                        : isCancelledMsg
+                                                            ? { 
+                                                                color: darkMode ? 'rgba(200, 200, 200, 0.6)' : 'rgba(100, 100, 100, 0.6)', 
+                                                                fontSize: isMobile ? '0.95rem' : 'inherit',
+                                                                fontStyle: 'italic'
+                                                              }
+                                                            : { color: assistantBubbleText, fontSize: isMobile ? '0.95rem' : 'inherit' }
                                                     }
+                                                    initial={{ opacity: 0 }}
+                                                    animate={{ opacity: 1 }}
+                                                    transition={{ duration: 0.3, delay: 0.1 }}
                                                 >
                                                     <MarkdownMessage text={contentString} />
-                                                </div>
+                                                </motion.div>
                                             )
                                         )}
                                     </>
                                 )}
 
-                                {/* Imagen Generada (Asistente) */}
                                 {isAssistantMessage && imageUrl && (
-                                    <div className={styles.generatedImageWrapper} onClick={() => setSelectedImage(imageUrl!)}>
+                                    <motion.div 
+                                        className={styles.generatedImageWrapper} 
+                                        onClick={() => setSelectedImage(imageUrl!)}
+                                        initial={{ opacity: 0, scale: 0.95 }}
+                                        animate={{ opacity: 1, scale: 1 }}
+                                        transition={{ duration: 0.4 }}
+                                    >
                                         <ImageNext
                                             src={imageUrl}
                                             alt="Imagen generada"
-                                            width={300} height={300}
+                                            width={300} 
+                                            height={300}
                                             className={styles.generatedImage}
                                         />
-                                    </div>
+                                    </motion.div>
                                 )}
 
-                                {/* Video de YouTube */}
                                 {isAssistantMessage && (() => {
                                     if (typeof msg.content !== 'string') return null;
                                     const youtubeId = extractYoutubeId(msg.content);
                                     if (youtubeId) return (
-                                        <div className={styles.youtubeWrapper}>
+                                        <motion.div 
+                                            className={styles.youtubeWrapper}
+                                            initial={{ opacity: 0, scale: 0.95 }}
+                                            animate={{ opacity: 1, scale: 1 }}
+                                            transition={{ duration: 0.4 }}
+                                        >
                                             <iframe
                                                 className={styles.youtubeIframe}
                                                 src={`https://www.youtube.com/embed/${youtubeId}`}
                                                 allowFullScreen
                                                 title="YouTube Video"
                                             />
-                                        </div>
+                                        </motion.div>
                                     );
                                 })()}
                                 
-                                {/* Acciones del Mensaje */}
-                                {msg.role !== 'user' && !msg.isEphemeral && !messageHasWorkflow && !isLog && (
-                                    <div style={{ alignSelf: 'flex-start', marginTop: '0.5rem' }}>
+                                {msg.role !== 'user' && !msg.isEphemeral && !messageHasWorkflow && !isLog && !isCancelledMsg && (
+                                    <motion.div 
+                                        style={{ alignSelf: 'flex-start', marginTop: '0.5rem' }}
+                                        initial={{ opacity: 0 }}
+                                        animate={{ opacity: 1 }}
+                                        transition={{ duration: 0.3, delay: 0.2 }}
+                                    >
                                         <MessageActions
                                             messageContent={contentString}
                                             messageId={i}
@@ -384,17 +460,23 @@ export default function ChatCiro({
                                             onSendFeedback={onSendFeedback}
                                             onSaveToBrain={onSaveToBrain}
                                         />
-                                    </div>
+                                    </motion.div>
                                 )}
                             </div>
                         </div>
-                    </div>
+                    </motion.div>
                 );
             })}
             
-            {/* Bloque de carga final (Status Assistant / Streaming) */}
+            {/* Bloque de carga (Status / Streaming) */}
             {loading && (
-                <div className={styles.loadingBlock}>
+                <motion.div 
+                    className={styles.loadingBlock}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.3 }}
+                >
                     <div className={styles.messageInner}>
                         <div className={`${styles.avatarContainer} ${styles.assistantAvatar}`}>
                             <AnimatePresence>
@@ -417,7 +499,6 @@ export default function ChatCiro({
                         
                         <div className={styles.streamingContainer} style={{ color: assistantBubbleText, width: '100%' }}>
                             {streamingAssistantText ? (
-                                // 🟢 MEJORA: Soporte para consola durante el streaming
                                 isExecutionLog(streamingAssistantText) ? (
                                     <WorkflowConsole 
                                         rawText={streamingAssistantText} 
@@ -444,7 +525,7 @@ export default function ChatCiro({
                             )}
                         </div>
                     </div>
-                </div>
+                </motion.div>
             )}
         </div>
     );
