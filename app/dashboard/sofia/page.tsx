@@ -440,41 +440,52 @@ export default function SofiaPage() {
   const [fillAvail, setFillAvail] = useState("0px");
 
   // Lógica de scroll movida a una función independiente para ser invocada manualmente
- const scrollIntoView = useCallback(() => {
-    // Usamos requestAnimationFrame para asegurar que la medición DOM se haga 
-    // después del próximo repintado y que el contenido haya tomado su altura final.
+const scrollIntoView = useCallback(() => {
     window.requestAnimationFrame(() => {
         const container = scrollRef.current;
+        if (!container) return;
+
+        // Obtener todos los mensajes renderizados
         const allMessages = messageRefs.map(ref => ref.current).filter(el => el);
-        const lastArticle = allMessages[allMessages.length - 1]; 
         
-        if (container) {
-            let calculatedFillAvail = "0px";
+        // Encontrar el último mensaje del usuario
+        const userMessages = allMessages.filter(msg => 
+            msg.getAttribute('aria-label')?.startsWith('user-message')
+        );
+        const lastUserMessage = userMessages[userMessages.length - 1];
+
+        if (lastUserMessage) {
+            // Calcular la posición exacta donde debe quedar el mensaje
+            const messageRect = lastUserMessage.getBoundingClientRect();
+            const containerRect = container.getBoundingClientRect();
             
-            if (lastArticle) {
-                // 1. Re-medición (más fiable después de requestAnimationFrame)
-                const bottomMargin = isMobile ? 119 : 99;  
-                const requiredSpace = container.clientHeight - lastArticle.offsetHeight - bottomMargin;  
-                calculatedFillAvail = `${Math.max(0, requiredSpace)}px`;
-            }
-
-            // 2. Aplicar el relleno (Activa un re-render)
-            setFillAvail(calculatedFillAvail);
-
-            // 3. Scroll Final: Usamos un micro-delay para que el re-render de setFillAvail se aplique.
-            // Esto asegura que scrollHeight incluya el nuevo fillAvail.
+            // Margen superior deseado (espacio desde el top del contenedor)
+            const topMargin = 20; // píxeles desde arriba
+            
+            // Calcular scroll necesario
+            const scrollTop = lastUserMessage.offsetTop - topMargin;
+            
+            // Aplicar scroll suave
+            container.scrollTo({
+                top: scrollTop,
+                behavior: "smooth",
+            });
+            
+            // Resetear fillAvail para que no interfiera
+            setFillAvail("0px");
+        } else {
+            // Si no hay mensaje de usuario (solo loading), scroll al final
             setTimeout(() => {
-                if (scrollRef.current) { 
+                if (scrollRef.current) {
                     scrollRef.current.scrollTo({
                         top: scrollRef.current.scrollHeight,
                         behavior: "smooth",
                     });
                 }
-            }, 0); 
+            }, 0);
         }
-    }); 
-// Mantenemos las dependencias sin cambios
-}, [messageRefs, isMobile, messages.length]);
+    });
+}, [messageRefs, messages.length]);
 
 
   const handleSubmit = async (value: string, files: File[]) => {

@@ -484,7 +484,7 @@ export default function CiroBar({
                 </button>
                 <div className={styles.inputWrapper}>
                   {inputValue.trim().length === 0 && !isRecording && !hasContent && (
-                    <span className={cx(styles.placeholder, darkMode && styles.dark)}>{t("Pregunta a Echo")}</span>
+                    <span className={cx(styles.placeholder, darkMode && styles.dark)}>{t("Pregunta a Ciro")}</span>
                   )}
                   <textarea
                     ref={inputRef}

@@ -1,56 +1,70 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import Anthropic from '@anthropic-ai/sdk';
 import supabaseAdmin from '@/lib/db/client';
 import { allAvailableTools } from '@/lib/ai/tools/availableTools';
 import { workerLogger } from '@/lib/logger';
+import { normalizeStep, cleanParams } from '@/lib/workflows/dataChaining';
 
 const BATCH_THRESHOLD = 5;
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
-
-const model = genAI.getGenerativeModel({
-    model: "gemini-2.0-flash",
-    generationConfig: {
-        responseMimeType: "application/json",
-        temperature: 0.1 // Bajamos ligeramente para mayor consistencia en JSON
-    }
+const anthropic = new Anthropic({
+  apiKey: process.env.ANTHROPIC_API_KEY || '',
 });
 
 export async function askOrchestrator(userId: string) {
-    try {
-        // 1. Contexto de Negocio
-        const { data: profile } = await supabaseAdmin
-             .from('business_profiles_summary')
-             .select('core_identity, active_context')
-             .eq('user_id', userId)
-             .single();
-        
-        const userContext = `USER ROLE: ${profile?.core_identity || 'General Manager'}\nCURRENT FOCUS: ${profile?.active_context || 'Efficiency'}`;
+  try {
+    workerLogger.info({ userId }, "🔍 [ORCHESTRATOR] Iniciando orquestador...");
 
-        // 2. Selección de Señales (Priorizamos por fuerza de señal)
-        const { data: pendingSignals, count, error: fetchError } = await supabaseAdmin.from('business_signals')
-            .select('*', { count: 'exact' })
-            .eq('user_id', userId)
-            .eq('status', 'pending')
-            .order('signal_strength', { ascending: false });
+    // 1. Contexto de Negocio
+    const { data: profile, error: profileError } = await supabaseAdmin
+      .from('business_profiles_summary')
+      .select('core_identity, active_context')
+      .eq('user_id', userId)
+      .single();
+    
+    if (profileError) {
+      workerLogger.warn({ profileError }, "⚠️ No se pudo obtener perfil, usando defaults");
+    }
 
-        if (fetchError || !pendingSignals || (count || 0) < BATCH_THRESHOLD) {
-            return { has_workflow: false };
-        }
+    const userContext = `USER ROLE: ${profile?.core_identity || 'General Manager'}\nCURRENT FOCUS: ${profile?.active_context || 'Efficiency'}`;
 
-        workerLogger.info({ userId, count }, "🛡️ [ORCHESTRATOR] Analizando patrones estratégicos...");
+    // 2. Selección de Señales
+    const { data: pendingSignals, count, error: fetchError } = await supabaseAdmin
+      .from('business_signals')
+      .select('*', { count: 'exact' })
+      .eq('user_id', userId)
+      .eq('status', 'pending')
+      .order('signal_strength', { ascending: false });
 
-        // 3. Prompt de Clustering (CSO Mode)
-        const clusteringPrompt = `
+    workerLogger.info({ 
+      userId, 
+      count, 
+      hasData: !!pendingSignals
+    }, "📊 [ORCHESTRATOR] Señales recuperadas");
+
+    if (fetchError) {
+      workerLogger.error({ fetchError }, "❌ Error al obtener señales");
+      return { success: false, error: fetchError.message };
+    }
+
+    if (!pendingSignals || (count || 0) < BATCH_THRESHOLD) {
+      workerLogger.info({ count }, "⏸️ No hay suficientes señales para procesar");
+      return { has_workflow: false };
+    }
+
+    workerLogger.info({ userId, count }, "🛡️ [ORCHESTRATOR] Analizando patrones estratégicos...");
+
+    // 3. Prompt de Clustering
+    const clusteringPrompt = `
 SYSTEM ROLE: Chief Strategy Officer (CSO) & Pattern Recognition Engine.
 CONTEXT: ${userContext}
 
 INPUT DATA: 
 A chaotic stream of ${count} business signals/events.
 ${JSON.stringify(pendingSignals.map(s => ({ 
-    id: s.id, 
-    created: s.created_at, 
-    category: s.category, 
-    strength: s.signal_strength, 
-    content: s.payload 
+  id: s.id, 
+  created: s.created_at, 
+  category: s.category, 
+  strength: s.signal_strength, 
+  content: s.payload 
 })))}
 
 OBJECTIVE:
@@ -66,43 +80,119 @@ CLUSTERING RULES:
 - **IGNORE TRIVIALITY:** If a signal is weak (strength < 5) and isolated, mark as 'ORPHAN'.
 - **MAX CLUSTERS:** Produce maximum 2 clusters. We prefer ONE strong workflow over 5 weak ones.
 
-OUTPUT SCHEMA (JSON):
+OUTPUT SCHEMA (JSON - MUST BE VALID JSON):
 {
-    "analysis_summary": "Brief text explaining the discovered pattern (e.g., 'Detected a surge in client complaints regarding Project Alpha').",
-    "clusters": [{
-        "status": "MATURE",
-        "priority": 1-5,
-        "workflow_title": "Strategic Title (Action + Context)",
-        "strategic_intent": "Why is this workflow necessary? What is the business value?",
-        "consumed_signal_ids": ["uuid", "uuid"]
-    }],
-    "orphaned_signal_ids": ["uuid"] // Signals to leave for next batch
+  "analysis_summary": "Brief text explaining the discovered pattern",
+  "clusters": [{
+    "status": "MATURE",
+    "priority": 3,
+    "workflow_title": "Strategic Title",
+    "strategic_intent": "Why is this workflow necessary?",
+    "consumed_signal_ids": ["uuid", "uuid"]
+  }],
+  "orphaned_signal_ids": ["uuid"]
 }
+
+CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NOT include \`\`\`json or \`\`\`. Just pure JSON starting with { and ending with }.
 `;
 
-        const clusterResult = await model.generateContent(clusteringPrompt);
-        const clusterResponse = JSON.parse(clusterResult.response.text());
+    workerLogger.info({ userId }, "🤖 [ORCHESTRATOR] Llamando a Claude para clustering...");
 
-        for (const cluster of clusterResponse.clusters) {
-            if (cluster.status === 'MATURE') {
-                const signalsForWf = pendingSignals.filter(s => cluster.consumed_signal_ids.includes(s.id));
-                await createWorkflow(userId, cluster, signalsForWf, userContext);
-            }
-        }
+    const clusterMessage = await anthropic.messages.create({
+      model: 'claude-haiku-4-5-20251001',
+      max_tokens: 2048,
+      temperature: 0.1,
+      messages: [{
+        role: 'user',
+        content: clusteringPrompt
+      }]
+    });
 
-        // Opcional: Podrías marcar los orphans como 'ignored' si tienen baja fuerza
-        return { success: true };
+    const clusterTextContent = clusterMessage.content.find(block => block.type === 'text');
+    const rawText = clusterTextContent?.type === 'text' ? clusterTextContent.text : '{}';
+    
+    // 🔧 LIMPIEZA CRÍTICA: Remover markdown code blocks
+    const cleanText = rawText
+      .replace(/```json\n?/g, '')
+      .replace(/```\n?/g, '')
+      .trim();
 
-    } catch (error: any) {
-        workerLogger.error({ error: error.message }, "❌ Orchestrator Failure");
-        return { success: false };
+    let clusterResponse;
+    try {
+      clusterResponse = JSON.parse(cleanText);
+    } catch (parseError: any) {
+      workerLogger.error({ 
+        parseError: parseError.message, 
+        cleanText: cleanText.substring(0, 500)
+      }, "❌ Error parseando JSON de clustering");
+      return { success: false, error: "JSON inválido en clustering" };
     }
+
+    workerLogger.info({ 
+      userId,
+      clustersCount: clusterResponse.clusters?.length || 0,
+      orphansCount: clusterResponse.orphaned_signal_ids?.length || 0
+    }, "🔍 [ORCHESTRATOR] Clusters detectados");
+
+    if (!clusterResponse.clusters || clusterResponse.clusters.length === 0) {
+      workerLogger.warn({ userId }, "⚠️ No se generaron clusters MATURE");
+      return { success: true, workflows_created: 0 };
+    }
+
+    let workflowsCreated = 0;
+    for (const cluster of clusterResponse.clusters) {
+      if (cluster.status === 'MATURE') {
+        const signalsForWf = pendingSignals.filter(s => 
+          cluster.consumed_signal_ids.includes(s.id)
+        );
+
+        workerLogger.info({ 
+          userId,
+          clusterTitle: cluster.workflow_title,
+          signalsCount: signalsForWf.length 
+        }, "🔨 [ORCHESTRATOR] Procesando cluster...");
+
+        const created = await createWorkflow(userId, cluster, signalsForWf, userContext);
+        if (created) workflowsCreated++;
+      }
+    }
+
+    workerLogger.info({ 
+      userId, 
+      workflowsCreated 
+    }, "✅ [ORCHESTRATOR] Orquestación completada");
+
+    return { success: true, workflows_created: workflowsCreated };
+
+  } catch (error: any) {
+    workerLogger.error({ 
+      error: error.message, 
+      stack: error.stack 
+    }, "❌ [ORCHESTRATOR] Orchestrator Failure");
+    return { success: false, error: error.message };
+  }
 }
 
-async function createWorkflow(userId: string, cluster: any, signals: any[], userContext: string) {
-    try {
-        // 4. Prompt de Diseño (Architect Mode - Sobriedad de Herramientas)
-         const designPrompt = `
+async function createWorkflow(
+  userId: string, 
+  cluster: any, 
+  signals: any[], 
+  userContext: string
+): Promise<boolean> {
+  try {
+    workerLogger.info({ 
+      userId,
+      clusterTitle: cluster.workflow_title,
+      signalsCount: signals.length 
+    }, "🏗️ [ORCHESTRATOR] Iniciando creación de workflow...");
+
+    if (signals.length === 0) {
+      workerLogger.warn({ userId }, "⚠️ No hay señales para este cluster");
+      return false;
+    }
+
+    // 4. Prompt de Diseño - INSTRUCTIVO SIN EJEMPLOS LITERALES
+    const designPrompt = `
 SYSTEM ROLE: Senior Operations Architect.
 PHILOSOPHY: "Minimum Effective Action". 
 USER CONTEXT: ${userContext}
@@ -113,69 +203,189 @@ EVIDENCE (SIGNALS): ${JSON.stringify(signals.map(s => s.payload))}
 
 AVAILABLE TOOLS: 
 ${JSON.stringify(allAvailableTools.map(t => ({ 
-    name: t.function.name, 
-    description: t.function.description,
-    parameters: t.function.parameters 
+  name: t.function.name, 
+  description: t.function.description,
+  parameters: t.function.parameters 
 })))}
 
-STRICT TOOL USAGE RULES (READ CAREFULLY):
-1. **NO BUSY WORK:** Do not use a tool just because a keyword matches.
+STRATEGIC THINKING RULES:
+1. **NO BUSY WORK:** Do not use a tool just because a keyword matches. Every step must have clear business value.
 2. **VALUE ADD:** Every step must transform data or advance the state of the business.
-4. **PATTERN EXPLOITATION:** Use data from MULTIPLE signals to fill the arguments of a SINGLE tool. 
-5. **CREATIVITY:** If no tool fits perfectly, can you combine tools? Or is it better to just generate a summary report?
+3. **PATTERN EXPLOITATION:** Use data from MULTIPLE signals to fill the arguments of a SINGLE tool when possible.
+4. **CREATIVITY:** If no tool fits perfectly, can you combine tools or use them in unconventional ways?
+5. **MISSING PARAMETERS:** If a required parameter cannot be inferred from the signals, use the placeholder "{{REQUIRES_INPUT}}" so the user can fill it later.
 
-OUTPUT SCHEMA (JSON):
-{
-    "confidence_score": 1-10,
-    "steps": [
-        { 
-            "tool": "tool_name", 
-            "args": { "param": "value" }, 
-            "thought_process": "Why implies strictly necessary value? Why is this not noise?",
-            "patter_utilization": "How does this step utilize the combination of signals?"
-        }
-    ]
-}
+OUTPUT SCHEMA REQUIREMENTS:
+
+You must return a JSON object with this structure:
+- "confidence_score": A number from 1-10 indicating how confident you are this workflow solves the problem
+- "steps": An array of step objects
+
+Each step object MUST have these 4 fields:
+- "technical_action": The exact name of the tool from the available tools list (case-sensitive, must match exactly)
+- "params": An object containing the parameters for that tool (use the parameter names defined in the tool's parameters)
+- "display_title": A short human-readable title for this step (e.g. what it does in 3-5 words)
+- "human_description": A brief explanation of what this step accomplishes and why it's necessary
+
+CRITICAL FIELD NAMING RULES:
+- The action field MUST be called "technical_action" (NOT "tool", NOT "action", NOT "function")
+- The parameters field MUST be called "params" (NOT "args", NOT "arguments", NOT "parameters")
+- All 4 fields (technical_action, params, display_title, human_description) are REQUIRED for each step
+
+PARAMETER VALUE RULES:
+- Extract real values from the signals whenever possible
+- If a required parameter cannot be determined from the signals, use the exact string "{{REQUIRES_INPUT}}"
+- Never invent workspace IDs, channel IDs, or other system identifiers - use "{{REQUIRES_INPUT}}" instead
+- Preserve actual data from signals (emails, names, dates, content) when available
+
+CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NOT include \`\`\`json or \`\`\`. Just pure JSON starting with { and ending with }.
 `;
-        const result = await model.generateContent(designPrompt);
-        const stepsData = JSON.parse(result.response.text());
 
-        if (!stepsData.steps || stepsData.steps.length === 0) return;
+    workerLogger.info({ userId }, "🤖 [ORCHESTRATOR] Llamando a Claude para diseño...");
 
-        // 5. Inserción Atómica (Workflow + Links)
-        const { data: wf, error: wfError } = await supabaseAdmin
-            .from('proposed_workflows')
-            .insert({
-                user_id: userId,
-                title: cluster.workflow_title,
-                reasoning: cluster.strategic_intent, // Columna de texto
-                steps: stepsData.steps,
-                strategic_priority: cluster.priority,
-                status: 'needs_configuration',
-                metadata: { logic_version: '3.0-flash', signals_count: signals.length }
-            })
-            .select()
-            .single();
+    const designMessage = await anthropic.messages.create({
+      model: 'claude-haiku-4-5-20251001',
+      max_tokens: 2048,
+      temperature: 0.1,
+      messages: [{
+        role: 'user',
+        content: designPrompt
+      }]
+    });
 
-        if (wfError) throw wfError;
+    const designTextContent = designMessage.content.find(block => block.type === 'text');
+    const rawDesignText = designTextContent?.type === 'text' ? designTextContent.text : '{}';
 
-        // 6. Crear Vínculos en la Tabla Puente (workflow_signal_links)
-        const links = signals.map(s => ({
-            workflow_id: wf.id,
-            signal_id: s.id
-        }));
-        
-        const { error: linkError } = await supabaseAdmin.from('workflow_signal_links').insert(links);
-        if (linkError) workerLogger.error({ linkError }, "⚠️ Error vinculando señales");
+    // 🔧 LIMPIEZA CRÍTICA: Remover markdown code blocks
+    const cleanDesignText = rawDesignText
+      .replace(/```json\n?/g, '')
+      .replace(/```\n?/g, '')
+      .trim();
 
-        // 7. Marcar Señales como Consumidas
-        await supabaseAdmin.from('business_signals')
-            .update({ status: 'consumed', processed_at: new Date().toISOString() })
-            .in('id', signals.map(s => s.id));
-
-        workerLogger.info({ id: wf.id }, "✅ Workflow y vínculos persistidos.");
-
-    } catch (error: any) {
-        workerLogger.error({ error: error.message }, "❌ Error en createWorkflow");
+    let stepsData;
+    try {
+      stepsData = JSON.parse(cleanDesignText);
+    } catch (parseError: any) {
+      workerLogger.error({ 
+        parseError: parseError.message, 
+        cleanDesignText: cleanDesignText.substring(0, 500)
+      }, "❌ Error parseando JSON de diseño");
+      return false;
     }
+
+    if (!stepsData.steps || stepsData.steps.length === 0) {
+      workerLogger.warn({ userId }, "⚠️ No se generaron steps para el workflow");
+      return false;
+    }
+
+    workerLogger.info({ 
+      userId,
+      rawStepsCount: stepsData.steps.length 
+    }, "📋 [ORCHESTRATOR] Steps recibidos del LLM");
+
+    // 🔥 NORMALIZACIÓN POST-LLM usando el módulo
+    const normalizedSteps = stepsData.steps.map((rawStep: any, idx: number) => {
+      const normalized = normalizeStep(rawStep);
+      
+      workerLogger.info({ 
+        userId,
+        stepIndex: idx,
+        technical_action: normalized.technical_action,
+        paramsCount: Object.keys(normalized.params).length,
+        missingParamsCount: normalized.missing_params?.length || 0
+      }, "🔍 [ORCHESTRATOR] Step normalizado");
+      
+      return normalized;
+    });
+
+    workerLogger.info({ 
+      userId,
+      normalizedStepsCount: normalizedSteps.length 
+    }, "✅ [ORCHESTRATOR] Todos los steps normalizados");
+
+    // 5. Inserción Atómica con steps normalizados
+    const { data: wf, error: wfError } = await supabaseAdmin
+      .from('proposed_workflows')
+      .insert({
+        user_id: userId,
+        title: cluster.workflow_title,
+        reasoning: cluster.strategic_intent,
+        steps: normalizedSteps, // ✅ 100% normalizados
+        strategic_priority: cluster.priority,
+        status: 'needs_configuration',
+        metadata: { 
+          logic_version: '5.0-with-data-chaining-module',
+          signals_count: signals.length,
+          confidence_score: stepsData.confidence_score,
+          original_format: 'claude-haiku-4',
+          normalized: true,
+          normalization_timestamp: new Date().toISOString(),
+          uses_data_chaining_module: true
+        }
+      })
+      .select()
+      .single();
+
+    if (wfError) {
+      workerLogger.error({ wfError }, "❌ Error insertando workflow");
+      throw wfError;
+    }
+
+    workerLogger.info({ 
+      userId,
+      workflowId: wf.id 
+    }, "💾 [ORCHESTRATOR] Workflow insertado");
+
+    // 6. Crear Vínculos
+    const links = signals.map(s => ({
+      workflow_id: wf.id,
+      signal_id: s.id
+    }));
+    
+    const { error: linkError } = await supabaseAdmin
+      .from('workflow_signal_links')
+      .insert(links);
+
+    if (linkError) {
+      workerLogger.error({ linkError }, "⚠️ Error vinculando señales");
+    } else {
+      workerLogger.info({ 
+        userId,
+        linksCreated: links.length 
+      }, "🔗 [ORCHESTRATOR] Vínculos creados");
+    }
+
+    // 7. Marcar Señales como Consumidas
+    const { error: updateError } = await supabaseAdmin
+      .from('business_signals')
+      .update({ 
+        status: 'consumed', 
+        processed_at: new Date().toISOString() 
+      })
+      .in('id', signals.map(s => s.id));
+
+    if (updateError) {
+      workerLogger.error({ updateError }, "⚠️ Error actualizando señales");
+    } else {
+      workerLogger.info({ 
+        userId,
+        signalsUpdated: signals.length 
+      }, "✅ [ORCHESTRATOR] Señales marcadas como consumidas");
+    }
+
+    workerLogger.info({ 
+      workflowId: wf.id,
+      title: wf.title 
+    }, "✅ [ORCHESTRATOR] Workflow completo y vínculos persistidos");
+
+    return true;
+
+  } catch (error: any) {
+    workerLogger.error({ 
+      error: error.message,
+      stack: error.stack,
+      userId 
+    }, "❌ [ORCHESTRATOR] Error en createWorkflow");
+    return false;
+  }
 }

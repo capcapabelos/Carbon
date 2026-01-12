@@ -1,3 +1,5 @@
+'use client';
+
 import { useRef, useEffect, useCallback } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -265,23 +267,28 @@ export default function ChatSofia({
                                             justifyContent: 'flex-end',
                                             alignItems: 'center',
                                         }} onClick={() => { if (attachment.type.startsWith('image/') && attachment.previewUrl) { setSelectedImage(attachment.previewUrl); } }}>
-                                            {attachment.previewUrl && attachment.type.startsWith('image/') ? (
-                                                <img 
-                                                    src={attachment.previewUrl} 
-                                                    alt={`Archivo adjunto: ${attachment.name}`} 
-                                                    style={{ 
-                                                        maxWidth: '100%', 
-                                                        // ELIMINAMOS maxHeight: '180px' para evitar el corte y forzamos el width: '100%'
-                                                        width: '100%', 
-                                                        height: 'auto', 
-                                                        display: 'block', 
-                                                        borderRadius: '0.4rem', 
-                                                        objectFit: 'contain', 
-                                                        boxShadow: '0 1px 3px rgba(0,0,0,0.08)', 
-                                                        border: 'none' 
-                                                    }} 
-                                                />
-                                            ) : (
+                                          {attachment.previewUrl && attachment.type.startsWith("image/") ? (
+    <img
+        src={attachment.previewUrl}
+        alt={`Archivo adjunto: ${attachment.name}`}
+        onLoad={() => {
+            // Esperar un pequeño delay para asegurar el render completo
+            setTimeout(() => {
+                scrollIntoView();
+            }, 100);
+        }}
+        style={{
+            maxWidth: "100%",
+            width: "100%",
+            height: "auto",
+            display: "block",
+            borderRadius: "0.4rem",
+            objectFit: "contain",
+            boxShadow: "0 1px 3px rgba(0,0,0,0.08)",
+            border: "none",
+        }}
+    />
+) : (
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexGrow: 1, fontSize: '0.9rem' }}>
                                                     <Paperclip size={24} color={primaryColor} /> 
                                                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>

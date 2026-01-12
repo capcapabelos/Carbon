@@ -1,16 +1,20 @@
 /* --- CONTENEDOR PRINCIPAL (VENTANA) --- */
 .consoleContainer {
   width: 100%;
-  max-width: 100%; /* Se adapta al contenedor padre */
+  max-width: 100%;
   margin: 0.5rem 0;
-  border-radius: var(--radius); /* Usa tu variable global (12px) */
+  border-radius: var(--radius);
   overflow: hidden;
-  font-family: 'SF Mono', 'Menlo', 'Monaco', 'Courier New', monospace; /* Tipografía Apple-like */
-  font-size: 0.8rem;
-  line-height: 1.5;
-  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
   
-  /* El borde se define por tema abajo para sutileza */
+  /* CAMBIO AQUÍ: Fuente Sans-Serif estilo Apple */
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  
+  /* Ajuste de legibilidad para fuentes Sans */
+  font-size: 0.85rem; /* Un pelín más grande para mejor lectura */
+  letter-spacing: -0.01em; /* El toque clásico de Apple es un tracking ligeramente cerrado */
+  line-height: 1.6;
+  
+  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
   border: 1px solid transparent; 
 }
 
@@ -182,7 +186,8 @@
 .textContainer {
   flex: 1;
   word-break: break-word;
-  white-space: pre-wrap; /* Mantiene formato si es necesario */
+  white-space: pre-wrap;
+  font-weight: 450; /* Un peso intermedio entre normal y medium se ve muy premium en pantallas Retina */
 }
 
 .timestamp {

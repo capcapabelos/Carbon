@@ -35,6 +35,7 @@
     "redis:clean-safe": "dotenv -e .env.local -- tsx scripts/flush-completed-jobs.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.71.2",
     "@bull-board/api": "^6.14.0",
     "@bull-board/express": "^6.14.0",
     "@clerk/backend": "^2.0.0",
@@ -121,8 +122,7 @@
     "three": "^0.175.0",
     "turndown": "^7.2.2",
     "uuid": "^11.1.0",
-    "xlsx": "^0.18.5",
-    "zod": "^4.3.5"
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@svgr/webpack": "^8.1.0",
