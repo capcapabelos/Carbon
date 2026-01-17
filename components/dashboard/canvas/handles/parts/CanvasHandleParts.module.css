@@ -1,0 +1,251 @@
+/* components/dashboard/canvas/handles/parts/CanvasHandleParts.module.css */
+/* Estilos compartidos para las partes de handles */
+
+/* ============================================================================
+   DOT (Círculo para Main handles)
+   ============================================================================ */
+
+.dot {
+  /* Variables locales */
+  --handle-dot-size: 10px;
+  --handle-dot-border: 2px;
+  --handle-fill-color: #ffffff;
+  --handle-border-color: hsl(0, 0%, 68%);
+  --handle-transition: all 0.15s ease;
+
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  transition: var(--handle-transition);
+  z-index: 2;
+}
+
+.dot.small {
+  width: 8px;
+  height: 8px;
+}
+
+.dot.medium {
+  width: var(--handle-dot-size);
+  height: var(--handle-dot-size);
+}
+
+.dot.large {
+  width: 14px;
+  height: 14px;
+}
+
+.dotInner {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  border: var(--handle-dot-border) solid var(--handle-border-color);
+  background: var(--handle-fill-color);
+  transition: var(--handle-transition);
+}
+
+/* Hover state */
+.dot:hover .dotInner {
+  border-color: var(--primary, #ff6d5a);
+  transform: scale(1.2);
+}
+
+/* Source (output) style */
+.dot.source .dotInner {
+  cursor: crosshair;
+}
+
+/* Target (input) style */
+.dot.target .dotInner {
+  cursor: default;
+}
+
+/* ============================================================================
+   DIAMOND (Diamante para Non-Main handles - AI)
+   ============================================================================ */
+
+.diamond {
+  /* Variables locales */
+  --handle-diamond-size: 10px;
+  --handle-dot-border: 2px;
+  --handle-fill-color: #ffffff;
+  --handle-border-color: hsl(0, 0%, 68%);
+  --handle-transition: all 0.15s ease;
+
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: var(--handle-transition);
+  z-index: 2;
+}
+
+.diamond.small {
+  width: 8px;
+  height: 8px;
+}
+
+.diamond.medium {
+  width: var(--handle-diamond-size);
+  height: var(--handle-diamond-size);
+}
+
+.diamond.large {
+  width: 14px;
+  height: 14px;
+}
+
+.diamondInner {
+  width: 100%;
+  height: 100%;
+  border: var(--handle-dot-border) solid var(--handle-border-color);
+  background: var(--handle-fill-color);
+  transform: rotate(45deg);
+  transition: var(--handle-transition);
+}
+
+/* Hover state */
+.diamond:hover .diamondInner {
+  border-color: var(--primary, #ff6d5a);
+  transform: rotate(45deg) scale(1.2);
+}
+
+/* Source (output) style */
+.diamond.source .diamondInner {
+  cursor: crosshair;
+}
+
+/* ============================================================================
+   PLUS (Botón + para añadir conexiones)
+   ============================================================================ */
+
+.plusContainer {
+  /* Variables locales */
+  --handle-plus-size: 20px;
+  --handle-transition: all 0.15s ease;
+  --plus-default-color: #333;
+  --plus-success-color: #10b981;
+  --plus-secondary-color: #666;
+  --plus-line-color: #e5e7eb;
+
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  z-index: 3;
+}
+
+/* Posiciones */
+.plus-right {
+  flex-direction: row;
+  left: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.plus-left {
+  flex-direction: row-reverse;
+  right: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.plus-bottom {
+  flex-direction: column;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.plus-top {
+  flex-direction: column-reverse;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* Línea conectora */
+.plusLine {
+  background: var(--plus-line-color);
+  flex-shrink: 0;
+}
+
+.plus-success .plusLine {
+  background: var(--plus-success-color);
+  opacity: 0.4;
+}
+
+/* Botón circular */
+.plusButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--handle-plus-size);
+  height: var(--handle-plus-size);
+  border-radius: 50%;
+  border: 2px solid var(--plus-line-color);
+  background: #ffffff;
+  color: var(--plus-default-color);
+  cursor: pointer;
+  transition: var(--handle-transition);
+  flex-shrink: 0;
+}
+
+.plusButton:hover {
+  border-color: var(--primary, #ff6d5a);
+  color: var(--primary, #ff6d5a);
+  transform: scale(1.1);
+}
+
+.plusButton:active {
+  transform: scale(0.95);
+}
+
+/* Tipos de plus */
+.plus-success .plusButton {
+  border-color: var(--plus-success-color);
+  color: var(--plus-success-color);
+}
+
+.plus-success .plusButton:hover {
+  background: var(--plus-success-color);
+  color: white;
+}
+
+.plus-secondary .plusButton {
+  border-color: var(--plus-secondary-color);
+  color: var(--plus-secondary-color);
+  width: 16px;
+  height: 16px;
+}
+
+.plus-secondary .plusButton:hover {
+  border-color: var(--primary, #ff6d5a);
+  color: var(--primary, #ff6d5a);
+}
+
+/* ============================================================================
+   DARK MODE
+   ============================================================================ */
+
+:global(body[data-theme='dark']) .dotInner {
+  --handle-fill-color: #1f2937;
+  --handle-border-color: hsl(0, 0%, 50%);
+}
+
+:global(body[data-theme='dark']) .diamondInner {
+  --handle-fill-color: #1f2937;
+  --handle-border-color: hsl(0, 0%, 50%);
+}
+
+:global(body[data-theme='dark']) .plusButton {
+  background: #1f2937;
+  border-color: #4b5563;
+}
+
+:global(body[data-theme='dark']) .plusLine {
+  background: #4b5563;
+}

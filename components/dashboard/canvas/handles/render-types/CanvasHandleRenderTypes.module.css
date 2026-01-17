@@ -1,0 +1,210 @@
+/* components/dashboard/canvas/handles/render-types/CanvasHandleRenderTypes.module.css */
+/* Estilos para los diferentes tipos de render de handles */
+
+/* ============================================================================
+   HANDLE MAIN INPUT
+   ============================================================================ */
+
+.handleMainInput {
+  /* Variables locales */
+  --handle-label-font-size: 10px;
+  --handle-label-color: #6b7280;
+  --handle-label-background: #ffffff;
+  --handle-spacing-xs: 4px;
+  --handle-spacing-sm: 8px;
+  --handle-spacing-md: 12px;
+  --handle-spacing-lg: 16px;
+  --canvas-zoom-compensation-factor: 1;
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+/* ============================================================================
+   HANDLE MAIN OUTPUT
+   ============================================================================ */
+
+.handleMainOutput {
+  /* Variables locales */
+  --handle-label-font-size: 10px;
+  --handle-label-color: #6b7280;
+  --handle-label-background: #ffffff;
+  --handle-rundata-font-size: 12px;
+  --handle-spacing-xs: 4px;
+  --handle-spacing-sm: 8px;
+  --handle-spacing-md: 12px;
+  --handle-spacing-lg: 16px;
+  --canvas-zoom-compensation-factor: 1;
+
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.handleMainOutput.connected .labelRight {
+  max-width: 96px;
+}
+
+/* ============================================================================
+   HANDLE NON-MAIN INPUT
+   ============================================================================ */
+
+.handleNonMainInput {
+  /* Variables locales */
+  --handle-label-font-size: 10px;
+  --handle-label-color: #6b7280;
+  --handle-label-background: #ffffff;
+  --handle-spacing-lg: 16px;
+  --canvas-zoom-compensation-factor: 1;
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+/* ============================================================================
+   HANDLE NON-MAIN OUTPUT
+   ============================================================================ */
+
+.handleNonMainOutput {
+  /* Variables locales */
+  --handle-label-font-size: 10px;
+  --handle-label-color: #6b7280;
+  --handle-label-background: #ffffff;
+  --handle-spacing-lg: 16px;
+  --canvas-zoom-compensation-factor: 1;
+
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+/* ============================================================================
+   LABELS
+   ============================================================================ */
+
+/* Label común */
+.labelLeft,
+.labelRight,
+.labelTop,
+.labelBottom {
+  position: absolute;
+  font-size: var(--handle-label-font-size, 10px);
+  color: var(--handle-label-color, #6b7280);
+  background: var(--handle-label-background, #ffffff);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  z-index: 1;
+  pointer-events: none;
+  transform-origin: center;
+}
+
+/* Label a la izquierda (Main Input) */
+.labelLeft {
+  top: 50%;
+  right: calc(100% + 4px);
+  transform: translateY(-50%) scale(var(--canvas-zoom-compensation-factor, 1));
+  text-align: right;
+}
+
+/* Label a la derecha (Main Output) */
+.labelRight {
+  top: 50%;
+  left: 12px;
+  transform: translateY(-50%) scale(var(--canvas-zoom-compensation-factor, 1));
+  transform-origin: center left;
+  max-width: calc(100% - 12px - 24px);
+}
+
+/* Label arriba (Non-Main Output) */
+.labelTop {
+  bottom: calc(100% + 16px);
+  left: 50%;
+  transform: translateX(-50%) scale(var(--canvas-zoom-compensation-factor, 1));
+  text-align: center;
+}
+
+/* Label abajo (Non-Main Input) */
+.labelBottom {
+  top: calc(100% + 16px);
+  left: 50%;
+  transform: translateX(-50%) scale(var(--canvas-zoom-compensation-factor, 1));
+  text-align: center;
+}
+
+/* Run data label (Main Output) */
+.runDataLabel {
+  position: absolute;
+  top: 50%;
+  left: calc(50% * var(--canvas-zoom-compensation-factor, 1));
+  transform: translateX(-50%) translateY(-50%) scale(var(--canvas-zoom-compensation-factor, 1)) translateY(-100%);
+  font-size: 12px;
+  color: #111827;
+  white-space: nowrap;
+  z-index: 1;
+}
+
+/* Required mark */
+.requiredMark {
+  color: var(--color-danger, #ef4444);
+  margin-left: 2px;
+}
+
+.required .labelLeft::after,
+.required .labelRight::after,
+.required .labelTop::after,
+.required .labelBottom::after {
+  content: '*';
+  color: var(--color-danger, #ef4444);
+}
+
+/* ============================================================================
+   DARK MODE
+   ============================================================================ */
+
+:global(body[data-theme='dark']) .labelLeft,
+:global(body[data-theme='dark']) .labelRight,
+:global(body[data-theme='dark']) .labelTop,
+:global(body[data-theme='dark']) .labelBottom {
+  background: #1f2937;
+  color: #9ca3af;
+}
+
+:global(body[data-theme='dark']) .runDataLabel {
+  color: #f3f4f6;
+}
+
+/* ============================================================================
+   CONNECTED STATE
+   ============================================================================ */
+
+.connected {
+  /* Estilos específicos para handles conectados */
+}
+
+/* ============================================================================
+   ANIMATIONS
+   ============================================================================ */
+
+@keyframes handlePulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.1);
+  }
+}
+
+.connecting {
+  animation: handlePulse 1s ease-in-out infinite;
+}

@@ -96,7 +96,7 @@ select:focus {
 /* Variables por defecto (Light Mode) */
 :root {
   /* Colores Principales */
- --primary: #3b82f6; /* El azul estándar de antes */
+  --primary: #3b82f6; /* El azul estándar de antes */
   --primary-rgb: 59, 130, 246;
   --color-primary-hover: #2563eb;
 
@@ -111,12 +111,18 @@ select:focus {
   --color-text-main: #111111; /* Texto principal del body */
   --text-color-primary: #1a202c; /* Títulos, texto importante */
   --text-color-secondary: #4a5568; /* Texto secundario, descripciones */
+  --text-color-rgb: 26, 32, 44; /* RGB para transparencias */
 
   /* Colores de Fondo */
   --color-background-main: #f8f9fa; /* Fondo principal de la página */
   --card-bg-light: #ffffff; /* Fondo para tarjetas y secciones */
   --input-bg-color: #ffffff; /* Fondo para campos de entrada */
   --color-streak-card-bg: #fdfaf3; /* Fondo fijo para la tarjeta de racha */
+
+  /* Variables RGB para transparencias y glassmorphism */
+  --card-bg-rgb: 255, 255, 255;
+  --border-color-rgb: 0, 0, 0;
+  --bg-dark-rgb: 18, 18, 18;
 
   /* Colores de Calendario de Racha (Duolingo-like) */
   --primary-duo-color: #f57c00; /* Naranja fuego */
@@ -130,6 +136,9 @@ select:focus {
   /* Sombras */
   --shadow-default: 0 6px 15px rgba(0, 0, 0, 0.08); /* Sombra estándar */
   --shadow-hover: 0 10px 25px rgba(0, 0, 0, 0.12); /* Sombra al pasar el ratón */
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.1);
+  --shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.15);
 
   /* Colores CTA (Call To Action) - Light Mode */
   --cta-bg-color: var(--card-bg-light);
@@ -194,6 +203,12 @@ body[data-theme='dark'] {
   --color-text-main: #e0e0e0;
   --text-color-primary: #e2e8f0;
   --text-color-secondary: #a0aec0;
+  --text-color-rgb: 226, 232, 240; /* RGB para transparencias */
+
+  /* Variables RGB para transparencias y glassmorphism */
+  --card-bg-rgb: 45, 51, 72;
+  --border-color-rgb: 255, 255, 255;
+  --bg-dark-rgb: 26, 26, 46;
 
   /* Colores de Fondo en Dark Mode */
   --color-background-main: #1a1a2e; /* Azul marino oscuro */
@@ -215,6 +230,9 @@ body[data-theme='dark'] {
   /* Sombras en Dark Mode */
   --shadow-default: 0 6px 15px rgba(0, 0, 0, 0.3);
   --shadow-hover: 0 10px 25px rgba(0, 0, 0, 0.45);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.5);
 
   /* Colores CTA (Call To Action) - Dark Mode */
   --cta-bg-color: #1f2937;
@@ -229,7 +247,7 @@ body[data-theme='dark'] {
   --scrollbar-thumb-color: #555;
   --scrollbar-thumb-hover-color: #777;
 
- --primary: #9d7dfd; /* El morado que te gusta para el modo oscuro */
+  --primary: #9d7dfd; /* El morado que te gusta para el modo oscuro */
   --primary-rgb: 157, 125, 253;
   --color-primary-hover: #8e6ee8;
 
@@ -263,6 +281,9 @@ body[data-theme='dark'] {
     --border-color-dark: black;
     --shadow-default: none; /* Eliminar sombras para mayor contraste */
     --shadow-hover: none;
+    --shadow-sm: none;
+    --shadow-md: none;
+    --shadow-lg: none;
     --cta-bg-color: white;
     --cta-text-color: black;
     --cta-highlight-color: #0000ff;
@@ -288,6 +309,9 @@ body[data-theme='dark'] {
     --border-color-dark: white;
     --shadow-default: none;
     --shadow-hover: none;
+    --shadow-sm: none;
+    --shadow-md: none;
+    --shadow-lg: none;
     --cta-bg-color: black;
     --cta-text-color: white;
     --cta-highlight-color: #00ffff;
@@ -316,14 +340,6 @@ body[data-theme='dark'] {
 }
 
 /* === 7. Animaciones Globales (si son reutilizables y muy genéricas) === */
-/*
-   La animación de máscara de streaming es bastante específica y podría vivir
-   en un archivo de componente o de utilidades de animación si solo se usa en
-   uno o dos lugares. Sin embargo, si consideras que es "globalmente" útil,
-   puede permanecer aquí.
-   Para un "global básico", podríamos eliminarla si es la única animación compleja.
-   La mantengo aquí tal cual la tenías, ya que es funcional.
-*/
 @keyframes streamingTextReveal {
   0% {
     mask-position: 0% 0;

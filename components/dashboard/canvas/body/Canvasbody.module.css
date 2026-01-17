@@ -1,0 +1,519 @@
+/* components/dashboard/canvas/body/CanvasBody.module.css */
+/* Canvas principal - Con Drag & Drop desde paleta */
+
+.canvasBody {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-primary);
+}
+
+.darkMode {
+  --edge-color: #4b5563;
+  --edge-color-selected: #818cf8;
+  --edge-color-hover: #818cf8;
+  --connection-line-color: #818cf8;
+}
+
+/* ===== TOOLBAR ===== */
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+  z-index: 10;
+}
+
+.toolbarLeft,
+.toolbarRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolBtn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.toolBtn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--primary);
+}
+
+.toolBtn.active {
+  background: var(--primary-light);
+  color: var(--primary);
+  border-color: var(--primary);
+}
+
+.executeBtn {
+  background: var(--primary);
+  color: white;
+  border-color: var(--primary);
+}
+
+.executeBtn:hover {
+  background: var(--primary-dark);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(var(--primary-rgb), 0.3);
+}
+
+/* ===== PENDING CONNECTION INDICATOR ===== */
+.pendingIndicator {
+  position: absolute;
+  top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--primary-light, #fef3c7);
+  border: 1px solid var(--primary, #f59e0b);
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--primary-dark, #92400e);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  z-index: 100;
+}
+
+.pendingIcon {
+  font-size: 16px;
+  animation: pulse 1.5s ease-in-out infinite;
+}
+
+.pendingCancel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 4px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: var(--primary-dark, #92400e);
+  cursor: pointer;
+  opacity: 0.7;
+  transition: all 0.2s ease;
+}
+
+.pendingCancel:hover {
+  opacity: 1;
+  background: rgba(0, 0, 0, 0.1);
+}
+
+/* ===== EDGE SELECTED INDICATOR ===== */
+.edgeSelectedIndicator {
+  position: absolute;
+  top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px 8px 16px;
+  background: var(--bg-secondary, #ffffff);
+  border: 1px solid var(--primary, #6366f1);
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  z-index: 100;
+}
+
+.deleteEdgeBtn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  background: #fee2e2;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #dc2626;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.deleteEdgeBtn:hover {
+  background: #fecaca;
+  border-color: #f87171;
+}
+
+/* ===== EDGE CONTEXT MENU ===== */
+.edgeContextMenu {
+  position: fixed;
+  min-width: 180px;
+  background: var(--bg-secondary, #ffffff);
+  border: 1px solid var(--border-color, #e5e7eb);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  padding: 4px;
+  z-index: 1000;
+}
+
+.edgeContextMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  font-size: 13px;
+  color: #dc2626;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  text-align: left;
+}
+
+.edgeContextMenuItem:hover {
+  background: #fee2e2;
+}
+
+.edgeContextMenuItem .shortcut {
+  margin-left: auto;
+  font-size: 11px;
+  color: #9ca3af;
+  font-weight: 500;
+}
+
+.contextMenuOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.7;
+    transform: scale(1.1);
+  }
+}
+
+/* ===== CANVAS LAYOUT ===== */
+.canvasLayout {
+  flex: 1;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+
+/* ===== NODE PALETTE ===== */
+.nodePalette {
+  width: 280px;
+  background: var(--bg-secondary);
+  border-right: 1px solid var(--border-color);
+  flex-shrink: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  z-index: 5;
+}
+
+/* ===== CANVAS AREA ===== */
+.canvasArea {
+  flex: 1;
+  position: relative;
+  background: var(--bg-primary);
+  --edge-color: #b1b1b7;
+  --edge-color-selected: #6366f1;
+  --edge-color-hover: #6366f1;
+  --edge-color-error: #ef4444;
+  --edge-color-running: #3b82f6;
+  --edge-color-success: #10b981;
+  --edge-color-ai: #8b5cf6;
+  transition: background-color 0.2s ease;
+}
+
+/* ===== DRAG OVER STATE - Apple-style subtle feedback ===== */
+.canvasArea.dragOver {
+  background: rgba(99, 102, 241, 0.02);
+}
+
+/* Borde sutil animado al estilo Apple */
+.canvasArea.dragOver::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 0;
+  pointer-events: none;
+  z-index: 10;
+  box-shadow: inset 0 0 0 2px rgba(99, 102, 241, 0.15);
+  animation: subtlePulse 2s ease-in-out infinite;
+}
+
+@keyframes subtlePulse {
+  0%, 100% {
+    box-shadow: inset 0 0 0 2px rgba(99, 102, 241, 0.1);
+  }
+  50% {
+    box-shadow: inset 0 0 0 2px rgba(99, 102, 241, 0.25);
+  }
+}
+
+/* ===== REACTFLOW OVERRIDES ===== */
+.canvasArea :global(.react-flow__background) {
+  background-color: var(--bg-primary);
+}
+
+.canvasArea :global(.react-flow__controls) {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.canvasArea :global(.react-flow__controls-button) {
+  background: var(--bg-tertiary);
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+
+.canvasArea :global(.react-flow__controls-button:hover) {
+  background: var(--bg-hover);
+}
+
+.canvasArea :global(.react-flow__minimap) {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+
+.canvasArea :global(.react-flow__connection-line) {
+  stroke: var(--primary, #6366f1);
+  stroke-width: 2;
+  fill: none;
+}
+
+.canvasArea :global(.react-flow__edgelabel-renderer) {
+  pointer-events: none;
+}
+
+.canvasArea :global(.react-flow__edgelabel-renderer) > div {
+  pointer-events: all;
+}
+
+.canvasArea :global(.react-flow__edge) {
+  cursor: pointer;
+}
+
+.canvasArea :global(.react-flow__edge:hover) :global(.react-flow__edge-path) {
+  stroke: var(--edge-color-hover, #6366f1);
+  stroke-width: 3;
+}
+
+.canvasArea :global(.react-flow__edge.selected) :global(.react-flow__edge-path) {
+  stroke: var(--edge-color-selected, #6366f1);
+  stroke-width: 3;
+}
+
+/* ===== PROPERTIES PANEL ===== */
+.propertiesPanel {
+  width: 320px;
+  background: var(--bg-secondary);
+  border-left: 1px solid var(--border-color);
+  flex-shrink: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  z-index: 5;
+}
+
+.propertiesHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.propertiesHeader h3 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.propertiesHeader button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.propertiesHeader button:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.propertiesContent {
+  flex: 1;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.propertiesContent p {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin: 0 0 12px 0;
+}
+
+/* ===== RESPONSIVE ===== */
+@media (max-width: 1200px) {
+  .nodePalette {
+    width: 240px;
+  }
+  .propertiesPanel {
+    width: 280px;
+  }
+}
+
+@media (max-width: 768px) {
+  .toolbar {
+    padding: 8px 12px;
+  }
+  .toolBtn span {
+    display: none;
+  }
+  .nodePalette {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 10;
+    box-shadow: 2px 0 12px rgba(0, 0, 0, 0.1);
+  }
+  .propertiesPanel {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 10;
+    box-shadow: -2px 0 12px rgba(0, 0, 0, 0.1);
+  }
+  .pendingIndicator,
+  .edgeSelectedIndicator {
+    top: 60px;
+    padding: 8px 12px;
+    font-size: 12px;
+  }
+}
+
+/* ===== DARK MODE ===== */
+.darkMode .canvasArea {
+  --edge-color: #4b5563;
+  --edge-color-selected: #818cf8;
+  --edge-color-hover: #818cf8;
+  --edge-color-error: #f87171;
+  --edge-color-running: #60a5fa;
+  --edge-color-success: #34d399;
+  --edge-color-ai: #a78bfa;
+}
+
+.darkMode .canvasArea.dragOver {
+  background: rgba(129, 140, 248, 0.03);
+}
+
+.darkMode .canvasArea.dragOver::before {
+  box-shadow: inset 0 0 0 2px rgba(129, 140, 248, 0.15);
+}
+
+@keyframes subtlePulseDark {
+  0%, 100% {
+    box-shadow: inset 0 0 0 2px rgba(129, 140, 248, 0.1);
+  }
+  50% {
+    box-shadow: inset 0 0 0 2px rgba(129, 140, 248, 0.3);
+  }
+}
+
+.darkMode .canvasArea.dragOver::before {
+  animation: subtlePulseDark 2s ease-in-out infinite;
+}
+
+.darkMode .pendingIndicator {
+  background: #1f2937;
+  border-color: #4b5563;
+  color: #e5e7eb;
+}
+
+.darkMode .pendingCancel {
+  color: #9ca3af;
+}
+
+.darkMode .pendingCancel:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.darkMode .edgeSelectedIndicator {
+  background: #1f2937;
+  border-color: #818cf8;
+  color: #e5e7eb;
+}
+
+.darkMode .deleteEdgeBtn {
+  background: #450a0a;
+  border-color: #7f1d1d;
+  color: #f87171;
+}
+
+.darkMode .deleteEdgeBtn:hover {
+  background: #7f1d1d;
+}
+
+.darkMode .edgeContextMenu {
+  background: #1f2937;
+  border-color: #374151;
+}
+
+.darkMode .edgeContextMenuItem {
+  color: #f87171;
+}
+
+.darkMode .edgeContextMenuItem:hover {
+  background: #450a0a;
+}
+
+.darkMode .edgeContextMenuItem .shortcut {
+  color: #6b7280;
+}
+
+:global(body[data-theme='dark']) .canvasArea {
+  --edge-color: #4b5563;
+  --edge-color-selected: #818cf8;
+  --edge-color-hover: #818cf8;
+}

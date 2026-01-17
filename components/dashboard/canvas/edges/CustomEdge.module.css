@@ -1,0 +1,260 @@
+/* components/dashboard/canvas/edges/CustomEdge.module.css */
+/* Estilos para el componente de edge personalizado */
+
+/* ===== EDGE PATH STYLES ===== */
+
+.customEdge {
+  stroke: var(--edge-color, #b1b1b7);
+  stroke-width: 2;
+  fill: none;
+  transition: stroke 0.2s ease, stroke-width 0.2s ease;
+}
+
+/* Estado seleccionado */
+.customEdge.selected {
+  stroke: var(--edge-color-selected, #6366f1);
+  stroke-width: 2.5;
+}
+
+/* Estado de error */
+.customEdge.error {
+  stroke: var(--edge-color-error, #ef4444);
+  stroke-dasharray: 5 3;
+}
+
+/* Estado running (animación de flujo) */
+.customEdge.running {
+  stroke: var(--edge-color-running, #3b82f6);
+  stroke-dasharray: 10 5;
+  animation: flowAnimation 1s linear infinite;
+}
+
+/* Estado success */
+.customEdge.success {
+  stroke: var(--edge-color-success, #10b981);
+}
+
+/* Conexión backwards */
+.customEdge.backwards {
+  stroke-dasharray: 4 2;
+  opacity: 0.8;
+}
+
+/* Conexión non-main (AI types) */
+.customEdge.nonMain {
+  stroke: var(--edge-color-ai, #8b5cf6);
+  stroke-width: 1.5;
+}
+
+/* Edge animado */
+.customEdge.animated {
+  stroke-dasharray: 5;
+  animation: flowAnimation 0.5s linear infinite;
+}
+
+/* ===== INTERACTION PATH ===== */
+
+.interactionPath {
+  cursor: pointer;
+  pointer-events: stroke;
+}
+
+.interactionPath:hover + .customEdge,
+.customEdge:hover {
+  stroke: var(--edge-color-hover, #6366f1);
+  stroke-width: 2.5;
+}
+
+/* ===== LABEL CONTAINER ===== */
+
+.labelContainer {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: all;
+  z-index: 10;
+}
+
+/* ===== LABEL ===== */
+
+.label {
+  background: var(--label-bg, #ffffff);
+  color: var(--label-color, #374151);
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  border: 1px solid var(--label-border, #e5e7eb);
+}
+
+/* ===== ITEM BADGE ===== */
+
+.itemBadge {
+  background: var(--badge-bg, #f3f4f6);
+  color: var(--badge-color, #6b7280);
+  padding: 2px 6px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 600;
+  min-width: 18px;
+  text-align: center;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  border: 1px solid var(--badge-border, #e5e7eb);
+}
+
+.itemBadge.success {
+  background: var(--badge-bg-success, #d1fae5);
+  color: var(--badge-color-success, #059669);
+  border-color: var(--badge-border-success, #a7f3d0);
+}
+
+/* ===== DELETE BUTTON ===== */
+
+.deleteButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--delete-bg, #fee2e2);
+  color: var(--delete-color, #dc2626);
+  border: 1px solid var(--delete-border, #fecaca);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s ease, transform 0.2s ease, background 0.2s ease;
+  transform: scale(0.8);
+}
+
+.labelContainer:hover .deleteButton,
+.deleteButton:focus {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.deleteButton:hover {
+  background: var(--delete-bg-hover, #fecaca);
+  transform: scale(1.1);
+}
+
+.deleteButton:active {
+  transform: scale(0.95);
+}
+
+/* ===== RUNNING INDICATOR ===== */
+
+.runningIndicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--spinner-track, #e5e7eb);
+  border-top-color: var(--spinner-color, #3b82f6);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+/* ===== ERROR INDICATOR ===== */
+
+.errorIndicator {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  background: var(--error-bg, #fee2e2);
+  color: var(--error-color, #dc2626);
+  border-radius: 50%;
+  border: 1px solid var(--error-border, #fecaca);
+  pointer-events: none;
+  animation: pulse 2s ease-in-out infinite;
+}
+
+/* ===== ANIMATIONS ===== */
+
+@keyframes flowAnimation {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -15;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  50% {
+    opacity: 0.7;
+    transform: translate(-50%, -50%) scale(1.1);
+  }
+}
+
+/* ===== DARK MODE ===== */
+
+:global(.dark) .customEdge,
+:global([data-theme="dark"]) .customEdge {
+  --edge-color: #4b5563;
+  --edge-color-selected: #818cf8;
+  --edge-color-hover: #818cf8;
+  --edge-color-error: #f87171;
+  --edge-color-running: #60a5fa;
+  --edge-color-success: #34d399;
+  --edge-color-ai: #a78bfa;
+}
+
+:global(.dark) .label,
+:global([data-theme="dark"]) .label {
+  --label-bg: #1f2937;
+  --label-color: #e5e7eb;
+  --label-border: #374151;
+}
+
+:global(.dark) .itemBadge,
+:global([data-theme="dark"]) .itemBadge {
+  --badge-bg: #374151;
+  --badge-color: #9ca3af;
+  --badge-border: #4b5563;
+  --badge-bg-success: #064e3b;
+  --badge-color-success: #34d399;
+  --badge-border-success: #065f46;
+}
+
+:global(.dark) .deleteButton,
+:global([data-theme="dark"]) .deleteButton {
+  --delete-bg: #450a0a;
+  --delete-color: #f87171;
+  --delete-border: #7f1d1d;
+  --delete-bg-hover: #7f1d1d;
+}
+
+:global(.dark) .spinner,
+:global([data-theme="dark"]) .spinner {
+  --spinner-track: #374151;
+  --spinner-color: #60a5fa;
+}
+
+:global(.dark) .errorIndicator,
+:global([data-theme="dark"]) .errorIndicator {
+  --error-bg: #450a0a;
+  --error-color: #f87171;
+  --error-border: #7f1d1d;
+}

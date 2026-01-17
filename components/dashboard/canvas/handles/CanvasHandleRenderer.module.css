@@ -1,0 +1,76 @@
+/* components/dashboard/canvas/handles/CanvasHandleRenderer.module.css */
+/* Estilos para el renderizador principal de handles */
+
+/* ============================================================================
+   HANDLE BASE (el elemento interactivo de ReactFlow)
+   ============================================================================ */
+
+.handle {
+  /* El handle real de ReactFlow - debe ser visible para interacción */
+  width: 12px !important;
+  height: 12px !important;
+  background: #e5e7eb !important;
+  border: 2px solid #fff !important;
+  border-radius: 50% !important;
+  cursor: crosshair;
+  z-index: 10;
+}
+
+.handle:hover {
+  background: var(--primary, #3b82f6) !important;
+  transform: scale(1.2);
+}
+
+/* ============================================================================
+   RENDER TYPE CONTAINER (elementos visuales)
+   ============================================================================ */
+
+.renderType {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 5;
+}
+
+/* Posiciones relativas al nodo */
+.renderType.left {
+  right: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  padding-right: 4px;
+}
+
+.renderType.right {
+  left: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  padding-left: 4px;
+}
+
+.renderType.top {
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding-bottom: 4px;
+}
+
+.renderType.bottom {
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding-top: 4px;
+}
+
+/* ============================================================================
+   DARK MODE
+   ============================================================================ */
+
+:global(body[data-theme='dark']) .handle {
+  background: #4b5563 !important;
+  border-color: #1f2937 !important;
+}
+
+:global(body[data-theme='dark']) .handle:hover {
+  background: var(--primary, #9d7dfd) !important;
+}

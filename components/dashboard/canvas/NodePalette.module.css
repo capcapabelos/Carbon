@@ -1,0 +1,351 @@
+/* components/dashboard/canvas/NodePalette.module.css */
+/* Estilos de la paleta de nodos con drag & drop */
+
+.palette {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg-secondary);
+  overflow: hidden;
+}
+
+/* ===== HEADER ===== */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+}
+
+.title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  border-radius: 10px;
+}
+
+/* ===== SEARCH ===== */
+.searchWrapper {
+  position: relative;
+  padding: 12px 16px;
+  flex-shrink: 0;
+}
+
+.searchIcon {
+  position: absolute;
+  left: 28px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+.searchInput {
+  width: 100%;
+  padding: 10px 12px 10px 36px;
+  font-size: 13px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.searchInput::placeholder {
+  color: var(--text-tertiary);
+}
+
+.searchInput:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.1);
+}
+
+/* ===== DRAG HINT ===== */
+.dragHint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  background: var(--bg-tertiary);
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+}
+
+.dragHint svg {
+  opacity: 0.6;
+}
+
+/* ===== NODE LIST ===== */
+.nodeList {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+
+/* ===== CATEGORY ===== */
+.category {
+  margin-bottom: 4px;
+}
+
+.categoryHeader {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 10px 16px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.categoryHeader:hover {
+  background: var(--bg-hover);
+}
+
+.chevron {
+  color: var(--text-tertiary);
+  transition: transform 0.2s ease;
+  flex-shrink: 0;
+}
+
+.chevron.expanded {
+  transform: rotate(90deg);
+}
+
+.categoryLabel {
+  flex: 1;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-align: left;
+  margin-left: 4px;
+}
+
+.categoryCount {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  background: var(--bg-tertiary);
+  padding: 2px 6px;
+  border-radius: 8px;
+}
+
+/* ===== CATEGORY NODES ===== */
+.categoryNodes {
+  padding: 4px 8px 8px;
+}
+
+/* ===== NODE ITEM ===== */
+.nodeItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 4px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  cursor: grab;
+  transition: all 0.2s ease;
+  position: relative;
+  user-select: none;
+}
+
+.nodeItem:hover {
+  border-color: var(--primary);
+  background: var(--bg-hover);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.nodeItem:active {
+  cursor: grabbing;
+}
+
+/* Drag handle */
+.dragHandle {
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-tertiary);
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.nodeItem:hover .dragHandle {
+  opacity: 0.5;
+}
+
+/* Dragging state */
+.nodeItem.dragging {
+  opacity: 0.5;
+  border-color: var(--primary);
+  background: var(--primary-light);
+  box-shadow: 0 4px 12px rgba(var(--primary-rgb), 0.2);
+}
+
+.nodeItemIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  background: var(--bg-tertiary);
+  border-radius: 8px;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.nodeItemContent {
+  flex: 1;
+  min-width: 0;
+}
+
+.nodeItemName {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nodeItemDescription {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+/* Trigger badge */
+.triggerBadge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  background: #fef3c7;
+  color: #d97706;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+/* ===== EMPTY STATE ===== */
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 20px;
+  color: var(--text-tertiary);
+  gap: 12px;
+}
+
+.emptyState p {
+  margin: 0;
+  font-size: 13px;
+}
+
+/* ===== DRAG GHOST ===== */
+.dragGhost {
+  position: fixed;
+  top: -1000px;
+  left: -1000px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--bg-secondary, #ffffff);
+  border: 2px solid var(--primary, #6366f1);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  z-index: 10000;
+  pointer-events: none;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary, #1f2937);
+}
+
+.dragGhost .ghost-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: var(--primary-light, #eef2ff);
+  border-radius: 6px;
+  color: var(--primary, #6366f1);
+}
+
+/* ===== DARK MODE ===== */
+.dark .palette {
+  --bg-primary: #1f2937;
+  --bg-secondary: #111827;
+  --bg-tertiary: #374151;
+  --bg-hover: #374151;
+  --border-color: #374151;
+  --text-primary: #f9fafb;
+  --text-secondary: #d1d5db;
+  --text-tertiary: #9ca3af;
+}
+
+.dark .nodeItem {
+  background: #1f2937;
+  border-color: #374151;
+}
+
+.dark .nodeItem:hover {
+  background: #374151;
+  border-color: var(--primary);
+}
+
+.dark .nodeItem.dragging {
+  background: rgba(99, 102, 241, 0.1);
+}
+
+.dark .triggerBadge {
+  background: #422006;
+  color: #fbbf24;
+}
+
+.dark .dragGhost {
+  background: #1f2937;
+  color: #f9fafb;
+}
+
+.dark .dragGhost .ghost-icon {
+  background: rgba(99, 102, 241, 0.2);
+}
+
+/* ===== SCROLLBAR ===== */
+.nodeList::-webkit-scrollbar {
+  width: 6px;
+}
+
+.nodeList::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.nodeList::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: 3px;
+}
+
+.nodeList::-webkit-scrollbar-thumb:hover {
+  background: var(--text-tertiary);
+}

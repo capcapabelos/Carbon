@@ -1,0 +1,203 @@
+/* components/dashboard/canvas/ContextMenu/ContextMenu.module.css */
+/* Estilos del menú contextual - Inspirado en n8n */
+
+.contextMenu {
+  min-width: 200px;
+  max-width: 280px;
+  background: var(--canvas-menu-bg, #ffffff);
+  border: 1px solid var(--canvas-menu-border, rgba(0, 0, 0, 0.08));
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.04),
+    0 4px 8px rgba(0, 0, 0, 0.08),
+    0 12px 24px rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+  backdrop-filter: blur(8px);
+}
+
+.menuContent {
+  padding: 6px;
+}
+
+/* ===== MENU ITEM ===== */
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--canvas-menu-text, #1a1a2e);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  text-align: left;
+  outline: none;
+}
+
+.menuItem:hover:not(.disabled) {
+  background: var(--canvas-menu-hover, #f5f5f7);
+}
+
+.menuItem:active:not(.disabled) {
+  background: var(--canvas-menu-active, #ebebed);
+  transform: scale(0.98);
+}
+
+.menuItem:focus-visible {
+  box-shadow: 0 0 0 2px var(--canvas-primary, #6366f1);
+}
+
+/* Disabled state */
+.menuItem.disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Danger state (delete, etc) */
+.menuItem.danger {
+  color: var(--canvas-danger, #ef4444);
+}
+
+.menuItem.danger:hover:not(.disabled) {
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.menuItem.danger .menuItemIcon {
+  color: var(--canvas-danger, #ef4444);
+}
+
+/* ===== ICON ===== */
+
+.menuItemIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: var(--canvas-menu-icon, #6b7280);
+  flex-shrink: 0;
+  transition: color 0.15s ease;
+}
+
+.menuItem:hover:not(.disabled) .menuItemIcon {
+  color: var(--canvas-primary, #6366f1);
+}
+
+/* ===== LABEL ===== */
+
+.menuItemLabel {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ===== SHORTCUT ===== */
+
+.menuItemShortcut {
+  font-size: 11px;
+  font-weight: 500;
+  font-family: ui-monospace, 'SF Mono', 'Menlo', monospace;
+  color: var(--canvas-menu-shortcut, #9ca3af);
+  padding: 2px 6px;
+  background: var(--canvas-menu-shortcut-bg, #f3f4f6);
+  border-radius: 4px;
+  flex-shrink: 0;
+  letter-spacing: 0.02em;
+}
+
+/* ===== DIVIDER ===== */
+
+.divider {
+  height: 1px;
+  background: var(--canvas-menu-divider, #e5e7eb);
+  margin: 6px 8px;
+}
+
+/* ===== DARK MODE ===== */
+
+:global(.dark) .contextMenu,
+:global([data-theme="dark"]) .contextMenu {
+  --canvas-menu-bg: #1f2937;
+  --canvas-menu-border: rgba(255, 255, 255, 0.08);
+  --canvas-menu-text: #f3f4f6;
+  --canvas-menu-hover: #374151;
+  --canvas-menu-active: #4b5563;
+  --canvas-menu-icon: #9ca3af;
+  --canvas-menu-shortcut: #6b7280;
+  --canvas-menu-shortcut-bg: #111827;
+  --canvas-menu-divider: #374151;
+}
+
+/* ===== ANIMATIONS ===== */
+
+@keyframes menuSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes menuItemFadeIn {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* ===== RESPONSIVE ===== */
+
+@media (max-width: 640px) {
+  .contextMenu {
+    min-width: 180px;
+    max-width: 240px;
+  }
+
+  .menuItem {
+    padding: 10px 12px;
+    font-size: 14px;
+  }
+
+  .menuItemShortcut {
+    display: none;
+  }
+}
+
+/* ===== HIGH CONTRAST MODE ===== */
+
+@media (prefers-contrast: high) {
+  .contextMenu {
+    border-width: 2px;
+    border-color: currentColor;
+  }
+
+  .menuItem:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+  }
+}
+
+/* ===== REDUCED MOTION ===== */
+
+@media (prefers-reduced-motion: reduce) {
+  .menuItem {
+    transition: none;
+  }
+
+  .menuItem:active:not(.disabled) {
+    transform: none;
+  }
+}

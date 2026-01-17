@@ -166,8 +166,8 @@
   /* 1. Altura mucho mayor para hacer zoom y que ocupen más ancho */
   height: 140%; 
   
-  /* 2. Bottom muy negativo para ocultar las piernas y pies */
-  bottom: -120px; 
+  /* 2. Bottom usando la variable CSS para ajuste individual por tarjeta */
+  bottom: var(--card-image-offset, -120px); 
   
   max-width: none !important; 
   width: auto;
@@ -204,10 +204,10 @@
     border-radius: 24px;
   }
 
-  /* Ajuste específico para móvil */
+  /* Ajuste específico para móvil - usa la misma variable pero con fallback diferente */
   .agentImage {
     height: 125%;   /* Un poco menos zoom en móvil */
-    bottom: -90px;  /* Ajustamos el corte */
+    /* El offset se mantiene desde la variable, pero puedes ajustarlo aquí si necesitas */
   }
   
   .navButton {

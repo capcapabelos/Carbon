@@ -10,7 +10,10 @@ interface FabMenuProps {
   setIsChatOpen: (open: boolean) => void;
   chatMode: 'floating' | 'sidebar';
   setChatMode: (mode: 'floating' | 'sidebar') => void;
+  isCanvasMode: boolean;        // 👈 NUEVA
+  setIsCanvasMode: (mode: boolean) => void;  // 👈 NUEVA
 }
+
 
 export default function FabMenu({
   isChatOpen,

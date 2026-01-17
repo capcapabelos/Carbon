@@ -15,6 +15,7 @@ interface AgentCard {
   gradientStart: string;
   gradientEnd: string;
   imageSrc: string;
+  imageOffset?: string; // Ajuste vertical opcional para la imagen
 }
 
 const cards: AgentCard[] = [
@@ -26,6 +27,7 @@ const cards: AgentCard[] = [
     gradientStart: '#f83600',
     gradientEnd: '#f9d423',
     imageSrc: '/avatars/sofia-image.webp',
+    imageOffset: '-80px', // Subimos la imagen de Sofía (menos negativo = más arriba)
   },
   {
     name: 'echo',
@@ -202,6 +204,7 @@ export default function DashboardHome() {
                     // Variables CSS para los colores de sombras y brillos
                     '--card-gradient-start': card.gradientStart,
                     '--card-gradient-end': card.gradientEnd,
+                    '--card-image-offset': card.imageOffset || '-120px', // Valor por defecto
                   } as React.CSSProperties}
                 >
                   {/* Fondo Gradiente */}

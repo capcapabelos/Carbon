@@ -1,0 +1,86 @@
+/* components/dashboard/canvas/edges/CustomConnectionLine.module.css */
+/* Estilos para la línea de conexión temporal durante el drag */
+
+/* ===== CONNECTION LINE GROUP ===== */
+
+.connectionLineGroup {
+  pointer-events: none;
+}
+
+/* ===== CONNECTION LINE ===== */
+
+.connectionLine {
+  stroke: var(--connection-line-color, #6366f1);
+  stroke-dasharray: 6 3;
+  animation: dash 0.5s linear infinite;
+}
+
+.mainConnection {
+  --connection-line-color: #6366f1;
+}
+
+.aiConnection {
+  --connection-line-color: #8b5cf6;
+  stroke-dasharray: 4 4;
+}
+
+/* ===== CONNECTION DOT ===== */
+
+.connectionDot {
+  fill: var(--connection-line-color, #6366f1);
+  transition: r 0.15s ease;
+  animation: pulse 1s ease-in-out infinite;
+}
+
+/* ===== CONNECTION GLOW ===== */
+
+.connectionGlow {
+  fill: var(--connection-line-color, #6366f1);
+  opacity: 0.2;
+  animation: glowPulse 1s ease-in-out infinite;
+}
+
+/* ===== ANIMATIONS ===== */
+
+@keyframes dash {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -9;
+  }
+}
+
+@keyframes pulse {
+  0%, 100% {
+    r: 6;
+    opacity: 1;
+  }
+  50% {
+    r: 8;
+    opacity: 0.8;
+  }
+}
+
+@keyframes glowPulse {
+  0%, 100% {
+    r: 12;
+    opacity: 0.2;
+  }
+  50% {
+    r: 16;
+    opacity: 0.1;
+  }
+}
+
+/* ===== DARK MODE ===== */
+
+:global(.dark) .connectionLine,
+:global([data-theme="dark"]) .connectionLine {
+  --connection-line-color: #818cf8;
+}
+
+:global(.dark) .aiConnection,
+:global([data-theme="dark"]) .aiConnection {
+  --connection-line-color: #a78bfa;
+}

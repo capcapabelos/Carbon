@@ -1,0 +1,227 @@
+/* components/dashboard/canvas/CanvasControlButtons/CanvasControlButtons.module.css */
+/* Estilos de los controles del canvas - Inspirado en n8n */
+
+.controlsPanel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  z-index: 5;
+}
+
+/* ===== CONTAINER ===== */
+
+.controlsContainer {
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas-controls-bg, #ffffff);
+  border: 1px solid var(--canvas-controls-border, rgba(0, 0, 0, 0.08));
+  border-radius: 12px;
+  padding: 4px;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.04),
+    0 4px 8px rgba(0, 0, 0, 0.06);
+  backdrop-filter: blur(8px);
+}
+
+/* ===== TOOLTIP WRAPPER ===== */
+
+.tooltipWrapper {
+  position: relative;
+}
+
+/* ===== CONTROL BUTTON ===== */
+
+.controlButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  color: var(--canvas-controls-icon, #6b7280);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  outline: none;
+}
+
+.controlButton:hover:not(:disabled) {
+  background: var(--canvas-controls-hover, #f3f4f6);
+  color: var(--canvas-controls-icon-hover, #374151);
+}
+
+.controlButton:active:not(:disabled) {
+  background: var(--canvas-controls-active, #e5e7eb);
+  transform: scale(0.95);
+}
+
+.controlButton:focus-visible {
+  box-shadow: 0 0 0 2px var(--canvas-primary, #6366f1);
+}
+
+.controlButton:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Active state */
+.controlButton.active {
+  background: var(--canvas-primary-light, #eef2ff);
+  color: var(--canvas-primary, #6366f1);
+}
+
+.controlButton.active:hover:not(:disabled) {
+  background: var(--canvas-primary-light-hover, #e0e7ff);
+}
+
+/* ===== TOOLTIP ===== */
+
+.tooltip {
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--canvas-tooltip-bg, #1f2937);
+  color: var(--canvas-tooltip-text, #ffffff);
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 8px;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  transition: all 0.15s ease;
+  pointer-events: none;
+  z-index: 100;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+/* Arrow */
+.tooltip::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 5px solid transparent;
+  border-right-color: var(--canvas-tooltip-bg, #1f2937);
+}
+
+/* Show on hover */
+.tooltipWrapper:hover .tooltip {
+  opacity: 1;
+  visibility: visible;
+}
+
+.tooltipLabel {
+  color: inherit;
+}
+
+.tooltipShortcut {
+  font-size: 11px;
+  font-family: ui-monospace, 'SF Mono', 'Menlo', monospace;
+  color: var(--canvas-tooltip-shortcut, rgba(255, 255, 255, 0.6));
+  padding: 2px 6px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+}
+
+/* ===== ZOOM INDICATOR ===== */
+
+.zoomIndicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 52px;
+  padding: 6px 12px;
+  background: var(--canvas-controls-bg, #ffffff);
+  border: 1px solid var(--canvas-controls-border, rgba(0, 0, 0, 0.08));
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: ui-monospace, 'SF Mono', 'Menlo', monospace;
+  color: var(--canvas-controls-zoom, #6b7280);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  backdrop-filter: blur(8px);
+}
+
+/* ===== DARK MODE ===== */
+
+:global(.dark) .controlsContainer,
+:global([data-theme="dark"]) .controlsContainer {
+  --canvas-controls-bg: rgba(31, 41, 55, 0.9);
+  --canvas-controls-border: rgba(255, 255, 255, 0.08);
+  --canvas-controls-icon: #9ca3af;
+  --canvas-controls-icon-hover: #f3f4f6;
+  --canvas-controls-hover: #374151;
+  --canvas-controls-active: #4b5563;
+}
+
+:global(.dark) .zoomIndicator,
+:global([data-theme="dark"]) .zoomIndicator {
+  background: rgba(31, 41, 55, 0.9);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #9ca3af;
+}
+
+/* ===== RESPONSIVE ===== */
+
+@media (max-width: 768px) {
+  .controlsPanel {
+    flex-direction: row;
+  }
+
+  .controlsContainer {
+    flex-direction: row;
+  }
+
+  /* Tooltip arriba en móvil */
+  .tooltip {
+    left: 50%;
+    top: auto;
+    bottom: calc(100% + 10px);
+    transform: translateX(-50%);
+  }
+
+  .tooltip::before {
+    left: 50%;
+    top: auto;
+    bottom: -5px;
+    transform: translateX(-50%);
+    border: 5px solid transparent;
+    border-top-color: var(--canvas-tooltip-bg, #1f2937);
+    border-right-color: transparent;
+  }
+}
+
+/* ===== REDUCED MOTION ===== */
+
+@media (prefers-reduced-motion: reduce) {
+  .controlButton,
+  .tooltip {
+    transition: none;
+  }
+
+  .controlButton:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+/* ===== HIGH CONTRAST ===== */
+
+@media (prefers-contrast: high) {
+  .controlsContainer,
+  .zoomIndicator {
+    border-width: 2px;
+  }
+
+  .controlButton:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+}
