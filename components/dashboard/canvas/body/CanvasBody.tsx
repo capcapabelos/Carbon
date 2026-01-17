@@ -1,5 +1,5 @@
 // components/dashboard/canvas/body/CanvasBody.tsx
-// Canvas principal con ReactFlow - Drag & Drop desde paleta
+// Canvas principal con ReactFlow - Drag & Drop desde paleta.
 
 'use client';
 
