@@ -7,7 +7,7 @@
     "build": "next build --webpack",
     "start": "next start",
     "lint": "next lint",
-    "workers": "dotenv -e .env.local -- tsx scripts/start-workers.ts",
+    "workers": "tsx scripts/start-workers.ts",
     "bull-board": "dotenv -e .env.local -- tsx scripts/bull-board-server.ts",
     "redis:start": "docker-compose up -d redis",
     "redis:stop": "docker-compose down",
@@ -133,7 +133,8 @@
     "three": "^0.175.0",
     "turndown": "^7.2.2",
     "uuid": "^11.1.0",
-    "xlsx": "^0.18.5"
+    "xlsx": "^0.18.5",
+    "zustand": "^5.0.10"
   },
   "devDependencies": {
     "@svgr/webpack": "^8.1.0",
