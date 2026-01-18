@@ -1,19 +1,18 @@
-# 1. Usamos una imagen ligera de Node.js
-FROM node:18-alpine
+# 1. CAMBIO CLAVE: Usar Node 20 (Requerido por Next.js 16+)
+FROM node:20-alpine
 
 # 2. Directorio de trabajo
 WORKDIR /app
 
-# 3. Instalamos dependencias primero (para aprovechar el cache de Docker)
+# 3. Instalamos dependencias
 COPY package*.json ./
 RUN npm install
 
 # 4. Copiamos el resto del código
 COPY . .
 
-# 5. Compilamos el código (si usas TypeScript como se ve en tus scripts)
+# 5. Compilamos el código
 RUN npm run build
 
-# 6. Comando para arrancar el cluster de workers que me pasaste
-# Basado en tu script: startWorkers.ts
+# 6. Comando para arrancar el cluster de workers
 CMD ["npm", "run", "workers"]
