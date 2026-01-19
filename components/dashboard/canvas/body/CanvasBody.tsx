@@ -837,11 +837,11 @@ function CanvasBodyInner({
     setIsDragOver(true);
   }, []);
 
-  const handleDragLeave = useCallback((event: React.DragEvent) => {
-    if (!reactFlowWrapper.current?.contains(event.relatedTarget as Node)) {
-      setIsDragOver(false);
-    }
-  }, []);
+ const handleDragLeave = useCallback((event: React.DragEvent) => {
+  if (!reactFlowWrapper.current?.contains(event.relatedTarget as globalThis.Node)) {
+    setIsDragOver(false);
+  }
+}, []);
 
   const handleDrop = useCallback((event: React.DragEvent) => {
     event.preventDefault();
