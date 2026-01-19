@@ -185,14 +185,15 @@ export function extractOutputFields(
   
   Object.entries(output).forEach(([key, value]) => {
     const path = prefix ? `${prefix}.${key}` : key;
-    const type = Array.isArray(value) ? 'array' : typeof value;
+    const isArray = Array.isArray(value);
+    const type = isArray ? 'array' : typeof value;
     
     // Crear sample truncado
     let sample = '';
-    if (value === null) {
+    if (value === null || value === undefined) {
       sample = 'null';
-    } else if (type === 'array') {
-      sample = `[${value.length} items]`;
+    } else if (isArray) {
+      sample = `[${(value as unknown[]).length} items]`;
     } else if (type === 'object') {
       sample = '{...}';
     } else {
@@ -205,18 +206,18 @@ export function extractOutputFields(
       path,
       type,
       sample,
-      isArray: Array.isArray(value)
+      isArray
     });
     
     // Recursión en objetos (no arrays vacíos)
-    if (type === 'object' && value !== null) {
+    if (type === 'object' && value !== null && value !== undefined) {
       fields.push(...extractOutputFields(value, maxDepth, path, currentDepth + 1));
     }
     
     // Para arrays, extraer campos del primer elemento
-    if (Array.isArray(value) && value.length > 0 && typeof value[0] === 'object') {
+    if (isArray && (value as unknown[]).length > 0 && typeof (value as unknown[])[0] === 'object') {
       const arrayPath = `${path}[0]`;
-      fields.push(...extractOutputFields(value[0], maxDepth, arrayPath, currentDepth + 1));
+      fields.push(...extractOutputFields((value as unknown[])[0], maxDepth, arrayPath, currentDepth + 1));
     }
   });
   
