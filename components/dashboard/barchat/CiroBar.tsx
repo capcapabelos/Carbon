@@ -163,7 +163,7 @@ const dragOverlayVariants = {
     backdropFilter: "blur(20px)",
     transition: {
       duration: 0.3,
-      ease: [0.23, 1, 0.32, 1], // Curva de Apple
+      ease: [0.23, 1, 0.32, 1] as const, // ← Añadir "as const"
     }
   },
   exit: { 
@@ -172,7 +172,7 @@ const dragOverlayVariants = {
     backdropFilter: "blur(0px)",
     transition: {
       duration: 0.2,
-      ease: [0.23, 1, 0.32, 1],
+      ease: [0.23, 1, 0.32, 1] as const, // ← Añadir "as const"
     }
   },
 };
