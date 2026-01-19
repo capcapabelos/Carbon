@@ -63,7 +63,7 @@ export async function POST(req: Request) {
         hasConnections: connections.length > 0,
         connections
       };
-    }).filter(s => s.hasConnections);
+    }).filter((s: any) => s.hasConnections);
 
     if (connectionAnalysis.length > 0) {
       workerLogger.info({ 
