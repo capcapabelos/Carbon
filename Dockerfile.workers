@@ -1,4 +1,4 @@
-# 1. CAMBIO CLAVE: Usar Node 20 (Requerido por Next.js 16+)
+# 1. Usamos Node 20
 FROM node:20-alpine
 
 # 2. Directorio de trabajo
@@ -11,8 +11,8 @@ RUN npm install
 # 4. Copiamos el resto del código
 COPY . .
 
-# 5. Compilamos el código
-RUN npm run build
+# 5. ELIMINAMOS EL COMANDO "RUN npm run build" 
+# No es necesario para los workers y evita errores de variables de entorno
 
 # 6. Comando para arrancar el cluster de workers
 CMD ["npm", "run", "workers"]
