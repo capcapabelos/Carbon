@@ -4,43 +4,54 @@ import { logger } from '@/lib/logger';
 let redisClient: Redis | null = null;
 
 /**
- * Configuración optimizada para alta disponibilidad y batching de larga duración
+ * Detecta si el URL es de Upstash (requiere TLS)
  */
-const getRedisConfig = (): RedisOptions => {
-  const isProduction = process.env.NODE_ENV === 'production';
-  
-  return {
-    host: process.env.REDIS_HOST || 'localhost',
-    port: parseInt(process.env.REDIS_PORT || '6379', 10),
-    password: process.env.REDIS_PASSWORD || undefined,
-    db: parseInt(process.env.REDIS_DB || '0', 10),
-    
+const isUpstashUrl = (url?: string): boolean => {
+  return url?.includes('upstash.io') || url?.startsWith('rediss://') || false;
+};
+
+/**
+ * Configuración optimizada para Upstash + BullMQ
+ */
+const getRedisConfig = (): { url?: string; options: RedisOptions } => {
+  const redisUrl = process.env.REDIS_URL;
+  const useUpstash = isUpstashUrl(redisUrl);
+
+  const baseOptions: RedisOptions = {
     // 🚀 IMPRESCINDIBLE PARA BULLMQ
-    maxRetriesPerRequest: null, 
-    enableReadyCheck: true,
+    maxRetriesPerRequest: null,
+    
+    // 🛡️ CRÍTICO PARA UPSTASH: No soporta INFO/CLIENT commands
+    enableReadyCheck: false,
     enableOfflineQueue: true,
     
-    // 🛡️ ESTRATEGIA DE REINTENTO AGRESIVA PERO CONTROLADA
+    // 🛡️ ESTRATEGIA DE REINTENTO
     retryStrategy: (times: number) => {
-      // Si Redis cae, reintentamos cada 2s máximo para no saturar el event loop
-      const delay = Math.min(times * 100, 3000); 
+      const delay = Math.min(times * 100, 3000);
       if (times % 10 === 0) {
         logger.warn({ times, delay }, '🔄 Redis connection issues: Persistent retry in progress...');
       }
       return delay;
     },
-    
-    // Timeouts optimizados para ráfagas
-    connectTimeout: 15000, // Más margen para handshakes en carga alta
-    keepAlive: 30000, 
-    
+
+    // Timeouts
+    connectTimeout: 15000,
+    commandTimeout: 5000,
+    keepAlive: 30000,
     family: 4,
-    
-    ...(isProduction && process.env.REDIS_TLS_ENABLED === 'true' && {
-      tls: {
-        rejectUnauthorized: process.env.REDIS_TLS_REJECT_UNAUTHORIZED !== 'false',
-      },
-    }),
+  };
+
+  // 🔐 TLS AUTOMÁTICO para Upstash
+  if (useUpstash) {
+    logger.info('🔐 Upstash detected: Enabling TLS...');
+    baseOptions.tls = {
+      rejectUnauthorized: true,
+    };
+  }
+
+  return {
+    url: redisUrl,
+    options: baseOptions,
   };
 };
 
@@ -49,15 +60,31 @@ const getRedisConfig = (): RedisOptions => {
  */
 export const getRedisConnection = (): Redis => {
   if (!redisClient) {
-    const config = getRedisConfig();
-    redisClient = new IORedis(config);
+    const { url, options } = getRedisConfig();
+
+    if (url) {
+      // ✅ CORRECTO: Usar URL completo de Upstash
+      redisClient = new IORedis(url, options);
+    } else {
+      // Fallback a configuración legacy por host/port
+      redisClient = new IORedis({
+        ...options,
+        host: process.env.REDIS_HOST || 'localhost',
+        port: parseInt(process.env.REDIS_PORT || '6379', 10),
+        password: process.env.REDIS_PASSWORD || undefined,
+      });
+    }
 
     redisClient.on('error', (error) => {
       logger.error({ error: error.message }, '❌ Redis critical error');
     });
 
+    redisClient.on('connect', () => {
+      logger.info('🔌 Redis TCP connection established');
+    });
+
     redisClient.on('ready', () => {
-      logger.info('✅ Redis connection established and ready');
+      logger.info('✅ Redis connection ready and authenticated');
     });
   }
 
@@ -65,40 +92,38 @@ export const getRedisConnection = (): Redis => {
 };
 
 /**
- * Conexiones aisladas para Workers (Requerido por BullMQ para comandos bloqueantes)
+ * Conexiones aisladas para Workers (Requerido por BullMQ)
  */
 export const createRedisConnection = (): Redis => {
-  return new IORedis(getRedisConfig());
+  const { url, options } = getRedisConfig();
+  
+  if (url) {
+    return new IORedis(url, options);
+  }
+  
+  return new IORedis({
+    ...options,
+    host: process.env.REDIS_HOST || 'localhost',
+    port: parseInt(process.env.REDIS_PORT || '6379', 10),
+    password: process.env.REDIS_PASSWORD || undefined,
+  });
 };
 
 /**
- * 🏥 HEALTH CHECK AVANZADO
- * Verifica conectividad y capacidad de memoria
+ * 🏥 HEALTH CHECK (Compatible con Upstash)
  */
 export const checkRedisHealth = async (): Promise<boolean> => {
   try {
     const redis = getRedisConnection();
-    
-    // 1. Check básico de latencia
     const start = Date.now();
     const ping = await redis.ping();
     const latency = Date.now() - start;
-
-    // 2. Check de memoria (evitar que el delay de 20m falle por falta de espacio)
-    const info = await redis.info('memory');
-    const usedMemory = parseInt(info.match(/used_memory:(\d+)/)?.[1] || '0');
-    const maxMemory = parseInt(info.match(/maxmemory:(\d+)/)?.[1] || '0');
-
-    // Alerta si estamos al 90% de la memoria configurada
-    if (maxMemory > 0 && (usedMemory / maxMemory) > 0.9) {
-      logger.error({ usedMemory, maxMemory }, '🚨 REDIS MEMORY CRITICAL: Near limit');
-      return false; 
-    }
 
     if (latency > 500) {
       logger.warn({ latency }, '⚠️ Redis latency is high');
     }
 
+    logger.info({ latency }, '✅ Redis health check passed');
     return ping === 'PONG';
   } catch (error) {
     logger.error({ error }, '❌ Redis health check failed');
@@ -107,7 +132,7 @@ export const checkRedisHealth = async (): Promise<boolean> => {
 };
 
 /**
- * Cierre gracioso para evitar jobs "huérfanos"
+ * Cierre gracioso
  */
 export const closeRedisConnection = async (): Promise<void> => {
   if (redisClient) {
