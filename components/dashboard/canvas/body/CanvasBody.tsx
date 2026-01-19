@@ -1,11 +1,12 @@
 // components/dashboard/canvas/body/CanvasBody.tsx
-// Canvas principal con ReactFlow - Drag & Drop desde paleta.
 
 'use client';
 
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
-import { X, Layers, Save, Play } from 'lucide-react';
+import { X, Layers, Save, Play, Undo2, Redo2, Cloud, CloudOff, Loader2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { useAuth } from '@clerk/nextjs';
+import { useRouter } from 'next/navigation';
 
 // ReactFlow imports
 import ReactFlow, {
@@ -26,11 +27,12 @@ import ReactFlow, {
   type NodeMouseHandler,
   type EdgeMouseHandler,
   type XYPosition,
+  type NodeDragHandler,
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 
 // Estilos
-import styles from './Canvasbody.module.css';
+import styles from './CanvasBody.module.css';
 
 // Componentes
 import NodePalette from '../NodePalette';
@@ -61,10 +63,35 @@ import {
   useNodeKeymap,
   useCanvasLayout,
   useCanvasTraversal,
+  useCanvasHistory,
 } from '../use';
+
+// Persistence Hook
+import { useWorkflowPersistence } from '../use/useWorkflowPersistence';
+
+// Models
+import {
+  BulkCommand,
+  MoveNodeCommand,
+  MoveNodesCommand,
+  AddNodeCommand,
+  RemoveNodeCommand,
+  RemoveNodesCommand,
+  AddEdgeCommand,
+  RemoveEdgeCommand,
+  type NodePositionChange,
+} from '../models';
 
 // Utils
 import { parseCanvasConnectionHandleString, snapToGrid } from '../utils';
+
+// Serialization
+import {
+  serializeNodes,
+  deserializeNodes,
+  edgesToConnections,
+  connectionsToEdges,
+} from '@/lib/canvas/serialization';
 
 // Types
 import type { 
@@ -99,6 +126,11 @@ interface CanvasBodyProps {
   readOnly?: boolean;
   onExecute?: () => void;
   onSave?: () => void;
+  workflowId?: string;  // Opcional - si no se proporciona, busca o crea uno
+  autosaveEnabled?: boolean;
+  autosaveDelay?: number;
+  onWorkflowLoaded?: (id: string, name: string) => void;
+  onWorkflowCreated?: (id: string, name: string) => void;
 }
 
 interface PendingConnection {
@@ -161,9 +193,23 @@ function CanvasBodyInner({
   readOnly = false,
   onExecute,
   onSave,
+  workflowId: propWorkflowId,
+  autosaveEnabled = true,
+  autosaveDelay = 2000,
+  onWorkflowLoaded,
+  onWorkflowCreated,
 }: CanvasBodyProps) {
+  // ============ Auth & Router ============
+  const { userId } = useAuth();
+  const router = useRouter();
+
   // ============ Refs ============
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
+  const dragStartPositions = useRef<Map<string, XYPosition>>(new Map());
+  const nodesRef = useRef<Node[]>([]);
+  const edgesRef = useRef<Edge[]>([]);
+  const isInitialized = useRef(false);
+  const lastSyncedState = useRef<string>('');
 
   // ============ State ============
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
@@ -175,13 +221,24 @@ function CanvasBodyInner({
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
   const [pendingConnection, setPendingConnection] = useState<PendingConnection | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [isCanvasReady, setIsCanvasReady] = useState(false);
+  const [initStatus, setInitStatus] = useState<'idle' | 'loading' | 'creating' | 'ready' | 'error'>('idle');
+  const [currentWorkflowId, setCurrentWorkflowId] = useState<string | null>(propWorkflowId || null);
   
-  // Edge context menu
   const [edgeContextMenu, setEdgeContextMenu] = useState<{
     isOpen: boolean;
     position: { x: number; y: number };
     edgeId: string | null;
   }>({ isOpen: false, position: { x: 0, y: 0 }, edgeId: null });
+
+  // Keep refs updated
+  useEffect(() => {
+    nodesRef.current = nodes;
+  }, [nodes]);
+  
+  useEffect(() => {
+    edgesRef.current = edges;
+  }, [edges]);
 
   // ============ ReactFlow Instance ============
   const reactFlowInstance = useReactFlow();
@@ -196,6 +253,37 @@ function CanvasBodyInner({
     getDownstreamNodes,
     getUpstreamNodes,
   } = useCanvasTraversal();
+  const history = useCanvasHistory();
+
+  // ============ Persistence Hook ============
+  const {
+    workflow,
+    isDirty,
+    isSaving,
+    isLoading,
+    error: persistenceError,
+    lastSavedAt,
+    loadWorkflow,
+    saveWorkflow,
+    createNewWorkflow,
+    updateFromCanvas,
+    clearError,
+  } = useWorkflowPersistence({
+    autosaveEnabled: !readOnly && autosaveEnabled && isCanvasReady,
+    autosaveDelay,
+    userId: userId || undefined,
+    readOnly,
+    onSaveSuccess: () => {
+      console.log('✅ Workflow saved successfully');
+    },
+    onSaveError: (error) => {
+      console.error('❌ Failed to save workflow:', error);
+    },
+    onWorkflowLoaded: (wf) => {
+      console.log('📂 Workflow loaded:', wf.name);
+      onWorkflowLoaded?.(wf.id, wf.name);
+    },
+  });
 
   // ============ Computed Values ============
   const isConnecting = !!connectingHandle;
@@ -210,13 +298,170 @@ function CanvasBodyInner({
     [selectedNodeIds]
   );
 
+  // ============ Add Node from Handle ============
+  const handleAddNodeFromHandle = useCallback((handleId: string, nodeId: string) => {
+    setPendingConnection({
+      sourceNodeId: nodeId,
+      sourceHandleId: handleId,
+    });
+    setIsPaletteOpen(true);
+  }, []);
+
+  // ============ Initialize Workflow ============
+  useEffect(() => {
+    if (!userId || isInitialized.current) {
+      return;
+    }
+    
+    const initWorkflow = async () => {
+      isInitialized.current = true;
+      
+      try {
+        // Si tenemos un workflowId en props, cargar ese workflow
+        if (propWorkflowId) {
+          setInitStatus('loading');
+          console.log('[CanvasBody] Loading workflow by ID:', propWorkflowId);
+          
+          const loadedWorkflow = await loadWorkflow(propWorkflowId);
+          
+          if (loadedWorkflow) {
+            console.log('[CanvasBody] Workflow loaded:', {
+              id: loadedWorkflow.id,
+              nodesCount: loadedWorkflow.nodes?.length || 0,
+            });
+            
+            const deserializedNodes = deserializeNodes(loadedWorkflow.nodes || [], {
+              isConnecting: false,
+              isReadOnly: readOnly,
+              onAddNode: handleAddNodeFromHandle,
+            });
+            
+            const deserializedEdges = connectionsToEdges(loadedWorkflow.connections || {});
+            
+            setNodes(deserializedNodes);
+            setEdges(deserializedEdges);
+            setCurrentWorkflowId(loadedWorkflow.id);
+            
+            lastSyncedState.current = JSON.stringify({
+              nodes: loadedWorkflow.nodes,
+              connections: loadedWorkflow.connections,
+            });
+            
+            setIsCanvasReady(true);
+            setInitStatus('ready');
+          } else {
+            throw new Error('Failed to load workflow');
+          }
+        } else {
+          // No hay workflowId - buscar el más reciente o crear uno nuevo
+          setInitStatus('loading');
+          console.log('[CanvasBody] No workflowId, searching for existing workflows...');
+          
+          // Buscar workflows existentes
+          const response = await fetch('/api/canvas-workflows?limit=1&sortBy=updatedAt&sortOrder=desc', {
+            headers: {
+              'Content-Type': 'application/json',
+              'X-User-Id': userId,
+            },
+          });
+          
+          const result = await response.json();
+          
+          if (result.success && result.data && result.data.length > 0) {
+            // Cargar el workflow más reciente
+            const existingWorkflow = result.data[0];
+            console.log('[CanvasBody] Found existing workflow:', existingWorkflow.id);
+            
+            const loadedWorkflow = await loadWorkflow(existingWorkflow.id);
+            
+            if (loadedWorkflow) {
+              const deserializedNodes = deserializeNodes(loadedWorkflow.nodes || [], {
+                isConnecting: false,
+                isReadOnly: readOnly,
+                onAddNode: handleAddNodeFromHandle,
+              });
+              
+              const deserializedEdges = connectionsToEdges(loadedWorkflow.connections || {});
+              
+              setNodes(deserializedNodes);
+              setEdges(deserializedEdges);
+              setCurrentWorkflowId(loadedWorkflow.id);
+              
+              lastSyncedState.current = JSON.stringify({
+                nodes: loadedWorkflow.nodes,
+                connections: loadedWorkflow.connections,
+              });
+              
+              // Actualizar URL sin recargar
+              window.history.replaceState(null, '', `/dashboard/canvas/${loadedWorkflow.id}`);
+              
+              setIsCanvasReady(true);
+              setInitStatus('ready');
+            }
+          } else {
+            // No hay workflows - crear uno nuevo
+            console.log('[CanvasBody] No existing workflows, creating new one...');
+            setInitStatus('creating');
+            
+            const newWorkflow = await createNewWorkflow('Untitled Workflow');
+            
+            if (newWorkflow) {
+              console.log('[CanvasBody] Created new workflow:', newWorkflow.id);
+              setCurrentWorkflowId(newWorkflow.id);
+              
+              // Actualizar URL sin recargar
+              window.history.replaceState(null, '', `/dashboard/canvas/${newWorkflow.id}`);
+              
+              onWorkflowCreated?.(newWorkflow.id, newWorkflow.name);
+              
+              setIsCanvasReady(true);
+              setInitStatus('ready');
+            } else {
+              throw new Error('Failed to create workflow');
+            }
+          }
+        }
+      } catch (error: any) {
+        console.error('[CanvasBody] Initialization error:', error);
+        setInitStatus('error');
+      }
+    };
+    
+    initWorkflow();
+  }, [userId, propWorkflowId, loadWorkflow, createNewWorkflow, readOnly, handleAddNodeFromHandle, setNodes, setEdges, onWorkflowCreated]);
+
+  // ============ Sync Canvas Changes to Store ============
+  useEffect(() => {
+    if (!workflow || isLoading || !isCanvasReady) {
+      return;
+    }
+    
+    const serializedNodes = serializeNodes(nodes);
+    const connections = edgesToConnections(edges);
+    
+    const currentState = JSON.stringify({
+      nodes: serializedNodes,
+      connections,
+    });
+    
+    if (currentState !== lastSyncedState.current) {
+      console.log('[CanvasBody] Canvas changed, syncing to store');
+      lastSyncedState.current = currentState;
+      updateFromCanvas(nodes, edges);
+    }
+  }, [nodes, edges, workflow, isLoading, isCanvasReady, updateFromCanvas]);
+
   // ============ Edge Handlers ============
   const handleDeleteEdge = useCallback((edgeId: string) => {
-    console.log('🗑️ Deleting edge:', edgeId);
+    const edge = edgesRef.current.find((e) => e.id === edgeId);
+    if (edge) {
+      history.recordEdgeRemove(edge);
+    }
+    
     setEdges((eds) => eds.filter((e) => e.id !== edgeId));
     setSelectedEdgeId(null);
     setEdgeContextMenu({ isOpen: false, position: { x: 0, y: 0 }, edgeId: null });
-  }, [setEdges]);
+  }, [setEdges, history]);
 
   const updateEdgeState = useCallback((
     edgeId: string, 
@@ -230,16 +475,6 @@ function CanvasBodyInner({
       )
     );
   }, [setEdges]);
-
-  // ============ Add Node from Handle ============
-  const handleAddNodeFromHandle = useCallback((handleId: string, nodeId: string) => {
-    console.log('🔗 Add node from handle:', handleId, 'node:', nodeId);
-    setPendingConnection({
-      sourceNodeId: nodeId,
-      sourceHandleId: handleId,
-    });
-    setIsPaletteOpen(true);
-  }, []);
 
   // ============ Create Node Helper ============
   const createNode = useCallback((nodeData: any, position: XYPosition): Node => {
@@ -271,29 +506,70 @@ function CanvasBodyInner({
     };
   }, [isConnecting, readOnly, handleAddNodeFromHandle]);
 
-  // ============ Update nodes/edges with callbacks ============
-  useEffect(() => {
-    setNodes(nds => nds.map(node => ({
-      ...node,
-      data: {
-        ...node.data,
-        isConnecting,
-        isReadOnly: readOnly,
-        onAddNode: handleAddNodeFromHandle,
-      },
-    })));
-  }, [isConnecting, readOnly, setNodes, handleAddNodeFromHandle]);
+  // ============ History Actions ============
+  const handleUndo = useCallback(() => {
+    if (!history.canUndo) return;
+    
+    const result = history.undo();
+    if (!result) return;
+    
+    const command = result.command;
+    
+    if (command instanceof BulkCommand) {
+      [...command.commands].reverse().forEach((cmd) => {
+        applyReverseCommand(cmd);
+      });
+    } else {
+      applyReverseCommand(command as any);
+    }
+  }, [history]);
 
-  useEffect(() => {
-    setEdges(eds => eds.map(edge => ({
-      ...edge,
-      data: {
-        ...edge.data,
-        onDelete: handleDeleteEdge,
-        showDeleteButton: true,
-      } as CustomEdgeData,
-    })));
-  }, [setEdges, handleDeleteEdge]);
+  const handleRedo = useCallback(() => {
+    if (!history.canRedo) return;
+    
+    const result = history.redo();
+    if (!result) return;
+    
+    const command = result.command;
+    
+    if (command instanceof BulkCommand) {
+      [...command.commands].reverse().forEach((cmd) => {
+        applyReverseCommand(cmd);
+      });
+    } else {
+      applyReverseCommand(command as any);
+    }
+  }, [history]);
+
+  const applyReverseCommand = useCallback((command: any) => {
+    if (command instanceof MoveNodeCommand) {
+      setNodes((nds) => 
+        nds.map((n) => 
+          n.id === command.nodeId 
+            ? { ...n, position: command.oldPosition }
+            : n
+        )
+      );
+    } else if (command instanceof MoveNodesCommand) {
+      setNodes((nds) => 
+        nds.map((n) => {
+          const change = command.changes.find((c) => c.nodeId === n.id);
+          return change ? { ...n, position: change.oldPosition } : n;
+        })
+      );
+    } else if (command instanceof AddNodeCommand) {
+      setNodes((nds) => nds.filter((n) => n.id !== command.node.id));
+    } else if (command instanceof RemoveNodeCommand) {
+      setNodes((nds) => [...nds, command.node]);
+      if (command.connectedEdges && command.connectedEdges.length > 0) {
+        setEdges((eds) => [...eds, ...command.connectedEdges]);
+      }
+    } else if (command instanceof AddEdgeCommand) {
+      setEdges((eds) => eds.filter((e) => e.id !== command.edge.id));
+    } else if (command instanceof RemoveEdgeCommand) {
+      setEdges((eds) => [...eds, command.edge]);
+    }
+  }, [setNodes, setEdges]);
 
   // ============ Node Selection Handlers ============
   const handleSelectNode = useCallback((nodeId: string) => {
@@ -352,12 +628,21 @@ function CanvasBodyInner({
   }, [tidyUp]);
 
   const handleDelete = useCallback((ids: string[]) => {
+    const nodesToDelete = nodesRef.current.filter(n => ids.includes(n.id));
+    const edgesToDelete = edgesRef.current.filter(
+      e => ids.includes(e.source) || ids.includes(e.target)
+    );
+    
+    if (nodesToDelete.length > 0) {
+      history.recordNodesRemove(nodesToDelete, edgesToDelete);
+    }
+    
     setNodes(nds => nds.filter(n => !ids.includes(n.id)));
     setEdges(eds => eds.filter(e => !ids.includes(e.source) && !ids.includes(e.target)));
-  }, [setNodes, setEdges]);
+  }, [setNodes, setEdges, history]);
 
   const handleDuplicate = useCallback((ids: string[]) => {
-    const nodesToDuplicate = nodes.filter(n => ids.includes(n.id));
+    const nodesToDuplicate = nodesRef.current.filter(n => ids.includes(n.id));
     const newNodes = nodesToDuplicate.map(n => ({
       ...n,
       id: `${n.id}_copy_${Date.now()}`,
@@ -373,23 +658,99 @@ function CanvasBodyInner({
         onAddNode: handleAddNodeFromHandle,
       },
     }));
+    
+    if (newNodes.length > 0) {
+      history.recordNodesAdd(newNodes);
+    }
+    
     setNodes(nds => [...nds, ...newNodes]);
-  }, [nodes, setNodes, isConnecting, readOnly, handleAddNodeFromHandle]);
+  }, [setNodes, isConnecting, readOnly, handleAddNodeFromHandle, history]);
 
   const handleCopy = useCallback((ids: string[]) => {
-    const nodesToCopy = nodes.filter(n => ids.includes(n.id));
+    const nodesToCopy = nodesRef.current.filter(n => ids.includes(n.id));
     console.log('📋 Copying nodes:', nodesToCopy);
-  }, [nodes]);
+  }, []);
+
+  // ============ Node Drag Handlers ============
+  const handleNodeDragStart: NodeDragHandler = useCallback((_, node, selectedNodes) => {
+    dragStartPositions.current.clear();
+    
+    const nodesToTrack = selectedNodes.length > 0 ? selectedNodes : [node];
+    nodesToTrack.forEach((n) => {
+      dragStartPositions.current.set(n.id, { ...n.position });
+    });
+  }, []);
+
+  const handleNodeDragStop: NodeDragHandler = useCallback((_, node, selectedNodes) => {
+    const nodesToTrack = selectedNodes.length > 0 ? selectedNodes : [node];
+    const changes: NodePositionChange[] = [];
+    
+    nodesToTrack.forEach((n) => {
+      const oldPosition = dragStartPositions.current.get(n.id);
+      if (oldPosition && (oldPosition.x !== n.position.x || oldPosition.y !== n.position.y)) {
+        changes.push({
+          nodeId: n.id,
+          oldPosition,
+          newPosition: { ...n.position },
+        });
+      }
+    });
+    
+    if (changes.length > 0) {
+      history.recordNodesMove(changes);
+    }
+    
+    dragStartPositions.current.clear();
+  }, [history]);
+
+  // ============ Save Handler ============
+  const handleSaveCanvas = useCallback(async () => {
+    if (readOnly) return;
+    
+    console.log('💾 Saving workflow...');
+    
+    const success = await saveWorkflow();
+    
+    if (success) {
+      console.log('✅ Workflow saved');
+      onSave?.();
+    } else {
+      console.error('❌ Failed to save workflow');
+    }
+  }, [readOnly, saveWorkflow, onSave]);
 
   // ============ Keybindings ============
   const handleKeyDown = useCallback((event: KeyboardEvent) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'z' && !event.shiftKey) {
+      event.preventDefault();
+      handleUndo();
+      return;
+    }
+    
+    if ((event.metaKey || event.ctrlKey) && (
+      (event.key === 'z' && event.shiftKey) || 
+      event.key === 'y'
+    )) {
+      event.preventDefault();
+      handleRedo();
+      return;
+    }
+    
+    if ((event.metaKey || event.ctrlKey) && event.key === 's') {
+      event.preventDefault();
+      if (!readOnly && isDirty) {
+        handleSaveCanvas();
+      }
+      return;
+    }
+    
     if (event.key === 'Delete' || event.key === 'Backspace') {
       if (selectedEdgeId) {
         event.preventDefault();
         handleDeleteEdge(selectedEdgeId);
       }
     }
-  }, [selectedEdgeId, handleDeleteEdge]);
+  }, [selectedEdgeId, handleDeleteEdge, handleUndo, handleRedo, readOnly, isDirty, handleSaveCanvas]);
 
   useEffect(() => {
     window.addEventListener('keydown', handleKeyDown);
@@ -421,7 +782,7 @@ function CanvasBodyInner({
       onTidyUp: handleTidyUp,
       onCreateNode: () => setIsPaletteOpen(true),
       onOpenNode: (id) => {
-        const node = nodes.find(n => n.id === id);
+        const node = nodesRef.current.find(n => n.id === id);
         if (node) setSelectedNode(node);
       },
     },
@@ -447,13 +808,13 @@ function CanvasBodyInner({
         data: {
           connectionType,
           showDeleteButton: true,
-          onDelete: handleDeleteEdge,
         },
       };
       
+      history.recordEdgeAdd(newEdge);
       setEdges((eds) => addEdge(newEdge, eds));
     },
-    [setEdges, handleDeleteEdge]
+    [setEdges, history]
   );
 
   const onConnectStart = useCallback((_: any, params: OnConnectStartParams) => {
@@ -477,7 +838,6 @@ function CanvasBodyInner({
   }, []);
 
   const handleDragLeave = useCallback((event: React.DragEvent) => {
-    // Solo si salimos del área del canvas
     if (!reactFlowWrapper.current?.contains(event.relatedTarget as Node)) {
       setIsDragOver(false);
     }
@@ -487,10 +847,8 @@ function CanvasBodyInner({
     event.preventDefault();
     setIsDragOver(false);
 
-    // Obtener datos del drag
     let dragData: DragNodeData | null = null;
     
-    // Intentar obtener datos del formato específico primero
     const dataString = event.dataTransfer.getData(DRAG_EVENT_DATA_KEY) 
       || event.dataTransfer.getData('text/plain');
     
@@ -508,16 +866,11 @@ function CanvasBodyInner({
       return;
     }
 
-    // Obtener la posición del drop en coordenadas del canvas
-    // screenToFlowPosition espera coordenadas de pantalla absolutas
     const position = reactFlowInstance.screenToFlowPosition({
       x: event.clientX,
       y: event.clientY,
     });
 
-    console.log('📦 Drop at position:', position, 'Data:', dragData);
-
-    // Crear nodos desde los datos de drag
     const newNodes: Node[] = [];
     
     dragData.nodes.forEach((nodeData, index) => {
@@ -530,21 +883,18 @@ function CanvasBodyInner({
       newNodes.push(newNode);
     });
 
-    // Añadir los nodos al canvas
-    setNodes((nds) => [...nds, ...newNodes]);
-
-    // Si había conexiones en los datos de drag, crearlas también
-    if (dragData.connections && dragData.connections.length > 0) {
-      // TODO: Implementar creación de conexiones si es necesario
+    if (newNodes.length > 0) {
+      history.recordNodesAdd(newNodes);
     }
 
-    // Seleccionar el primer nodo creado
+    setNodes((nds) => [...nds, ...newNodes]);
+
     if (newNodes.length > 0) {
       setTimeout(() => {
         handleSelectNode(newNodes[0].id);
       }, 50);
     }
-  }, [reactFlowInstance, createNode, setNodes, handleSelectNode]);
+  }, [reactFlowInstance, createNode, setNodes, handleSelectNode, history]);
 
   // ============ Pane Event Handlers ============
   const handlePaneClick = useCallback(() => {
@@ -584,7 +934,6 @@ function CanvasBodyInner({
 
   // ============ Edge Event Handlers ============
   const handleEdgeClick: EdgeMouseHandler = useCallback((_, edge) => {
-    console.log('🔗 Edge selected:', edge.id);
     setSelectedEdgeId(edge.id);
     setSelectedNode(null);
     setNodes(nds => nds.map(n => ({ ...n, selected: false })));
@@ -633,7 +982,7 @@ function CanvasBodyInner({
         break;
       case 'open':
         if (ids[0]) {
-          const node = nodes.find(n => n.id === ids[0]);
+          const node = nodesRef.current.find(n => n.id === ids[0]);
           if (node) setSelectedNode(node);
         }
         break;
@@ -641,7 +990,7 @@ function CanvasBodyInner({
         setIsPaletteOpen(true);
         break;
     }
-  }, [contextMenu.targetNodeIds, handleDelete, handleDuplicate, handleCopy, handleTidyUp, nodes, setNodes]);
+  }, [contextMenu.targetNodeIds, handleDelete, handleDuplicate, handleCopy, handleTidyUp, setNodes]);
 
   const handleEdgeContextMenuAction = useCallback((action: 'delete') => {
     if (action === 'delete' && edgeContextMenu.edgeId) {
@@ -649,15 +998,16 @@ function CanvasBodyInner({
     }
   }, [edgeContextMenu.edgeId, handleDeleteEdge]);
 
-  // ============ Node Palette Handler (click to add) ============
+  // ============ Node Palette Handler ============
   const handleAddNode = useCallback((nodeData: any) => {
+    const currentNodes = nodesRef.current;
     let position = { 
       x: 250 + Math.random() * 100, 
-      y: 100 + nodes.length * 80 
+      y: 100 + currentNodes.length * 80 
     };
 
     if (pendingConnection) {
-      const sourceNode = nodes.find(n => n.id === pendingConnection.sourceNodeId);
+      const sourceNode = currentNodes.find(n => n.id === pendingConnection.sourceNodeId);
       if (sourceNode) {
         position = {
           x: sourceNode.position.x + 250,
@@ -667,6 +1017,8 @@ function CanvasBodyInner({
     }
 
     const newNode = createNode(nodeData, position);
+    
+    history.recordNodeAdd(newNode);
     setNodes((nds) => [...nds, newNode]);
 
     if (pendingConnection) {
@@ -682,25 +1034,27 @@ function CanvasBodyInner({
         data: {
           connectionType,
           showDeleteButton: true,
-          onDelete: handleDeleteEdge,
         },
       };
 
+      history.recordEdgeAdd(newEdge);
       setEdges((eds) => addEdge(newEdge, eds));
       setPendingConnection(null);
     }
-  }, [createNode, setNodes, setEdges, nodes, pendingConnection, handleDeleteEdge]);
+  }, [createNode, setNodes, setEdges, pendingConnection, history]);
 
-  // ============ Workflow Actions ============
+  // ============ Execute Handler ============
   const handleExecuteCanvas = useCallback(() => {
-    console.log('🚀 Executing workflow:', { nodes, edges });
+    const currentNodes = nodesRef.current;
+    const currentEdges = edgesRef.current;
+    console.log('🚀 Executing workflow:', { nodes: currentNodes, edges: currentEdges });
     
-    edges.forEach((edge) => {
+    currentEdges.forEach((edge) => {
       updateEdgeState(edge.id, { isRunning: true, isSuccess: false, hasError: false });
     });
     
     setTimeout(() => {
-      edges.forEach((edge, index) => {
+      currentEdges.forEach((edge, index) => {
         setTimeout(() => {
           updateEdgeState(edge.id, { 
             isRunning: false, 
@@ -712,14 +1066,46 @@ function CanvasBodyInner({
     }, 1000);
     
     onExecute?.();
-  }, [nodes, edges, onExecute, updateEdgeState]);
+  }, [onExecute, updateEdgeState]);
 
-  const handleSaveCanvas = useCallback(() => {
-    console.log('💾 Saving workflow:', { nodes, edges });
-    onSave?.();
-  }, [nodes, edges, onSave]);
+  // ============ Render Loading State ============
+  if (initStatus === 'loading' || initStatus === 'creating' || initStatus === 'idle') {
+    return (
+      <div className={`${styles.canvasBody} ${darkMode ? styles.darkMode : ''}`}>
+        <div className="flex items-center justify-center h-full">
+          <div className="text-center">
+            <Loader2 className="h-8 w-8 animate-spin text-blue-500 mx-auto mb-4" />
+            <p className="text-gray-600 dark:text-gray-400">
+              {initStatus === 'creating' ? 'Creating new workflow...' : 'Loading workflow...'}
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
-  // ============ Render ============
+  if (initStatus === 'error') {
+    return (
+      <div className={`${styles.canvasBody} ${darkMode ? styles.darkMode : ''}`}>
+        <div className="flex items-center justify-center h-full">
+          <div className="text-center">
+            <div className="text-red-500 text-4xl mb-4">⚠️</div>
+            <p className="text-red-600 dark:text-red-400 font-medium mb-2">
+              Failed to load workflow
+            </p>
+            <button
+              onClick={() => window.location.reload()}
+              className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600"
+            >
+              Try Again
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ============ Render Main Canvas ============
   return (
     <div className={`${styles.canvasBody} ${darkMode ? styles.darkMode : ''}`}>
       {/* Toolbar */}
@@ -733,12 +1119,53 @@ function CanvasBodyInner({
             <Layers size={18} />
             <span>Nodes</span>
           </button>
+          
+          <div className={styles.historyButtons}>
+            <button
+              className={`${styles.historyBtn} ${!history.canUndo ? styles.disabled : ''}`}
+              onClick={handleUndo}
+              disabled={!history.canUndo}
+              title="Undo (⌘Z)"
+            >
+              <Undo2 size={16} />
+            </button>
+            <button
+              className={`${styles.historyBtn} ${!history.canRedo ? styles.disabled : ''}`}
+              onClick={handleRedo}
+              disabled={!history.canRedo}
+              title="Redo (⌘⇧Z)"
+            >
+              <Redo2 size={16} />
+            </button>
+          </div>
         </div>
 
         <div className={styles.toolbarRight}>
+          <div className={styles.saveStatus}>
+            {isSaving && (
+              <span className={styles.savingIndicator}>
+                <Loader2 size={14} className={styles.spinner} />
+                <span>Saving...</span>
+              </span>
+            )}
+            {!isSaving && isDirty && (
+              <span className={styles.dirtyIndicator} title="Unsaved changes">
+                <CloudOff size={14} />
+                <span>Unsaved</span>
+              </span>
+            )}
+            {!isSaving && !isDirty && lastSavedAt && (
+              <span className={styles.savedIndicator} title={`Last saved: ${new Date(lastSavedAt).toLocaleString()}`}>
+                <Cloud size={14} />
+                <span>Saved</span>
+              </span>
+            )}
+          </div>
+
           <button 
-            className={styles.toolBtn}
+            className={`${styles.toolBtn} ${isDirty ? styles.hasChanges : ''}`}
             onClick={handleSaveCanvas}
+            disabled={isSaving || readOnly}
             title="Save Workflow (Ctrl+S)"
           >
             <Save size={18} />
@@ -754,6 +1181,23 @@ function CanvasBodyInner({
           </button>
         </div>
       </div>
+
+      {/* Error Banner */}
+      <AnimatePresence>
+        {persistenceError && (
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            className={styles.errorBanner}
+          >
+            <span>⚠️ {persistenceError}</span>
+            <button onClick={clearError}>
+              <X size={14} />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Pending Connection Indicator */}
       <AnimatePresence>
@@ -834,6 +1278,8 @@ function CanvasBodyInner({
             onConnect={onConnect}
             onConnectStart={onConnectStart}
             onConnectEnd={onConnectEnd}
+            onNodeDragStart={handleNodeDragStart}
+            onNodeDragStop={handleNodeDragStop}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             defaultEdgeOptions={defaultEdgeOptions}

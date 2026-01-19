@@ -1,26 +1,28 @@
-# docker-compose.yml (ACTUALIZADO)
-
 version: '3.8'
 
 services:
-  # --- INFRAESTRUCTURA DE DATOS (StorelyAI Core) ---
-  redis:
-    image: redis:latest
-    container_name: storelyai-redis
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    restart: always
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 3
+  # --- WORKER CLUSTER (StorelyAI Engine) ---
+  # Este servicio corre tus 10+ workers en un solo proceso persistente
+  workers:
+    build:
+      context: .
+      dockerfile: Dockerfile.workers
+    container_name: storelyai-workers
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - REDIS_HOST=${REDIS_HOST}
+      - REDIS_PORT=${REDIS_PORT}
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - REDIS_TLS_ENABLED=true
+      - NEXT_PUBLIC_SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
+      - LOG_LEVEL=info
+      - METRICS_PORT=9100 # Puerto base para métricas de workers
     networks:
       - storelyai-network
 
-  # --- MONITOREO Y MÉTRICAS ---
+  # --- MONITOREO (Observabilidad 24/7) ---
   prometheus:
     image: prom/prometheus:latest
     container_name: storelyai-prometheus
@@ -28,17 +30,8 @@ services:
       - "9090:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
-      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml
       - prometheus_data:/prometheus
-    command:
-      - '--config.file=/etc/prometheus/prometheus.yml'
-      - '--storage.tsdb.path=/prometheus'
-      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
-      - '--web.console.templates=/usr/share/prometheus/consoles'
-      - '--storage.tsdb.retention.time=30d'
     restart: unless-stopped
-    depends_on:
-      - redis
     networks:
       - storelyai-network
 
@@ -50,39 +43,27 @@ services:
     environment:
       - GF_SECURITY_ADMIN_USER=${GRAFANA_USER:-admin}
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASS:-admin}
-      - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - grafana_data:/var/lib/grafana
-      - ./monitoring/grafana-dashboard.json:/etc/grafana/provisioning/dashboards/storelyai.json
     restart: unless-stopped
-    depends_on:
-      - prometheus
     networks:
       - storelyai-network
 
+  # Exportador de métricas para tu Redis de Upstash
   redis-exporter:
     image: oliver006/redis_exporter:latest
     container_name: storelyai-redis-exporter
+    environment:
+      - REDIS_ADDR=rediss://:${REDIS_PASSWORD}@${REDIS_HOST}:${REDIS_PORT}
     ports:
       - "9121:9121"
-    environment:
-      - REDIS_ADDR=redis:6379
-    restart: unless-stopped
-    depends_on:
-      - redis
     networks:
       - storelyai-network
 
-# --- PERSISTENCIA DE DATOS ---
 volumes:
-  redis_data:
-    driver: local
   prometheus_data:
-    driver: local
   grafana_data:
-    driver: local
 
-# --- RED INTERNA ---
 networks:
   storelyai-network:
     driver: bridge

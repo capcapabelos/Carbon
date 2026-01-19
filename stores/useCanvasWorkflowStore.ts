@@ -1,0 +1,491 @@
+// stores/useCanvasWorkflowStore.ts
+// Zustand store for canvas workflow state management
+
+import { create } from 'zustand';
+import { devtools, persist } from 'zustand/middleware';
+import type { Node, Edge } from 'reactflow';
+import type {
+  CanvasWorkflow,
+  CreateWorkflowRequest,
+  UpdateWorkflowRequest,
+  WorkflowListFilters,
+  SerializedNode,
+  N8nConnections,
+} from '@/lib/canvas/types';
+import {
+  serializeNodes,
+  edgesToConnections,
+} from '@/lib/canvas/serialization';
+
+// ============================================================================
+// TYPES
+// ============================================================================
+
+interface WorkflowState {
+  // Current workflow being edited
+  currentWorkflow: CanvasWorkflow | null;
+  
+  // List of user's workflows
+  workflows: CanvasWorkflow[];
+  workflowsById: Record<string, CanvasWorkflow>;
+  
+  // UI state
+  isDirty: boolean;
+  isSaving: boolean;
+  isLoading: boolean;
+  lastSavedAt: string | null;
+  
+  // Error state
+  error: string | null;
+  
+  // Version tracking
+  localVersionId: string | null;
+}
+
+interface WorkflowActions {
+  // API operations
+  fetchWorkflows: (filters?: WorkflowListFilters) => Promise<CanvasWorkflow[]>;
+  fetchWorkflow: (id: string) => Promise<CanvasWorkflow | null>;
+  createWorkflow: (data: CreateWorkflowRequest) => Promise<CanvasWorkflow | null>;
+  updateWorkflow: (id: string, data: UpdateWorkflowRequest, forceSave?: boolean) => Promise<CanvasWorkflow | null>;
+  deleteWorkflow: (id: string, permanent?: boolean) => Promise<boolean>;
+  
+  // Save current workflow
+  saveCurrentWorkflow: (forceSave?: boolean) => Promise<boolean>;
+  
+  // Local state management
+  setCurrentWorkflow: (workflow: CanvasWorkflow | null) => void;
+  updateCurrentWorkflowFromCanvas: (nodes: Node[], edges: Edge[]) => void;
+  updateWorkflowName: (name: string) => void;
+  
+  // Dirty state
+  markDirty: () => void;
+  markClean: () => void;
+  
+  // Error handling
+  setError: (error: string | null) => void;
+  clearError: () => void;
+  
+  // Reset
+  reset: () => void;
+}
+
+type WorkflowStore = WorkflowState & WorkflowActions;
+
+// ============================================================================
+// API HELPERS
+// ============================================================================
+
+const API_BASE = '/api/canvas-workflows';
+
+async function getHeaders(userId: string): Promise<HeadersInit> {
+  return {
+    'Content-Type': 'application/json',
+    'X-User-Id': userId,
+  };
+}
+
+// Get userId - in real app, this would come from Clerk
+function getUserId(): string {
+  if (typeof window !== 'undefined') {
+    // Try to get from Clerk if available
+    // @ts-ignore
+    if (window.Clerk?.user?.id) {
+      // @ts-ignore
+      return window.Clerk.user.id;
+    }
+    // Fallback to localStorage for development
+    const stored = localStorage.getItem('userId');
+    if (stored) return stored;
+  }
+  throw new Error('User ID not available');
+}
+
+// ============================================================================
+// INITIAL STATE
+// ============================================================================
+
+const initialState: WorkflowState = {
+  currentWorkflow: null,
+  workflows: [],
+  workflowsById: {},
+  isDirty: false,
+  isSaving: false,
+  isLoading: false,
+  lastSavedAt: null,
+  error: null,
+  localVersionId: null,
+};
+
+// ============================================================================
+// STORE
+// ============================================================================
+
+export const useCanvasWorkflowStore = create<WorkflowStore>()(
+  devtools(
+    persist(
+      (set, get) => ({
+        ...initialState,
+
+        // ====================================================================
+        // API OPERATIONS
+        // ====================================================================
+
+        fetchWorkflows: async (filters?: WorkflowListFilters) => {
+          set({ isLoading: true, error: null });
+          
+          try {
+            const userId = getUserId();
+            const params = new URLSearchParams();
+            
+            if (filters?.search) params.set('search', filters.search);
+            if (filters?.isArchived !== undefined) params.set('isArchived', String(filters.isArchived));
+            if (filters?.isActive !== undefined) params.set('isActive', String(filters.isActive));
+            if (filters?.limit) params.set('limit', String(filters.limit));
+            if (filters?.offset) params.set('offset', String(filters.offset));
+            if (filters?.sortBy) params.set('sortBy', filters.sortBy);
+            if (filters?.sortOrder) params.set('sortOrder', filters.sortOrder);
+            
+            const url = `${API_BASE}?${params.toString()}`;
+            const response = await fetch(url, {
+              headers: await getHeaders(userId),
+            });
+            
+            const result = await response.json();
+            
+            if (!result.success) {
+              throw new Error(result.error);
+            }
+            
+            const workflows = result.data as CanvasWorkflow[];
+            const workflowsById = workflows.reduce((acc, w) => {
+              acc[w.id] = w;
+              return acc;
+            }, {} as Record<string, CanvasWorkflow>);
+            
+            set({ 
+              workflows, 
+              workflowsById,
+              isLoading: false 
+            });
+            
+            return workflows;
+            
+          } catch (error: any) {
+            set({ error: error.message, isLoading: false });
+            return [];
+          }
+        },
+
+        fetchWorkflow: async (id: string) => {
+          set({ isLoading: true, error: null });
+          
+          try {
+            const userId = getUserId();
+            const response = await fetch(`${API_BASE}/${id}`, {
+              headers: await getHeaders(userId),
+            });
+            
+            const result = await response.json();
+            
+            if (!result.success) {
+              throw new Error(result.error);
+            }
+            
+            const workflow = result.data as CanvasWorkflow;
+            
+            set(state => ({ 
+              currentWorkflow: workflow,
+              localVersionId: workflow.versionId,
+              workflowsById: {
+                ...state.workflowsById,
+                [workflow.id]: workflow,
+              },
+              isLoading: false,
+              isDirty: false,
+            }));
+            
+            return workflow;
+            
+          } catch (error: any) {
+            set({ error: error.message, isLoading: false });
+            return null;
+          }
+        },
+
+        createWorkflow: async (data: CreateWorkflowRequest) => {
+          set({ isSaving: true, error: null });
+          
+          try {
+            const userId = getUserId();
+            const response = await fetch(API_BASE, {
+              method: 'POST',
+              headers: await getHeaders(userId),
+              body: JSON.stringify(data),
+            });
+            
+            const result = await response.json();
+            
+            if (!result.success) {
+              throw new Error(result.error);
+            }
+            
+            const workflow = result.data as CanvasWorkflow;
+            
+            set(state => ({ 
+              currentWorkflow: workflow,
+              localVersionId: workflow.versionId,
+              workflows: [workflow, ...state.workflows],
+              workflowsById: {
+                ...state.workflowsById,
+                [workflow.id]: workflow,
+              },
+              isSaving: false,
+              isDirty: false,
+              lastSavedAt: new Date().toISOString(),
+            }));
+            
+            return workflow;
+            
+          } catch (error: any) {
+            set({ error: error.message, isSaving: false });
+            return null;
+          }
+        },
+
+        updateWorkflow: async (id: string, data: UpdateWorkflowRequest, forceSave = false) => {
+          set({ isSaving: true, error: null });
+          
+          try {
+            const userId = getUserId();
+            const { localVersionId } = get();
+            
+            // Include version ID for conflict detection
+            const requestData = {
+              ...data,
+              expectedVersionId: forceSave ? undefined : localVersionId || undefined,
+            };
+            
+            const url = forceSave ? `${API_BASE}/${id}?forceSave=true` : `${API_BASE}/${id}`;
+            const response = await fetch(url, {
+              method: 'PATCH',
+              headers: await getHeaders(userId),
+              body: JSON.stringify(requestData),
+            });
+            
+            const result = await response.json();
+            
+            if (!result.success) {
+              // Handle version conflict
+              if (result.code === 'VERSION_CONFLICT') {
+                set({ 
+                  error: result.error,
+                  isSaving: false,
+                });
+                return null;
+              }
+              throw new Error(result.error);
+            }
+            
+            const workflow = result.data as CanvasWorkflow;
+            
+            set(state => ({ 
+              currentWorkflow: workflow,
+              localVersionId: workflow.versionId,
+              workflows: state.workflows.map(w => w.id === id ? workflow : w),
+              workflowsById: {
+                ...state.workflowsById,
+                [workflow.id]: workflow,
+              },
+              isSaving: false,
+              isDirty: false,
+              lastSavedAt: new Date().toISOString(),
+            }));
+            
+            return workflow;
+            
+          } catch (error: any) {
+            set({ error: error.message, isSaving: false });
+            return null;
+          }
+        },
+
+        deleteWorkflow: async (id: string, permanent = false) => {
+          set({ isLoading: true, error: null });
+          
+          try {
+            const userId = getUserId();
+            const url = permanent ? `${API_BASE}/${id}?permanent=true` : `${API_BASE}/${id}`;
+            
+            const response = await fetch(url, {
+              method: 'DELETE',
+              headers: await getHeaders(userId),
+            });
+            
+            const result = await response.json();
+            
+            if (!result.success) {
+              throw new Error(result.error);
+            }
+            
+            set(state => {
+              const { [id]: deleted, ...restById } = state.workflowsById;
+              return {
+                workflows: state.workflows.filter(w => w.id !== id),
+                workflowsById: restById,
+                currentWorkflow: state.currentWorkflow?.id === id ? null : state.currentWorkflow,
+                isLoading: false,
+              };
+            });
+            
+            return true;
+            
+          } catch (error: any) {
+            set({ error: error.message, isLoading: false });
+            return false;
+          }
+        },
+
+        // ====================================================================
+        // SAVE CURRENT WORKFLOW
+        // ====================================================================
+
+        saveCurrentWorkflow: async (forceSave = false) => {
+          const { currentWorkflow, isDirty } = get();
+          
+          if (!currentWorkflow) {
+            set({ error: 'No workflow to save' });
+            return false;
+          }
+          
+          if (!isDirty && !forceSave) {
+            return true; // Nothing to save
+          }
+          
+          const result = await get().updateWorkflow(
+            currentWorkflow.id,
+            {
+              name: currentWorkflow.name,
+              nodes: currentWorkflow.nodes,
+              connections: currentWorkflow.connections,
+              settings: currentWorkflow.settings,
+              pinData: currentWorkflow.pinData || undefined,
+              meta: currentWorkflow.meta,
+              tags: currentWorkflow.tags,
+            },
+            forceSave
+          );
+          
+          return result !== null;
+        },
+
+        // ====================================================================
+        // LOCAL STATE MANAGEMENT
+        // ====================================================================
+
+        setCurrentWorkflow: (workflow: CanvasWorkflow | null) => {
+          set({ 
+            currentWorkflow: workflow,
+            localVersionId: workflow?.versionId || null,
+            isDirty: false,
+          });
+        },
+
+        updateCurrentWorkflowFromCanvas: (nodes: Node[], edges: Edge[]) => {
+          const { currentWorkflow } = get();
+          
+          if (!currentWorkflow) {
+            console.warn('[Store] No current workflow to update');
+            return;
+          }
+          
+          // Serializar los datos de ReactFlow a formato persistible
+          const serializedNodes = serializeNodes(nodes);
+          const connections = edgesToConnections(edges);
+          
+          console.log('[Store] Updating workflow from canvas:', {
+            nodesCount: serializedNodes.length,
+            connectionsCount: Object.keys(connections).length,
+          });
+          
+          set({
+            currentWorkflow: {
+              ...currentWorkflow,
+              nodes: serializedNodes,
+              connections,
+            },
+            isDirty: true,
+          });
+        },
+
+        updateWorkflowName: (name: string) => {
+          const { currentWorkflow } = get();
+          
+          if (!currentWorkflow) return;
+          
+          set({
+            currentWorkflow: {
+              ...currentWorkflow,
+              name,
+            },
+            isDirty: true,
+          });
+        },
+
+        // ====================================================================
+        // DIRTY STATE
+        // ====================================================================
+
+        markDirty: () => set({ isDirty: true }),
+        markClean: () => set({ isDirty: false }),
+
+        // ====================================================================
+        // ERROR HANDLING
+        // ====================================================================
+
+        setError: (error: string | null) => set({ error }),
+        clearError: () => set({ error: null }),
+
+        // ====================================================================
+        // RESET
+        // ====================================================================
+
+        reset: () => set(initialState),
+      }),
+      {
+        name: 'canvas-workflow-store',
+        partialize: (state) => ({
+          // Only persist these fields
+          workflows: state.workflows,
+          workflowsById: state.workflowsById,
+        }),
+      }
+    ),
+    { name: 'CanvasWorkflowStore' }
+  )
+);
+
+// ============================================================================
+// SELECTORS (for better performance)
+// ============================================================================
+
+export const useCurrentWorkflow = () => 
+  useCanvasWorkflowStore(state => state.currentWorkflow);
+
+export const useWorkflows = () => 
+  useCanvasWorkflowStore(state => state.workflows);
+
+export const useWorkflowById = (id: string) => 
+  useCanvasWorkflowStore(state => state.workflowsById[id]);
+
+export const useIsDirty = () => 
+  useCanvasWorkflowStore(state => state.isDirty);
+
+export const useIsSaving = () => 
+  useCanvasWorkflowStore(state => state.isSaving);
+
+export const useIsLoading = () => 
+  useCanvasWorkflowStore(state => state.isLoading);
+
+export const useWorkflowError = () => 
+  useCanvasWorkflowStore(state => state.error);

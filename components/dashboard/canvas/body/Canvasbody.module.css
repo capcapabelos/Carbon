@@ -1,5 +1,5 @@
 /* components/dashboard/canvas/body/CanvasBody.module.css */
-/* Canvas principal-  -  Con Drag & Drop desde paleta */
+/* Canvas principal - Con Undo/Redo y Persistencia integrados */
 
 .canvasBody {
   width: 100%;
@@ -63,6 +63,16 @@
   border-color: var(--primary);
 }
 
+.toolBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.toolBtn.hasChanges {
+  border-color: var(--warning, #f59e0b);
+  background: rgba(245, 158, 11, 0.1);
+}
+
 .executeBtn {
   background: var(--primary);
   color: white;
@@ -73,6 +83,140 @@
   background: var(--primary-dark);
   transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(var(--primary-rgb), 0.3);
+}
+
+/* ===== SAVE STATUS INDICATORS ===== */
+.saveStatus {
+  display: flex;
+  align-items: center;
+  margin-right: 8px;
+}
+
+.loadingIndicator,
+.savingIndicator,
+.dirtyIndicator,
+.savedIndicator {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  transition: all 0.2s ease;
+}
+
+.loadingIndicator,
+.savingIndicator {
+  color: var(--primary, #6366f1);
+  background: rgba(99, 102, 241, 0.1);
+}
+
+.dirtyIndicator {
+  color: var(--warning, #f59e0b);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.savedIndicator {
+  color: var(--success, #10b981);
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.spinner {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ===== ERROR BANNER ===== */
+.errorBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 20px;
+  background: #fef2f2;
+  border-bottom: 1px solid #fecaca;
+  color: #dc2626;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.errorBanner button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: #dc2626;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.errorBanner button:hover {
+  background: rgba(220, 38, 38, 0.1);
+}
+
+/* ===== HISTORY BUTTONS (Undo/Redo) - Apple Style ===== */
+.historyButtons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 8px;
+  padding: 2px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+
+.historyBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.historyBtn:hover:not(.disabled) {
+  background: var(--bg-hover);
+  color: var(--primary);
+}
+
+.historyBtn:active:not(.disabled) {
+  transform: scale(0.95);
+}
+
+.historyBtn.disabled {
+  color: var(--text-tertiary);
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+/* Separador visual entre Undo y Redo */
+.historyButtons .historyBtn:first-child {
+  border-right: 1px solid var(--border-color);
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.historyButtons .historyBtn:last-child {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
 }
 
 /* ===== PENDING CONNECTION INDICATOR ===== */
@@ -257,7 +401,6 @@
   background: rgba(99, 102, 241, 0.02);
 }
 
-/* Borde sutil animado al estilo Apple */
 .canvasArea.dragOver::before {
   content: '';
   position: absolute;
@@ -409,6 +552,16 @@
   .toolBtn span {
     display: none;
   }
+  .historyButtons {
+    margin-left: 4px;
+  }
+  .historyBtn {
+    width: 28px;
+    height: 28px;
+  }
+  .saveStatus span {
+    display: none;
+  }
   .nodePalette {
     position: absolute;
     left: 0;
@@ -465,6 +618,28 @@
   animation: subtlePulseDark 2s ease-in-out infinite;
 }
 
+.darkMode .historyButtons {
+  background: #1f2937;
+  border-color: #374151;
+}
+
+.darkMode .historyBtn {
+  color: #e5e7eb;
+}
+
+.darkMode .historyBtn:hover:not(.disabled) {
+  background: #374151;
+  color: #818cf8;
+}
+
+.darkMode .historyBtn.disabled {
+  color: #4b5563;
+}
+
+.darkMode .historyButtons .historyBtn:first-child {
+  border-right-color: #374151;
+}
+
 .darkMode .pendingIndicator {
   background: #1f2937;
   border-color: #4b5563;
@@ -510,6 +685,28 @@
 
 .darkMode .edgeContextMenuItem .shortcut {
   color: #6b7280;
+}
+
+.darkMode .errorBanner {
+  background: #450a0a;
+  border-color: #7f1d1d;
+  color: #f87171;
+}
+
+.darkMode .loadingIndicator,
+.darkMode .savingIndicator {
+  color: #818cf8;
+  background: rgba(129, 140, 248, 0.1);
+}
+
+.darkMode .dirtyIndicator {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.1);
+}
+
+.darkMode .savedIndicator {
+  color: #34d399;
+  background: rgba(52, 211, 153, 0.1);
 }
 
 :global(body[data-theme='dark']) .canvasArea {
