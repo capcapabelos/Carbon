@@ -2,7 +2,7 @@
 // Componente de edge personalizado con curvas de Bézier
 
 import React, { useMemo, useCallback, memo } from 'react';
-import { BaseEdge, EdgeLabelRenderer, useReactFlow, type EdgeProps } from 'reactflow';
+import { EdgeLabelRenderer, useReactFlow, type EdgeProps } from 'reactflow';
 
 // Importar desde constants existentes
 import { NodeConnectionTypes, type NodeConnectionType } from '../constants';
@@ -128,12 +128,13 @@ const CustomEdge: React.FC<CustomEdgeProps> = ({
   return (
     <>
       {/* Path principal del edge */}
-      <BaseEdge
+      <path
         id={id}
-        path={combinedPath}
+        d={combinedPath}
         markerEnd={markerEnd}
         style={style}
         className={edgeClasses}
+        fill="none"
       />
 
       {/* Path de interacción (más ancho para facilitar clicks) */}
