@@ -279,7 +279,7 @@ const dragIconVariants = {
       scale: {
         repeat: Infinity,
         duration: 2.5,
-        ease: "easeInOut",
+        ease: "easeInOut" as const,  // ← Añadir "as const"
       },
       opacity: { duration: 0.3 },
     }
@@ -288,7 +288,7 @@ const dragIconVariants = {
     x: [0, -4, 4, -4, 4, -2, 2, 0],
     transition: {
       duration: 0.5,
-      ease: "easeOut",
+      ease: "easeOut" as const,  // ← Añadir "as const"
     }
   },
 };
