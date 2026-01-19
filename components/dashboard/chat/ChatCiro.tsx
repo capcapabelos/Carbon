@@ -197,6 +197,23 @@ export default function ChatCiro({
         return 'Pensando durante más tiempo para una mejor respuesta...';
     };
 
+    // Animation variants definidos fuera del map para mejor tipado
+    const userMessageVariants = {
+        hidden: { opacity: 0, y: 20, scale: 0.95 },
+        visible: { 
+            opacity: 1, y: 0, scale: 1,
+            transition: { duration: 0.4, ease: [0.25, 0.1, 0.25, 1] as const }
+        }
+    };
+
+    const assistantMessageVariants = {
+        hidden: { opacity: 0, x: -10 },
+        visible: { 
+            opacity: 1, x: 0,
+            transition: { duration: 0.3, ease: "easeOut" as const }
+        }
+    };
+
     return (
         <div 
             ref={scrollRef as React.RefObject<HTMLDivElement>} 
@@ -228,22 +245,6 @@ export default function ChatCiro({
                 const messageHasWorkflow = !!msg.workflow;
                 const isLog = msg.isExecutionLog || msg.isSystemLog || isExecutionLog(contentString, msg);
                 const isCancelledMsg = msg.isCancelledMessage; // 🔥 Detectar mensaje de cancelación
-                
-                const userMessageVariants = {
-                    hidden: { opacity: 0, y: 20, scale: 0.95 },
-                    visible: { 
-                        opacity: 1, y: 0, scale: 1,
-                        transition: { duration: 0.4, ease: [0.25, 0.1, 0.25, 1] }
-                    }
-                };
-
-                const assistantMessageVariants = {
-                    hidden: { opacity: 0, x: -10 },
-                    visible: { 
-                        opacity: 1, x: 0,
-                        transition: { duration: 0.3, ease: "easeOut" }
-                    }
-                };
                 
                 return (
                     <motion.div 
