@@ -1,17 +1,17 @@
 // hooks/index.ts
 // Export all canvas-related hooks
 
-export { useContextMenu } from './useContextMenu';
-export type { UseContextMenuReturn, ContextMenuItem } from './useContextMenu';
+export { useContextMenu } from '@/components/dashboard/canvas/use/useContextMenu';
+export type { UseContextMenuReturn, ContextMenuItem } from '@/components/dashboard/canvas/use/useContextMenu';
 
-export { useCanvasLayout } from './useCanvasLayout';
-export type { UseCanvasLayoutReturn } from './useCanvasLayout';
+export { useCanvasLayout } from '@/components/dashboard/canvas/use/useCanvasLayout';
+export type { UseCanvasLayoutReturn } from '@/components/dashboard/canvas/use/useCanvasLayout';
 
-export { useCanvasTraversal } from './useCanvasTraversal';
-export type { UseCanvasTraversalReturn } from './useCanvasTraversal';
+export { useCanvasTraversal } from '@/components/dashboard/canvas/use/useCanvasTraversal';
+export type { UseCanvasTraversalReturn } from '@/components/dashboard/canvas/use/useCanvasTraversal';
 
-export { useKeybindings, useNodeKeymap } from './useKeybindings';
+export { useKeybindings, useNodeKeymap } from '@/components/dashboard/canvas/use/useKeybindings';
 
-export { useCanvasNodeHover, createTriggerHitBox } from './useCanvasNodeHover';
-export type { UseCanvasNodeHoverOptions, UseCanvasNodeHoverReturn } from './useCanvasNodeHover';
+export { useCanvasNodeHover, createTriggerHitBox } from '@/components/dashboard/canvas/use/useCanvasNodeHover';
+export type { UseCanvasNodeHoverOptions, UseCanvasNodeHoverReturn } from '@/components/dashboard/canvas/use/useCanvasNodeHover';
 
