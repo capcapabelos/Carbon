@@ -201,7 +201,7 @@ export function getEdgeMidpoint(
  * Determina si un tipo de conexión es de tipo AI
  */
 export function isAiConnectionType(type: string): boolean {
-  const aiTypes = [
+  const aiTypes: readonly string[] = [
     NodeConnectionTypes.AiAgent,
     NodeConnectionTypes.AiChain,
     NodeConnectionTypes.AiDocument,
@@ -214,5 +214,5 @@ export function isAiConnectionType(type: string): boolean {
     NodeConnectionTypes.AiTool,
     NodeConnectionTypes.AiVectorStore,
   ];
-  return aiTypes.includes(type as NodeConnectionType);
+  return aiTypes.includes(type);
 }
