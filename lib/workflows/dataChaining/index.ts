@@ -12,6 +12,11 @@
  */
 
 // ============================================
+// IMPORTS INTERNOS (para uso en este archivo)
+// ============================================
+import { parseToken as parseTokenInternal } from './resolver';
+
+// ============================================
 // RESOLVER - Lógica de resolución de tokens
 // ============================================
 export {
@@ -141,7 +146,7 @@ export function canStepExecute(
   const missingDependencies: string[] = [];
   
   for (const token of tokens) {
-    const parsed = parseToken(token);
+    const parsed = parseTokenInternal(token);
     if (!parsed.isValid) {
       missingDependencies.push(token);
       continue;
