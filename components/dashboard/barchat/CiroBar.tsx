@@ -27,7 +27,7 @@ import WorkflowCard from "@/components/dashboard/workflows/WorkflowCard";
 
 // ============================================================================
 // Tipos y Helpers
-// ============================================================================
+// ============================================================================.
 declare global {
   interface Window {
     webkitSpeechRecognition: any;
