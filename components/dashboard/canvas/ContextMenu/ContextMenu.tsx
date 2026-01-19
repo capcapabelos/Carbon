@@ -93,7 +93,7 @@ const menuVariants = {
     y: 0,
     transition: {
       duration: 0.15,
-      ease: [0.16, 1, 0.3, 1],
+      ease: [0.16, 1, 0.3, 1] as const, // ← CORREGIDO
     },
   },
   exit: {
@@ -102,7 +102,7 @@ const menuVariants = {
     y: -8,
     transition: {
       duration: 0.1,
-      ease: 'easeOut',
+      ease: 'easeOut' as const, // ← CORREGIDO
     },
   },
 };
