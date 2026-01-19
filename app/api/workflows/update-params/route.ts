@@ -48,7 +48,7 @@ export async function POST(req: Request) {
     const newGlobalStatus = isFullyConfigured ? 'pending' : 'needs_configuration';
 
     // 2. Análisis de conexiones (logging mejorado)
-    const connectionAnalysis = normalizedSteps.map((step, idx) => {
+    const connectionAnalysis = normalizedSteps.map((step: any, idx: number) => {
       const connections = Object.entries(step.params || {})
         .filter(([_, value]) => 
           typeof value === 'string' && 
