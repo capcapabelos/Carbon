@@ -45,6 +45,7 @@ export default function ActionModal({ isOpen, onClose, mode, setMode, setIsCanva
   // Estado de vista
   const [viewMode, setViewMode] = useState<ViewMode>('chat');
   const [showViewMenu, setShowViewMenu] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   
   // Estados del Chat
   const [input, setInput] = useState('');
@@ -54,8 +55,12 @@ export default function ActionModal({ isOpen, onClose, mode, setMode, setIsCanva
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Determinar si estamos en modo fullscreen (solo para canvas)
-  const isFullscreen = viewMode === 'canvas';
+  // Activar fullscreen cuando entramos en canvas
+  useEffect(() => {
+    if (viewMode === 'canvas') {
+      setIsFullscreen(true);
+    }
+  }, [viewMode]);
 
   // Notificar al Layout cuando cambia el modo Canvas
   useEffect(() => {
@@ -87,6 +92,10 @@ export default function ActionModal({ isOpen, onClose, mode, setMode, setIsCanva
 
   const handleViewModeChange = (newMode: ViewMode) => {
     setViewMode(newMode);
+    // Si salimos de canvas y no estamos en fullscreen forzado, podemos salir
+    if (newMode !== 'canvas' && !isFullscreen) {
+      // mantener el estado actual
+    }
   };
 
   const handleSendMessage = async () => { 
