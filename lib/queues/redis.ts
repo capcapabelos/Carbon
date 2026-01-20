@@ -6,19 +6,17 @@ let redisClient: Redis | null = null;
 /**
  * Detecta el tipo de Redis basándose en la URL
  */
-const getRedisType = (url: string): 'upstash' | 'railway-internal' | 'railway-public' | 'local' => {
+const getRedisType = (url: string): 'upstash' | 'railway' | 'local' => {
   if (url.includes('upstash.io')) return 'upstash';
-  if (url.includes('railway.internal')) return 'railway-internal';
-  if (url.includes('railway.app') || url.includes('proxy.rlwy.net')) return 'railway-public';
+  if (url.includes('railway')) return 'railway';  // interno O público
   return 'local';
 };
 
 /**
  * Configuración optimizada para múltiples proveedores de Redis
- * - Railway interno: sin TLS (red privada)
- * - Railway público: con TLS
- * - Upstash: con TLS
- * - Local: sin TLS
+ * - Railway (interno y público): SIN TLS
+ * - Upstash: CON TLS
+ * - Local: SIN TLS
  */
 const getRedisConfig = (): RedisOptions => {
   const redisUrl = process.env.REDIS_URL || '';
@@ -27,19 +25,14 @@ const getRedisConfig = (): RedisOptions => {
   logger.info({ redisType, urlPreview: redisUrl.substring(0, 30) + '...' }, '🔧 Redis config detected');
 
   const baseConfig: RedisOptions = {
-    // 🚀 IMPRESCINDIBLE PARA BULLMQ (comandos bloqueantes)
     maxRetriesPerRequest: null,
-    
-    // 🛡️ Compatibilidad con servicios managed
     enableReadyCheck: false,
     enableOfflineQueue: true,
     
-    // 🔧 TIMEOUTS
     connectTimeout: 30000,
     commandTimeout: 30000,
     keepAlive: 10000,
     
-    // 🛡️ ESTRATEGIA DE REINTENTO
     retryStrategy: (times: number) => {
       const delay = Math.min(times * 200, 5000);
       if (times % 5 === 0) {
@@ -52,32 +45,28 @@ const getRedisConfig = (): RedisOptions => {
       return delay;
     },
 
-    // IPv4 forzado
     family: 4,
-    
-    // Reconexión automática
     autoResubscribe: true,
     autoResendUnfulfilledCommands: true,
     lazyConnect: false,
   };
 
-  // 🔐 TLS CONDICIONAL
-  // - Railway interno: NO necesita TLS (red privada segura)
-  // - Railway público / Upstash: SÍ necesita TLS
-  if (redisType === 'upstash' || redisType === 'railway-public') {
-    logger.info('🔐 TLS enabled for external Redis connection');
+  // 🔐 TLS SOLO PARA UPSTASH
+  // Railway NO usa TLS (ni interno ni público)
+  if (redisType === 'upstash') {
+    logger.info('🔐 TLS enabled for Upstash');
     baseConfig.tls = {
       rejectUnauthorized: true,
     };
   } else {
-    logger.info('🔓 TLS disabled for internal/local Redis connection');
+    logger.info('🔓 TLS disabled (Railway/Local)');
   }
 
   return baseConfig;
 };
 
 /**
- * Singleton para la Queue (Gestión de colas)
+ * Singleton para la Queue
  */
 export const getRedisConnection = (): Redis => {
   if (!redisClient) {
@@ -114,7 +103,7 @@ export const getRedisConnection = (): Redis => {
 };
 
 /**
- * Conexiones aisladas para Workers (BullMQ requiere conexiones separadas)
+ * Conexiones aisladas para Workers
  */
 export const createRedisConnection = (): Redis => {
   const url = process.env.REDIS_URL;
@@ -133,7 +122,7 @@ export const createRedisConnection = (): Redis => {
 };
 
 /**
- * 🏥 HEALTH CHECK
+ * Health check
  */
 export const checkRedisHealth = async (): Promise<boolean> => {
   try {
@@ -158,7 +147,7 @@ export const checkRedisHealth = async (): Promise<boolean> => {
 };
 
 /**
- * Estadísticas básicas de Redis
+ * Stats
  */
 export const getRedisStats = async (): Promise<{
   connected: boolean;
@@ -203,7 +192,7 @@ export const closeRedisConnection = async (): Promise<void> => {
 };
 
 /**
- * Forzar reconexión
+ * Reconexión forzada
  */
 export const reconnectRedis = async (): Promise<boolean> => {
   try {
