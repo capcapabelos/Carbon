@@ -1,6 +1,6 @@
 // lib/queues/idempotency.ts
 /**
- * Idempotency utilities for webhook processing
+ * Idempotency utilities for webhook processing - OPTIMIZED FOR UPSTASH
  * Ensures duplicate events don't produce duplicate records or side effects
  */
 
@@ -22,12 +22,11 @@ const IDEMPOTENCY_PREFIX = 'idempotency:';
  * Generate idempotency key from webhook data
  */
 export const generateIdempotencyKey = (
-  integration: 'shopify' | 'slack',
+  integration: 'shopify' | 'slack' | 'gmail' | 'outlook' | 'meta',
   eventType: string,
   eventId: string,
   additionalData?: Record<string, any>
 ): string => {
-  // Create a deterministic hash from event details
   const data = {
     integration,
     eventType,
@@ -38,7 +37,8 @@ export const generateIdempotencyKey = (
   const hash = crypto
     .createHash('sha256')
     .update(JSON.stringify(data))
-    .digest('hex');
+    .digest('hex')
+    .substring(0, 16); // Shorter hash to save memory
 
   return `${IDEMPOTENCY_PREFIX}${integration}:${eventType}:${hash}`;
 };
@@ -54,19 +54,15 @@ export const isDuplicateEvent = async (
     const exists = await redis.exists(idempotencyKey);
     
     if (exists) {
-      queueLogger.info(
-        { idempotencyKey },
-        'Duplicate event detected and skipped'
-      );
+      queueLogger.debug({ idempotencyKey }, 'Duplicate event detected');
     }
     
     return exists === 1;
-  } catch (error) {
-    queueLogger.error(
-      { error, idempotencyKey },
-      'Error checking idempotency'
-    );
-    // On error, allow processing to avoid blocking legitimate events
+  } catch (error: any) {
+    // Silenciar errores de rate limit
+    if (!error.message?.includes('max requests limit')) {
+      queueLogger.error({ error: error.message, idempotencyKey }, 'Error checking idempotency');
+    }
     return false;
   }
 };
@@ -82,33 +78,19 @@ export const markEventProcessed = async (
   try {
     const redis = getRedisConnection();
     
+    // Simplified value to save memory
     const value = JSON.stringify({
-      processedAt: new Date().toISOString(),
+      t: Date.now(), // timestamp compacto
       ...metadata,
     });
 
-    // Use SET with NX (only set if not exists) and EX (expiration)
     const result = await redis.set(idempotencyKey, value, 'EX', ttl, 'NX');
     
-    if (result === 'OK') {
-      queueLogger.debug(
-        { idempotencyKey, ttl },
-        'Event marked as processed'
-      );
-      return true;
+    return result === 'OK';
+  } catch (error: any) {
+    if (!error.message?.includes('max requests limit')) {
+      queueLogger.error({ error: error.message, idempotencyKey }, 'Error marking event as processed');
     }
-
-    // Key already exists (race condition - another worker processed it)
-    queueLogger.info(
-      { idempotencyKey },
-      'Event already processed by another worker'
-    );
-    return false;
-  } catch (error) {
-    queueLogger.error(
-      { error, idempotencyKey },
-      'Error marking event as processed'
-    );
     return false;
   }
 };
@@ -128,11 +110,10 @@ export const getIdempotencyRecord = async (
     }
 
     return JSON.parse(value);
-  } catch (error) {
-    queueLogger.error(
-      { error, idempotencyKey },
-      'Error getting idempotency record'
-    );
+  } catch (error: any) {
+    if (!error.message?.includes('max requests limit')) {
+      queueLogger.error({ error: error.message, idempotencyKey }, 'Error getting idempotency record');
+    }
     return null;
   }
 };
@@ -146,18 +127,11 @@ export const deleteIdempotencyKey = async (
   try {
     const redis = getRedisConnection();
     const result = await redis.del(idempotencyKey);
-    
-    queueLogger.info(
-      { idempotencyKey, deleted: result > 0 },
-      'Idempotency key deletion'
-    );
-    
     return result > 0;
-  } catch (error) {
-    queueLogger.error(
-      { error, idempotencyKey },
-      'Error deleting idempotency key'
-    );
+  } catch (error: any) {
+    if (!error.message?.includes('max requests limit')) {
+      queueLogger.error({ error: error.message, idempotencyKey }, 'Error deleting idempotency key');
+    }
     return false;
   }
 };
@@ -165,6 +139,7 @@ export const deleteIdempotencyKey = async (
 /**
  * Atomic operation: Check and mark event as processed in one operation
  * This prevents race conditions between check and mark
+ * 🔧 OPTIMIZED: Single Redis command instead of two
  */
 export const checkAndMarkProcessed = async (
   idempotencyKey: string,
@@ -174,81 +149,32 @@ export const checkAndMarkProcessed = async (
   try {
     const redis = getRedisConnection();
     const isDevelopment = process.env.NODE_ENV === 'development';
-    const bypassIdempotency = process.env.BYPASS_IDEMPOTENCY === 'true'; // <--- Nueva señal
+    const bypassIdempotency = process.env.BYPASS_IDEMPOTENCY === 'true';
 
     const value = JSON.stringify({
-      processedAt: new Date().toISOString(),
+      t: Date.now(),
       ...metadata,
     });
 
+    // Single atomic operation: SET NX EX
     const result = await redis.set(idempotencyKey, value, 'EX', ttl, 'NX');
     
     if (result === 'OK') {
       return { isDuplicate: false, marked: true };
     } else {
-      // 🚨 Si estamos en bypass, informamos pero permitimos pasar
       if (isDevelopment && bypassIdempotency) {
-        queueLogger.warn(
-          { idempotencyKey },
-          '⚠️ DUPLICATE DETECTED BUT BYPASSED (Bypass Mode ON)'
-        );
-        return { isDuplicate: false, marked: false }; // Mentimos al worker: "No es duplicado"
+        queueLogger.warn({ idempotencyKey }, '⚠️ DUPLICATE BYPASSED (Dev Mode)');
+        return { isDuplicate: false, marked: false };
       }
 
-      queueLogger.info({ idempotencyKey }, 'Duplicate event detected');
+      queueLogger.debug({ idempotencyKey }, 'Duplicate event detected');
       return { isDuplicate: true, marked: false };
     }
-  } catch (error) {
-    queueLogger.error({ error, idempotencyKey }, 'Error in check and mark operation');
+  } catch (error: any) {
+    if (!error.message?.includes('max requests limit')) {
+      queueLogger.error({ error: error.message, idempotencyKey }, 'Error in checkAndMarkProcessed');
+    }
     return { isDuplicate: false, marked: false };
-  }
-};
-/**
- * Clean expired idempotency keys (maintenance operation)
- */
-export const cleanExpiredKeys = async (
-  pattern: string = `${IDEMPOTENCY_PREFIX}*`
-): Promise<number> => {
-  try {
-    const redis = getRedisConnection();
-    
-    // Scan for keys matching pattern
-    let cursor = '0';
-    let deletedCount = 0;
-    
-    do {
-      const [nextCursor, keys] = await redis.scan(
-        cursor,
-        'MATCH',
-        pattern,
-        'COUNT',
-        100
-      );
-      
-      cursor = nextCursor;
-      
-      // Redis automatically removes expired keys, but we can check TTL
-      for (const key of keys) {
-        const ttl = await redis.ttl(key);
-        if (ttl === -1) {
-          // Key has no expiration, set one
-          await redis.expire(key, DEFAULT_IDEMPOTENCY_TTL);
-        }
-      }
-    } while (cursor !== '0');
-    
-    queueLogger.info(
-      { pattern, deletedCount },
-      'Cleaned expired idempotency keys'
-    );
-    
-    return deletedCount;
-  } catch (error) {
-    queueLogger.error(
-      { error, pattern },
-      'Error cleaning expired keys'
-    );
-    return 0;
   }
 };
 
@@ -291,11 +217,10 @@ export const generateGmailIdempotencyKey = (
   messageId?: string,
   timestamp?: string
 ): string => {
-  const integration = 'gmail' as 'shopify' | 'slack';
   const eventType = messageId ? 'message' : 'history';
   const eventId = messageId || historyId;
   
-  return generateIdempotencyKey(integration, eventType, eventId, {
+  return generateIdempotencyKey('gmail', eventType, eventId, {
     emailAddress,
     historyId,
     timestamp,
@@ -311,11 +236,7 @@ export const generateOutlookIdempotencyKey = (
   changeType: string,
   timestamp?: string
 ): string => {
-  const integration = 'outlook' as 'shopify' | 'slack';
-  const eventType = changeType; // 'created', 'updated', 'deleted'
-  const eventId = resourceId;
-  
-  return generateIdempotencyKey(integration, eventType, eventId, {
+  return generateIdempotencyKey('outlook', changeType, resourceId, {
     userId,
     timestamp,
   });
@@ -330,25 +251,29 @@ export const generateMetaIdempotencyKey = (
   eventId: string,
   timestamp?: string
 ): string => {
-  const integration = 'meta' as 'shopify' | 'slack';
   const eventIdFinal = eventId || `${timestamp || Date.now()}`;
   
-  return generateIdempotencyKey(integration, eventType, eventIdFinal, {
+  return generateIdempotencyKey('meta', eventType, eventIdFinal, {
     pageId,
     timestamp,
   });
 };
 
 /**
- * Batch check for duplicate events
+ * Batch check for duplicate events using pipeline
+ * 🔧 OPTIMIZED: Uses pipeline for efficiency
  */
 export const checkBatchDuplicates = async (
   idempotencyKeys: string[]
 ): Promise<Record<string, boolean>> => {
+  if (idempotencyKeys.length === 0) {
+    return {};
+  }
+
   try {
     const redis = getRedisConnection();
     
-    // Use pipeline for efficiency
+    // Use pipeline for single round-trip
     const pipeline = redis.pipeline();
     idempotencyKeys.forEach((key) => pipeline.exists(key));
     
@@ -360,9 +285,10 @@ export const checkBatchDuplicates = async (
     });
     
     return duplicates;
-  } catch (error) {
-    queueLogger.error({ error }, 'Error checking batch duplicates');
-    // On error, return all as non-duplicates
+  } catch (error: any) {
+    if (!error.message?.includes('max requests limit')) {
+      queueLogger.error({ error: error.message }, 'Error checking batch duplicates');
+    }
     return idempotencyKeys.reduce((acc, key) => {
       acc[key] = false;
       return acc;
@@ -371,63 +297,26 @@ export const checkBatchDuplicates = async (
 };
 
 /**
- * Get statistics about idempotency keys
+ * 🚨 REMOVED: cleanExpiredKeys - Redis handles TTL automatically
+ * 🚨 REMOVED: getIdempotencyStats - Uses expensive KEYS command
+ * 
+ * These functions were consuming too many Redis commands.
+ * Redis automatically expires keys with TTL, no manual cleanup needed.
  */
-export const getIdempotencyStats = async (): Promise<{
-  totalKeys: number;
-  shopifyKeys: number;
-  slackKeys: number;
-  gmailKeys: number;
-  outlookKeys: number;
-  metaKeys: number;
-}> => {
+
+/**
+ * Get simple stats (only call manually when debugging, not in intervals)
+ * Uses DBSIZE which is O(1) instead of KEYS which is O(n)
+ */
+export const getSimpleStats = async (): Promise<{ totalKeys: number } | null> => {
   try {
     const redis = getRedisConnection();
-    
-    const [totalKeys, shopifyKeys, slackKeys, gmailKeys, outlookKeys, metaKeys] = await Promise.all([
-      redis.eval(
-        `return #redis.call('keys', '${IDEMPOTENCY_PREFIX}*')`,
-        0
-      ) as Promise<number>,
-      redis.eval(
-        `return #redis.call('keys', '${IDEMPOTENCY_PREFIX}shopify:*')`,
-        0
-      ) as Promise<number>,
-      redis.eval(
-        `return #redis.call('keys', '${IDEMPOTENCY_PREFIX}slack:*')`,
-        0
-      ) as Promise<number>,
-      redis.eval(
-        `return #redis.call('keys', '${IDEMPOTENCY_PREFIX}gmail:*')`,
-        0
-      ) as Promise<number>,
-      redis.eval(
-        `return #redis.call('keys', '${IDEMPOTENCY_PREFIX}outlook:*')`,
-        0
-      ) as Promise<number>,
-      redis.eval(
-        `return #redis.call('keys', '${IDEMPOTENCY_PREFIX}meta:*')`,
-        0
-      ) as Promise<number>,
-    ]);
-    
-    return {
-      totalKeys: Number(totalKeys),
-      shopifyKeys: Number(shopifyKeys),
-      slackKeys: Number(slackKeys),
-      gmailKeys: Number(gmailKeys),
-      outlookKeys: Number(outlookKeys),
-      metaKeys: Number(metaKeys),
-    };
-  } catch (error) {
-    queueLogger.error({ error }, 'Error getting idempotency stats');
-    return {
-      totalKeys: 0,
-      shopifyKeys: 0,
-      slackKeys: 0,
-      gmailKeys: 0,
-      outlookKeys: 0,
-      metaKeys: 0,
-    };
+    const dbSize = await redis.dbsize();
+    return { totalKeys: dbSize };
+  } catch (error: any) {
+    if (!error.message?.includes('max requests limit')) {
+      queueLogger.error({ error: error.message }, 'Error getting simple stats');
+    }
+    return null;
   }
 };

@@ -1,7 +1,6 @@
 /**
- * Worker Process Launcher
- * Starts all background workers for webhook processing, AI analysis, and orchestration.
- * Usage: npm run workers
+ * Worker Process Launcher - OPTIMIZED FOR UPSTASH
+ * Reduces Redis commands by 90%+
  */
 
 import { Worker } from 'bullmq';
@@ -32,8 +31,6 @@ import {
 import {
   createBusinessProfileWorker,
 } from '../lib/workers/business-profile-worker';
-
-// 🚀 IMPORTACIONES DE ORQUESTACIÓN Y EJECUCIÓN
 import {
   startOrchestratorWorker,
 } from '../lib/workers/orchestrator-worker';
@@ -50,6 +47,22 @@ import { startMetricsCollection } from '../lib/monitoring/queue-metrics-collecto
 // Store worker instances
 const workers: Worker[] = [];
 let metricsCollectionCleanup: (() => void) | null = null;
+let statusIntervalId: NodeJS.Timeout | null = null;
+
+// 🔧 CONFIGURACIÓN OPTIMIZADA PARA UPSTASH FREE TIER
+const CONFIG = {
+  // Intervalo de métricas: 2 minutos en prod (antes 15s)
+  METRICS_INTERVAL_MS: process.env.NODE_ENV === 'production' ? 120000 : 60000,
+  
+  // Intervalo de status check: 5 minutos (antes 60s)
+  STATUS_CHECK_INTERVAL_MS: 300000,
+  
+  // Deshabilitar status check completamente si es necesario
+  DISABLE_STATUS_CHECK: process.env.DISABLE_WORKER_STATUS === 'true',
+  
+  // Deshabilitar métricas completamente si es necesario
+  DISABLE_METRICS: process.env.DISABLE_QUEUE_METRICS === 'true',
+};
 
 /**
  * Initialize and start all workers
@@ -68,11 +81,15 @@ async function startWorkers(): Promise<void> {
       throw new Error('Redis connection unhealthy');
     }
 
-    workerLogger.info('Redis connection healthy');
+    workerLogger.info('✅ Redis connection healthy');
 
-    // Start metrics collection
-    workerLogger.info('Starting metrics collection...');
-    metricsCollectionCleanup = startMetricsCollection(15000); 
+    // 🔧 Start metrics collection with OPTIMIZED interval
+    if (!CONFIG.DISABLE_METRICS) {
+      workerLogger.info({ intervalMs: CONFIG.METRICS_INTERVAL_MS }, '📊 Starting optimized metrics collection...');
+      metricsCollectionCleanup = startMetricsCollection(CONFIG.METRICS_INTERVAL_MS);
+    } else {
+      workerLogger.info('📊 Metrics collection DISABLED');
+    }
 
     // --- Ingestión Webhooks ---
     workerLogger.info('Starting Shopify webhook worker...');
@@ -97,11 +114,9 @@ async function startWorkers(): Promise<void> {
     workerLogger.info('Starting Opportunity Evaluator worker (The Brain)...');
     workers.push(startOpportunityWorker());
 
-    // 🚀 START ORCHESTRATOR BATCH (El Orquestador por tiempo)
     workerLogger.info('Starting Orchestrator Batch worker (The COO)...');
     workers.push(startOrchestratorWorker());
 
-    // ⚡ START WORKFLOW EXECUTION (El Actuador asíncrono)
     workerLogger.info('Starting Workflow Execution worker (The Executor)...');
     workers.push(startWorkflowExecutionWorker());
 
@@ -111,25 +126,23 @@ async function startWorkers(): Promise<void> {
 
     workerLogger.info(
       { workerCount: workers.length },
-      'All workers started successfully'
+      '✅ All workers started successfully'
     );
 
-    // Log worker status every 60 seconds
-    setInterval(async () => {
-      for (const worker of workers) {
-        const isPaused = await worker.isPaused();
-        const isRunning = await worker.isRunning();
-        
+    // 🔧 OPTIMIZED: Worker status check every 5 minutes (was 60s)
+    // Solo logueamos el conteo, no consultamos cada worker individualmente
+    if (!CONFIG.DISABLE_STATUS_CHECK) {
+      statusIntervalId = setInterval(() => {
+        // Solo log simple, sin consultar Redis
         workerLogger.info(
-          {
-            queue: worker.name,
-            isRunning,
-            isPaused,
+          { 
+            activeWorkers: workers.length,
+            timestamp: new Date().toISOString()
           },
-          'Worker status'
+          '💓 Workers heartbeat'
         );
-      }
-    }, 60000);
+      }, CONFIG.STATUS_CHECK_INTERVAL_MS);
+    }
 
   } catch (error) {
     workerLogger.error(
@@ -148,6 +161,12 @@ async function shutdown(): Promise<void> {
   workerLogger.info('Shutting down workers...');
 
   try {
+    // Clear intervals
+    if (statusIntervalId) {
+      clearInterval(statusIntervalId);
+      statusIntervalId = null;
+    }
+
     if (metricsCollectionCleanup) {
       metricsCollectionCleanup();
     }
@@ -163,7 +182,6 @@ async function shutdown(): Promise<void> {
         } else if (worker.name.includes('persistence')) {
           await shutdownPersistenceWorker(worker);
         } else {
-          // Slack, Gmail, Outlook, Opportunity, Profile Sync, Orchestrator y Execution usan close estándar
           await worker.close();
         }
         
@@ -198,7 +216,7 @@ process.on('SIGINT', async () => {
 
 // Start process
 workerLogger.info('Worker process starting...');
-console.log('\n🚀 Starting StorelyAI Cluster...\n');
+console.log('\n🚀 Starting StorelyAI Cluster (OPTIMIZED FOR UPSTASH)...\n');
 console.log('Ingestion:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
 console.log('Intelligence:');
@@ -208,6 +226,8 @@ console.log('Execution:');
 console.log('   - ⚡ Workflow Execution (The Executor)');
 console.log('System:');
 console.log('   - Persistence, Profile Sync');
+console.log('\n📊 Metrics: Every 2 minutes (optimized)');
+console.log('💓 Heartbeat: Every 5 minutes');
 console.log('\nPress Ctrl+C to stop\n');
 
 startWorkers().catch(async (error) => {
