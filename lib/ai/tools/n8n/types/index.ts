@@ -1,6 +1,9 @@
 // lib/n8n/types/index.ts
 // Exportaciones centralizadas de tipos n8n
 
+// Import for local use in helper functions
+import type { INodeTypeDescription } from './node.types';
+
 // ============================================================================
 // CONNECTION TYPES
 // ============================================================================
