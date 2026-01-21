@@ -1,7 +1,7 @@
 /**
- * @fileoverview Tool Repository - Database Layer (Simplificado)
+ * @fileoverview Tool Repository - Database Layer
  * 
- * Solo carga tool_definitions. NO maneja user_integrations.
+ * Carga tool_definitions desde Supabase.
  * Las credenciales se validan al EJECUTAR usando api_connections.
  */
 

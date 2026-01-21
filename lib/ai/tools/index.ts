@@ -1,113 +1,38 @@
 /**
- * @fileoverview Dynamic Tools Module - Main Entry Point
+ * @fileoverview Dynamic Tools Module
  * 
- * This module provides a complete system for dynamic tool generation
- * inspired by n8n's LangChain integration patterns.
- * 
- * @example
- * ```typescript
- * import { 
- *   ToolFactory, 
- *   getToolFactory,
- *   createZodSchemaFromToolDefinition,
- *   type ToolDefinition 
- * } from '@/lib/ai/tools';
- * 
- * // Create factory
- * const factory = getToolFactory({ enableLogging: true });
- * 
- * // Register custom handlers
- * factory.registerHandler('workflow', myWorkflowHandler);
- * 
- * // Create tools for user
- * const tools = await factory.createToolsForUser(userId, definitions, integrations);
- * ```
+ * Exporta:
+ * - ToolRepository: Para cargar tools dinámicamente desde la DB
+ * - Legacy exports de availableTools.ts para compatibilidad
  */
 
 // ============================================================================
-// FACTORY EXPORTS
+// NEW: Dynamic Tool System
+// ============================================================================
+
+export { ToolRepository } from './repository';
+export type { ToolDefinition, ToolDefinitionRow } from './repository';
+
+// ============================================================================
+// LEGACY: Para compatibilidad con código existente
+// Puedes eliminar estas líneas cuando migres completamente
 // ============================================================================
 
 export {
-  ToolFactory,
-  getToolFactory,
-  resetToolFactory,
-  // Re-exported from LangChain
-  DynamicStructuredTool,
-  DynamicTool,
-} from './ToolFactory';
-
-// ============================================================================
-// SCHEMA EXPORTS
-// ============================================================================
-
-export {
-  // Core schema generators
-  generateZodSchemaFromParam,
-  convertJsonSchemaToZod,
-  createZodSchemaFromParams,
-  createZodSchemaFromToolDefinition,
+  // Array principal
+  allAvailableTools,
+  nativeTools,
   
-  // Schema inference
-  generateSchemaFromExample,
+  // Funciones útiles
+  getAllAvailableTools,
+  getToolByName,
+  getSummarizedTools,
+  getToolNames,
   
-  // Validation utilities
-  validateToolArguments,
-  safeValidateToolArguments,
+  // Tipos
+  type Tool,
+  type SummarizedTool,
   
-  // Placeholder utilities
-  extractPlaceholders,
-  replacePlaceholders,
-} from './schemas';
-
-// ============================================================================
-// TYPE EXPORTS
-// ============================================================================
-
-export type {
-  // Parameter types
-  ParameterType,
-  ToolParameterDefinition,
-  JSONSchema7Compatible,
-  ToolSchemaDefinition,
-  DynamicZodObject,
-  
-  // Factory types
-  ToolHandlerType,
-  ToolCategory,
-  ToolDefinition,
-  UserIntegration,
-  ToolHandlerConfig,
-  ToolExecutionContext,
-  ToolExecutionResult,
-  ToolFactoryOptions,
-  ToolLogger,
-  ToolHandlerFunction,
-  
-  // Database types
-  ToolDefinitionRow,
-  UserIntegrationRow,
-  ToolExecutionLogRow,
-} from './types';
-
-// ============================================================================
-// CONSTANT EXPORTS
-// ============================================================================
-
-export {
-  TOOL_CATEGORIES,
-  HANDLER_TYPES,
-  REQUIRES_INPUT_PLACEHOLDER,
-  LIMITS,
-  PATTERNS,
-} from './types';
-
-// ============================================================================
-// UTILITY EXPORTS
-// ============================================================================
-
-export {
-  rowToToolDefinition,
-  rowToUserIntegration,
-  toolDefinitionToRow,
-} from './types';
+  // N8n provider (si lo usas)
+  n8nProvider,
+} from './availableTools';
