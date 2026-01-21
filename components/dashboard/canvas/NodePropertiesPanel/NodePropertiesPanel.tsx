@@ -404,9 +404,9 @@ function PropertyField(props: PropertyFieldProps) {
       
       {property.type !== 'boolean' && renderField()}
       
-      {property.description && property.type !== 'notice' && (
-        <p className={styles.fieldHint}>{property.description}</p>
-      )}
+      {property.description && (
+  <p className={styles.fieldHint}>{property.description}</p>
+)}
     </div>
   );
 }
