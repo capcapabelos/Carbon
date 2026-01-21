@@ -232,6 +232,14 @@
   margin-top: 2px;
 }
 
+/* ===== NODE BADGES ===== */
+.nodeBadges {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 /* Trigger badge */
 .triggerBadge {
   display: flex;
@@ -241,6 +249,19 @@
   height: 18px;
   background: #fef3c7;
   color: #d97706;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+/* AI badge */
+.aiBadge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  background: #ede9fe;
+  color: #7c3aed;
   border-radius: 4px;
   flex-shrink: 0;
 }
@@ -259,6 +280,11 @@
 .emptyState p {
   margin: 0;
   font-size: 13px;
+}
+
+.emptyHint {
+  font-size: 11px;
+  opacity: 0.7;
 }
 
 /* ===== DRAG GHOST ===== */
@@ -321,6 +347,11 @@
 .dark .triggerBadge {
   background: #422006;
   color: #fbbf24;
+}
+
+.dark .aiBadge {
+  background: #2e1065;
+  color: #a78bfa;
 }
 
 .dark .dragGhost {

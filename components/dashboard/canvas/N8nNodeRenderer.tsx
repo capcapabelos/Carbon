@@ -19,7 +19,7 @@ import styles from './N8nNodeRenderer.module.css';
 export interface N8nNodeData {
   label: string;
   nodeName: string;
-  icon?: React.ReactNode;
+  icon?: React.ReactNode | string;
   description?: string;
   parameters?: Record<string, any>;
   disabled?: boolean;
@@ -79,6 +79,90 @@ const DEFAULT_OUTPUT: CanvasConnectionPort = {
   index: 0,
   label: undefined,
 };
+
+// ============================================================================
+// ICON HELPER
+// ============================================================================
+
+/**
+ * Renders the node icon safely, handling various icon formats
+ */
+function renderIcon(icon: React.ReactNode | string | undefined): React.ReactNode {
+  // No icon provided
+  if (!icon) {
+    return <Zap size={16} />;
+  }
+  
+  // Already a valid React element
+  if (typeof icon === 'string') {
+    // Handle n8n icon format strings like "fa:envelope", "file:slack.svg"
+    if (icon.startsWith('fa:')) {
+      // Font Awesome icon - just show first letter or default
+      const iconName = icon.replace('fa:', '');
+      return (
+        <span className={styles.textIcon} title={iconName}>
+          {iconName.charAt(0).toUpperCase()}
+        </span>
+      );
+    }
+    
+    if (icon.startsWith('file:')) {
+      // File-based icon - could be an SVG path
+      const fileName = icon.replace('file:', '');
+      // For now, show placeholder - could load actual SVG
+      return (
+        <span className={styles.textIcon} title={fileName}>
+          📄
+        </span>
+      );
+    }
+    
+    // URL to an image
+    if (icon.startsWith('http') || icon.startsWith('/')) {
+      return (
+        <img 
+          src={icon} 
+          alt="node icon" 
+          className={styles.iconImage}
+          onError={(e) => {
+            // Fallback if image fails to load
+            (e.target as HTMLImageElement).style.display = 'none';
+          }}
+        />
+      );
+    }
+    
+    // Emoji or single character
+    if (icon.length <= 2) {
+      return <span className={styles.emojiIcon}>{icon}</span>;
+    }
+    
+    // Unknown string format - show first letter
+    return (
+      <span className={styles.textIcon}>
+        {icon.charAt(0).toUpperCase()}
+      </span>
+    );
+  }
+  
+  // Check if it's a valid React element (has $$typeof)
+  if (
+    icon !== null &&
+    typeof icon === 'object' &&
+    '$$typeof' in icon
+  ) {
+    return icon;
+  }
+  
+  // Object but not a React element - might be malformed, use default
+  if (typeof icon === 'object') {
+    console.warn('Invalid icon object received:', icon);
+    return <Zap size={16} />;
+  }
+  
+  // Fallback
+  return <Zap size={16} />;
+}
 
 // ============================================================================
 // COMPONENT
@@ -189,7 +273,7 @@ function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
         {/* Header */}
         <div className={styles.nodeHeader}>
           <div className={styles.nodeIcon}>
-            {data.icon || <Zap size={16} />}
+            {renderIcon(data.icon)}
           </div>
           <div className={styles.nodeTitle}>{data.label}</div>
           

@@ -1,19 +1,78 @@
+/**
+ * @fileoverview Ask Orchestrator - Dynamic Tools Version
+ * 
+ * FILOSOFÍA: El orquestador tiene TODAS las herramientas disponibles.
+ * La validación de credenciales ocurre al EJECUTAR, no al diseñar.
+ * 
+ * Version: 6.1-unrestricted-tools
+ */
+
 import Anthropic from '@anthropic-ai/sdk';
 import supabaseAdmin from '@/lib/db/client';
-import { allAvailableTools } from '@/lib/ai/tools/availableTools';
 import { workerLogger } from '@/lib/logger';
 import { normalizeStep, cleanParams } from '@/lib/workflows/dataChaining';
+import { ToolRepository, type ToolDefinition } from '@/lib/ai/tools';
+
+// ============================================================================
+// CONFIGURATION
+// ============================================================================
 
 const BATCH_THRESHOLD = 5;
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY || '',
 });
 
+// Singleton del repositorio
+let toolRepository: ToolRepository | null = null;
+
+function getToolRepository(): ToolRepository {
+  if (!toolRepository) {
+    toolRepository = new ToolRepository(supabaseAdmin);
+  }
+  return toolRepository;
+}
+
+// ============================================================================
+// TOOL LOADING (SIN FILTRO POR USUARIO)
+// ============================================================================
+
+/**
+ * Carga TODAS las herramientas activas de la base de datos.
+ * NO filtra por integraciones del usuario.
+ * La validación de credenciales ocurre al ejecutar, no al diseñar.
+ */
+async function loadAllAvailableTools(): Promise<ToolDefinition[]> {
+  const repo = getToolRepository();
+  return repo.getActiveToolDefinitions();
+}
+
+/**
+ * Formato simplificado para el prompt del LLM
+ */
+function formatToolsForPrompt(tools: ToolDefinition[]): Array<{ 
+  name: string; 
+  description: string; 
+  parameters: unknown 
+}> {
+  return tools.map(t => ({
+    name: t.name,
+    description: t.description,
+    parameters: t.parametersSchema,
+  }));
+}
+
+// ============================================================================
+// MAIN ORCHESTRATOR FUNCTION
+// ============================================================================
+
 export async function askOrchestrator(userId: string) {
   try {
-    workerLogger.info({ userId }, "🔍 [ORCHESTRATOR] Iniciando orquestador...");
+    workerLogger.info({ userId }, "🔍 [ORCHESTRATOR] Iniciando orquestador v6.1 (unrestricted tools)...");
 
+    // ========================================================================
     // 1. Contexto de Negocio
+    // ========================================================================
+    
     const { data: profile, error: profileError } = await supabaseAdmin
       .from('business_profiles_summary')
       .select('core_identity, active_context')
@@ -26,7 +85,10 @@ export async function askOrchestrator(userId: string) {
 
     const userContext = `USER ROLE: ${profile?.core_identity || 'General Manager'}\nCURRENT FOCUS: ${profile?.active_context || 'Efficiency'}`;
 
+    // ========================================================================
     // 2. Selección de Señales
+    // ========================================================================
+
     const { data: pendingSignals, count, error: fetchError } = await supabaseAdmin
       .from('business_signals')
       .select('*', { count: 'exact' })
@@ -50,9 +112,27 @@ export async function askOrchestrator(userId: string) {
       return { has_workflow: false };
     }
 
+    // ========================================================================
+    // 3. CARGA DE TODAS LAS HERRAMIENTAS (SIN FILTRO)
+    // ========================================================================
+
+    workerLogger.info({ userId }, "🔧 [ORCHESTRATOR] Cargando TODAS las herramientas disponibles...");
+
+    const allTools = await loadAllAvailableTools();
+    const toolsForPrompt = formatToolsForPrompt(allTools);
+
+    workerLogger.info({ 
+      userId, 
+      totalTools: allTools.length,
+      categories: [...new Set(allTools.map(t => t.category))],
+    }, "✅ [ORCHESTRATOR] Herramientas cargadas (sin restricciones)");
+
+    // ========================================================================
+    // 4. Prompt de Clustering
+    // ========================================================================
+
     workerLogger.info({ userId, count }, "🛡️ [ORCHESTRATOR] Analizando patrones estratégicos...");
 
-    // 3. Prompt de Clustering
     const clusteringPrompt = `
 SYSTEM ROLE: Chief Strategy Officer (CSO) & Pattern Recognition Engine.
 CONTEXT: ${userContext}
@@ -111,7 +191,6 @@ CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NO
     const clusterTextContent = clusterMessage.content.find(block => block.type === 'text');
     const rawText = clusterTextContent?.type === 'text' ? clusterTextContent.text : '{}';
     
-    // 🔧 LIMPIEZA CRÍTICA: Remover markdown code blocks
     const cleanText = rawText
       .replace(/```json\n?/g, '')
       .replace(/```\n?/g, '')
@@ -139,6 +218,10 @@ CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NO
       return { success: true, workflows_created: 0 };
     }
 
+    // ========================================================================
+    // 5. Creación de Workflows
+    // ========================================================================
+
     let workflowsCreated = 0;
     for (const cluster of clusterResponse.clusters) {
       if (cluster.status === 'MATURE') {
@@ -152,7 +235,13 @@ CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NO
           signalsCount: signalsForWf.length 
         }, "🔨 [ORCHESTRATOR] Procesando cluster...");
 
-        const created = await createWorkflow(userId, cluster, signalsForWf, userContext);
+        const created = await createWorkflow(
+          userId, 
+          cluster, 
+          signalsForWf, 
+          userContext,
+          toolsForPrompt
+        );
         if (created) workflowsCreated++;
       }
     }
@@ -173,17 +262,23 @@ CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NO
   }
 }
 
+// ============================================================================
+// CREATE WORKFLOW FUNCTION
+// ============================================================================
+
 async function createWorkflow(
   userId: string, 
   cluster: any, 
   signals: any[], 
-  userContext: string
+  userContext: string,
+  availableTools: Array<{ name: string; description: string; parameters: unknown }>
 ): Promise<boolean> {
   try {
     workerLogger.info({ 
       userId,
       clusterTitle: cluster.workflow_title,
-      signalsCount: signals.length 
+      signalsCount: signals.length,
+      availableToolsCount: availableTools.length
     }, "🏗️ [ORCHESTRATOR] Iniciando creación de workflow...");
 
     if (signals.length === 0) {
@@ -191,7 +286,10 @@ async function createWorkflow(
       return false;
     }
 
-    // 4. Prompt de Diseño - INSTRUCTIVO SIN EJEMPLOS LITERALES
+    // ========================================================================
+    // PROMPT DE DISEÑO - TODAS LAS HERRAMIENTAS DISPONIBLES
+    // ========================================================================
+
     const designPrompt = `
 SYSTEM ROLE: Senior Operations Architect.
 PHILOSOPHY: "Minimum Effective Action". 
@@ -201,12 +299,14 @@ GOAL: Resolve the workflow "${cluster.workflow_title}" using available tools.
 STRATEGIC INTENT: ${cluster.strategic_intent}
 EVIDENCE (SIGNALS): ${JSON.stringify(signals.map(s => s.payload))}
 
-AVAILABLE TOOLS: 
-${JSON.stringify(allAvailableTools.map(t => ({ 
-  name: t.function.name, 
-  description: t.function.description,
-  parameters: t.function.parameters 
-})))}
+AVAILABLE TOOLS (FULL CATALOG - use any that fits the task):
+${JSON.stringify(availableTools, null, 2)}
+
+IMPORTANT NOTES:
+- You have access to the COMPLETE tool catalog
+- Use whichever tools best solve the problem
+- The user will configure credentials later if needed
+- Don't worry about whether the user has connected these services yet
 
 STRATEGIC THINKING RULES:
 1. **NO BUSY WORK:** Do not use a tool just because a keyword matches. Every step must have clear business value.
@@ -256,7 +356,6 @@ CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NO
     const designTextContent = designMessage.content.find(block => block.type === 'text');
     const rawDesignText = designTextContent?.type === 'text' ? designTextContent.text : '{}';
 
-    // 🔧 LIMPIEZA CRÍTICA: Remover markdown code blocks
     const cleanDesignText = rawDesignText
       .replace(/```json\n?/g, '')
       .replace(/```\n?/g, '')
@@ -283,7 +382,10 @@ CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NO
       rawStepsCount: stepsData.steps.length 
     }, "📋 [ORCHESTRATOR] Steps recibidos del LLM");
 
-    // 🔥 NORMALIZACIÓN POST-LLM usando el módulo
+    // ========================================================================
+    // NORMALIZACIÓN DE STEPS
+    // ========================================================================
+
     const normalizedSteps = stepsData.steps.map((rawStep: any, idx: number) => {
       const normalized = normalizeStep(rawStep);
       
@@ -300,27 +402,32 @@ CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NO
 
     workerLogger.info({ 
       userId,
-      normalizedStepsCount: normalizedSteps.length 
+      normalizedStepsCount: normalizedSteps.length
     }, "✅ [ORCHESTRATOR] Todos los steps normalizados");
 
-    // 5. Inserción Atómica con steps normalizados
+    // ========================================================================
+    // INSERCIÓN DEL WORKFLOW
+    // El status es 'needs_configuration' - el usuario configurará credenciales después
+    // ========================================================================
+
     const { data: wf, error: wfError } = await supabaseAdmin
       .from('proposed_workflows')
       .insert({
         user_id: userId,
         title: cluster.workflow_title,
         reasoning: cluster.strategic_intent,
-        steps: normalizedSteps, // ✅ 100% normalizados
+        steps: normalizedSteps,
         strategic_priority: cluster.priority,
-        status: 'needs_configuration',
+        status: 'needs_configuration', // Usuario debe configurar credenciales
         metadata: { 
-          logic_version: '5.0-with-data-chaining-module',
+          logic_version: '6.1-unrestricted-tools',
           signals_count: signals.length,
           confidence_score: stepsData.confidence_score,
           original_format: 'claude-haiku-4',
           normalized: true,
           normalization_timestamp: new Date().toISOString(),
-          uses_data_chaining_module: true
+          tools_source: 'full_catalog',
+          total_tools_available: availableTools.length,
         }
       })
       .select()
@@ -336,7 +443,10 @@ CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NO
       workflowId: wf.id 
     }, "💾 [ORCHESTRATOR] Workflow insertado");
 
-    // 6. Crear Vínculos
+    // ========================================================================
+    // CREAR VÍNCULOS CON SEÑALES
+    // ========================================================================
+
     const links = signals.map(s => ({
       workflow_id: wf.id,
       signal_id: s.id
@@ -355,7 +465,10 @@ CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NO
       }, "🔗 [ORCHESTRATOR] Vínculos creados");
     }
 
-    // 7. Marcar Señales como Consumidas
+    // ========================================================================
+    // MARCAR SEÑALES COMO CONSUMIDAS
+    // ========================================================================
+
     const { error: updateError } = await supabaseAdmin
       .from('business_signals')
       .update({ 

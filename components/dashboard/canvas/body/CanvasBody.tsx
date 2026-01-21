@@ -39,6 +39,7 @@ import NodePalette from '../NodePalette';
 import N8nNodeRenderer from '../N8nNodeRenderer';
 import ContextMenu from '../ContextMenu';
 import CanvasControlButtons from '../CanvasControlButtons';
+import { NodePropertiesPanel } from '../NodePropertiesPanel';
 
 // Sistema de Edges personalizados
 import {
@@ -93,6 +94,9 @@ import {
   connectionsToEdges,
 } from '@/lib/canvas/serialization';
 
+// 🆕 NEW: Import NodeRegistry for real node definitions
+import { NodeRegistry, adaptNodeToCanvas } from '@/lib/ai/tools/n8n';
+
 // Types
 import type { 
   ContextMenuAction,
@@ -146,6 +150,7 @@ interface DragNodeData {
     description?: string;
     icon?: string;
     trigger?: boolean;
+    isAI?: boolean;
     inputs?: any[];
     outputs?: any[];
     category?: string;
@@ -182,6 +187,26 @@ function getConnectionTypeFromHandle(handleId: string | null | undefined): NodeC
   }
   
   return NodeConnectionTypes.Main;
+}
+
+/**
+ * 🆕 Helper to get default input port for a node
+ */
+function getDefaultInputHandle(nodeType: string): string {
+  const nodeDescription = NodeRegistry.getByName(nodeType);
+  
+  if (nodeDescription) {
+    // Check if node has AI inputs
+    const inputs = Array.isArray(nodeDescription.inputs) ? nodeDescription.inputs : [];
+    const firstInput = inputs[0];
+    
+    if (firstInput) {
+      const inputType = typeof firstInput === 'string' ? firstInput : firstInput.type;
+      return `inputs/${inputType}/0`;
+    }
+  }
+  
+  return 'inputs/main/0';
 }
 
 // ============================================================================
@@ -476,9 +501,40 @@ function CanvasBodyInner({
     );
   }, [setEdges]);
 
-  // ============ Create Node Helper ============
+  // ============ 🆕 UPDATED: Create Node Helper with Registry Support ============
   const createNode = useCallback((nodeData: any, position: XYPosition): Node => {
     const newNodeId = `node_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    const nodeType = nodeData.type || nodeData.name;
+    
+    // 🆕 Try to get full node data from registry
+    const registryNode = NodeRegistry.getByName(nodeType);
+    let canvasData = null;
+    
+    if (registryNode) {
+      // Use the adapter to get proper canvas data
+      canvasData = adaptNodeToCanvas(registryNode, {
+        onAddNode: handleAddNodeFromHandle,
+        isConnecting,
+        isReadOnly: readOnly,
+      });
+      console.log('📦 Created node from registry:', nodeType);
+    } else {
+      console.log('⚠️ Node not in registry, using provided data:', nodeType);
+    }
+    
+    // Determine if it's a trigger node
+    const isTrigger = nodeData.trigger || 
+                      registryNode?.group?.includes('trigger') || 
+                      false;
+    
+    // Determine if it's an AI node
+    const isAI = nodeData.isAI || 
+                 NodeRegistry.getNodeCategory(registryNode!) === 'ai' ||
+                 false;
+    
+    // Use registry data if available, fallback to provided data
+    const inputs = canvasData?.inputs || nodeData.inputs || [{ type: 'main', index: 0 }];
+    const outputs = canvasData?.outputs || nodeData.outputs || [{ type: 'main', index: 0 }];
     
     return {
       id: newNodeId,
@@ -488,20 +544,29 @@ function CanvasBodyInner({
         y: snapToGrid(position.y, GRID_SIZE),
       },
       data: {
-        label: nodeData.displayName || nodeData.name,
-        nodeName: nodeData.type || nodeData.name,
-        icon: nodeData.icon,
+        label: nodeData.displayName || canvasData?.label || nodeData.name,
+        nodeName: nodeType,
+        icon: canvasData?.icon || nodeData.icon,
         parameters: {},
-        description: nodeData.description,
+        description: canvasData?.description || nodeData.description,
         isConnecting,
         isReadOnly: readOnly,
         onAddNode: handleAddNodeFromHandle,
-        inputs: nodeData.inputs,
-        outputs: nodeData.outputs,
-        render: nodeData.trigger ? {
+        // 🆕 Use properly adapted inputs/outputs
+        inputs,
+        outputs,
+        // 🆕 Enhanced render options
+        render: {
           type: 'default',
-          options: { trigger: true },
-        } : undefined,
+          options: { 
+            trigger: isTrigger,
+            configurable: (registryNode?.properties?.length || 0) > 0,
+          },
+        },
+        // 🆕 Additional metadata
+        typeVersion: canvasData?.typeVersion,
+        credentials: canvasData?.credentials,
+        isAI,
       },
     };
   }, [isConnecting, readOnly, handleAddNodeFromHandle]);
@@ -639,7 +704,12 @@ function CanvasBodyInner({
     
     setNodes(nds => nds.filter(n => !ids.includes(n.id)));
     setEdges(eds => eds.filter(e => !ids.includes(e.source) && !ids.includes(e.target)));
-  }, [setNodes, setEdges, history]);
+    
+    // Clear selected node if it was deleted
+    if (selectedNode && ids.includes(selectedNode.id)) {
+      setSelectedNode(null);
+    }
+  }, [setNodes, setEdges, history, selectedNode]);
 
   const handleDuplicate = useCallback((ids: string[]) => {
     const nodesToDuplicate = nodesRef.current.filter(n => ids.includes(n.id));
@@ -670,6 +740,24 @@ function CanvasBodyInner({
     const nodesToCopy = nodesRef.current.filter(n => ids.includes(n.id));
     console.log('📋 Copying nodes:', nodesToCopy);
   }, []);
+
+  // ============ 🆕 Handler para actualizar datos del nodo ============
+  const handleUpdateNode = useCallback((nodeId: string, newData: Partial<Node['data']>) => {
+    setNodes((nds) =>
+      nds.map((node) =>
+        node.id === nodeId
+          ? { ...node, data: { ...node.data, ...newData } }
+          : node
+      )
+    );
+    
+    // Also update selectedNode if it's the one being updated
+    if (selectedNode && selectedNode.id === nodeId) {
+      setSelectedNode((prev) => 
+        prev ? { ...prev, data: { ...prev.data, ...newData } } : null
+      );
+    }
+  }, [setNodes, selectedNode]);
 
   // ============ Node Drag Handlers ============
   const handleNodeDragStart: NodeDragHandler = useCallback((_, node, selectedNodes) => {
@@ -998,7 +1086,7 @@ function CanvasBodyInner({
     }
   }, [edgeContextMenu.edgeId, handleDeleteEdge]);
 
-  // ============ Node Palette Handler ============
+  // ============ 🆕 UPDATED: Node Palette Handler with Smart Connection ============
   const handleAddNode = useCallback((nodeData: any) => {
     const currentNodes = nodesRef.current;
     let position = { 
@@ -1024,12 +1112,15 @@ function CanvasBodyInner({
     if (pendingConnection) {
       const connectionType = getConnectionTypeFromHandle(pendingConnection.sourceHandleId);
       
+      // 🆕 Get the correct target handle based on node type
+      const targetHandle = getDefaultInputHandle(nodeData.type || nodeData.name);
+      
       const newEdge: Edge<CustomEdgeData> = {
         id: `e-${pendingConnection.sourceNodeId}-${newNode.id}-${Date.now()}`,
         source: pendingConnection.sourceNodeId,
         sourceHandle: pendingConnection.sourceHandleId,
         target: newNode.id,
-        targetHandle: 'inputs/main/0',
+        targetHandle,
         type: 'custom',
         data: {
           connectionType,
@@ -1342,31 +1433,17 @@ function CanvasBodyInner({
         </div>
 
         {/* Properties Panel */}
-        <AnimatePresence>
-          {selectedNode && (
-            <motion.div
-              initial={{ x: 300, opacity: 0 }}
-              animate={{ x: 0, opacity: 1 }}
-              exit={{ x: 300, opacity: 0 }}
-              transition={{ type: 'spring', damping: 25 }}
-              className={styles.propertiesPanel}
-            >
-              <div className={styles.propertiesHeader}>
-                <h3>{selectedNode.data?.label || 'Node'}</h3>
-                <button onClick={() => setSelectedNode(null)}>
-                  <X size={16} />
-                </button>
-              </div>
-              <div className={styles.propertiesContent}>
-                <p><strong>ID:</strong> {selectedNode.id}</p>
-                <p><strong>Type:</strong> {selectedNode.data?.nodeName || selectedNode.type}</p>
-                {selectedNode.data?.description && (
-                  <p><strong>Description:</strong> {selectedNode.data.description}</p>
-                )}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {selectedNode && (
+          <NodePropertiesPanel
+            node={selectedNode}
+            onClose={() => setSelectedNode(null)}
+            onUpdateNode={handleUpdateNode}
+            onDeleteNode={(id) => handleDelete([id])}
+            onDuplicateNode={(id) => handleDuplicate([id])}
+            darkMode={darkMode}
+            readOnly={readOnly}
+          />
+        )}
       </div>
 
       {/* Context Menu for Nodes */}
