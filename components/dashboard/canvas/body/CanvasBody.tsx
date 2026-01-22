@@ -1,4 +1,7 @@
 // components/dashboard/canvas/body/CanvasBody.tsx
+//
+// 🔥 VERSIÓN MEJORADA: Corrige el flujo de params desde workflows a nodos
+// Los params generados por la IA ahora llegan correctamente al panel de propiedades
 
 'use client';
 
@@ -7,6 +10,7 @@ import { X, Layers, Save, Play, Undo2, Redo2, Cloud, CloudOff, Loader2 } from 'l
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '@clerk/nextjs';
 import { useRouter } from 'next/navigation';
+import { toast } from 'sonner';
 
 // ReactFlow imports
 import ReactFlow, {
@@ -37,9 +41,11 @@ import styles from './Canvasbody.module.css';
 // Componentes
 import NodePalette from '../NodePalette';
 import N8nNodeRenderer from '../N8nNodeRenderer';
+import WorkflowCompleteNode from '../nodes/WorkflowCompleteNode';
 import ContextMenu from '../ContextMenu';
 import CanvasControlButtons from '../CanvasControlButtons';
 import { NodePropertiesPanel } from '../NodePropertiesPanel';
+import { WorkflowNodePropertiesPanel } from '../NodePropertiesPanel/WorkflowNodePropertiesPanel';
 
 // Sistema de Edges personalizados
 import {
@@ -94,7 +100,7 @@ import {
   connectionsToEdges,
 } from '@/lib/canvas/serialization';
 
-// 🆕 NEW: Import NodeRegistry for real node definitions
+// NodeRegistry
 import { NodeRegistry, adaptNodeToCanvas } from '@/lib/ai/tools/n8n';
 
 // Types
@@ -109,6 +115,7 @@ import type {
 
 const nodeTypes = {
   n8nNode: N8nNodeRenderer,
+  workflowComplete: WorkflowCompleteNode,
 };
 
 const edgeTypes = {
@@ -130,7 +137,7 @@ interface CanvasBodyProps {
   readOnly?: boolean;
   onExecute?: () => void;
   onSave?: () => void;
-  workflowId?: string;  // Opcional - si no se proporciona, busca o crea uno
+  workflowId?: string;
   autosaveEnabled?: boolean;
   autosaveDelay?: number;
   onWorkflowLoaded?: (id: string, name: string) => void;
@@ -142,8 +149,10 @@ interface PendingConnection {
   sourceHandleId: string;
 }
 
-interface DragNodeData {
-  nodes: Array<{
+// 🔥 Interface mejorada para drag data (nodos y workflows)
+interface DragData {
+  type?: 'node' | 'workflow';
+  nodes?: Array<{
     type: string;
     name: string;
     displayName: string;
@@ -154,8 +163,29 @@ interface DragNodeData {
     inputs?: any[];
     outputs?: any[];
     category?: string;
+    // 🔥 Campos para workflow steps - CRÍTICOS para que los params lleguen
+    params?: Record<string, any>;
+    parameters?: Record<string, any>; // Alias para compatibilidad
+    stepData?: {
+      technical_action: string;
+      display_title: string;
+      human_description?: string;
+      status?: string;
+      required_params?: string[];
+    };
+    workflowOrigin?: {
+      workflowId: string;
+      workflowName: string;
+      stepIndex: number;
+      originalStep?: {
+        params: Record<string, any>;
+        technical_action: string;
+      };
+    };
   }>;
-  connections: any[];
+  connections?: Array<{ from: number; to: number }>;
+  workflowId?: string;
+  workflowName?: string;
 }
 
 // ============================================================================
@@ -189,14 +219,10 @@ function getConnectionTypeFromHandle(handleId: string | null | undefined): NodeC
   return NodeConnectionTypes.Main;
 }
 
-/**
- * 🆕 Helper to get default input port for a node
- */
 function getDefaultInputHandle(nodeType: string): string {
   const nodeDescription = NodeRegistry.getByName(nodeType);
   
   if (nodeDescription) {
-    // Check if node has AI inputs
     const inputs = Array.isArray(nodeDescription.inputs) ? nodeDescription.inputs : [];
     const firstInput = inputs[0];
     
@@ -249,6 +275,7 @@ function CanvasBodyInner({
   const [isCanvasReady, setIsCanvasReady] = useState(false);
   const [initStatus, setInitStatus] = useState<'idle' | 'loading' | 'creating' | 'ready' | 'error'>('idle');
   const [currentWorkflowId, setCurrentWorkflowId] = useState<string | null>(propWorkflowId || null);
+  const [deployingWorkflows, setDeployingWorkflows] = useState<Set<string>>(new Set());
   
   const [edgeContextMenu, setEdgeContextMenu] = useState<{
     isOpen: boolean;
@@ -332,6 +359,114 @@ function CanvasBodyInner({
     setIsPaletteOpen(true);
   }, []);
 
+  // ============ WORKFLOW COMPLETE HANDLER ============
+  const handleWorkflowComplete = useCallback(async (workflowId: string) => {
+    console.log('🚀 Completing workflow configuration:', workflowId);
+    
+    // Marcar como en proceso de deploy
+    setDeployingWorkflows(prev => new Set(prev).add(workflowId));
+    
+    try {
+      // 1. Encontrar todos los nodos de este workflow
+      const workflowNodes = nodesRef.current.filter(
+        node => node.data?.workflowOrigin?.workflowId === workflowId
+      );
+      
+      // 2. Recopilar los parámetros configurados de cada nodo
+      // 🔥 FIX: Buscar params en todas las ubicaciones posibles
+      const configuredSteps = workflowNodes
+        .filter(node => node.type === 'n8nNode')
+        .sort((a, b) => (a.data?.workflowOrigin?.stepIndex || 0) - (b.data?.workflowOrigin?.stepIndex || 0))
+        .map(node => ({
+          stepIndex: node.data?.workflowOrigin?.stepIndex,
+          nodeName: node.data?.nodeName,
+          // 🔥 FIX: Buscar en múltiples ubicaciones
+          parameters: node.data?.params || node.data?.parameters || node.data?.stepParams || {},
+          displayName: node.data?.label,
+        }));
+      
+      console.log('📦 Configured steps:', configuredSteps);
+      
+      // 3. Actualizar el workflow en Supabase
+      const response = await fetch('/api/workflows/complete-configuration', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workflowId,
+          userId,
+          configuredSteps,
+        }),
+      });
+      
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || error.error || 'Error al completar configuración');
+      }
+      
+      // 4. Encontrar todos los nodos y edges relacionados
+      const allWorkflowNodeIds = nodesRef.current
+        .filter(node => node.data?.workflowOrigin?.workflowId === workflowId)
+        .map(node => node.id);
+      
+      const completeNodeIds = nodesRef.current
+        .filter(node => node.type === 'workflowComplete' && node.data?.workflowId === workflowId)
+        .map(node => node.id);
+      
+      const allNodeIds = [...new Set([...allWorkflowNodeIds, ...completeNodeIds])];
+      
+      // 5. Actualizar el nodo de completar
+      setNodes(nds => nds.map(node => {
+        if (node.type === 'workflowComplete' && node.data?.workflowId === workflowId) {
+          return {
+            ...node,
+            data: { ...node.data, isCompleted: true },
+          };
+        }
+        return node;
+      }));
+      
+      // 6. Esperar para mostrar animación
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      
+      // 7. Eliminar los nodos del canvas
+      setNodes(nds => nds.filter(node => !allNodeIds.includes(node.id)));
+      setEdges(eds => eds.filter(edge => 
+        !allNodeIds.includes(edge.source) && !allNodeIds.includes(edge.target)
+      ));
+      
+      // 8. Mostrar toast de éxito
+      toast.success('¡Workflow listo para ejecutar!', {
+        description: 'Ve a la lista de workflows para arrastrarlo y ejecutarlo',
+        icon: '🚀',
+        duration: 4000,
+      });
+      
+      console.log('✅ Workflow configuration completed');
+      
+    } catch (error: any) {
+      console.error('❌ Error completing workflow:', error);
+      toast.error('Error al completar configuración', {
+        description: error.message,
+      });
+      
+      setNodes(nds => nds.map(node => {
+        if (node.type === 'workflowComplete' && node.data?.workflowId === workflowId) {
+          return {
+            ...node,
+            data: { ...node.data, isProcessing: false },
+          };
+        }
+        return node;
+      }));
+    } finally {
+      setDeployingWorkflows(prev => {
+        const next = new Set(prev);
+        next.delete(workflowId);
+        return next;
+      });
+    }
+  }, [userId, setNodes, setEdges]);
+
   // ============ Initialize Workflow ============
   useEffect(() => {
     if (!userId || isInitialized.current) {
@@ -342,7 +477,6 @@ function CanvasBodyInner({
       isInitialized.current = true;
       
       try {
-        // Si tenemos un workflowId en props, cargar ese workflow
         if (propWorkflowId) {
           setInitStatus('loading');
           console.log('[CanvasBody] Loading workflow by ID:', propWorkflowId);
@@ -378,11 +512,9 @@ function CanvasBodyInner({
             throw new Error('Failed to load workflow');
           }
         } else {
-          // No hay workflowId - buscar el más reciente o crear uno nuevo
           setInitStatus('loading');
           console.log('[CanvasBody] No workflowId, searching for existing workflows...');
           
-          // Buscar workflows existentes
           const response = await fetch('/api/canvas-workflows?limit=1&sortBy=updatedAt&sortOrder=desc', {
             headers: {
               'Content-Type': 'application/json',
@@ -393,7 +525,6 @@ function CanvasBodyInner({
           const result = await response.json();
           
           if (result.success && result.data && result.data.length > 0) {
-            // Cargar el workflow más reciente
             const existingWorkflow = result.data[0];
             console.log('[CanvasBody] Found existing workflow:', existingWorkflow.id);
             
@@ -417,14 +548,12 @@ function CanvasBodyInner({
                 connections: loadedWorkflow.connections,
               });
               
-              // Actualizar URL sin recargar
               window.history.replaceState(null, '', `/dashboard/canvas/${loadedWorkflow.id}`);
               
               setIsCanvasReady(true);
               setInitStatus('ready');
             }
           } else {
-            // No hay workflows - crear uno nuevo
             console.log('[CanvasBody] No existing workflows, creating new one...');
             setInitStatus('creating');
             
@@ -434,7 +563,6 @@ function CanvasBodyInner({
               console.log('[CanvasBody] Created new workflow:', newWorkflow.id);
               setCurrentWorkflowId(newWorkflow.id);
               
-              // Actualizar URL sin recargar
               window.history.replaceState(null, '', `/dashboard/canvas/${newWorkflow.id}`);
               
               onWorkflowCreated?.(newWorkflow.id, newWorkflow.name);
@@ -501,40 +629,46 @@ function CanvasBodyInner({
     );
   }, [setEdges]);
 
-  // ============ 🆕 UPDATED: Create Node Helper with Registry Support ============
+  // ============================================================================
+  // 🔥 CREATE NODE - MEJORADO para pasar params en todos los formatos
+  // ============================================================================
   const createNode = useCallback((nodeData: any, position: XYPosition): Node => {
     const newNodeId = `node_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
     const nodeType = nodeData.type || nodeData.name;
     
-    // 🆕 Try to get full node data from registry
     const registryNode = NodeRegistry.getByName(nodeType);
     let canvasData = null;
     
     if (registryNode) {
-      // Use the adapter to get proper canvas data
       canvasData = adaptNodeToCanvas(registryNode, {
         onAddNode: handleAddNodeFromHandle,
         isConnecting,
         isReadOnly: readOnly,
       });
-      console.log('📦 Created node from registry:', nodeType);
+      console.log('📦 [createNode] Created node from registry:', nodeType);
     } else {
-      console.log('⚠️ Node not in registry, using provided data:', nodeType);
+      console.log('⚠️ [createNode] Node not in registry, using provided data:', nodeType);
     }
     
-    // Determine if it's a trigger node
     const isTrigger = nodeData.trigger || 
-                      registryNode?.group?.includes('trigger') || 
+                      (registryNode?.group?.includes('trigger')) || 
                       false;
     
-    // Determine if it's an AI node
     const isAI = nodeData.isAI || 
-                 NodeRegistry.getNodeCategory(registryNode!) === 'ai' ||
+                 (registryNode && NodeRegistry.getNodeCategory(registryNode) === 'ai') ||
                  false;
     
-    // Use registry data if available, fallback to provided data
     const inputs = canvasData?.inputs || nodeData.inputs || [{ type: 'main', index: 0 }];
     const outputs = canvasData?.outputs || nodeData.outputs || [{ type: 'main', index: 0 }];
+    
+    // 🔥 FIX: Extraer params del nodeData (puede venir de workflow step)
+    const nodeParams = nodeData.params || nodeData.parameters || {};
+    
+    console.log('🔧 [createNode] Creating node with params:', {
+      nodeType,
+      paramsKeys: Object.keys(nodeParams),
+      params: nodeParams,
+    });
     
     return {
       id: newNodeId,
@@ -546,16 +680,18 @@ function CanvasBodyInner({
       data: {
         label: nodeData.displayName || canvasData?.label || nodeData.name,
         nodeName: nodeType,
+        technical_action: nodeType, // 🆕 Para compatibilidad con WorkflowNodePropertiesPanel
         icon: canvasData?.icon || nodeData.icon,
-        parameters: {},
+        // 🔥 FIX: Pasar params en TODOS los formatos que el panel puede buscar
+        params: nodeParams,           // Formato principal (workflow)
+        parameters: nodeParams,       // Formato alternativo
+        stepParams: nodeParams,       // Formato legacy
         description: canvasData?.description || nodeData.description,
         isConnecting,
         isReadOnly: readOnly,
         onAddNode: handleAddNodeFromHandle,
-        // 🆕 Use properly adapted inputs/outputs
         inputs,
         outputs,
-        // 🆕 Enhanced render options
         render: {
           type: 'default',
           options: { 
@@ -563,13 +699,188 @@ function CanvasBodyInner({
             configurable: (registryNode?.properties?.length || 0) > 0,
           },
         },
-        // 🆕 Additional metadata
         typeVersion: canvasData?.typeVersion,
         credentials: canvasData?.credentials,
         isAI,
       },
     };
   }, [isConnecting, readOnly, handleAddNodeFromHandle]);
+
+  // ============ Create Workflow Complete Node ============
+  const createWorkflowCompleteNode = useCallback((
+    workflowId: string,
+    workflowName: string,
+    stepCount: number,
+    position: XYPosition
+  ): Node => {
+    const nodeId = `workflow_complete_${workflowId}_${Date.now()}`;
+    
+    return {
+      id: nodeId,
+      type: 'workflowComplete',
+      position: {
+        x: snapToGrid(position.x, GRID_SIZE),
+        y: snapToGrid(position.y, GRID_SIZE),
+      },
+      data: {
+        workflowId,
+        workflowName,
+        stepCount,
+        onComplete: handleWorkflowComplete,
+        isProcessing: false,
+        isCompleted: false,
+      },
+    };
+  }, [handleWorkflowComplete]);
+
+  // ============================================================================
+  // 🔥 CREATE NODES FROM WORKFLOW - MEJORADO para asegurar que params se copien
+  // ============================================================================
+  const createNodesFromWorkflow = useCallback((
+    dragData: DragData,
+    startPosition: { x: number; y: number }
+  ): { nodes: Node[]; edges: Edge<CustomEdgeData>[] } => {
+    const nodes: Node[] = [];
+    const edges: Edge<CustomEdgeData>[] = [];
+    
+    if (!dragData.nodes || dragData.nodes.length === 0) {
+      console.warn('[createNodesFromWorkflow] No nodes in dragData');
+      return { nodes, edges };
+    }
+
+    const horizontalSpacing = GRID_SIZE * 12;
+    const workflowId = dragData.workflowId || `temp_${Date.now()}`;
+    const workflowName = dragData.workflowName || 'Workflow';
+
+    console.log('🔄 [createNodesFromWorkflow] Processing workflow:', {
+      workflowId,
+      workflowName,
+      nodesCount: dragData.nodes.length,
+    });
+
+    // 1. Crear nodos de los steps
+    dragData.nodes.forEach((nodeData, index) => {
+      const position = {
+        x: startPosition.x + (index * horizontalSpacing),
+        y: startPosition.y,
+      };
+      
+      // 🔥 FIX: Log de params antes de crear el nodo
+      console.log(`📋 [createNodesFromWorkflow] Step ${index}:`, {
+        type: nodeData.type || nodeData.name,
+        displayName: nodeData.displayName,
+        paramsKeys: Object.keys(nodeData.params || {}),
+        params: nodeData.params,
+      });
+      
+      const newNode = createNode(nodeData, position);
+      
+      // 🔥 FIX: Asegurar que TODOS los formatos de params estén presentes
+      const stepParams = nodeData.params || nodeData.parameters || {};
+      
+      newNode.data = {
+        ...newNode.data,
+        // 🔥 Parámetros en TODOS los formatos
+        params: stepParams,
+        parameters: stepParams,
+        stepParams: stepParams,
+        // Metadata del step original
+        stepData: nodeData.stepData || {
+          technical_action: nodeData.type || nodeData.name,
+          display_title: nodeData.displayName,
+          human_description: nodeData.description,
+        },
+        // Origen del workflow
+        workflowOrigin: nodeData.workflowOrigin || {
+          workflowId,
+          workflowName,
+          stepIndex: index,
+          // 🆕 Guardar el step original completo para referencia
+          originalStep: {
+            params: stepParams,
+            technical_action: nodeData.type || nodeData.name,
+          },
+        },
+      };
+      
+      console.log(`✅ [createNodesFromWorkflow] Node ${index} created:`, {
+        nodeId: newNode.id,
+        nodeName: newNode.data.nodeName,
+        hasParams: Object.keys(newNode.data.params || {}).length > 0,
+        paramsKeys: Object.keys(newNode.data.params || {}),
+      });
+      
+      nodes.push(newNode);
+    });
+
+    // 2. Crear el nodo de "Completar Configuración" al final
+    const completeNodePosition = {
+      x: startPosition.x + (dragData.nodes.length * horizontalSpacing),
+      y: startPosition.y,
+    };
+    
+    const completeNode = createWorkflowCompleteNode(
+      workflowId,
+      workflowName,
+      dragData.nodes.length,
+      completeNodePosition
+    );
+    nodes.push(completeNode);
+
+    // 3. Crear conexiones entre los nodos de steps
+    if (dragData.connections && dragData.connections.length > 0) {
+      dragData.connections.forEach((conn, idx) => {
+        const sourceNode = nodes[conn.from];
+        const targetNode = nodes[conn.to];
+        
+        if (sourceNode && targetNode) {
+          const edge: Edge<CustomEdgeData> = {
+            id: `e-${sourceNode.id}-${targetNode.id}-${Date.now()}-${idx}`,
+            source: sourceNode.id,
+            target: targetNode.id,
+            sourceHandle: 'outputs/main/0',
+            targetHandle: 'inputs/main/0',
+            type: 'custom',
+            data: {
+              connectionType: NodeConnectionTypes.Main,
+              showDeleteButton: true,
+            },
+          };
+          edges.push(edge);
+        }
+      });
+    }
+
+    // 4. Conectar el último step con el nodo de completar
+    if (nodes.length >= 2) {
+      const lastStepNode = nodes[nodes.length - 2];
+      const completeNodeRef = nodes[nodes.length - 1];
+      
+      const finalEdge: Edge<CustomEdgeData> = {
+        id: `e-${lastStepNode.id}-${completeNodeRef.id}-${Date.now()}-final`,
+        source: lastStepNode.id,
+        target: completeNodeRef.id,
+        sourceHandle: 'outputs/main/0',
+        targetHandle: 'inputs/main/0',
+        type: 'custom',
+        data: {
+          connectionType: NodeConnectionTypes.Main,
+          showDeleteButton: false,
+        },
+      };
+      edges.push(finalEdge);
+    }
+
+    console.log('✅ [createNodesFromWorkflow] Workflow processed:', {
+      nodesCreated: nodes.length,
+      edgesCreated: edges.length,
+      nodesWithParams: nodes.filter(n => 
+        n.type === 'n8nNode' && Object.keys(n.data?.params || {}).length > 0
+      ).length,
+    });
+
+    return { nodes, edges };
+  }, [createNode, createWorkflowCompleteNode]);
 
   // ============ History Actions ============
   const handleUndo = useCallback(() => {
@@ -705,7 +1016,6 @@ function CanvasBodyInner({
     setNodes(nds => nds.filter(n => !ids.includes(n.id)));
     setEdges(eds => eds.filter(e => !ids.includes(e.source) && !ids.includes(e.target)));
     
-    // Clear selected node if it was deleted
     if (selectedNode && ids.includes(selectedNode.id)) {
       setSelectedNode(null);
     }
@@ -741,7 +1051,7 @@ function CanvasBodyInner({
     console.log('📋 Copying nodes:', nodesToCopy);
   }, []);
 
-  // ============ 🆕 Handler para actualizar datos del nodo ============
+  // ============ Handler para actualizar datos del nodo ============
   const handleUpdateNode = useCallback((nodeId: string, newData: Partial<Node['data']>) => {
     setNodes((nds) =>
       nds.map((node) =>
@@ -751,7 +1061,6 @@ function CanvasBodyInner({
       )
     );
     
-    // Also update selectedNode if it's the one being updated
     if (selectedNode && selectedNode.id === nodeId) {
       setSelectedNode((prev) => 
         prev ? { ...prev, data: { ...prev.data, ...newData } } : null
@@ -925,17 +1234,18 @@ function CanvasBodyInner({
     setIsDragOver(true);
   }, []);
 
- const handleDragLeave = useCallback((event: React.DragEvent) => {
-  if (!reactFlowWrapper.current?.contains(event.relatedTarget as globalThis.Node)) {
-    setIsDragOver(false);
-  }
-}, []);
+  const handleDragLeave = useCallback((event: React.DragEvent) => {
+    if (!reactFlowWrapper.current?.contains(event.relatedTarget as globalThis.Node)) {
+      setIsDragOver(false);
+    }
+  }, []);
 
+  // handleDrop con soporte para workflows
   const handleDrop = useCallback((event: React.DragEvent) => {
     event.preventDefault();
     setIsDragOver(false);
 
-    let dragData: DragNodeData | null = null;
+    let dragData: DragData | null = null;
     
     const dataString = event.dataTransfer.getData(DRAG_EVENT_DATA_KEY) 
       || event.dataTransfer.getData('text/plain');
@@ -949,7 +1259,7 @@ function CanvasBodyInner({
       }
     }
 
-    if (!dragData || !dragData.nodes || dragData.nodes.length === 0) {
+    if (!dragData) {
       console.warn('No valid drag data found');
       return;
     }
@@ -958,6 +1268,51 @@ function CanvasBodyInner({
       x: event.clientX,
       y: event.clientY,
     });
+
+    // ========== WORKFLOW DROP ==========
+    if (dragData.type === 'workflow') {
+      console.log('🔄 Dropping workflow:', dragData.workflowName);
+      
+      const { nodes: newNodes, edges: newEdges } = createNodesFromWorkflow(dragData, position);
+
+      if (newNodes.length > 0) {
+        history.recordNodesAdd(newNodes);
+        if (newEdges.length > 0) {
+          newEdges.forEach(edge => history.recordEdgeAdd(edge));
+        }
+        
+        setNodes((nds) => [...nds, ...newNodes]);
+        setEdges((eds) => [...eds, ...newEdges]);
+
+        setTimeout(() => {
+          handleSelectNode(newNodes[0].id);
+          
+          if (newNodes.length > 2) {
+            reactFlowInstance.fitView({ 
+              padding: 0.2,
+              nodes: newNodes,
+              duration: 300,
+            });
+          }
+        }, 50);
+        
+        toast.info(`Workflow "${dragData.workflowName}" añadido al canvas`, {
+          description: 'Configura los pasos y haz clic en "Finalizar" cuando termines',
+          icon: '📋',
+          duration: 3000,
+        });
+        
+        console.log(`✅ Created ${newNodes.length} nodes (including Complete node) and ${newEdges.length} connections`);
+      }
+      
+      return;
+    }
+
+    // ========== SINGLE NODE DROP ==========
+    if (!dragData.nodes || dragData.nodes.length === 0) {
+      console.warn('No nodes in drag data');
+      return;
+    }
 
     const newNodes: Node[] = [];
     
@@ -982,7 +1337,7 @@ function CanvasBodyInner({
         handleSelectNode(newNodes[0].id);
       }, 50);
     }
-  }, [reactFlowInstance, createNode, setNodes, handleSelectNode, history]);
+  }, [reactFlowInstance, createNode, createNodesFromWorkflow, setNodes, setEdges, handleSelectNode, history]);
 
   // ============ Pane Event Handlers ============
   const handlePaneClick = useCallback(() => {
@@ -1086,7 +1441,7 @@ function CanvasBodyInner({
     }
   }, [edgeContextMenu.edgeId, handleDeleteEdge]);
 
-  // ============ 🆕 UPDATED: Node Palette Handler with Smart Connection ============
+  // ============ Node Palette Handler with Smart Connection ============
   const handleAddNode = useCallback((nodeData: any) => {
     const currentNodes = nodesRef.current;
     let position = { 
@@ -1111,8 +1466,6 @@ function CanvasBodyInner({
 
     if (pendingConnection) {
       const connectionType = getConnectionTypeFromHandle(pendingConnection.sourceHandleId);
-      
-      // 🆕 Get the correct target handle based on node type
       const targetHandle = getDefaultInputHandle(nodeData.type || nodeData.name);
       
       const newEdge: Edge<CustomEdgeData> = {
@@ -1133,6 +1486,54 @@ function CanvasBodyInner({
       setPendingConnection(null);
     }
   }, [createNode, setNodes, setEdges, pendingConnection, history]);
+
+  // Handler para añadir workflows desde click (no drag)
+  const handleAddWorkflow = useCallback((workflowData: DragData) => {
+    console.log('🔄 Adding workflow from click:', workflowData.workflowName);
+    
+    const currentNodes = nodesRef.current;
+    let startPosition = { x: 250, y: 100 };
+    
+    if (currentNodes.length > 0) {
+      const rightmostNode = currentNodes.reduce((max, node) => 
+        node.position.x > max.position.x ? node : max
+      , currentNodes[0]);
+      
+      startPosition = {
+        x: rightmostNode.position.x + GRID_SIZE * 15,
+        y: rightmostNode.position.y,
+      };
+    }
+    
+    const { nodes: newNodes, edges: newEdges } = createNodesFromWorkflow(workflowData, startPosition);
+
+    if (newNodes.length > 0) {
+      history.recordNodesAdd(newNodes);
+      if (newEdges.length > 0) {
+        newEdges.forEach(edge => history.recordEdgeAdd(edge));
+      }
+      
+      setNodes((nds) => [...nds, ...newNodes]);
+      setEdges((eds) => [...eds, ...newEdges]);
+
+      setTimeout(() => {
+        handleSelectNode(newNodes[0].id);
+        
+        if (newNodes.length > 1) {
+          reactFlowInstance.fitView({ 
+            padding: 0.2,
+            nodes: newNodes,
+            duration: 300,
+          });
+        }
+      }, 50);
+      
+      toast.info(`Workflow "${workflowData.workflowName}" añadido al canvas`, {
+        description: 'Configura los pasos y haz clic en "Finalizar" cuando termines',
+        icon: '📋',
+      });
+    }
+  }, [createNodesFromWorkflow, setNodes, setEdges, handleSelectNode, history, reactFlowInstance]);
 
   // ============ Execute Handler ============
   const handleExecuteCanvas = useCallback(() => {
@@ -1347,6 +1748,7 @@ function CanvasBodyInner({
             >
               <NodePalette 
                 onAddNode={handleAddNode}
+                onAddWorkflow={handleAddWorkflow}
                 darkMode={darkMode}
               />
             </motion.div>
@@ -1361,6 +1763,23 @@ function CanvasBodyInner({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
+          {/* Drop Zone Indicator */}
+          <AnimatePresence>
+            {isDragOver && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className={styles.dropZoneIndicator}
+              >
+                <div className={styles.dropZoneContent}>
+                  <span className={styles.dropZoneIcon}>📥</span>
+                  <span className={styles.dropZoneText}>Drop here to add</span>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -1432,17 +1851,31 @@ function CanvasBodyInner({
           </ReactFlow>
         </div>
 
-        {/* Properties Panel */}
+        {/* 🔥 Properties Panel - usa panel especializado para nodos de workflow */}
         {selectedNode && (
-          <NodePropertiesPanel
-            node={selectedNode}
-            onClose={() => setSelectedNode(null)}
-            onUpdateNode={handleUpdateNode}
-            onDeleteNode={(id) => handleDelete([id])}
-            onDuplicateNode={(id) => handleDuplicate([id])}
-            darkMode={darkMode}
-            readOnly={readOnly}
-          />
+          selectedNode.data?.workflowOrigin ? (
+            <WorkflowNodePropertiesPanel
+              node={selectedNode}
+              allNodes={nodes}
+              onClose={() => setSelectedNode(null)}
+              onUpdateNode={handleUpdateNode}
+              onDeleteNode={(id) => handleDelete([id])}
+              onDuplicateNode={(id) => handleDuplicate([id])}
+              darkMode={darkMode}
+              readOnly={readOnly}
+              userId={userId || undefined}
+            />
+          ) : (
+            <NodePropertiesPanel
+              node={selectedNode}
+              onClose={() => setSelectedNode(null)}
+              onUpdateNode={handleUpdateNode}
+              onDeleteNode={(id) => handleDelete([id])}
+              onDuplicateNode={(id) => handleDuplicate([id])}
+              darkMode={darkMode}
+              readOnly={readOnly}
+            />
+          )
         )}
       </div>
 

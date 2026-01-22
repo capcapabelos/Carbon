@@ -1,0 +1,301 @@
+/* components/dashboard/canvas/nodes/WorkflowCompleteNode.module.css */
+/* Estilos para el nodo especial de finalización de workflow */
+
+.nodeContainer {
+  position: relative;
+  min-width: 240px;
+  background: linear-gradient(135deg, #059669 0%, #10b981 50%, #34d399 100%);
+  border-radius: 16px;
+  padding: 3px;
+  cursor: pointer;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  box-shadow: 
+    0 4px 20px rgba(16, 185, 129, 0.3),
+    0 0 0 0 rgba(16, 185, 129, 0);
+}
+
+.nodeContainer:hover {
+  transform: translateY(-2px) scale(1.02);
+  box-shadow: 
+    0 8px 30px rgba(16, 185, 129, 0.4),
+    0 0 0 4px rgba(16, 185, 129, 0.1);
+}
+
+.nodeContainer.selected {
+  box-shadow: 
+    0 8px 30px rgba(16, 185, 129, 0.4),
+    0 0 0 3px rgba(16, 185, 129, 0.5);
+}
+
+.nodeContainer.processing {
+  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #a78bfa 100%);
+  box-shadow: 
+    0 4px 20px rgba(99, 102, 241, 0.3),
+    0 0 0 0 rgba(99, 102, 241, 0);
+  cursor: wait;
+}
+
+.nodeContainer.completed {
+  background: linear-gradient(135deg, #0ea5e9 0%, #06b6d4 50%, #22d3ee 100%);
+  box-shadow: 
+    0 4px 20px rgba(14, 165, 233, 0.3),
+    0 0 0 0 rgba(14, 165, 233, 0);
+  cursor: default;
+}
+
+/* Glow Effect */
+.glowEffect {
+  position: absolute;
+  inset: -20px;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(16, 185, 129, 0.15) 0%,
+    transparent 70%
+  );
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.nodeContainer:hover .glowEffect {
+  opacity: 1;
+}
+
+.nodeContainer.processing .glowEffect {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(99, 102, 241, 0.15) 0%,
+    transparent 70%
+  );
+}
+
+.nodeContainer.completed .glowEffect {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(14, 165, 233, 0.15) 0%,
+    transparent 70%
+  );
+}
+
+/* Content */
+.content {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 20px;
+  background: rgba(255, 255, 255, 0.95);
+  border-radius: 13px;
+  transition: background 0.3s ease;
+}
+
+.nodeContainer:hover .content {
+  background: rgba(255, 255, 255, 1);
+}
+
+/* Icon Wrapper */
+.iconWrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  background: linear-gradient(135deg, #059669 0%, #10b981 100%);
+  border-radius: 12px;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
+}
+
+.nodeContainer.processing .iconWrapper {
+  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.3);
+}
+
+.nodeContainer.completed .iconWrapper {
+  background: linear-gradient(135deg, #0ea5e9 0%, #06b6d4 100%);
+  box-shadow: 0 4px 12px rgba(14, 165, 233, 0.3);
+}
+
+.rocketIcon {
+  color: white;
+  animation: float 3s ease-in-out infinite;
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0) rotate(-15deg); }
+  50% { transform: translateY(-3px) rotate(-15deg); }
+}
+
+.spinnerIcon {
+  color: white;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.completedIcon {
+  color: white;
+  animation: pop 0.3s ease-out;
+}
+
+@keyframes pop {
+  0% { transform: scale(0); }
+  50% { transform: scale(1.2); }
+  100% { transform: scale(1); }
+}
+
+/* Text Content */
+.textContent {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1f2937;
+  margin: 0 0 4px 0;
+  white-space: nowrap;
+}
+
+.subtitle {
+  font-size: 11px;
+  color: #6b7280;
+  margin: 0;
+  white-space: nowrap;
+}
+
+/* Action Indicator */
+.actionIndicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  background: rgba(16, 185, 129, 0.1);
+  border-radius: 8px;
+  color: #059669;
+  flex-shrink: 0;
+}
+
+/* Sparkles */
+.sparkles {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #0ea5e9;
+  animation: sparkle 1.5s ease-in-out infinite;
+}
+
+@keyframes sparkle {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.7; transform: scale(1.1); }
+}
+
+/* Workflow Badge */
+.workflowBadge {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  background: rgba(255, 255, 255, 0.95);
+  border-radius: 20px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.2);
+}
+
+.workflowName {
+  font-size: 10px;
+  font-weight: 600;
+  color: #059669;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.nodeContainer.processing .workflowBadge {
+  border-color: rgba(99, 102, 241, 0.2);
+}
+
+.nodeContainer.processing .workflowName {
+  color: #6366f1;
+}
+
+.nodeContainer.completed .workflowBadge {
+  border-color: rgba(14, 165, 233, 0.2);
+}
+
+.nodeContainer.completed .workflowName {
+  color: #0ea5e9;
+}
+
+/* Handle */
+.handle {
+  width: 12px !important;
+  height: 12px !important;
+  background: #10b981 !important;
+  border: 2px solid white !important;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+.nodeContainer.processing .handle {
+  background: #8b5cf6 !important;
+}
+
+.nodeContainer.completed .handle {
+  background: #06b6d4 !important;
+}
+
+/* Pulse Ring */
+.pulseRing {
+  position: absolute;
+  inset: -4px;
+  border-radius: 20px;
+  border: 2px solid rgba(16, 185, 129, 0.4);
+  animation: pulse-ring 2s ease-out infinite;
+  pointer-events: none;
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.1);
+    opacity: 0;
+  }
+}
+
+/* ===== DARK MODE ===== */
+:global(.dark) .content,
+:global(.dark-flow) .content {
+  background: rgba(31, 41, 55, 0.95);
+}
+
+:global(.dark) .nodeContainer:hover .content,
+:global(.dark-flow) .nodeContainer:hover .content {
+  background: rgba(31, 41, 55, 1);
+}
+
+:global(.dark) .title,
+:global(.dark-flow) .title {
+  color: #f9fafb;
+}
+
+:global(.dark) .subtitle,
+:global(.dark-flow) .subtitle {
+  color: #9ca3af;
+}
+
+:global(.dark) .actionIndicator,
+:global(.dark-flow) .actionIndicator {
+  background: rgba(16, 185, 129, 0.15);
+}
+
+:global(.dark) .workflowBadge,
+:global(.dark-flow) .workflowBadge {
+  background: rgba(31, 41, 55, 0.95);
+}

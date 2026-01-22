@@ -1,212 +1,568 @@
-// lib/ai/executor/toolExecutor.ts
-import { allAvailableTools } from '@/lib/ai/tools/availableTools';
+/**
+ * @fileoverview Dynamic Tool Executor
+ * 
+ * ANTES: Switch gigante con 70+ casos hardcodeados
+ * AHORA: Busca la tool en tool_definitions y ejecuta según handler_config
+ * 
+ * Version: 7.0-dynamic-executor
+ */
+
+import supabaseAdmin from '@/lib/db/client';
 import { workerLogger } from '@/lib/logger';
 
 const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000';
 
+// ============================================================================
+// TYPES
+// ============================================================================
+
+interface ToolDefinitionRow {
+  id: string;
+  name: string;
+  display_name: string;
+  description: string;
+  category: string;
+  handler_type: string;
+  native_provider: string | null;
+  parameters_schema: Record<string, unknown>;
+  handler_config: Record<string, unknown>;
+  is_active: boolean;
+}
+
+interface ApiConnectionRow {
+  access_token: string;
+  refresh_token: string | null;
+  service_type: string;
+  shop_domain: string | null;
+  slack_workspace_id: string | null;
+  data: Record<string, unknown> | null;
+}
+
+interface HandlerConfig {
+  api_route?: string;
+  method?: string;
+  http?: {
+    method: string;
+    baseUrl: string;
+    endpoint: string;
+    authType: string;
+  };
+  internal?: {
+    functionName: string;
+    module: string;
+  };
+}
+
+// ============================================================================
+// CACHING
+// ============================================================================
+
+// Cache de definiciones de tools (TTL: 5 minutos)
+let toolDefinitionsCache: Map<string, ToolDefinitionRow> = new Map();
+let cacheTimestamp: number = 0;
+const CACHE_TTL = 5 * 60 * 1000; // 5 minutos
+
+async function getToolDefinition(functionName: string): Promise<ToolDefinitionRow | null> {
+  const now = Date.now();
+  
+  // Invalidar cache si expiró
+  if (now - cacheTimestamp > CACHE_TTL) {
+    toolDefinitionsCache.clear();
+    cacheTimestamp = now;
+  }
+  
+  // Buscar en cache
+  if (toolDefinitionsCache.has(functionName)) {
+    return toolDefinitionsCache.get(functionName)!;
+  }
+  
+  // Buscar en DB
+  const { data, error } = await supabaseAdmin
+    .from('tool_definitions')
+    .select('*')
+    .eq('name', functionName)
+    .eq('is_active', true)
+    .single();
+  
+  if (error || !data) {
+    workerLogger.warn({ functionName, error }, '⚠️ Tool no encontrada en tool_definitions');
+    return null;
+  }
+  
+  // Guardar en cache
+  toolDefinitionsCache.set(functionName, data as ToolDefinitionRow);
+  
+  return data as ToolDefinitionRow;
+}
+
+// ============================================================================
+// CREDENTIALS
+// ============================================================================
+
+async function getCredentials(userId: string, provider: string): Promise<ApiConnectionRow | null> {
+  const { data, error } = await supabaseAdmin
+    .from('api_connections')
+    .select('access_token, refresh_token, service_type, shop_domain, slack_workspace_id, data')
+    .eq('user_id', userId)
+    .eq('service_type', provider)
+    .eq('connection_status', 'connected')
+    .single();
+  
+  if (error || !data) {
+    workerLogger.warn({ userId, provider, error }, '⚠️ Credenciales no encontradas');
+    return null;
+  }
+  
+  return data as ApiConnectionRow;
+}
+
+// ============================================================================
+// PARAMETER NORMALIZATION
+// ============================================================================
+
 /**
- * 🗺️ MAPA MAESTRO DE NORMALIZACIÓN
- * Traduce alias comunes generados por la IA a las llaves oficiales del catálogo.
- * Se han reforzado los alias para archivos y contenido para asegurar la compatibilidad con Drive.
+ * Mapa de normalización de parámetros
+ * Traduce alias comunes a las llaves oficiales
  */
 const UNIVERSAL_KEY_MAP: Record<string, string[]> = {
-    summary: ['title', 'subject', 'asunto', 'resumen', 'name', 'event_title'],
-    start_time: ['date', 'time', 'start', 'fecha_inicio', 'startTime', 'start_date'],
-    end_time: ['end', 'fecha_fin', 'duration', 'endTime', 'end_date'],
-    text: ['message', 'body', 'content', 'mensaje', 'text_content'],
-    channel: ['channelId', 'canal', 'destination', 'slack_channel'],
-    filename: ['file_name', 'name', 'archivo', 'title'],
-    // 🟢 Mejora crítica: Agregados alias 'body_base64' y 'file_data' para capturar salidas de otros pasos
-    content_base64: ['file_content', 'data', 'base64', 'content', 'file', 'body_base64', 'file_data'],
-    productId: ['product_id', 'id_producto', 'id'],
-    // 🟢 Mejora crítica: Normalización para MIME types
-    mime_type: ['type', 'contentType', 'file_type', 'extension']
+  summary: ['title', 'subject', 'asunto', 'resumen', 'name', 'event_title'],
+  start_time: ['date', 'time', 'start', 'fecha_inicio', 'startTime', 'start_date'],
+  end_time: ['end', 'fecha_fin', 'duration', 'endTime', 'end_date'],
+  text: ['message', 'body', 'content', 'mensaje', 'text_content'],
+  channel: ['channelId', 'canal', 'destination', 'slack_channel'],
+  filename: ['file_name', 'name', 'archivo', 'title'],
+  content_base64: ['file_content', 'data', 'base64', 'content', 'file', 'body_base64', 'file_data'],
+  productId: ['product_id', 'id_producto', 'id'],
+  mime_type: ['type', 'contentType', 'file_type', 'extension'],
+  to: ['recipient', 'email', 'destinatario'],
+  workspaceId: ['workspace_id', 'team_id', 'slack_workspace'],
 };
 
-/**
- * Función utilitaria centralizada para llamadas a la API interna.
- */
-async function callInternalIntegrationApi(endpoint: string, userId: string, method: string = 'GET', body?: any) {
-    const queryParams = method === 'GET' && body ? `?${new URLSearchParams(body).toString()}` : '';
-    const fullUrl = `${BASE_URL}${endpoint}${queryParams}`;
-
-    const headers: HeadersInit = {
-        'Content-Type': 'application/json',
-        'X-User-Id': userId,
-    };
-
-    const options: RequestInit = {
-        method,
-        headers,
-        body: (method === 'POST' || method === 'PUT') && body ? JSON.stringify(body) : undefined,
-    };
-
-    const response = await fetch(fullUrl, options);
-    if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.message || `Error ${response.status} en API interna`);
+function normalizeParameters(
+  rawArgs: Record<string, unknown>,
+  schema: Record<string, unknown>
+): Record<string, unknown> {
+  const properties = (schema as any).properties || {};
+  const normalized: Record<string, unknown> = {};
+  
+  Object.keys(properties).forEach(officialKey => {
+    // Primero buscar el valor directo
+    if (rawArgs[officialKey] !== undefined) {
+      normalized[officialKey] = rawArgs[officialKey];
+    } else {
+      // Buscar en aliases
+      const aliases = UNIVERSAL_KEY_MAP[officialKey] || [];
+      const foundAlias = aliases.find(alias => rawArgs[alias] !== undefined);
+      if (foundAlias) {
+        normalized[officialKey] = rawArgs[foundAlias];
+      }
     }
-    return await response.json();
+  });
+  
+  return normalized;
 }
 
 /**
- * ⚡️ TOOL EXECUTOR CORE (Con Normalización y Validación)
- * Ejecuta herramientas de forma directa, normalizando y validando argumentos.
+ * Inyecta contexto por defecto para parámetros faltantes
  */
-export async function executeToolDirectly(functionName: string, rawArgs: any, userId: string) {
-    try {
-        workerLogger.info({ functionName, userId }, `🚀 Iniciando proceso de ejecución técnica...`);
+function injectDefaultContext(
+  params: Record<string, unknown>,
+  credentials: ApiConnectionRow | null
+): Record<string, unknown> {
+  const result = { ...params };
+  
+  // Inyectar workspaceId de Slack si falta
+  if ((!result.workspaceId || result.workspaceId === '{{MISSING}}') && credentials?.slack_workspace_id) {
+    result.workspaceId = credentials.slack_workspace_id;
+  }
+  
+  // Inyectar shop_domain de Shopify si falta
+  if ((!result.shop_domain || result.shop_domain === '{{MISSING}}') && credentials?.shop_domain) {
+    result.shop_domain = credentials.shop_domain;
+  }
+  
+  // Inyectar valores por defecto de env
+  if (!result.workspaceId || result.workspaceId === '{{MISSING}}') {
+    result.workspaceId = process.env.SLACK_DEFAULT_WORKSPACE_ID;
+  }
+  
+  if (!result.parent_id || result.parent_id === '{{MISSING}}') {
+    result.parent_id = process.env.NOTION_DEFAULT_PAGE_ID;
+  }
+  
+  return result;
+}
 
-        // 1. --- 🛡️ CAPA DE NORMALIZACIÓN ---
-        const toolDefinition = allAvailableTools.find(t => t.function.name === functionName);
-        if (!toolDefinition) {
-            throw new Error(`La herramienta '${functionName}' no existe en el catálogo oficial.`);
-        }
+// ============================================================================
+// VALIDATION
+// ============================================================================
 
-        const officialProperties = toolDefinition.function.parameters.properties;
-        const functionArgs: any = {};
-
-        Object.keys(officialProperties).forEach(officialKey => {
-            if (rawArgs[officialKey] !== undefined) {
-                functionArgs[officialKey] = rawArgs[officialKey];
-            } else {
-                const aliases = UNIVERSAL_KEY_MAP[officialKey] || [];
-                const foundAlias = aliases.find(alias => rawArgs[alias] !== undefined);
-                if (foundAlias) {
-                    functionArgs[officialKey] = rawArgs[foundAlias];
-                }
-            }
-        });
-
-        // --- 🧠 MEJORA: INYECCIÓN DE CONTEXTO ---
-        const autoInjectContext = (key: string, value: any) => {
-            if (!value || value === '{{MISSING}}' || value === 'your_workspace_id') {
-                if (key === 'workspaceId') return process.env.SLACK_DEFAULT_WORKSPACE_ID;
-                if (key === 'parent_id') return process.env.NOTION_DEFAULT_PAGE_ID;
-            }
-            return value;
-        };
-
-        Object.keys(functionArgs).forEach(key => {
-            functionArgs[key] = autoInjectContext(key, functionArgs[key]);
-        });
-
-        // 2. --- 🛡️ CAPA DE VALIDACIÓN ---
-        const requiredParams = toolDefinition.function.parameters.required || [];
-        const missingParams = requiredParams.filter(param => {
-            const value = functionArgs[param];
-            // Un parámetro falta si es undefined, nulo, string vacío o sigue siendo un placeholder
-            return value === undefined || value === null || 
-                   (typeof value === 'string' && (value.trim() === '' || value.includes('{{')));
-        });
-
-        if (missingParams.length > 0) {
-            workerLogger.warn({ functionName, missingParams }, "⚠️ Validación fallida: Faltan argumentos");
-            return { 
-                status: "error", 
-                tool: functionName,
-                message: `Error de validación: Faltan los parámetros obligatorios [${missingParams.join(', ')}] para ejecutar esta acción.` 
-            };
-        }
-
-        // 3. --- 🚀 EJECUCIÓN (Switch Desglosado) ---
-        let toolResult: any;
-
-        try {
-            switch (functionName) {
-                case "createShopifyProduct": toolResult = await callInternalIntegrationApi('/api/integrations/shopify/createProduct', userId, 'POST', functionArgs); break;
-                case "getShopifySalesSummary": toolResult = await callInternalIntegrationApi('/api/integrations/shopify/getSalesSummary', userId, 'GET', functionArgs); break;
-                case "getShopifyOrders": toolResult = await callInternalIntegrationApi('/api/integrations/shopify/getOrders', userId, 'GET', functionArgs); break;
-                case "updateShopifyProductStock": toolResult = await callInternalIntegrationApi('/api/integrations/shopify/updateProductStock', userId, 'POST', functionArgs); break;
-                case "updateShopifyProductPrice": toolResult = await callInternalIntegrationApi('/api/integrations/shopify/updateProductPrice', userId, 'POST', functionArgs); break;
-                case "getShopifyProductDetails": toolResult = await callInternalIntegrationApi('/api/integrations/shopify/getProductDetails', userId, 'GET', functionArgs); break;
-                case "searchShopifyProduct": toolResult = await callInternalIntegrationApi('/api/integrations/shopify/searchProduct', userId, 'GET', functionArgs); break;
-                case "sendGmailEmail": toolResult = await callInternalIntegrationApi('/api/integrations/gmail/sendEmail', userId, 'POST', functionArgs); break;
-                case "listGmailEmails": toolResult = await callInternalIntegrationApi('/api/integrations/gmail/listEmails', userId, 'GET', functionArgs); break;
-                case "readGmailEmail": toolResult = await callInternalIntegrationApi('/api/integrations/gmail/readEmail', userId, 'GET', functionArgs); break;
-                case "createGmailDraft": toolResult = await callInternalIntegrationApi('/api/integrations/gmail/createDraft', userId, 'POST', functionArgs); break;
-                case "replyToGmailEmail": toolResult = await callInternalIntegrationApi('/api/integrations/gmail/replyToEmail', userId, 'POST', functionArgs); break;
-                case "createGoogleCalendarEvent": toolResult = await callInternalIntegrationApi('/api/integrations/calendar/createEvent', userId, 'POST', functionArgs); break;
-                case "uploadGoogleDriveFile": toolResult = await callInternalIntegrationApi('/api/integrations/drive/uploadFile', userId, 'POST', functionArgs); break;
-                case "listGoogleDriveFiles": toolResult = await callInternalIntegrationApi('/api/integrations/drive/listFiles', userId, 'GET', functionArgs); break;
-                case "shareGoogleDriveFile": toolResult = await callInternalIntegrationApi('/api/integrations/drive/shareFile', userId, 'POST', functionArgs); break;
-                case "createGoogleDriveFolder": toolResult = await callInternalIntegrationApi('/api/integrations/drive/createFolder', userId, 'POST', functionArgs); break;
-                case "getGoogleDriveFileDetails": toolResult = await callInternalIntegrationApi('/api/integrations/drive/getFileDetails', userId, 'GET', functionArgs); break;
-                case "createNotionPage": toolResult = await callInternalIntegrationApi('/api/integrations/notion/createPage', userId, 'POST', functionArgs); break;
-                case "updateNotionPage": toolResult = await callInternalIntegrationApi('/api/integrations/notion/updatePage', userId, 'POST', functionArgs); break;
-                case "searchNotion": toolResult = await callInternalIntegrationApi('/api/integrations/notion/search', userId, 'GET', functionArgs); break;
-                case "getNotionPageContent": toolResult = await callInternalIntegrationApi('/api/integrations/notion/getPageContent', userId, 'GET', functionArgs); break;
-                case "createInstagramPost": toolResult = await callInternalIntegrationApi('/api/integrations/instagram/createPost', userId, 'POST', functionArgs); break;
-                case "getInstagramPostInsights": toolResult = await callInternalIntegrationApi('/api/integrations/instagram/getPostInsights', userId, 'GET', functionArgs); break;
-                case "createFacebookPagePost": toolResult = await callInternalIntegrationApi('/api/integrations/facebook/createPagePost', userId, 'POST', functionArgs); break;
-                case "getFacebookPageInsights": toolResult = await callInternalIntegrationApi('/api/integrations/facebook/getFacebookPageInsights', userId, 'GET', functionArgs); break;
-                case "getFacebookPageDetails": toolResult = await callInternalIntegrationApi('/api/integrations/facebook/getPageDetails', userId, 'GET', functionArgs); break;
-                case "listFacebookManagedPages": toolResult = await callInternalIntegrationApi('/api/integrations/facebook/listManagedPages', userId, 'GET'); break;
-                case "createLinkedInPost": toolResult = await callInternalIntegrationApi('/api/integrations/linkedin/createPost', userId, 'POST', functionArgs); break;
-                case "getLinkedInPersonalProfile": toolResult = await callInternalIntegrationApi('/api/integrations/linkedin/getPersonalProfile', userId, 'GET'); break;
-                case "getLinkedInOrganizationDetails": toolResult = await callInternalIntegrationApi('/api/integrations/linkedin/getOrganizationDetails', userId, 'GET', functionArgs); break;
-                case "listLinkedInManagedOrganizations": toolResult = await callInternalIntegrationApi('/api/integrations/linkedin/listManagedOrganizations', userId, 'GET'); break;
-                case "customerChatResponder": toolResult = await callInternalIntegrationApi('/api/integrations/customer/chatResponder', userId, 'POST', functionArgs); break;
-                case "customerEmailResponder": toolResult = await callInternalIntegrationApi('/api/integrations/customer/emailResponder', userId, 'POST', functionArgs); break;
-                case "sendSlackMessage": toolResult = await callInternalIntegrationApi('/api/slack/actions/post-message-test', userId, 'POST', functionArgs); break;
-                case "getSlackUserInfo": toolResult = await callInternalIntegrationApi(`/api/slack/actions/get-user-info?workspaceId=${functionArgs.workspaceId}&userId=${functionArgs.userId}`, userId, 'GET'); break;
-                case "getSlackFileInfo": toolResult = await callInternalIntegrationApi(`/api/integrations/slack/actions/get-file-info?userId=${functionArgs.userId}&fileId=${functionArgs.fileId}`, userId, 'GET'); break;
-                case "supportReportCreator": toolResult = await callInternalIntegrationApi('/api/integrations/support/reportCreator', userId, 'POST', functionArgs); break;
-                case "faqGenerator": toolResult = await callInternalIntegrationApi('/api/integrations/content/faqGenerator', userId, 'POST', functionArgs); break;
-                case "productManualGenerator": toolResult = await callInternalIntegrationApi('/api/integrations/product/manualGenerator', userId, 'POST', functionArgs); break;
-                case "scheduleCreator": toolResult = await callInternalIntegrationApi('/api/integrations/productivity/scheduleCreator', userId, 'POST', functionArgs); break;
-                case "imageGeneration": toolResult = await callInternalIntegrationApi('/api/integrations/image/generate', userId, 'POST', functionArgs); break;
-                case "marketingBuddy": toolResult = await callInternalIntegrationApi('/api/integrations/marketing/marketingBuddy', userId, 'POST', functionArgs); break;
-                case "productPageOptimizer": toolResult = await callInternalIntegrationApi('/api/integrations/ecommerce/productPageOptimizer', userId, 'POST', functionArgs); break;
-                case "seoAuditor": toolResult = await callInternalIntegrationApi('/api/integrations/seo/auditor', userId, 'POST', functionArgs); break;
-                case "brandGenerator": toolResult = await callInternalIntegrationApi('/api/integrations/marketing/brandGenerator', userId, 'POST', functionArgs); break;
-                case "marketingStrategyGenerator": toolResult = await callInternalIntegrationApi('/api/integrations/marketing/marketingStrategyGenerator', userId, 'POST', functionArgs); break;
-                case "campaignEmailGenerator": toolResult = await callInternalIntegrationApi('/api/integrations/emailMarketing/campaignEmailGenerator', userId, 'POST', functionArgs); break;
-                case "internetSearchTool": toolResult = await callInternalIntegrationApi('/api/integrations/search/internet', userId, 'GET', { q: functionArgs.query }); break;
-                case "contentEmailGenerator": toolResult = await callInternalIntegrationApi('/api/integrations/emailMarketing/contentEmailGenerator', userId, 'POST', functionArgs); break;
-                case "welcomeFlowEmailGenerator": toolResult = await callInternalIntegrationApi('/api/integrations/emailMarketing/welcomeFlowEmailGenerator', userId, 'POST', functionArgs); break;
-                case "postPurchaseFlowEmailGenerator": toolResult = await callInternalIntegrationApi('/api/integrations/emailMarketing/postPurchaseFlowEmailGenerator', userId, 'POST', functionArgs); break;
-                case "abandonedCartEmailGenerator": toolResult = await callInternalIntegrationApi('/api/integrations/emailMarketing/abandonedCartEmailGenerator', userId, 'POST', functionArgs); break;
-                case "winBackFlowEmailGenerator": toolResult = await callInternalIntegrationApi('/api/integrations/emailMarketing/winBackFlowEmailGenerator', userId, 'POST', functionArgs); break;
-                case "facebookAdsWriter": 
-                    const fbRes = await callInternalIntegrationApi('/api/integrations/social/facebookAdsWriter', userId, 'POST', functionArgs);
-                    if (fbRes.status === "success") return { type: 'modal_action', functionName, arguments: functionArgs, result: fbRes };
-                    toolResult = fbRes; break;
-                case "xPostGenerator": toolResult = await callInternalIntegrationApi('/api/integrations/social/xPostGenerator', userId, 'POST', functionArgs); break;
-                case "tikTokWriter": toolResult = await callInternalIntegrationApi('/api/integrations/social/tikTokWriter', userId, 'POST', functionArgs); break;
-                case "socialMediaStrategy": toolResult = await callInternalIntegrationApi('/api/integrations/social/socialMediaStrategy', userId, 'POST', functionArgs); break;
-                case "viralTrendFinder": toolResult = await callInternalIntegrationApi('/api/integrations/marketing/viralTrendFinder', userId, 'POST', functionArgs); break;
-                case "blogPostWriter": toolResult = await callInternalIntegrationApi('/api/integrations/content/blogPostWriter', userId, 'POST', functionArgs); break;
-                case "seoBlogWriter": toolResult = await callInternalIntegrationApi('/api/integrations/seo/seoBlogWriter', userId, 'POST', functionArgs); break;
-                case "youtubeScriptWriter": toolResult = await callInternalIntegrationApi('/api/integrations/content/youtubeScriptWriter', userId, 'POST', functionArgs); break;
-                case "productDescriptionWriter": toolResult = await callInternalIntegrationApi('/api/integrations/product/productDescriptionWriter', userId, 'POST', functionArgs); break;
-                case "productLauncher": toolResult = await callInternalIntegrationApi('/api/integrations/product/productLauncher', userId, 'POST', functionArgs); break;
-                case "targetAudienceAnalyzer": toolResult = await callInternalIntegrationApi('/api/integrations/marketing/targetAudienceAnalyzer', userId, 'POST', functionArgs); break;
-                case "salesContractGenerator": toolResult = await callInternalIntegrationApi('/api/integrations/sales/salesContractGenerator', userId, 'POST', functionArgs); break;
-                case "investorUpdatesEmailWriter": toolResult = await callInternalIntegrationApi('/api/integrations/investor/investorUpdatesEmailWriter', userId, 'POST', functionArgs); break;
-                case "reelsScriptWriter": toolResult = await callInternalIntegrationApi('/api/integrations/social/reelsScriptWriter', userId, 'POST', functionArgs); break;
-                case "marginCalculator": toolResult = await callInternalIntegrationApi('/api/integrations/finance/marginCalculator', userId, 'POST', functionArgs); break;
-                case "sendOutlookEmail": toolResult = await callInternalIntegrationApi('/api/integrations/microsoft/email/send', userId, 'POST', { userId, ...functionArgs }); break;
-                case "createOutlookCalendarEvent": toolResult = await callInternalIntegrationApi('/api/integrations/microsoft/calendar/create', userId, 'POST', functionArgs); break;
-                case "listOutlookEmails": toolResult = await callInternalIntegrationApi(`/api/integrations/microsoft/email/list?userId=${userId}&filter=${functionArgs.filter || ''}`, userId, 'GET'); break;
-                case "profitLossCalculator": toolResult = await callInternalIntegrationApi('/api/integrations/finance/profitLossCalculator', userId, 'POST', functionArgs); break;
-                case "roiCalculator": toolResult = await callInternalIntegrationApi('/api/integrations/finance/roiCalculator', userId, 'POST', functionArgs); break;
-                case "salesForecaster": toolResult = await callInternalIntegrationApi('/api/integrations/finance/salesForecaster', userId, 'POST', functionArgs); break;
-                case "financialReporter": toolResult = await callInternalIntegrationApi('/api/integrations/finance/financialReporter', userId, 'POST', functionArgs); break;
-                default: toolResult = { status: "error", message: `Herramienta desconocida.` };
-            }
-        } catch (apiError: any) {
-            throw apiError;
-        }
-
-        return { status: "success", tool: functionName, data: toolResult };
-
-    } catch (error: any) {
-        workerLogger.error({ functionName, error: error.message }, "❌ Error crítico en ejecución");
-        return { 
-            status: "error", 
-            tool: functionName, 
-            message: `Fallo en la ejecución de ${functionName}: ${error.message}` 
-        };
+function validateParameters(
+  params: Record<string, unknown>,
+  schema: Record<string, unknown>
+): string[] {
+  const required = (schema as any).required || [];
+  const missing: string[] = [];
+  
+  required.forEach((param: string) => {
+    const value = params[param];
+    if (
+      value === undefined || 
+      value === null || 
+      (typeof value === 'string' && (value.trim() === '' || value.includes('{{')))
+    ) {
+      missing.push(param);
     }
+  });
+  
+  return missing;
+}
+
+// ============================================================================
+// API ROUTE GENERATION
+// ============================================================================
+
+/**
+ * Genera la ruta de API interna basada en el nombre de la tool
+ * Esto permite añadir nuevas tools sin modificar código
+ */
+function generateApiRoute(toolName: string, category: string): { route: string; method: string } {
+  // Extraer el servicio de la categoría (e.g., 'action:shopify' -> 'shopify')
+  const [actionType, service] = category.split(':');
+  
+  // Mapeo de nombres de tool a rutas de API
+  const routeMap: Record<string, { route: string; method: string }> = {
+    // Shopify
+    createShopifyProduct: { route: '/api/integrations/shopify/createProduct', method: 'POST' },
+    getShopifySalesSummary: { route: '/api/integrations/shopify/getSalesSummary', method: 'GET' },
+    getShopifyOrders: { route: '/api/integrations/shopify/getOrders', method: 'GET' },
+    updateShopifyProductStock: { route: '/api/integrations/shopify/updateProductStock', method: 'POST' },
+    updateShopifyProductPrice: { route: '/api/integrations/shopify/updateProductPrice', method: 'POST' },
+    getShopifyProductDetails: { route: '/api/integrations/shopify/getProductDetails', method: 'GET' },
+    searchShopifyProduct: { route: '/api/integrations/shopify/searchProduct', method: 'GET' },
+    
+    // Gmail
+    sendGmailEmail: { route: '/api/integrations/gmail/sendEmail', method: 'POST' },
+    listGmailEmails: { route: '/api/integrations/gmail/listEmails', method: 'GET' },
+    readGmailEmail: { route: '/api/integrations/gmail/readEmail', method: 'GET' },
+    createGmailDraft: { route: '/api/integrations/gmail/createDraft', method: 'POST' },
+    
+    // Calendar
+    createGoogleCalendarEvent: { route: '/api/integrations/calendar/createEvent', method: 'POST' },
+    
+    // Drive
+    uploadGoogleDriveFile: { route: '/api/integrations/drive/uploadFile', method: 'POST' },
+    listGoogleDriveFiles: { route: '/api/integrations/drive/listFiles', method: 'GET' },
+    shareGoogleDriveFile: { route: '/api/integrations/drive/shareFile', method: 'POST' },
+    createGoogleDriveFolder: { route: '/api/integrations/drive/createFolder', method: 'POST' },
+    
+    // Notion
+    createNotionPage: { route: '/api/integrations/notion/createPage', method: 'POST' },
+    updateNotionPage: { route: '/api/integrations/notion/updatePage', method: 'POST' },
+    searchNotion: { route: '/api/integrations/notion/search', method: 'GET' },
+    getNotionPageContent: { route: '/api/integrations/notion/getPageContent', method: 'GET' },
+    
+    // Instagram
+    createInstagramPost: { route: '/api/integrations/instagram/createPost', method: 'POST' },
+    getInstagramPostInsights: { route: '/api/integrations/instagram/getPostInsights', method: 'GET' },
+    
+    // Facebook
+    createFacebookPagePost: { route: '/api/integrations/facebook/createPagePost', method: 'POST' },
+    getFacebookPageInsights: { route: '/api/integrations/facebook/getFacebookPageInsights', method: 'GET' },
+    getFacebookPageDetails: { route: '/api/integrations/facebook/getPageDetails', method: 'GET' },
+    listFacebookManagedPages: { route: '/api/integrations/facebook/listManagedPages', method: 'GET' },
+    
+    // Microsoft/Outlook
+    sendOutlookEmail: { route: '/api/integrations/microsoft/email/send', method: 'POST' },
+    createOutlookCalendarEvent: { route: '/api/integrations/microsoft/calendar/create', method: 'POST' },
+    listOutlookEmails: { route: '/api/integrations/microsoft/email/list', method: 'GET' },
+    
+    // Slack
+    sendSlackMessage: { route: '/api/slack/actions/post-message-test', method: 'POST' },
+    getSlackUserInfo: { route: '/api/slack/actions/get-user-info', method: 'GET' },
+    getSlackFileInfo: { route: '/api/integrations/slack/actions/get-file-info', method: 'GET' },
+    
+    // Utility
+    imageGeneration: { route: '/api/integrations/image/generate', method: 'POST' },
+    internetSearchTool: { route: '/api/integrations/search/internet', method: 'GET' },
+  };
+  
+  // Si existe en el mapa, usar esa ruta
+  if (routeMap[toolName]) {
+    return routeMap[toolName];
+  }
+  
+  // Generar ruta dinámica basada en convención
+  // e.g., 'createAirtableRecord' con category 'action:airtable' -> '/api/integrations/airtable/createRecord'
+  const actionName = toolName.replace(new RegExp(`^(create|get|update|delete|list|search)${service}`, 'i'), '$1');
+  const method = actionType === 'query' ? 'GET' : 'POST';
+  
+  return {
+    route: `/api/integrations/${service}/${actionName}`,
+    method,
+  };
+}
+
+// ============================================================================
+// HTTP EXECUTOR
+// ============================================================================
+
+async function executeHttpRequest(
+  endpoint: string,
+  userId: string,
+  method: string,
+  body?: Record<string, unknown>
+): Promise<unknown> {
+  const queryParams = method === 'GET' && body 
+    ? `?${new URLSearchParams(body as Record<string, string>).toString()}` 
+    : '';
+  const fullUrl = `${BASE_URL}${endpoint}${queryParams}`;
+  
+  const headers: HeadersInit = {
+    'Content-Type': 'application/json',
+    'X-User-Id': userId,
+  };
+  
+  const options: RequestInit = {
+    method,
+    headers,
+    body: (method === 'POST' || method === 'PUT') && body ? JSON.stringify(body) : undefined,
+  };
+  
+  workerLogger.info({ endpoint, method, userId }, '🌐 Ejecutando request HTTP');
+  
+  const response = await fetch(fullUrl, options);
+  
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.message || `Error ${response.status} en API interna`);
+  }
+  
+  return await response.json();
+}
+
+// ============================================================================
+// INTERNAL HANDLERS
+// ============================================================================
+
+/**
+ * Handlers para tools internas que no usan HTTP
+ */
+const internalHandlers: Record<string, (args: Record<string, unknown>, userId: string) => Promise<unknown>> = {
+  // Aquí puedes añadir handlers para tools internas
+  // Por ejemplo, transformaciones de datos, cálculos, etc.
+};
+
+// ============================================================================
+// MAIN EXECUTOR
+// ============================================================================
+
+/**
+ * ⚡️ DYNAMIC TOOL EXECUTOR
+ * 
+ * Ejecuta herramientas dinámicamente basándose en tool_definitions.
+ * NO requiere modificar código para añadir nuevas tools.
+ */
+export async function executeToolDirectly(
+  functionName: string, 
+  rawArgs: Record<string, unknown>, 
+  userId: string
+): Promise<{
+  status: 'success' | 'error';
+  tool: string;
+  data?: unknown;
+  message?: string;
+}> {
+  try {
+    workerLogger.info({ functionName, userId }, '🚀 [EXECUTOR] Iniciando ejecución dinámica...');
+    
+    // =========================================================================
+    // 1. OBTENER DEFINICIÓN DE LA TOOL
+    // =========================================================================
+    
+    const toolDef = await getToolDefinition(functionName);
+    
+    if (!toolDef) {
+      // Fallback: intentar ejecutar con el mapa de rutas estático
+      workerLogger.warn({ functionName }, '⚠️ [EXECUTOR] Tool no en DB, usando fallback estático');
+      return await executeFallback(functionName, rawArgs, userId);
+    }
+    
+    workerLogger.info({ 
+      functionName, 
+      category: toolDef.category,
+      handlerType: toolDef.handler_type,
+      nativeProvider: toolDef.native_provider
+    }, '📋 [EXECUTOR] Tool encontrada en DB');
+    
+    // =========================================================================
+    // 2. OBTENER CREDENCIALES (si tiene native_provider)
+    // =========================================================================
+    
+    let credentials: ApiConnectionRow | null = null;
+    
+    if (toolDef.native_provider) {
+      credentials = await getCredentials(userId, toolDef.native_provider);
+      
+      if (!credentials) {
+        return {
+          status: 'error',
+          tool: functionName,
+          message: `No se encontraron credenciales para ${toolDef.native_provider}. Por favor conecta tu cuenta en Integraciones.`,
+        };
+      }
+      
+      workerLogger.info({ 
+        functionName, 
+        provider: toolDef.native_provider 
+      }, '🔑 [EXECUTOR] Credenciales obtenidas');
+    }
+    
+    // =========================================================================
+    // 3. NORMALIZAR PARÁMETROS
+    // =========================================================================
+    
+    let normalizedParams = normalizeParameters(rawArgs, toolDef.parameters_schema);
+    normalizedParams = injectDefaultContext(normalizedParams, credentials);
+    
+    workerLogger.info({ 
+      functionName,
+      rawKeys: Object.keys(rawArgs),
+      normalizedKeys: Object.keys(normalizedParams)
+    }, '🔄 [EXECUTOR] Parámetros normalizados');
+    
+    // =========================================================================
+    // 4. VALIDAR PARÁMETROS
+    // =========================================================================
+    
+    const missingParams = validateParameters(normalizedParams, toolDef.parameters_schema);
+    
+    if (missingParams.length > 0) {
+      workerLogger.warn({ functionName, missingParams }, '⚠️ [EXECUTOR] Validación fallida');
+      return {
+        status: 'error',
+        tool: functionName,
+        message: `Faltan parámetros obligatorios: [${missingParams.join(', ')}]`,
+      };
+    }
+    
+    // =========================================================================
+    // 5. EJECUTAR SEGÚN handler_type
+    // =========================================================================
+    
+    const handlerConfig = toolDef.handler_config as HandlerConfig;
+    let result: unknown;
+    
+    switch (toolDef.handler_type) {
+      case 'http': {
+        // Usar api_route del handler_config o generar dinámicamente
+        const { route, method } = handlerConfig.api_route 
+          ? { route: handlerConfig.api_route, method: handlerConfig.method || 'POST' }
+          : generateApiRoute(functionName, toolDef.category);
+        
+        result = await executeHttpRequest(route, userId, method, normalizedParams);
+        break;
+      }
+      
+      case 'internal': {
+        // Ejecutar handler interno
+        const handler = internalHandlers[handlerConfig.internal?.functionName || functionName];
+        if (!handler) {
+          throw new Error(`Handler interno no encontrado: ${functionName}`);
+        }
+        result = await handler(normalizedParams, userId);
+        break;
+      }
+      
+      default:
+        throw new Error(`Handler type no soportado: ${toolDef.handler_type}`);
+    }
+    
+    workerLogger.info({ functionName }, '✅ [EXECUTOR] Ejecución completada');
+    
+    return {
+      status: 'success',
+      tool: functionName,
+      data: result,
+    };
+    
+  } catch (error: any) {
+    workerLogger.error({ 
+      functionName, 
+      error: error.message,
+      stack: error.stack
+    }, '❌ [EXECUTOR] Error en ejecución');
+    
+    return {
+      status: 'error',
+      tool: functionName,
+      message: `Fallo en ${functionName}: ${error.message}`,
+    };
+  }
+}
+
+// ============================================================================
+// FALLBACK EXECUTOR (para tools no migradas a DB)
+// ============================================================================
+
+/**
+ * Fallback para tools que aún no están en tool_definitions
+ * Usa el mapa estático de rutas
+ */
+async function executeFallback(
+  functionName: string,
+  rawArgs: Record<string, unknown>,
+  userId: string
+): Promise<{
+  status: 'success' | 'error';
+  tool: string;
+  data?: unknown;
+  message?: string;
+}> {
+  // Importar definición legacy
+  const { allAvailableTools } = await import('@/lib/ai/tools/availableTools');
+  
+  const toolDef = allAvailableTools.find(t => t.function.name === functionName);
+  
+  if (!toolDef) {
+    return {
+      status: 'error',
+      tool: functionName,
+      message: `Herramienta '${functionName}' no encontrada en catálogo.`,
+    };
+  }
+  
+  // Normalizar parámetros usando schema legacy
+  const properties = toolDef.function.parameters.properties;
+  const normalized: Record<string, unknown> = {};
+  
+  Object.keys(properties).forEach(key => {
+    if (rawArgs[key] !== undefined) {
+      normalized[key] = rawArgs[key];
+    } else {
+      const aliases = UNIVERSAL_KEY_MAP[key] || [];
+      const found = aliases.find(a => rawArgs[a] !== undefined);
+      if (found) normalized[key] = rawArgs[found];
+    }
+  });
+  
+  // Generar ruta y ejecutar
+  const category = toolDef.function.category || 'action:unknown';
+  const { route, method } = generateApiRoute(functionName, category);
+  
+  try {
+    const result = await executeHttpRequest(route, userId, method, normalized);
+    return { status: 'success', tool: functionName, data: result };
+  } catch (error: any) {
+    return { status: 'error', tool: functionName, message: error.message };
+  }
+}
+
+// ============================================================================
+// UTILITY: Limpiar cache (útil para testing)
+// ============================================================================
+
+export function clearToolCache(): void {
+  toolDefinitionsCache.clear();
+  cacheTimestamp = 0;
 }
