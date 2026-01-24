@@ -2,8 +2,8 @@
 
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
-import { Home, Brain, Settings, Plug, Moon, Sun, Rocket, Zap, Menu, X } from 'lucide-react'; 
+import { useEffect, useState, useRef } from 'react';
+import { Home, Brain, Settings, Plug, Moon, Sun, Rocket, Zap, Menu, X, Network } from 'lucide-react'; 
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { UserButton, useUser } from '@clerk/nextjs';
@@ -12,6 +12,7 @@ import { useIsEmbedded } from '@/hooks/useIsEmbedded';
 // COMPONENTES
 import FabMenu from '@/components/dashboard/workflows/FabMenu'; 
 import StepConfigModal from '@/components/dashboard/modals/StepConfigModal';
+import SettingsMenu from '@/components/dashboard/settings/SettingsMenu';
 
 // CONTEXTOS
 import { WorkflowModalProvider, useWorkflowModal } from '@/context/WorkflowModalContext';
@@ -25,6 +26,8 @@ const navItems = [
   { icon: <Plug size={20} />, path: '/dashboard/integraciones', activeColor: '#FF8C00', labelKey: 'dashboard.integrationsLink' },
   { icon: <Rocket size={20} />, path: '/dashboard/protools', activeColor: (darkMode: boolean) => (darkMode ? '#FFD700' : '#B8860B'), labelKey: 'dashboard.protoolsLink' },
   { icon: <Zap size={20} />, path: '/dashboard/workflows', activeColor: (darkMode: boolean) => (darkMode ? '#F6E27F' : '#EAB308'), labelKey: 'dashboard.workflowsLink' },
+  // 👇 NUEVO: Enlace directo al Canvas
+  { icon: <Network size={20} />, path: '/dashboard/canvas', activeColor: (darkMode: boolean) => (darkMode ? '#a78bfa' : '#7c3aed'), labelKey: 'dashboard.canvasLink' },
 ];
 
 export default function DashboardLayoutWrapper({ children }: { children: React.ReactNode }) {
@@ -55,12 +58,18 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
   // ESTADOS DEL CHAT
   const [isChatOpen, setIsChatOpen] = useState(false); 
   const [chatMode, setChatMode] = useState<'floating' | 'sidebar'>('floating');
-  
-  // 👇 NUEVO: Estado para detectar si Canvas está activo
-  const [isCanvasMode, setIsCanvasMode] = useState(false);
+
+  // Estados para el menú de Settings con rotación bidireccional
+  const [isSettingsMenuOpen, setIsSettingsMenuOpen] = useState(false);
+  const [settingsMenuPosition, setSettingsMenuPosition] = useState({ x: 0, y: 0 });
+  const [gearRotation, setGearRotation] = useState(0);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
 
   const SIDEBAR_WIDTH = '450px'; 
   const APPLE_EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
+
+  // 👇 Detectar si estamos en la página del Canvas (para ocultar elementos)
+  const isCanvasPage = pathname.startsWith('/dashboard/canvas');
 
   useEffect(() => {
     if (droppedWorkflow && !isChatOpen) {
@@ -100,19 +109,47 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
     clearDroppedWorkflow();
   };
 
+  // Handler para el botón de Settings con rotación bidireccional
+  const handleSettingsClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    
+    setGearRotation(prev => prev + 180);
+    
+    if (settingsButtonRef.current) {
+      const rect = settingsButtonRef.current.getBoundingClientRect();
+      setSettingsMenuPosition({
+        x: rect.left,
+        y: rect.top
+      });
+    }
+    
+    setIsSettingsMenuOpen(!isSettingsMenuOpen);
+  };
+
+  const handleCloseSettingsMenu = () => {
+    setGearRotation(prev => prev + 180);
+    setIsSettingsMenuOpen(false);
+  };
+
   const shouldSqueeze = isChatOpen && chatMode === 'sidebar' && !isMobile;
+
+  // 👇 Si estamos en la página del Canvas, no renderizar el layout del dashboard
+  if (isCanvasPage) {
+    return <>{children}</>;
+  }
 
   return (
     <div style={{ display: 'flex', minHeight: '100vh', overflowX: 'hidden', position: 'relative' }}>
       
-      {/* Sidebar Principal - 👇 Se oculta cuando Canvas está activo */}
+      {/* Sidebar Principal */}
       <aside
         style={{
           width: '80px',
           height: '100vh',
           position: 'fixed',
           top: 0,
-          left: isCanvasMode ? '-80px' : (isMobile ? (isSidebarOpen ? '0' : '-80px') : '0'),
+          left: isMobile ? (isSidebarOpen ? '0' : '-80px') : '0',
           backgroundColor: darkMode ? '#1a1a1a' : '#fff',
           display: 'flex',
           flexDirection: 'column',
@@ -126,7 +163,7 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
       >
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%' }}>
           <div style={{ fontWeight: 900, fontSize: '2.5rem', marginBottom: '2rem', background: 'linear-gradient(135deg, #6b5b95, #f06292)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>S</div>
-          <nav style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '1rem' : '2rem', alignItems: 'center' }}>
+          <nav style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '1rem' : '1.5rem', alignItems: 'center' }}>
             {navItems.map((item) => (
               <Link 
                 key={item.path} 
@@ -143,7 +180,37 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
           <button onClick={toggleDarkMode} style={{ background: 'none', border: 'none', cursor: 'pointer', color: darkMode ? '#f4f4f5' : '#333' }}>
             {darkMode ? <Sun size={20} /> : <Moon size={20} />}
           </button>
-          <Link href="/dashboard/settings" style={{ color: darkMode ? '#ccc' : '#888' }}><Settings size={20} /></Link>
+          
+          {/* Botón de Settings con animación de giro */}
+          <button 
+            ref={settingsButtonRef}
+            onClick={handleSettingsClick}
+            style={{ 
+              background: 'none', 
+              border: 'none', 
+              cursor: 'pointer', 
+              color: isSettingsMenuOpen 
+                ? (darkMode ? '#a78bfa' : '#6b5b95') 
+                : (darkMode ? '#ccc' : '#888'),
+              transition: 'color 0.2s ease',
+              padding: '4px',
+              borderRadius: '8px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+            aria-label="Settings"
+            aria-expanded={isSettingsMenuOpen}
+          >
+            <Settings 
+              size={20} 
+              style={{
+                transform: `rotate(${gearRotation}deg)`,
+                transition: 'transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1)',
+              }}
+            />
+          </button>
+          
           {userLoaded && isSignedIn && <div style={{ marginTop: '1rem' }}><UserButton afterSignOutUrl="/sign-in" /></div>}
         </div>
       </aside>
@@ -151,18 +218,18 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
       {/* Overlay Mobile */}
       {isMobile && isSidebarOpen && <div onClick={toggleSidebar} style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0, 0, 0, 0.5)', zIndex: 99 }} />}
 
-      {/* Botón Mobile Toggle - 👇 Se oculta cuando Canvas está activo */}
-      {isMobile && !isCanvasMode && (
+      {/* Botón Mobile Toggle */}
+      {isMobile && (
         <button onClick={toggleSidebar} style={{ position: 'fixed', top: '1rem', left: '1rem', background: 'none', border: 'none', color: darkMode ? '#f4f4f5' : '#333', zIndex: 110 }}>
           {isSidebarOpen ? <X size={24} /> : <Menu size={24} />}
         </button>
       )}
 
-      {/* --- CONTENIDO PRINCIPAL - 👇 Se ajusta cuando Canvas está activo --- */}
+      {/* --- CONTENIDO PRINCIPAL --- */}
       <main
         style={{
-          marginLeft: isCanvasMode ? '0' : (isMobile ? '0' : '80px'),
-          width: shouldSqueeze ? `calc(100% - 80px - ${SIDEBAR_WIDTH})` : (isMobile ? '100%' : (isCanvasMode ? '100%' : 'calc(100% - 80px)')),
+          marginLeft: isMobile ? '0' : '80px',
+          width: shouldSqueeze ? `calc(100% - 80px - ${SIDEBAR_WIDTH})` : (isMobile ? '100%' : 'calc(100% - 80px)'),
           marginRight: shouldSqueeze ? SIDEBAR_WIDTH : '0', 
           flex: 'none', 
           paddingTop: isMobile ? '1rem' : '2rem',
@@ -196,14 +263,19 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
         </div>
       </main>
 
-      {/* FAB MENU - 👇 Recibe y controla el estado de Canvas */}
+      {/* FAB MENU - Simplificado sin canvas mode */}
       <FabMenu 
         isChatOpen={isChatOpen}
         setIsChatOpen={setIsChatOpen}
         chatMode={chatMode}
         setChatMode={setChatMode}
-        isCanvasMode={isCanvasMode}
-        setIsCanvasMode={setIsCanvasMode}
+      />
+
+      {/* Menú de Settings Popup */}
+      <SettingsMenu
+        isOpen={isSettingsMenuOpen}
+        anchorPosition={settingsMenuPosition}
+        onClose={handleCloseSettingsMenu}
       />
 
       {/* MODAL GLOBAL DE EDICIÓN DE STEPS */}

@@ -1,5 +1,5 @@
 // components/dashboard/canvas/NodePalette.tsx
-// Paleta de nodos con funcionalidad de Drag & Drop - ACTUALIZADO con sección de Workflows
+// 🔥 CAMBIOS MÍNIMOS: Solo el filtro de workflows para mostrar únicamente los que necesitan configuración
 
 'use client';
 
@@ -47,6 +47,9 @@ interface NodePaletteProps {
   onAddWorkflow?: (workflowData: any) => void;
   darkMode: boolean;
 }
+
+// 🔥 STATUS QUE INDICAN QUE EL WORKFLOW NECESITA CONFIGURACIÓN
+const CONFIGURABLE_STATUSES = ['needs_configuration', 'incomplete', 'draft'];
 
 // ============================================================================
 // HELPER: Convertir PaletteNode a NodeData para drag/click
@@ -160,7 +163,7 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
     });
   }, [workflows, searchTerm]);
 
-  // ========== Fetch Workflows ==========
+  // ========== 🔥 Fetch Workflows - ACTUALIZADO ==========
   const fetchWorkflows = useCallback(async () => {
     if (!user) return;
     
@@ -168,16 +171,19 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
       setWorkflowsLoading(true);
       setWorkflowsError(null);
       
+      // 🔥 CAMBIO CLAVE: Solo traer workflows que necesitan configuración
       const { data, error } = await supabase
         .from('proposed_workflows')
         .select('*')
         .eq('user_id', user.id)
-        .neq('status', 'completed')
-        .neq('status', 'failed')
+        .in('status', CONFIGURABLE_STATUSES) // 🔥 Solo needs_configuration, incomplete, draft
+        .order('strategic_priority', { ascending: false, nullsFirst: false })
         .order('created_at', { ascending: false })
         .limit(20);
 
       if (error) throw error;
+      
+      console.log('[NodePalette] Fetched configurable workflows:', data?.length || 0);
       setWorkflows(data || []);
     } catch (err: any) {
       console.error("Error fetching workflows for palette", err);
@@ -194,7 +200,7 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
     }
   }, [activeTab, workflows.length, workflowsLoading, fetchWorkflows]);
 
-  // Suscripción a cambios en tiempo real
+  // 🔥 Suscripción a cambios en tiempo real - ACTUALIZADA
   useEffect(() => {
     if (!user) return;
 
@@ -207,9 +213,32 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
           table: 'proposed_workflows', 
           filter: `user_id=eq.${user.id}` 
         }, 
-        () => {
-          if (activeTab === 'workflows') {
-            fetchWorkflows();
+        (payload) => {
+          console.log('[NodePalette] Realtime update:', payload.eventType);
+          
+          // Manejar eventos específicamente
+          if (payload.eventType === 'INSERT') {
+            const newWf = payload.new as WorkflowData;
+            // Solo añadir si tiene status configurable
+            if (CONFIGURABLE_STATUSES.includes(newWf.status || '')) {
+              setWorkflows(prev => [newWf, ...prev]);
+            }
+          } else if (payload.eventType === 'UPDATE') {
+            const updatedWf = payload.new as WorkflowData;
+            // Si cambió a status NO configurable (ej: pending), remover
+            if (!CONFIGURABLE_STATUSES.includes(updatedWf.status || '')) {
+              setWorkflows(prev => prev.filter(w => w.id !== updatedWf.id));
+            } else {
+              // Si sigue siendo configurable, actualizar
+              setWorkflows(prev => prev.map(w => 
+                w.id === updatedWf.id ? updatedWf : w
+              ));
+            }
+          } else if (payload.eventType === 'DELETE') {
+            const deletedId = (payload.old as any)?.id;
+            if (deletedId) {
+              setWorkflows(prev => prev.filter(w => w.id !== deletedId));
+            }
           }
         }
       )
@@ -218,7 +247,7 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
     return () => { 
       supabase.removeChannel(channel); 
     };
-  }, [user, supabase, activeTab, fetchWorkflows]);
+  }, [user, supabase]);
 
   // ========== Handlers ==========
   
@@ -246,14 +275,11 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
     event.dataTransfer.effectAllowed = 'copy';
     event.dataTransfer.dropEffect = 'copy';
     
-    // Crear imagen de arrastre personalizada
     if (dragGhostRef.current) {
       const ghostLabel = dragGhostRef.current.querySelector('.ghost-label');
       const ghostIcon = dragGhostRef.current.querySelector('.ghost-icon');
       
-      if (ghostLabel) {
-        ghostLabel.textContent = paletteNode.displayName;
-      }
+      if (ghostLabel) ghostLabel.textContent = paletteNode.displayName;
       if (ghostIcon) {
         ghostIcon.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
       }
@@ -262,9 +288,7 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
       event.dataTransfer.setDragImage(dragGhostRef.current, 50, 25);
       
       requestAnimationFrame(() => {
-        if (dragGhostRef.current) {
-          dragGhostRef.current.style.display = 'none';
-        }
+        if (dragGhostRef.current) dragGhostRef.current.style.display = 'none';
       });
     }
     
@@ -282,14 +306,11 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
     event.dataTransfer.effectAllowed = 'copy';
     event.dataTransfer.dropEffect = 'copy';
     
-    // Crear imagen de arrastre personalizada para workflow
     if (dragGhostRef.current) {
       const ghostLabel = dragGhostRef.current.querySelector('.ghost-label');
       const ghostIcon = dragGhostRef.current.querySelector('.ghost-icon');
       
-      if (ghostLabel) {
-        ghostLabel.textContent = workflow.title || workflow.name || 'Workflow';
-      }
+      if (ghostLabel) ghostLabel.textContent = workflow.title || workflow.name || 'Workflow';
       if (ghostIcon) {
         ghostIcon.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>';
       }
@@ -309,30 +330,23 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
     setDraggingWorkflow(workflow.id);
   }, []);
 
-  // Handler para fin de drag
   const handleDragEnd = useCallback(() => {
-    console.log('🎯 Drag end');
     setDraggingNode(null);
     setDraggingWorkflow(null);
   }, []);
 
-  // Click para añadir nodo
   const handleNodeClick = useCallback((paletteNode: PaletteNode) => {
-    console.log('🖱️ Node clicked:', paletteNode.displayName);
     const nodeData = paletteNodeToNodeData(paletteNode);
     onAddNode(nodeData);
   }, [onAddNode]);
 
-  // Click para añadir workflow
   const handleWorkflowClick = useCallback((workflow: WorkflowData) => {
-    console.log('🖱️ Workflow clicked:', workflow.title || workflow.name);
     if (onAddWorkflow) {
       const dragData = getWorkflowDragData(workflow);
       onAddWorkflow(dragData);
     }
   }, [onAddWorkflow]);
 
-  // Renderizar icono del nodo
   const renderNodeIcon = useCallback((node: PaletteNode) => {
     const icon = adaptIcon(
       node.icon as any,
@@ -340,7 +354,6 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
       node.iconColor as any,
       { size: 18 }
     );
-    
     return icon || <Zap size={18} />;
   }, []);
 
@@ -392,13 +405,13 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
         />
       </div>
 
-      {/* Drag hint */}
+      {/* Drag hint - 🔥 ACTUALIZADO */}
       <div className={styles.dragHint}>
         <GripVertical size={12} />
         <span>
           {activeTab === 'nodes' 
             ? 'Drag nodes to canvas or click to add' 
-            : 'Drag workflows to canvas to deploy'}
+            : 'Drag to canvas → Configure → Complete'}
         </span>
       </div>
 
@@ -408,8 +421,6 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
         <div className={styles.nodeList}>
           {filteredGroups.map((group) => (
             <div key={group.name} className={styles.category}>
-              
-              {/* Category Header */}
               <button
                 onClick={() => toggleCategory(group.name)}
                 className={styles.categoryHeader}
@@ -418,13 +429,10 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
                   size={16} 
                   className={`${styles.chevron} ${expandedCategories.has(group.name) ? styles.expanded : ''}`}
                 />
-                <span className={styles.categoryLabel}>
-                  {group.displayName}
-                </span>
+                <span className={styles.categoryLabel}>{group.displayName}</span>
                 <span className={styles.categoryCount}>{group.nodes.length}</span>
               </button>
 
-              {/* Nodes in Category */}
               {expandedCategories.has(group.name) && (
                 <div className={styles.categoryNodes}>
                   {group.nodes.map((node) => (
@@ -436,33 +444,15 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
                       onClick={() => handleNodeClick(node)}
                       className={`${styles.nodeItem} ${draggingNode === node.name ? styles.dragging : ''}`}
                     >
-                      <div className={styles.dragHandle}>
-                        <GripVertical size={12} />
-                      </div>
-                      
-                      <div className={styles.nodeItemIcon}>
-                        {renderNodeIcon(node)}
-                      </div>
+                      <div className={styles.dragHandle}><GripVertical size={12} /></div>
+                      <div className={styles.nodeItemIcon}>{renderNodeIcon(node)}</div>
                       <div className={styles.nodeItemContent}>
-                        <div className={styles.nodeItemName}>
-                          {node.displayName}
-                        </div>
-                        <div className={styles.nodeItemDescription}>
-                          {node.description}
-                        </div>
+                        <div className={styles.nodeItemName}>{node.displayName}</div>
+                        <div className={styles.nodeItemDescription}>{node.description}</div>
                       </div>
-                      
                       <div className={styles.nodeBadges}>
-                        {node.isTrigger && (
-                          <span className={styles.triggerBadge} title="Trigger node">
-                            <Zap size={10} />
-                          </span>
-                        )}
-                        {node.isAI && (
-                          <span className={styles.aiBadge} title="AI / LangChain node">
-                            <Bot size={10} />
-                          </span>
-                        )}
+                        {node.isTrigger && <span className={styles.triggerBadge} title="Trigger"><Zap size={10} /></span>}
+                        {node.isAI && <span className={styles.aiBadge} title="AI"><Bot size={10} /></span>}
                       </div>
                     </div>
                   ))}
@@ -471,7 +461,6 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
             </div>
           ))}
 
-          {/* Empty State for Nodes */}
           {filteredGroups.length === 0 && (
             <div className={styles.emptyState}>
               <Zap size={32} />
@@ -483,7 +472,6 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
       ) : (
         /* ========== WORKFLOWS TAB ========== */
         <div className={styles.workflowList}>
-          {/* Refresh button */}
           <div className={styles.workflowActions}>
             <button 
               className={styles.refreshBtn}
@@ -495,7 +483,6 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
             </button>
           </div>
 
-          {/* Loading State */}
           {workflowsLoading && workflows.length === 0 && (
             <div className={styles.loadingState}>
               <Loader2 size={24} className={styles.spinner} />
@@ -503,7 +490,6 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
             </div>
           )}
 
-          {/* Error State */}
           {workflowsError && (
             <div className={styles.errorState}>
               <span>⚠️ {workflowsError}</span>
@@ -511,7 +497,6 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
             </div>
           )}
 
-          {/* Workflows List */}
           {!workflowsLoading && !workflowsError && filteredWorkflows.length > 0 && (
             <div className={styles.workflowItems}>
               {filteredWorkflows.map((workflow) => (
@@ -527,19 +512,19 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
             </div>
           )}
 
-          {/* Empty State for Workflows */}
+          {/* 🔥 Empty State ACTUALIZADO */}
           {!workflowsLoading && !workflowsError && filteredWorkflows.length === 0 && (
             <div className={styles.emptyState}>
               <Inbox size={32} />
               <p>
                 {workflows.length > 0 
                   ? 'No workflows match your search' 
-                  : 'No pending workflows'}
+                  : 'No workflows to configure'}
               </p>
               <span className={styles.emptyHint}>
                 {workflows.length > 0 
                   ? 'Try a different search term'
-                  : 'Workflows will appear here when available'}
+                  : 'AI-generated workflows will appear here. Once configured, they move to the execution list.'}
               </span>
             </div>
           )}
@@ -552,9 +537,7 @@ export default function NodePalette({ onAddNode, onAddWorkflow, darkMode }: Node
         className={styles.dragGhost}
         style={{ display: 'none' }}
       >
-        <div className="ghost-icon">
-          <Zap size={20} />
-        </div>
+        <div className="ghost-icon"><Zap size={20} /></div>
         <span className="ghost-label">Node</span>
       </div>
     </div>

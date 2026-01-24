@@ -1,138 +1,344 @@
 /* components/dashboard/canvas/body/CanvasBody.module.css */
-/* Canvas principal - Con Undo/Redo y Persistencia integrados */
+/* Canvas Principal - Diseño Apple/Mac/n8n Style */
+/* Usa variables globales de globals.css + variables específicas del canvas */
+/* v4.1: Toolbar sólido sin neblina, botón Back integrado */
 
+/* ===== VARIABLES ESPECÍFICAS DEL CANVAS ===== */
+.canvasBody {
+  /* Warning color (naranja - no existe en globals) */
+  --canvas-warning: #ff9f0a;
+  
+  /* Radios específicos del canvas */
+  --canvas-radius-sm: 6px;
+  --canvas-radius-md: 10px;
+  --canvas-radius-lg: 14px;
+  
+  /* Transición suave Apple-style */
+  --canvas-transition: cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+/* Dark mode - Variables específicas */
+.darkMode {
+  --canvas-warning: #ffd60a;
+}
+
+/* ===== MAIN CONTAINER ===== */
 .canvasBody {
   width: 100%;
   height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--bg-primary);
+  background: var(--color-background-main);
+  position: relative;
 }
 
-.darkMode {
-  --edge-color: #4b5563;
-  --edge-color-selected: #818cf8;
-  --edge-color-hover: #818cf8;
-  --connection-line-color: #818cf8;
-}
-
-/* ===== TOOLBAR ===== */
+/* ===== TOOLBAR - SÓLIDO SIN NEBLINA ===== */
 .toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 20px;
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-color);
+  height: 52px;
+  padding: 0 16px;
+  /* Fondo SÓLIDO, no transparente */
+  background: var(--card-bg-light);
+  border-bottom: 1px solid var(--border-color-light);
   flex-shrink: 0;
-  z-index: 10;
+  z-index: 100;
+  position: relative;
+  /* Sin backdrop-filter para evitar neblina */
 }
 
 .toolbarLeft,
+.toolbarCenter,
 .toolbarRight {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
+.toolbarLeft {
+  flex: 1;
+}
+
+.toolbarCenter {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.toolbarRight {
+  flex: 1;
+  justify-content: flex-end;
+}
+
+/* ===== BOTÓN BACK - Integrado en Toolbar ===== */
+.backBtn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 12px 0 8px;
+  background: var(--input-bg-color);
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--canvas-radius-md);
+  font-size: 13px;
+  font-weight: var(--font-weight-medium);
+  color: var(--text-color-primary);
+  cursor: pointer;
+  transition: all 0.2s var(--canvas-transition);
+}
+
+.backBtn:hover {
+  background: var(--color-background-main);
+  border-color: var(--border-color-dark);
+}
+
+.backBtn:active {
+  transform: scale(0.97);
+}
+
+.backBtn svg {
+  flex-shrink: 0;
+}
+
+/* ===== TOOLBAR BUTTONS - Apple Style ===== */
 .toolBtn {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  padding: 8px 14px;
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
+  height: 32px;
+  padding: 0 12px;
+  background: transparent;
+  border: none;
+  border-radius: var(--canvas-radius-sm);
   font-size: 13px;
-  font-weight: 500;
-  color: var(--text-secondary);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-color-secondary);
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: all 0.2s var(--canvas-transition);
+  white-space: nowrap;
 }
 
 .toolBtn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-  border-color: var(--primary);
+  background: rgba(var(--text-color-rgb), 0.06);
+  color: var(--text-color-primary);
+}
+
+.toolBtn:active {
+  transform: scale(0.97);
 }
 
 .toolBtn.active {
-  background: var(--primary-light);
+  background: rgba(var(--primary-rgb), 0.1);
   color: var(--primary);
-  border-color: var(--primary);
 }
 
 .toolBtn:disabled {
-  opacity: 0.5;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
-.toolBtn.hasChanges {
-  border-color: var(--warning, #f59e0b);
-  background: rgba(245, 158, 11, 0.1);
+.toolBtn:disabled:hover {
+  background: transparent;
+  transform: none;
 }
 
-.executeBtn {
+.toolBtn svg {
+  flex-shrink: 0;
+}
+
+/* Primary Action Button */
+.toolBtnPrimary {
   background: var(--primary);
-  color: white;
-  border-color: var(--primary);
+  color: #ffffff;
+  font-weight: 600;
 }
 
-.executeBtn:hover {
-  background: var(--primary-dark);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(var(--primary-rgb), 0.3);
+.toolBtnPrimary:hover {
+  background: var(--color-primary-hover);
+  color: #ffffff;
 }
 
-/* ===== SAVE STATUS INDICATORS ===== */
+.toolBtnPrimary:active {
+  transform: scale(0.97);
+}
+
+/* Danger Button */
+.toolBtnDanger {
+  color: var(--color-danger);
+}
+
+.toolBtnDanger:hover {
+  background: rgba(var(--color-danger-rgb), 0.1);
+  color: var(--color-danger);
+}
+
+/* ===== TOOLBAR DIVIDER ===== */
+.toolbarDivider {
+  width: 1px;
+  height: 20px;
+  background: var(--border-color-light);
+  margin: 0 4px;
+}
+
+/* ===== HISTORY BUTTONS (Undo/Redo) - Grouped Style ===== */
+.historyGroup {
+  display: flex;
+  align-items: center;
+  background: var(--input-bg-color);
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--canvas-radius-md);
+  padding: 2px;
+  gap: 1px;
+}
+
+.historyBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 28px;
+  background: transparent;
+  border: none;
+  border-radius: var(--canvas-radius-sm);
+  color: var(--text-color-primary);
+  cursor: pointer;
+  transition: all 0.15s var(--canvas-transition);
+  position: relative;
+}
+
+.historyBtn:hover:not(:disabled) {
+  background: rgba(var(--text-color-rgb), 0.08);
+}
+
+.historyBtn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.historyBtn:disabled {
+  color: var(--text-color-secondary);
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+/* Tooltip for history buttons */
+.historyBtn::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: -32px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 10px;
+  background: var(--text-color-primary);
+  color: var(--card-bg-light);
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+  z-index: 200;
+  box-shadow: var(--shadow-md);
+}
+
+.historyBtn:hover::after {
+  opacity: 1;
+}
+
+/* ===== WORKFLOW NAME / TITLE ===== */
+.workflowTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.workflowName {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-color-primary);
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflowBadge {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  background: var(--input-bg-color);
+  border: 1px solid var(--border-color-light);
+  border-radius: 100px;
+  font-size: 11px;
+  font-weight: var(--font-weight-medium);
+  color: var(--text-color-secondary);
+}
+
+/* ===== SAVE STATUS INDICATORS - Apple Style ===== */
 .saveStatus {
   display: flex;
   align-items: center;
-  margin-right: 8px;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 100px;
+  font-size: 12px;
+  font-weight: var(--font-weight-medium);
+  transition: all 0.3s var(--canvas-transition);
 }
 
-.loadingIndicator,
-.savingIndicator,
-.dirtyIndicator,
-.savedIndicator {
+.saveStatus.saving {
+  background: rgba(var(--primary-rgb), 0.1);
+  color: var(--primary);
+}
+
+.saveStatus.saved {
+  background: rgba(var(--color-success-rgb), 0.1);
+  color: var(--color-success);
+}
+
+.saveStatus.unsaved {
+  background: rgba(255, 159, 10, 0.1);
+  color: var(--canvas-warning);
+}
+
+.saveStatus.error {
+  background: rgba(var(--color-danger-rgb), 0.1);
+  color: var(--color-danger);
+}
+
+.saveStatusIcon {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  transition: all 0.2s ease;
+  justify-content: center;
 }
 
-.loadingIndicator,
-.savingIndicator {
-  color: var(--primary, #6366f1);
-  background: rgba(99, 102, 241, 0.1);
-}
-
-.dirtyIndicator {
-  color: var(--warning, #f59e0b);
-  background: rgba(245, 158, 11, 0.1);
-}
-
-.savedIndicator {
-  color: var(--success, #10b981);
-  background: rgba(16, 185, 129, 0.1);
-}
-
-.spinner {
+.saveStatusIcon.spinning {
   animation: spin 1s linear infinite;
 }
 
 @keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.saveStatusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.saveStatusDot.pulse {
+  animation: pulse 2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(0.9); }
 }
 
 /* ===== ERROR BANNER ===== */
@@ -140,12 +346,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 20px;
-  background: #fef2f2;
-  border-bottom: 1px solid #fecaca;
-  color: #dc2626;
+  padding: 10px 16px;
+  background: rgba(var(--color-danger-rgb), 0.08);
+  border-bottom: 1px solid rgba(var(--color-danger-rgb), 0.2);
+  color: var(--color-danger);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 
 .errorBanner button {
@@ -157,208 +363,13 @@
   background: transparent;
   border: none;
   border-radius: 4px;
-  color: #dc2626;
+  color: var(--color-danger);
   cursor: pointer;
   transition: all 0.2s ease;
 }
 
 .errorBanner button:hover {
-  background: rgba(220, 38, 38, 0.1);
-}
-
-/* ===== HISTORY BUTTONS (Undo/Redo) - Apple Style ===== */
-.historyButtons {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: 8px;
-  padding: 2px;
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-}
-
-.historyBtn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  background: transparent;
-  border: none;
-  border-radius: 6px;
-  color: var(--text-primary);
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.historyBtn:hover:not(.disabled) {
-  background: var(--bg-hover);
-  color: var(--primary);
-}
-
-.historyBtn:active:not(.disabled) {
-  transform: scale(0.95);
-}
-
-.historyBtn.disabled {
-  color: var(--text-tertiary);
-  cursor: not-allowed;
-  opacity: 0.4;
-}
-
-/* Separador visual entre Undo y Redo */
-.historyButtons .historyBtn:first-child {
-  border-right: 1px solid var(--border-color);
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
-.historyButtons .historyBtn:last-child {
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
-}
-
-/* ===== PENDING CONNECTION INDICATOR ===== */
-.pendingIndicator {
-  position: absolute;
-  top: 70px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  background: var(--primary-light, #fef3c7);
-  border: 1px solid var(--primary, #f59e0b);
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--primary-dark, #92400e);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-  z-index: 100;
-}
-
-.pendingIcon {
-  font-size: 16px;
-  animation: pulse 1.5s ease-in-out infinite;
-}
-
-.pendingCancel {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  margin-left: 4px;
-  background: transparent;
-  border: none;
-  border-radius: 4px;
-  color: var(--primary-dark, #92400e);
-  cursor: pointer;
-  opacity: 0.7;
-  transition: all 0.2s ease;
-}
-
-.pendingCancel:hover {
-  opacity: 1;
-  background: rgba(0, 0, 0, 0.1);
-}
-
-/* ===== EDGE SELECTED INDICATOR ===== */
-.edgeSelectedIndicator {
-  position: absolute;
-  top: 70px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 12px 8px 16px;
-  background: var(--bg-secondary, #ffffff);
-  border: 1px solid var(--primary, #6366f1);
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-primary);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  z-index: 100;
-}
-
-.deleteEdgeBtn {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 10px;
-  background: #fee2e2;
-  border: 1px solid #fecaca;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  color: #dc2626;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.deleteEdgeBtn:hover {
-  background: #fecaca;
-  border-color: #f87171;
-}
-
-/* ===== EDGE CONTEXT MENU ===== */
-.edgeContextMenu {
-  position: fixed;
-  min-width: 180px;
-  background: var(--bg-secondary, #ffffff);
-  border: 1px solid var(--border-color, #e5e7eb);
-  border-radius: 8px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
-  padding: 4px;
-  z-index: 1000;
-}
-
-.edgeContextMenuItem {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 10px 12px;
-  background: transparent;
-  border: none;
-  border-radius: 6px;
-  font-size: 13px;
-  color: #dc2626;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  text-align: left;
-}
-
-.edgeContextMenuItem:hover {
-  background: #fee2e2;
-}
-
-.edgeContextMenuItem .shortcut {
-  margin-left: auto;
-  font-size: 11px;
-  color: #9ca3af;
-  font-weight: 500;
-}
-
-.contextMenuOverlay {
-  position: fixed;
-  inset: 0;
-  z-index: 999;
-}
-
-@keyframes pulse {
-  0%, 100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.7;
-    transform: scale(1.1);
-  }
+  background: rgba(var(--color-danger-rgb), 0.1);
 }
 
 /* ===== CANVAS LAYOUT ===== */
@@ -372,359 +383,46 @@
 /* ===== NODE PALETTE ===== */
 .nodePalette {
   width: 280px;
-  background: var(--bg-secondary);
-  border-right: 1px solid var(--border-color);
+  background: var(--card-bg-light);
+  border-right: 1px solid var(--border-color-light);
   flex-shrink: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  z-index: 5;
+  z-index: 20;
 }
 
 /* ===== CANVAS AREA ===== */
 .canvasArea {
   flex: 1;
   position: relative;
-  background: var(--bg-primary);
-  --edge-color: #b1b1b7;
-  --edge-color-selected: #6366f1;
-  --edge-color-hover: #6366f1;
-  --edge-color-error: #ef4444;
-  --edge-color-running: #3b82f6;
-  --edge-color-success: #10b981;
-  --edge-color-ai: #8b5cf6;
-  transition: background-color 0.2s ease;
+  background: var(--color-background-main);
+  transition: background-color var(--transition-ease);
+  
+  /* ReactFlow Edge Colors */
+  --edge-color: var(--border-color-dark);
+  --edge-color-selected: var(--primary);
+  --edge-color-hover: var(--primary);
+  --edge-color-error: var(--color-danger);
+  --edge-color-running: var(--primary);
+  --edge-color-success: var(--color-success);
+  --edge-color-ai: var(--lavender);
 }
 
-/* ===== DRAG OVER STATE - Apple-style subtle feedback ===== */
+/* ===== DRAG OVER STATE ===== */
 .canvasArea.dragOver {
-  background: rgba(99, 102, 241, 0.02);
+  background: rgba(var(--primary-rgb), 0.02);
 }
 
-.canvasArea.dragOver::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 0;
-  pointer-events: none;
-  z-index: 10;
-  box-shadow: inset 0 0 0 2px rgba(99, 102, 241, 0.15);
-  animation: subtlePulse 2s ease-in-out infinite;
-}
-
-@keyframes subtlePulse {
-  0%, 100% {
-    box-shadow: inset 0 0 0 2px rgba(99, 102, 241, 0.1);
-  }
-  50% {
-    box-shadow: inset 0 0 0 2px rgba(99, 102, 241, 0.25);
-  }
-}
-
-/* ===== REACTFLOW OVERRIDES ===== */
-.canvasArea :global(.react-flow__background) {
-  background-color: var(--bg-primary);
-}
-
-.canvasArea :global(.react-flow__controls) {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.canvasArea :global(.react-flow__controls-button) {
-  background: var(--bg-tertiary);
-  border-bottom: 1px solid var(--border-color);
-  color: var(--text-primary);
-}
-
-.canvasArea :global(.react-flow__controls-button:hover) {
-  background: var(--bg-hover);
-}
-
-.canvasArea :global(.react-flow__minimap) {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-}
-
-.canvasArea :global(.react-flow__connection-line) {
-  stroke: var(--primary, #6366f1);
-  stroke-width: 2;
-  fill: none;
-}
-
-.canvasArea :global(.react-flow__edgelabel-renderer) {
-  pointer-events: none;
-}
-
-.canvasArea :global(.react-flow__edgelabel-renderer) > div {
-  pointer-events: all;
-}
-
-.canvasArea :global(.react-flow__edge) {
-  cursor: pointer;
-}
-
-.canvasArea :global(.react-flow__edge:hover) :global(.react-flow__edge-path) {
-  stroke: var(--edge-color-hover, #6366f1);
-  stroke-width: 3;
-}
-
-.canvasArea :global(.react-flow__edge.selected) :global(.react-flow__edge-path) {
-  stroke: var(--edge-color-selected, #6366f1);
-  stroke-width: 3;
-}
-
-/* ===== PROPERTIES PANEL ===== */
-.propertiesPanel {
-  width: 320px;
-  background: var(--bg-secondary);
-  border-left: 1px solid var(--border-color);
-  flex-shrink: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  z-index: 5;
-}
-
-.propertiesHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--border-color);
-}
-
-.propertiesHeader h3 {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text-primary);
-  margin: 0;
-}
-
-.propertiesHeader button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  background: transparent;
-  border: none;
-  border-radius: 6px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.propertiesHeader button:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.propertiesContent {
-  flex: 1;
-  padding: 20px;
-  overflow-y: auto;
-}
-
-.propertiesContent p {
-  font-size: 13px;
-  color: var(--text-secondary);
-  margin: 0 0 12px 0;
-}
-
-/* ===== RESPONSIVE ===== */
-@media (max-width: 1200px) {
-  .nodePalette {
-    width: 240px;
-  }
-  .propertiesPanel {
-    width: 280px;
-  }
-}
-
-@media (max-width: 768px) {
-  .toolbar {
-    padding: 8px 12px;
-  }
-  .toolBtn span {
-    display: none;
-  }
-  .historyButtons {
-    margin-left: 4px;
-  }
-  .historyBtn {
-    width: 28px;
-    height: 28px;
-  }
-  .saveStatus span {
-    display: none;
-  }
-  .nodePalette {
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    z-index: 10;
-    box-shadow: 2px 0 12px rgba(0, 0, 0, 0.1);
-  }
-  .propertiesPanel {
-    position: absolute;
-    right: 0;
-    top: 0;
-    bottom: 0;
-    z-index: 10;
-    box-shadow: -2px 0 12px rgba(0, 0, 0, 0.1);
-  }
-  .pendingIndicator,
-  .edgeSelectedIndicator {
-    top: 60px;
-    padding: 8px 12px;
-    font-size: 12px;
-  }
-}
-
-/* ===== DARK MODE ===== */
-.darkMode .canvasArea {
-  --edge-color: #4b5563;
-  --edge-color-selected: #818cf8;
-  --edge-color-hover: #818cf8;
-  --edge-color-error: #f87171;
-  --edge-color-running: #60a5fa;
-  --edge-color-success: #34d399;
-  --edge-color-ai: #a78bfa;
-}
-
-.darkMode .canvasArea.dragOver {
-  background: rgba(129, 140, 248, 0.03);
-}
-
-.darkMode .canvasArea.dragOver::before {
-  box-shadow: inset 0 0 0 2px rgba(129, 140, 248, 0.15);
-}
-
-@keyframes subtlePulseDark {
-  0%, 100% {
-    box-shadow: inset 0 0 0 2px rgba(129, 140, 248, 0.1);
-  }
-  50% {
-    box-shadow: inset 0 0 0 2px rgba(129, 140, 248, 0.3);
-  }
-}
-
-.darkMode .canvasArea.dragOver::before {
-  animation: subtlePulseDark 2s ease-in-out infinite;
-}
-
-.darkMode .historyButtons {
-  background: #1f2937;
-  border-color: #374151;
-}
-
-.darkMode .historyBtn {
-  color: #e5e7eb;
-}
-
-.darkMode .historyBtn:hover:not(.disabled) {
-  background: #374151;
-  color: #818cf8;
-}
-
-.darkMode .historyBtn.disabled {
-  color: #4b5563;
-}
-
-.darkMode .historyButtons .historyBtn:first-child {
-  border-right-color: #374151;
-}
-
-.darkMode .pendingIndicator {
-  background: #1f2937;
-  border-color: #4b5563;
-  color: #e5e7eb;
-}
-
-.darkMode .pendingCancel {
-  color: #9ca3af;
-}
-
-.darkMode .pendingCancel:hover {
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.darkMode .edgeSelectedIndicator {
-  background: #1f2937;
-  border-color: #818cf8;
-  color: #e5e7eb;
-}
-
-.darkMode .deleteEdgeBtn {
-  background: #450a0a;
-  border-color: #7f1d1d;
-  color: #f87171;
-}
-
-.darkMode .deleteEdgeBtn:hover {
-  background: #7f1d1d;
-}
-
-.darkMode .edgeContextMenu {
-  background: #1f2937;
-  border-color: #374151;
-}
-
-.darkMode .edgeContextMenuItem {
-  color: #f87171;
-}
-
-.darkMode .edgeContextMenuItem:hover {
-  background: #450a0a;
-}
-
-.darkMode .edgeContextMenuItem .shortcut {
-  color: #6b7280;
-}
-
-.darkMode .errorBanner {
-  background: #450a0a;
-  border-color: #7f1d1d;
-  color: #f87171;
-}
-
-.darkMode .loadingIndicator,
-.darkMode .savingIndicator {
-  color: #818cf8;
-  background: rgba(129, 140, 248, 0.1);
-}
-
-.darkMode .dirtyIndicator {
-  color: #fbbf24;
-  background: rgba(251, 191, 36, 0.1);
-}
-
-.darkMode .savedIndicator {
-  color: #34d399;
-  background: rgba(52, 211, 153, 0.1);
-}
-
-:global(body[data-theme='dark']) .canvasArea {
-  --edge-color: #4b5563;
-  --edge-color-selected: #818cf8;
-  --edge-color-hover: #818cf8;
-}
-
-/* ===== DROP ZONE INDICATOR ===== */
 .dropZoneIndicator {
   position: absolute;
-  inset: 0;
+  inset: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(99, 102, 241, 0.05);
-  border: 2px dashed var(--primary, #6366f1);
-  border-radius: 12px;
+  background: rgba(var(--primary-rgb), 0.04);
+  border: 2px dashed rgba(var(--primary-rgb), 0.3);
+  border-radius: var(--canvas-radius-lg);
   z-index: 50;
   pointer-events: none;
 }
@@ -733,20 +431,15 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 24px 32px;
-  background: white;
-  border-radius: 12px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
-}
-
-.darkMode .dropZoneContent {
-  background: #1f2937;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+  gap: 12px;
+  padding: 32px 48px;
+  background: var(--card-bg-light);
+  border-radius: var(--canvas-radius-lg);
+  box-shadow: var(--shadow-lg);
 }
 
 .dropZoneIcon {
-  font-size: 32px;
+  font-size: 40px;
   animation: bounce 1s ease infinite;
 }
 
@@ -756,16 +449,237 @@
 }
 
 .dropZoneText {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.dropZoneSubtext {
+  font-size: 13px;
+  color: var(--text-color-secondary);
+}
+
+/* ===== REACTFLOW OVERRIDES ===== */
+.canvasArea :global(.react-flow__background) {
+  background-color: var(--color-background-main);
+}
+
+.canvasArea :global(.react-flow__minimap) {
+  background: var(--card-bg-light);
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--canvas-radius-md);
+  overflow: hidden;
+}
+
+.canvasArea :global(.react-flow__edge) {
+  cursor: pointer;
+}
+
+.canvasArea :global(.react-flow__edge:hover) :global(.react-flow__edge-path) {
+  stroke: var(--edge-color-hover);
+  stroke-width: 2.5;
+}
+
+.canvasArea :global(.react-flow__edge.selected) :global(.react-flow__edge-path) {
+  stroke: var(--edge-color-selected);
+  stroke-width: 2.5;
+}
+
+/* ===== KEYBOARD SHORTCUTS HINT ===== */
+.shortcutsHint {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 16px;
+  background: var(--card-bg-light);
+  border: 1px solid var(--border-color-light);
+  border-radius: 100px;
+  font-size: 11px;
+  color: var(--text-color-secondary);
+  z-index: 10;
+  opacity: 0.9;
+  transition: opacity 0.2s ease;
+  box-shadow: var(--shadow-sm);
+}
+
+.shortcutsHint:hover {
+  opacity: 1;
+}
+
+.shortcutItem {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.shortcutKey {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  background: var(--input-bg-color);
+  border: 1px solid var(--border-color-light);
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-color-primary);
+}
+
+/* ===== ZOOM CONTROLS OVERRIDE ===== */
+.canvasArea :global(.react-flow__panel) {
+  margin: 16px;
+}
+
+/* ===== SELECTION BOX ===== */
+.canvasArea :global(.react-flow__selection) {
+  background: rgba(var(--primary-rgb), 0.08);
+  border: 1px solid var(--primary);
+  border-radius: 4px;
+}
+
+/* ===== LOADING STATE ===== */
+.loadingContainer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 24px;
+}
+
+.loadingSpinner {
+  width: 48px;
+  height: 48px;
+  border: 3px solid var(--border-color-light);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+.loadingText {
   font-size: 14px;
-  font-weight: 500;
-  color: var(--primary, #6366f1);
+  color: var(--text-color-secondary);
+  font-weight: var(--font-weight-medium);
 }
 
-/* ===== DRAG OVER STATE FOR CANVAS AREA ===== */
-.canvasArea.dragOver {
-  background: rgba(99, 102, 241, 0.02);
+/* ===== ERROR STATE ===== */
+.errorContainer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 16px;
+  text-align: center;
+  padding: 32px;
 }
 
-.darkMode .canvasArea.dragOver {
-  background: rgba(99, 102, 241, 0.05);
+.errorIcon {
+  font-size: 48px;
+}
+
+.errorTitle {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-color-primary);
+}
+
+.errorMessage {
+  font-size: 14px;
+  color: var(--text-color-secondary);
+  max-width: 400px;
+}
+
+.errorButton {
+  margin-top: 8px;
+  padding: 10px 20px;
+  background: var(--primary);
+  color: #ffffff;
+  border: none;
+  border-radius: var(--canvas-radius-md);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.errorButton:hover {
+  background: var(--color-primary-hover);
+  transform: translateY(-1px);
+}
+
+/* ===== RESPONSIVE ===== */
+@media (max-width: 1024px) {
+  .nodePalette {
+    width: 240px;
+  }
+  
+  .toolBtn span {
+    display: none;
+  }
+  
+  .backBtn span {
+    display: none;
+  }
+  
+  .workflowTitle {
+    display: none;
+  }
+  
+  .shortcutsHint {
+    display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .toolbar {
+    height: 48px;
+    padding: 0 12px;
+  }
+  
+  .nodePalette {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 30;
+    box-shadow: var(--shadow-lg);
+  }
+  
+  .historyGroup {
+    padding: 1px;
+  }
+  
+  .historyBtn {
+    width: 28px;
+    height: 26px;
+  }
+  
+  .backBtn {
+    padding: 0 8px;
+  }
+}
+
+/* ===== DARK MODE OVERRIDES ===== */
+.darkMode .toolbar {
+  background: var(--card-bg-light);
+}
+
+.darkMode .historyBtn::after {
+  background: var(--card-bg-light);
+  color: var(--text-color-primary);
+}
+
+.darkMode .canvasArea :global(.react-flow__selection) {
+  background: rgba(var(--primary-rgb), 0.12);
+}
+
+.darkMode .shortcutsHint {
+  background: var(--card-bg-light);
 }

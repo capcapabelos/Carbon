@@ -1,18 +1,25 @@
 // components/dashboard/canvas/nodes/WorkflowCompleteNode.tsx
-// Nodo especial que finaliza la configuración del workflow y lo envía a ejecución
+// 🔥 v4.3: Fix para múltiples workflows con bloqueo local
+// - Usa ref local para prevenir race conditions
+// - Mejor logging para debug
+// - Verifica workflowId antes de cada operación
 
 'use client';
 
-import React, { memo, useCallback, useState } from 'react';
+import React, { memo, useCallback, useState, useMemo, useRef } from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
 import { 
   Rocket, 
   CheckCircle2, 
-  Loader2, 
   Sparkles,
-  ArrowRight
+  ArrowRight,
+  AlertTriangle,
+  RefreshCw
 } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
+import { toast } from 'sonner';
+import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
+import { useWorkflowValidation, type ValidationError } from '../context/WorkflowValidationContext';
 import styles from './WorkflowCompleteNode.module.css';
 
 // ============================================================================
@@ -23,42 +30,177 @@ export interface WorkflowCompleteNodeData {
   workflowId: string;
   workflowName: string;
   stepCount: number;
-  onComplete?: (workflowId: string) => Promise<void>;
-  isProcessing?: boolean;
+  // Estados (estos SÍ son serializables y persisten en BD)
   isCompleted?: boolean;
+  completedAt?: string;
 }
+
+// Re-export ValidationError for convenience
+export type { ValidationError };
 
 // ============================================================================
 // COMPONENT
 // ============================================================================
 
-function WorkflowCompleteNode({ data, selected }: NodeProps<WorkflowCompleteNodeData>) {
-  const [isHovered, setIsHovered] = useState(false);
-  const [localProcessing, setLocalProcessing] = useState(false);
+function WorkflowCompleteNode({ data, selected, id }: NodeProps<WorkflowCompleteNodeData>) {
+  // 🔥 Obtener callbacks del CONTEXTO (no de data)
+  const { 
+    validateWorkflow, 
+    completeWorkflow, 
+    highlightErrors, 
+    clearErrors,
+    processingWorkflowId,
+    setProcessingWorkflowId,
+  } = useWorkflowValidation();
   
-  const isProcessing = data.isProcessing || localProcessing;
-  const isCompleted = data.isCompleted;
+  const [isHovered, setIsHovered] = useState(false);
+  const [localErrors, setLocalErrors] = useState<ValidationError[]>([]);
+  const [localCompleted, setLocalCompleted] = useState(false);
+  
+  // 🔥 BLOQUEO LOCAL para prevenir doble ejecución
+  const isProcessingRef = useRef(false);
+  
+  // 🔥 Estados derivados - SOLO para este workflow específico
+  const isProcessing = processingWorkflowId === data.workflowId;
+  const isCompleted = data.isCompleted || localCompleted;
+  const hasErrors = localErrors.length > 0;
 
-  const handleClick = useCallback(async () => {
-    if (isProcessing || isCompleted || !data.onComplete) return;
+  // Estado visual del nodo
+  const nodeState = useMemo(() => {
+    if (isProcessing) return 'processing';
+    if (isCompleted) return 'completed';
+    if (hasErrors) return 'error';
+    return 'idle';
+  }, [isProcessing, isCompleted, hasErrors]);
+
+  // 🔥 CLICK HANDLER con bloqueo local
+  const handleClick = useCallback(async (e: React.PointerEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
     
-    setLocalProcessing(true);
-    try {
-      await data.onComplete(data.workflowId);
-    } catch (error) {
-      console.error('Error completing workflow:', error);
-      setLocalProcessing(false);
+    // 🔥 BLOQUEO LOCAL - prevenir doble ejecución en este nodo
+    if (isProcessingRef.current) {
+      console.log(`[WCN ${id}] Already processing locally, ignoring click`);
+      return;
     }
-  }, [data, isProcessing, isCompleted]);
+    
+    console.log(`🚀 [WCN ${id}] Click!`, {
+      myWorkflowId: data.workflowId,
+      myWorkflowName: data.workflowName,
+      globalProcessingId: processingWorkflowId,
+      isCompleted,
+    });
+    
+    // 🔥 Si OTRO workflow está procesando, ignorar
+    if (processingWorkflowId && processingWorkflowId !== data.workflowId) {
+      console.log(`[WCN ${id}] Another workflow (${processingWorkflowId}) is processing, ignoring`);
+      toast.info('Espera a que termine el otro workflow', {
+        description: 'Un workflow está siendo procesado',
+        icon: '⏳',
+      });
+      return;
+    }
+    
+    // 🔥 Si YA está completado, mostrar info
+    if (isCompleted) {
+      toast.info('Este workflow ya está listo para ejecutar', {
+        description: 'Encuéntralo en la lista de workflows pendientes',
+        icon: '✅',
+      });
+      return;
+    }
+    
+    // 🔥 ACTIVAR BLOQUEOS
+    isProcessingRef.current = true;
+    setLocalErrors([]);
+    clearErrors(data.workflowId);
+    setProcessingWorkflowId(data.workflowId);
+    
+    console.log(`[WCN ${id}] Processing started for workflow: ${data.workflowId}`);
+    
+    try {
+      // 1. VALIDACIÓN
+      console.log(`🔍 [WCN ${id}] Validating...`);
+      const errors = await validateWorkflow(data.workflowId);
+      console.log(`🔍 [WCN ${id}] Validation result: ${errors?.length || 0} errors`);
+      
+      if (errors && errors.length > 0) {
+        setLocalErrors(errors);
+        highlightErrors(errors, data.workflowId);
+        
+        toast.error('Configuración incompleta', {
+          description: `${errors.length} paso(s) requieren atención`,
+          icon: '⚠️',
+          duration: 5000,
+        });
+        return; // finally se encargará de limpiar
+      }
+      
+      // 2. COMPLETAR
+      console.log(`🚀 [WCN ${id}] Completing...`);
+      const success = await completeWorkflow(data.workflowId);
+      console.log(`🚀 [WCN ${id}] Complete result: ${success}`);
+      
+      if (success) {
+        setLocalCompleted(true);
+        toast.success('¡Workflow listo para ejecutar!', {
+          description: 'Disponible en la lista de workflows pendientes',
+          icon: '🚀',
+          duration: 4000,
+        });
+      } else {
+        throw new Error('Error al completar configuración');
+      }
+      
+    } catch (error: any) {
+      console.error(`[WCN ${id}] Error:`, error);
+      toast.error('Error al procesar', {
+        description: error.message || 'Intenta de nuevo',
+      });
+    } finally {
+      // 🔥 SIEMPRE limpiar bloqueos
+      console.log(`[WCN ${id}] Cleaning up...`);
+      isProcessingRef.current = false;
+      setProcessingWorkflowId(null);
+    }
+  }, [
+    id,
+    data.workflowId,
+    data.workflowName,
+    isCompleted, 
+    processingWorkflowId,
+    validateWorkflow, 
+    completeWorkflow, 
+    highlightErrors, 
+    clearErrors,
+    setProcessingWorkflowId,
+  ]);
+
+  // Retry handler
+  const handleRetry = useCallback((e: React.PointerEvent | React.MouseEvent) => {
+    e.stopPropagation();
+    setLocalErrors([]);
+    clearErrors(data.workflowId);
+    handleClick(e as React.PointerEvent);
+  }, [handleClick, clearErrors, data.workflowId]);
 
   return (
     <motion.div
-      className={`${styles.nodeContainer} ${selected ? styles.selected : ''} ${isProcessing ? styles.processing : ''} ${isCompleted ? styles.completed : ''}`}
+      className={`
+        ${styles.nodeContainer} 
+        ${selected ? styles.selected : ''} 
+        ${styles[nodeState]}
+      `}
+      data-workflow-id={data.workflowId}
+      data-node-id={id}
+      data-node-state={nodeState}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
+      onPointerDown={handleClick}
       initial={{ scale: 0.8, opacity: 0 }}
       animate={{ scale: 1, opacity: 1 }}
       transition={{ type: 'spring', damping: 20, stiffness: 300 }}
+      style={{ cursor: isProcessing ? 'wait' : 'pointer' }}
     >
       {/* Input Handle */}
       <Handle
@@ -69,16 +211,18 @@ function WorkflowCompleteNode({ data, selected }: NodeProps<WorkflowCompleteNode
       />
 
       {/* Glow Effect */}
-      <div className={styles.glowEffect} />
+      <div className={`${styles.glowEffect} ${styles[`glow${nodeState.charAt(0).toUpperCase() + nodeState.slice(1)}`]}`} />
 
       {/* Main Content */}
-      <div className={styles.content} onClick={handleClick}>
+      <div className={styles.content}>
         {/* Icon */}
         <div className={styles.iconWrapper}>
           {isProcessing ? (
-            <Loader2 size={28} className={styles.spinnerIcon} />
+            <FidgetSpinner size={28} color="#ffffff" />
           ) : isCompleted ? (
             <CheckCircle2 size={28} className={styles.completedIcon} />
+          ) : hasErrors ? (
+            <AlertTriangle size={28} className={styles.errorIcon} />
           ) : (
             <Rocket size={28} className={styles.rocketIcon} />
           )}
@@ -87,20 +231,29 @@ function WorkflowCompleteNode({ data, selected }: NodeProps<WorkflowCompleteNode
         {/* Text */}
         <div className={styles.textContent}>
           <h3 className={styles.title}>
-            {isCompleted ? '¡Listo!' : isProcessing ? 'Preparando...' : 'Finalizar Configuración'}
+            {isCompleted 
+              ? '¡Listo!' 
+              : isProcessing 
+                ? 'Validando...' 
+                : hasErrors
+                  ? 'Errores encontrados'
+                  : 'Finalizar Configuración'
+            }
           </h3>
           <p className={styles.subtitle}>
             {isCompleted 
-              ? 'Workflow enviado a ejecución' 
+              ? 'Workflow en lista de ejecución' 
               : isProcessing 
-                ? 'Guardando cambios...'
-                : `${data.stepCount} pasos configurados`
+                ? 'Verificando parámetros...'
+                : hasErrors
+                  ? `${localErrors.length} paso(s) incompleto(s)`
+                  : `${data.stepCount} pasos configurados`
             }
           </p>
         </div>
 
-        {/* Action Indicator */}
-        {!isProcessing && !isCompleted && (
+        {/* Action Indicator - Solo en estado idle */}
+        {!isProcessing && !isCompleted && !hasErrors && (
           <motion.div 
             className={styles.actionIndicator}
             animate={{ x: isHovered ? 4 : 0 }}
@@ -110,7 +263,20 @@ function WorkflowCompleteNode({ data, selected }: NodeProps<WorkflowCompleteNode
           </motion.div>
         )}
 
-        {/* Sparkles for completed state */}
+        {/* Retry Button - Solo en estado error */}
+        {hasErrors && !isProcessing && (
+          <motion.button
+            className={styles.retryButton}
+            onClick={(e) => handleRetry(e)}
+            whileHover={{ scale: 1.1, rotate: 180 }}
+            whileTap={{ scale: 0.95 }}
+            title="Reintentar validación"
+          >
+            <RefreshCw size={16} />
+          </motion.button>
+        )}
+
+        {/* Sparkles - Solo en estado completed */}
         {isCompleted && (
           <motion.div 
             className={styles.sparkles}
@@ -123,14 +289,38 @@ function WorkflowCompleteNode({ data, selected }: NodeProps<WorkflowCompleteNode
         )}
       </div>
 
-      {/* Workflow Info Badge */}
-      <div className={styles.workflowBadge}>
-        <span className={styles.workflowName}>{data.workflowName}</span>
-      </div>
+      {/* Error List (inline) */}
+      <AnimatePresence>
+        {hasErrors && !isProcessing && (
+          <motion.div
+            className={styles.errorList}
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+          >
+            {localErrors.slice(0, 3).map((error, idx) => (
+              <div key={idx} className={styles.errorItem}>
+                <span className={styles.errorStep}>Paso {error.stepIndex + 1}</span>
+                <span className={styles.errorParams}>{error.missingParams.join(', ')}</span>
+              </div>
+            ))}
+            {localErrors.length > 3 && (
+              <div className={styles.errorMore}>
+                +{localErrors.length - 3} más...
+              </div>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {/* Pulse Ring Animation */}
-      {!isProcessing && !isCompleted && (
+      {/* Pulse Ring - Solo en estado idle */}
+      {nodeState === 'idle' && (
         <div className={styles.pulseRing} />
+      )}
+
+      {/* Success Ring - Solo en estado completed */}
+      {isCompleted && (
+        <div className={styles.successRing} />
       )}
     </motion.div>
   );

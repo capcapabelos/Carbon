@@ -408,3 +408,153 @@ body[data-theme='dark'] .settingsButton:hover {
   background: rgba(255, 255, 255, 0.1);
   color: var(--text-color-primary);
 }
+
+.node.validationError {
+  border: 2px solid #ef4444 !important;
+  box-shadow: 
+    0 0 0 3px rgba(239, 68, 68, 0.15),
+    0 4px 12px rgba(239, 68, 68, 0.2) !important;
+  animation: validationErrorPulse 2s ease-in-out infinite;
+}
+
+@keyframes validationErrorPulse {
+  0%, 100% { 
+    box-shadow: 
+      0 0 0 3px rgba(239, 68, 68, 0.15),
+      0 4px 12px rgba(239, 68, 68, 0.2);
+  }
+  50% { 
+    box-shadow: 
+      0 0 0 4px rgba(239, 68, 68, 0.25),
+      0 4px 16px rgba(239, 68, 68, 0.3);
+  }
+}
+
+/* ============================================================================
+   VALIDATION SUCCESS STATE - Borde VERDE
+   ============================================================================ */
+
+.node.validationSuccess {
+  border: 2px solid #10b981 !important;
+  box-shadow: 
+    0 0 0 3px rgba(16, 185, 129, 0.15),
+    0 4px 12px rgba(16, 185, 129, 0.2) !important;
+}
+
+/* ============================================================================
+   VALIDATION WARNING STATE - Borde AMARILLO  
+   ============================================================================ */
+
+.node.validationWarning {
+  border: 2px solid #f59e0b !important;
+  box-shadow: 
+    0 0 0 3px rgba(245, 158, 11, 0.15),
+    0 4px 12px rgba(245, 158, 11, 0.2) !important;
+}
+
+/* ============================================================================
+   VALIDATION BADGE - Esquina inferior derecha del nodo
+   ============================================================================ */
+
+.validationBadge {
+  position: absolute;
+  bottom: -8px;
+  right: -8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid white;
+  z-index: 10;
+  animation: badgePop 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes badgePop {
+  0% {
+    transform: scale(0);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.2);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* Badge de ERROR - Fondo rojo con exclamación */
+.validationBadgeError {
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+  color: white;
+  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.5);
+}
+
+.validationBadgeError svg {
+  animation: errorWiggle 0.5s ease-in-out;
+}
+
+@keyframes errorWiggle {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-12deg); }
+  75% { transform: rotate(12deg); }
+}
+
+/* Badge de SUCCESS - Fondo verde con tick */
+.validationBadgeSuccess {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: white;
+  box-shadow: 0 2px 8px rgba(16, 185, 129, 0.5);
+}
+
+.validationBadgeSuccess svg {
+  animation: checkPop 0.4s ease-out;
+}
+
+@keyframes checkPop {
+  0% { transform: scale(0) rotate(-45deg); }
+  50% { transform: scale(1.3) rotate(0deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+
+/* Badge de WARNING - Fondo amarillo */
+.validationBadgeWarning {
+  background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+  color: white;
+  box-shadow: 0 2px 8px rgba(245, 158, 11, 0.5);
+}
+
+/* ============================================================================
+   DARK MODE - Estados de validación
+   ============================================================================ */
+
+:global(.dark) .node.validationError,
+:global(.dark-flow) .node.validationError {
+  border-color: #f87171 !important;
+  box-shadow: 
+    0 0 0 3px rgba(248, 113, 113, 0.2),
+    0 4px 12px rgba(248, 113, 113, 0.25) !important;
+}
+
+:global(.dark) .node.validationSuccess,
+:global(.dark-flow) .node.validationSuccess {
+  border-color: #34d399 !important;
+  box-shadow: 
+    0 0 0 3px rgba(52, 211, 153, 0.2),
+    0 4px 12px rgba(52, 211, 153, 0.25) !important;
+}
+
+:global(.dark) .node.validationWarning,
+:global(.dark-flow) .node.validationWarning {
+  border-color: #fbbf24 !important;
+  box-shadow: 
+    0 0 0 3px rgba(251, 191, 36, 0.2),
+    0 4px 12px rgba(251, 191, 36, 0.25) !important;
+}
+
+:global(.dark) .validationBadge,
+:global(.dark-flow) .validationBadge {
+  border-color: #1f2937;
+}

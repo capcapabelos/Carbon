@@ -1,6 +1,8 @@
 // components/dashboard/canvas/NodePropertiesPanel/WorkflowNodePropertiesPanel.tsx
-// Panel de propiedades especializado para nodos que provienen de un workflow
-// Sincroniza cambios con proposed_workflows via /api/workflows/update-params
+// Panel de propiedades para nodos de workflow
+// 
+// 🔥 SIMPLIFICADO: Solo muestra campos para editar parámetros
+// Los datos fluyen automáticamente entre nodos - el usuario no necesita saberlo
 
 'use client';
 
@@ -10,22 +12,17 @@ import {
   X, 
   Settings, 
   ChevronDown, 
-  ChevronRight, 
   Trash2,
-  Info,
   AlertCircle,
   Zap,
   Bot,
   Copy,
-  Check,
-  Link2,
   Clock,
   Type,
   Save,
   Loader2,
   Workflow,
   HelpCircle,
-  Unlink,
 } from 'lucide-react';
 import type { Node } from 'reactflow';
 import { toast } from 'sonner';
@@ -41,7 +38,7 @@ import styles from './WorkflowNodePropertiesPanel.module.css';
 
 interface WorkflowNodePropertiesPanelProps {
   node: Node;
-  allNodes: Node[]; // Todos los nodos del canvas para data chaining
+  allNodes: Node[];
   onClose: () => void;
   onUpdateNode: (nodeId: string, data: Partial<any>) => void;
   onDeleteNode?: (nodeId: string) => void;
@@ -59,13 +56,6 @@ interface ParamDefinition {
   required: boolean;
 }
 
-interface PreviousStepOutput {
-  stepIndex: number;
-  stepName: string;
-  technicalAction: string;
-  availableOutputs: string[];
-}
-
 // ============================================================================
 // HELPERS
 // ============================================================================
@@ -76,127 +66,6 @@ const getLocalDateString = (date: Date) => {
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 };
-
-// Verificar si un valor es un token de data chaining
-function isDataChainingToken(value: any): boolean {
-  return typeof value === 'string' && value.includes('.output.');
-}
-
-// Obtener nombre legible de un token
-function getReadableToken(token: string, previousSteps: PreviousStepOutput[]): string {
-  const match = token.match(/step_(\d+)\.output\.(\w+)/);
-  if (!match) return token;
-  
-  const stepIndex = parseInt(match[1]);
-  const outputField = match[2];
-  const step = previousSteps.find(s => s.stepIndex === stepIndex);
-  
-  if (step) {
-    return `${step.stepName} → ${outputField}`;
-  }
-  return token;
-}
-
-// ============================================================================
-// SUB-COMPONENTS
-// ============================================================================
-
-// Chip para mostrar conexión de data chaining
-function ConnectionChip({ 
-  token, 
-  previousSteps, 
-  onRemove 
-}: { 
-  token: string; 
-  previousSteps: PreviousStepOutput[];
-  onRemove: () => void;
-}) {
-  const readableText = getReadableToken(token, previousSteps);
-  
-  return (
-    <div className={styles.connectionChip}>
-      <Link2 size={14} className={styles.connectionIcon} />
-      <span className={styles.connectionText}>{readableText}</span>
-      <button 
-        className={styles.connectionRemove}
-        onClick={onRemove}
-        type="button"
-      >
-        <Unlink size={12} />
-      </button>
-    </div>
-  );
-}
-
-// Selector de conexiones con steps anteriores
-function ConnectionPicker({
-  previousSteps,
-  onSelect,
-  currentValue,
-}: {
-  previousSteps: PreviousStepOutput[];
-  onSelect: (token: string) => void;
-  currentValue: string;
-}) {
-  const [isOpen, setIsOpen] = useState(false);
-  
-  if (previousSteps.length === 0) return null;
-  
-  return (
-    <div className={styles.connectionPicker}>
-      <button
-        type="button"
-        className={styles.connectionPickerBtn}
-        onClick={() => setIsOpen(!isOpen)}
-      >
-        <Link2 size={12} />
-        <span>Conectar con paso anterior</span>
-        <ChevronDown size={12} className={isOpen ? styles.rotated : ''} />
-      </button>
-      
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            className={styles.connectionDropdown}
-          >
-            {previousSteps.map((step) => (
-              <div key={step.stepIndex} className={styles.connectionStep}>
-                <div className={styles.connectionStepHeader}>
-                  <span className={styles.connectionStepNumber}>{step.stepIndex + 1}</span>
-                  <span className={styles.connectionStepName}>{step.stepName}</span>
-                </div>
-                <div className={styles.connectionOutputs}>
-                  {step.availableOutputs.map((output) => {
-                    const token = `step_${step.stepIndex}.output.${output}`;
-                    const isSelected = currentValue === token;
-                    
-                    return (
-                      <button
-                        key={output}
-                        type="button"
-                        className={`${styles.connectionOutput} ${isSelected ? styles.selected : ''}`}
-                        onClick={() => {
-                          onSelect(token);
-                          setIsOpen(false);
-                        }}
-                      >
-                        <span>{output}</span>
-                        {isSelected && <Check size={12} />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-}
 
 // ============================================================================
 // MAIN COMPONENT
@@ -247,76 +116,35 @@ export function WorkflowNodePropertiesPanel({
     }));
   }, [toolDef]);
   
-  // Inicializar parámetros locales desde el nodo
+  // Inicializar parámetros locales
   useEffect(() => {
-    const nodeParams = node.data?.parameters || node.data?.stepParams || {};
+    const nodeParams = node.data?.parameters || node.data?.stepParams || node.data?.params || {};
     setLocalParams(nodeParams);
     setHasChanges(false);
-  }, [node.id, node.data?.parameters, node.data?.stepParams]);
+  }, [node.id, node.data?.parameters, node.data?.stepParams, node.data?.params]);
   
-  // Obtener steps anteriores para data chaining
-  const previousSteps = useMemo((): PreviousStepOutput[] => {
-    if (!workflowId) return [];
-    
-    // Filtrar nodos del mismo workflow con stepIndex menor
-    const workflowNodes = allNodes
-      .filter(n => 
-        n.data?.workflowOrigin?.workflowId === workflowId &&
-        n.data?.workflowOrigin?.stepIndex < stepIndex &&
-        n.type === 'n8nNode'
-      )
-      .sort((a, b) => 
-        (a.data?.workflowOrigin?.stepIndex || 0) - (b.data?.workflowOrigin?.stepIndex || 0)
-      );
-    
-    return workflowNodes.map(n => {
-      const sIndex = n.data?.workflowOrigin?.stepIndex || 0;
-      const tAction = n.data?.nodeName || '';
-      
-      // Determinar outputs disponibles según el tipo de acción
-      let outputs = ['result', 'data', 'id'];
-      
-      if (tAction.includes('email') || tAction.includes('gmail')) {
-        outputs = ['message_id', 'thread_id', 'subject', 'body'];
-      } else if (tAction.includes('calendar')) {
-        outputs = ['event_id', 'html_link', 'start', 'end'];
-      } else if (tAction.includes('slack')) {
-        outputs = ['message_ts', 'channel', 'text'];
-      } else if (tAction.includes('notion')) {
-        outputs = ['page_id', 'url', 'title'];
-      }
-      
-      return {
-        stepIndex: sIndex,
-        stepName: n.data?.label || `Step ${sIndex + 1}`,
-        technicalAction: tAction,
-        availableOutputs: outputs,
-      };
-    });
-  }, [allNodes, workflowId, stepIndex]);
-  
-  // Handler para cambios de parámetros
+  // Handler para cambios
   const handleParamChange = useCallback((key: string, value: any) => {
     setLocalParams(prev => ({ ...prev, [key]: value }));
     setHasChanges(true);
   }, []);
   
-  // Guardar cambios en el nodo y en Supabase
+  // Guardar cambios
   const handleSave = useCallback(async () => {
     if (readOnly || !hasChanges) return;
     
     setIsSaving(true);
     
     try {
-      // 1. Actualizar el nodo local
+      // Actualizar el nodo local
       onUpdateNode(node.id, { 
         parameters: localParams,
-        stepParams: localParams, // Mantener compatibilidad
+        stepParams: localParams,
+        params: localParams,
       });
       
-      // 2. Si es parte de un workflow, sincronizar con Supabase
+      // Sincronizar con Supabase si es parte de un workflow
       if (workflowId && userId) {
-        // Obtener todos los steps del workflow desde los nodos
         const workflowNodes = allNodes
           .filter(n => 
             n.data?.workflowOrigin?.workflowId === workflowId &&
@@ -327,11 +155,9 @@ export function WorkflowNodePropertiesPanel({
           );
         
         const steps = workflowNodes.map(n => {
-          const sIndex = n.data?.workflowOrigin?.stepIndex || 0;
-          // Usar localParams para el nodo actual, params guardados para otros
           const params = n.id === node.id 
             ? localParams 
-            : (n.data?.parameters || n.data?.stepParams || {});
+            : (n.data?.parameters || n.data?.stepParams || n.data?.params || {});
           
           return {
             technical_action: n.data?.nodeName,
@@ -341,16 +167,10 @@ export function WorkflowNodePropertiesPanel({
           };
         });
         
-        console.log('📤 Syncing workflow steps to Supabase:', { workflowId, steps });
-        
         const response = await fetch('/api/workflows/update-params', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ 
-            workflowId, 
-            steps, 
-            userId 
-          }),
+          body: JSON.stringify({ workflowId, steps, userId }),
         });
         
         if (!response.ok) {
@@ -377,15 +197,13 @@ export function WorkflowNodePropertiesPanel({
       
     } catch (error: any) {
       console.error('Error saving params:', error);
-      toast.error('Error al guardar', {
-        description: error.message,
-      });
+      toast.error('Error al guardar', { description: error.message });
     } finally {
       setIsSaving(false);
     }
   }, [node.id, localParams, workflowId, userId, allNodes, onUpdateNode, readOnly, hasChanges]);
   
-  // Close on Escape
+  // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -398,7 +216,7 @@ export function WorkflowNodePropertiesPanel({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose, handleSave]);
   
-  // Render de campo según tipo
+  // Render field
   const renderField = (param: ParamDefinition) => {
     const value = localParams[param.key] ?? '';
     const keyLower = param.key.toLowerCase();
@@ -407,18 +225,6 @@ export function WorkflowNodePropertiesPanel({
     const isLongText = keyLower.includes('body') || keyLower.includes('message') || keyLower.includes('content');
     const isAttachments = keyLower.includes('attachment') || keyLower.includes('file') || keyLower.includes('adjuntos');
     
-    // Si es un token de data chaining, mostrar chip
-    if (isDataChainingToken(value)) {
-      return (
-        <ConnectionChip
-          token={value}
-          previousSteps={previousSteps}
-          onRemove={() => handleParamChange(param.key, '')}
-        />
-      );
-    }
-    
-    // 🎨 CASO: Attachments/Files - Usar AppleDropZone
     if (isAttachments) {
       return (
         <AppleDropZone
@@ -428,7 +234,6 @@ export function WorkflowNodePropertiesPanel({
       );
     }
     
-    // Input normal según tipo
     if (param.enum && param.enum.length > 0) {
       return (
         <div className={styles.selectWrapper}>
@@ -448,12 +253,10 @@ export function WorkflowNodePropertiesPanel({
       );
     }
     
-    // 🎨 CASO: DateTime - Usar AppleTimePicker
     if (isDateTime) {
       let displayTime = "";
       const parsed = chrono.es.parseDate(value);
       
-      // Si no tiene hora específica, setear 9:00 por defecto
       if (parsed && !value.includes(':')) {
         parsed.setHours(9, 0, 0, 0);
       }
@@ -478,7 +281,6 @@ export function WorkflowNodePropertiesPanel({
               <span className={styles.timeBadge}>{displayTime}</span>
             )}
           </div>
-          {/* AppleTimePicker integrado */}
           <div className={styles.timePickerWrapper}>
             <AppleTimePicker 
               defaultValue={displayTime || "09:00"} 
@@ -505,7 +307,6 @@ export function WorkflowNodePropertiesPanel({
       );
     }
     
-    // Input de texto normal
     return (
       <div className={styles.inputWrapper}>
         <Type size={14} className={styles.inputIcon} />
@@ -645,17 +446,7 @@ export function WorkflowNodePropertiesPanel({
                         </button>
                       )}
                     </div>
-                    
                     {renderField(param)}
-                    
-                    {/* Connection Picker para data chaining */}
-                    {previousSteps.length > 0 && !isDataChainingToken(localParams[param.key]) && (
-                      <ConnectionPicker
-                        previousSteps={previousSteps}
-                        onSelect={(token) => handleParamChange(param.key, token)}
-                        currentValue={localParams[param.key] || ''}
-                      />
-                    )}
                   </div>
                 ))}
               </div>

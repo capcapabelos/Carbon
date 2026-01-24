@@ -1,42 +1,31 @@
 // components/dashboard/canvas/handles/CanvasHandleRenderer.tsx
-// Componente principal para renderizar handles de conexión
+// 🔥 v2.0: Simplificado y robusto para integración con N8nNodeRenderer
+// Renderiza handles con sistema visual avanzado
 
-import React, { useMemo, useCallback } from 'react';
+import React, { useMemo, useCallback, useState } from 'react';
 import { Handle, Position, type Connection } from 'reactflow';
+import { Plus } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { NodeConnectionTypes } from '../constants';
 import { CanvasConnectionMode } from '../types/canvas.types';
-import type { 
-  CanvasConnectionPort, 
-  CanvasElementPortWithRenderData 
-} from '../types/canvas.types';
-import { 
-  CanvasNodeHandleProvider, 
-  type CanvasNodeHandleContextValue 
-} from '../use/useCanvasNodeHandle';
-
-// Render types
-import CanvasHandleMainInput from './render-types/CanvasHandleMainInput';
-import CanvasHandleMainOutput from './render-types/CanvasHandleMainOutput';
-import CanvasHandleNonMainInput from './render-types/CanvasHandleNonMainInput';
-import CanvasHandleNonMainOutput from './render-types/CanvasHandleNonMainOutput';
-
+import type { CanvasConnectionPort } from '../types/canvas.types';
 import styles from './CanvasHandleRenderer.module.css';
 
 // ============================================================================
 // TYPES
 // ============================================================================
 
-export interface CanvasHandleRendererProps extends Partial<CanvasElementPortWithRenderData> {
+export interface CanvasHandleRendererProps {
   /** Tipo de conexión (main, ai_memory, etc.) */
   type: CanvasConnectionPort['type'];
   /** Si es requerido */
-  required?: CanvasConnectionPort['required'];
+  required?: boolean;
   /** Máximo de conexiones */
-  maxConnections?: CanvasConnectionPort['maxConnections'];
+  maxConnections?: number;
   /** Índice del handle */
-  index: CanvasConnectionPort['index'];
+  index: number;
   /** Etiqueta */
-  label?: CanvasConnectionPort['label'];
+  label?: string;
   /** ID único del handle */
   handleId: string;
   /** Número de conexiones actuales */
@@ -45,8 +34,6 @@ export interface CanvasHandleRendererProps extends Partial<CanvasElementPortWith
   isConnecting: boolean;
   /** Posición del handle */
   position: 'top' | 'right' | 'bottom' | 'left';
-  /** Offset de posición */
-  offset?: { top?: string; left?: string };
   /** Modo: input u output */
   mode: 'inputs' | 'outputs';
   /** Si está en modo solo lectura */
@@ -72,9 +59,6 @@ const positionMap: Record<string, Position> = {
 // COMPONENT
 // ============================================================================
 
-/**
- * Renderiza los puntos de conexión (handles) de los nodos
- */
 export function CanvasHandleRenderer({
   type,
   required = false,
@@ -85,100 +69,108 @@ export function CanvasHandleRenderer({
   connectionsCount,
   isConnecting,
   position,
-  offset,
   mode,
   isReadOnly = false,
   isValidConnection,
   onAdd,
 }: CanvasHandleRendererProps) {
+  const [isHovered, setIsHovered] = useState(false);
+  
   // ============ Computed values ============
-  
-  const handleType = mode === CanvasConnectionMode.Input ? 'target' : 'source';
-  
+  const handleType = mode === 'inputs' ? 'target' : 'source';
   const handlePosition = positionMap[position] ?? Position.Right;
-
   const isConnected = connectionsCount > 0;
-
+  const isMainType = type === NodeConnectionTypes.Main;
+  
   // Check if connections limit is reached
   const connectionsLimitReached = maxConnections !== undefined && connectionsCount >= maxConnections;
 
-  // Determine if this handle can start a connection
-  const isConnectableStart = useMemo(() => {
-    if (connectionsLimitReached) return false;
-    // Outputs can always start connections, non-main inputs too
-    return mode === CanvasConnectionMode.Output || type !== NodeConnectionTypes.Main;
-  }, [connectionsLimitReached, mode, type]);
+  // Determine if this handle can connect
+  const isConnectable = !connectionsLimitReached && !isReadOnly;
 
-  // Determine if this handle can end a connection
-  const isConnectableEnd = useMemo(() => {
-    if (connectionsLimitReached) return false;
-    // Inputs can always end connections, non-main outputs too
-    return mode === CanvasConnectionMode.Input || type !== NodeConnectionTypes.Main;
-  }, [connectionsLimitReached, mode, type]);
-
-  // ============ Context value ============
-  
-  const contextValue: CanvasNodeHandleContextValue = useMemo(() => ({
-    label: label ?? '',
-    mode,
-    type,
-    index,
-    runData: undefined,
-    isRequired: required,
-    isConnected,
-    isConnecting,
-    isReadOnly,
-    maxConnections,
-  }), [label, mode, type, index, required, isConnected, isConnecting, isReadOnly, maxConnections]);
+  // Show plus button for outputs that aren't connected
+  const showPlusButton = mode === 'outputs' && !isConnected && !isReadOnly && !isConnecting;
 
   // ============ Event handlers ============
-  
-  const handleAdd = useCallback(() => {
+  const handleAddClick = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
     onAdd?.(handleId);
   }, [onAdd, handleId]);
 
-  // ============ Render type selection ============
-  
-  const renderContent = useMemo(() => {
-    if (mode === CanvasConnectionMode.Output) {
-      if (type === NodeConnectionTypes.Main) {
-        return <CanvasHandleMainOutput onAdd={handleAdd} />;
-      } else {
-        return <CanvasHandleNonMainOutput />;
-      }
-    } else {
-      if (type === NodeConnectionTypes.Main) {
-        return <CanvasHandleMainInput />;
-      } else {
-        return <CanvasHandleNonMainInput onAdd={handleAdd} />;
-      }
-    }
-  }, [mode, type, handleAdd]);
+  // ============ Classes ============
+  const containerClasses = useMemo(() => [
+    styles.handleContainer,
+    styles[`position-${position}`],
+    isMainType ? styles.mainType : styles.nonMainType,
+    isConnected ? styles.connected : '',
+    required ? styles.required : '',
+    isHovered ? styles.hovered : '',
+  ].filter(Boolean).join(' '), [position, isMainType, isConnected, required, isHovered]);
+
+  const handleClasses = useMemo(() => [
+    styles.handle,
+    isMainType ? styles.handleMain : styles.handleNonMain,
+    handleType === 'source' ? styles.handleSource : styles.handleTarget,
+  ].filter(Boolean).join(' '), [isMainType, handleType]);
 
   // ============ Render ============
-  
   return (
-    <CanvasNodeHandleProvider value={contextValue}>
+    <div 
+      className={containerClasses}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+    >
+      {/* Label (para non-main o cuando hay label explícito) */}
+      {label && (
+        <div className={`${styles.label} ${styles[`label-${position}`]}`}>
+          {label}
+          {required && <span className={styles.requiredMark}>*</span>}
+        </div>
+      )}
+
+      {/* Handle real de ReactFlow */}
       <Handle
         id={handleId}
         type={handleType}
         position={handlePosition}
-        className={styles.handle}
-        isConnectable={isConnectableStart || isConnectableEnd}
-        isConnectableStart={isConnectableStart}
-        isConnectableEnd={isConnectableEnd}
+        className={handleClasses}
+        isConnectable={isConnectable}
         isValidConnection={isValidConnection}
       />
-      {/* Render visual elements OUTSIDE the Handle to not block pointer events */}
-      <div 
-        className={`${styles.renderType} ${styles[position]}`}
-        style={{ pointerEvents: 'none' }}
-      >
-        <div style={{ pointerEvents: 'auto' }}>
-          {renderContent}
-        </div>
-      </div>
-    </CanvasNodeHandleProvider>
+
+      {/* Visual dot/diamond */}
+      <div className={`${styles.visual} ${isMainType ? styles.dot : styles.diamond}`} />
+
+      {/* Plus button para outputs */}
+      <AnimatePresence>
+        {showPlusButton && (
+          <motion.div
+            className={styles.plusWrapper}
+            initial={{ scale: 0, opacity: 0 }}
+            animate={{ 
+              scale: isHovered ? 1 : 0.8, 
+              opacity: isHovered ? 1 : 0.6 
+            }}
+            exit={{ scale: 0, opacity: 0 }}
+            transition={{ duration: 0.15 }}
+          >
+            {/* Line */}
+            <div className={styles.plusLine} />
+            
+            {/* Button */}
+            <button
+              type="button"
+              className={styles.plusButton}
+              onClick={handleAddClick}
+              aria-label="Add connection"
+            >
+              <Plus size={10} strokeWidth={2.5} />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 }
 

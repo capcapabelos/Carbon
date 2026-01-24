@@ -1,12 +1,13 @@
 // components/dashboard/canvas/N8nNodeRenderer.tsx
-// Renderizador de nodos custom para ReactFlow - Estilo n8n
-// Nodo cuadrado con icono centrado y label debajo
+// 🔥 v4.1: Handles más visibles - aparecen con hover en el nodo
+// - El dot siempre visible
+// - La línea + botón aparece cuando el nodo está hovered/selected
 
 'use client';
 
 import { memo, useCallback, useMemo, useState } from 'react';
 import { Handle, Position, type NodeProps, useReactFlow } from 'reactflow';
-import { Settings, AlertCircle, Pin, Plus, CheckCircle, XCircle } from 'lucide-react';
+import { Settings, AlertCircle, Pin, Plus, CheckCircle, XCircle, AlertTriangle } from 'lucide-react';
 import { NodeConnectionTypes } from './constants';
 import { CanvasConnectionMode } from './types/canvas.types';
 import { createCanvasConnectionHandleString } from './utils';
@@ -24,6 +25,7 @@ export interface N8nNodeData {
   icon?: React.ReactNode | string;
   description?: string;
   parameters?: Record<string, any>;
+  params?: Record<string, any>;
   disabled?: boolean;
   
   inputs?: CanvasConnectionPort[];
@@ -44,6 +46,16 @@ export interface N8nNodeData {
   issues?: {
     items: string[];
     visible: boolean;
+  };
+  
+  validationState?: 'idle' | 'validating' | 'error' | 'success' | 'warning';
+  validationErrors?: string[];
+  
+  workflowOrigin?: {
+    workflowId: string;
+    workflowName: string;
+    stepIndex: number;
+    originalStep?: any;
   };
   
   render?: {
@@ -81,26 +93,19 @@ const DEFAULT_OUTPUT: CanvasConnectionPort = {
 };
 
 // ============================================================================
-// SERVICE DETECTION - Detecta servicios desde technical_action o nodeName
+// SERVICE DETECTION
 // ============================================================================
 
-/**
- * Mapeo de servicios a sus iconos PNG
- */
 const SERVICE_ICON_MAP: Record<string, string> = {
-  // Google Services
   'gmail': '/logos/gmail.png',
-  'googlecalendar': '/logos/google-calendar.png',
+  'googlecalendar': '/logos/calendar.svg',
   'calendar': '/logos/google-calendar.png',
-  'googledrive': '/logos/google-drive.png',
-  'drive': '/logos/google-drive.png',
+  'googledrive': '/logos/drive.svg',
   'googlesheets': '/logos/google-sheets.png',
   'sheets': '/logos/google-sheets.png',
   'googledocs': '/logos/google-docs.png',
   'docs': '/logos/google-docs.png',
   'google': '/logos/google.png',
-  
-  // Productivity
   'notion': '/logos/notion.png',
   'slack': '/logos/slack.png',
   'discord': '/logos/discord.png',
@@ -110,125 +115,52 @@ const SERVICE_ICON_MAP: Record<string, string> = {
   'linear': '/logos/linear.png',
   'todoist': '/logos/todoist.png',
   'clickup': '/logos/clickup.png',
-  
-  // AI Services
   'openai': '/logos/openai.png',
   'gpt': '/logos/openai.png',
   'chatgpt': '/logos/openai.png',
   'anthropic': '/logos/anthropic.png',
   'claude': '/logos/anthropic.png',
-  'gemini': '/logos/google.png',
-  'huggingface': '/logos/huggingface.png',
-  'replicate': '/logos/replicate.png',
-  
-  // Dev Tools
   'github': '/logos/github.png',
   'gitlab': '/logos/gitlab.png',
-  'bitbucket': '/logos/bitbucket.png',
   'jira': '/logos/jira.png',
-  'vercel': '/logos/vercel.png',
-  'netlify': '/logos/netlify.png',
   'supabase': '/logos/supabase.png',
   'firebase': '/logos/firebase.png',
   'mongodb': '/logos/mongodb.png',
   'postgres': '/logos/postgres.png',
-  'mysql': '/logos/mysql.png',
-  'redis': '/logos/redis.png',
-  
-  // Communication
   'twilio': '/logos/twilio.png',
   'sendgrid': '/logos/sendgrid.png',
-  'mailchimp': '/logos/mailchimp.png',
   'telegram': '/logos/telegram.png',
   'whatsapp': '/logos/whatsapp.png',
   'email': '/logos/email.png',
   'mail': '/logos/email.png',
-  'smtp': '/logos/email.png',
-  
-  // Payments
   'stripe': '/logos/stripe.png',
-  'paypal': '/logos/paypal.png',
-  'square': '/logos/square.png',
-  
-  // CRM
   'hubspot': '/logos/hubspot.png',
   'salesforce': '/logos/salesforce.png',
-  'pipedrive': '/logos/pipedrive.png',
-  'zoho': '/logos/zoho.png',
-  
-  // Storage
   'dropbox': '/logos/dropbox.png',
-  'aws': '/logos/aws.png',
-  's3': '/logos/aws.png',
-  'azure': '/logos/azure.png',
-  'gcs': '/logos/google-cloud.png',
-  
-  // Social
-  'twitter': '/logos/twitter.png',
-  'x': '/logos/x.png',
-  'facebook': '/logos/facebook.png',
-  'instagram': '/logos/instagram.png',
-  'linkedin': '/logos/linkedin.png',
-  'youtube': '/logos/youtube.png',
-  'tiktok': '/logos/tiktok.png',
-  'reddit': '/logos/reddit.png',
-  
-  // Automation / HTTP
   'webhook': '/logos/webhook.png',
   'http': '/logos/http.png',
   'api': '/logos/api.png',
-  'rest': '/logos/api.png',
-  'graphql': '/logos/graphql.png',
   'cron': '/logos/clock.png',
   'schedule': '/logos/clock.png',
-  'trigger': '/logos/trigger.png',
-  
-  // Utilities
   'code': '/logos/code.png',
   'javascript': '/logos/javascript.png',
   'python': '/logos/python.png',
-  'function': '/logos/function.png',
-  'filter': '/logos/filter.png',
-  'merge': '/logos/merge.png',
-  'switch': '/logos/switch.png',
-  'if': '/logos/if.png',
-  'loop': '/logos/loop.png',
-  'wait': '/logos/clock.png',
-  'delay': '/logos/clock.png',
 };
 
-/**
- * Lista de servicios ordenados por longitud (más largos primero)
- */
 const SERVICE_KEYWORDS = Object.keys(SERVICE_ICON_MAP).sort((a, b) => b.length - a.length);
 
-/**
- * Extrae el servicio de un technical_action o nodeName
- */
 function extractServiceFromName(name: string): string | null {
   if (!name) return null;
-  
   const normalized = name.toLowerCase().replace(/[\s\-_]/g, '');
-  
   for (const service of SERVICE_KEYWORDS) {
-    if (normalized.includes(service)) {
-      return service;
-    }
+    if (normalized.includes(service)) return service;
   }
-  
   return null;
 }
 
-/**
- * Obtiene la URL del icono PNG
- */
 function getServiceIconUrl(nodeName: string): string | null {
   const service = extractServiceFromName(nodeName);
-  
-  if (service && SERVICE_ICON_MAP[service]) {
-    return SERVICE_ICON_MAP[service];
-  }
-  
+  if (service && SERVICE_ICON_MAP[service]) return SERVICE_ICON_MAP[service];
   return null;
 }
 
@@ -246,11 +178,9 @@ interface NodeIconProps {
 
 function NodeIcon({ icon, nodeName, disabled, isTrigger, isConfiguration }: NodeIconProps) {
   const [imgError, setImgError] = useState(false);
-  
   const serviceIconUrl = useMemo(() => getServiceIconUrl(nodeName), [nodeName]);
 
   const renderIconContent = () => {
-    // 1. PNG del servicio detectado
     if (serviceIconUrl && !imgError) {
       return (
         <img 
@@ -262,7 +192,6 @@ function NodeIcon({ icon, nodeName, disabled, isTrigger, isConfiguration }: Node
       );
     }
     
-    // 2. URL de imagen desde prop
     if (typeof icon === 'string' && (icon.startsWith('http') || icon.startsWith('/'))) {
       return (
         <img 
@@ -276,17 +205,14 @@ function NodeIcon({ icon, nodeName, disabled, isTrigger, isConfiguration }: Node
       );
     }
     
-    // 3. React element
     if (icon !== null && typeof icon === 'object' && '$$typeof' in icon) {
       return icon;
     }
     
-    // 4. Emoji
     if (typeof icon === 'string' && icon.length <= 2) {
       return <span className={styles.emojiIcon}>{icon}</span>;
     }
     
-    // 5. Fallback: inicial
     const service = extractServiceFromName(nodeName);
     const initial = service 
       ? service.charAt(0).toUpperCase() 
@@ -315,7 +241,9 @@ function NodeIcon({ icon, nodeName, disabled, isTrigger, isConfiguration }: Node
 
 function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
   const { getEdges } = useReactFlow();
-  const [hoveredOutput, setHoveredOutput] = useState<string | null>(null);
+  
+  // 🔥 NUEVO: Estado de hover del NODO completo
+  const [isNodeHovered, setIsNodeHovered] = useState(false);
   
   // Computed Values
   const isDisabled = data.disabled ?? false;
@@ -334,6 +262,13 @@ function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
   const hasPinnedData = (data.pinnedData?.count ?? 0) > 0;
   const hasIssues = data.issues?.visible && (data.issues?.items?.length ?? 0) > 0;
   const hasRunData = executionStatus === 'success';
+  
+  // Validation states
+  const validationState = data.validationState || 'idle';
+  const hasValidationError = validationState === 'error';
+  const hasValidationSuccess = validationState === 'success';
+  const hasValidationWarning = validationState === 'warning';
+  const showValidationBadge = hasValidationError || hasValidationSuccess || hasValidationWarning;
   
   // Inputs/outputs
   const inputs = useMemo(() => {
@@ -391,6 +326,7 @@ function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
     return [
       styles.node,
       selected ? styles.selected : '',
+      isNodeHovered ? styles.hovered : '',
       isDisabled ? styles.disabled : '',
       isTrigger ? styles.trigger : '',
       isConfiguration ? styles.configuration : '',
@@ -400,16 +336,27 @@ function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
       executionStatus === 'error' ? styles.error : '',
       hasPinnedData ? styles.pinned : '',
       hasWarning ? styles.warning : '',
+      hasValidationError ? styles.validationError : '',
+      hasValidationSuccess ? styles.validationSuccess : '',
+      hasValidationWarning ? styles.validationWarning : '',
     ].filter(Boolean).join(' ');
-  }, [selected, isDisabled, isTrigger, isConfiguration, isRunning, isWaitingForNext, isWaiting, executionStatus, hasRunData, hasPinnedData, hasWarning]);
+  }, [
+    selected, isNodeHovered, isDisabled, isTrigger, isConfiguration, 
+    isRunning, isWaitingForNext, isWaiting, executionStatus, 
+    hasRunData, hasPinnedData, hasWarning,
+    hasValidationError, hasValidationSuccess, hasValidationWarning
+  ]);
 
   // Render
   return (
     <div 
       className={containerClasses} 
       data-node-id={id}
+      data-validation-state={validationState}
       onDoubleClick={handleDoubleClick}
       onContextMenu={(e) => e.preventDefault()}
+      onMouseEnter={() => setIsNodeHovered(true)}
+      onMouseLeave={() => setIsNodeHovered(false)}
     >
       {/* Animated Border */}
       {(isRunning || isWaitingForNext || isWaiting || executionStatus === 'waiting') && (
@@ -460,7 +407,7 @@ function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
       )}
 
       {/* Status Icons */}
-      {!isDisabled && (hasPinnedData || hasIssues || hasRunData || executionStatus === 'error') && (
+      {!showValidationBadge && !isDisabled && (hasPinnedData || hasIssues || hasRunData || executionStatus === 'error') && (
         <div className={styles.statusIcons}>
           {hasPinnedData && <Pin size={12} className={styles.pinnedIcon} />}
           {hasIssues && <AlertCircle size={12} className={styles.issueIcon} />}
@@ -469,7 +416,24 @@ function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
         </div>
       )}
 
-      {/* Output Handles */}
+      {/* Validation Badge */}
+      {showValidationBadge && (
+        <div className={`${styles.validationBadge} ${
+          hasValidationError ? styles.validationBadgeError : 
+          hasValidationSuccess ? styles.validationBadgeSuccess :
+          styles.validationBadgeWarning
+        }`}>
+          {hasValidationError ? (
+            <AlertTriangle size={12} />
+          ) : hasValidationSuccess ? (
+            <CheckCircle size={12} />
+          ) : (
+            <AlertCircle size={12} />
+          )}
+        </div>
+      )}
+
+      {/* Output Handles - 🔥 SIEMPRE VISIBLE si no está conectado */}
       {outputs.map((output, idx) => {
         const handleId = createCanvasConnectionHandleString({
           mode: CanvasConnectionMode.Output,
@@ -478,15 +442,13 @@ function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
         });
         
         const isConnected = (connectionCounts.outputs[handleId] || 0) > 0;
-        const isHovered = hoveredOutput === handleId;
         
         return (
           <div 
             key={handleId} 
             className={styles.outputHandleWrapper}
-            onMouseEnter={() => setHoveredOutput(handleId)}
-            onMouseLeave={() => setHoveredOutput(null)}
           >
+            {/* Handle real de ReactFlow */}
             <Handle
               id={handleId}
               type="source"
@@ -495,14 +457,22 @@ function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
               isConnectable={!isReadOnly}
             />
             
+            {/* 🔥 Plus button - SIEMPRE VISIBLE si no está conectado */}
             {!isConnected && !isReadOnly && (
               <div 
-                className={`${styles.plusButton} ${isHovered ? styles.visible : ''}`}
+                className={`${styles.plusButton} ${styles.visible}`}
                 onClick={(e) => { e.stopPropagation(); handleAddClick(handleId); }}
               >
+                {/* Línea que conecta el dot con el botón + */}
                 <div className={styles.plusLine} />
-                <button className={styles.plusCircle}>
-                  <Plus size={10} />
+                
+                {/* Botón circular con + */}
+                <button 
+                  className={styles.plusCircle}
+                  type="button"
+                  title="Add node"
+                >
+                  <Plus size={10} strokeWidth={2.5} />
                 </button>
               </div>
             )}

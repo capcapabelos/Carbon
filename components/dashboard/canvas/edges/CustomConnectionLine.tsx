@@ -1,5 +1,5 @@
 // components/dashboard/canvas/edges/CustomConnectionLine.tsx
-// OPTIMIZED connection line - minimal rendering
+// Línea de conexión mientras se arrastra
 
 import React from 'react';
 import { getBezierPath, Position, type ConnectionLineComponentProps } from 'reactflow';
@@ -12,7 +12,6 @@ const CustomConnectionLine: React.FC<ConnectionLineComponentProps> = ({
   toY,
   toPosition,
 }) => {
-  // Direct calculation, no useMemo needed
   const [path] = getBezierPath({
     sourceX: fromX,
     sourceY: fromY,
@@ -25,19 +24,46 @@ const CustomConnectionLine: React.FC<ConnectionLineComponentProps> = ({
 
   return (
     <g>
+      {/* Línea principal */}
       <path
         d={path}
         fill="none"
-        stroke="#6366f1"
+        stroke="var(--primary, #6366f1)"
         strokeWidth={2}
         strokeDasharray="6 3"
+        style={{
+          animation: 'flowDash 0.5s linear infinite',
+        }}
       />
+      {/* Punto en el cursor */}
       <circle
         cx={toX}
         cy={toY}
         r={6}
-        fill="#6366f1"
+        fill="var(--primary, #6366f1)"
+        style={{
+          filter: 'drop-shadow(0 2px 4px rgba(99, 102, 241, 0.3))',
+        }}
       />
+      {/* Halo del punto */}
+      <circle
+        cx={toX}
+        cy={toY}
+        r={10}
+        fill="none"
+        stroke="var(--primary, #6366f1)"
+        strokeWidth={1}
+        opacity={0.3}
+      />
+      
+      <style>
+        {`
+          @keyframes flowDash {
+            from { stroke-dashoffset: 9; }
+            to { stroke-dashoffset: 0; }
+          }
+        `}
+      </style>
     </g>
   );
 };
@@ -45,6 +71,6 @@ const CustomConnectionLine: React.FC<ConnectionLineComponentProps> = ({
 export default CustomConnectionLine;
 
 export const defaultConnectionLineStyle = {
-  stroke: '#6366f1',
+  stroke: 'var(--primary, #6366f1)',
   strokeWidth: 2,
 };

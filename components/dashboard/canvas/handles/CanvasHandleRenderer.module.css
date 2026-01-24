@@ -1,76 +1,334 @@
 /* components/dashboard/canvas/handles/CanvasHandleRenderer.module.css */
-/* Estilos para el renderizador principal de handles */
+/* Sistema de handles avanzado con animaciones y estados visuales */
 
 /* ============================================================================
-   HANDLE BASE (el elemento interactivo de ReactFlow)
+   CONTAINER
    ============================================================================ */
 
-.handle {
-  /* El handle real de ReactFlow - debe ser visible para interacción */
-  width: 12px !important;
-  height: 12px !important;
-  background: #e5e7eb !important;
-  border: 2px solid #fff !important;
-  border-radius: 50% !important;
-  cursor: crosshair;
-  z-index: 10;
-}
-
-.handle:hover {
-  background: var(--primary, #3b82f6) !important;
-  transform: scale(1.2);
-}
-
-/* ============================================================================
-   RENDER TYPE CONTAINER (elementos visuales)
-   ============================================================================ */
-
-.renderType {
+.handleContainer {
   position: absolute;
   display: flex;
   align-items: center;
   justify-content: center;
+  z-index: 10;
+  pointer-events: auto;
+}
+
+/* Posiciones */
+.position-left {
+  left: 0;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  flex-direction: row-reverse;
+}
+
+.position-right {
+  right: 0;
+  top: 50%;
+  transform: translate(50%, -50%);
+  flex-direction: row;
+}
+
+.position-top {
+  top: 0;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  flex-direction: column-reverse;
+}
+
+.position-bottom {
+  bottom: 0;
+  left: 50%;
+  transform: translate(-50%, 50%);
+  flex-direction: column;
+}
+
+/* ============================================================================
+   HANDLE (ReactFlow invisible, pero funcional)
+   ============================================================================ */
+
+.handle {
+  width: 16px !important;
+  height: 16px !important;
+  background: transparent !important;
+  border: none !important;
+  opacity: 0;
+  z-index: 20;
+  cursor: crosshair;
+}
+
+.handle:hover {
+  opacity: 0;
+}
+
+/* ============================================================================
+   VISUAL ELEMENTS (dot y diamond)
+   ============================================================================ */
+
+.visual {
+  position: absolute;
+  pointer-events: none;
+  transition: all 0.2s ease;
+}
+
+/* Dot (Main type) */
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #94a3b8;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.handleContainer:hover .dot,
+.hovered .dot {
+  border-color: #3b82f6;
+  transform: scale(1.2);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+}
+
+.connected .dot {
+  background: #3b82f6;
+  border-color: #3b82f6;
+}
+
+/* Diamond (Non-main type) */
+.diamond {
+  width: 10px;
+  height: 10px;
+  background: #ffffff;
+  border: 2px solid #8b5cf6;
+  transform: rotate(45deg);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.handleContainer:hover .diamond,
+.hovered .diamond {
+  border-color: #7c3aed;
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.2);
+}
+
+.connected .diamond {
+  background: #8b5cf6;
+  border-color: #8b5cf6;
+}
+
+/* Required indicator */
+.required .dot,
+.required .diamond {
+  border-color: #ef4444;
+}
+
+/* ============================================================================
+   LABEL
+   ============================================================================ */
+
+.label {
+  position: absolute;
+  font-size: 10px;
+  color: #6b7280;
+  white-space: nowrap;
+  pointer-events: none;
+  background: #ffffff;
+  padding: 1px 4px;
+  border-radius: 2px;
   z-index: 5;
 }
 
-/* Posiciones relativas al nodo */
-.renderType.left {
-  right: 100%;
-  top: 50%;
-  transform: translateY(-50%);
-  padding-right: 4px;
+.label-left {
+  right: calc(100% + 8px);
+  text-align: right;
 }
 
-.renderType.right {
+.label-right {
+  left: calc(100% + 8px);
+  text-align: left;
+}
+
+.label-top {
+  bottom: calc(100% + 8px);
+  text-align: center;
+}
+
+.label-bottom {
+  top: calc(100% + 8px);
+  text-align: center;
+}
+
+.requiredMark {
+  color: #ef4444;
+  margin-left: 2px;
+}
+
+/* ============================================================================
+   PLUS BUTTON (para añadir conexiones)
+   ============================================================================ */
+
+.plusWrapper {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  z-index: 15;
+}
+
+.position-right .plusWrapper {
   left: 100%;
-  top: 50%;
-  transform: translateY(-50%);
-  padding-left: 4px;
+  flex-direction: row;
 }
 
-.renderType.top {
+.position-left .plusWrapper {
+  right: 100%;
+  flex-direction: row-reverse;
+}
+
+.position-top .plusWrapper {
   bottom: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  padding-bottom: 4px;
+  flex-direction: column-reverse;
 }
 
-.renderType.bottom {
+.position-bottom .plusWrapper {
   top: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  padding-top: 4px;
+  flex-direction: column;
+}
+
+.plusLine {
+  background: #94a3b8;
+  transition: background 0.2s ease;
+}
+
+.position-right .plusLine,
+.position-left .plusLine {
+  width: 24px;
+  height: 1px;
+}
+
+.position-top .plusLine,
+.position-bottom .plusLine {
+  width: 1px;
+  height: 24px;
+}
+
+.handleContainer:hover .plusLine {
+  background: #3b82f6;
+}
+
+.plusButton {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1.5px solid #94a3b8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  color: #94a3b8;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.plusButton:hover {
+  background: #3b82f6;
+  border-color: #3b82f6;
+  color: #ffffff;
+  transform: scale(1.1);
+}
+
+.plusButton:active {
+  transform: scale(0.95);
+}
+
+/* ============================================================================
+   STATES
+   ============================================================================ */
+
+/* Connecting state */
+.handleContainer.connecting .dot,
+.handleContainer.connecting .diamond {
+  animation: pulse 1s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.4);
+  }
+  50% {
+    transform: scale(1.1);
+    box-shadow: 0 0 0 6px rgba(59, 130, 246, 0);
+  }
 }
 
 /* ============================================================================
    DARK MODE
    ============================================================================ */
 
-:global(body[data-theme='dark']) .handle {
-  background: #4b5563 !important;
-  border-color: #1f2937 !important;
+:global(.dark) .dot,
+:global(.dark-flow) .dot {
+  background: #1f2937;
+  border-color: #6b7280;
 }
 
-:global(body[data-theme='dark']) .handle:hover {
-  background: var(--primary, #9d7dfd) !important;
+:global(.dark) .handleContainer:hover .dot,
+:global(.dark) .hovered .dot,
+:global(.dark-flow) .handleContainer:hover .dot,
+:global(.dark-flow) .hovered .dot {
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.3);
+}
+
+:global(.dark) .connected .dot,
+:global(.dark-flow) .connected .dot {
+  background: #3b82f6;
+  border-color: #3b82f6;
+}
+
+:global(.dark) .diamond,
+:global(.dark-flow) .diamond {
+  background: #1f2937;
+  border-color: #a78bfa;
+}
+
+:global(.dark) .handleContainer:hover .diamond,
+:global(.dark-flow) .handleContainer:hover .diamond {
+  border-color: #8b5cf6;
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.3);
+}
+
+:global(.dark) .connected .diamond,
+:global(.dark-flow) .connected .diamond {
+  background: #8b5cf6;
+  border-color: #8b5cf6;
+}
+
+:global(.dark) .label,
+:global(.dark-flow) .label {
+  background: #1f2937;
+  color: #9ca3af;
+}
+
+:global(.dark) .plusLine,
+:global(.dark-flow) .plusLine {
+  background: #6b7280;
+}
+
+:global(.dark) .handleContainer:hover .plusLine,
+:global(.dark-flow) .handleContainer:hover .plusLine {
+  background: #60a5fa;
+}
+
+:global(.dark) .plusButton,
+:global(.dark-flow) .plusButton {
+  background: #1f2937;
+  border-color: #6b7280;
+  color: #9ca3af;
+}
+
+:global(.dark) .plusButton:hover,
+:global(.dark-flow) .plusButton:hover {
+  background: #3b82f6;
+  border-color: #3b82f6;
+  color: #ffffff;
 }

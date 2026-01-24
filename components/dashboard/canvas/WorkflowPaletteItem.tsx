@@ -1,5 +1,7 @@
 // components/dashboard/canvas/WorkflowPaletteItem.tsx
-// Item de workflow en la paleta - Diseño Apple minimalista
+//
+// 🔥 v3.0: Item de workflow en la paleta - Solo para workflows que necesitan configuración
+// Diseño Apple minimalista con indicadores claros de estado
 
 'use client';
 
@@ -9,9 +11,8 @@ import {
   GripVertical, 
   ChevronRight,
   Zap,
-  Clock,
-  CheckCircle2,
   AlertCircle,
+  Settings,
 } from 'lucide-react';
 import styles from './NodePalette.module.css';
 
@@ -24,6 +25,7 @@ export interface WorkflowStep {
   display_title?: string;
   human_description?: string;
   params?: Record<string, any>;
+  parameters?: Record<string, any>;
   status?: string;
   missing_params?: Array<{
     key: string;
@@ -57,6 +59,7 @@ export interface WorkflowDragData {
     displayName: string;
     description?: string;
     params: Record<string, any>;
+    parameters: Record<string, any>;
     stepData: {
       technical_action: string;
       display_title: string;
@@ -68,6 +71,10 @@ export interface WorkflowDragData {
       workflowId: string;
       workflowName: string;
       stepIndex: number;
+      originalStep: {
+        params: Record<string, any>;
+        technical_action: string;
+      };
     };
   }>;
   connections: Array<{ from: number; to: number }>;
@@ -82,7 +89,32 @@ interface WorkflowPaletteItemProps {
 }
 
 // ============================================================================
-// FUNCIÓN: Preparar datos para drag
+// HELPER: Limpiar valores de params
+// ============================================================================
+
+function cleanParamValue(value: any): any {
+  if (value === null || value === undefined) return undefined;
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string' && value.trim() === '') return undefined;
+  return value;
+}
+
+function extractStepParams(step: WorkflowStep): Record<string, any> {
+  const rawParams = step.params || step.parameters || {};
+  const cleanedParams: Record<string, any> = {};
+  
+  for (const [key, value] of Object.entries(rawParams)) {
+    const cleanedValue = cleanParamValue(value);
+    if (cleanedValue !== undefined) {
+      cleanedParams[key] = cleanedValue;
+    }
+  }
+  
+  return cleanedParams;
+}
+
+// ============================================================================
+// EXPORT: Preparar datos para drag
 // ============================================================================
 
 export function getWorkflowDragData(workflow: WorkflowData): WorkflowDragData {
@@ -90,41 +122,23 @@ export function getWorkflowDragData(workflow: WorkflowData): WorkflowDragData {
   const workflowName = workflow.title || workflow.name || 'Workflow';
   const steps = workflow.steps || [];
   
-  console.log('[getWorkflowDragData] Processing workflow:', {
-    id: workflowId,
-    name: workflowName,
-    stepsCount: steps.length,
-  });
+  console.log('[getWorkflowDragData] Processing:', { id: workflowId, steps: steps.length });
   
   const nodes = steps.map((step, index) => {
-    const stepParams = step.params || {};
-    
-    // Limpiar params
-    const cleanedParams: Record<string, any> = {};
-    Object.entries(stepParams).forEach(([key, value]) => {
-      if (
-        value !== undefined && 
-        value !== null && 
-        value !== '' &&
-        value !== '{{REQUIRES_INPUT}}'
-      ) {
-        cleanedParams[key] = value;
-      }
-    });
-    
-    const requiredParams = step.missing_params
-      ?.filter(mp => mp.required)
-      .map(mp => mp.key) || [];
+    const cleanedParams = extractStepParams(step);
+    const requiredParams = step.missing_params?.filter(mp => mp.required).map(mp => mp.key) || [];
+    const displayName = step.display_title || step.technical_action.replace(/([A-Z])/g, ' $1').trim();
     
     return {
       type: step.technical_action,
       name: step.technical_action,
-      displayName: step.display_title || step.technical_action.replace(/([A-Z])/g, ' $1').trim(),
+      displayName,
       description: step.human_description || '',
       params: cleanedParams,
+      parameters: cleanedParams,
       stepData: {
         technical_action: step.technical_action,
-        display_title: step.display_title || step.technical_action,
+        display_title: displayName,
         human_description: step.human_description,
         status: step.status,
         required_params: requiredParams,
@@ -133,61 +147,25 @@ export function getWorkflowDragData(workflow: WorkflowData): WorkflowDragData {
         workflowId,
         workflowName,
         stepIndex: index,
+        originalStep: {
+          params: cleanedParams,
+          technical_action: step.technical_action,
+        },
       },
     };
   });
   
+  // Conexiones secuenciales
   const connections: Array<{ from: number; to: number }> = [];
   for (let i = 0; i < nodes.length - 1; i++) {
     connections.push({ from: i, to: i + 1 });
   }
   
-  return {
-    type: 'workflow',
-    workflowId,
-    workflowName,
-    nodes,
-    connections,
-  };
+  return { type: 'workflow', workflowId, workflowName, nodes, connections };
 }
 
 // ============================================================================
-// HELPER: Status info
-// ============================================================================
-
-function getStatusInfo(workflow: WorkflowData): {
-  color: string;
-  icon: React.ReactNode;
-  label: string;
-} {
-  const status = workflow.status || 'pending';
-  
-  switch (status) {
-    case 'ready':
-    case 'configured':
-      return {
-        color: '#34d399',
-        icon: <CheckCircle2 size={12} />,
-        label: 'Ready',
-      };
-    case 'needs_configuration':
-    case 'incomplete':
-      return {
-        color: '#fbbf24',
-        icon: <AlertCircle size={12} />,
-        label: 'Configure',
-      };
-    default:
-      return {
-        color: '#818cf8',
-        icon: <Clock size={12} />,
-        label: 'Pending',
-      };
-  }
-}
-
-// ============================================================================
-// COMPONENT - Diseño Apple
+// COMPONENT
 // ============================================================================
 
 export default function WorkflowPaletteItem({
@@ -200,14 +178,33 @@ export default function WorkflowPaletteItem({
   const title = workflow.title || workflow.name || 'Untitled';
   const stepsCount = workflow.steps?.length || 0;
   const priority = workflow.strategic_priority || 0;
-  const statusInfo = getStatusInfo(workflow);
   
-  // Truncar título si es muy largo
+  // Contar params
+  const paramsInfo = useMemo(() => {
+    const steps = workflow.steps || [];
+    let configured = 0;
+    let total = 0;
+    
+    steps.forEach(step => {
+      const params = step.params || {};
+      const missingRequired = step.missing_params?.filter(m => m.required) || [];
+      
+      total += missingRequired.length;
+      
+      missingRequired.forEach(mp => {
+        const value = params[mp.key];
+        if (value && value !== '{{REQUIRES_INPUT}}' && value !== '') {
+          configured++;
+        }
+      });
+    });
+    
+    return { configured, total, needsConfig: total > configured };
+  }, [workflow.steps]);
+  
+  // Truncar título
   const displayTitle = useMemo(() => {
-    if (title.length > 28) {
-      return title.substring(0, 28) + '...';
-    }
-    return title;
+    return title.length > 28 ? title.substring(0, 28) + '...' : title;
   }, [title]);
 
   return (
@@ -233,12 +230,15 @@ export default function WorkflowPaletteItem({
         <span className={styles.wfCardTitle}>{displayTitle}</span>
         <div className={styles.wfCardMeta}>
           <span className={styles.wfCardSteps}>{stepsCount} steps</span>
-          <span 
-            className={styles.wfCardStatus}
-            style={{ '--status-color': statusInfo.color } as React.CSSProperties}
-          >
-            {statusInfo.icon}
-            {statusInfo.label}
+          {paramsInfo.total > 0 && (
+            <span className={`${styles.wfCardParams} ${paramsInfo.needsConfig ? styles.needsConfig : ''}`}>
+              {paramsInfo.configured}/{paramsInfo.total} params
+            </span>
+          )}
+          {/* Status Badge - Siempre "Configurar" en la paleta */}
+          <span className={styles.wfCardStatusConfig}>
+            <Settings size={10} />
+            <span>Configurar</span>
           </span>
         </div>
       </div>
@@ -248,10 +248,17 @@ export default function WorkflowPaletteItem({
         <ChevronRight size={16} />
       </div>
       
-      {/* Handle de drag (visible on hover) */}
+      {/* Handle de drag */}
       <div className={styles.wfCardHandle}>
         <GripVertical size={14} />
       </div>
+      
+      {/* Indicador de atención si necesita config */}
+      {paramsInfo.needsConfig && (
+        <div className={styles.wfCardAttention}>
+          <AlertCircle size={12} />
+        </div>
+      )}
     </div>
   );
 }

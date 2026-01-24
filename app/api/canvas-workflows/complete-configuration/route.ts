@@ -1,11 +1,16 @@
 // app/api/canvas-workflows/complete-configuration/route.ts
-// Endpoint para finalizar la configuración de un workflow desde el canvas
-// y enviarlo al WorkflowListContainer listo para ejecución
+//
+// 🔥 v2.0: Endpoint para finalizar la configuración de un workflow desde el canvas
+// Valida los parámetros y cambia el status de 'needs_configuration' a 'pending'
 
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { workerLogger } from '@/lib/logger';
 import { normalizeStep, checkCompletion } from '@/lib/workflows/dataChaining';
+
+// ============================================================================
+// TYPES
+// ============================================================================
 
 interface ConfiguredStep {
   stepIndex: number;
@@ -20,12 +25,65 @@ interface RequestBody {
   configuredSteps: ConfiguredStep[];
 }
 
+interface ValidationResult {
+  isValid: boolean;
+  errors: Array<{
+    stepIndex: number;
+    nodeName: string;
+    missingParams: string[];
+    message: string;
+  }>;
+}
+
+// ============================================================================
+// VALIDATION HELPER
+// ============================================================================
+
+function validateSteps(steps: any[]): ValidationResult {
+  const errors: ValidationResult['errors'] = [];
+  
+  steps.forEach((step, index) => {
+    const params = step.params || {};
+    const missingParams = step.missing_params || [];
+    
+    // Buscar parámetros requeridos que faltan
+    const missingRequired = missingParams
+      .filter((mp: any) => mp.required)
+      .filter((mp: any) => {
+        const value = params[mp.key];
+        return !value || 
+               value === '' || 
+               value === '{{REQUIRES_INPUT}}' ||
+               value === null ||
+               value === undefined;
+      })
+      .map((mp: any) => mp.key);
+    
+    if (missingRequired.length > 0) {
+      errors.push({
+        stepIndex: index,
+        nodeName: step.display_title || step.technical_action || `Step ${index + 1}`,
+        missingParams: missingRequired,
+        message: `Faltan ${missingRequired.length} parámetro(s) requerido(s)`,
+      });
+    }
+  });
+  
+  return {
+    isValid: errors.length === 0,
+    errors,
+  };
+}
+
+// ============================================================================
+// ROUTE HANDLER
+// ============================================================================
+
 export async function POST(request: NextRequest) {
   try {
     const body: RequestBody = await request.json();
     const { workflowId, userId, configuredSteps } = body;
 
-    // Validación básica
     if (!workflowId) {
       return NextResponse.json(
         { success: false, error: 'workflowId is required' },
@@ -44,7 +102,7 @@ export async function POST(request: NextRequest) {
       workflowId, 
       userId,
       stepsCount: configuredSteps?.length || 0 
-    }, '📋 [COMPLETE-CONFIG] Completing workflow configuration...');
+    }, '📋 [COMPLETE-CONFIG] Starting workflow completion...');
 
     // 1. Obtener el workflow actual
     const { data: workflow, error: fetchError } = await supabaseAdmin
@@ -61,7 +119,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 2. Verificar que el workflow pertenece al usuario
+    // 2. Verificar autorización
     if (workflow.user_id !== userId) {
       return NextResponse.json(
         { success: false, error: 'Unauthorized' },
@@ -69,7 +127,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 3. Merge de los parámetros configurados en los steps existentes
+    // 3. Merge de los parámetros configurados
     let updatedSteps = workflow.steps || [];
     
     if (configuredSteps && configuredSteps.length > 0) {
@@ -77,13 +135,11 @@ export async function POST(request: NextRequest) {
         const configuredStep = configuredSteps.find(cs => cs.stepIndex === index);
         
         if (configuredStep && configuredStep.parameters) {
-          // Merge de parámetros: existentes + nuevos del canvas
           const mergedParams = {
             ...(step.params || {}),
             ...configuredStep.parameters,
           };
           
-          // Normalizar el step usando el módulo de dataChaining
           const normalizedStep = normalizeStep({
             ...step,
             params: mergedParams,
@@ -91,37 +147,55 @@ export async function POST(request: NextRequest) {
           
           return {
             ...normalizedStep,
-            // Marcar que fue configurado en el canvas
             configured_in_canvas: true,
             canvas_configured_at: new Date().toISOString(),
           };
         }
         
-        // Normalizar steps sin cambios también
         return normalizeStep(step);
       });
     } else {
-      // Si no hay configuredSteps, normalizar todos los steps existentes
       updatedSteps = updatedSteps.map((step: any) => normalizeStep(step));
     }
 
-    // 4. Verificar si todos los parámetros requeridos están configurados
-    const isFullyConfigured = checkCompletion(updatedSteps);
+    // 4. Validar los steps
+    const validation = validateSteps(updatedSteps);
     
-    // 5. Determinar el nuevo status
-    // 'pending' = listo para ejecutar (compatible con WorkflowListContainer)
-    // 'needs_configuration' = aún faltan parámetros
-    const newStatus = isFullyConfigured ? 'pending' : 'needs_configuration';
-
     workerLogger.info({ 
       workflowId,
-      isFullyConfigured,
-      newStatus,
-      stepsCount: updatedSteps.length 
-    }, '✅ [COMPLETE-CONFIG] Configuration validated');
+      isValid: validation.isValid,
+      errorsCount: validation.errors.length,
+    }, '🔍 [COMPLETE-CONFIG] Validation result');
 
-    // 6. Actualizar el workflow en Supabase
-    // NOTA: No usamos 'updated_at' ya que puede no existir en el schema
+    // 5. Si hay errores de validación, retornar sin cambiar status
+    if (!validation.isValid) {
+      await supabaseAdmin
+        .from('proposed_workflows')
+        .update({
+          steps: updatedSteps,
+          metadata: {
+            ...workflow.metadata,
+            last_validation_errors: validation.errors,
+            last_validation_at: new Date().toISOString(),
+          },
+        })
+        .eq('id', workflowId);
+      
+      return NextResponse.json({
+        success: false,
+        error: 'Validation failed',
+        validationErrors: validation.errors,
+        data: {
+          workflowId,
+          status: workflow.status,
+          isFullyConfigured: false,
+        },
+      }, { status: 422 });
+    }
+
+    // 6. Validación pasada - Cambiar status a 'pending'
+    const newStatus = 'pending';
+
     const { data: updatedWorkflow, error: updateError } = await supabaseAdmin
       .from('proposed_workflows')
       .update({
@@ -129,13 +203,14 @@ export async function POST(request: NextRequest) {
         status: newStatus,
         metadata: {
           ...workflow.metadata,
-          is_ready_for_execution: true, // Siempre true cuando viene del canvas
+          is_ready_for_execution: true,
           configured_in_canvas: true,
           canvas_configuration_completed_at: new Date().toISOString(),
           total_steps: updatedSteps.length,
-          configured_steps: configuredSteps?.length || 0,
+          configured_steps: configuredSteps?.length || updatedSteps.length,
           normalization_applied: true,
-          config_version: '2.0',
+          config_version: '3.0',
+          last_validation_errors: null,
         },
       })
       .eq('id', workflowId)
@@ -150,28 +225,25 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 7. Aprender preferencias del usuario (opcional, no bloquea)
-    try {
-      await learnUserPreferences(userId, updatedSteps);
-    } catch (learnError) {
-      workerLogger.warn({ learnError }, '⚠️ [COMPLETE-CONFIG] Learning phase skipped');
-    }
+    // 7. Aprender preferencias (interno, no bloquea)
+    learnUserPreferencesInternal(userId, updatedSteps).catch(err => {
+      workerLogger.warn({ err }, '⚠️ [COMPLETE-CONFIG] Learning phase failed');
+    });
 
     workerLogger.info({ 
       workflowId,
       newStatus,
-      isFullyConfigured 
-    }, '🚀 [COMPLETE-CONFIG] Workflow configuration completed');
+      stepsCount: updatedSteps.length,
+    }, '🚀 [COMPLETE-CONFIG] Workflow ready for execution');
 
     return NextResponse.json({
       success: true,
       data: {
         workflowId,
         status: newStatus,
-        isFullyConfigured,
-        message: isFullyConfigured 
-          ? 'Workflow fully configured and ready to execute'
-          : 'Workflow ready to execute (some optional parameters may be missing)',
+        isFullyConfigured: true,
+        completedAt: new Date().toISOString(),
+        message: 'Workflow listo para ejecutar. Disponible en la lista de workflows.',
       },
     });
 
@@ -188,10 +260,11 @@ export async function POST(request: NextRequest) {
   }
 }
 
-/**
- * Aprende las preferencias del usuario basándose en los parámetros configurados
- */
-async function learnUserPreferences(userId: string, steps: any[]) {
+// ============================================================================
+// HELPER: Learn user preferences (interno - sin llamada HTTP)
+// ============================================================================
+
+async function learnUserPreferencesInternal(userId: string, steps: any[]) {
   const preferences = steps.flatMap(step => {
     const params = step.params || {};
     
@@ -221,16 +294,23 @@ async function learnUserPreferences(userId: string, steps: any[]) {
 
   if (preferences.length === 0) return;
 
-  // Llamar al endpoint de aprendizaje interno
-  await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/workflows/user/learn-context`, {
-    method: 'POST',
-    headers: { 
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${process.env.INTERNAL_API_KEY || ''}`,
-    },
-    body: JSON.stringify({ 
-      preferences,
-      userId, // Incluir userId para el contexto
-    }),
-  });
+  // Guardar directamente en la tabla de preferencias (sin HTTP)
+  try {
+    for (const pref of preferences) {
+      await supabaseAdmin
+        .from('user_workflow_preferences')
+        .upsert({
+          user_id: userId,
+          technical_action: pref.technical_action,
+          param_key: pref.param_key,
+          last_value: pref.last_value,
+          updated_at: new Date().toISOString(),
+        }, {
+          onConflict: 'user_id,technical_action,param_key',
+        });
+    }
+  } catch (err) {
+    // No crítico, solo log
+    workerLogger.warn({ err }, 'Failed to save user preferences');
+  }
 }

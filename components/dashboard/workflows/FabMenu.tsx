@@ -1,19 +1,19 @@
+// components/dashboard/workflows/FabMenu.tsx
+// Versión simplificada - Canvas ahora es una página separada
+
 'use client';
 
 import { Plus } from 'lucide-react';
 import { useDarkMode } from '@/context/DarkModeContext';
 import ActionModal from '@/components/dashboard/modals/ActionModal';
-import { AnimatePresence, motion } from 'framer-motion'; // Importamos motion
+import { AnimatePresence, motion } from 'framer-motion';
 
 interface FabMenuProps {
   isChatOpen: boolean;
   setIsChatOpen: (open: boolean) => void;
   chatMode: 'floating' | 'sidebar';
   setChatMode: (mode: 'floating' | 'sidebar') => void;
-  isCanvasMode: boolean;        // 👈 NUEVA
-  setIsCanvasMode: (mode: boolean) => void;  // 👈 NUEVA
 }
-
 
 export default function FabMenu({
   isChatOpen,
@@ -29,20 +29,17 @@ export default function FabMenu({
         position: 'fixed',
         bottom: '2rem',
         right: '2rem',
-        zIndex: 100, // Debe ser menor que el z-index del modal (9999)
+        zIndex: 100,
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'flex-end',
-        // Quitamos pointerEvents: none general para manejarlo en los elementos
       }}
     >
-      {/* AnimatePresence permite que ActionModal ejecute su animación de salida
-        antes de desaparecer del DOM.
-      */}
+      {/* Modal de Chat/Workflows */}
       <AnimatePresence>
         {isChatOpen && (
           <ActionModal
-            key="action-modal" // Key necesaria para AnimatePresence
+            key="action-modal"
             isOpen={isChatOpen}
             onClose={() => setIsChatOpen(false)}
             mode={chatMode}
@@ -51,11 +48,9 @@ export default function FabMenu({
         )}
       </AnimatePresence>
 
-      {/* Botón flotante animado */}
+      {/* Botón flotante */}
       <motion.button
         onClick={() => setIsChatOpen(true)}
-        
-        // Animación de estado
         initial={{ scale: 1, opacity: 1 }}
         animate={{
           scale: isChatOpen ? 0 : 1,
@@ -66,31 +61,39 @@ export default function FabMenu({
           type: "spring",
           stiffness: 300,
           damping: 20,
-          delay: isChatOpen ? 0 : 0.2 // Pequeño delay al aparecer para esperar al modal
+          delay: isChatOpen ? 0 : 0.2
         }}
-        
         style={{
-          width: '48px',
-          height: '48px',
-          borderRadius: '50%',
-          backgroundColor: darkMode ? '#007BFF' : '#0056b3',
+          width: '56px',
+          height: '56px',
+          borderRadius: '16px',
+          background: darkMode 
+            ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)'
+            : 'linear-gradient(135deg, #3b82f6 0%, #6366f1 100%)',
           color: '#fff',
           border: 'none',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.25)',
+          boxShadow: darkMode
+            ? '0 8px 32px rgba(99, 102, 241, 0.4), 0 0 0 1px rgba(255,255,255,0.1)'
+            : '0 8px 32px rgba(59, 130, 246, 0.35)',
           cursor: 'pointer',
           position: 'absolute',
           bottom: 0,
           right: 0,
-          zIndex: 101 // Justo por encima del placeholder del modal
+          zIndex: 101,
         }}
-        aria-label="Abrir chat de IA"
-        whileHover={{ scale: 1.1 }}
-        whileTap={{ scale: 0.9 }}
+        aria-label="Abrir asistente de IA"
+        whileHover={{ 
+          scale: 1.08,
+          boxShadow: darkMode
+            ? '0 12px 40px rgba(99, 102, 241, 0.5), 0 0 0 1px rgba(255,255,255,0.15)'
+            : '0 12px 40px rgba(59, 130, 246, 0.45)',
+        }}
+        whileTap={{ scale: 0.95 }}
       >
-        <Plus size={24} strokeWidth={2.5} />
+        <Plus size={26} strokeWidth={2.5} />
       </motion.button>
     </div>
   );

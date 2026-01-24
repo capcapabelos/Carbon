@@ -3,43 +3,74 @@
 
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { toast } from 'sonner';
 import CanvasBody from '@/components/dashboard/canvas/body/CanvasBody';
+import { useDarkMode } from '@/context/DarkModeContext';
 
 export default function CanvasWorkflowPage() {
   const params = useParams();
   const router = useRouter();
+  const { darkMode } = useDarkMode();
   const workflowId = params.workflowId as string;
   
-  // TODO: Obtener darkMode desde contexto/tema global
-  const [darkMode] = useState(false);
+  const [workflowName, setWorkflowName] = useState<string>('');
+
+  // Actualizar título del documento cuando carga el workflow
+  useEffect(() => {
+    if (workflowName) {
+      document.title = `${workflowName} | Canvas - Storely`;
+    } else {
+      document.title = 'Canvas - Storely';
+    }
+    
+    return () => {
+      document.title = 'StorelyAI Dashboard';
+    };
+  }, [workflowName]);
 
   const handleExecute = () => {
     console.log('🚀 Workflow execution requested for:', workflowId);
-    // TODO: Implementar ejecución del workflow
+    toast.info('Executing workflow...', {
+      description: 'This feature is coming soon!',
+      icon: '🚀',
+    });
   };
 
   const handleSave = () => {
     console.log('💾 Workflow saved:', workflowId);
+    toast.success('Workflow saved', {
+      description: 'All changes have been saved.',
+      icon: '💾',
+    });
   };
 
   const handleWorkflowLoaded = (id: string, name: string) => {
     console.log('📂 Workflow loaded:', { id, name });
-    // Opcional: actualizar el título de la página
-    document.title = `${name} | Canvas`;
+    setWorkflowName(name);
   };
 
   const handleWorkflowCreated = (id: string, name: string) => {
-    // Si por alguna razón se crea un nuevo workflow, redirigir a su URL
     console.log('✨ New workflow created:', { id, name });
+    setWorkflowName(name);
+    
+    // Si se crea un nuevo workflow diferente, redirigir
     if (id !== workflowId) {
       router.replace(`/dashboard/canvas/${id}`);
     }
   };
 
   return (
-    <div className="h-screen w-full overflow-hidden">
+    <div 
+      style={{
+        height: '100vh',
+        width: '100%',
+        overflow: 'hidden',
+        // Compensar el header del layout (48px)
+        paddingTop: '0px',
+      }}
+    >
       <CanvasBody 
         darkMode={darkMode}
         workflowId={workflowId}

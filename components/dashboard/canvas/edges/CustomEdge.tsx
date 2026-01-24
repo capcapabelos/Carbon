@@ -1,8 +1,10 @@
-// components/dashboard/canvas/edges/CustomEdge.tsx
-// ULTRA-OPTIMIZED edge component for smooth dragging
+/// components/dashboard/canvas/edges/CustomEdge.tsx
+// OPTIMIZED edge component with working delete button
+// v4.2: Delete button ahora funciona usando useReactFlow
 
-import React, { memo } from 'react';
-import { getBezierPath, type EdgeProps } from 'reactflow';
+import React, { memo, useState } from 'react';
+import { getBezierPath, useReactFlow, type EdgeProps } from 'reactflow';
+import { X } from 'lucide-react';
 import { NodeConnectionTypes, type NodeConnectionType } from '../constants';
 import styles from './CustomEdge.module.css';
 
@@ -18,14 +20,13 @@ export interface CustomEdgeData {
   isSuccess?: boolean;
   itemCount?: number;
   showDeleteButton?: boolean;
-  onDelete?: (edgeId: string) => void;
   animated?: boolean;
 }
 
 export type CustomEdgeProps = EdgeProps<CustomEdgeData>;
 
 // ============================================================================
-// COMPONENT - Minimal, no hooks that cause re-renders
+// COMPONENT
 // ============================================================================
 
 function CustomEdgeBase({
@@ -41,7 +42,10 @@ function CustomEdgeBase({
   markerEnd,
   style,
 }: CustomEdgeProps) {
-  // Direct calculation - no useMemo needed for simple bezier
+  const { deleteElements } = useReactFlow();
+  const [isHovered, setIsHovered] = useState(false);
+
+  // Bezier path calculation
   const [path, labelX, labelY] = getBezierPath({
     sourceX,
     sourceY,
@@ -52,16 +56,30 @@ function CustomEdgeBase({
     curvature: 0.25,
   });
 
-  // Build class string directly - avoid useMemo overhead for simple string concat
+  // Build class string
   let edgeClass = styles.customEdge;
   if (selected) edgeClass += ' ' + styles.selected;
+  if (isHovered) edgeClass += ' ' + styles.hovered;
   if (data?.hasError) edgeClass += ' ' + styles.error;
   if (data?.isRunning) edgeClass += ' ' + styles.running;
   if (data?.isSuccess) edgeClass += ' ' + styles.success;
 
+  // Delete handler - uses ReactFlow API directly
+  const handleDelete = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    deleteElements({ edges: [{ id }] });
+  };
+
+  // Show delete button when selected OR hovered
+  const showDelete = (selected || isHovered) && data?.showDeleteButton !== false;
+
   return (
-    <>
-      {/* Main edge path - minimal */}
+    <g
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+    >
+      {/* Main edge path */}
       <path
         id={id}
         d={path}
@@ -71,42 +89,46 @@ function CustomEdgeBase({
         fill="none"
       />
       
-      {/* Interaction area - wider for easier clicking */}
+      {/* Interaction area - wider for easier clicking/hovering */}
       <path
         d={path}
         fill="none"
-        strokeWidth={15}
+        strokeWidth={20}
         stroke="transparent"
         className={styles.interactionPath}
+        style={{ cursor: 'pointer' }}
       />
 
-      {/* Only render label elements when actually needed and selected */}
-      {selected && data?.showDeleteButton && (
+      {/* Delete button - appears on hover or selection */}
+      {showDelete && (
         <foreignObject
           x={labelX - 12}
           y={labelY - 12}
           width={24}
           height={24}
           className={styles.labelForeignObject}
+          style={{ overflow: 'visible' }}
         >
-          <button
-            className={styles.deleteButton}
-            onClick={(e) => {
-              e.stopPropagation();
-              data.onDelete?.(id);
-            }}
-          >
-            ×
-          </button>
+          <div className={styles.deleteButtonWrapper}>
+            <button
+              className={styles.deleteButton}
+              onClick={handleDelete}
+              onMouseDown={(e) => e.stopPropagation()}
+              title="Delete connection"
+              type="button"
+            >
+              <X size={12} strokeWidth={2.5} />
+            </button>
+          </div>
         </foreignObject>
       )}
 
-      {/* Item count badge - only when has items */}
+      {/* Item count badge - only when has items and running/success */}
       {data?.itemCount !== undefined && data.itemCount > 0 && (
         <foreignObject
-          x={labelX - 12}
+          x={labelX - 14}
           y={labelY - 10}
-          width={24}
+          width={28}
           height={20}
           className={styles.labelForeignObject}
         >
@@ -115,14 +137,22 @@ function CustomEdgeBase({
           </div>
         </foreignObject>
       )}
-    </>
+
+      {/* Running indicator dots */}
+      {data?.isRunning && (
+        <circle
+          cx={labelX}
+          cy={labelY}
+          r={4}
+          className={styles.runningDot}
+        />
+      )}
+    </g>
   );
 }
 
-// Custom comparison - only re-render when visual properties change
+// Custom comparison for performance
 function areEdgePropsEqual(prev: CustomEdgeProps, next: CustomEdgeProps): boolean {
-  // Position changes are the most frequent during drag
-  // Use a threshold to avoid re-renders for tiny movements
   const positionThreshold = 0.5;
   
   const positionChanged = 
@@ -131,15 +161,13 @@ function areEdgePropsEqual(prev: CustomEdgeProps, next: CustomEdgeProps): boolea
     Math.abs(prev.targetX - next.targetX) > positionThreshold ||
     Math.abs(prev.targetY - next.targetY) > positionThreshold;
 
-  // If position changed significantly, we need to re-render
   if (positionChanged) return false;
-
-  // Check other visual properties
   if (prev.selected !== next.selected) return false;
   if (prev.data?.hasError !== next.data?.hasError) return false;
   if (prev.data?.isRunning !== next.data?.isRunning) return false;
   if (prev.data?.isSuccess !== next.data?.isSuccess) return false;
   if (prev.data?.itemCount !== next.data?.itemCount) return false;
+  if (prev.data?.showDeleteButton !== next.data?.showDeleteButton) return false;
 
   return true;
 }

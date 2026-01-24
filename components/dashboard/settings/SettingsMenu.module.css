@@ -1,0 +1,212 @@
+/* components/dashboard/settings/SettingsMenu.module.css */
+/* Estilos del menú popup de settings */
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.1);
+  backdrop-filter: blur(2px);
+  z-index: 998;
+}
+
+.menu {
+  position: fixed;
+  z-index: 999;
+  min-width: 240px;
+  max-width: 280px;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 
+    0 20px 60px rgba(0, 0, 0, 0.15),
+    0 8px 25px rgba(0, 0, 0, 0.1),
+    0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+/* === TEMA CLARO === */
+.menu.light {
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.light .header {
+  color: #1a1a1a;
+}
+
+.light .headerIcon {
+  color: #6b5b95;
+}
+
+.light .divider {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.08) 20%,
+    rgba(0, 0, 0, 0.08) 80%,
+    transparent 100%
+  );
+}
+
+.light .item {
+  color: #444;
+}
+
+.light .item:hover {
+  background: linear-gradient(135deg, rgba(107, 91, 149, 0.08), rgba(240, 98, 146, 0.08));
+  color: #1a1a1a;
+}
+
+.light .item:hover .itemIcon {
+  color: #6b5b95;
+}
+
+.light .itemIcon {
+  color: #888;
+}
+
+/* === TEMA OSCURO === */
+.menu.dark {
+  background: rgba(30, 30, 30, 0.95);
+  backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.dark .header {
+  color: #f4f4f5;
+}
+
+.dark .headerIcon {
+  color: #a78bfa;
+}
+
+.dark .divider {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.1) 20%,
+    rgba(255, 255, 255, 0.1) 80%,
+    transparent 100%
+  );
+}
+
+.dark .item {
+  color: #ccc;
+}
+
+.dark .item:hover {
+  background: linear-gradient(135deg, rgba(167, 139, 250, 0.15), rgba(244, 114, 182, 0.15));
+  color: #fff;
+}
+
+.dark .item:hover .itemIcon {
+  color: #a78bfa;
+}
+
+.dark .itemIcon {
+  color: #888;
+}
+
+/* === HEADER === */
+.header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px 10px;
+  font-weight: 600;
+  font-size: 0.85rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.headerIcon {
+  transition: transform 0.3s ease;
+}
+
+.headerTitle {
+  opacity: 0.9;
+}
+
+/* === DIVIDER === */
+.divider {
+  height: 1px;
+  margin: 0 12px 6px;
+}
+
+/* === ITEMS === */
+.itemsContainer {
+  padding: 4px 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 0.9rem;
+  font-weight: 500;
+  text-align: left;
+  width: 100%;
+  transition: all 0.2s ease;
+}
+
+.item:focus {
+  outline: none;
+}
+
+.item:focus-visible {
+  box-shadow: 0 0 0 2px rgba(107, 91, 149, 0.5);
+}
+
+.itemIcon {
+  flex-shrink: 0;
+  transition: color 0.2s ease, transform 0.2s ease;
+}
+
+.itemLabel {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* === ANIMACIONES === */
+@keyframes menuSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes itemFadeIn {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* === RESPONSIVE === */
+@media (max-width: 480px) {
+  .menu {
+    min-width: 220px;
+    max-width: calc(100vw - 40px);
+  }
+  
+  .item {
+    padding: 12px;
+  }
+}

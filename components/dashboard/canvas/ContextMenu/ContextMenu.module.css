@@ -1,30 +1,32 @@
 /* components/dashboard/canvas/ContextMenu/ContextMenu.module.css */
 /* Estilos del menú contextual - Inspirado en n8n */
+/* v4.1: Clases corregidas para coincidir con el componente */
 
-.contextMenu {
+/* ===== MENU CONTAINER ===== */
+/* El componente usa styles.menu */
+.menu {
+  position: fixed;
+  z-index: 9999;
   min-width: 200px;
   max-width: 280px;
-  background: var(--canvas-menu-bg, #ffffff);
-  border: 1px solid var(--canvas-menu-border, rgba(0, 0, 0, 0.08));
+  background: var(--card-bg-light, #ffffff);
+  border: 1px solid var(--border-color-light, rgba(0, 0, 0, 0.08));
   border-radius: 12px;
   box-shadow:
     0 0 0 1px rgba(0, 0, 0, 0.04),
     0 4px 8px rgba(0, 0, 0, 0.08),
     0 12px 24px rgba(0, 0, 0, 0.12);
   overflow: hidden;
-  backdrop-filter: blur(8px);
-}
-
-.menuContent {
+  backdrop-filter: blur(12px);
   padding: 6px;
 }
 
 /* ===== MENU ITEM ===== */
-
-.menuItem {
+/* El componente usa styles.item */
+.item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
   width: 100%;
   padding: 8px 12px;
   background: transparent;
@@ -32,65 +34,75 @@
   border-radius: 8px;
   font-size: 13px;
   font-weight: 500;
-  color: var(--canvas-menu-text, #1a1a2e);
+  color: var(--text-color-primary, #1a1a2e);
   cursor: pointer;
   transition: all 0.15s ease;
   text-align: left;
   outline: none;
 }
 
-.menuItem:hover:not(.disabled) {
-  background: var(--canvas-menu-hover, #f5f5f7);
+.item:hover:not(.disabled) {
+  background: var(--input-bg-color, #f5f5f7);
 }
 
-.menuItem:active:not(.disabled) {
-  background: var(--canvas-menu-active, #ebebed);
+.item:active:not(.disabled) {
+  background: var(--border-color-light, #ebebed);
   transform: scale(0.98);
 }
 
-.menuItem:focus-visible {
-  box-shadow: 0 0 0 2px var(--canvas-primary, #6366f1);
+.item:focus-visible {
+  box-shadow: 0 0 0 2px var(--primary, #6366f1);
 }
 
 /* Disabled state */
-.menuItem.disabled {
+.item.disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
 
 /* Danger state (delete, etc) */
-.menuItem.danger {
-  color: var(--canvas-danger, #ef4444);
+.item.danger {
+  color: var(--color-danger, #ef4444);
 }
 
-.menuItem.danger:hover:not(.disabled) {
+.item.danger:hover:not(.disabled) {
   background: rgba(239, 68, 68, 0.08);
 }
 
-.menuItem.danger .menuItemIcon {
-  color: var(--canvas-danger, #ef4444);
+.item.danger .icon {
+  color: var(--color-danger, #ef4444);
+}
+
+/* ===== ITEM CONTENT (icon + label wrapper) ===== */
+/* El componente usa styles.itemContent */
+.itemContent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
 }
 
 /* ===== ICON ===== */
-
-.menuItemIcon {
+/* El componente usa styles.icon */
+.icon {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  color: var(--canvas-menu-icon, #6b7280);
+  width: 18px;
+  height: 18px;
+  color: var(--text-color-secondary, #6b7280);
   flex-shrink: 0;
   transition: color 0.15s ease;
 }
 
-.menuItem:hover:not(.disabled) .menuItemIcon {
-  color: var(--canvas-primary, #6366f1);
+.item:hover:not(.disabled) .icon {
+  color: var(--primary, #6366f1);
 }
 
 /* ===== LABEL ===== */
-
-.menuItemLabel {
+/* El componente usa styles.label */
+.label {
   flex: 1;
   white-space: nowrap;
   overflow: hidden;
@@ -98,106 +110,108 @@
 }
 
 /* ===== SHORTCUT ===== */
-
-.menuItemShortcut {
+/* El componente usa styles.shortcut */
+.shortcut {
   font-size: 11px;
   font-weight: 500;
   font-family: ui-monospace, 'SF Mono', 'Menlo', monospace;
-  color: var(--canvas-menu-shortcut, #9ca3af);
+  color: var(--text-color-secondary, #9ca3af);
   padding: 2px 6px;
-  background: var(--canvas-menu-shortcut-bg, #f3f4f6);
+  background: var(--input-bg-color, #f3f4f6);
   border-radius: 4px;
   flex-shrink: 0;
   letter-spacing: 0.02em;
+  margin-left: 12px;
 }
 
 /* ===== DIVIDER ===== */
-
+/* El componente usa styles.divider */
 .divider {
   height: 1px;
-  background: var(--canvas-menu-divider, #e5e7eb);
-  margin: 6px 8px;
+  background: var(--border-color-light, #e5e7eb);
+  margin: 6px 4px;
 }
 
 /* ===== DARK MODE ===== */
-
-:global(.dark) .contextMenu,
-:global([data-theme="dark"]) .contextMenu {
-  --canvas-menu-bg: #1f2937;
-  --canvas-menu-border: rgba(255, 255, 255, 0.08);
-  --canvas-menu-text: #f3f4f6;
-  --canvas-menu-hover: #374151;
-  --canvas-menu-active: #4b5563;
-  --canvas-menu-icon: #9ca3af;
-  --canvas-menu-shortcut: #6b7280;
-  --canvas-menu-shortcut-bg: #111827;
-  --canvas-menu-divider: #374151;
+:global(.dark) .menu,
+:global([data-theme="dark"]) .menu,
+:global(body.dark) .menu {
+  background: var(--card-bg-light, #1f2937);
+  border-color: var(--border-color-light, rgba(255, 255, 255, 0.08));
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.04),
+    0 4px 8px rgba(0, 0, 0, 0.2),
+    0 12px 24px rgba(0, 0, 0, 0.3);
 }
 
-/* ===== ANIMATIONS ===== */
-
-@keyframes menuSlideIn {
-  from {
-    opacity: 0;
-    transform: translateY(-8px) scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+:global(.dark) .item,
+:global([data-theme="dark"]) .item,
+:global(body.dark) .item {
+  color: var(--text-color-primary, #f3f4f6);
 }
 
-@keyframes menuItemFadeIn {
-  from {
-    opacity: 0;
-    transform: translateX(-8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
+:global(.dark) .item:hover:not(.disabled),
+:global([data-theme="dark"]) .item:hover:not(.disabled),
+:global(body.dark) .item:hover:not(.disabled) {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+:global(.dark) .icon,
+:global([data-theme="dark"]) .icon,
+:global(body.dark) .icon {
+  color: var(--text-color-secondary, #9ca3af);
+}
+
+:global(.dark) .shortcut,
+:global([data-theme="dark"]) .shortcut,
+:global(body.dark) .shortcut {
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--text-color-secondary, #6b7280);
+}
+
+:global(.dark) .divider,
+:global([data-theme="dark"]) .divider,
+:global(body.dark) .divider {
+  background: rgba(255, 255, 255, 0.1);
 }
 
 /* ===== RESPONSIVE ===== */
-
 @media (max-width: 640px) {
-  .contextMenu {
+  .menu {
     min-width: 180px;
     max-width: 240px;
   }
 
-  .menuItem {
+  .item {
     padding: 10px 12px;
     font-size: 14px;
   }
 
-  .menuItemShortcut {
+  .shortcut {
     display: none;
   }
 }
 
 /* ===== HIGH CONTRAST MODE ===== */
-
 @media (prefers-contrast: high) {
-  .contextMenu {
+  .menu {
     border-width: 2px;
     border-color: currentColor;
   }
 
-  .menuItem:focus-visible {
+  .item:focus-visible {
     outline: 2px solid currentColor;
     outline-offset: -2px;
   }
 }
 
 /* ===== REDUCED MOTION ===== */
-
 @media (prefers-reduced-motion: reduce) {
-  .menuItem {
+  .item {
     transition: none;
   }
 
-  .menuItem:active:not(.disabled) {
+  .item:active:not(.disabled) {
     transform: none;
   }
 }

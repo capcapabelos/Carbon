@@ -1,3 +1,6 @@
+// components/dashboard/FidgetSpinner.tsx
+// Spinner elegante estilo Material Design / Apple
+
 'use client';
 
 import React from 'react';
@@ -9,33 +12,28 @@ interface FidgetSpinnerProps {
 }
 
 const FidgetSpinner: React.FC<FidgetSpinnerProps> = ({
-  size = 50, // Estándar habitual en interfaces (40px-60px)
-  color = '#42A5F5', // Tu azul preferido
+  size = 50,
+  color = '#42A5F5',
 }) => {
   // --- CONSTANTES FÍSICAS ---
-  const strokeWidth = size * 0.1; // 10% del tamaño para buena visibilidad
+  const strokeWidth = size * 0.1;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   
-  // --- DURACIÓN ESTÁNDAR DE GOOGLE / MATERIAL DESIGN ---
-  // 1.5s es el "sweet spot" de la industria. 
-  // Menos de 1s causa ansiedad; más de 2s parece que la app es lenta.
+  // --- DURACIÓN ESTÁNDAR ---
   const SPEED = 1.5; 
 
-  // --- MATEMÁTICAS DEL LOOP (Material Design Indeterminate) ---
-  // 1. La línea respira: de muy corta a muy larga y vuelta a corta.
+  // --- MATEMÁTICAS DEL LOOP ---
   const dashArrayKeyframes = [
-    `1 ${circumference - 1}`,           // 0%: Un punto
-    `${circumference * 0.75} ${circumference * 0.25}`, // 50%: 75% del círculo
-    `1 ${circumference - 1}`,           // 100%: Un punto de nuevo
+    `1 ${circumference - 1}`,
+    `${circumference * 0.75} ${circumference * 0.25}`,
+    `1 ${circumference - 1}`,
   ];
 
-  // 2. El desplazamiento: SIMULA la rotación interna.
-  // El truco de Google es que la línea viaja más rápido de lo que se encoge.
   const dashOffsetKeyframes = [
     0,                        
-    -circumference * 0.5,     // A mitad de camino se ha movido medio círculo
-    -circumference            // Al final ha dado una vuelta completa "interna"
+    -circumference * 0.5,
+    -circumference
   ];
 
   return (
@@ -49,7 +47,7 @@ const FidgetSpinner: React.FC<FidgetSpinnerProps> = ({
         position: 'relative',
       }}
     >
-      {/* CAPA 1: Rotación Estructural (La base que siempre gira) */}
+      {/* Rotación Estructural */}
       <motion.svg
         width={size}
         height={size}
@@ -57,12 +55,12 @@ const FidgetSpinner: React.FC<FidgetSpinnerProps> = ({
         style={{ originX: '50%', originY: '50%' }}
         animate={{ rotate: 360 }}
         transition={{
-          duration: SPEED * 1.5, // 2.25s: Desincronizado con la respiración para que no sea repetitivo
+          duration: SPEED * 1.5,
           repeat: Infinity,
           ease: "linear",
         }}
       >
-        {/* CAPA 2: La Línea Viva (Expansion/Contracción) */}
+        {/* La Línea Viva */}
         <motion.circle
           cx={size / 2}
           cy={size / 2}
@@ -70,18 +68,18 @@ const FidgetSpinner: React.FC<FidgetSpinnerProps> = ({
           fill="none"
           stroke={color}
           strokeWidth={strokeWidth}
-          strokeLinecap="round" // El toque Apple
+          strokeLinecap="round"
           
           animate={{
             strokeDasharray: dashArrayKeyframes,
             strokeDashoffset: dashOffsetKeyframes,
           }}
           transition={{
-            duration: SPEED, // 1.5s clavados
+            duration: SPEED,
             repeat: Infinity,
-            ease: "easeInOut", // Aceleración suave al estilo iOS/Material
+            ease: "easeInOut",
             times: [0, 0.5, 1],
-            repeatType: "loop", // Siempre hacia adelante
+            repeatType: "loop",
           }}
         />
       </motion.svg>

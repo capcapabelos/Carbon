@@ -1,9 +1,9 @@
 /* components/dashboard/canvas/nodes/WorkflowCompleteNode.module.css */
-/* Estilos para el nodo especial de finalización de workflow */
+/* Estados: idle (verde) → processing (morado+spinner) → completed (azul) | error (rojo) */
 
 .nodeContainer {
   position: relative;
-  min-width: 240px;
+  min-width: 260px;
   background: linear-gradient(135deg, #059669 0%, #10b981 50%, #34d399 100%);
   border-radius: 16px;
   padding: 3px;
@@ -27,14 +27,26 @@
     0 0 0 3px rgba(16, 185, 129, 0.5);
 }
 
+/* Estado: PROCESSING (morado) */
 .nodeContainer.processing {
   background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #a78bfa 100%);
   box-shadow: 
-    0 4px 20px rgba(99, 102, 241, 0.3),
+    0 4px 20px rgba(99, 102, 241, 0.4),
     0 0 0 0 rgba(99, 102, 241, 0);
   cursor: wait;
+  animation: processingPulse 1.5s ease-in-out infinite;
 }
 
+@keyframes processingPulse {
+  0%, 100% { 
+    box-shadow: 0 4px 20px rgba(99, 102, 241, 0.4);
+  }
+  50% { 
+    box-shadow: 0 4px 30px rgba(99, 102, 241, 0.6);
+  }
+}
+
+/* Estado: COMPLETED (azul) */
 .nodeContainer.completed {
   background: linear-gradient(135deg, #0ea5e9 0%, #06b6d4 50%, #22d3ee 100%);
   box-shadow: 
@@ -43,7 +55,27 @@
   cursor: default;
 }
 
-/* Glow Effect */
+/* Estado: ERROR (rojo) */
+.nodeContainer.error {
+  background: linear-gradient(135deg, #dc2626 0%, #ef4444 50%, #f87171 100%);
+  box-shadow: 
+    0 4px 20px rgba(239, 68, 68, 0.4),
+    0 0 0 0 rgba(239, 68, 68, 0);
+  animation: errorShake 0.5s ease-in-out;
+}
+
+@keyframes errorShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-4px); }
+  40% { transform: translateX(4px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+
+/* ============================================================================
+   GLOW EFFECTS
+   ============================================================================ */
+
 .glowEffect {
   position: absolute;
   inset: -20px;
@@ -61,23 +93,43 @@
   opacity: 1;
 }
 
-.nodeContainer.processing .glowEffect {
+.glowProcessing {
   background: radial-gradient(
     ellipse at center,
-    rgba(99, 102, 241, 0.15) 0%,
+    rgba(99, 102, 241, 0.2) 0%,
     transparent 70%
   );
+  opacity: 1;
+  animation: glowPulse 1.5s ease-in-out infinite;
 }
 
-.nodeContainer.completed .glowEffect {
+.glowCompleted {
   background: radial-gradient(
     ellipse at center,
     rgba(14, 165, 233, 0.15) 0%,
     transparent 70%
   );
+  opacity: 1;
 }
 
-/* Content */
+.glowError {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(239, 68, 68, 0.2) 0%,
+    transparent 70%
+  );
+  opacity: 1;
+}
+
+@keyframes glowPulse {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+
+/* ============================================================================
+   CONTENT
+   ============================================================================ */
+
 .content {
   display: flex;
   align-items: center;
@@ -92,7 +144,10 @@
   background: rgba(255, 255, 255, 1);
 }
 
-/* Icon Wrapper */
+/* ============================================================================
+   ICON WRAPPER
+   ============================================================================ */
+
 .iconWrapper {
   display: flex;
   align-items: center;
@@ -115,6 +170,12 @@
   box-shadow: 0 4px 12px rgba(14, 165, 233, 0.3);
 }
 
+.nodeContainer.error .iconWrapper {
+  background: linear-gradient(135deg, #dc2626 0%, #ef4444 100%);
+  box-shadow: 0 4px 12px rgba(239, 68, 68, 0.3);
+}
+
+/* Icons */
 .rocketIcon {
   color: white;
   animation: float 3s ease-in-out infinite;
@@ -123,16 +184,6 @@
 @keyframes float {
   0%, 100% { transform: translateY(0) rotate(-15deg); }
   50% { transform: translateY(-3px) rotate(-15deg); }
-}
-
-.spinnerIcon {
-  color: white;
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
 }
 
 .completedIcon {
@@ -146,7 +197,20 @@
   100% { transform: scale(1); }
 }
 
-/* Text Content */
+.errorIcon {
+  color: white;
+  animation: errorPulse 1s ease-in-out infinite;
+}
+
+@keyframes errorPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.1); }
+}
+
+/* ============================================================================
+   TEXT CONTENT
+   ============================================================================ */
+
 .textContent {
   flex: 1;
   min-width: 0;
@@ -167,7 +231,14 @@
   white-space: nowrap;
 }
 
-/* Action Indicator */
+.nodeContainer.error .subtitle {
+  color: #dc2626;
+}
+
+/* ============================================================================
+   ACTION INDICATOR & BUTTONS
+   ============================================================================ */
+
 .actionIndicator {
   display: flex;
   align-items: center;
@@ -180,7 +251,26 @@
   flex-shrink: 0;
 }
 
-/* Sparkles */
+.retryButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  border-radius: 8px;
+  color: #dc2626;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.3s;
+}
+
+.retryButton:hover {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: #ef4444;
+}
+
 .sparkles {
   display: flex;
   align-items: center;
@@ -194,44 +284,71 @@
   50% { opacity: 0.7; transform: scale(1.1); }
 }
 
-/* Workflow Badge */
+/* ============================================================================
+   ERROR LIST (inline)
+   ============================================================================ */
+
+.errorList {
+  background: rgba(254, 242, 242, 0.9);
+  border-top: 1px solid rgba(239, 68, 68, 0.2);
+  padding: 8px 12px;
+  border-radius: 0 0 13px 13px;
+  overflow: hidden;
+}
+
+.errorItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 10px;
+}
+
+.errorStep {
+  background: rgba(239, 68, 68, 0.15);
+  color: #dc2626;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.errorParams {
+  color: #6b7280;
+  font-style: italic;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.errorMore {
+  font-size: 10px;
+  color: #9ca3af;
+  text-align: center;
+  padding-top: 4px;
+}
+
+/* ============================================================================
+   WORKFLOW BADGE - OCULTO POR DEFECTO (evita superposición)
+   ============================================================================ */
+
 .workflowBadge {
-  position: absolute;
-  top: -10px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 4px 12px;
-  background: rgba(255, 255, 255, 0.95);
-  border-radius: 20px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-  border: 1px solid rgba(16, 185, 129, 0.2);
+  display: none; /* Ocultamos el badge para evitar superposición */
 }
 
 .workflowName {
-  font-size: 10px;
-  font-weight: 600;
-  color: #059669;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  display: none;
 }
 
-.nodeContainer.processing .workflowBadge {
-  border-color: rgba(99, 102, 241, 0.2);
+.badgeCompleted,
+.badgeError {
+  display: none;
 }
 
-.nodeContainer.processing .workflowName {
-  color: #6366f1;
-}
+/* ============================================================================
+   HANDLE
+   ============================================================================ */
 
-.nodeContainer.completed .workflowBadge {
-  border-color: rgba(14, 165, 233, 0.2);
-}
-
-.nodeContainer.completed .workflowName {
-  color: #0ea5e9;
-}
-
-/* Handle */
 .handle {
   width: 12px !important;
   height: 12px !important;
@@ -248,7 +365,14 @@
   background: #06b6d4 !important;
 }
 
-/* Pulse Ring */
+.nodeContainer.error .handle {
+  background: #ef4444 !important;
+}
+
+/* ============================================================================
+   ANIMATED RINGS
+   ============================================================================ */
+
 .pulseRing {
   position: absolute;
   inset: -4px;
@@ -259,17 +383,28 @@
 }
 
 @keyframes pulse-ring {
-  0% {
-    transform: scale(1);
-    opacity: 1;
-  }
-  100% {
-    transform: scale(1.1);
-    opacity: 0;
-  }
+  0% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(1.1); opacity: 0; }
 }
 
-/* ===== DARK MODE ===== */
+.successRing {
+  position: absolute;
+  inset: -4px;
+  border-radius: 20px;
+  border: 2px solid rgba(14, 165, 233, 0.5);
+  animation: success-ring 3s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes success-ring {
+  0%, 100% { opacity: 0.3; transform: scale(1); }
+  50% { opacity: 0.6; transform: scale(1.02); }
+}
+
+/* ============================================================================
+   DARK MODE
+   ============================================================================ */
+
 :global(.dark) .content,
 :global(.dark-flow) .content {
   background: rgba(31, 41, 55, 0.95);
@@ -298,4 +433,15 @@
 :global(.dark) .workflowBadge,
 :global(.dark-flow) .workflowBadge {
   background: rgba(31, 41, 55, 0.95);
+}
+
+:global(.dark) .errorList,
+:global(.dark-flow) .errorList {
+  background: rgba(127, 29, 29, 0.3);
+}
+
+:global(.dark) .retryButton,
+:global(.dark-flow) .retryButton {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
 }
