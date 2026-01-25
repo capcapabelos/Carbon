@@ -202,7 +202,7 @@ interface IconButtonProps {
   darkMode: boolean;
   rotation?: number;
   label: string;
-  buttonRef?: React.RefObject<HTMLButtonElement>;
+  buttonRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
 function IconButton({ icon, onClick, isActive, darkMode, rotation = 0, label, buttonRef }: IconButtonProps) {
