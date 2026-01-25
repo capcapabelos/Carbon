@@ -1,12 +1,12 @@
 // components/dashboard/canvas/N8nNodeRenderer.tsx
-// 🔥 v4.1: Handles más visibles - aparecen con hover en el nodo
-// - El dot siempre visible
-// - La línea + botón aparece cuando el nodo está hovered/selected
+// 🔥 v4.2: Fix - Handles detectan conexiones correctamente con useStore
+// - useStore para subscribirse a cambios de edges
+// - El plus button desaparece cuando hay conexión
 
 'use client';
 
 import { memo, useCallback, useMemo, useState } from 'react';
-import { Handle, Position, type NodeProps, useReactFlow } from 'reactflow';
+import { Handle, Position, type NodeProps, useStore } from 'reactflow';
 import { Settings, AlertCircle, Pin, Plus, CheckCircle, XCircle, AlertTriangle } from 'lucide-react';
 import { NodeConnectionTypes } from './constants';
 import { CanvasConnectionMode } from './types/canvas.types';
@@ -240,7 +240,9 @@ function NodeIcon({ icon, nodeName, disabled, isTrigger, isConfiguration }: Node
 // ============================================================================
 
 function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
-  const { getEdges } = useReactFlow();
+  // 🔥 FIX: Usar useStore para subscribirse a cambios de edges
+  // Esto hace que el componente se re-renderice cuando las edges cambian
+  const edges = useStore((state) => state.edges);
   
   // 🔥 NUEVO: Estado de hover del NODO completo
   const [isNodeHovered, setIsNodeHovered] = useState(false);
@@ -282,9 +284,8 @@ function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
     return [DEFAULT_OUTPUT];
   }, [data.outputs]);
   
-  // Connection counts
+  // 🔥 FIX: Ahora connectionCounts se recalcula cuando edges cambian
   const connectionCounts = useMemo(() => {
-    const edges = getEdges();
     const counts = { inputs: {} as Record<string, number>, outputs: {} as Record<string, number> };
     
     edges.forEach(edge => {
@@ -297,7 +298,7 @@ function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
     });
     
     return counts;
-  }, [getEdges, id]);
+  }, [edges, id]);
 
   // Strikethrough visible
   const isStrikethroughVisible = useMemo(() => {
