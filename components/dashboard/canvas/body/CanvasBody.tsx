@@ -38,7 +38,7 @@ import ReactFlow, {
 import 'reactflow/dist/style.css';
 
 // Estilos
-import styles from './CanvasBody.module.css';
+import styles from './Canvasbody.module.css';
 
 // Componentes
 import NodePalette from '../NodePalette';
