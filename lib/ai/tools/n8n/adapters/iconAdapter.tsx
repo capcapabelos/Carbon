@@ -1,4 +1,4 @@
-// lib/n8n/adapters/iconAdapter.tsx
+// lib/ai/tools/n8n/adapters/iconAdapter.tsx
 // Adaptador de iconos de n8n a React.ReactNode
 
 import React from 'react';
@@ -60,8 +60,10 @@ export interface IconAdapterOptions {
 }
 
 export interface ParsedIcon {
-  type: 'file' | 'fontawesome' | 'node' | 'emoji' | 'unknown';
+  type: 'file' | 'fontawesome' | 'node' | 'emoji' | 'svg-import' | 'unknown';
   value: string;
+  /** Para SVG importados, el objeto original */
+  srcObject?: { src: string };
   color?: ThemeIconColor;
 }
 
@@ -218,20 +220,42 @@ const themeColorMap: Record<ThemeIconColor, string> = {
 
 /**
  * Parsea un string de icono de n8n
+ * 🔥 ACTUALIZADO: Maneja SVG importados como objetos { src: '...' }
  */
 export function parseIconString(icon: Icon | undefined): ParsedIcon {
   if (!icon) {
     return { type: 'unknown', value: '' };
   }
 
-  // Si es un objeto themed, extraer el valor según el tema
-  if (typeof icon === 'object' && ('light' in icon || 'dark' in icon)) {
-    const themedIcon = icon as { light?: string; dark?: string };
-    const value = themedIcon.light || themedIcon.dark || '';
-    return parseIconString(value as Icon);
+  // 🔥 SVG importado de Next.js: { src: '/_next/static/media/xxx.svg' }
+  if (typeof icon === 'object' && icon !== null) {
+    // Verificar si es un objeto con propiedad 'src' (SVG importado)
+    if ('src' in icon && typeof (icon as { src?: string }).src === 'string') {
+      const srcIcon = icon as { src: string };
+      return {
+        type: 'svg-import',
+        value: srcIcon.src,
+        srcObject: srcIcon,
+      };
+    }
+    
+    // Si es un objeto themed, extraer el valor según el tema
+    if ('light' in icon || 'dark' in icon) {
+      const themedIcon = icon as { light?: string; dark?: string };
+      const value = themedIcon.light || themedIcon.dark || '';
+      return parseIconString(value as Icon);
+    }
+    
+    // Otro tipo de objeto desconocido
+    return { type: 'unknown', value: '' };
   }
 
-  const iconStr = icon as string;
+  // A partir de aquí, icon debe ser un string
+  if (typeof icon !== 'string') {
+    return { type: 'unknown', value: '' };
+  }
+
+  const iconStr = icon;
 
   // FontAwesome: fa:icon-name
   if (iconStr.startsWith('fa:')) {
@@ -298,7 +322,7 @@ export function resolveThemedValue<T>(value: Themed<T> | T, theme: 'light' | 'da
 /**
  * Convierte un icono de n8n a un React.ReactNode
  * 
- * @param icon - Icono en formato n8n (file:x.svg, fa:icon, etc.)
+ * @param icon - Icono en formato n8n (file:x.svg, fa:icon, etc.) o SVG importado
  * @param nodeName - Nombre del nodo (fallback para buscar icono)
  * @param iconColor - Color del icono de n8n
  * @param options - Opciones adicionales
@@ -310,6 +334,9 @@ export function resolveThemedValue<T>(value: Themed<T> | T, theme: 'light' | 'da
  * 
  * // File icon
  * adaptIcon('file:slack.svg') // → <img src="/icons/slack.svg" />
+ * 
+ * // SVG importado de Next.js
+ * adaptIcon({ src: '/_next/static/media/discord.abc.svg' }) // → <img src="..." />
  * 
  * // Por nombre de nodo
  * adaptIcon(undefined, 'n8n-nodes-base.slack') // → <Slack size={16} />
@@ -328,7 +355,21 @@ export function adaptIcon(
 
   const parsed = parseIconString(icon);
 
-  // 1. Intentar FontAwesome → Lucide
+  // 🔥 1. SVG importado de Next.js (objeto con src)
+  if (parsed.type === 'svg-import' && parsed.srcObject) {
+    return (
+      <img
+        src={parsed.srcObject.src}
+        alt=""
+        width={size}
+        height={size}
+        className={className}
+        style={{ objectFit: 'contain' }}
+      />
+    );
+  }
+
+  // 2. Intentar FontAwesome → Lucide
   if (parsed.type === 'fontawesome') {
     const LucideIcon = faToLucideMap[parsed.value];
     if (LucideIcon) {
@@ -336,7 +377,7 @@ export function adaptIcon(
     }
   }
 
-  // 2. Si es emoji, devolverlo directamente
+  // 3. Si es emoji, devolverlo directamente
   if (parsed.type === 'emoji') {
     return (
       <span 
@@ -350,7 +391,7 @@ export function adaptIcon(
     );
   }
 
-  // 3. Si es file icon, crear una imagen
+  // 4. Si es file icon, crear una imagen
   if (parsed.type === 'file') {
     // En producción, estos iconos estarían en /icons/n8n/ o similar
     const iconPath = `/icons/n8n/${parsed.value}`;
@@ -370,7 +411,7 @@ export function adaptIcon(
     );
   }
 
-  // 4. Intentar por nombre de nodo
+  // 5. Intentar por nombre de nodo
   if (nodeName) {
     const LucideIcon = nodeNameToIconMap[nodeName];
     if (LucideIcon) {
@@ -378,7 +419,7 @@ export function adaptIcon(
     }
   }
 
-  // 5. Fallback: Zap (icono genérico de n8n)
+  // 6. Fallback: Zap (icono genérico de n8n)
   return <Zap size={size} className={className} style={iconStyle} />;
 }
 
@@ -414,6 +455,11 @@ export function getIconUrl(
   
   if (parsed.type === 'file') {
     return `${basePath}/${packageName}/${parsed.value}`;
+  }
+  
+  // 🔥 SVG importado
+  if (parsed.type === 'svg-import') {
+    return parsed.value;
   }
   
   return null;

@@ -1,15 +1,31 @@
-// lib/n8n/registry/index.ts
-// Exportaciones del módulo registry
+// lib/ai/tools/n8n/registry/index.ts
+// Exportaciones del sistema de registry
 
-// Registry principal
-export {
-  NodeRegistry,
-  NodeRegistryClass,
-  type NodeCategory,
-  type PaletteNode,
-  type PaletteGroup,
-  type SearchOptions,
+// ============================================================================
+// NODE REGISTRY
+// ============================================================================
+export { NodeRegistry, NodeRegistryClass } from './NodeRegistry';
+export type { 
+  NodeCategory, 
+  PaletteNode, 
+  PaletteGroup, 
+  SearchOptions 
 } from './NodeRegistry';
 
-// Re-exportar definiciones para acceso directo si es necesario
-export * from './definitions';
+// ============================================================================
+// CREDENTIAL REGISTRY (desde el nuevo sistema en lib/nodes)
+// ============================================================================
+export { CredentialRegistry, credentialLoader } from './CredentialRegistry';
+
+// ============================================================================
+// DEFINITIONS
+// ============================================================================
+export { triggerNodes } from './definitions/triggers';
+export { actionNodes } from './definitions/actions';
+export { transformNodes } from './definitions/transform';
+export { aiNodes } from './definitions/ai';
+
+// ============================================================================
+// ALIAS PARA COMPATIBILIDAD
+// ============================================================================
+export { NodeRegistry as NodeDefinitionRegistry } from './NodeRegistry';

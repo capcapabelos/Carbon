@@ -1,5 +1,5 @@
-// lib/n8n/index.ts
-// Punto de entrada principal del módulo n8n
+// lib/ai/tools/n8n/index.ts
+// Punto de entrada principal
 
 // ============================================================================
 // TYPES
@@ -7,17 +7,58 @@
 export * from './types';
 
 // ============================================================================
-// ADAPTERS
-// ============================================================================
-export * from './adapters';
-
-// ============================================================================
 // REGISTRY
 // ============================================================================
-export * from './registry';
+export {
+  NodeRegistry,
+  NodeRegistryClass,
+  NodeDefinitionRegistry,
+  CredentialRegistry,
+  credentialLoader,
+  triggerNodes,
+  actionNodes,
+  transformNodes,
+  aiNodes,
+} from './registry';
+
+export type {
+  NodeCategory,
+  PaletteNode,
+  PaletteGroup,
+  SearchOptions,
+} from './registry';
 
 // ============================================================================
-// VERSION INFO
+// CREDENTIALS (desde lib/nodes)
 // ============================================================================
-export const N8N_TYPES_VERSION = '1.0.0';
-export const COMPATIBLE_N8N_VERSION = '2.5.0'; // Basado en packages/nodes-base/package.json
+export { 
+  CredentialRegistry as credentialsByName 
+} from '@/lib/nodes/credentials';
+
+// ============================================================================
+// 🔥 ADAPTERS (desde lib/n8n/adapters)
+// ============================================================================
+export {
+  adaptNodeToCanvas,
+  adaptNodeToDragData,
+  adaptNodeInstanceToCanvas,
+  createMinimalNodeData,
+  adaptNodesToCanvas,
+  adaptNodesToDragData,
+  type CanvasNodeData,
+  type DragNodeData,
+  type NodeToCanvasOptions,
+  type NodeRenderOptions,
+  type ExecutionStatus,
+} from '@/lib/ai/tools/n8n/adapters/nodeToCanvas';
+
+export {
+  adaptIcon,
+  getIconComponent,
+  getIconUrl,
+  parseIconString,
+  getIconColor,
+  resolveThemedValue,
+  type IconAdapterOptions,
+  type ParsedIcon,
+} from '@/lib/ai/tools/n8n/adapters/iconAdapter';

@@ -1,4 +1,4 @@
-// lib/n8n/adapters/nodeToCanvas.ts
+// lib/ai/tools/n8n/adapters/nodeToCanvas.ts
 // Adaptador principal: INodeTypeDescription → N8nNodeData (formato canvas)
 
 import type { ReactNode } from 'react';

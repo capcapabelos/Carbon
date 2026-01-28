@@ -2,81 +2,67 @@
 
 import React from 'react'
 
-interface StorelyLogoProps {
+interface ChamaLogoProps {
     className?: string;
 }
 
-export default function StorelyLogo({ className = "" }: StorelyLogoProps) {
+export default function ChamaLogo({ className = "" }: ChamaLogoProps) {
     return (
-        <div className={`storely-logo-container ${className}`}>
-            <span className="logo-main-text">Storely</span>
+        <div className={`chama-logo-container ${className}`}>
+            <span className="logo-main-text">Chama</span>
             
             <span className="logo-dot-ai">
-                .ai
+                AI
             </span>
 
             <style jsx>{`
-                .storely-logo-container {
-                    font-size: 2.4rem;
-                    font-weight: 900;
+                .chama-logo-container {
+                    font-size: 1.5rem;
+                    font-weight: 800;
                     font-family: 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', sans-serif;
-                    letter-spacing: -1.5px; /* Más pegado, más moderno */
+                    letter-spacing: -0.5px;
                     display: inline-flex;
                     align-items: baseline;
                     cursor: pointer;
-                    /* Evitamos saltos de línea indeseados */
                     white-space: nowrap; 
                     user-select: none;
                 }
 
                 .logo-main-text {
-                    color: #fff;
-                    /* Sombra sutil para levantar el texto del fondo */
-                    text-shadow: 0 2px 10px rgba(0,0,0,0.1); 
+                    color: var(--text-color-primary, #1a202c);
+                    transition: color var(--transition-ease, 0.3s ease);
                 }
 
-                /* --- LA MAGIA DEL CAMALEÓN --- */
+                /* --- EFECTO CAMALEÓN EN .ai --- */
                 .logo-dot-ai {
                     display: inline-block;
                     padding-right: 2px;
                     
-                    /* 1. Definición del Gradiente Camaleónico (Color) */
-                    /* Usamos un gradiente 300% más ancho para que al moverse se vea fluido */
-                    /* Secuencia: Oro (Marca) -> Verde (Camaleón) -> Azul/Violeta (Tech/AI) -> Oro */
+                    /* Gradiente Camaleónico */
                     background-image: 
-                        /* Capa Superior: Textura de escamas sutil (puntos de luz) */
                         radial-gradient(circle at center, rgba(255, 255, 255, 0.25) 0.5px, transparent 1.5px),
-                        
-                        /* Capa Inferior: El color mutante */
                         linear-gradient(
                             120deg, 
-                            #FFD700 0%,    /* Gold */
-                            #2E8B57 25%,   /* SeaGreen (Naturaleza) */
-                            #00CED1 50%,   /* DarkTurquoise (Futuro) */
-                            #9370DB 75%,   /* MediumPurple (Misterio/IA) */
-                            #FFD700 100%   /* Vuelta al Gold */
+                            #FFD700 0%,
+                            #2E8B57 25%,
+                            #00CED1 50%,
+                            #9370DB 75%,
+                            #FFD700 100%
                         );
 
-                    /* 2. Configuración del tamaño */
-                    /* El primer valor es para los puntos (escamas), el segundo para el color */
                     background-size: 4px 4px, 300% auto;
 
-                    /* 3. Recorte al texto */
                     -webkit-background-clip: text;
                     background-clip: text;
                     
-                    /* 4. Color transparente para ver el fondo */
                     -webkit-text-fill-color: transparent;
                     color: transparent;
 
-                    /* 5. Animación */
                     animation: chameleon-shift 12s ease infinite;
                     
-                    /* Mejora de renderizado en pantallas retina */
                     -webkit-font-smoothing: antialiased;
                 }
 
-                /* Definición de la animación de mutación */
                 @keyframes chameleon-shift {
                     0% {
                         background-position: 0% 50%;
@@ -89,10 +75,14 @@ export default function StorelyLogo({ className = "" }: StorelyLogoProps) {
                     }
                 }
 
-                /* Efecto Hover: El camaleón reacciona (se acelera o brilla más) */
-                .storely-logo-container:hover .logo-dot-ai {
-                    animation-duration: 4s; /* Se agita/cambia más rápido al tocarlo */
+                .chama-logo-container:hover .logo-dot-ai {
+                    animation-duration: 4s;
                     filter: brightness(1.2);
+                }
+
+                /* Soporte Dark Mode */
+                :global(body[data-theme='dark']) .logo-main-text {
+                    color: var(--text-color-primary, #e2e8f0);
                 }
             `}</style>
         </div>

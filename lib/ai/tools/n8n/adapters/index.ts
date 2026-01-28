@@ -1,4 +1,4 @@
-// lib/n8n/adapters/index.ts
+// lib/ai/tools/n8n/adapters/index.ts
 // Exportaciones centralizadas de adaptadores n8n → Canvas
 
 // ============================================================================

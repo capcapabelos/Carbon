@@ -1,0 +1,79 @@
+// app/api/integrations/orquestador/whatsapp/sendImage/route.ts
+
+import { NextRequest, NextResponse } from 'next/server';
+import { getUserCredentials, validateCredentials } from '@/lib/helper/credentials';
+
+const WHATSAPP_API_BASE = 'https://graph.facebook.com/v18.0';
+
+export async function POST(req: NextRequest) {
+  try {
+    const userId = req.headers.get('X-User-Id');
+    if (!userId) {
+      return NextResponse.json({ success: false, error: 'User ID required' }, { status: 401 });
+    }
+
+    const body = await req.json();
+    const { phone_number_id, to, image_url, image_id, caption } = body;
+
+    if (!phone_number_id || !to || (!image_url && !image_id)) {
+      return NextResponse.json(
+        { success: false, error: 'phone_number_id, to, and (image_url or image_id) are required' },
+        { status: 400 }
+      );
+    }
+
+    const credentials = await getUserCredentials(userId, 'whatsapp', 'accessToken');
+    const validation = validateCredentials(credentials, ['accessToken']);
+    
+    if (!validation.valid) {
+      return NextResponse.json(
+        { success: false, error: 'WhatsApp credentials not configured' },
+        { status: 401 }
+      );
+    }
+
+    const imageContent: Record<string, any> = {};
+    if (image_id) {
+      imageContent.id = image_id;
+    } else {
+      imageContent.link = image_url;
+    }
+    if (caption) imageContent.caption = caption;
+
+    const payload = {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: to.replace(/[^0-9]/g, ''),
+      type: 'image',
+      image: imageContent,
+    };
+
+    const response = await fetch(`${WHATSAPP_API_BASE}/${phone_number_id}/messages`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${credentials!.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      return NextResponse.json(
+        { success: false, error: data.error?.message || 'WhatsApp API error' },
+        { status: response.status }
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      data: {
+        message_id: data.messages?.[0]?.id,
+      },
+    });
+  } catch (error: any) {
+    console.error('[WhatsApp sendImage] Error:', error);
+    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  }
+}

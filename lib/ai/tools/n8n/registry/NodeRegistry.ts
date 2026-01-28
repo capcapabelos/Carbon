@@ -1,8 +1,8 @@
-// lib/n8n/registry/NodeRegistry.ts
+// lib/ai/tools/n8n/registry/NodeRegistry.ts
 // Registry central de nodos n8n
+// 🔥 Carga nodos de definitions + appNodes de @/lib/nodes
 
 import type { INodeTypeDescription } from '../types';
-import { triggerNodes, actionNodes, transformNodes, aiNodes } from './definitions';
 import {
   adaptNodeToCanvas,
   adaptNodeToDragData,
@@ -11,13 +11,29 @@ import {
   type NodeToCanvasOptions,
 } from '../adapters';
 
+// Importar nodos de definitions
+import { triggerNodes } from './definitions/triggers';
+import { actionNodes } from './definitions/actions';
+import { transformNodes } from './definitions/transform';
+import { aiNodes } from './definitions/ai';
+
+// ============================================================================
+// IMPORTAR APP NODES (Discord, etc.)
+// ============================================================================
+
+let appNodes: INodeTypeDescription[] = [];
+try {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const nodesModule = require('@/lib/nodes');
+  appNodes = nodesModule.appNodes || [];
+} catch (e) {
+  console.log('[NodeRegistry] No app nodes found in @/lib/nodes');
+}
+
 // ============================================================================
 // TYPES
 // ============================================================================
 
-/**
- * Categorías de nodos para la paleta
- */
 export type NodeCategory =
   | 'triggers'
   | 'actions'
@@ -27,11 +43,9 @@ export type NodeCategory =
   | 'data'
   | 'productivity'
   | 'development'
+  | 'flow'
   | 'other';
 
-/**
- * Nodo para mostrar en la paleta
- */
 export interface PaletteNode {
   name: string;
   displayName: string;
@@ -45,23 +59,18 @@ export interface PaletteNode {
   tags: string[];
 }
 
-/**
- * Grupo de nodos en la paleta
- */
 export interface PaletteGroup {
   name: string;
   displayName: string;
   nodes: PaletteNode[];
 }
 
-/**
- * Opciones de búsqueda
- */
 export interface SearchOptions {
   query?: string;
   category?: NodeCategory;
   isTrigger?: boolean;
   isAI?: boolean;
+  hasCredentials?: boolean;
   limit?: number;
 }
 
@@ -69,10 +78,6 @@ export interface SearchOptions {
 // NODE REGISTRY CLASS
 // ============================================================================
 
-/**
- * Registry central de todos los nodos disponibles
- * Singleton que gestiona las definiciones de nodos
- */
 class NodeRegistryClass {
   private nodes: Map<string, INodeTypeDescription> = new Map();
   private initialized = false;
@@ -81,9 +86,6 @@ class NodeRegistryClass {
     this.initialize();
   }
 
-  /**
-   * Inicializa el registry cargando todas las definiciones
-   */
   private initialize(): void {
     if (this.initialized) return;
 
@@ -93,6 +95,7 @@ class NodeRegistryClass {
       ...actionNodes,
       ...transformNodes,
       ...aiNodes,
+      ...appNodes,  // 🔥 Nodos de apps reales (Discord, etc.)
     ];
 
     // Indexar por nombre
@@ -101,6 +104,32 @@ class NodeRegistryClass {
     }
 
     this.initialized = true;
+    console.log(`[NodeRegistry] Loaded ${this.nodes.size} nodes (${appNodes.length} app nodes)`);
+  }
+
+  /**
+   * Recargar nodos (útil para desarrollo)
+   */
+  reload(): void {
+    this.nodes.clear();
+    this.initialized = false;
+    this.initialize();
+  }
+
+  /**
+   * Registrar un nodo manualmente
+   */
+  register(node: INodeTypeDescription): void {
+    this.nodes.set(node.name, node);
+  }
+
+  /**
+   * Registrar múltiples nodos
+   */
+  registerMany(nodes: INodeTypeDescription[]): void {
+    for (const node of nodes) {
+      this.register(node);
+    }
   }
 
   /**
@@ -136,7 +165,6 @@ class NodeRegistryClass {
    */
   getAINodes(): INodeTypeDescription[] {
     return this.getAll().filter(node => {
-      // Verificar si tiene inputs/outputs AI
       const inputs = Array.isArray(node.inputs) ? node.inputs : [];
       const outputs = Array.isArray(node.outputs) ? node.outputs : [];
       
@@ -147,7 +175,6 @@ class NodeRegistryClass {
         typeof o === 'object' && o.type !== 'main'
       );
       
-      // O verificar por categoría en codex
       const isAICategory = node.codex?.categories?.includes('AI');
       
       return hasAIInput || hasAIOutput || isAICategory;
@@ -155,10 +182,28 @@ class NodeRegistryClass {
   }
 
   /**
+   * Obtiene nodos que requieren credenciales
+   */
+  getNodesWithCredentials(): INodeTypeDescription[] {
+    return this.getAll().filter(node => 
+      node.credentials && node.credentials.length > 0
+    );
+  }
+
+  /**
+   * Obtiene nodos por tipo de credencial
+   */
+  getNodesByCredential(credentialName: string): INodeTypeDescription[] {
+    return this.getAll().filter(node => 
+      node.credentials?.some(cred => cred.name === credentialName)
+    );
+  }
+
+  /**
    * Busca nodos por texto
    */
   search(options: SearchOptions = {}): INodeTypeDescription[] {
-    const { query, category, isTrigger, isAI, limit } = options;
+    const { query, category, isTrigger, isAI, hasCredentials, limit } = options;
     
     let results = this.getAll();
 
@@ -171,9 +216,16 @@ class NodeRegistryClass {
 
     // Filtrar por AI
     if (isAI !== undefined) {
-      const aiNodes = new Set(this.getAINodes().map(n => n.name));
+      const aiNodeSet = new Set(this.getAINodes().map(n => n.name));
       results = results.filter(node => 
-        aiNodes.has(node.name) === isAI
+        aiNodeSet.has(node.name) === isAI
+      );
+    }
+
+    // Filtrar por credenciales
+    if (hasCredentials !== undefined) {
+      results = results.filter(node => 
+        ((node.credentials?.length ?? 0) > 0) === hasCredentials
       );
     }
 
@@ -230,9 +282,11 @@ class NodeRegistryClass {
     if (categories.includes('Data')) return 'data';
     if (categories.includes('Development')) return 'development';
     if (categories.includes('Productivity')) return 'productivity';
+    if (categories.includes('Flow')) return 'flow';
 
     // Por grupo
     if (node.group?.includes('transform')) return 'transform';
+    if (node.group?.includes('output')) return 'actions';
 
     // Default
     return 'actions';
@@ -251,6 +305,7 @@ class NodeRegistryClass {
       data: [],
       productivity: [],
       development: [],
+      flow: [],
       other: [],
     };
 
@@ -259,7 +314,6 @@ class NodeRegistryClass {
       groups[category].push(this.toPaletteNode(node, category));
     }
 
-    // Convertir a array de grupos, filtrando vacíos
     const groupOrder: NodeCategory[] = [
       'triggers',
       'ai',
@@ -268,6 +322,7 @@ class NodeRegistryClass {
       'data',
       'productivity',
       'development',
+      'flow',
       'actions',
       'other',
     ];
@@ -281,6 +336,7 @@ class NodeRegistryClass {
       data: '📊 Data',
       productivity: '✅ Productivity',
       development: '💻 Development',
+      flow: '🔀 Flow',
       other: '📦 Other',
     };
 
@@ -293,9 +349,6 @@ class NodeRegistryClass {
       }));
   }
 
-  /**
-   * Convierte un nodo a formato PaletteNode
-   */
   private toPaletteNode(node: INodeTypeDescription, category: NodeCategory): PaletteNode {
     return {
       name: node.name,
@@ -312,30 +365,21 @@ class NodeRegistryClass {
   }
 
   // ============================================================================
-  // ADAPTER METHODS (conveniencia)
+  // ADAPTER METHODS
   // ============================================================================
 
-  /**
-   * Obtiene un nodo adaptado para el canvas
-   */
   getCanvasNode(name: string, options?: NodeToCanvasOptions): CanvasNodeData | null {
     const node = this.getByName(name);
     if (!node) return null;
     return adaptNodeToCanvas(node, options);
   }
 
-  /**
-   * Obtiene datos de drag para un nodo
-   */
   getDragData(name: string): DragNodeData | null {
     const node = this.getByName(name);
     if (!node) return null;
     return adaptNodeToDragData(node, this.getNodeCategory(node));
   }
 
-  /**
-   * Obtiene la descripción raw de un nodo (para el panel de propiedades)
-   */
   getNodeDescription(name: string): INodeTypeDescription | null {
     return this.getByName(name) || null;
   }
@@ -344,13 +388,12 @@ class NodeRegistryClass {
   // ESTADÍSTICAS
   // ============================================================================
 
-  /**
-   * Obtiene estadísticas del registry
-   */
   getStats(): {
     total: number;
     triggers: number;
     ai: number;
+    withCredentials: number;
+    appNodes: number;
     byCategory: Record<string, number>;
   } {
     const all = this.getAll();
@@ -365,6 +408,8 @@ class NodeRegistryClass {
       total: all.length,
       triggers: this.getTriggers().length,
       ai: this.getAINodes().length,
+      withCredentials: this.getNodesWithCredentials().length,
+      appNodes: appNodes.length,
       byCategory,
     };
   }
@@ -374,8 +419,5 @@ class NodeRegistryClass {
 // SINGLETON EXPORT
 // ============================================================================
 
-/** Instancia singleton del registry */
 export const NodeRegistry = new NodeRegistryClass();
-
-// También exportar la clase por si se necesita extender
 export { NodeRegistryClass };

@@ -1,0 +1,63 @@
+// app/api/integrations/orquestador/telegram/sendLocation/route.ts
+
+import { NextRequest, NextResponse } from 'next/server';
+import { getUserCredentials, validateCredentials } from '@/lib/helper/credentials';
+
+const TELEGRAM_API_BASE = 'https://api.telegram.org';
+
+export async function POST(req: NextRequest) {
+  try {
+    const userId = req.headers.get('X-User-Id');
+    if (!userId) {
+      return NextResponse.json({ success: false, error: 'User ID required' }, { status: 401 });
+    }
+
+    const body = await req.json();
+    const { chat_id, latitude, longitude } = body;
+
+    if (!chat_id || latitude === undefined || longitude === undefined) {
+      return NextResponse.json(
+        { success: false, error: 'chat_id, latitude, and longitude are required' },
+        { status: 400 }
+      );
+    }
+
+    const credentials = await getUserCredentials(userId, 'telegram', 'accessToken');
+    const validation = validateCredentials(credentials, ['accessToken']);
+    
+    if (!validation.valid) {
+      return NextResponse.json(
+        { success: false, error: 'Telegram credentials not configured' },
+        { status: 401 }
+      );
+    }
+
+    const baseUrl = credentials!.baseUrl || TELEGRAM_API_BASE;
+
+    const response = await fetch(`${baseUrl}/bot${credentials!.accessToken}/sendLocation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id, latitude, longitude }),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok || !data.ok) {
+      return NextResponse.json(
+        { success: false, error: data.description || 'Telegram API error' },
+        { status: response.status }
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      data: {
+        message_id: data.result.message_id,
+        location: data.result.location,
+      },
+    });
+  } catch (error: any) {
+    console.error('[Telegram sendLocation] Error:', error);
+    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  }
+}

@@ -1,5 +1,6 @@
 // components/dashboard/canvas/NodePropertiesPanel/components/NodePanelHeader.tsx
 // Header del panel de propiedades
+// v2.0: Soporte para diferentes tipos de icon (string, objeto, SVG importado)
 
 'use client';
 
@@ -27,33 +28,78 @@ interface NodePanelHeaderProps {
 // ICON HELPER
 // ============================================================================
 
-function renderNodeIcon(icon: string | undefined, nodeName: string): React.ReactNode {
+function renderNodeIcon(icon: any, nodeName: string): React.ReactNode {
+  // No icon provided
   if (!icon) {
     return <span className={styles.iconFallback}>{nodeName.charAt(0).toUpperCase()}</span>;
   }
   
-  if (icon.startsWith('/') || icon.startsWith('http')) {
-    return (
-      <img 
-        src={icon} 
-        alt={nodeName}
-        className={styles.iconImage}
-        onError={(e) => {
-          (e.target as HTMLImageElement).style.display = 'none';
-        }}
-      />
-    );
-  }
-  
-  if (icon.startsWith('fa:')) {
+  // 🔥 Si es un objeto (SVG importado como módulo)
+  if (typeof icon === 'object' && icon !== null) {
+    // Next.js SVG import returns { src: string } or the component itself
+    if (icon.src) {
+      return (
+        <img 
+          src={icon.src} 
+          alt={nodeName}
+          className={styles.iconImage}
+          onError={(e) => {
+            (e.target as HTMLImageElement).style.display = 'none';
+          }}
+        />
+      );
+    }
+    // Si es un componente React (SVG as component)
+    if (typeof icon === 'function' || icon.$$typeof) {
+      const IconComponent = icon;
+      return <IconComponent className={styles.iconImage} />;
+    }
+    // Fallback para objetos desconocidos
     return <span className={styles.iconFallback}>{nodeName.charAt(0).toUpperCase()}</span>;
   }
   
-  if (icon.length <= 2) {
-    return <span className={styles.iconEmoji}>{icon}</span>;
+  // 🔥 Si es string
+  if (typeof icon === 'string') {
+    // URL o path
+    if (icon.startsWith('/') || icon.startsWith('http') || icon.startsWith('data:')) {
+      return (
+        <img 
+          src={icon} 
+          alt={nodeName}
+          className={styles.iconImage}
+          onError={(e) => {
+            (e.target as HTMLImageElement).style.display = 'none';
+          }}
+        />
+      );
+    }
+    
+    // Font Awesome reference
+    if (icon.startsWith('fa:')) {
+      return <span className={styles.iconFallback}>{nodeName.charAt(0).toUpperCase()}</span>;
+    }
+    
+    // Emoji (1-2 characters)
+    if (icon.length <= 2) {
+      return <span className={styles.iconEmoji}>{icon}</span>;
+    }
+    
+    // SVG inline or other string
+    if (icon.startsWith('<svg') || icon.startsWith('<?xml')) {
+      return (
+        <span 
+          className={styles.iconSvg}
+          dangerouslySetInnerHTML={{ __html: icon }}
+        />
+      );
+    }
+    
+    // Default: use first character
+    return <span className={styles.iconFallback}>{icon.charAt(0).toUpperCase()}</span>;
   }
   
-  return <span className={styles.iconFallback}>{icon.charAt(0).toUpperCase()}</span>;
+  // Fallback for any other type
+  return <span className={styles.iconFallback}>{nodeName.charAt(0).toUpperCase()}</span>;
 }
 
 // ============================================================================

@@ -1,4 +1,4 @@
-// lib/n8n/adapters/portsAdapter.ts
+// lib/ai/tools/n8n/adapters/portsAdapter.ts
 // Adaptador de inputs/outputs de n8n a CanvasConnectionPort[]
 
 import {

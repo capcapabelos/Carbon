@@ -335,7 +335,7 @@ export const N8N_INTEGRATIONS: N8NIntegration[] = [
     id: 'discord',
     name: 'Discord',
     description: 'Comunicación para comunidades',
-    logo: '/logos/n8n/discord.png',
+    logo: '/logos/n8n/discord.svg',
     category: 'Comunicación',
     credentialType: 'discordApi',
     popular: true,

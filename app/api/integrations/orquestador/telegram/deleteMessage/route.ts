@@ -1,0 +1,60 @@
+// app/api/integrations/orquestador/telegram/deleteMessage/route.ts
+
+import { NextRequest, NextResponse } from 'next/server';
+import { getUserCredentials, validateCredentials } from '@/lib/helper/credentials';
+
+const TELEGRAM_API_BASE = 'https://api.telegram.org';
+
+export async function POST(req: NextRequest) {
+  try {
+    const userId = req.headers.get('X-User-Id');
+    if (!userId) {
+      return NextResponse.json({ success: false, error: 'User ID required' }, { status: 401 });
+    }
+
+    const body = await req.json();
+    const { chat_id, message_id } = body;
+
+    if (!chat_id || !message_id) {
+      return NextResponse.json(
+        { success: false, error: 'chat_id and message_id are required' },
+        { status: 400 }
+      );
+    }
+
+    const credentials = await getUserCredentials(userId, 'telegram', 'accessToken');
+    const validation = validateCredentials(credentials, ['accessToken']);
+    
+    if (!validation.valid) {
+      return NextResponse.json(
+        { success: false, error: 'Telegram credentials not configured' },
+        { status: 401 }
+      );
+    }
+
+    const baseUrl = credentials!.baseUrl || TELEGRAM_API_BASE;
+
+    const response = await fetch(`${baseUrl}/bot${credentials!.accessToken}/deleteMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id, message_id }),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok || !data.ok) {
+      return NextResponse.json(
+        { success: false, error: data.description || 'Telegram API error' },
+        { status: response.status }
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      data: { deleted: true, message_id },
+    });
+  } catch (error: any) {
+    console.error('[Telegram deleteMessage] Error:', error);
+    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  }
+}

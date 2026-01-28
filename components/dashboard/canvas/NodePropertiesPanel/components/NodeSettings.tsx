@@ -1,6 +1,6 @@
 // components/dashboard/canvas/NodePropertiesPanel/components/NodeSettings.tsx
 // Renderiza las propiedades del nodo basándose en su definición .node.ts
-// Este es el componente CENTRAL que lee las properties del nodo
+// v2.1: Con CredentialSelector integrado y mapping completo de servicios
 
 'use client';
 
@@ -24,6 +24,10 @@ import type {
   INodeProperties,
   INodePropertyOptions,
 } from '@/lib/ai/tools/n8n/types';
+
+// 🔥 Importar CredentialSelector
+import { CredentialSelector } from './CredentialSelector';
+
 import styles from './NodeSettings.module.css';
 
 // ============================================================================
@@ -42,6 +46,9 @@ interface NodeSettingsProps {
   isRunning?: boolean;
   readOnly?: boolean;
   darkMode?: boolean;
+  // 🔥 Nuevas props para credenciales
+  hasCredentials?: boolean;
+  onCredentialsSaved?: () => void;
 }
 
 interface PropertyFieldProps {
@@ -51,6 +58,161 @@ interface PropertyFieldProps {
   allValues: Record<string, any>;
   readOnly?: boolean;
   darkMode?: boolean;
+}
+
+// ============================================================================
+// HELPER: Extraer service type del nombre del nodo
+// n8n-nodes-base.discord → discord
+// n8n-nodes-base.discordTrigger → discord
+// n8n-nodes-base.facebookGraphApi → facebook
+// ============================================================================
+
+function getServiceType(nodeName: string): string {
+  if (!nodeName) return '';
+  
+  // 1. Si viene como n8n-nodes-base.xxx, extraer xxx
+  let normalizedName = nodeName;
+  if (nodeName.includes('.')) {
+    const parts = nodeName.split('.');
+    normalizedName = parts[parts.length - 1];
+  }
+  
+  // 2. Convertir a lowercase
+  normalizedName = normalizedName.toLowerCase();
+  
+  // 3. Mapeo completo de todos los servicios
+  const mapping: Record<string, string> = {
+    // ============ Discord ============
+    'discord': 'discord',
+    'discordtrigger': 'discord',
+    
+    // ============ Telegram ============
+    'telegram': 'telegram',
+    'telegramtrigger': 'telegram',
+    
+    // ============ WhatsApp ============
+    'whatsapp': 'whatsapp',
+    'whatsapptrigger': 'whatsapp',
+    
+    // ============ Facebook ============
+    'facebook': 'facebook',
+    'facebookgraphapi': 'facebook',
+    'facebooktrigger': 'facebook',
+    'facebookleadads': 'facebook',
+    'facebookleadadstrigger': 'facebook',
+    
+    // ============ GitHub ============
+    'github': 'github',
+    'githubtrigger': 'github',
+    
+    // ============ GitLab ============
+    'gitlab': 'gitlab',
+    'gitlabtrigger': 'gitlab',
+    
+    // ============ Git ============
+    'git': 'git',
+    
+    // ============ Supabase ============
+    'supabase': 'supabase',
+    
+    // ============ Google Sheets ============
+    'googlesheets': 'googlesheets',
+    'googlesheetstrigger': 'googlesheets',
+    
+    // ============ Google Calendar ============
+    'googlecalendar': 'googlecalendar',
+    'googlecalendartrigger': 'googlecalendar',
+    
+    // ============ Google Drive ============
+    'googledrive': 'googledrive',
+    'googledrivetrigger': 'googledrive',
+    
+    // ============ Dropbox ============
+    'dropbox': 'dropbox',
+    'dropboxtrigger': 'dropbox',
+    
+    // ============ Slack ============
+    'slack': 'slack',
+    'slacktrigger': 'slack',
+    
+    // ============ Stripe ============
+    'stripe': 'stripe',
+    'stripetrigger': 'stripe',
+    
+    // ============ Notion ============
+    'notion': 'notion',
+    'notiontrigger': 'notion',
+    
+    // ============ Gmail ============
+    'gmail': 'gmail',
+    'gmailtrigger': 'gmail',
+    
+    // ============ OneDrive ============
+    'onedrive': 'onedrive',
+    'onedrivetrigger': 'onedrive',
+    
+    // ============ Airtable ============
+    'airtable': 'airtable',
+    'airtabletrigger': 'airtable',
+    
+    // ============ Trello ============
+    'trello': 'trello',
+    'trellotrigger': 'trello',
+    
+    // ============ Asana ============
+    'asana': 'asana',
+    'asanatrigger': 'asana',
+    
+    // ============ Jira ============
+    'jira': 'jira',
+    'jiratrigger': 'jira',
+    
+    // ============ Hubspot ============
+    'hubspot': 'hubspot',
+    'hubspottrigger': 'hubspot',
+    
+    // ============ Salesforce ============
+    'salesforce': 'salesforce',
+    'salesforcetrigger': 'salesforce',
+    
+    // ============ Twilio ============
+    'twilio': 'twilio',
+    'twiliotrigger': 'twilio',
+    
+    // ============ SendGrid ============
+    'sendgrid': 'sendgrid',
+    
+    // ============ Mailchimp ============
+    'mailchimp': 'mailchimp',
+    'mailchimptrigger': 'mailchimp',
+    
+    // ============ OpenAI ============
+    'openai': 'openai',
+    
+    // ============ AWS ============
+    'awss3': 'awss3',
+    'awslambda': 'awslambda',
+    'awssns': 'awssns',
+    'awssqs': 'awssqs',
+
+    // ============ YouTube ============  🔥 NUEVO
+  'youtube': 'youtube',
+  'youtubetrigger': 'youtube',
+  
+  // ============ Shopify ============ 🔥 NUEVO
+  'shopify': 'shopify',
+  'shopifytrigger': 'shopify',
+  
+  // ============ Kafka ============ 🔥 NUEVO
+  'kafka': 'kafka',
+  'kafkatrigger': 'kafka',
+  
+  // ============ Oracle ============ 🔥 NUEVO
+  'oracle': 'oracle',
+  'oraclesql': 'oracle',
+  };
+  
+  return mapping[normalizedName] || normalizedName;
 }
 
 // ============================================================================
@@ -406,6 +568,8 @@ export function NodeSettings({
   isRunning = false,
   readOnly = false,
   darkMode = false,
+  hasCredentials = false,
+  onCredentialsSaved,
 }: NodeSettingsProps) {
   // Separate main properties from options/additional fields
   const { mainProps, optionProps } = useMemo(() => {
@@ -427,6 +591,11 @@ export function NodeSettings({
     return { mainProps: main, optionProps: options };
   }, [properties]);
 
+  // 🔥 Determinar si el nodo necesita credenciales
+  const nodeCredentials = nodeDefinition?.credentials || [];
+  const needsCredentials = nodeCredentials.length > 0;
+  const serviceType = nodeDefinition?.name ? getServiceType(nodeDefinition.name) : '';
+
   // ============ Render ============
   return (
     <div className={`${styles.container} ${darkMode ? styles.dark : ''}`}>
@@ -436,6 +605,7 @@ export function NodeSettings({
           className={`${styles.actionBtn} ${styles.primary}`}
           onClick={onExecute}
           disabled={isRunning || readOnly}
+          title={needsCredentials && !hasCredentials ? 'Configure credentials first' : 'Test node'}
         >
           {isRunning ? (
             <>
@@ -471,7 +641,24 @@ export function NodeSettings({
       
       {/* Scrollable Content */}
       <div className={styles.content}>
-        {properties.length === 0 ? (
+        {/* 🔥 CREDENTIAL SELECTOR - Antes de las propiedades */}
+        {needsCredentials && (
+          <CredentialSelector
+            serviceType={serviceType}
+            credentialConfigs={nodeCredentials.map(c => ({
+              name: c.name,
+              displayName: c.displayName,
+              required: c.required,
+            }))}
+            selectedCredentialType={parameters.authentication}
+            onCredentialTypeChange={(type) => onParameterChange('authentication', type)}
+            onCredentialsSaved={onCredentialsSaved}
+            darkMode={darkMode}
+            readOnly={readOnly}
+          />
+        )}
+
+        {properties.length === 0 && !needsCredentials ? (
           <div className={styles.empty}>
             <Settings size={32} className={styles.emptyIcon} />
             <p className={styles.emptyTitle}>No configuration needed</p>

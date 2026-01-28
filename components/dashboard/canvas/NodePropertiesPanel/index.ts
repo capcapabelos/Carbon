@@ -1,16 +1,14 @@
 // components/dashboard/canvas/NodePropertiesPanel/index.ts
-// Exports del sistema de Node Properties Panel v2
+// 🔥 Exports correctos del panel de propiedades de nodos
 
-// Main Panel (ahora es el default)
-export { NodePropertiesPanelV2 } from './NodePropertiesPanel';
-export { NodePropertiesPanelV2 as NodePropertiesPanel } from './NodePropertiesPanel';
-export type { NodePropertiesPanelV2Props } from './NodePropertiesPanel';
+// Main Panel - export nombrado y default
+export { NodePropertiesPanel, default } from './NodePropertiesPanel';
 
-// Sub-components
+// Types
+export type { NodePropertiesPanelProps } from './NodePropertiesPanel';
+
+// Sub-components (para uso avanzado)
 export { NodePanelHeader } from './components/NodePanelHeader';
 export { TriggerPanel } from './components/TriggerPanel';
 export { InputPanel, OutputPanel } from './components/InputPanel';
 export { NodeSettings } from './components/NodeSettings';
-
-// Default export
-export { NodePropertiesPanelV2 as default } from './NodePropertiesPanel';
