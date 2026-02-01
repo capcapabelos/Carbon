@@ -1,6 +1,6 @@
 // app/api/chat/lib/prompts.ts
 // ============================================================
-// 🎯 MÓDULO DE PROMPTS - System prompts + Clasificación inline
+// 🎯 MÓDULO DE PROMPTS - System prompts + Clasificación inline,
 // ============================================================
 
 import type { CiroIntent } from './types';
