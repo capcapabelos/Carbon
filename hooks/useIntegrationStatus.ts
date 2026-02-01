@@ -1,149 +1,239 @@
 // hooks/useIntegrationStatus.ts
+/**
+ * Hook para obtener el estado de TODAS las integraciones
+ * 
+ * Lee del endpoint /api/integrations/status/all que consulta:
+ * - api_connections → OAuth services (8)
+ * - user_credentials → Credential services (6 databases)
+ */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 
-// Define el tipo para el estado de una sola integración
-export type IntegrationStatus = {
-    connected: 'connected' | 'disconnected' | 'error' | 'pending' | 'loading';
-    workspace?: string;
-    lastUsed?: Date | null;
-    isLoading: boolean;
-    error?: string | null;
-};
+// ============================================================================
+// TYPES
+// ============================================================================
 
-// --- MODIFICACIÓN: Actualizar la Interfaz AllIntegrationData (Mantenemos outlook como clave de entrada de la API) ---
-interface AllIntegrationData {
-    gmail: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
-    shopify: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
-    notion: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
-    facebook: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
-    drive: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
-    // Mantenemos la clave 'outlook' aquí porque es la que devuelve tu API /status/all actualmente
-    outlook: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
-    calendar: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
-    slack: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string };
+export type ConnectionStatus = 'connected' | 'disconnected' | 'error' | 'pending' | 'loading';
+
+export interface IntegrationStatus {
+  connected: ConnectionStatus;
+  workspace?: string;
+  lastUsed?: Date | null;
+  expiresAt?: Date | null;
+  isLoading: boolean;
+  error?: string | null;
+  credentialType?: string;
 }
 
-export function useIntegrationStatus(userId: string) {
-    const [gmail, setGmail] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
-    const [shopify, setShopify] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
-    const [notion, setNotion] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
-    const [facebook, setFacebook] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
-    const [drive, setDrive] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
-    
-    // --- CAMBIO SEMÁNTICO: El estado interno se llama 'microsoft' ---
-    const [microsoft, setMicrosoft] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
-    
-    const [calendar, setCalendar] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
-    const [slack, setSlack] = useState<IntegrationStatus>({ connected: 'pending', isLoading: true });
+interface APIStatusResponse {
+  connected: string;
+  lastUsed: string | null;
+  expiresAt: string | null;
+  error?: string;
+  credentialType?: string;
+}
 
-    const [refreshCount, setRefreshCount] = useState(0);
+// ============================================================================
+// CONSTANTS
+// ============================================================================
 
-    const refetch = useCallback(() => {
-        setRefreshCount(prev => prev + 1);
-    }, []);
+// OAuth services (api_connections) - 8 nativas
+const OAUTH_SERVICES = ['gmail', 'shopify', 'notion', 'facebook', 'drive', 'outlook', 'calendar', 'slack'] as const;
 
-    useEffect(() => {
-        if (!userId) {
-            setGmail({ connected: 'disconnected', isLoading: false });
-            setShopify({ connected: 'disconnected', isLoading: false });
-            setNotion({ connected: 'disconnected', isLoading: false });
-            setFacebook({ connected: 'disconnected', isLoading: false });
-            setDrive({ connected: 'disconnected', isLoading: false });
-            setMicrosoft({ connected: 'disconnected', isLoading: false }); // Actualizado
-            setCalendar({ connected: 'disconnected', isLoading: false });
-            setSlack({ connected: 'disconnected', isLoading: false });
-            return;
+// Credential services (user_credentials) - 6 databases
+const CREDENTIAL_SERVICES = ['oracle', 'mysql', 'postgresql', 'supabase', 'sqlserver', 'dynamodb'] as const;
+
+// ============================================================================
+// HELPER
+// ============================================================================
+
+const createDefaultStatus = (isLoading = true): IntegrationStatus => ({
+  connected: isLoading ? 'loading' : 'disconnected',
+  isLoading,
+  lastUsed: null,
+  expiresAt: null,
+  error: null,
+});
+
+// ============================================================================
+// HOOK
+// ============================================================================
+
+export function useIntegrationStatus(userId: string | null | undefined) {
+  // OAuth services
+  const [gmail, setGmail] = useState<IntegrationStatus>(createDefaultStatus());
+  const [shopify, setShopify] = useState<IntegrationStatus>(createDefaultStatus());
+  const [notion, setNotion] = useState<IntegrationStatus>(createDefaultStatus());
+  const [facebook, setFacebook] = useState<IntegrationStatus>(createDefaultStatus());
+  const [drive, setDrive] = useState<IntegrationStatus>(createDefaultStatus());
+  const [microsoft, setMicrosoft] = useState<IntegrationStatus>(createDefaultStatus());
+  const [calendar, setCalendar] = useState<IntegrationStatus>(createDefaultStatus());
+  const [slack, setSlack] = useState<IntegrationStatus>(createDefaultStatus());
+
+  // Credential services (databases)
+  const [oracle, setOracle] = useState<IntegrationStatus>(createDefaultStatus());
+  const [mysql, setMysql] = useState<IntegrationStatus>(createDefaultStatus());
+  const [postgresql, setPostgresql] = useState<IntegrationStatus>(createDefaultStatus());
+  const [supabaseDb, setSupabaseDb] = useState<IntegrationStatus>(createDefaultStatus());
+  const [sqlserver, setSqlserver] = useState<IntegrationStatus>(createDefaultStatus());
+  const [dynamodb, setDynamodb] = useState<IntegrationStatus>(createDefaultStatus());
+
+  const [refreshCount, setRefreshCount] = useState(0);
+  const [isLoading, setIsLoading] = useState(true);
+
+  // Mapping de setters
+  const setterMap: Record<string, React.Dispatch<React.SetStateAction<IntegrationStatus>>> = {
+    gmail: setGmail,
+    shopify: setShopify,
+    notion: setNotion,
+    facebook: setFacebook,
+    drive: setDrive,
+    outlook: setMicrosoft,  // API devuelve 'outlook', mapeamos a 'microsoft'
+    calendar: setCalendar,
+    slack: setSlack,
+    oracle: setOracle,
+    mysql: setMysql,
+    postgresql: setPostgresql,
+    supabase: setSupabaseDb,
+    sqlserver: setSqlserver,
+    dynamodb: setDynamodb,
+  };
+
+  const refetch = useCallback(() => {
+    setRefreshCount(prev => prev + 1);
+  }, []);
+
+  // Reset cuando no hay userId
+  useEffect(() => {
+    if (!userId) {
+      Object.values(setterMap).forEach(setter => {
+        setter(createDefaultStatus(false));
+      });
+      setIsLoading(false);
+    }
+  }, [userId]);
+
+  // Fetch all statuses
+  useEffect(() => {
+    if (!userId) return;
+
+    const fetchAllStatuses = async () => {
+      setIsLoading(true);
+      
+      // Set all to loading
+      Object.values(setterMap).forEach(setter => {
+        setter(prev => ({ ...prev, connected: 'loading', isLoading: true }));
+      });
+
+      try {
+        const res = await fetch(`/api/integrations/status/all?userId=${userId}`);
+        
+        if (!res.ok) {
+          throw new Error(`HTTP error! status: ${res.status}`);
+        }
+        
+        const data: Record<string, APIStatusResponse> = await res.json();
+
+        // Process each service
+        for (const [service, status] of Object.entries(data)) {
+          const setter = setterMap[service];
+          if (!setter) continue;
+
+          setter({
+            connected: status.connected as ConnectionStatus,
+            lastUsed: status.lastUsed ? new Date(status.lastUsed) : null,
+            expiresAt: status.expiresAt ? new Date(status.expiresAt) : null,
+            error: status.error || null,
+            credentialType: status.credentialType,
+            isLoading: false,
+          });
         }
 
-        const fetchAllIntegrationStatuses = async () => {
-            setGmail(prev => ({ ...prev, connected: 'loading', isLoading: true }));
-            setShopify(prev => ({ ...prev, connected: 'loading', isLoading: true }));
-            setNotion(prev => ({ ...prev, connected: 'loading', isLoading: true }));
-            setFacebook(prev => ({ ...prev, connected: 'loading', isLoading: true }));
-            setDrive(prev => ({ ...prev, connected: 'loading', isLoading: true }));
-            setMicrosoft(prev => ({ ...prev, connected: 'loading', isLoading: true })); // Actualizado
-            setCalendar(prev => ({ ...prev, connected: 'loading', isLoading: true }));
-            setSlack(prev => ({ ...prev, connected: 'loading', isLoading: true }));
-
-            try {
-                const res = await fetch(`/api/integrations/status/all?userId=${userId}`);
-                if (!res.ok) {
-                    throw new Error(`HTTP error! status: ${res.status}`);
-                }
-                const data: AllIntegrationData = await res.json();
-
-                setGmail({
-                    connected: data.gmail.connected as IntegrationStatus['connected'],
-                    lastUsed: data.gmail.lastUsed ? new Date(data.gmail.lastUsed) : null,
-                    error: data.gmail.error || null,
-                    isLoading: false
-                });
-                setShopify({
-                    connected: data.shopify.connected as IntegrationStatus['connected'],
-                    lastUsed: data.shopify.lastUsed ? new Date(data.shopify.lastUsed) : null,
-                    error: data.shopify.error || null,
-                    isLoading: false
-                });
-                setNotion({
-                    connected: data.notion.connected as IntegrationStatus['connected'],
-                    lastUsed: data.notion.lastUsed ? new Date(data.notion.lastUsed) : null,
-                    error: data.notion.error || null,
-                    isLoading: false
-                });
-                setFacebook({
-                    connected: data.facebook.connected as IntegrationStatus['connected'],
-                    lastUsed: data.facebook.lastUsed ? new Date(data.facebook.lastUsed) : null,
-                    error: data.facebook.error || null,
-                    isLoading: false
-                });
-                setDrive({
-                    connected: data.drive.connected as IntegrationStatus['connected'],
-                    lastUsed: data.drive.lastUsed ? new Date(data.drive.lastUsed) : null,
-                    error: data.drive.error || null,
-                    isLoading: false
-                });
-
-                // --- MAPEO CRÍTICO: Mapeamos la data de 'outlook' al estado 'microsoft' ---
-                setMicrosoft({
-                    connected: data.outlook.connected as IntegrationStatus['connected'],
-                    lastUsed: data.outlook.lastUsed ? new Date(data.outlook.lastUsed) : null,
-                    error: data.outlook.error || null,
-                    isLoading: false
-                });
-
-                setCalendar({
-                    connected: data.calendar.connected as IntegrationStatus['connected'],
-                    lastUsed: data.calendar.lastUsed ? new Date(data.calendar.lastUsed) : null,
-                    error: data.calendar.error || null,
-                    isLoading: false
-                });
-
-                setSlack({
-                    connected: data.slack.connected as IntegrationStatus['connected'],
-                    lastUsed: data.slack.lastUsed ? new Date(data.slack.lastUsed) : null,
-                    error: data.slack.error || null,
-                    isLoading: false
-                });
-
-            } catch (error: any) {
-                console.error('Error fetching all integration statuses:', error);
-                const errorStatus: IntegrationStatus = { connected: 'error', isLoading: false, error: error.message || 'Error fetching status' };
-
-                setGmail(errorStatus);
-                setShopify(errorStatus);
-                setNotion(errorStatus);
-                setFacebook(errorStatus);
-                setDrive(errorStatus);
-                setMicrosoft(errorStatus); // Actualizado
-                setCalendar(errorStatus);
-                setSlack(errorStatus);
-            }
+      } catch (error: any) {
+        console.error('[useIntegrationStatus] Error:', error);
+        
+        const errorStatus: IntegrationStatus = {
+          connected: 'error',
+          isLoading: false,
+          error: error.message || 'Error fetching status',
         };
+        
+        Object.values(setterMap).forEach(setter => {
+          setter(errorStatus);
+        });
+      } finally {
+        setIsLoading(false);
+      }
+    };
 
-        fetchAllIntegrationStatuses();
-    }, [userId, refreshCount]);
+    fetchAllStatuses();
+  }, [userId, refreshCount]);
 
-    // --- RETURN: Ahora exponemos 'microsoft' en lugar de 'outlook' ---
-    return { gmail, shopify, notion, facebook, drive, calendar, microsoft, slack, refetch };
+  // Stats
+  const stats = useMemo(() => {
+    const oauthStates = [gmail, shopify, notion, facebook, drive, microsoft, calendar, slack];
+    const dbStates = [oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb];
+    
+    const oauthConnected = oauthStates.filter(s => s.connected === 'connected').length;
+    const databasesConnected = dbStates.filter(s => s.connected === 'connected').length;
+
+    return {
+      oauthConnected,
+      databasesConnected,
+      totalConnected: oauthConnected + databasesConnected,
+      oauthTotal: OAUTH_SERVICES.length,
+      databasesTotal: CREDENTIAL_SERVICES.length,
+    };
+  }, [gmail, shopify, notion, facebook, drive, microsoft, calendar, slack, 
+      oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb]);
+
+  // Helper functions
+  const isConnected = useCallback((service: string): boolean => {
+    const statusMap: Record<string, IntegrationStatus> = {
+      gmail, shopify, notion, facebook, drive, 
+      outlook: microsoft, microsoft, calendar, slack,
+      oracle, mysql, postgresql, supabase: supabaseDb, sqlserver, dynamodb,
+    };
+    return statusMap[service]?.connected === 'connected';
+  }, [gmail, shopify, notion, facebook, drive, microsoft, calendar, slack,
+      oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb]);
+
+  const getStatus = useCallback((service: string): IntegrationStatus => {
+    const statusMap: Record<string, IntegrationStatus> = {
+      gmail, shopify, notion, facebook, drive, 
+      outlook: microsoft, microsoft, calendar, slack,
+      oracle, mysql, postgresql, supabase: supabaseDb, sqlserver, dynamodb,
+    };
+    return statusMap[service] || createDefaultStatus(false);
+  }, [gmail, shopify, notion, facebook, drive, microsoft, calendar, slack,
+      oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb]);
+
+  return {
+    // OAuth services
+    gmail,
+    shopify,
+    notion,
+    facebook,
+    drive,
+    microsoft,
+    calendar,
+    slack,
+    
+    // Credential services (databases)
+    oracle,
+    mysql,
+    postgresql,
+    supabase: supabaseDb,
+    sqlserver,
+    dynamodb,
+    
+    // Helpers
+    refetch,
+    isLoading,
+    stats,
+    isConnected,
+    getStatus,
+  };
 }
+
+export type UseIntegrationStatusReturn = ReturnType<typeof useIntegrationStatus>;

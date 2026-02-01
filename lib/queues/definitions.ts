@@ -2,6 +2,8 @@
  * BullMQ Queue Definitions
  * Centralized queue configuration for webhook processing, AI orchestration,
  * and Business Profile synchronization.
+ * 
+ * v2.0 - Palantir Edition: Added DATA_INGESTION, deprecated OPPORTUNITY_EVALUATION
  */
 
 import { Queue, QueueOptions } from 'bullmq';
@@ -18,9 +20,20 @@ export const QUEUE_NAMES = {
   OUTLOOK_WEBHOOKS: 'outlook-webhooks',
   META_WEBHOOKS: 'meta-webhooks',
   PERSISTENCE_LOW_PRIORITY: 'persistence-low-priority',
+  
+  // ============================================
+  // 🆕 DATA INGESTION (Palantir Philosophy)
+  // Replaces OPPORTUNITY_EVALUATION
+  // Everything passes through, only technical spam is filtered
+  // ============================================
+  DATA_INGESTION: 'data-ingestion',
+  
+  // 🚨 DEPRECATED - Use DATA_INGESTION instead
+  // Kept for backward compatibility during migration
   OPPORTUNITY_EVALUATION: 'opportunity-evaluation', 
+  
   ORCHESTRATOR_BATCH: 'orchestrator-batch', 
-  WORKFLOW_EXECUTION: 'workflow-execution', // 🚀 NUEVA: Para ejecución asíncrona de workflows
+  WORKFLOW_EXECUTION: 'workflow-execution',
   PROFILE_SYNC: 'profile-sync', 
 } as const;
 
@@ -76,7 +89,30 @@ const profileSyncQueueConfig: QueueOptions = {
 };
 
 /**
+ * 📥 Data Ingestion Queue Configuration (NEW - Palantir)
+ * High throughput, lightweight processing (only Gemini Flash)
+ */
+const dataIngestionQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.DATA_INGESTION),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.DATA_INGESTION).defaultJobOptions,
+    attempts: 3,
+    backoff: {
+      type: 'exponential',
+      delay: 2000, 
+    },
+    priority: JobPriority.NORMAL,
+    // Higher throughput - jobs complete faster without Claude
+    removeOnComplete: {
+      age: 12 * 3600, // 12 hours
+      count: 5000,    // Keep more because they're smaller
+    },
+  },
+};
+
+/**
  * AI Opportunity Evaluation Queue Configuration
+ * @deprecated Use dataIngestionQueueConfig instead
  */
 const opportunityQueueConfig: QueueOptions = {
   ...getBaseQueueConfig(QUEUE_NAMES.OPPORTUNITY_EVALUATION),
@@ -93,6 +129,7 @@ const opportunityQueueConfig: QueueOptions = {
 
 /**
  * 🧠 Orchestrator Batch Queue Configuration
+ * Pattern Discovery - triggered by batch threshold or schedule
  */
 const orchestratorBatchQueueConfig: QueueOptions = {
   ...getBaseQueueConfig(QUEUE_NAMES.ORCHESTRATOR_BATCH),
@@ -115,7 +152,7 @@ const workflowExecutionQueueConfig: QueueOptions = {
   ...getBaseQueueConfig(QUEUE_NAMES.WORKFLOW_EXECUTION),
   defaultJobOptions: {
     ...getBaseQueueConfig(QUEUE_NAMES.WORKFLOW_EXECUTION).defaultJobOptions,
-    attempts: 2, // Reintentos globales del workflow (los pasos tienen sus propios reintentos)
+    attempts: 2,
     backoff: {
       type: 'exponential',
       delay: 5000,
@@ -229,7 +266,8 @@ let gmailWebhooksQueue: Queue | null = null;
 let outlookWebhooksQueue: Queue | null = null;
 let metaWebhooksQueue: Queue | null = null;
 let persistenceQueue: Queue | null = null;
-let opportunityQueue: Queue | null = null;
+let dataIngestionQueue: Queue | null = null;
+let opportunityQueue: Queue | null = null; // deprecated
 let orchestratorBatchQueue: Queue | null = null;
 let workflowExecutionQueue: Queue | null = null;
 let profileSyncQueue: Queue | null = null;
@@ -249,15 +287,31 @@ export const getProfileSyncQueue = (): Queue => {
 };
 
 /**
+ * 📥 Get or create Data Ingestion Queue (NEW)
+ */
+export const getDataIngestionQueue = (): Queue => {
+  if (!dataIngestionQueue) {
+    dataIngestionQueue = new Queue(QUEUE_NAMES.DATA_INGESTION, dataIngestionQueueConfig);
+    dataIngestionQueue.on('error', (error) => {
+      queueLogger.error({ error: error.message, queue: QUEUE_NAMES.DATA_INGESTION }, 'Queue error');
+    });
+    queueLogger.info({ queue: QUEUE_NAMES.DATA_INGESTION }, 'Queue initialized (Palantir mode)');
+  }
+  return dataIngestionQueue;
+};
+
+/**
  * Get or create Opportunity Evaluation Queue
+ * @deprecated Use getDataIngestionQueue() instead
  */
 export const getOpportunityQueue = (): Queue => {
+  queueLogger.warn({ queue: QUEUE_NAMES.OPPORTUNITY_EVALUATION }, 'DEPRECATED: Use getDataIngestionQueue() instead');
   if (!opportunityQueue) {
     opportunityQueue = new Queue(QUEUE_NAMES.OPPORTUNITY_EVALUATION, opportunityQueueConfig);
     opportunityQueue.on('error', (error) => {
       queueLogger.error({ error: error.message, queue: QUEUE_NAMES.OPPORTUNITY_EVALUATION }, 'Queue error');
     });
-    queueLogger.info({ queue: QUEUE_NAMES.OPPORTUNITY_EVALUATION }, 'Queue initialized');
+    queueLogger.info({ queue: QUEUE_NAMES.OPPORTUNITY_EVALUATION }, 'Queue initialized (DEPRECATED)');
   }
   return opportunityQueue;
 };
@@ -386,7 +440,7 @@ export const getAllQueues = (): Queue[] => {
     getOutlookWebhooksQueue(),
     getMetaWebhooksQueue(),
     getPersistenceQueue(),
-    getOpportunityQueue(),
+    getDataIngestionQueue(),  // NEW
     getOrchestratorQueue(),
     getWorkflowExecutionQueue(),
     getProfileSyncQueue(),
@@ -404,6 +458,7 @@ export const closeAllQueues = async (): Promise<void> => {
     outlookWebhooksQueue,
     metaWebhooksQueue,
     persistenceQueue,
+    dataIngestionQueue,
     opportunityQueue,
     orchestratorBatchQueue,
     workflowExecutionQueue,
@@ -429,6 +484,7 @@ export const closeAllQueues = async (): Promise<void> => {
   outlookWebhooksQueue = null;
   metaWebhooksQueue = null;
   persistenceQueue = null;
+  dataIngestionQueue = null;
   opportunityQueue = null;
   orchestratorBatchQueue = null;
   workflowExecutionQueue = null;
@@ -459,6 +515,9 @@ export const getQueueMetrics = async (queueName: string): Promise<Record<string,
       break;
     case QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY:
       queue = getPersistenceQueue();
+      break;
+    case QUEUE_NAMES.DATA_INGESTION:
+      queue = getDataIngestionQueue();
       break;
     case QUEUE_NAMES.OPPORTUNITY_EVALUATION:
       queue = getOpportunityQueue();
@@ -501,6 +560,9 @@ export const pauseQueue = async (queueName: string): Promise<void> => {
   let queue: Queue;
 
   switch (queueName) {
+    case QUEUE_NAMES.DATA_INGESTION:
+      queue = getDataIngestionQueue();
+      break;
     case QUEUE_NAMES.OPPORTUNITY_EVALUATION:
       queue = getOpportunityQueue();
       break;
@@ -543,6 +605,9 @@ export const resumeQueue = async (queueName: string): Promise<void> => {
   let queue: Queue;
 
   switch (queueName) {
+    case QUEUE_NAMES.DATA_INGESTION:
+      queue = getDataIngestionQueue();
+      break;
     case QUEUE_NAMES.OPPORTUNITY_EVALUATION:
       queue = getOpportunityQueue();
       break;
@@ -588,6 +653,9 @@ export const cleanQueue = async (
   let queue: Queue;
 
   switch (queueName) {
+    case QUEUE_NAMES.DATA_INGESTION:
+      queue = getDataIngestionQueue();
+      break;
     case QUEUE_NAMES.OPPORTUNITY_EVALUATION:
       queue = getOpportunityQueue();
       break;
@@ -626,6 +694,59 @@ export const cleanQueue = async (
 
   queueLogger.info({ queue: queueName, grace }, 'Queue cleaned');
 };
+
+// ============================================
+// HELPER: Schedule periodic pattern discovery
+// ============================================
+
+/**
+ * Configura análisis periódico de patrones
+ * Útil para usuarios con poco volumen de datos
+ */
+export async function schedulePeriodicPatternDiscovery(
+  userId: string, 
+  intervalHours: number = 6
+): Promise<void> {
+  const queue = getOrchestratorQueue();
+  
+  await queue.add(
+    'scheduled-analysis',
+    { 
+      userId, 
+      triggerType: 'scheduled' 
+    },
+    {
+      jobId: `scheduled-${userId}`,
+      repeat: {
+        every: intervalHours * 60 * 60 * 1000,
+      },
+    }
+  );
+  
+  queueLogger.info({ userId, intervalHours }, 'Scheduled periodic pattern discovery');
+}
+
+/**
+ * Trigger manual de análisis de patrones
+ */
+export async function triggerPatternDiscovery(userId: string): Promise<string> {
+  const queue = getOrchestratorQueue();
+  
+  const job = await queue.add(
+    'manual-analysis',
+    { 
+      userId, 
+      triggerType: 'manual' 
+    },
+    {
+      jobId: `manual-${userId}-${Date.now()}`,
+    }
+  );
+  
+  queueLogger.info({ userId, jobId: job.id }, 'Manual pattern discovery triggered');
+  
+  return job.id || 'unknown';
+}
 
 // Graceful shutdown logic
 if (typeof process !== 'undefined') {

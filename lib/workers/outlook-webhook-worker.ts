@@ -1,14 +1,13 @@
-// lib/workers/outlook-webhook-worker.ts
 /**
- * Outlook Webhook Worker
- * Processes Outlook/Microsoft Graph webhook events from the queue.
- * Refactored to ensure ALL events are sent to the persistence queue.
- * Integrated with Opportunity Evaluator for AI-driven workflows (Engranaje).
+ * Outlook Webhook Worker - Palantir Edition
+ * 
+ * v2.0 - Migrated to DATA_INGESTION queue
+ * Philosophy: Everything passes through, value emerges from connections
  */
 
 import { Worker, Job, WorkerOptions } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
-import { QUEUE_NAMES, getPersistenceQueue, getOpportunityQueue } from '@/lib/queues/definitions'; 
+import { QUEUE_NAMES, getPersistenceQueue, getDataIngestionQueue } from '@/lib/queues/definitions'; 
 import { workerLogger, startTimer } from '@/lib/logger';
 import {
   checkAndMarkProcessed,
@@ -16,7 +15,6 @@ import {
 } from '@/lib/queues/idempotency';
 import { supabase } from '@/lib/token-db';
 import { getAccessTokenForService } from '@/lib/oauth/tokenService';
-import { classifyEmailValue } from '@/lib/outlook/classifyEmailValue';
 import { cleanHtmlForLLM } from '@/lib/utils/llm-cleaner';
 import {
   recordWebhookProcessed,
@@ -75,17 +73,27 @@ async function fetchEmailDetails(messageId: string, accessToken: string): Promis
 }
 
 /**
- * 🚀 TRIGGER DE INTELIGENCIA: Envía el Markdown al Evaluador
- * Usamos el internalUserId para vincular este evento al ecosistema del usuario.
+ * 🚀 TRIGGER DE INGESTA: Envía el contenido al Data Ingestion Worker
  */
-async function triggerAIAnalysis(internalUserId: string, table: string, id: string, content: string) {
-  await getOpportunityQueue().add('evaluate', {
+async function triggerDataIngestion(
+  internalUserId: string, 
+  table: string, 
+  id: string, 
+  content: string,
+  metadata?: Record<string, any>
+) {
+  await getDataIngestionQueue().add('ingest', {
     userId: internalUserId,
     sourceTable: table,
     sourceId: id,
     content: content,
+    metadata: {
+      ...metadata,
+      ingestion_source: 'outlook_webhook',
+      queued_at: new Date().toISOString(),
+    }
   });
-  workerLogger.info({ internalUserId, sourceId: id }, 'Sent to Opportunity Evaluator');
+  workerLogger.info({ internalUserId, sourceId: id }, '📥 Sent to Data Ingestion');
 }
 
 /**
@@ -114,23 +122,16 @@ async function processEmailNotification(
     const emailData = await fetchEmailDetails(messageId, accessToken);
     const subject = emailData.subject || '';
     const from = emailData.from?.emailAddress?.address || '';
+    const toRecipients = emailData.toRecipients?.map((r: any) => r.emailAddress?.address).join(', ') || '';
     const bodyPreview = emailData.bodyPreview || '';
     const rawBody = emailData.body?.content || bodyPreview;
 
     // 3. Limpieza de HTML a Markdown
     const cleanBody = cleanHtmlForLLM(rawBody);
 
-    // 4. Clasificación de Valor
-    let { classification, keywords } = await classifyEmailValue(subject, from, cleanBody);
-    if (classification === 'BANAL') {
-      // Corrección de tipo: Realizamos un cast a any para permitir la reasignación a 'GENERAL'
-      // ya que este valor se convertirá a String para la persistencia.
-      (classification as any) = 'GENERAL';
-    }
+    workerLogger.info({ userId, messageId, subject: subject.substring(0, 50) }, 'Email processed');
 
-    workerLogger.info({ userId, messageId, classification }, 'Email processed and ready for persistence');
-
-    // 5. ENCOLAR EN PERSISTENCIA
+    // 4. PERSISTENCIA (sin clasificación previa - Palantir no filtra)
     await getPersistenceQueue().add('persist', {
       table: 'outlook_processed_emails',
       record: {
@@ -139,17 +140,28 @@ async function processEmailNotification(
         subject,
         from_email: from,
         body_content: cleanBody,
-        classification: String(classification), 
-        keywords: keywords ? String(keywords) : 'None',
         processed_at: new Date().toISOString(),
+        metadata: {
+          to: toRecipients,
+          importance: emailData.importance,
+          has_attachments: emailData.hasAttachments,
+        }
       },
       upsertKeys: ['user_id', 'message_id'],
     });
 
-    // 🚀 6. DISPARO EL ENGRANAJE (MAGIA IA)
-    // Solo enviamos señales que no sean categorizadas como RUIDO absoluto en el futuro, 
-    // pero por ahora enviamos todo el contenido limpio para análisis.
-    await triggerAIAnalysis(userId, 'outlook_processed_emails', messageId, `Subject: ${subject}\n\n${cleanBody}`);
+    // 🚀 5. DATA INGESTION (Palantir): Todo pasa
+    await triggerDataIngestion(
+      userId, 
+      'outlook_processed_emails', 
+      messageId, 
+      `Subject: ${subject}\nFrom: ${from}\nTo: ${toRecipients}\n\n${cleanBody}`,
+      {
+        importance: emailData.importance,
+        has_attachments: emailData.hasAttachments,
+        conversation_id: emailData.conversationId,
+      }
+    );
 
   } catch (error: any) {
     if (error.message?.includes('404') || error.message?.includes('NotFound')) {
@@ -172,7 +184,7 @@ async function processCalendarNotification(
   const eventId = resourceData.id;
 
   try {
-    workerLogger.info({ userId, eventId, changeType }, 'Processing Calendar event persistence');
+    workerLogger.info({ userId, eventId, changeType }, 'Processing Calendar event');
 
     if (changeType === 'deleted') {
       await getPersistenceQueue().add('delete', {
@@ -182,16 +194,50 @@ async function processCalendarNotification(
       return;
     }
 
+    // Fetch event details
+    const response = await fetch(`${GRAPH_API_BASE_URL}/me/events/${eventId}`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+    });
+
+    if (!response.ok) {
+      throw new Error(`Failed to fetch event: ${response.status}`);
+    }
+
+    const eventData = await response.json();
+
     await getPersistenceQueue().add('persist', {
       table: 'outlook_calendar_events',
       record: {
         user_id: userId,
         event_id: eventId,
-        event_data: notification.resourceData,
+        subject: eventData.subject,
+        start_time: eventData.start?.dateTime,
+        end_time: eventData.end?.dateTime,
+        location: eventData.location?.displayName,
+        attendees: eventData.attendees?.map((a: any) => a.emailAddress?.address),
+        event_data: eventData,
         updated_at: new Date().toISOString(),
       },
       upsertKeys: ['user_id', 'event_id'],
     });
+
+    // 🚀 Calendar events son muy valiosos para el Knowledge Graph
+    const attendeeList = eventData.attendees?.map((a: any) => a.emailAddress?.name || a.emailAddress?.address).join(', ') || 'No attendees';
+    await triggerDataIngestion(
+      userId,
+      'outlook_calendar_events',
+      eventId,
+      `Calendar Event: ${eventData.subject}\nWhen: ${eventData.start?.dateTime} - ${eventData.end?.dateTime}\nLocation: ${eventData.location?.displayName || 'No location'}\nAttendees: ${attendeeList}`,
+      {
+        start_time: eventData.start?.dateTime,
+        end_time: eventData.end?.dateTime,
+        is_all_day: eventData.isAllDay,
+        response_status: eventData.responseStatus?.response,
+      }
+    );
 
   } catch (error) {
     workerLogger.error({ userId, eventId, error: String(error) }, 'Error processing calendar event');
@@ -223,7 +269,7 @@ async function processOutlookWebhook(job: Job<OutlookWebhookData>): Promise<void
       return;
     }
 
-    // 🔍 RESOLUCIÓN DE CONTEXTO: Obtenemos el internal user id
+    // Resolución de contexto
     const { data: subDataArray } = await supabase
       .from('outlook_subscriptions')
       .select('user_id')

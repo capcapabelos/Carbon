@@ -16,12 +16,19 @@ import { inferServiceName, inferAuthType } from './types';
 export interface CredentialField {
   name: string;
   displayName: string;
-  type: 'string' | 'password';
+  // Añadimos 'options' al tipo para que la comparación en la UI sea válida
+  type: 'string' | 'password' | 'options' | 'number' | 'boolean'; 
   required: boolean;
   placeholder?: string;
   description?: string;
   helpUrl?: string;
   default?: any;
+  // 🔥 PROPIEDADES CRÍTICAS AÑADIDAS:
+  typeOptions?: {
+    password?: boolean;
+    [key: string]: any;
+  };
+  options?: Array<{ label: string; value: string }>;
 }
 
 // ============================================================================
@@ -254,20 +261,14 @@ export class CredentialLoader {
     const credential = this.get(credentialName);
     if (!credential) return [];
 
-    // Recolectar campos propios y heredados
     const allProperties = this.collectPropertiesWithInheritance(credential);
 
     return allProperties
-      // Filtrar campos ocultos y campos condicionales
       .filter(prop => {
-        // Excluir campos hidden
         if (prop.type === 'hidden') return false;
-        
-        // Excluir campos con displayOptions.show (son condicionales)
         if (prop.displayOptions?.show && Object.keys(prop.displayOptions.show).length > 0) {
           return false;
         }
-        
         return true;
       })
       .map(prop => {
@@ -278,15 +279,24 @@ export class CredentialLoader {
           prop.name.toLowerCase().includes('password') ||
           prop.name.toLowerCase().includes('key');
 
+        // 🔥 Lógica de tipo mejorada para soportar selects (options)
+        let fieldType: CredentialField['type'] = isPassword ? 'password' : 'string';
+        if (prop.type === 'options') fieldType = 'options';
+        if (prop.type === 'boolean') fieldType = 'boolean';
+        if (prop.type === 'number') fieldType = 'number';
+
         return {
           name: prop.name,
           displayName: prop.displayName || prop.name,
-          type: isPassword ? 'password' : 'string',
+          type: fieldType,
           required: prop.required !== false && prop.default === undefined,
           placeholder: prop.placeholder,
           description: prop.description || prop.hint,
           helpUrl: credential.documentationUrl,
           default: prop.default,
+          // 🔥 PASAR LOS DATOS A LA UI:
+          typeOptions: prop.typeOptions,
+          options: prop.options, // Esto permite que los selects funcionen en CredentialModal
         } as CredentialField;
       });
   }

@@ -1,14 +1,13 @@
 /**
- * Slack Webhook Worker - Versión Final Optimizada
- * * Cambios realizados:
- * - Uso de tabla única 'api_connections' para resolución de contexto.
- * - Mapeo de slack_workspace_id para identificar al dueño (user_id).
- * - Integración con el sistema de persistencia y análisis de IA.
+ * Slack Webhook Worker - Palantir Edition
+ * 
+ * v2.0 - Migrated to DATA_INGESTION queue
+ * Philosophy: Everything passes through, value emerges from connections
  */
 
 import { Worker, Job, WorkerOptions } from 'bullmq';
 import { createRedisConnection } from '@/lib/queues/redis';
-import { QUEUE_NAMES, getPersistenceQueue, getOpportunityQueue } from '@/lib/queues/definitions';
+import { QUEUE_NAMES, getPersistenceQueue, getDataIngestionQueue } from '@/lib/queues/definitions';
 import { workerLogger, startTimer } from '@/lib/logger';
 import {
   checkAndMarkProcessed,
@@ -42,7 +41,7 @@ interface SlackWebhookData {
 }
 
 /**
- * Limpia el texto de Slack para que sea legible por el LLM (Markdown-ish).
+ * Limpia el texto de Slack para que sea legible por el LLM
  */
 function cleanSlackTextForLLM(text: string): string {
   if (!text) return '';
@@ -54,24 +53,36 @@ function cleanSlackTextForLLM(text: string): string {
 }
 
 /**
- * TRIGGER DE INTELIGENCIA: Envía el mensaje al Evaluador de Oportunidades.
+ * 🚀 TRIGGER DE INGESTA: Envía el contenido al Data Ingestion Worker
+ * Filosofía Palantir: TODO pasa, el valor emerge de las conexiones
  */
-async function triggerAIAnalysis(internalUserId: string, table: string, id: string, content: string) {
-  await getOpportunityQueue().add(
-    'evaluate', 
+async function triggerDataIngestion(
+  internalUserId: string, 
+  table: string, 
+  id: string, 
+  content: string,
+  metadata?: Record<string, any>
+) {
+  await getDataIngestionQueue().add(
+    'ingest', 
     {
       userId: internalUserId,
       sourceTable: table,
       sourceId: id,
       content: `### Mensaje de Slack\n${content}`,
+      metadata: {
+        ...metadata,
+        ingestion_source: 'slack_webhook',
+        queued_at: new Date().toISOString(),
+      }
     },
     { 
-      // 🚀 EVITA DUPLICADOS: Si Slack reintenta el webhook, BullMQ lo ignorará
-      jobId: `eval:${table}:${id}` 
+      jobId: `ingest:${table}:${id}` 
     }
   );
-  workerLogger.info({ internalUserId, sourceId: id }, 'Sent to Opportunity Evaluator');
+  workerLogger.info({ internalUserId, sourceId: id }, '📥 Sent to Data Ingestion');
 }
+
 /**
  * Lógica Principal del Worker
  */
@@ -104,7 +115,7 @@ async function processSlackWebhook(job: Job<SlackWebhookData>): Promise<void> {
       return;
     }
 
-    // 1. IDEMPOTENCIA: Evitar procesar mensajes repetidos
+    // 1. IDEMPOTENCIA
     const eventTimestamp = event.ts || event.event_ts || `${Date.now()}`;
     const idempotencyKey = generateSlackIdempotencyKey(eventType, eventId, teamId, eventTimestamp);
 
@@ -114,37 +125,25 @@ async function processSlackWebhook(job: Job<SlackWebhookData>): Promise<void> {
       return;
     }
 
-    // 2. RESOLUCIÓN DE DUEÑO: Buscamos en 'api_connections' usando el teamId
-  const { data: connections, error: dbError } = await supabase
+    // 2. RESOLUCIÓN DE DUEÑO
+    const { data: connections, error: dbError } = await supabase
       .from('api_connections')
       .select('user_id, access_token, slack_workspace_id')
       .eq('service_type', 'slack')
-      .eq('slack_workspace_id', teamId); // teamId es 'T09JZT5KN4X'
+      .eq('slack_workspace_id', teamId);
 
     if (dbError) {
       workerLogger.error({ teamId, error: dbError.message }, 'Database error during owner resolution');
       return;
     }
 
-    // Si la base de datos no devuelve nada, logueamos qué intentamos buscar
     if (!connections || connections.length === 0) {
-      workerLogger.error(
-        {
-          teamId,
-          searchedTable: 'api_connections',
-          searchedColumn: 'slack_workspace_id'
-        },
-        'No matching connection found. Verify that the slack_workspace_id column contains the correct Team ID.'
-      );
+      workerLogger.error({ teamId }, 'No matching connection found for Slack team');
       return;
     }
 
-    // Si hay más de uno, tomamos el primero pero avisamos
     if (connections.length > 1) {
-      workerLogger.warn(
-        { teamId, count: connections.length },
-        'Multiple connections found for this Slack team. Using the first one.'
-      );
+      workerLogger.warn({ teamId, count: connections.length }, 'Multiple connections found. Using first.');
     }
 
     const connectionData = connections[0];
@@ -205,13 +204,13 @@ async function handleMessageLikeEvents(
 ): Promise<void> {
   const { channel, user, text, ts, subtype } = event;
 
-  // Ignorar mensajes de bots para evitar bucles infinitos
+  // Ignorar mensajes de bots
   if (subtype === 'bot_message' || !user) return;
 
   const cleanText = cleanSlackTextForLLM(text);
   const table = type === 'app_mention' ? 'slack_mentions' : 'slack_messages';
 
-  // 1. ENCOLAR EN PERSISTENCIA (Base de datos final)
+  // 1. PERSISTENCIA
   await getPersistenceQueue().add('persist', {
     table: table,
     record: {
@@ -222,15 +221,25 @@ async function handleMessageLikeEvents(
       message_ts: ts,
       text: cleanText,
       raw_text: text || '',
-      // 🚀 CORRECCIÓN AQUÍ: Añadimos message_data que es requerida por la DB
       message_data: event, 
       created_at: new Date(parseFloat(ts) * 1000).toISOString(),
     },
     upsertKeys: ['team_id', 'channel_id', 'message_ts'],
   });
 
-  // 🚀 MEJORA DE IDEMPOTENCIA (Igual que en Gmail)
-  await triggerAIAnalysis(internalUserId, table, ts, cleanText);
+  // 🚀 2. DATA INGESTION (Palantir)
+  await triggerDataIngestion(
+    internalUserId, 
+    table, 
+    ts, 
+    cleanText,
+    {
+      channel_id: channel,
+      slack_user_id: user,
+      team_id: teamId,
+      event_type: type,
+    }
+  );
 
   if (type === 'app_mention' && botToken) {
     await respondToMention(channel, user, ts, botToken);
@@ -238,7 +247,7 @@ async function handleMessageLikeEvents(
 }
 
 /**
- * Envía una respuesta simple de "acuse de recibo" en Slack
+ * Respuesta de acuse de recibo en Slack
  */
 async function respondToMention(channel: string, user: string, ts: string, botToken: string): Promise<void> {
   try {
@@ -277,10 +286,24 @@ async function handleReactionAdded(event: any, teamId: string, internalUserId: s
     },
     upsertKeys: ['team_id', 'channel_id', 'message_ts', 'user_id', 'reaction'],
   });
+
+  // 🚀 Las reacciones también son data valiosa (sentiment signal)
+  await triggerDataIngestion(
+    internalUserId,
+    'slack_reactions',
+    `${event.item.ts}-${event.reaction}`,
+    `Reaction :${event.reaction}: added to message`,
+    {
+      channel_id: event.item.channel,
+      message_ts: event.item.ts,
+      reaction: event.reaction,
+      team_id: teamId,
+    }
+  );
 }
 
 /**
- * Configuración del Worker de BullMQ
+ * Configuración del Worker
  */
 const workerOptions: WorkerOptions = {
   connection: createRedisConnection(),
@@ -296,8 +319,6 @@ export const createSlackWebhookWorker = (): Worker => {
   });
 
   updateWorkerHealth('slack-webhook-worker', QUEUE_NAMES.SLACK_WEBHOOKS, true);
-  
-  // Puerto de métricas para Prometheus/Grafana
   startMetricsServer({ port: 9101, logger: workerLogger, integrationName: 'slack' });
   
   return worker;

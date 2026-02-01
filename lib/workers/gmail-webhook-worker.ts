@@ -2,15 +2,17 @@
  * Gmail Webhook Worker
  * Processes Gmail webhook events from the queue with:
  * - HTML to Markdown cleaning for LLM optimization
- * - 🚀 Opportunity Evaluation Trigger (Engranaje de Eventos)
+ * - 🚀 Data Ingestion Trigger (Palantir Philosophy)
  * - Correct schema mapping (message_id, thread_id)
  * - Retry logic & Idempotency (Global & Per-message)
  * - Anti-Stale Filter (Evita procesar mensajes antiguos)
+ * 
+ * v2.0 - Migrated to DATA_INGESTION queue
  */
 
 import { Worker, Job } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
-import { QUEUE_NAMES, getPersistenceQueue, getOpportunityQueue } from '@/lib/queues/definitions';
+import { QUEUE_NAMES, getPersistenceQueue, getDataIngestionQueue } from '@/lib/queues/definitions';
 import { workerLogger, startTimer } from '@/lib/logger';
 import {
   checkAndMarkProcessed,
@@ -77,63 +79,41 @@ function extractEmailBody(payload: any): string {
 }
 
 /**
- * Classify email value using AI/rules
+ * 🚀 TRIGGER DE INGESTA: Envía el contenido al Data Ingestion Worker
+ * Filosofía Palantir: TODO pasa, el valor emerge de las conexiones
  */
-async function classifyEmailValue(
-  subject: string,
-  from: string,
-  body: string,
-  importance: string
-): Promise<{ classification: string; keywords: string }> {
-  const subjectLower = subject.toLowerCase();
-  const fromLower = from.toLowerCase();
-  const noiseDomains = [
-    'idealista.com', 'temuemail.com', 'mail.mrfinan.com', 
-    'e.fiverr.com', 'e.cnfans.com', 'info@creditilia.es', 
-    'mail.kreditiweb.com', 'hsnstore.com'
-  ];
-
-  if (noiseDomains.some((domain) => fromLower.includes(domain))) {
-    return { classification: 'BANAL', keywords: 'known_promo_sender' };
-  }
-  if (subjectLower.includes('factura') || body.toLowerCase().includes('invoice')) {
-    return { classification: 'FACTURACION', keywords: 'invoice, payment' };
-  }
-  if (subjectLower.includes('propuesta') || importance === 'High') {
-    return { classification: 'VENTAS_ALTO_VALOR', keywords: 'proposal, high importance' };
-  }
-  if (subjectLower.includes('newsletter') || subjectLower.includes('promoción')) {
-    return { classification: 'BANAL', keywords: 'newsletter' };
-  }
-  return { classification: 'MISC', keywords: 'general' };
-}
-
-/**
- * 🚀 TRIGGER DE INTELIGENCIA: Envía el Markdown al Evaluador
- * Usamos el jobId único para evitar que BullMQ procese el mismo ID si ya está en cola.
- */
-async function triggerAIAnalysis(internalUserId: string, table: string, id: string, content: string) {
-  await getOpportunityQueue().add(
-    'evaluate', 
+async function triggerDataIngestion(
+  internalUserId: string, 
+  table: string, 
+  id: string, 
+  content: string,
+  metadata?: Record<string, any>
+) {
+  await getDataIngestionQueue().add(
+    'ingest', 
     {
       userId: internalUserId,
       sourceTable: table,
       sourceId: id,
       content: content,
+      metadata: {
+        ...metadata,
+        ingestion_source: 'gmail_webhook',
+        queued_at: new Date().toISOString(),
+      }
     },
     { 
-      // 🚀 CAPA DE SEGURIDAD 2: BullMQ descarta duplicados si el job ID ya existe
-      jobId: `eval:${table}:${id}`,
+      jobId: `ingest:${table}:${id}`,
       removeOnComplete: true,
       attempts: 3,
       backoff: { type: 'exponential', delay: 1000 }
     }
   );
-  workerLogger.info({ internalUserId, sourceId: id }, 'Sent to Opportunity Evaluator');
+  workerLogger.info({ internalUserId, sourceId: id }, '📥 Sent to Data Ingestion');
 }
 
 /**
- * Process a single Gmail message and enqueue for persistence + evaluation
+ * Process a single Gmail message and enqueue for persistence + ingestion
  */
 async function processSingleMessage(
   gmailClient: any,
@@ -147,8 +127,7 @@ async function processSingleMessage(
       format: 'full',
     });
 
-    // 🚀 MEJORA: Anti-Stale Filter
-    // Ignoramos correos de más de 24 horas para no re-procesar historial antiguo por error
+    // Anti-Stale Filter: Ignoramos correos de más de 24 horas
     const messageTimestamp = parseInt(messageDetails.data.internalDate);
     const oneDayAgo = Date.now() - (24 * 60 * 60 * 1000);
     if (messageTimestamp < oneDayAgo) {
@@ -162,28 +141,18 @@ async function processSingleMessage(
 
     const subject = getHeaderValue('Subject');
     const from = getHeaderValue('From');
+    const to = getHeaderValue('To');
+    const cc = getHeaderValue('Cc');
     const importance = getHeaderValue('Importance');
     const rawEmailBody = extractEmailBody(messageDetails.data.payload);
     const threadId = messageDetails.data.threadId;
 
-    // 🚀 MEJORA: Markdown limpio
+    // Markdown limpio
     const cleanBody = cleanHtmlForLLM(rawEmailBody);
 
-    const { classification, keywords } = await classifyEmailValue(
-      subject,
-      from,
-      cleanBody,
-      importance
-    );
+    workerLogger.info({ messageId, subject: subject.substring(0, 50) }, 'Gmail message processing');
 
-    if (classification === 'BANAL' || classification === 'SPAM') {
-      workerLogger.info({ classification, messageId }, 'Gmail message ignored');
-      return;
-    }
-
-    workerLogger.info({ classification, messageId }, 'Gmail high-value message detected');
-
-    // 1. PERSISTENCIA
+    // 1. PERSISTENCIA (sin clasificación previa - Palantir no filtra)
     await getPersistenceQueue().add('persist', {
       table: 'gmail_messages',
       record: {
@@ -194,8 +163,12 @@ async function processSingleMessage(
         subject: subject,
         sender: from,
         body_content: cleanBody,
-        classification: classification,
-        metadata: { keywords, importance, received_at: new Date().toISOString() },
+        metadata: { 
+          to, 
+          cc, 
+          importance, 
+          received_at: new Date(messageTimestamp).toISOString() 
+        },
       },
       upsertKeys: ['id'],
     });
@@ -211,8 +184,18 @@ async function processSingleMessage(
       upsertKeys: ['id'],
     });
 
-    // 🚀 2. DISPARO EL ENGRANAJE: El evaluador ahora lee el correo limpio vinculado al usuario
-    await triggerAIAnalysis(userId, 'gmail_messages', messageId, `Subject: ${subject}\n\n${cleanBody}`);
+    // 🚀 2. DATA INGESTION (Palantir): Todo pasa, entidades se extraen después
+    await triggerDataIngestion(
+      userId, 
+      'gmail_messages', 
+      messageId, 
+      `Subject: ${subject}\nFrom: ${from}\nTo: ${to}\n\n${cleanBody}`,
+      {
+        thread_id: threadId,
+        importance,
+        has_attachments: messageDetails.data.payload?.parts?.some((p: any) => p.filename) || false,
+      }
+    );
 
   } catch (error: any) {
     if (error.code === 404 || (error.response && error.response.status === 404)) {
@@ -238,7 +221,7 @@ async function processGmailWebhook(job: Job<GmailWebhookData>): Promise<void> {
 
     const { emailAddress, historyId } = job.data;
     
-    // Idempotencia de Webhook (Evita procesar la misma notificación de PubSub)
+    // Idempotencia de Webhook
     const idempotencyKey = generateGmailIdempotencyKey(emailAddress, historyId, undefined, job.data.receivedAt);
     const { isDuplicate: isWebhookDuplicate } = await checkAndMarkProcessed(idempotencyKey, 86400, { jobId: job.id });
 
@@ -268,7 +251,6 @@ async function processGmailWebhook(job: Job<GmailWebhookData>): Promise<void> {
     authClient.setCredentials({ access_token: accessToken });
     const gmail = google.gmail({ version: 'v1', auth: authClient });
 
-    // Consultamos el historial desde el último ID guardado
     const historyResponse = await gmail.users.history.list({
       userId: 'me',
       startHistoryId: lastCheckedHistoryId,
@@ -282,10 +264,8 @@ async function processGmailWebhook(job: Job<GmailWebhookData>): Promise<void> {
       const addedMessages = record.messagesAdded || [];
       for (const { message } of addedMessages) {
         if (message?.id) {
-          // 🚀 CAPA DE SEGURIDAD 1: Idempotencia por mensaje individual (Redis)
-          // Esto evita procesar el mismo mensaje si aparece en múltiples registros de historial
           const messageKey = `proc_msg:gmail:${message.id}`;
-          const { isDuplicate: isMessageDuplicate } = await checkAndMarkProcessed(messageKey, 3600); // Bloqueo por 1 hora
+          const { isDuplicate: isMessageDuplicate } = await checkAndMarkProcessed(messageKey, 3600);
 
           if (!isMessageDuplicate) {
             await processSingleMessage(gmail, message.id, userId);
@@ -298,7 +278,7 @@ async function processGmailWebhook(job: Job<GmailWebhookData>): Promise<void> {
       await job.updateProgress(Math.round(((history.indexOf(record) + 1) / history.length) * 100));
     }
 
-    // Actualizamos el historial más reciente para el siguiente webhook
+    // Actualizamos el historial
     const latestHistoryId = historyResponse.data.historyId || historyId;
     await getPersistenceQueue().add('persist', {
       table: 'gmail_watch_channels',

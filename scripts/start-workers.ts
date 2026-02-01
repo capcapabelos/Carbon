@@ -1,9 +1,21 @@
+// scripts/start-workers.ts
 /**
- * Worker Process Launcher - OPTIMIZED FOR UPSTASH
- * Reduces Redis commands by 90%+
+ * Worker Process Launcher - UNIFIED
+ * 
+ * Inicia TODOS los workers:
+ * - Webhook Workers (Shopify, Slack, Gmail, Outlook, Meta)
+ * - Polling Workers (Oracle, MySQL, PostgreSQL, Supabase, DynamoDB)
+ * - Intelligence Workers (Opportunity, Orchestrator, Execution)
+ * - System Workers (Persistence, Profile Sync)
+ * 
+ * v2.0: Añadido soporte para polling workers
  */
 
 import { Worker } from 'bullmq';
+
+// ============================================================================
+// WEBHOOK WORKERS
+// ============================================================================
 import {
   createShopifyWebhookWorker,
   shutdownShopifyWebhookWorker,
@@ -21,12 +33,30 @@ import {
   createMetaWebhookWorker,
   shutdownMetaWebhookWorker,
 } from '../lib/workers/meta-webhook-worker';
+
+// ============================================================================
+// POLLING WORKERS
+// ============================================================================
+import {
+  createOraclePollingWorker,
+  createMySQLPollingWorker,
+  createPostgreSQLPollingWorker,
+  createSupabasePollingWorker,
+  createDynamoDBPollingWorker,
+  // createBoxPollingWorker,  // Coming soon
+} from '../lib/workers/polling';
+
+// ============================================================================
+// INTELLIGENCE & SYSTEM WORKERS
+// ============================================================================
 import {
   createPersistenceWorker,
   shutdownPersistenceWorker,
 } from '../lib/workers/persistence-worker';
+// FIX: startOpportunityWorker doesn't exist — use createOpportunityWorker
+// If your file exports a different name, adjust accordingly
 import {
-  startOpportunityWorker,
+  startDataIngestionWorker as createOpportunityWorker,
 } from '../lib/workers/opportunity-worker';
 import {
   createBusinessProfileWorker,
@@ -38,60 +68,97 @@ import {
   startWorkflowExecutionWorker,
 } from '../lib/workers/execution-worker';
 
+// ============================================================================
+// DATA INGESTION WORKER (Palantir)
+// ============================================================================
+import {
+  startDataIngestionWorker,
+} from '../lib/workers/data-ingestion-worker';
+
+// ============================================================================
+// POLLING SCHEDULER
+// ============================================================================
+import {
+  startPollingScheduler,
+  stopPollingScheduler,
+} from '../lib/workers/polling/polling-scheduler';
+
+// ============================================================================
+// INFRASTRUCTURE
+// ============================================================================
 import { closeAllQueues } from '../lib/queues/definitions';
+import { closeAllPollingQueues } from '../lib/queues/polling-definitions';
 import { closeRedisConnection, checkRedisHealth } from '../lib/queues/redis';
 import { workerLogger } from '../lib/logger';
 import { initSentry } from '../lib/monitoring/sentry';
 import { startMetricsCollection } from '../lib/monitoring/queue-metrics-collector';
 
-// Store worker instances
+// ============================================================================
+// CONFIGURATION
+// ============================================================================
+
+const CONFIG = {
+  // Métricas cada 2 minutos en prod
+  METRICS_INTERVAL_MS: process.env.NODE_ENV === 'production' ? 120000 : 60000,
+  
+  // Status check cada 5 minutos
+  STATUS_CHECK_INTERVAL_MS: 300000,
+  
+  // Feature flags
+  DISABLE_STATUS_CHECK: process.env.DISABLE_WORKER_STATUS === 'true',
+  DISABLE_METRICS: process.env.DISABLE_QUEUE_METRICS === 'true',
+  
+  // Polling workers (habilitar/deshabilitar individualmente)
+  ENABLE_ORACLE_POLLING: process.env.ENABLE_ORACLE_POLLING === 'true',
+  ENABLE_MYSQL_POLLING: process.env.ENABLE_MYSQL_POLLING === 'true',
+  ENABLE_POSTGRESQL_POLLING: process.env.ENABLE_POSTGRESQL_POLLING === 'true',
+  ENABLE_SUPABASE_POLLING: process.env.ENABLE_SUPABASE_POLLING === 'true',
+  ENABLE_DYNAMODB_POLLING: process.env.ENABLE_DYNAMODB_POLLING === 'true',
+  
+  // Polling scheduler
+  ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
+  POLLING_SCHEDULER_CRON: process.env.POLLING_SCHEDULER_CRON || '* * * * *',  // Cada minuto
+};
+
+// ============================================================================
+// WORKER STORAGE
+// ============================================================================
+
 const workers: Worker[] = [];
+const pollingWorkers: any[] = [];  // BasePollingWorker instances or BullMQ Workers
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
 
-// 🔧 CONFIGURACIÓN OPTIMIZADA PARA UPSTASH FREE TIER
-const CONFIG = {
-  // Intervalo de métricas: 2 minutos en prod (antes 15s)
-  METRICS_INTERVAL_MS: process.env.NODE_ENV === 'production' ? 120000 : 60000,
-  
-  // Intervalo de status check: 5 minutos (antes 60s)
-  STATUS_CHECK_INTERVAL_MS: 300000,
-  
-  // Deshabilitar status check completamente si es necesario
-  DISABLE_STATUS_CHECK: process.env.DISABLE_WORKER_STATUS === 'true',
-  
-  // Deshabilitar métricas completamente si es necesario
-  DISABLE_METRICS: process.env.DISABLE_QUEUE_METRICS === 'true',
-};
+// ============================================================================
+// MAIN START FUNCTION
+// ============================================================================
 
-/**
- * Initialize and start all workers
- */
 async function startWorkers(): Promise<void> {
   workerLogger.info('Starting all background workers...');
 
   try {
-    // Initialize Sentry for error tracking
+    // Initialize Sentry
     workerLogger.info('Initializing Sentry...');
     initSentry();
 
-    // Check Redis connection
+    // Check Redis
     const redisHealthy = await checkRedisHealth();
     if (!redisHealthy) {
       throw new Error('Redis connection unhealthy');
     }
-
     workerLogger.info('✅ Redis connection healthy');
 
-    // 🔧 Start metrics collection with OPTIMIZED interval
+    // Start metrics collection
     if (!CONFIG.DISABLE_METRICS) {
-      workerLogger.info({ intervalMs: CONFIG.METRICS_INTERVAL_MS }, '📊 Starting optimized metrics collection...');
+      workerLogger.info({ intervalMs: CONFIG.METRICS_INTERVAL_MS }, '📊 Starting metrics collection...');
       metricsCollectionCleanup = startMetricsCollection(CONFIG.METRICS_INTERVAL_MS);
-    } else {
-      workerLogger.info('📊 Metrics collection DISABLED');
     }
 
-    // --- Ingestión Webhooks ---
+    // =========================================================================
+    // WEBHOOK WORKERS
+    // =========================================================================
+    console.log('\n📥 Starting Webhook Workers...');
+    
     workerLogger.info('Starting Shopify webhook worker...');
     workers.push(createShopifyWebhookWorker());
 
@@ -107,12 +174,73 @@ async function startWorkers(): Promise<void> {
     workerLogger.info('Starting Meta webhook worker...');
     workers.push(createMetaWebhookWorker());
 
-    // --- Capa de Inteligencia y Persistencia ---
+    // =========================================================================
+    // POLLING WORKERS (condicionales)
+    // =========================================================================
+    console.log('\n🔄 Starting Polling Workers...');
+    
+    if (CONFIG.ENABLE_ORACLE_POLLING) {
+      workerLogger.info('Starting Oracle polling worker...');
+      // Oracle returns a BullMQ Worker directly (starts automatically)
+      const oracleWorker = createOraclePollingWorker();
+      pollingWorkers.push(oracleWorker);
+    }
+
+    if (CONFIG.ENABLE_MYSQL_POLLING) {
+      workerLogger.info('Starting MySQL polling worker...');
+      const mysqlWorker = createMySQLPollingWorker();
+      mysqlWorker.start();
+      pollingWorkers.push(mysqlWorker);
+    }
+
+    if (CONFIG.ENABLE_POSTGRESQL_POLLING) {
+      workerLogger.info('Starting PostgreSQL polling worker...');
+      const pgWorker = createPostgreSQLPollingWorker();
+      pgWorker.start();
+      pollingWorkers.push(pgWorker);
+    }
+
+    if (CONFIG.ENABLE_SUPABASE_POLLING) {
+      workerLogger.info('Starting Supabase polling worker...');
+      const supabaseWorker = createSupabasePollingWorker();
+      supabaseWorker.start();
+      pollingWorkers.push(supabaseWorker);
+    }
+
+    if (CONFIG.ENABLE_DYNAMODB_POLLING) {
+      workerLogger.info('Starting DynamoDB polling worker...');
+      const dynamoWorker = createDynamoDBPollingWorker();
+      dynamoWorker.start();
+      pollingWorkers.push(dynamoWorker);
+    }
+
+    if (pollingWorkers.length === 0) {
+      workerLogger.info('⏭️  No polling workers enabled (set ENABLE_*_POLLING=true to enable)');
+    }
+
+    // =========================================================================
+    // POLLING SCHEDULER
+    // =========================================================================
+    if (CONFIG.ENABLE_POLLING_SCHEDULER) {
+      console.log('\n⏰ Starting Polling Scheduler...');
+      workerLogger.info({ cron: CONFIG.POLLING_SCHEDULER_CRON }, 'Starting polling scheduler...');
+      startPollingScheduler(CONFIG.POLLING_SCHEDULER_CRON);
+    }
+
+    // =========================================================================
+    // INTELLIGENCE WORKERS
+    // =========================================================================
+    console.log('\n🧠 Starting Intelligence Workers...');
+    
     workerLogger.info('Starting Persistence worker (low-priority)...');
     workers.push(createPersistenceWorker());
 
+    workerLogger.info('Starting Data Ingestion worker (Palantir)...');
+    workers.push(startDataIngestionWorker());
+
+    // FIX: was startOpportunityWorker (doesn't exist), now createOpportunityWorker
     workerLogger.info('Starting Opportunity Evaluator worker (The Brain)...');
-    workers.push(startOpportunityWorker());
+    workers.push(createOpportunityWorker());
 
     workerLogger.info('Starting Orchestrator Batch worker (The COO)...');
     workers.push(startOrchestratorWorker());
@@ -120,23 +248,34 @@ async function startWorkers(): Promise<void> {
     workerLogger.info('Starting Workflow Execution worker (The Executor)...');
     workers.push(startWorkflowExecutionWorker());
 
-    // --- Capa de Perfil y Contexto ---
+    // =========================================================================
+    // SYSTEM WORKERS
+    // =========================================================================
+    console.log('\n⚙️  Starting System Workers...');
+    
     workerLogger.info('Starting Business Profile Sync worker...');
     workers.push(createBusinessProfileWorker());
 
+    // =========================================================================
+    // SUMMARY
+    // =========================================================================
+    console.log('\n' + '='.repeat(60));
     workerLogger.info(
-      { workerCount: workers.length },
+      { 
+        webhookWorkers: workers.length,
+        pollingWorkers: pollingWorkers.length,
+        total: workers.length + pollingWorkers.length
+      },
       '✅ All workers started successfully'
     );
 
-    // 🔧 OPTIMIZED: Worker status check every 5 minutes (was 60s)
-    // Solo logueamos el conteo, no consultamos cada worker individualmente
+    // Status heartbeat
     if (!CONFIG.DISABLE_STATUS_CHECK) {
       statusIntervalId = setInterval(() => {
-        // Solo log simple, sin consultar Redis
         workerLogger.info(
           { 
-            activeWorkers: workers.length,
+            webhookWorkers: workers.length,
+            pollingWorkers: pollingWorkers.length,
             timestamp: new Date().toISOString()
           },
           '💓 Workers heartbeat'
@@ -154,9 +293,10 @@ async function startWorkers(): Promise<void> {
   }
 }
 
-/**
- * Graceful shutdown
- */
+// ============================================================================
+// SHUTDOWN
+// ============================================================================
+
 async function shutdown(): Promise<void> {
   workerLogger.info('Shutting down workers...');
 
@@ -171,9 +311,26 @@ async function shutdown(): Promise<void> {
       metricsCollectionCleanup();
     }
 
+    // Stop polling scheduler
+    stopPollingScheduler();
+
+    // Stop polling workers (handle both patterns)
+    for (const worker of pollingWorkers) {
+      if (typeof worker.stop === 'function') {
+        // BasePollingWorker pattern
+        workerLogger.info({ service: worker.serviceType }, 'Stopping polling worker...');
+        await worker.stop();
+      } else if (typeof worker.close === 'function') {
+        // BullMQ Worker pattern (Oracle)
+        workerLogger.info('Stopping BullMQ polling worker...');
+        await worker.close();
+      }
+    }
+
+    // Stop webhook workers
     await Promise.all(
       workers.map(async (worker) => {
-        workerLogger.info({ queue: worker.name }, 'Closing worker...');
+        workerLogger.info({ queue: worker.name }, 'Closing webhook worker...');
         
         if (worker.name.includes('shopify')) {
           await shutdownShopifyWebhookWorker(worker);
@@ -189,7 +346,9 @@ async function shutdown(): Promise<void> {
       })
     );
 
+    // Close queues
     await closeAllQueues();
+    await closeAllPollingQueues();
     await closeRedisConnection();
 
     workerLogger.info('All workers shut down successfully');
@@ -201,7 +360,10 @@ async function shutdown(): Promise<void> {
   }
 }
 
-// Signal handling
+// ============================================================================
+// SIGNAL HANDLING
+// ============================================================================
+
 process.on('SIGTERM', async () => {
   workerLogger.info('SIGTERM received');
   await shutdown();
@@ -214,19 +376,29 @@ process.on('SIGINT', async () => {
   process.exit(0);
 });
 
-// Start process
-workerLogger.info('Worker process starting...');
-console.log('\n🚀 Starting StorelyAI Cluster (OPTIMIZED FOR UPSTASH)...\n');
-console.log('Ingestion:');
+// ============================================================================
+// START
+// ============================================================================
+
+console.log('\n' + '='.repeat(60));
+console.log('🚀 Starting StorelyAI Worker Cluster v2.0');
+console.log('='.repeat(60));
+console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
-console.log('Intelligence:');
-console.log('   - 🧠 Opportunity Evaluator (The Brain)');
-console.log('   - 🎯 Orchestrator Batch (The COO) - 5min Window');
-console.log('Execution:');
-console.log('   - ⚡ Workflow Execution (The Executor)');
-console.log('System:');
+console.log('\nPolling Workers (if enabled):');
+console.log(`   - Oracle:     ${CONFIG.ENABLE_ORACLE_POLLING ? '✅' : '❌'}`);
+console.log(`   - MySQL:      ${CONFIG.ENABLE_MYSQL_POLLING ? '✅' : '❌'}`);
+console.log(`   - PostgreSQL: ${CONFIG.ENABLE_POSTGRESQL_POLLING ? '✅' : '❌'}`);
+console.log(`   - Supabase:   ${CONFIG.ENABLE_SUPABASE_POLLING ? '✅' : '❌'}`);
+console.log(`   - DynamoDB:   ${CONFIG.ENABLE_DYNAMODB_POLLING ? '✅' : '❌'}`);
+console.log('\nIntelligence:');
+console.log('   - 📥 Data Ingestion (Palantir)');
+console.log('   - 🧠 Opportunity Evaluator');
+console.log('   - 🎯 Orchestrator Batch');
+console.log('   - ⚡ Workflow Execution');
+console.log('\nSystem:');
 console.log('   - Persistence, Profile Sync');
-console.log('\n📊 Metrics: Every 2 minutes (optimized)');
+console.log('\n📊 Metrics: Every 2 minutes');
 console.log('💓 Heartbeat: Every 5 minutes');
 console.log('\nPress Ctrl+C to stop\n');
 

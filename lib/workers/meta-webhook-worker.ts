@@ -1,21 +1,19 @@
 /**
- * Meta (Facebook/Instagram) Webhook Worker
- * Processes Meta webhook events from the queue with:
- * - HTML/Text to Markdown cleaning for LLM optimization
- * - 🚀 Opportunity Evaluation Trigger (Engranaje de Eventos)
- * - Internal User Resolution for Cross-App mapping
- * - Unified persistence for Feed, Comments, and Messages
+ * Meta (Facebook/Instagram) Webhook Worker - Palantir Edition
+ * 
+ * v2.0 - Migrated to DATA_INGESTION queue
+ * Philosophy: Everything passes through, value emerges from connections
  */
 
 import { Worker, Job, WorkerOptions } from 'bullmq';
 import { createRedisConnection } from '@/lib/queues/redis';
-import { QUEUE_NAMES, getPersistenceQueue, getOpportunityQueue } from '@/lib/queues/definitions'; 
+import { QUEUE_NAMES, getPersistenceQueue, getDataIngestionQueue } from '@/lib/queues/definitions'; 
 import { workerLogger, startTimer } from '@/lib/logger';
 import {
   checkAndMarkProcessed,
   generateMetaIdempotencyKey,
 } from '@/lib/queues/idempotency';
-import { supabase } from '@/lib/token-db'; // Cliente para resolver el owner
+import { supabase } from '@/lib/token-db';
 import { cleanHtmlForLLM } from '@/lib/utils/llm-cleaner';
 import {
   recordWebhookProcessed,
@@ -37,13 +35,10 @@ import {
   addBreadcrumb,
 } from '@/lib/monitoring/sentry';
 
-/**
- * Meta webhook event data structure
- */
 interface MetaWebhookData {
   object: string; 
   entry: Array<{
-    id: string; // Page ID or Instagram Account ID
+    id: string;
     time: number; 
     changes?: Array<{
       field: string; 
@@ -56,29 +51,47 @@ interface MetaWebhookData {
 }
 
 /**
- * 🚀 MEJORA: Genera un contexto Markdown para que el Orquestador LLM 
- * entienda el origen social del evento.
+ * Genera un contexto Markdown para el LLM
  */
-function generateMetaMarkdown(source: 'FEED' | 'COMMENT' | 'MESSENGER', content: string, pageId: string): string {
+function generateMetaMarkdown(source: 'FEED' | 'COMMENT' | 'MESSENGER', content: string, pageId: string, extra?: Record<string, any>): string {
   const cleanContent = cleanHtmlForLLM(content);
-  return `### Evento Meta (${source})
+  let markdown = `### Evento Meta (${source})
 - **Page ID:** ${pageId}
 - **Contenido:** ${cleanContent}
 - **Fecha:** ${new Date().toLocaleString()}`;
+
+  if (extra?.from_name) {
+    markdown += `\n- **De:** ${extra.from_name}`;
+  }
+  if (extra?.post_id) {
+    markdown += `\n- **Post ID:** ${extra.post_id}`;
+  }
+  
+  return markdown;
 }
 
 /**
- * 🚀 TRIGGER DE INTELIGENCIA: Envía el evento de Meta al Evaluador
- * Vinculamos el internalUserId para que el "Cerebro" conecte los puntos.
+ * 🚀 TRIGGER DE INGESTA: Envía el contenido al Data Ingestion Worker
  */
-async function triggerAIAnalysis(internalUserId: string, table: string, id: string, content: string) {
-  await getOpportunityQueue().add('evaluate', {
+async function triggerDataIngestion(
+  internalUserId: string, 
+  table: string, 
+  id: string, 
+  content: string,
+  metadata?: Record<string, any>
+) {
+  await getDataIngestionQueue().add('ingest', {
     userId: internalUserId,
     sourceTable: table,
     sourceId: id,
     content: content,
+    metadata: {
+      ...metadata,
+      ingestion_source: 'meta_webhook',
+      queued_at: new Date().toISOString(),
+    }
   });
-  workerLogger.info({ internalUserId, sourceId: id }, 'Sent to Opportunity Evaluator');
+  workerLogger.info({ internalUserId, sourceId: id }, '📥 Sent to Data Ingestion');
 }
 
 /**
@@ -108,10 +121,8 @@ async function processMetaWebhook(job: Job<MetaWebhookData>): Promise<void> {
       return;
     }
 
-    // Procesamos cada entrada
     for (const item of entry) {
-      // 🔍 RESOLUCIÓN DE DUEÑO: Obtenemos el internal_user_id (UUID)
-      // Buscamos en la tabla donde guardas las páginas de Facebook / Cuentas de IG vinculadas
+      // Resolución de dueño
       const { data: metaData } = await supabase
         .from('meta_connected_pages')
         .select('user_id')
@@ -122,7 +133,7 @@ async function processMetaWebhook(job: Job<MetaWebhookData>): Promise<void> {
 
       if (!internalUserId) {
         workerLogger.error({ pageId: item.id }, 'Internal user context not found for Meta Page');
-        continue; // Saltamos a la siguiente entrada si no sabemos de quién es
+        continue;
       }
 
       await processMetaEntry(item, object, job.id || 'unknown', internalUserId);
@@ -134,7 +145,7 @@ async function processMetaWebhook(job: Job<MetaWebhookData>): Promise<void> {
     recordWebhookProcessed('meta', object, 'success', durationSeconds);
     jobsProcessedCounter.inc({ integration: 'meta', status: 'success' });
     
-    workerLogger.info({ jobId: job.id, duration: endTimer() }, 'Meta webhook processed successfully');
+    workerLogger.info({ jobId: job.id, duration: endTimer() }, 'Meta webhook processed');
   } catch (error) {
     const durationSeconds = (Date.now() - startTime) / 1000;
     recordWebhookProcessed('meta', job.data.object, 'failed', durationSeconds);
@@ -175,18 +186,19 @@ async function handleMetaChanges(changes: Array<any>, pageId: string, objectType
     const value = change.value;
 
     if (field === 'feed') {
-      // 🚀 CLAVE: Diferenciar si es un comentario o un post
       if (value.item === 'comment') {
-        workerLogger.info({ commentId: value.comment_id }, 'Processing COMMENT via feed field');
         await handleCommentEvent(value, pageId, internalUserId);
       } else if (value.item === 'post' || value.item === 'status') {
-        workerLogger.info({ postId: value.post_id }, 'Processing POST via feed field');
         await handleFeedEvent(value, pageId, internalUserId);
       } else {
-        workerLogger.debug({ item: value.item }, 'Other feed activity ignored');
+        // Palantir: otros tipos de feed también pueden ser valiosos
+        workerLogger.info({ item: value.item }, 'Processing other feed activity');
+        await handleGenericFeedEvent(value, pageId, internalUserId, value.item);
       }
     } else {
-      workerLogger.debug({ field }, 'Non-feed field ignored');
+      workerLogger.debug({ field }, 'Non-feed field - processing for data enrichment');
+      // Incluso campos no-feed pueden tener valor
+      await handleGenericFieldEvent(field, value, pageId, internalUserId);
     }
   }
 }
@@ -198,6 +210,13 @@ async function handleMetaMessaging(messaging: Array<any>, pageId: string, intern
   for (const event of messaging) {
     if (event.message) {
       await handleMessageEvent(event.message, event.sender?.id, pageId, event.timestamp, internalUserId);
+    }
+    // Palantir: otros eventos de messaging también son valiosos
+    if (event.delivery) {
+      await handleDeliveryEvent(event, pageId, internalUserId);
+    }
+    if (event.read) {
+      await handleReadEvent(event, pageId, internalUserId);
     }
   }
 }
@@ -218,13 +237,23 @@ async function handleFeedEvent(value: any, pageId: string, internalUserId: strin
       verb: value.verb,
       item: value.item,
       body_content: markdown,
-      message_data: value, // MEJORA: Evita errores de restricción NOT NULL
+      message_data: value,
       created_at: new Date().toISOString(),
     },
     upsertKeys: ['post_id'],
   });
 
-  await triggerAIAnalysis(internalUserId, 'meta_feed_events', postId, markdown);
+  await triggerDataIngestion(
+    internalUserId, 
+    'meta_feed_events', 
+    postId, 
+    markdown,
+    {
+      verb: value.verb,
+      item: value.item,
+      page_id: pageId,
+    }
+  );
 }
 
 /**
@@ -232,7 +261,10 @@ async function handleFeedEvent(value: any, pageId: string, internalUserId: strin
  */
 async function handleCommentEvent(value: any, pageId: string, internalUserId: string): Promise<void> {
   const commentId = value.comment_id;
-  const markdown = generateMetaMarkdown('COMMENT', value.message || '', pageId);
+  const markdown = generateMetaMarkdown('COMMENT', value.message || '', pageId, {
+    from_name: value.from?.name,
+    post_id: value.post_id,
+  });
 
   await getPersistenceQueue().add('persist', {
     table: 'meta_comment_events',
@@ -243,20 +275,31 @@ async function handleCommentEvent(value: any, pageId: string, internalUserId: st
       post_id: value.post_id,
       body_content: markdown,
       from_name: value.from?.name,
-      message_data: value, // MEJORA: Evita errores de restricción NOT NULL
+      message_data: value,
       created_at: new Date().toISOString(),
     },
     upsertKeys: ['comment_id'],
   });
 
-  await triggerAIAnalysis(internalUserId, 'meta_comment_events', commentId, markdown);
+  await triggerDataIngestion(
+    internalUserId, 
+    'meta_comment_events', 
+    commentId, 
+    markdown,
+    {
+      post_id: value.post_id,
+      from_name: value.from?.name,
+      from_id: value.from?.id,
+      verb: value.verb,
+    }
+  );
 }
 
 /**
  * Handler: Message Event (Messenger)
  */
 async function handleMessageEvent(message: any, senderId: string, pageId: string, timestamp: number, internalUserId: string): Promise<void> {
-  if (senderId === pageId) return;
+  if (senderId === pageId) return; // Ignorar mensajes propios
 
   const mid = message.mid;
   const markdown = generateMetaMarkdown('MESSENGER', message.text || '', pageId);
@@ -269,13 +312,104 @@ async function handleMessageEvent(message: any, senderId: string, pageId: string
       sender_id: senderId,
       message_id: mid,
       body_content: markdown,
-      message_data: message, // 🚀 FIX: Se añade este campo para cumplir con la restricción de Supabase
+      message_data: message,
       created_at: new Date(timestamp).toISOString(),
     },
     upsertKeys: ['message_id'],
   });
 
-  await triggerAIAnalysis(internalUserId, 'meta_messages', mid, markdown);
+  await triggerDataIngestion(
+    internalUserId, 
+    'meta_messages', 
+    mid, 
+    markdown,
+    {
+      sender_id: senderId,
+      has_attachments: message.attachments?.length > 0,
+      is_echo: message.is_echo || false,
+    }
+  );
+}
+
+/**
+ * Handler: Generic Feed Event (for Palantir completeness)
+ */
+async function handleGenericFeedEvent(value: any, pageId: string, internalUserId: string, itemType: string): Promise<void> {
+  const eventId = value.post_id || value.comment_id || `${pageId}-${Date.now()}`;
+  const markdown = `### Meta Feed Event (${itemType})
+- **Page ID:** ${pageId}
+- **Type:** ${itemType}
+- **Verb:** ${value.verb || 'unknown'}
+- **Fecha:** ${new Date().toLocaleString()}`;
+
+  await triggerDataIngestion(
+    internalUserId,
+    'meta_feed_events',
+    eventId,
+    markdown,
+    {
+      item_type: itemType,
+      verb: value.verb,
+    }
+  );
+}
+
+/**
+ * Handler: Generic Field Event
+ */
+async function handleGenericFieldEvent(field: string, value: any, pageId: string, internalUserId: string): Promise<void> {
+  const eventId = `${pageId}-${field}-${Date.now()}`;
+  const markdown = `### Meta Field Event
+- **Page ID:** ${pageId}
+- **Field:** ${field}
+- **Fecha:** ${new Date().toLocaleString()}`;
+
+  await triggerDataIngestion(
+    internalUserId,
+    'meta_field_events',
+    eventId,
+    markdown,
+    {
+      field,
+      value_summary: JSON.stringify(value).substring(0, 200),
+    }
+  );
+}
+
+/**
+ * Handler: Delivery Event
+ */
+async function handleDeliveryEvent(event: any, pageId: string, internalUserId: string): Promise<void> {
+  const eventId = `delivery-${event.delivery?.mids?.[0] || Date.now()}`;
+  
+  await triggerDataIngestion(
+    internalUserId,
+    'meta_delivery_events',
+    eventId,
+    `Message delivered to ${event.sender?.id}`,
+    {
+      watermark: event.delivery?.watermark,
+      mids: event.delivery?.mids,
+    }
+  );
+}
+
+/**
+ * Handler: Read Event
+ */
+async function handleReadEvent(event: any, pageId: string, internalUserId: string): Promise<void> {
+  const eventId = `read-${event.sender?.id}-${event.read?.watermark}`;
+  
+  await triggerDataIngestion(
+    internalUserId,
+    'meta_read_events',
+    eventId,
+    `Messages read by ${event.sender?.id}`,
+    {
+      watermark: event.read?.watermark,
+      sender_id: event.sender?.id,
+    }
+  );
 }
 
 const workerOptions: WorkerOptions = {
@@ -287,6 +421,7 @@ const workerOptions: WorkerOptions = {
 export const createMetaWebhookWorker = (): Worker => {
   const worker = new Worker(QUEUE_NAMES.META_WEBHOOKS, processMetaWebhook, workerOptions);
   startMetricsServer({ port: 9104, logger: workerLogger, integrationName: 'meta' });
+  workerLogger.info('Meta Webhook Worker started (Palantir mode)');
   return worker;
 };
 

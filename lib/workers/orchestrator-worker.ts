@@ -1,3 +1,12 @@
+/**
+ * Pattern Discovery Worker (Palantir Edition)
+ * 
+ * Triggered when:
+ * 1. Batch threshold reached (X signals acumulados)
+ * 2. Time-based (cada N horas, analizar lo que hay)
+ * 3. Manual trigger (usuario pide análisis)
+ */
+
 import { Worker, Job } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 import { QUEUE_NAMES } from '@/lib/queues/definitions';
@@ -7,47 +16,75 @@ import { updateWorkerHealth } from '@/lib/monitoring/metrics';
 
 interface OrchestratorJobData {
   userId: string;
+  signalCount?: number;
+  triggerType: 'batch_threshold' | 'scheduled' | 'manual' | 'realtime';
 }
 
-async function processOrchestration(job: Job<OrchestratorJobData>): Promise<void> {
-  const { userId } = job.data;
+async function processPatternDiscovery(job: Job<OrchestratorJobData>): Promise<void> {
+  const { userId, signalCount, triggerType } = job.data;
 
   try {
-    workerLogger.info({ userId, jobId: job.id }, "🧠 Batch window closed. Starting Orchestrator...");
+    workerLogger.info({ 
+      userId, 
+      jobId: job.id,
+      signalCount,
+      triggerType 
+    }, "🧠 [ORCHESTRATOR] Starting Pattern Discovery...");
     
-    // Ejecución de la lógica estratégica
-    const result = await askOrchestrator(userId);
+    const result = await askOrchestrator(userId, triggerType);
     
-    workerLogger.info({ userId, success: !!result }, "✅ Orchestration execution finished");
+    workerLogger.info({ 
+      userId, 
+      success: result.success,
+      patternsFound: result.patterns_found,
+      workflowsCreated: result.workflows_created
+    }, "✅ [ORCHESTRATOR] Pattern Discovery completed");
 
   } catch (error: any) {
-    workerLogger.error({ error: error.message, userId }, "❌ Error in Orchestrator Worker");
-    throw error; // Importante para que BullMQ gestione el reintento
+    workerLogger.error({ 
+      error: error.message, 
+      userId,
+      triggerType 
+    }, "❌ Error in Pattern Discovery Worker");
+    throw error;
   }
 }
 
 export function startOrchestratorWorker(): Worker {
-  workerLogger.info(`📡 Iniciando Worker para la cola: ${QUEUE_NAMES.ORCHESTRATOR_BATCH}`);
+  workerLogger.info(`📡 Starting Pattern Discovery Worker for queue: ${QUEUE_NAMES.ORCHESTRATOR_BATCH}`);
 
   const worker = new Worker(
     QUEUE_NAMES.ORCHESTRATOR_BATCH,
-    processOrchestration,
+    processPatternDiscovery,
     {
       connection: getRedisConnection(),
       concurrency: parseInt(process.env.ORCHESTRATOR_WORKER_CONCURRENCY || '2', 10),
-      // Esta opción ayuda a mover los jobs de delayed a waiting más rápido
       maxStalledCount: 1, 
     }
   );
 
-  // --- EVENTOS DE MONITOREO ---
+  // --- MONITORING EVENTS ---
   
   worker.on('active', (job) => {
-    workerLogger.info({ jobId: job.id }, "🚀 Job ha salido de DELAYED y ahora está ACTIVO");
+    workerLogger.info({ 
+      jobId: job.id,
+      triggerType: job.data.triggerType 
+    }, "🚀 Pattern Discovery job is now ACTIVE");
   });
 
   worker.on('completed', (job) => {
-    workerLogger.info({ jobId: job.id }, "🏁 Job completado con éxito");
+    workerLogger.info({ 
+      jobId: job.id,
+      userId: job.data.userId 
+    }, "🏁 Pattern Discovery job completed");
+  });
+
+  worker.on('failed', (job, err) => {
+    workerLogger.error({ 
+      jobId: job?.id,
+      error: err.message,
+      userId: job?.data?.userId
+    }, "❌ Pattern Discovery job failed");
   });
 
   worker.on('error', (err) => {

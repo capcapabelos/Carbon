@@ -1,10 +1,14 @@
 /**
- * @fileoverview Ask Orchestrator - Dynamic Tools Version
+ * @fileoverview Pattern Discovery Orchestrator (Palantir Philosophy)
  * 
- * FILOSOFÍA: El orquestador tiene TODAS las herramientas disponibles.
- * La validación de credenciales ocurre al EJECUTAR, no al diseñar.
+ * FILOSOFÍA: El valor está en las CONEXIONES, no en los eventos individuales.
  * 
- * Version: 6.1-unrestricted-tools
+ * Este orquestador no busca "oportunidades obvias", sino patrones emergentes
+ * en la masa de datos acumulados. Pequeños fragmentos de información que
+ * individualmente parecen irrelevantes pueden revelar insights críticos
+ * cuando se correlacionan.
+ * 
+ * Version: 7.0-palantir
  */
 
 import Anthropic from '@anthropic-ai/sdk';
@@ -17,7 +21,10 @@ import { ToolRepository, type ToolDefinition } from '@/lib/ai/tools';
 // CONFIGURATION
 // ============================================================================
 
-const BATCH_THRESHOLD = 5;
+const MINIMUM_SIGNALS_FOR_ANALYSIS = 10; // Necesitamos masa crítica para encontrar patrones
+const PATTERN_LOOKBACK_HOURS = 72;       // Ventana de tiempo para correlaciones
+const MAX_SIGNALS_PER_BATCH = 100;       // Límite para no saturar el contexto
+
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY || '',
 });
@@ -33,22 +40,14 @@ function getToolRepository(): ToolRepository {
 }
 
 // ============================================================================
-// TOOL LOADING (SIN FILTRO POR USUARIO)
+// TOOL LOADING
 // ============================================================================
 
-/**
- * Carga TODAS las herramientas activas de la base de datos.
- * NO filtra por integraciones del usuario.
- * La validación de credenciales ocurre al ejecutar, no al diseñar.
- */
 async function loadAllAvailableTools(): Promise<ToolDefinition[]> {
   const repo = getToolRepository();
   return repo.getActiveToolDefinitions();
 }
 
-/**
- * Formato simplificado para el prompt del LLM
- */
 function formatToolsForPrompt(tools: ToolDefinition[]): Array<{ 
   name: string; 
   description: string; 
@@ -62,12 +61,49 @@ function formatToolsForPrompt(tools: ToolDefinition[]): Array<{
 }
 
 // ============================================================================
+// DATA STRUCTURES
+// ============================================================================
+
+interface DataSignal {
+  id: string;
+  user_id: string;
+  source_table: string;
+  source_id: string;
+  category: string;
+  richness_score: number;
+  summary: string;
+  raw_intent?: string;
+  entities: {
+    people?: string[];
+    organizations?: string[];
+    amounts?: { value: number; currency: string }[];
+    dates?: string[];
+    locations?: string[];
+    products?: string[];
+    references?: string[];
+  };
+  raw_content: string;
+  created_at: string;
+  metadata?: Record<string, any>;
+}
+
+interface DiscoveredPattern {
+  pattern_type: 'RELATIONSHIP' | 'SEQUENCE' | 'ANOMALY' | 'OPPORTUNITY' | 'RISK' | 'TREND';
+  confidence: number;
+  title: string;
+  description: string;
+  evidence_signal_ids: string[];
+  suggested_workflow?: boolean;
+  priority: number;
+}
+
+// ============================================================================
 // MAIN ORCHESTRATOR FUNCTION
 // ============================================================================
 
-export async function askOrchestrator(userId: string) {
+export async function askOrchestrator(userId: string, triggerType?: string) {
   try {
-    workerLogger.info({ userId }, "🔍 [ORCHESTRATOR] Iniciando orquestador v6.1 (unrestricted tools)...");
+    workerLogger.info({ userId, triggerType }, "🔍 [ORCHESTRATOR] Iniciando Pattern Discovery v7.0...");
 
     // ========================================================================
     // 1. Contexto de Negocio
@@ -83,40 +119,61 @@ export async function askOrchestrator(userId: string) {
       workerLogger.warn({ profileError }, "⚠️ No se pudo obtener perfil, usando defaults");
     }
 
-    const userContext = `USER ROLE: ${profile?.core_identity || 'General Manager'}\nCURRENT FOCUS: ${profile?.active_context || 'Efficiency'}`;
+    const userContext = `USER ROLE: ${profile?.core_identity || 'General Manager'}\nCURRENT FOCUS: ${profile?.active_context || 'Growth & Efficiency'}`;
 
     // ========================================================================
-    // 2. Selección de Señales
+    // 2. Carga de Data Signals (ventana temporal)
     // ========================================================================
 
-    const { data: pendingSignals, count, error: fetchError } = await supabaseAdmin
-      .from('business_signals')
+    const lookbackDate = new Date(Date.now() - PATTERN_LOOKBACK_HOURS * 60 * 60 * 1000);
+
+    const { data: recentSignals, count, error: fetchError } = await supabaseAdmin
+      .from('data_signals')
       .select('*', { count: 'exact' })
       .eq('user_id', userId)
-      .eq('status', 'pending')
-      .order('signal_strength', { ascending: false });
+      .eq('status', 'indexed')
+      .gte('created_at', lookbackDate.toISOString())
+      .order('richness_score', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(MAX_SIGNALS_PER_BATCH);
 
     workerLogger.info({ 
       userId, 
-      count, 
-      hasData: !!pendingSignals
-    }, "📊 [ORCHESTRATOR] Señales recuperadas");
+      count,
+      lookbackHours: PATTERN_LOOKBACK_HOURS,
+      hasData: !!recentSignals
+    }, "📊 [ORCHESTRATOR] Data signals recuperadas");
 
     if (fetchError) {
-      workerLogger.error({ fetchError }, "❌ Error al obtener señales");
+      workerLogger.error({ fetchError }, "❌ Error al obtener data signals");
       return { success: false, error: fetchError.message };
     }
 
-    if (!pendingSignals || (count || 0) < BATCH_THRESHOLD) {
-      workerLogger.info({ count }, "⏸️ No hay suficientes señales para procesar");
-      return { has_workflow: false };
+    if (!recentSignals || (count || 0) < MINIMUM_SIGNALS_FOR_ANALYSIS) {
+      workerLogger.info({ 
+        count,
+        minimum: MINIMUM_SIGNALS_FOR_ANALYSIS 
+      }, "⏸️ Insuficiente masa de datos para análisis de patrones");
+      return { has_patterns: false, reason: 'insufficient_data' };
     }
 
     // ========================================================================
-    // 3. CARGA DE TODAS LAS HERRAMIENTAS (SIN FILTRO)
+    // 3. Pre-procesamiento: Extraer Entidades Únicas
     // ========================================================================
 
-    workerLogger.info({ userId }, "🔧 [ORCHESTRATOR] Cargando TODAS las herramientas disponibles...");
+    const entitySummary = extractEntitySummary(recentSignals as DataSignal[]);
+    
+    workerLogger.info({ 
+      userId,
+      uniquePeople: entitySummary.people.length,
+      uniqueOrgs: entitySummary.organizations.length,
+      totalAmounts: entitySummary.amounts.length,
+      categories: Object.keys(entitySummary.categoryDistribution)
+    }, "🔍 [ORCHESTRATOR] Resumen de entidades extraído");
+
+    // ========================================================================
+    // 4. CARGA DE HERRAMIENTAS
+    // ========================================================================
 
     const allTools = await loadAllAvailableTools();
     const toolsForPrompt = formatToolsForPrompt(allTools);
@@ -124,134 +181,131 @@ export async function askOrchestrator(userId: string) {
     workerLogger.info({ 
       userId, 
       totalTools: allTools.length,
-      categories: [...new Set(allTools.map(t => t.category))],
-    }, "✅ [ORCHESTRATOR] Herramientas cargadas (sin restricciones)");
+    }, "✅ [ORCHESTRATOR] Herramientas cargadas");
 
     // ========================================================================
-    // 4. Prompt de Clustering
+    // 5. Pattern Discovery (Claude como Pattern Recognition Engine)
     // ========================================================================
 
-    workerLogger.info({ userId, count }, "🛡️ [ORCHESTRATOR] Analizando patrones estratégicos...");
+    workerLogger.info({ userId, signalCount: count }, "🧠 [ORCHESTRATOR] Iniciando Pattern Discovery...");
 
-    const clusteringPrompt = `
-SYSTEM ROLE: Chief Strategy Officer (CSO) & Pattern Recognition Engine.
-CONTEXT: ${userContext}
+    const patternPrompt = buildPatternDiscoveryPrompt(
+      userContext,
+      recentSignals as DataSignal[],
+      entitySummary
+    );
 
-INPUT DATA: 
-A chaotic stream of ${count} business signals/events.
-${JSON.stringify(pendingSignals.map(s => ({ 
-  id: s.id, 
-  created: s.created_at, 
-  category: s.category, 
-  strength: s.signal_strength, 
-  content: s.payload 
-})))}
-
-OBJECTIVE:
-Do NOT simply list tasks. You must synthesize these signals into ONE or TWO cohesive high-level workflows based on HIDDEN PATTERNS.
-
-ANALYSIS PROTOCOL (Mental Steps):
-1. **Time & Sequence:** Are there related events happening in sequence?
-2. **Semantic Gravity:** Do multiple signals point to the same Project, Client, or Problem? Group them aggressively.
-3. **Noise Filtering:** If a signal does not fit the main narrative patterns, MARK IT AS 'ORPHAN'. Do not force it into a workflow.
-
-CLUSTERING RULES:
-- **AGGRESSIVE MERGING:** If Signal A is "Email from John" and Signal B is "File shared by John", that is ONE workflow: "Manage John's Interaction".
-- **IGNORE TRIVIALITY:** If a signal is weak (strength < 5) and isolated, mark as 'ORPHAN'.
-- **MAX CLUSTERS:** Produce maximum 2 clusters. We prefer ONE strong workflow over 5 weak ones.
-
-OUTPUT SCHEMA (JSON - MUST BE VALID JSON):
-{
-  "analysis_summary": "Brief text explaining the discovered pattern",
-  "clusters": [{
-    "status": "MATURE",
-    "priority": 3,
-    "workflow_title": "Strategic Title",
-    "strategic_intent": "Why is this workflow necessary?",
-    "consumed_signal_ids": ["uuid", "uuid"]
-  }],
-  "orphaned_signal_ids": ["uuid"]
-}
-
-CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NOT include \`\`\`json or \`\`\`. Just pure JSON starting with { and ending with }.
-`;
-
-    workerLogger.info({ userId }, "🤖 [ORCHESTRATOR] Llamando a Claude para clustering...");
-
-    const clusterMessage = await anthropic.messages.create({
+    const patternMessage = await anthropic.messages.create({
       model: 'claude-haiku-4-5-20251001',
-      max_tokens: 2048,
-      temperature: 0.1,
+      max_tokens: 4096,
+      temperature: 0.2, // Un poco más de creatividad para encontrar patrones no obvios
       messages: [{
         role: 'user',
-        content: clusteringPrompt
+        content: patternPrompt
       }]
     });
 
-    const clusterTextContent = clusterMessage.content.find(block => block.type === 'text');
-    const rawText = clusterTextContent?.type === 'text' ? clusterTextContent.text : '{}';
+    const patternTextContent = patternMessage.content.find(block => block.type === 'text');
+    const rawText = patternTextContent?.type === 'text' ? patternTextContent.text : '{}';
     
     const cleanText = rawText
       .replace(/```json\n?/g, '')
       .replace(/```\n?/g, '')
       .trim();
 
-    let clusterResponse;
+    let patternResponse;
     try {
-      clusterResponse = JSON.parse(cleanText);
+      patternResponse = JSON.parse(cleanText);
     } catch (parseError: any) {
       workerLogger.error({ 
         parseError: parseError.message, 
         cleanText: cleanText.substring(0, 500)
-      }, "❌ Error parseando JSON de clustering");
-      return { success: false, error: "JSON inválido en clustering" };
+      }, "❌ Error parseando JSON de pattern discovery");
+      return { success: false, error: "JSON inválido en pattern discovery" };
     }
 
     workerLogger.info({ 
       userId,
-      clustersCount: clusterResponse.clusters?.length || 0,
-      orphansCount: clusterResponse.orphaned_signal_ids?.length || 0
-    }, "🔍 [ORCHESTRATOR] Clusters detectados");
+      patternsFound: patternResponse.patterns?.length || 0,
+      insightsGenerated: patternResponse.insights?.length || 0
+    }, "🔍 [ORCHESTRATOR] Patrones descubiertos");
 
-    if (!clusterResponse.clusters || clusterResponse.clusters.length === 0) {
-      workerLogger.warn({ userId }, "⚠️ No se generaron clusters MATURE");
-      return { success: true, workflows_created: 0 };
+    // ========================================================================
+    // 6. Persistir Insights (incluso sin workflows)
+    // ========================================================================
+
+    if (patternResponse.insights && patternResponse.insights.length > 0) {
+      await persistInsights(userId, patternResponse.insights, recentSignals as DataSignal[]);
     }
 
     // ========================================================================
-    // 5. Creación de Workflows
+    // 7. Crear Workflows SOLO para patrones que los requieren
+    // ========================================================================
+
+    const actionablePatterns = (patternResponse.patterns || []).filter(
+      (p: DiscoveredPattern) => p.suggested_workflow && p.confidence >= 0.7
+    );
+
+    if (actionablePatterns.length === 0) {
+      workerLogger.info({ userId }, "📝 Patrones guardados pero ninguno requiere workflow inmediato");
+      
+      // Marcar señales como procesadas (pero no consumidas - pueden usarse de nuevo)
+      await markSignalsAsAnalyzed(recentSignals.map(s => s.id));
+      
+      return { 
+        success: true, 
+        patterns_found: patternResponse.patterns?.length || 0,
+        workflows_created: 0,
+        reason: 'no_actionable_patterns'
+      };
+    }
+
+    // ========================================================================
+    // 8. Diseño de Workflows para Patrones Accionables
     // ========================================================================
 
     let workflowsCreated = 0;
-    for (const cluster of clusterResponse.clusters) {
-      if (cluster.status === 'MATURE') {
-        const signalsForWf = pendingSignals.filter(s => 
-          cluster.consumed_signal_ids.includes(s.id)
-        );
+    
+    for (const pattern of actionablePatterns) {
+      const relevantSignals = (recentSignals as DataSignal[]).filter(
+        s => pattern.evidence_signal_ids.includes(s.id)
+      );
 
-        workerLogger.info({ 
-          userId,
-          clusterTitle: cluster.workflow_title,
-          signalsCount: signalsForWf.length 
-        }, "🔨 [ORCHESTRATOR] Procesando cluster...");
+      workerLogger.info({ 
+        userId,
+        patternTitle: pattern.title,
+        patternType: pattern.pattern_type,
+        evidenceCount: relevantSignals.length 
+      }, "🔨 [ORCHESTRATOR] Diseñando workflow para patrón...");
 
-        const created = await createWorkflow(
-          userId, 
-          cluster, 
-          signalsForWf, 
-          userContext,
-          toolsForPrompt
-        );
-        if (created) workflowsCreated++;
-      }
+      const created = await createWorkflowFromPattern(
+        userId, 
+        pattern, 
+        relevantSignals, 
+        userContext,
+        toolsForPrompt
+      );
+      
+      if (created) workflowsCreated++;
     }
+
+    // ========================================================================
+    // 9. Marcar señales procesadas
+    // ========================================================================
+
+    await markSignalsAsAnalyzed(recentSignals.map(s => s.id));
 
     workerLogger.info({ 
       userId, 
+      patternsFound: patternResponse.patterns?.length || 0,
       workflowsCreated 
-    }, "✅ [ORCHESTRATOR] Orquestación completada");
+    }, "✅ [ORCHESTRATOR] Pattern Discovery completado");
 
-    return { success: true, workflows_created: workflowsCreated };
+    return { 
+      success: true, 
+      patterns_found: patternResponse.patterns?.length || 0,
+      workflows_created: workflowsCreated 
+    };
 
   } catch (error: any) {
     workerLogger.error({ 
@@ -263,85 +317,285 @@ CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NO
 }
 
 // ============================================================================
-// CREATE WORKFLOW FUNCTION
+// HELPER FUNCTIONS
 // ============================================================================
 
-async function createWorkflow(
+/**
+ * Extrae un resumen de todas las entidades únicas en el batch
+ */
+function extractEntitySummary(signals: DataSignal[]) {
+  const people = new Set<string>();
+  const organizations = new Set<string>();
+  const locations = new Set<string>();
+  const products = new Set<string>();
+  const references = new Set<string>();
+  const amounts: { value: number; currency: string; signalId: string }[] = [];
+  const categoryDistribution: Record<string, number> = {};
+
+  for (const signal of signals) {
+    // Contar categorías
+    categoryDistribution[signal.category] = (categoryDistribution[signal.category] || 0) + 1;
+
+    // Agregar entidades
+    signal.entities.people?.forEach(p => people.add(p));
+    signal.entities.organizations?.forEach(o => organizations.add(o));
+    signal.entities.locations?.forEach(l => locations.add(l));
+    signal.entities.products?.forEach(p => products.add(p));
+    signal.entities.references?.forEach(r => references.add(r));
+    signal.entities.amounts?.forEach(a => amounts.push({ ...a, signalId: signal.id }));
+  }
+
+  return {
+    people: Array.from(people),
+    organizations: Array.from(organizations),
+    locations: Array.from(locations),
+    products: Array.from(products),
+    references: Array.from(references),
+    amounts,
+    categoryDistribution,
+    totalSignals: signals.length,
+    timeSpan: {
+      earliest: signals[signals.length - 1]?.created_at,
+      latest: signals[0]?.created_at
+    }
+  };
+}
+
+/**
+ * Construye el prompt para Pattern Discovery
+ */
+function buildPatternDiscoveryPrompt(
+  userContext: string,
+  signals: DataSignal[],
+  entitySummary: ReturnType<typeof extractEntitySummary>
+): string {
+  return `
+SYSTEM ROLE: Pattern Recognition & Intelligence Analyst (Palantir Philosophy)
+CONTEXT: ${userContext}
+
+YOUR MISSION:
+You are analyzing a stream of ${signals.length} data points collected over the last ${PATTERN_LOOKBACK_HOURS} hours.
+Your goal is NOT to filter for "important" events, but to DISCOVER HIDDEN PATTERNS and CONNECTIONS.
+
+Think like an intelligence analyst: small, seemingly trivial pieces of information often reveal 
+critical insights when correlated with other data.
+
+=== ENTITY OVERVIEW ===
+People mentioned: ${entitySummary.people.join(', ') || 'None'}
+Organizations: ${entitySummary.organizations.join(', ') || 'None'}
+Products/Services: ${entitySummary.products.join(', ') || 'None'}
+Locations: ${entitySummary.locations.join(', ') || 'None'}
+Reference IDs: ${entitySummary.references.join(', ') || 'None'}
+Financial activity: ${entitySummary.amounts.length} transactions/amounts detected
+Category distribution: ${JSON.stringify(entitySummary.categoryDistribution)}
+
+=== RAW DATA STREAM ===
+${JSON.stringify(signals.map(s => ({
+  id: s.id,
+  time: s.created_at,
+  source: s.source_table,
+  category: s.category,
+  richness: s.richness_score,
+  summary: s.summary,
+  intent: s.raw_intent,
+  entities: s.entities
+})), null, 2)}
+
+=== PATTERN DETECTION PROTOCOL ===
+
+Look for these types of patterns:
+
+1. **RELATIONSHIP patterns**: Same person/org appearing in multiple contexts
+   - Example: "John mentioned in email AND in calendar invite AND in Slack" = relationship worth tracking
+
+2. **SEQUENCE patterns**: Events that form a logical progression
+   - Example: "Quote sent → Follow-up call → Contract reference" = sales pipeline movement
+
+3. **ANOMALY patterns**: Unexpected combinations or deviations
+   - Example: "Unusual transaction amount" or "Message from unknown sender about known project"
+
+4. **OPPORTUNITY patterns**: Data suggesting potential business value
+   - Example: "Client mentioned expanding" + "Budget approval email" = expansion opportunity
+
+5. **RISK patterns**: Data suggesting potential problems
+   - Example: "Delayed payment" + "Complaint email" = at-risk client
+
+6. **TREND patterns**: Gradual changes over time
+   - Example: "Increasing message frequency from client" = engagement trend
+
+=== OUTPUT REQUIREMENTS ===
+
+Return JSON with this structure:
+{
+  "analysis_summary": "2-3 sentence overview of what you found in this data batch",
+  
+  "patterns": [
+    {
+      "pattern_type": "RELATIONSHIP" | "SEQUENCE" | "ANOMALY" | "OPPORTUNITY" | "RISK" | "TREND",
+      "confidence": 0.0-1.0,
+      "title": "Short descriptive title",
+      "description": "What this pattern reveals and why it matters",
+      "evidence_signal_ids": ["uuid1", "uuid2"],
+      "suggested_workflow": true/false,  // Does this need automated action?
+      "priority": 1-5  // 5 = critical, 1 = minor
+    }
+  ],
+  
+  "insights": [
+    {
+      "type": "observation" | "recommendation" | "question",
+      "content": "The insight text",
+      "related_entities": ["entity1", "entity2"]
+    }
+  ],
+  
+  "entity_graph_updates": [
+    {
+      "entity": "Person or Org name",
+      "relationship": "connected_to" | "works_at" | "mentioned_with" | "transacted_with",
+      "target": "Another entity",
+      "evidence_signal_id": "uuid"
+    }
+  ]
+}
+
+CRITICAL RULES:
+1. Find AT LEAST 2-3 patterns if there's sufficient data
+2. Don't force patterns - if the data is truly random, say so
+3. Prioritize CONNECTIONS between entities over individual events
+4. suggested_workflow = true ONLY for patterns that need immediate automated action
+5. Respond with ONLY raw JSON. No markdown code blocks.
+`;
+}
+
+/**
+ * Persiste insights descubiertos
+ */
+async function persistInsights(
   userId: string, 
-  cluster: any, 
-  signals: any[], 
+  insights: any[], 
+  signals: DataSignal[]
+) {
+  try {
+    const insightRecords = insights.map(insight => ({
+      user_id: userId,
+      type: insight.type,
+      content: insight.content,
+      related_entities: insight.related_entities || [],
+      source_signal_count: signals.length,
+      metadata: {
+        generated_at: new Date().toISOString(),
+        model_version: 'claude-haiku-4-palantir'
+      }
+    }));
+
+    const { error } = await supabaseAdmin
+      .from('discovered_insights')
+      .insert(insightRecords);
+
+    if (error) {
+      workerLogger.warn({ error }, "⚠️ Error persistiendo insights");
+    } else {
+      workerLogger.info({ count: insightRecords.length }, "💡 Insights persistidos");
+    }
+  } catch (e: any) {
+    workerLogger.warn({ error: e.message }, "⚠️ Error en persistInsights");
+  }
+}
+
+/**
+ * Marca señales como analizadas (pero no consumidas)
+ */
+async function markSignalsAsAnalyzed(signalIds: string[]) {
+  const { error } = await supabaseAdmin
+    .from('data_signals')
+    .update({ 
+      status: 'analyzed',
+      analyzed_at: new Date().toISOString()
+    })
+    .in('id', signalIds);
+
+  if (error) {
+    workerLogger.warn({ error }, "⚠️ Error marcando señales como analizadas");
+  }
+}
+
+/**
+ * Crea un workflow a partir de un patrón descubierto
+ */
+async function createWorkflowFromPattern(
+  userId: string, 
+  pattern: DiscoveredPattern, 
+  signals: DataSignal[], 
   userContext: string,
   availableTools: Array<{ name: string; description: string; parameters: unknown }>
 ): Promise<boolean> {
   try {
     workerLogger.info({ 
       userId,
-      clusterTitle: cluster.workflow_title,
+      patternTitle: pattern.title,
+      patternType: pattern.pattern_type,
       signalsCount: signals.length,
       availableToolsCount: availableTools.length
-    }, "🏗️ [ORCHESTRATOR] Iniciando creación de workflow...");
+    }, "🏗️ [ORCHESTRATOR] Diseñando workflow desde patrón...");
 
     if (signals.length === 0) {
-      workerLogger.warn({ userId }, "⚠️ No hay señales para este cluster");
+      workerLogger.warn({ userId }, "⚠️ No hay señales de evidencia para este patrón");
       return false;
     }
 
-    // ========================================================================
-    // PROMPT DE DISEÑO - TODAS LAS HERRAMIENTAS DISPONIBLES
-    // ========================================================================
-
     const designPrompt = `
-SYSTEM ROLE: Senior Operations Architect.
-PHILOSOPHY: "Minimum Effective Action". 
+SYSTEM ROLE: Automation Architect
 USER CONTEXT: ${userContext}
 
-GOAL: Resolve the workflow "${cluster.workflow_title}" using available tools.
-STRATEGIC INTENT: ${cluster.strategic_intent}
-EVIDENCE (SIGNALS): ${JSON.stringify(signals.map(s => s.payload))}
+DISCOVERED PATTERN:
+- Type: ${pattern.pattern_type}
+- Title: ${pattern.title}
+- Description: ${pattern.description}
+- Confidence: ${pattern.confidence}
+- Priority: ${pattern.priority}/5
 
-AVAILABLE TOOLS (FULL CATALOG - use any that fits the task):
+EVIDENCE DATA:
+${JSON.stringify(signals.map(s => ({
+  summary: s.summary,
+  intent: s.raw_intent,
+  entities: s.entities,
+  raw: s.raw_content?.substring(0, 300)
+})), null, 2)}
+
+AVAILABLE TOOLS:
 ${JSON.stringify(availableTools, null, 2)}
 
-IMPORTANT NOTES:
-- You have access to the COMPLETE tool catalog
-- Use whichever tools best solve the problem
-- The user will configure credentials later if needed
-- Don't worry about whether the user has connected these services yet
+TASK:
+Design a workflow that ACTS on this discovered pattern.
+The workflow should either:
+- Capitalize on an opportunity
+- Mitigate a risk
+- Strengthen a relationship
+- Complete a sequence
 
-STRATEGIC THINKING RULES:
-1. **NO BUSY WORK:** Do not use a tool just because a keyword matches. Every step must have clear business value.
-2. **VALUE ADD:** Every step must transform data or advance the state of the business.
-3. **PATTERN EXPLOITATION:** Use data from MULTIPLE signals to fill the arguments of a SINGLE tool when possible.
-4. **CREATIVITY:** If no tool fits perfectly, can you combine tools or use them in unconventional ways?
-5. **MISSING PARAMETERS:** If a required parameter cannot be inferred from the signals, use the placeholder "{{REQUIRES_INPUT}}" so the user can fill it later.
+RULES:
+1. Every step must have clear business value
+2. Use "{{REQUIRES_INPUT}}" for parameters that can't be inferred
+3. Keep workflows focused - 2-5 steps maximum
+4. Match the urgency of the workflow to the pattern priority
 
-OUTPUT SCHEMA REQUIREMENTS:
+OUTPUT (JSON only):
+{
+  "confidence_score": 1-10,
+  "workflow_rationale": "Why this workflow addresses the pattern",
+  "steps": [
+    {
+      "technical_action": "exact_tool_name",
+      "params": { "param1": "value1" },
+      "display_title": "Short title",
+      "human_description": "What this step does"
+    }
+  ]
+}
 
-You must return a JSON object with this structure:
-- "confidence_score": A number from 1-10 indicating how confident you are this workflow solves the problem
-- "steps": An array of step objects
-
-Each step object MUST have these 4 fields:
-- "technical_action": The exact name of the tool from the available tools list (case-sensitive, must match exactly)
-- "params": An object containing the parameters for that tool (use the parameter names defined in the tool's parameters)
-- "display_title": A short human-readable title for this step (e.g. what it does in 3-5 words)
-- "human_description": A brief explanation of what this step accomplishes and why it's necessary
-
-CRITICAL FIELD NAMING RULES:
-- The action field MUST be called "technical_action" (NOT "tool", NOT "action", NOT "function")
-- The parameters field MUST be called "params" (NOT "args", NOT "arguments", NOT "parameters")
-- All 4 fields (technical_action, params, display_title, human_description) are REQUIRED for each step
-
-PARAMETER VALUE RULES:
-- Extract real values from the signals whenever possible
-- If a required parameter cannot be determined from the signals, use the exact string "{{REQUIRES_INPUT}}"
-- Never invent workspace IDs, channel IDs, or other system identifiers - use "{{REQUIRES_INPUT}}" instead
-- Preserve actual data from signals (emails, names, dates, content) when available
-
-CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NOT include \`\`\`json or \`\`\`. Just pure JSON starting with { and ending with }.
+CRITICAL: Respond with ONLY raw JSON. No markdown.
 `;
-
-    workerLogger.info({ userId }, "🤖 [ORCHESTRATOR] Llamando a Claude para diseño...");
 
     const designMessage = await anthropic.messages.create({
       model: 'claude-haiku-4-5-20251001',
@@ -377,55 +631,28 @@ CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NO
       return false;
     }
 
-    workerLogger.info({ 
-      userId,
-      rawStepsCount: stepsData.steps.length 
-    }, "📋 [ORCHESTRATOR] Steps recibidos del LLM");
-
-    // ========================================================================
-    // NORMALIZACIÓN DE STEPS
-    // ========================================================================
-
+    // Normalizar steps
     const normalizedSteps = stepsData.steps.map((rawStep: any, idx: number) => {
       const normalized = normalizeStep(rawStep);
-      
-      workerLogger.info({ 
-        userId,
-        stepIndex: idx,
-        technical_action: normalized.technical_action,
-        paramsCount: Object.keys(normalized.params).length,
-        missingParamsCount: normalized.missing_params?.length || 0
-      }, "🔍 [ORCHESTRATOR] Step normalizado");
-      
       return normalized;
     });
 
-    workerLogger.info({ 
-      userId,
-      normalizedStepsCount: normalizedSteps.length
-    }, "✅ [ORCHESTRATOR] Todos los steps normalizados");
-
-    // ========================================================================
-    // INSERCIÓN DEL WORKFLOW
-    // El status es 'needs_configuration' - el usuario configurará credenciales después
-    // ========================================================================
-
+    // Insertar workflow
     const { data: wf, error: wfError } = await supabaseAdmin
       .from('proposed_workflows')
       .insert({
         user_id: userId,
-        title: cluster.workflow_title,
-        reasoning: cluster.strategic_intent,
+        title: pattern.title,
+        reasoning: `${pattern.description}\n\nWorkflow rationale: ${stepsData.workflow_rationale}`,
         steps: normalizedSteps,
-        strategic_priority: cluster.priority,
-        status: 'needs_configuration', // Usuario debe configurar credenciales
+        strategic_priority: pattern.priority,
+        status: 'needs_configuration',
         metadata: { 
-          logic_version: '6.1-unrestricted-tools',
+          logic_version: '7.0-palantir',
+          pattern_type: pattern.pattern_type,
+          pattern_confidence: pattern.confidence,
           signals_count: signals.length,
           confidence_score: stepsData.confidence_score,
-          original_format: 'claude-haiku-4',
-          normalized: true,
-          normalization_timestamp: new Date().toISOString(),
           tools_source: 'full_catalog',
           total_tools_available: availableTools.length,
         }
@@ -438,58 +665,28 @@ CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NO
       throw wfError;
     }
 
-    workerLogger.info({ 
-      userId,
-      workflowId: wf.id 
-    }, "💾 [ORCHESTRATOR] Workflow insertado");
-
-    // ========================================================================
-    // CREAR VÍNCULOS CON SEÑALES
-    // ========================================================================
-
+    // Vincular señales
     const links = signals.map(s => ({
       workflow_id: wf.id,
       signal_id: s.id
     }));
     
-    const { error: linkError } = await supabaseAdmin
-      .from('workflow_signal_links')
-      .insert(links);
+    await supabaseAdmin.from('workflow_signal_links').insert(links);
 
-    if (linkError) {
-      workerLogger.error({ linkError }, "⚠️ Error vinculando señales");
-    } else {
-      workerLogger.info({ 
-        userId,
-        linksCreated: links.length 
-      }, "🔗 [ORCHESTRATOR] Vínculos creados");
-    }
-
-    // ========================================================================
-    // MARCAR SEÑALES COMO CONSUMIDAS
-    // ========================================================================
-
-    const { error: updateError } = await supabaseAdmin
-      .from('business_signals')
+    // Marcar señales como consumidas (estas sí se usaron para un workflow)
+    await supabaseAdmin
+      .from('data_signals')
       .update({ 
         status: 'consumed', 
-        processed_at: new Date().toISOString() 
+        consumed_at: new Date().toISOString() 
       })
       .in('id', signals.map(s => s.id));
 
-    if (updateError) {
-      workerLogger.error({ updateError }, "⚠️ Error actualizando señales");
-    } else {
-      workerLogger.info({ 
-        userId,
-        signalsUpdated: signals.length 
-      }, "✅ [ORCHESTRATOR] Señales marcadas como consumidas");
-    }
-
     workerLogger.info({ 
       workflowId: wf.id,
-      title: wf.title 
-    }, "✅ [ORCHESTRATOR] Workflow completo y vínculos persistidos");
+      title: wf.title,
+      patternType: pattern.pattern_type
+    }, "✅ [ORCHESTRATOR] Workflow creado desde patrón");
 
     return true;
 
@@ -498,7 +695,7 @@ CRITICAL: Respond with ONLY raw JSON. Do NOT wrap in markdown code blocks. Do NO
       error: error.message,
       stack: error.stack,
       userId 
-    }, "❌ [ORCHESTRATOR] Error en createWorkflow");
+    }, "❌ [ORCHESTRATOR] Error en createWorkflowFromPattern");
     return false;
   }
 }

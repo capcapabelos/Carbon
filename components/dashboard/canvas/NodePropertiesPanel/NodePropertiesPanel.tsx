@@ -462,4 +462,4 @@ export function NodePropertiesPanel({
 }
 
 // 🔥 IMPORTANTE: Export default para que funcione la importación
-export default NodePropertiesPanel;
+export default NodePropertiesPanel; 

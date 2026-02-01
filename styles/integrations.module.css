@@ -439,3 +439,230 @@
   background-color: #9f7aea; /* Even lighter purple on hover in dark mode */
   box-shadow: 0 6px 18px rgba(128, 90, 213, 0.4);
 }
+
+/* Setup Fields Container */
+.setupFields {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.02);
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.darkMode .setupFields {
+  background: rgba(255, 255, 255, 0.02);
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+/* Individual Field */
+.setupField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.setupField label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #374151;
+}
+
+.darkMode .setupField label {
+  color: #d1d5db;
+}
+
+.required {
+  color: #ef4444;
+}
+
+.setupField input {
+  padding: 10px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  font-size: 14px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+  background: white;
+}
+
+.darkMode .setupField input {
+  background: #1f2937;
+  border-color: #374151;
+  color: #f3f4f6;
+}
+
+.setupField input:focus {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+}
+
+.setupField input::placeholder {
+  color: #9ca3af;
+}
+
+/* Checkbox Label */
+.checkboxLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.checkboxLabel input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+/* Setup Actions */
+.setupActions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.cancelButton {
+  padding: 8px 16px;
+  background: transparent;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  font-size: 14px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.cancelButton:hover {
+  background: #f3f4f6;
+}
+
+.darkMode .cancelButton {
+  border-color: #4b5563;
+  color: #d1d5db;
+}
+
+.darkMode .cancelButton:hover {
+  background: #374151;
+}
+
+/* No Fields Message */
+.noFieldsMessage {
+  font-size: 13px;
+  color: #6b7280;
+  text-align: center;
+  padding: 8px;
+}
+
+/* Error Banner */
+.errorBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  margin-bottom: 16px;
+}
+
+.errorBanner p {
+  color: #dc2626;
+  font-size: 14px;
+  margin: 0;
+}
+
+.errorBanner button {
+  background: none;
+  border: none;
+  color: #dc2626;
+  cursor: pointer;
+  font-size: 18px;
+  padding: 0;
+  line-height: 1;
+}
+
+.darkMode .errorBanner {
+  background: rgba(220, 38, 38, 0.1);
+  border-color: rgba(220, 38, 38, 0.2);
+}
+
+/* Success Banner */
+.successBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+  margin-bottom: 16px;
+}
+
+.successBanner p {
+  color: #16a34a;
+  font-size: 14px;
+  margin: 0;
+}
+
+.successBanner button {
+  background: none;
+  border: none;
+  color: #16a34a;
+  cursor: pointer;
+  font-size: 18px;
+  padding: 0;
+  line-height: 1;
+}
+
+.darkMode .successBanner {
+  background: rgba(22, 163, 74, 0.1);
+  border-color: rgba(22, 163, 74, 0.2);
+}
+
+/* Loading Container */
+.loadingContainer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 400px;
+  gap: 16px;
+}
+
+.loadingContainer p {
+  color: #6b7280;
+  font-size: 14px;
+}
+
+/* Type Badge */
+.typeBadge {
+  font-size: 11px;
+  color: #6b7280;
+  margin-top: 4px;
+}
+
+/* Input base */
+.input {
+  padding: 10px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  font-size: 14px;
+  width: 100%;
+  transition: border-color 0.15s;
+}
+
+.input:focus {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+}
+
+.darkMode .input {
+  background: #1f2937;
+  border-color: #374151;
+  color: #f3f4f6;
+}

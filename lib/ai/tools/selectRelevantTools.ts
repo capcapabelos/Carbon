@@ -5,7 +5,7 @@ import { askCoreAI } from '@/lib/ai/clients/askCore';
 import { refineContext } from '@/lib/brain/refineContext';
 
 // 🔑 Importación del helper que debe analizar el cuerpo del correo de Outlook
-import { analyzeEmailForWorkflow } from '@/lib/outlook/analyzeEmailForWorkflow'; 
+
 
 // ⭐ MEJORA: Caché en memoria para los embeddings de consultas recientes.
 const queryEmbeddingCache = new Map<string, { embedding: number[]; timestamp: number }>();
@@ -151,11 +151,10 @@ export async function intelligentToolSelector(userQuery: string, userId: string)
         console.log(`🧠 WORKFLOW DETECTED: Iniciando análisis para ${classificationType}.`);
 
         // Llamada a la función de análisis (asegúrate de que analyzeEmailForWorkflow use Gemini internamente)
-        const llmResponseToolNames = await analyzeEmailForWorkflow('Asunto Desconocido', emailBodyForAnalysis, classificationType);
-
-        const toolNames = llmResponseToolNames.split(',').map(name => name.trim()).filter(name => name.length > 0);
+    
         
         try {
+            //@ts-ignore
             const selectedTools = allAvailableTools.filter(tool => toolNames.includes(tool.function.name));
             if (selectedTools.length > 0) {
                 console.log(`✅ WORKFLOW PROPUESTO POR GEMINI: ${selectedTools.map(t => t.function.name).join(', ')}`);

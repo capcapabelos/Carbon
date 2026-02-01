@@ -1,186 +1,169 @@
+// app/api/integrations/status/all/route.ts
+/**
+ * Estado de TODAS las integraciones
+ * 
+ * Lee de DOS tablas:
+ * - api_connections → OAuth services (8)
+ * - user_credentials → Credential services (6 databases)
+ */
+
 import { NextResponse } from 'next/server';
-import { db, supabase } from '@/lib/token-db';
-import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken';
+import { createClient } from '@supabase/supabase-js';
 
-// --- MODIFICACIÓN 1: Lista DEFINITIVA de servicios (Slack AÑADIDO) ---
-const SERVICE_TYPES = [
-    'shopify',
-    'calendar',
-    'outlook',
-    'facebook', // ¡Representa Facebook e Instagram!
-    'gmail',
-    'drive',
-    'notion',
-    'slack', // 🆕 AÑADIDO: Integración con Slack
+// Supabase admin client
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!,
+);
+
+// ============================================================================
+// SERVICE DEFINITIONS
+// ============================================================================
+
+// OAuth services - api_connections
+const OAUTH_SERVICES = [
+  'shopify',
+  'calendar',
+  'outlook',
+  'facebook',
+  'gmail',
+  'drive',
+  'notion',
+  'slack',
 ];
-// -----------------------------------------------------------------------------------------
 
-export async function GET(request: Request) {
-    try {
-        const { searchParams } = new URL(request.url);
-        const userId = searchParams.get('userId');
+// Credential services - user_credentials
+const CREDENTIAL_SERVICES = [
+  'oracle',
+  'mysql',
+  'postgresql',
+  'supabase',
+  'sqlserver',
+  'dynamodb',
+];
 
-        if (!userId) {
-            return NextResponse.json(
-                { message: 'User ID is required' },
-                { status: 400 }
-            );
-        }
+const ALL_SERVICES = [...OAUTH_SERVICES, ...CREDENTIAL_SERVICES];
 
-        // Objeto para almacenar los estados de todas las integraciones, inicializado para garantizar todas las claves.
-        // Incluye las 8 claves actuales (7 existentes + slack).
-        const allIntegrationStatuses: { [key: string]: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string } } = {};
+// ============================================================================
+// TYPES
+// ============================================================================
 
-        // Inicializa todos los estados como 'disconnected' por defecto.
-        for (const serviceType of SERVICE_TYPES) {
-            allIntegrationStatuses[serviceType] = {
-                connected: 'disconnected',
-                lastUsed: null,
-                expiresAt: null
-            };
-        }
-
-        // Itera sobre cada tipo de servicio para obtener su estado desde Supabase.
-        for (const serviceType of SERVICE_TYPES) {
-
-            const { data, error } = await supabase
-                .from('api_connections')
-                .select('*')
-                .eq('user_id', userId)
-                .eq('service_type', serviceType)
-                .maybeSingle();
-
-            // Si hubo un error en la base de datos, lo registramos y pasamos al siguiente.
-            if (error) {
-                console.error(`Error fetching connection status for ${serviceType}:`, error);
-                allIntegrationStatuses[serviceType].connected = 'error';
-                allIntegrationStatuses[serviceType].error = error.message;
-                continue;
-            }
-
-            // Si no se encontraron datos, la conexión no existe (mantiene 'disconnected').
-            if (!data) {
-                continue;
-            }
-
-            const connectionData = data;
-            let expires_at = connectionData.expires_at ? new Date(connectionData.expires_at) : null;
-            let connection_status = connectionData.connection_status;
-
-            // --- Lógica de refresco de OAuth (Slack AÑADIDO) ---
-            // Define qué servicios requieren refresco de tokens (todos los OAuth).
-            const requiresOAuthRefresh = (
-                serviceType === 'calendar' ||
-                serviceType === 'gmail' ||
-                serviceType === 'drive' ||
-                serviceType === 'outlook' ||
-                serviceType === 'facebook' || // Ahora maneja ambas plataformas!
-                serviceType === 'slack' // 🆕 AÑADIDO: Slack requiere refresh
-            );
-
-            // Un token necesita refrescarse si:
-            // 1. Es un servicio OAuth.
-            // 2. Tiene un refresh_token guardado.
-            // 3. O bien no tiene fecha de expiración O expira en menos de 5 minutos O ya expiró.
-            const needsRefresh = requiresOAuthRefresh && connectionData.refresh_token &&
-                (!expires_at || (expires_at.getTime() - Date.now() < 5 * 60 * 1000) || (expires_at.getTime() < Date.now()));
-            // ----------------------------------------------------------------------
-
-            // Intenta refrescar si es necesario
-            if (needsRefresh) {
-                console.log(`[JIT Refresh] Intentando refrescar token de ${serviceType} para usuario ${userId}. Expira en: ${expires_at ? expires_at.toISOString() : 'N/A'}`);
-                try {
-                    const { accessToken, expiresAt } = await refreshAccessToken(serviceType, connectionData.refresh_token);
-
-                    if (accessToken && expiresAt) {
-                        // Refresco exitoso: actualizar Supabase
-                        const { error: updateError } = await db.collection('api_connections')
-                            .doc(`${userId}_${serviceType}`)
-                            .update({
-                                access_token: accessToken,
-                                expires_at: expiresAt.toISOString(),
-                                connection_status: 'connected',
-                                updated_at: new Date().toISOString(),
-                            });
-
-                        if (updateError) {
-                            console.error(`[JIT Refresh] Error al actualizar Supabase para ${serviceType}:`, updateError);
-                            connection_status = 'error';
-                        } else {
-                            expires_at = expiresAt;
-                            connection_status = 'connected';
-                            console.log(`[JIT Refresh] Token de ${serviceType} refrescado exitosamente para usuario ${userId}.`);
-                        }
-                    } else {
-                        // Fallo en el refresco: borrar credenciales y marcar como desconectado
-                        console.warn(`[JIT Refresh] Falló el refresco del token de ${serviceType}: refreshAccessToken devolvió token nulo/inválido.`);
-                        const { error: updateError } = await db.collection('api_connections')
-                            .doc(`${userId}_${serviceType}`)
-                            .update({
-                                access_token: null,
-                                expires_at: null,
-                                connection_status: 'disconnected',
-                                error: 'Refresh failed: no new access token received',
-                                updated_at: new Date().toISOString(),
-                            });
-                        connection_status = 'disconnected';
-                        if (updateError) console.error("Error al actualizar Supabase después de fallo de refresco:", updateError);
-                    }
-                } catch (refreshError: any) {
-                    // Error crítico en el proceso de refresco (ej. el refresh_token es inválido)
-                    const errorMessage = refreshError.message || String(refreshError);
-                    console.error(`[JIT Refresh] Error crítico al refrescar el token de ${serviceType}:`, errorMessage);
-
-                    const { error: updateError } = await db.collection('api_connections')
-                        .doc(`${userId}_${serviceType}`)
-                        .update({
-                            access_token: null,
-                            expires_at: null,
-                            connection_status: 'error',
-                            error: errorMessage,
-                            updated_at: new Date().toISOString(),
-                        });
-                    connection_status = 'error';
-                    if (updateError) console.error("Error al actualizar Supabase después de error crítico de refresco:", updateError);
-                }
-            }
-
-            // Determina el estado final para la respuesta (tras posible refresco).
-            const isExpired = expires_at && expires_at < new Date();
-            const connectedStatus = (connection_status === 'connected' && !isExpired);
-
-            allIntegrationStatuses[serviceType] = {
-                // Si expiró y no se pudo refrescar, el estado es 'pending' (requiere reconexión)
-                connected: isExpired ? 'pending' : (connectedStatus ? 'connected' : (connection_status || 'disconnected')),
-                lastUsed: connectionData.last_used_at ? new Date(connectionData.last_used_at).toISOString() : null,
-                expiresAt: expires_at?.toISOString() ?? null,
-                error: connectionData.error || null
-            };
-        }
-
-        // Devolver un objeto con el estado de todas las integraciones.
-        return NextResponse.json(allIntegrationStatuses);
-
-    } catch (error) {
-        console.error('Error general en el API /api/integrations/status/all:', error);
-        // En caso de error general en el try-catch, devolver todas como 'error'.
-        const errorStatuses: { [key: string]: { connected: string; lastUsed: string | null; expiresAt: string | null; error?: string } } = {};
-        for (const serviceType of SERVICE_TYPES) {
-            errorStatuses[serviceType] = {
-                connected: 'error',
-                lastUsed: null,
-                expiresAt: null,
-                error: 'Failed to fetch status due to server error'
-            };
-        }
-        return NextResponse.json(errorStatuses, { status: 500 });
-    }
+interface IntegrationStatusResponse {
+  connected: 'connected' | 'disconnected' | 'error' | 'pending';
+  lastUsed: string | null;
+  expiresAt: string | null;
+  error?: string | null;
+  credentialType?: string;
 }
 
-// Bloquea otros métodos para seguridad.
+// ============================================================================
+// ROUTE HANDLER
+// ============================================================================
+
+export async function GET(request: Request) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const userId = searchParams.get('userId');
+
+    if (!userId) {
+      return NextResponse.json(
+        { message: 'User ID is required' },
+        { status: 400 }
+      );
+    }
+
+    // Inicializar todos como disconnected
+    const allStatuses: Record<string, IntegrationStatusResponse> = {};
+    for (const service of ALL_SERVICES) {
+      allStatuses[service] = {
+        connected: 'disconnected',
+        lastUsed: null,
+        expiresAt: null,
+      };
+    }
+
+    // ================================================================
+    // 1. FETCH OAUTH SERVICES from api_connections
+    // ================================================================
+    const { data: oauthConnections, error: oauthError } = await supabase
+      .from('api_connections')
+      .select('*')
+      .eq('user_id', userId)
+      .in('service_type', OAUTH_SERVICES);
+
+    if (oauthError) {
+      console.error('[Status All] Error fetching OAuth connections:', oauthError);
+    }
+
+    // Procesar OAuth connections
+    for (const conn of oauthConnections || []) {
+      const serviceType = conn.service_type;
+      
+      if (!OAUTH_SERVICES.includes(serviceType)) continue;
+
+      const expires_at = conn.expires_at ? new Date(conn.expires_at) : null;
+      const connection_status = conn.connection_status;
+      const isExpired = expires_at && expires_at < new Date();
+      
+      allStatuses[serviceType] = {
+        connected: isExpired 
+          ? 'pending' 
+          : (connection_status === 'connected' ? 'connected' : 'disconnected'),
+        lastUsed: conn.last_used_at ? new Date(conn.last_used_at).toISOString() : null,
+        expiresAt: expires_at?.toISOString() ?? null,
+        error: conn.error || null,
+      };
+    }
+
+    // ================================================================
+    // 2. FETCH CREDENTIAL SERVICES from user_credentials
+    // ================================================================
+    const { data: credentials, error: credError } = await supabase
+      .from('user_credentials')
+      .select('*')
+      .eq('user_id', userId)
+      .in('service_type', CREDENTIAL_SERVICES);
+
+    if (credError) {
+      console.error('[Status All] Error fetching credentials:', credError);
+    }
+
+    // Procesar credentials
+    for (const cred of credentials || []) {
+      const serviceType = cred.service_type;
+      
+      if (!CREDENTIAL_SERVICES.includes(serviceType)) continue;
+
+      // Si tiene encrypted_data, está conectado
+      const hasCredentials = !!cred.encrypted_data;
+      
+      allStatuses[serviceType] = {
+        connected: hasCredentials ? 'connected' : 'disconnected',
+        lastUsed: cred.updated_at ? new Date(cred.updated_at).toISOString() : null,
+        expiresAt: null, // Las credenciales no expiran
+        credentialType: cred.credential_type,
+      };
+    }
+
+    return NextResponse.json(allStatuses);
+
+  } catch (error: any) {
+    console.error('[Status All] General error:', error);
+    
+    // Devolver todos como error
+    const errorStatuses: Record<string, IntegrationStatusResponse> = {};
+    for (const service of ALL_SERVICES) {
+      errorStatuses[service] = {
+        connected: 'error',
+        lastUsed: null,
+        expiresAt: null,
+        error: 'Server error',
+      };
+    }
+    return NextResponse.json(errorStatuses, { status: 500 });
+  }
+}
+
 export async function POST() {
-    return NextResponse.json(
-        { message: 'Method not allowed' },
-        { status: 405 }
-    );
+  return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
 }
