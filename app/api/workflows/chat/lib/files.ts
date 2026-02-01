@@ -1,6 +1,6 @@
 // app/api/chat/lib/files.ts
 // ============================================================
-// 📎 MÓDULO DE ARCHIVOS - Extracción de texto de adjuntos
+// 📎 MÓDULO DE ARCHIVOS - Extracción de texto de adjuntos.
 // ============================================================
 
 import * as XLSX from 'xlsx';

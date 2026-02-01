@@ -1,6 +1,6 @@
 // app/api/chat/lib/index.ts
 // ============================================================
-// 📦 EXPORTS CENTRALIZADOS PARA EL SISTEMA DE CHAT
+// 📦 EXPORTS CENTRALIZADOS PARA EL SISTEMA DE CHAT.
 // ============================================================
 
 // ------------------------------------------------------------

@@ -1,6 +1,6 @@
 // app/api/chat/lib/streaming.ts
 // ============================================================
-// 📡 MÓDULO DE STREAMING - Gemini + Redis pub/sub para workflows
+// 📡 MÓDULO DE STREAMING - Gemini + Redis pub/sub para workflows.
 // ============================================================
 
 import { getWorkflowExecutionQueue } from '@/lib/queues/definitions';

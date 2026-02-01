@@ -1,6 +1,6 @@
 // app/api/chat/lib/rag.ts
 // ============================================================
-// 🧠 MÓDULO RAG - Búsqueda en Base de Conocimiento (Brain)
+// 🧠 MÓDULO RAG - Búsqueda en Base de Conocimiento (Brain).
 // ============================================================
 
 import { searchRelevantChunks } from '@/lib/brain/searchRelevantChunks';

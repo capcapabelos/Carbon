@@ -1,6 +1,6 @@
 // app/api/chat/lib/types.ts
 // ============================================================
-// 📦 TIPOS CENTRALIZADOS PARA EL SISTEMA DE CHAT UNIFICADO
+// 📦 TIPOS CENTRALIZADOS PARA EL SISTEMA DE CHAT UNIFICADO.
 // ============================================================
 
 // ------------------------------------------------------------

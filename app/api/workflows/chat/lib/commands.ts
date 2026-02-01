@@ -1,6 +1,6 @@
 // app/api/chat/lib/commands.ts
 // ============================================================
-// ⚡ MÓDULO DE COMANDOS SLASH
+// ⚡ MÓDULO DE COMANDOS SLASH.
 // ============================================================
 
 import supabaseAdmin from '@/lib/db/client';

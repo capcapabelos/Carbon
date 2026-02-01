@@ -1,6 +1,6 @@
 // app/api/chat/lib/history.ts
 // ============================================================
-// 📜 MÓDULO DE HISTORIAL - Gestión y compresión de mensajes
+// 📜 MÓDULO DE HISTORIAL - Gestión y compresión de mensajes.
 // ============================================================
 
 import type { ChatMessage, ContentPart } from './types';
