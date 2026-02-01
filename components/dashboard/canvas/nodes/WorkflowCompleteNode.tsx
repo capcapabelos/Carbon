@@ -1,8 +1,7 @@
 // components/dashboard/canvas/nodes/WorkflowCompleteNode.tsx
-// 🔥 v4.3: Fix para múltiples workflows con bloqueo local
-// - Usa ref local para prevenir race conditions
-// - Mejor logging para debug
-// - Verifica workflowId antes de cada operación
+// 🔥 v4.4: Convertido a TRIGGER - spawns al inicio del workflow
+// - Handle cambiado a source/right para conectar hacia adelante
+// - Textos ajustados para semántica de "inicio"
 
 'use client';
 
@@ -60,6 +59,10 @@ function WorkflowCompleteNode({ data, selected, id }: NodeProps<WorkflowComplete
   // 🔥 BLOQUEO LOCAL para prevenir doble ejecución
   const isProcessingRef = useRef(false);
   
+  // 🔥 DETECCIÓN DE CLIC VS DRAG
+  const pointerStartPos = useRef<{ x: number; y: number } | null>(null);
+  const isDragging = useRef(false);
+  
   // 🔥 Estados derivados - SOLO para este workflow específico
   const isProcessing = processingWorkflowId === data.workflowId;
   const isCompleted = data.isCompleted || localCompleted;
@@ -73,10 +76,39 @@ function WorkflowCompleteNode({ data, selected, id }: NodeProps<WorkflowComplete
     return 'idle';
   }, [isProcessing, isCompleted, hasErrors]);
 
-  // 🔥 CLICK HANDLER con bloqueo local
-  const handleClick = useCallback(async (e: React.PointerEvent) => {
+  // 🔥 POINTER DOWN - Solo captura posición inicial, NO ejecuta
+  const handlePointerDown = useCallback((e: React.PointerEvent) => {
+    pointerStartPos.current = { x: e.clientX, y: e.clientY };
+    isDragging.current = false;
+  }, []);
+
+  // 🔥 POINTER MOVE - Detecta si es drag
+  const handlePointerMove = useCallback((e: React.PointerEvent) => {
+    if (!pointerStartPos.current) return;
+    
+    const dx = Math.abs(e.clientX - pointerStartPos.current.x);
+    const dy = Math.abs(e.clientY - pointerStartPos.current.y);
+    
+    // Si se movió más de 5px, es un drag
+    if (dx > 5 || dy > 5) {
+      isDragging.current = true;
+    }
+  }, []);
+
+  // 🔥 CLICK HANDLER - Solo ejecuta si NO fue drag
+  const handleClick = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation();
-    e.preventDefault();
+    
+    // 🔥 Si fue un drag, ignorar
+    if (isDragging.current) {
+      console.log(`[WCN ${id}] Was dragging, ignoring click`);
+      pointerStartPos.current = null;
+      isDragging.current = false;
+      return;
+    }
+    
+    pointerStartPos.current = null;
+    isDragging.current = false;
     
     // 🔥 BLOQUEO LOCAL - prevenir doble ejecución en este nodo
     if (isProcessingRef.current) {
@@ -177,11 +209,12 @@ function WorkflowCompleteNode({ data, selected, id }: NodeProps<WorkflowComplete
   ]);
 
   // Retry handler
-  const handleRetry = useCallback((e: React.PointerEvent | React.MouseEvent) => {
+  const handleRetry = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
+    isDragging.current = false;  // Reset drag state
     setLocalErrors([]);
     clearErrors(data.workflowId);
-    handleClick(e as React.PointerEvent);
+    handleClick(e);
   }, [handleClick, clearErrors, data.workflowId]);
 
   return (
@@ -196,17 +229,19 @@ function WorkflowCompleteNode({ data, selected, id }: NodeProps<WorkflowComplete
       data-node-state={nodeState}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
-      onPointerDown={handleClick}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onClick={handleClick}
       initial={{ scale: 0.8, opacity: 0 }}
       animate={{ scale: 1, opacity: 1 }}
       transition={{ type: 'spring', damping: 20, stiffness: 300 }}
       style={{ cursor: isProcessing ? 'wait' : 'pointer' }}
     >
-      {/* Input Handle */}
+      {/* 🔥 Output Handle - TRIGGER: spawns al inicio, conecta hacia la derecha */}
       <Handle
-        type="target"
-        position={Position.Left}
-        id="inputs/main/0"
+        type="source"
+        position={Position.Right}
+        id="outputs/main/0"
         className={styles.handle}
       />
 
@@ -237,7 +272,7 @@ function WorkflowCompleteNode({ data, selected, id }: NodeProps<WorkflowComplete
                 ? 'Validando...' 
                 : hasErrors
                   ? 'Errores encontrados'
-                  : 'Finalizar Configuración'
+                  : 'Iniciar Workflow'
             }
           </h3>
           <p className={styles.subtitle}>

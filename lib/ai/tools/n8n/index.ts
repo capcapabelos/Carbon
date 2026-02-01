@@ -15,16 +15,10 @@ export {
   NodeDefinitionRegistry,
   CredentialRegistry,
   credentialLoader,
-  triggerNodes,
-  actionNodes,
-  transformNodes,
-  aiNodes,
 } from './registry';
 
 export type {
-  NodeCategory,
   PaletteNode,
-  PaletteGroup,
   SearchOptions,
 } from './registry';
 

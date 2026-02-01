@@ -1,10 +1,11 @@
-// lib/nodes/credentials/testers/shopify.tester.ts
 // Tester de credenciales para Shopify
 
 import { BaseTester, type TestResult } from './base';
 
 class ShopifyTester extends BaseTester {
   service = 'shopify';
+  // SOLUCIÓN TS2515
+  supportedTypes = ['shopifyAccessTokenApi', 'accessToken', 'shopifyApi', 'apiKey', 'shopifyOAuth2Api', 'oauth2', 'oAuth2'];
   
   async test(credentialType: string, credentials: Record<string, any>): Promise<TestResult> {
     try {
@@ -33,21 +34,13 @@ class ShopifyTester extends BaseTester {
   private async testAccessToken(credentials: Record<string, any>): Promise<TestResult> {
     const { shopSubdomain, accessToken } = credentials;
     
-    if (!shopSubdomain) {
-      return { success: false, error: 'Shop Subdomain is required' };
-    }
+    if (!shopSubdomain) return { success: false, error: 'Shop Subdomain is required' };
+    if (!accessToken) return { success: false, error: 'Access Token is required' };
     
-    if (!accessToken) {
-      return { success: false, error: 'Access Token is required' };
-    }
-    
-    // Test con el endpoint de shop
     const response = await fetch(
       `https://${shopSubdomain}.myshopify.com/admin/api/2024-07/shop.json`,
       {
-        headers: {
-          'X-Shopify-Access-Token': accessToken,
-        },
+        headers: { 'X-Shopify-Access-Token': accessToken },
       }
     );
     
@@ -63,30 +56,27 @@ class ShopifyTester extends BaseTester {
     
     return {
       success: true,
-      message: `Connected to: ${data.shop?.name || shopSubdomain}`,
+      // SOLUCIÓN TS2353: 'message' movido a 'data'
+      data: {
+        message: `Connected to: ${data.shop?.name || shopSubdomain}`,
+        shopName: data.shop?.name,
+        domain: data.shop?.domain,
+      },
     };
   }
   
   private async testApiKey(credentials: Record<string, any>): Promise<TestResult> {
     const { shopSubdomain, apiKey, password } = credentials;
     
-    if (!shopSubdomain) {
-      return { success: false, error: 'Shop Subdomain is required' };
-    }
+    if (!shopSubdomain) return { success: false, error: 'Shop Subdomain is required' };
+    if (!apiKey || !password) return { success: false, error: 'API Key and Password are required' };
     
-    if (!apiKey || !password) {
-      return { success: false, error: 'API Key and Password are required' };
-    }
-    
-    // Test con Basic Auth
-    const auth = Buffer.from(`${apiKey}:${password}`).toString('base64');
+    const auth = btoa(`${apiKey}:${password}`);
     
     const response = await fetch(
       `https://${shopSubdomain}.myshopify.com/admin/api/2024-07/shop.json`,
       {
-        headers: {
-          'Authorization': `Basic ${auth}`,
-        },
+        headers: { 'Authorization': `Basic ${auth}` },
       }
     );
     
@@ -102,29 +92,27 @@ class ShopifyTester extends BaseTester {
     
     return {
       success: true,
-      message: `Connected to: ${data.shop?.name || shopSubdomain}`,
+      data: {
+        message: `Connected to: ${data.shop?.name || shopSubdomain}`,
+      },
     };
   }
   
   private async testOAuth2(credentials: Record<string, any>): Promise<TestResult> {
     const { shopSubdomain, clientId, clientSecret, accessToken } = credentials;
     
-    if (!shopSubdomain) {
-      return { success: false, error: 'Shop Subdomain is required' };
-    }
+    if (!shopSubdomain) return { success: false, error: 'Shop Subdomain is required' };
+    if (!clientId || !clientSecret) return { success: false, error: 'Client ID and Client Secret are required' };
     
-    if (!clientId || !clientSecret) {
-      return { success: false, error: 'Client ID and Client Secret are required' };
-    }
-    
-    // Si hay accessToken, verificar
     if (accessToken) {
       return this.testAccessToken({ shopSubdomain, accessToken });
     }
     
     return {
       success: true,
-      message: 'OAuth2 credentials configured. Complete authorization flow to test.',
+      data: {
+        message: 'OAuth2 credentials configured. Complete authorization flow to test.',
+      },
     };
   }
 }

@@ -1,5 +1,5 @@
 // components/dashboard/canvas/NodePropertiesPanel/components/CredentialSelector.tsx
-// v7.1: Con tabs dinámicos y filtro de duplicados
+// v7.2: Fix para servicios Microsoft específicos
 
 'use client';
 
@@ -7,7 +7,7 @@ import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { 
   Key, Check, X, AlertCircle, Loader2,
   Eye, EyeOff, Trash2, RefreshCw, ExternalLink,
-  Bot, Webhook, KeyRound, ShieldCheck, Link2,
+  Bot, Webhook, KeyRound, ShieldCheck, Link2, Database,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useCredentials, type CredentialTestResult } from '@/hooks/useCredentials';
@@ -39,14 +39,20 @@ export interface CredentialSelectorProps {
 // HELPERS
 // ============================================================================
 
+/**
+ * 🔥 Normaliza el serviceType desde el nombre del nodo
+ * Mantiene nombres compuestos como "microsoftTeams" → "microsoftteams"
+ */
 function normalizeServiceType(rawServiceType: string): string {
   if (!rawServiceType) return '';
   
+  // Si viene con prefijo de n8n (e.g., "n8n-nodes-base.microsoftTeams")
   if (rawServiceType.includes('.')) {
     const parts = rawServiceType.split('.');
-    return parts[parts.length - 1].toLowerCase();
+    rawServiceType = parts[parts.length - 1];
   }
   
+  // Normalizar: lowercase y quitar caracteres especiales excepto letras y números
   return rawServiceType.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
@@ -56,6 +62,7 @@ function getCredentialIcon(credentialName: string): React.ReactNode {
   if (name.includes('bot')) return <Bot size={14} />;
   if (name.includes('webhook')) return <Webhook size={14} />;
   if (name.includes('oauth')) return <ShieldCheck size={14} />;
+  if (name.includes('sql') || name.includes('database')) return <Database size={14} />;
   if (name.includes('token') || name.includes('access')) return <KeyRound size={14} />;
   if (name.includes('password')) return <Key size={14} />;
   
@@ -65,6 +72,13 @@ function getCredentialIcon(credentialName: string): React.ReactNode {
 function getShortName(credentialName: string, displayName: string): string {
   const name = displayName || credentialName;
   
+  // Nombres específicos para Microsoft
+  if (name.toLowerCase().includes('teams')) return 'Teams OAuth2';
+  if (name.toLowerCase().includes('todo')) return 'To Do OAuth2';
+  if (name.toLowerCase().includes('sharepoint')) return 'SharePoint OAuth2';
+  if (name.toLowerCase().includes('sql')) return 'SQL Server';
+  
+  // Genéricos
   if (name.toLowerCase().includes('bot')) return 'Bot Token';
   if (name.toLowerCase().includes('webhook')) return 'Webhook';
   if (name.toLowerCase().includes('oauth2')) return 'OAuth2';
@@ -118,7 +132,9 @@ export function CredentialSelector({
   // ============================================================================
   
   const availableCredentials = useMemo(() => {
-    return CredentialRegistry.getByService(serviceType);
+    const creds = CredentialRegistry.getByService(serviceType);
+    console.log(`[CredentialSelector] Service: ${serviceType}, Found credentials:`, creds.map(c => c.name));
+    return creds;
   }, [serviceType]);
 
   // 🔥 Filtrar duplicados para evitar keys duplicadas en React
@@ -295,7 +311,7 @@ export function CredentialSelector({
         )}
       </div>
 
-      {/* 🔥 Tabs para múltiples tipos de credenciales */}
+      {/* 🔥 Tabs para múltiples tipos de credenciales - solo si hay más de 1 */}
       {hasMultipleOptions && (
         <div className={styles.tabs}>
           {credentialOptions.map(option => (

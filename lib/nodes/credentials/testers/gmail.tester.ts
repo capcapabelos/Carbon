@@ -1,10 +1,9 @@
-// lib/nodes/credentials/testers/gmail.tester.ts
-// Tester de credenciales para Gmail
-
 import { BaseTester, type TestResult } from './base';
 
 class GmailTester extends BaseTester {
   service = 'gmail';
+  // SOLUCIÓN TS2515: Implementar miembro abstracto
+  supportedTypes = ['gmailOAuth2', 'oauth2', 'oAuth2', 'serviceAccount'];
   
   async test(credentialType: string, credentials: Record<string, any>): Promise<TestResult> {
     try {
@@ -32,7 +31,6 @@ class GmailTester extends BaseTester {
       return { success: false, error: 'Client ID and Client Secret are required' };
     }
     
-    // Validar formato de Google Client ID
     if (!clientId.includes('.apps.googleusercontent.com')) {
       return { 
         success: false, 
@@ -40,12 +38,9 @@ class GmailTester extends BaseTester {
       };
     }
     
-    // Si hay accessToken, verificar que funciona
     if (accessToken) {
       const response = await fetch('https://www.googleapis.com/gmail/v1/users/me/profile', {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-        },
+        headers: { 'Authorization': `Bearer ${accessToken}` },
       });
       
       if (!response.ok) {
@@ -59,13 +54,14 @@ class GmailTester extends BaseTester {
       const data = await response.json();
       return {
         success: true,
-        message: `Connected as: ${data.emailAddress}`,
+        // SOLUCIÓN TS2353: 'message' no existe, usamos 'data'
+        data: { message: `Connected as: ${data.emailAddress}` },
       };
     }
     
     return {
       success: true,
-      message: 'OAuth2 credentials configured. Complete authorization flow to test.',
+      data: { message: 'OAuth2 credentials configured. Complete authorization flow to test.' },
     };
   }
   
@@ -73,23 +69,16 @@ class GmailTester extends BaseTester {
     const { serviceAccountEmail, privateKey } = credentials;
     
     if (!serviceAccountEmail || !privateKey) {
-      return { 
-        success: false, 
-        error: 'Service Account Email and Private Key are required' 
-      };
+      return { success: false, error: 'Service Account Email and Private Key are required' };
     }
     
-    // Validar formato del email
     if (!serviceAccountEmail.includes('@') || !serviceAccountEmail.includes('.iam.gserviceaccount.com')) {
-      return {
-        success: false,
-        error: 'Invalid Service Account Email format',
-      };
+      return { success: false, error: 'Invalid Service Account Email format' };
     }
     
     return {
       success: true,
-      message: 'Service Account credentials configured.',
+      data: { message: 'Service Account credentials configured.' },
     };
   }
 }

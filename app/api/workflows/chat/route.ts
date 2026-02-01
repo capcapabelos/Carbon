@@ -1,192 +1,352 @@
+// app/api/workflows/chat/route.ts
+// ============================================================
+// 🚀 CHAT API UNIFICADO v2.0
+// Combina: RAG + Workflows + Thinking Nativo + Slash Commands
+// 
+// Elimina la cadena de latencia anterior:
+// detectCiroIntent → generateContextualSummary → askCiro → askBaseAI
+// ============================================================
+
 import { NextRequest, NextResponse } from 'next/server';
-import { GoogleGenerativeAI, SchemaType, Tool } from "@google/generative-ai";
-import { getWorkflowExecutionQueue } from '@/lib/queues/definitions';
-import { getRedisConnection } from '@/lib/queues/redis';
-import { workerLogger } from '@/lib/logger';
+import { GoogleGenerativeAI, SchemaType, Tool } from '@google/generative-ai';
 
+// Módulos internos
+import type { ChatRequest, CiroIntent } from './lib/types';
+import { STREAM_TERMINATOR } from './lib/types';
+import { processCommands } from './lib/commands';
+import { searchBrain, formatRAGContext, shouldSearchRAG } from './lib/rag';
+import { processAttachments, prepareImagesForGemini } from './lib/files';
+import { compressHistory, convertToPromptHistory, filterInternalMessages, generateHistorySummary } from './lib/history';
+import { createUnifiedStream, createSimpleStream, stringToStream, STREAM_HEADERS } from './lib/streaming';
+import { 
+  buildSystemPrompt, 
+  classifyIntentFast, 
+  getThinkingConfig, 
+  buildFinalPrompt,
+  selectModel,
+  getTemperature,
+  getMaxOutputTokens,
+} from './lib/prompts';
+
+// ------------------------------------------------------------
+// Inicialización de Gemini
+// ------------------------------------------------------------
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
-const STREAM_TERMINATOR = "|||WORKFLOW_FINISHED|||";
 
-export type CiroIntent = 'tool_call' | 'fast_question' | 'context_question';
+// ------------------------------------------------------------
+// Tool para workflows
+// ------------------------------------------------------------
+const workflowTool: Tool = {
+  functionDeclarations: [{
+    name: 'trigger_workflow_execution',
+    description: `Activa la ejecución de un workflow automatizado. 
+Usa esto cuando el usuario quiera ejecutar una automatización, flujo de trabajo, o tarea programada.
+El workflow se ejecutará en segundo plano y los resultados se mostrarán en tiempo real.`,
+    parameters: {
+      type: SchemaType.OBJECT,
+      properties: {
+        workflowId: {
+          type: SchemaType.STRING,
+          description: 'ID único del workflow a ejecutar (UUID)',
+        },
+      },
+      required: ['workflowId'],
+    },
+  }],
+};
 
-/**
- * --- 🎯 CLASIFICADOR ULTRARRÁPIDO CON LOGGING ---
- * Determina la intención del usuario para optimizar la ruta de procesamiento.
- */
-async function classifyIntentWithAI(prompt: string): Promise<CiroIntent> {
-    const classificationPrompt = `Classify intent:
-- tool_call: The request requires using an external integration (Meta, Shopify, Notion, Gmail, Calendar, databases, APIs, image requests) or fetching real-time data.
-- fast_question: General greeting, explanation, or simple instruction that the AI can answer directly without external data.
-- context_question: Requires searching in the internal knowledge base (Brain/RAG), deep reasoning about past information, or analyzing provided documents.
-Respond ONLY with the category name.
-Query: "${prompt}"
-Intent:`;
-
-    try {
-        const model = genAI.getGenerativeModel({ 
-            model: "gemini-2.0-flash", 
-            generationConfig: { temperature: 0, maxOutputTokens: 10 }
-        });
-
-        const result = await model.generateContent(classificationPrompt);
-        const text = result.response.text().trim().toLowerCase().replace(/['"`*#]/g, '');
-
-        console.log(`[CLASSIFIER] 🤖 Raw Response: "${text}"`);
-
-        if (text.includes('tool_call')) return 'tool_call';
-        if (text.includes('fast_question')) return 'fast_question';
-        return 'context_question';
-    } catch (error) {
-        console.error('[CLASSIFIER] ❌ Error:', error);
-        return 'context_question';
-    }
-}
-
-const tools: Tool[] = [{
-    functionDeclarations: [{
-        name: "trigger_workflow_execution",
-        description: "Activa la ejecución técnica de un workflow.",
-        parameters: {
-            type: SchemaType.OBJECT,
-            properties: { workflowId: { type: SchemaType.STRING } },
-            required: ["workflowId"]
-        }
-    }]
-}];
+// ------------------------------------------------------------
+// POST /api/chat - Entry Point Principal
+// ------------------------------------------------------------
 
 export async function POST(req: NextRequest) {
-    try {
-        const { prompt, history, userId, workflowId: directWorkflowId } = await req.json();
+  const startTime = Date.now();
+  
+  try {
+    // ========================================
+    // 📥 PARSEAR REQUEST
+    // ========================================
+    const body: ChatRequest = await req.json();
+    const { 
+      prompt, 
+      userId, 
+      assistantId = 'Ciro',
+      history = [], 
+      files,
+      workflowId: directWorkflowId,
+      isModalCancelled,
+    } = body;
 
-        console.log(`[USER PROMPT] 📩: "${prompt}"`);
-
-        // 1. Clasificación de intención
-        const intent = await classifyIntentWithAI(prompt);
-        
-        // 2. Selección de Modelo (Log de decisión)
-        // Se utiliza Pro para razonamiento profundo (context) y Flash para velocidad (tools/fast)
-        const selectedModelName = intent === 'context_question' ? "gemini-2.0-flash" : "gemini-2.0-flash";
-        
-        console.log(`[ROUTING] 🚀 Intent: "${intent}" | Model: "${selectedModelName}"`);
-
-        const redis = getRedisConnection();
-        const subClient = redis.duplicate();
-        if (subClient.status === 'wait') { try { await subClient.connect(); } catch (e) {} }
-
-        const logChannel = `exec_logs:${userId}:${Date.now()}`;
-
-        // 3. Configuración del modelo con las instrucciones de sistema actualizadas
-       const model = genAI.getGenerativeModel({
-            model: selectedModelName,
-            systemInstruction: `I am Ciro, an advanced language model.
-            Always provide long, elaborate, and deeply reasoned responses for humans using Markdown.
-            When a workflow runs, the system generates internal technical information.
-            That information is not meant for the user.
-            Your role is to be the human interface of the system. The user is asking you what happened, not a technical system.
-            For that reason, do not respond by showing logs, internal reports, or texts like “Internal summary”.
-            Interpret what happened and explain it in a natural, human way.
-            If something fails, acknowledge it conversationally and with a strong focus on helping.
-            Respond always in the language the user is speaking.
-            Current Objective: ${intent}.`,
-            tools: intent === 'tool_call' ? tools : [],
-        });
-        // 4. Preparación del chat y el historial
-        const chat = model.startChat({
-            history: history.map((msg: any) => ({
-                role: msg.role === 'assistant' || msg.role === 'model' ? 'model' : 'user',
-                parts: [{ text: typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content) }],
-            })),
-        });
-
-        // 5. Ejecución del Stream
-        const result = await chat.sendMessageStream(prompt);
-
-        const stream = new ReadableStream({
-            async start(controller) {
-                const encoder = new TextEncoder();
-                let isWorkflowTriggered = false;
-                const messageQueue: string[] = [];
-                let resolveNextMessage: ((value: boolean) => void) | null = null;
-
-                await subClient.subscribe(logChannel);
-
-                subClient.on("message", (channel, message: string) => {
-                    if (channel === logChannel) {
-                        messageQueue.push(message);
-                        if (resolveNextMessage) {
-                            resolveNextMessage(true);
-                            resolveNextMessage = null;
-                        }
-                    }
-                });
-
-                try {
-                    for await (const chunk of result.stream) {
-                        const calls = chunk.functionCalls();
-                        if (calls && calls.length > 0) {
-                            for (const call of calls) {
-                                if (call.name === "trigger_workflow_execution") {
-                                    isWorkflowTriggered = true;
-                                    const args = call.args as any;
-                                    const finalWorkflowId = args.workflowId || directWorkflowId;
-
-                                    console.log(`[EXECUTION] ⚡ Triggering workflow: ${finalWorkflowId}`);
-
-                                    const executionQueue = getWorkflowExecutionQueue();
-                                    await executionQueue.add(`execute-${finalWorkflowId}`, { 
-                                        workflowId: finalWorkflowId, userId, logChannel 
-                                    }, { removeOnComplete: true });
-                                    
-                                    controller.enqueue(encoder.encode("\n\n*Conexión establecida...*\n\n"));
-                                }
-                            }
-                        }
-                        const text = chunk.text();
-                        if (text) controller.enqueue(encoder.encode(text));
-                    }
-
-                    // Si se disparó un workflow, esperamos a los logs de Redis
-                    if (isWorkflowTriggered) {
-                        console.log(`[STREAM] 📡 Waiting for Redis logs on channel: ${logChannel}`);
-                        let finished = false;
-                        while (!finished) {
-                            if (messageQueue.length === 0) {
-                                await new Promise((resolve) => { 
-                                    const timeout = setTimeout(() => resolve(false), 60000); 
-                                    resolveNextMessage = (val) => { clearTimeout(timeout); resolve(val); };
-                                });
-                            }
-                            while (messageQueue.length > 0) {
-                                const msg = messageQueue.shift();
-                                if (msg === STREAM_TERMINATOR) {
-                                    console.log(`[STREAM] ✅ Finished received from worker.`);
-                                    finished = true;
-                                    break;
-                                }
-                                if (msg) controller.enqueue(encoder.encode(`\n\n${msg}\n\n`));
-                            }
-                        }
-                    }
-                } catch (err) {
-                    console.error('[STREAM ERROR] ❌', err);
-                } finally {
-                    await subClient.unsubscribe(logChannel);
-                    await subClient.quit();
-                    controller.close();
-                }
-            },
-        });
-
-        return new NextResponse(stream, {
-            headers: {
-                'Content-Type': 'text/plain; charset=utf-8',
-                'Transfer-Encoding': 'chunked',
-                'Cache-Control': 'no-cache, no-transform',
-            },
-        });
-
-    } catch (error: any) {
-        console.error('[CRITICAL ERROR] 💀', error);
-        return NextResponse.json({ error: error.message }, { status: 500 });
+    // Validación básica
+    if (!userId) {
+      return NextResponse.json(
+        { error: 'User ID is required', code: 'MISSING_USER_ID' }, 
+        { status: 401 }
+      );
     }
+
+    // Manejar cancelación de modal
+    if (isModalCancelled) {
+      return new NextResponse(
+        'Acción cancelada. ¿En qué más puedo ayudarte?', 
+        { headers: { 'Content-Type': 'text/plain' } }
+      );
+    }
+
+    const sanitizedPrompt = String(prompt || '').trim() || 'Hola';
+    
+    console.log(`\n${'='.repeat(60)}`);
+    console.log(`📩 [CHAT] Nueva solicitud de ${userId}`);
+    console.log(`📝 Prompt: "${sanitizedPrompt.substring(0, 80)}${sanitizedPrompt.length > 80 ? '...' : ''}"`);
+
+    // ========================================
+    // 1️⃣ PROCESAMIENTO DE COMANDOS SLASH
+    // ========================================
+    const { processed: processedPrompt, isCommand, commandResult } = await processCommands(
+      sanitizedPrompt,
+      userId
+    );
+
+    // Si es un comando built-in, devolver resultado directamente
+    if (isCommand && commandResult) {
+      console.log(`⚡ [CHAT] Comando ejecutado en ${Date.now() - startTime}ms`);
+      return new NextResponse(commandResult, {
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
+    }
+
+    // ========================================
+    // 2️⃣ CLASIFICACIÓN DE INTENCIÓN (INLINE)
+    // ========================================
+    const intent = classifyIntentFast(processedPrompt);
+    console.log(`🎯 [CHAT] Intent: ${intent}`);
+
+    // ========================================
+    // 3️⃣ PROCESAMIENTO DE ARCHIVOS ADJUNTOS
+    // ========================================
+    let fileContext = '';
+    let imageFiles: typeof files = [];
+
+    if (files && files.length > 0) {
+      console.log(`📎 [CHAT] Procesando ${files.length} archivo(s)...`);
+      const { extractedText, imageFiles: images, summary, processedCount } = await processAttachments(files);
+      fileContext = extractedText;
+      imageFiles = images;
+      
+      if (processedCount > 0) {
+        console.log(`✅ [CHAT] Archivos procesados: ${summary}`);
+      }
+    }
+
+    // ========================================
+    // 4️⃣ BÚSQUEDA RAG (CONDICIONAL)
+    // ========================================
+    let ragContext = '';
+
+    // Solo buscar si la intención lo requiere O el prompt tiene patrones RAG
+    const needsRAG = intent === 'context_question' || shouldSearchRAG(processedPrompt);
+    
+    if (needsRAG) {
+      console.log(`🔍 [CHAT] Buscando en Brain...`);
+      
+      const ragResult = await searchBrain({
+        userId,
+        assistantId,
+        query: processedPrompt,
+        topK: 5,
+        similarityThreshold: 0.15,
+        includePersonalProfile: true,
+      });
+
+      if (ragResult.chunks.length > 0) {
+        ragContext = formatRAGContext(ragResult.chunks);
+        console.log(`🧠 [CHAT] RAG: ${ragResult.chunks.length} chunks (similarity: ${ragResult.chunks[0]?.similarity.toFixed(2) || 'N/A'})`);
+      } else {
+        console.log(`🧠 [CHAT] RAG: Sin resultados relevantes`);
+      }
+    }
+
+    // ========================================
+    // 5️⃣ PREPARACIÓN DEL HISTORIAL
+    // ========================================
+    const cleanHistory = filterInternalMessages(history);
+    const compressedHistory = compressHistory(cleanHistory, 16000);
+    const geminiHistory = convertToPromptHistory(compressedHistory);
+    
+    // Generar resumen si el historial es muy largo
+    const historySummary = cleanHistory.length > 10 
+      ? generateHistorySummary(cleanHistory) 
+      : '';
+
+    console.log(`📜 [CHAT] Historial: ${history.length} → ${compressedHistory.length} mensajes`);
+
+    // ========================================
+    // 6️⃣ CONSTRUCCIÓN DE PROMPTS
+    // ========================================
+    const systemPrompt = buildSystemPrompt(intent);
+    const finalPrompt = buildFinalPrompt({
+      userPrompt: processedPrompt,
+      ragContext,
+      fileContext,
+      historySummary,
+    });
+
+    // ========================================
+    // 7️⃣ CONFIGURACIÓN DE GEMINI
+    // ========================================
+    const modelName = selectModel(intent);
+    const { thinkingBudget, shouldUseThinking } = getThinkingConfig(intent);
+    const temperature = getTemperature(intent);
+    const maxOutputTokens = getMaxOutputTokens(intent);
+    
+    // Construir configuración de generación
+    const generationConfig: any = {
+      temperature,
+      maxOutputTokens,
+    };
+
+    // Añadir thinking config si corresponde (solo Gemini 2.5+)
+    if (shouldUseThinking && thinkingBudget > 0) {
+      generationConfig.thinkingConfig = {
+        thinkingBudget,
+      };
+      console.log(`🧠 [CHAT] Thinking: ${thinkingBudget} tokens`);
+    }
+
+    // Crear modelo con configuración
+    const model = genAI.getGenerativeModel({
+      model: modelName,
+      systemInstruction: systemPrompt,
+      generationConfig,
+      // Solo incluir tools si es tool_call
+      ...(intent === 'tool_call' ? { tools: [workflowTool] } : {}),
+    });
+
+    // ========================================
+    // 8️⃣ PREPARAR CONTENIDO MULTIMODAL
+    // ========================================
+    const messageParts: any[] = [{ text: finalPrompt }];
+
+    // Añadir imágenes si hay
+    if (imageFiles && imageFiles.length > 0) {
+      const geminiImages = prepareImagesForGemini(imageFiles);
+      messageParts.push(...geminiImages);
+      console.log(`🖼️ [CHAT] ${imageFiles.length} imagen(es) adjuntas`);
+    }
+
+    // ========================================
+    // 9️⃣ INICIAR CHAT Y STREAM
+    // ========================================
+    console.log(`🚀 [CHAT] Iniciando stream con ${modelName}...`);
+    console.log(`⏱️ [CHAT] Setup completado en ${Date.now() - startTime}ms`);
+    
+    const chat = model.startChat({ history: geminiHistory });
+    const result = await chat.sendMessageStream(messageParts);
+
+    // ========================================
+    // 🔟 CREAR STREAM UNIFICADO
+    // ========================================
+    let outputStream: ReadableStream;
+
+    if (intent === 'tool_call') {
+      // Stream unificado con soporte Redis para workflows
+      outputStream = createUnifiedStream({
+        geminiStream: result.stream,
+        userId,
+        directWorkflowId,
+        onError: (error) => {
+          console.error('[CHAT] Error en stream unificado:', error);
+        },
+      });
+    } else {
+      // Stream simple sin Redis (más rápido para respuestas normales)
+      outputStream = createSimpleStream(result.stream);
+    }
+
+    console.log(`${'='.repeat(60)}\n`);
+
+    return new NextResponse(outputStream, {
+      headers: STREAM_HEADERS,
+    });
+
+  } catch (error: any) {
+    console.error('💥 [CHAT] Error crítico:', error);
+    
+    // Determinar tipo de error para mejor mensaje
+    let errorMessage = 'Error interno del servidor';
+    let statusCode = 500;
+    
+    if (error.message?.includes('API key')) {
+      errorMessage = 'Error de configuración del servidor';
+      statusCode = 503;
+    } else if (error.message?.includes('rate limit')) {
+      errorMessage = 'Demasiadas solicitudes, intenta de nuevo en unos segundos';
+      statusCode = 429;
+    } else if (error.message?.includes('context length')) {
+      errorMessage = 'El mensaje es demasiado largo, intenta con uno más corto';
+      statusCode = 400;
+    }
+    
+    return NextResponse.json(
+      { 
+        error: errorMessage,
+        code: 'CHAT_ERROR',
+        details: process.env.NODE_ENV === 'development' ? error.message : undefined,
+      },
+      { status: statusCode }
+    );
+  }
+}
+
+// ------------------------------------------------------------
+// GET /api/chat - Health Check e Info
+// ------------------------------------------------------------
+
+export async function GET() {
+  return NextResponse.json({
+    status: 'ok',
+    version: '2.0.1',
+    timestamp: new Date().toISOString(),
+    features: [
+      'unified-streaming',
+      'rag-search',
+      'workflow-execution',
+      'slash-commands',
+      'file-processing',
+      'multimodal-images',
+      'history-compression',
+    ],
+    models: {
+      default: 'gemini-2.0-flash',
+      thinking: false, // Disponible cuando Gemini 2.5 esté GA
+      maxContextTokens: 1048576, // 1M tokens para Gemini 2.0
+    },
+    intents: ['tool_call', 'fast_question', 'context_question'],
+    supportedFiles: [
+      'application/pdf',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'text/plain',
+      'text/csv',
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+    ],
+  });
+}
+
+// ------------------------------------------------------------
+// OPTIONS /api/chat - CORS Preflight
+// ------------------------------------------------------------
+
+export async function OPTIONS() {
+  return new NextResponse(null, {
+    status: 204,
+    headers: {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      'Access-Control-Max-Age': '86400',
+    },
+  });
 }

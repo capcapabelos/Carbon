@@ -1,3 +1,4 @@
-// lib/nodes/gmail/index.ts
-export { Gmail, gmailNode } from './Gmail.node';
-export { GmailTrigger, gmailTriggerNode } from './GmailTrigger.node';
+import { gmailNode } from './Gmail.node';
+import { gmailTriggerNode } from './GmailTrigger.node';
+
+export { gmailNode, gmailTriggerNode };

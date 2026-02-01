@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const host = credentials!.host.replace(/\/$/, '');
+   const host = credentials?.host?.replace(/\/$/, '') ?? '';
     
     // Build prefer header for upsert
     let prefer = 'return=representation,resolution=merge-duplicates';

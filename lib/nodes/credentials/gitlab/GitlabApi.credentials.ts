@@ -1,5 +1,5 @@
 // lib/nodes/credentials/gitlab/GitlabApi.credentials.ts
-import type { ICredentialType, ICredentialTestRequest, IAuthenticateGeneric } from '../types';
+import type { ICredentialType, INodeProperties, ICredentialTestRequest, IAuthenticateGeneric } from '../types';
 
 export class GitlabApi implements ICredentialType {
   name = 'gitlabApi';

@@ -1,3 +1,4 @@
-// lib/nodes/shopify/index.ts
-export { Shopify, shopifyNode } from './Shopify.node';
-export { ShopifyTrigger, shopifyTriggerNode } from './ShopifyTrigger.node';
+import { shopifyNode } from './Shopify.node';
+import { shopifyTriggerNode } from './ShopifyTrigger.node';
+
+export { shopifyNode, shopifyTriggerNode };

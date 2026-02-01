@@ -1,5 +1,6 @@
 // lib/nodes/credentials/registry.ts
 // Registry que carga credenciales automáticamente
+// 🔥 v12.0: +Microsoft (SharePoint, SQL, Teams, To Do), +n8n
 
 import { credentialLoader, type CredentialField } from './loader';
 import type { ICredentialType } from './types';
@@ -36,7 +37,6 @@ import { FacebookLeadAdsOAuth2Api } from './facebook/FacebookLeadAdsOAuth2Api.cr
 
 // Google Sheets
 import { GoogleSheetsOAuth2Api } from './googleSheets/GoogleSheetsOAuth2Api.credentials';
-import { GoogleSheetsTriggerOAuth2Api } from './googleSheets/GoogleSheetsTriggerOAuth2Api.credentials';
 
 // Telegram
 import { TelegramApi } from './telegram/TelegramApi.credentials';
@@ -55,24 +55,101 @@ import { YouTubeOAuth2Api } from './youtube/YouTubeOAuth2Api.credentials';
 import { NotionApi } from './notion/NotionApi.credentials';
 import { NotionOAuth2Api } from './notion/NotionOAuth2Api.credentials';
 
-// 🔥 Airtable
+// Airtable
 import { AirtableApi } from './airtable/AirtableApi.credentials';
 import { AirtableTokenApi } from './airtable/AirtableTokenApi.credentials';
 import { AirtableOAuth2Api } from './airtable/AirtableOAuth2Api.credentials';
 
-// 🔥 Gmail
+// Gmail
 import { GmailOAuth2Api } from './gmail/GmailOAuth2Api.credentials';
 
-// 🔥 Shopify
+// Shopify
 import { ShopifyApi } from './shopify/ShopifyApi.credentials';
 import { ShopifyAccessTokenApi } from './shopify/ShopifyAccessTokenApi.credentials';
 import { ShopifyOAuth2Api } from './shopify/ShopifyOAuth2Api.credentials';
 
-// 🔥 Kafka
+// Kafka
 import { Kafka } from './kafka/Kafka.credentials';
 
-// 🔥 Oracle
+// Oracle
 import { OracleDBApi } from './oracle/OracleDBApi.credentials';
+
+// Redis
+import { Redis } from './redis/Redis.credentials';
+
+// Slack
+import { SlackApi } from './slack/SlackApi.credentials';
+import { SlackOAuth2Api } from './slack/SlackOAuth2Api.credentials';
+
+// Postgres
+import { PostgresCredentials } from './postgres/Postgres.credentials';
+
+// Jira
+import { JiraSoftwareCloudApiCredentials } from './jira/JiraSoftwareCloudApi.credentials';
+import { JiraSoftwareServerApiCredentials } from './jira/JiraSoftwareServerApi.credentials';
+import { JiraSoftwareServerPatApiCredentials } from './jira/JiraSoftwareServerPatApi.credentials';
+
+// Linear
+import { LinearApi } from './linear/LinearApi.credentials';
+import { LinearOAuth2Api } from './linear/LinearOAuth2Api.credentials';
+
+// Mailchimp
+import { MailchimpApi } from './mailchimp/MailchimpApi.credentials';
+import { MailchimpOAuth2Api } from './mailchimp/MailchimpOAuth2Api.credentials';
+
+// WooCommerce
+import { WooCommerceApi } from './woocommerce/WooCommerceApi.credentials';
+
+// Google BigQuery
+import { GoogleBigQueryOAuth2Api } from './googlebigquery/GoogleBigQueryOAuth2Api.credentials';
+
+// HTTP Auth (for Webhook)
+import { HttpBasicAuth } from './webhook/WebhookBasicAuth.credentials';
+import { HttpHeaderAuth } from './webhook/WebhookHeaderAuth.credentials';
+import { JwtAuth } from './webhook/JwtAuth.credentials';
+
+// NPM
+import { NpmApi } from './npm/NpmApi.credentials';
+
+// 🆕 n8n
+import { N8nApi } from './n8n/N8nApi.credentials';
+
+// Microsoft Base OAuth2
+import { MicrosoftOAuth2Api } from './microsoft/MicrosoftOAuth2Api.credentials';
+
+// Microsoft Azure
+import { MicrosoftAzureCosmosDbSharedKeyApi } from './azure/MicrosoftAzureCosmosDbSharedKeyApi.credentials';
+import { MicrosoftAzureMonitorOAuth2Api } from './azure/MicrosoftAzureMonitorOAuth2Api.credentials';
+
+// Microsoft Dynamics
+import { MicrosoftDynamicsOAuth2Api } from './dynamics/MicrosoftDynamicsOAuth2Api.credentials';
+
+// Microsoft Entra ID
+import { MicrosoftEntraOAuth2Api } from './entra/MicrosoftEntraOAuth2Api.credentials';
+
+// Microsoft Excel
+import { MicrosoftExcelOAuth2Api } from './excel/MicrosoftExcelOAuth2Api.credentials';
+
+// Microsoft Graph Security
+import { MicrosoftGraphSecurityOAuth2Api } from './graphSecurity/MicrosoftGraphSecurityOAuth2Api.credentials';
+
+// Microsoft OneDrive
+import { MicrosoftOneDriveOAuth2Api } from './onedrive/MicrosoftOneDriveOAuth2Api.credentials';
+
+// Microsoft Outlook
+import { MicrosoftOutlookOAuth2Api } from './outlook/MicrosoftOutlookOAuth2Api.credentials';
+
+// 🆕 Microsoft SharePoint
+import { MicrosoftSharePointOAuth2Api } from './microsoft-sharepoint/MicrosoftSharePointOAuth2Api.credentials';
+
+// 🆕 Microsoft SQL
+import { MicrosoftSqlCredentials } from './microsoft-sql/MicrosoftSql.credentials';
+
+// 🆕 Microsoft Teams
+import { MicrosoftTeamsOAuth2Api } from './microsoft-teams/MicrosoftTeamsOAuth2Api.credentials';
+
+// 🆕 Microsoft To Do
+import { MicrosoftToDoOAuth2Api } from './microsoft-todo/MicrosoftToDoOAuth2Api.credentials';
 
 // ============================================================================
 // REGISTRO AUTOMÁTICO
@@ -107,7 +184,6 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   
   // Google Sheets
   new GoogleSheetsOAuth2Api(),
-  new GoogleSheetsTriggerOAuth2Api(),
   
   // Telegram
   new TelegramApi(),
@@ -126,24 +202,101 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   new NotionApi(),
   new NotionOAuth2Api(),
   
-  // 🔥 Airtable
+  // Airtable
   new AirtableApi(),
   new AirtableTokenApi(),
   new AirtableOAuth2Api(),
   
-  // 🔥 Gmail
+  // Gmail
   new GmailOAuth2Api(),
   
-  // 🔥 Shopify
+  // Shopify
   new ShopifyApi(),
   new ShopifyAccessTokenApi(),
   new ShopifyOAuth2Api(),
   
-  // 🔥 Kafka
+  // Kafka
   new Kafka(),
   
-  // 🔥 Oracle
+  // Oracle
   new OracleDBApi(),
+  
+  // Redis
+  new Redis(),
+  
+  // Slack
+  new SlackApi(),
+  new SlackOAuth2Api(),
+  
+  // Postgres
+  new PostgresCredentials(),
+  
+  // Jira (3 tipos)
+  new JiraSoftwareCloudApiCredentials(),
+  new JiraSoftwareServerApiCredentials(),
+  new JiraSoftwareServerPatApiCredentials(),
+  
+  // Linear (2 tipos)
+  new LinearApi(),
+  new LinearOAuth2Api(),
+  
+  // Mailchimp (2 tipos)
+  new MailchimpApi(),
+  new MailchimpOAuth2Api(),
+  
+  // WooCommerce
+  new WooCommerceApi(),
+  
+  // Google BigQuery
+  new GoogleBigQueryOAuth2Api(),
+  
+  // HTTP Auth (3 tipos - for Webhook)
+  new HttpBasicAuth(),
+  new HttpHeaderAuth(),
+  new JwtAuth(),
+  
+  // NPM
+  new NpmApi(),
+  
+  // 🆕 n8n
+  new N8nApi(),
+  
+  // Microsoft Base OAuth2 (base para todos los demás)
+  new MicrosoftOAuth2Api(),
+  
+  // Microsoft Azure (2 tipos)
+  new MicrosoftAzureCosmosDbSharedKeyApi(),
+  new MicrosoftAzureMonitorOAuth2Api(),
+  
+  // Microsoft Dynamics
+  new MicrosoftDynamicsOAuth2Api(),
+  
+  // Microsoft Entra ID
+  new MicrosoftEntraOAuth2Api(),
+  
+  // Microsoft Excel
+  new MicrosoftExcelOAuth2Api(),
+  
+  // Microsoft Graph Security
+  new MicrosoftGraphSecurityOAuth2Api(),
+  
+  // Microsoft OneDrive
+  new MicrosoftOneDriveOAuth2Api(),
+  
+  // Microsoft Outlook
+  new MicrosoftOutlookOAuth2Api(),
+  
+  // 🆕 Microsoft SharePoint
+  new MicrosoftSharePointOAuth2Api(),
+  
+  // 🆕 Microsoft SQL
+  new MicrosoftSqlCredentials(),
+  
+  // 🆕 Microsoft Teams
+  new MicrosoftTeamsOAuth2Api(),
+  
+  // 🆕 Microsoft To Do
+  new MicrosoftToDoOAuth2Api(),
 ];
 
 credentialLoader.registerMany(ALL_CREDENTIALS);

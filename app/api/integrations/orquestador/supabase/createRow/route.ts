@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const host = credentials!.host.replace(/\/$/, '');
+    const host = credentials?.host?.replace(/\/$/, '') ?? '';
     const headers: Record<string, string> = {
       'apikey': credentials!.serviceRole,
       'Authorization': `Bearer ${credentials!.serviceRole}`,

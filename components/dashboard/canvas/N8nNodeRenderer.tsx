@@ -1,5 +1,5 @@
 // components/dashboard/canvas/N8nNodeRenderer.tsx
-// 🔥 v4.2: Fix - Handles detectan conexiones correctamente con useStore
+// 🔥 v4.3: Usa service-utils compartido para iconos de servicios
 // - useStore para subscribirse a cambios de edges
 // - El plus button desaparece cuando hay conexión
 
@@ -13,6 +13,12 @@ import { CanvasConnectionMode } from './types/canvas.types';
 import { createCanvasConnectionHandleString } from './utils';
 import type { CanvasConnectionPort, ExecutionStatus } from './types/canvas.types';
 import styles from './N8nNodeRenderer.module.css';
+
+// 🔥 Importar desde módulo compartido
+import { 
+  extractServiceFromNodeName as extractServiceFromName,
+  getServiceIconUrl,
+} from '@/lib/nodes/service-utils';
 
 // ============================================================================
 // TYPES
@@ -93,84 +99,6 @@ const DEFAULT_OUTPUT: CanvasConnectionPort = {
 };
 
 // ============================================================================
-// SERVICE DETECTION
-// ============================================================================
-
-const SERVICE_ICON_MAP: Record<string, string> = {
-  'youtube': '/logos/youtube.png',
-  'supabase': '/logos/supabase.svg',
-  'whatsapp': '/logos/whatsapp.svg',
-  'telegram': '/logos/telegram.svg',
-  'facebook': '/logos/facebook.svg',
-  'gmail': '/logos/gmail.svg',
-  'googlecalendar': '/logos/calendar.svg',
-  'calendar': '/logos/google-calendar.png',
-  'googledrive': '/logos/drive.svg',
-  'googlesheets': '/logos/googlesheets.svg',
-  'sheets': '/logos/googlesheets.svg',
-  'googledocs': '/logos/google-docs.png',
-  'docs': '/logos/google-docs.png',
-  'google': '/logos/google.png',
-  'notion': '/logos/notion.png',
-  'slack': '/logos/slack.png',
-  'discord': '/logos/discord.svg',
-  'trello': '/logos/trello.png',
-  'asana': '/logos/asana.png',
-  'airtable': '/logos/airtable.svg',
-  'linear': '/logos/linear.png',
-  'todoist': '/logos/todoist.png',
-  'clickup': '/logos/clickup.png',
-  'openai': '/logos/openai.png',
-  'gpt': '/logos/openai.png',
-  'chatgpt': '/logos/openai.png',
-  'anthropic': '/logos/anthropic.png',
-  'claude': '/logos/anthropic.png',
-  'github': '/logos/github.svg',
-  'gitlab': '/logos/gitlab.svg',
-  'git': '/logos/git.svg',
-  'jira': '/logos/jira.png',
-  'firebase': '/logos/firebase.png',
-  'mongodb': '/logos/mongodb.png',
-  'postgres': '/logos/postgres.png',
-  'twilio': '/logos/twilio.png',
-  'sendgrid': '/logos/sendgrid.png',
-  'email': '/logos/email.png',
-  'mail': '/logos/email.png',
-  'stripe': '/logos/stripe.png',
-  'hubspot': '/logos/hubspot.png',
-  'salesforce': '/logos/salesforce.png',
-  'dropbox': '/logos/dropbox.svg',
-  'webhook': '/logos/webhook.png',
-  'http': '/logos/http.png',
-  'api': '/logos/api.png',
-  'cron': '/logos/clock.png',
-  'schedule': '/logos/clock.png',
-  'shopify': '/logos/shopify.svg',
-  'code': '/logos/code.png',
-  'javascript': '/logos/javascript.png',
-  'python': '/logos/python.png',
-  'kafka': '/logos/kafka.svg',
-  'oracle': '/logos/oracle.svg',
-};
-
-const SERVICE_KEYWORDS = Object.keys(SERVICE_ICON_MAP).sort((a, b) => b.length - a.length);
-
-function extractServiceFromName(name: string): string | null {
-  if (!name) return null;
-  const normalized = name.toLowerCase().replace(/[\s\-_]/g, '');
-  for (const service of SERVICE_KEYWORDS) {
-    if (normalized.includes(service)) return service;
-  }
-  return null;
-}
-
-function getServiceIconUrl(nodeName: string): string | null {
-  const service = extractServiceFromName(nodeName);
-  if (service && SERVICE_ICON_MAP[service]) return SERVICE_ICON_MAP[service];
-  return null;
-}
-
-// ============================================================================
 // NODE ICON COMPONENT
 // ============================================================================
 
@@ -187,6 +115,7 @@ function NodeIcon({ icon, nodeName, disabled, isTrigger, isConfiguration }: Node
   const serviceIconUrl = useMemo(() => getServiceIconUrl(nodeName), [nodeName]);
 
   const renderIconContent = () => {
+    // 1. Intentar usar el icono del servicio desde service-utils
     if (serviceIconUrl && !imgError) {
       return (
         <img 
@@ -198,6 +127,7 @@ function NodeIcon({ icon, nodeName, disabled, isTrigger, isConfiguration }: Node
       );
     }
     
+    // 2. Si es una URL de imagen
     if (typeof icon === 'string' && (icon.startsWith('http') || icon.startsWith('/'))) {
       return (
         <img 
@@ -211,14 +141,17 @@ function NodeIcon({ icon, nodeName, disabled, isTrigger, isConfiguration }: Node
       );
     }
     
+    // 3. Si es un componente React
     if (icon !== null && typeof icon === 'object' && '$$typeof' in icon) {
       return icon;
     }
     
+    // 4. Si es un emoji (1-2 caracteres)
     if (typeof icon === 'string' && icon.length <= 2) {
       return <span className={styles.emojiIcon}>{icon}</span>;
     }
     
+    // 5. Fallback: inicial del servicio o nombre
     const service = extractServiceFromName(nodeName);
     const initial = service 
       ? service.charAt(0).toUpperCase() 
@@ -247,10 +180,9 @@ function NodeIcon({ icon, nodeName, disabled, isTrigger, isConfiguration }: Node
 
 function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
   // 🔥 FIX: Usar useStore para subscribirse a cambios de edges
-  // Esto hace que el componente se re-renderice cuando las edges cambian
   const edges = useStore((state) => state.edges);
   
-  // 🔥 NUEVO: Estado de hover del NODO completo
+  // Estado de hover del nodo
   const [isNodeHovered, setIsNodeHovered] = useState(false);
   
   // Computed Values
@@ -290,7 +222,7 @@ function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
     return [DEFAULT_OUTPUT];
   }, [data.outputs]);
   
-  // 🔥 FIX: Ahora connectionCounts se recalcula cuando edges cambian
+  // 🔥 FIX: connectionCounts se recalcula cuando edges cambian
   const connectionCounts = useMemo(() => {
     const counts = { inputs: {} as Record<string, number>, outputs: {} as Record<string, number> };
     
@@ -440,7 +372,7 @@ function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
         </div>
       )}
 
-      {/* Output Handles - 🔥 SIEMPRE VISIBLE si no está conectado */}
+      {/* Output Handles */}
       {outputs.map((output, idx) => {
         const handleId = createCanvasConnectionHandleString({
           mode: CanvasConnectionMode.Output,
@@ -464,7 +396,7 @@ function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
               isConnectable={!isReadOnly}
             />
             
-            {/* 🔥 Plus button - SIEMPRE VISIBLE si no está conectado */}
+            {/* Plus button - SIEMPRE VISIBLE si no está conectado */}
             {!isConnected && !isReadOnly && (
               <div 
                 className={`${styles.plusButton} ${styles.visible}`}

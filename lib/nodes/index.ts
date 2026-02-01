@@ -1,5 +1,6 @@
 // lib/nodes/index.ts
 // Sistema de definición y registro de nodos
+// 🔥 v13.0: +Code, +LangChain Code
 
 import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
 
@@ -80,20 +81,110 @@ export { notionNode, notionTriggerNode } from './notion';
 // Workflow Trigger
 export { workflowTriggerNode } from './workflowTrigger';
 
-// 🔥 Airtable
+// Airtable
 export { airtableNode, airtableTriggerNode } from './airtable';
 
-// 🔥 Gmail
+// Gmail
 export { gmailNode, gmailTriggerNode } from './gmail';
 
-// 🔥 Shopify
+// Shopify
 export { shopifyNode, shopifyTriggerNode } from './shopify';
 
-// 🔥 Kafka
+// Kafka
 export { kafkaNode, kafkaTriggerNode } from './kafka';
 
-// 🔥 Oracle
+// Oracle
 export { oracleSqlNode } from './oracle';
+
+// Redis
+export { redisNode, redisTriggerNode } from './redis';
+
+// Slack
+export { slackNode, slackTriggerNode } from './slack';
+
+// Manual Trigger
+export { manualTriggerNode } from './manualTrigger';
+
+// Postgres
+export { postgresNode, postgresTriggerNode } from './postgres';
+
+// Jira
+export { jiraNode, jiraTriggerNode } from './jira';
+
+// Schedule Trigger
+export { scheduleTriggerNode } from './scheduleTrigger';
+
+// Linear
+export { linearNode, linearTriggerNode } from './linear';
+
+// Mailchimp
+export { mailchimpNode, mailchimpTriggerNode } from './mailchimp';
+
+// Cron
+export { cronNode } from './cron';
+
+// WooCommerce
+export { wooCommerceNode, wooCommerceTriggerNode } from './woocommerce';
+
+// Google BigQuery
+export { googleBigQueryNode } from './googlebigquery';
+
+// Webhook
+export { webhookNode } from './webhook';
+
+// Set (Edit Fields)
+export { setNode } from './set';
+
+// NPM
+export { npmNode } from './npm';
+
+// Function (legacy)
+export { functionNode } from './function';
+
+// Function Item (legacy)
+export { functionItemNode } from './functionItem';
+
+// n8n
+export { n8nNode } from './n8n';
+
+// Microsoft Azure
+export { azureStorageNode } from './azure';
+
+// Microsoft Dynamics CRM
+export { microsoftDynamicsCrmNode } from './dynamics';
+
+// Microsoft Entra ID (Azure AD)
+export { microsoftEntraNode } from './entra';
+
+// Microsoft Excel 365
+export { microsoftExcelNode } from './excel';
+
+// Microsoft Graph Security
+export { microsoftGraphSecurityNode } from './graphSecurity';
+
+// Microsoft OneDrive
+export { microsoftOneDriveNode, microsoftOneDriveTriggerNode } from './onedrive';
+
+// Microsoft Outlook
+export { microsoftOutlookNode, microsoftOutlookTriggerNode } from './outlook';
+
+// Microsoft SharePoint
+export { microsoftSharePointNode } from './microsoft-sharepoint';
+
+// Microsoft SQL
+export { microsoftSqlNode } from './microsoft-sql';
+
+// Microsoft Teams
+export { microsoftTeamsNode, microsoftTeamsTriggerNode } from './microsoft-teams';
+
+// Microsoft To Do
+export { microsoftToDoNode } from './microsoft-todo';
+
+// 🆕 Code (JavaScript/Python)
+export { codeNode } from './code';
+
+// 🆕 LangChain Code
+export { langChainCodeNode } from './langchain-code';
 
 // ============================================================================
 // CREDENTIALS
@@ -123,52 +214,125 @@ import { gmailNode, gmailTriggerNode } from './gmail';
 import { shopifyNode, shopifyTriggerNode } from './shopify';
 import { kafkaNode, kafkaTriggerNode } from './kafka';
 import { oracleSqlNode } from './oracle';
+import { redisNode, redisTriggerNode } from './redis';
+import { slackNode, slackTriggerNode } from './slack';
+import { manualTriggerNode } from './manualTrigger';
+import { postgresNode, postgresTriggerNode } from './postgres';
+import { jiraNode, jiraTriggerNode } from './jira';
+import { scheduleTriggerNode } from './scheduleTrigger';
+import { linearNode, linearTriggerNode } from './linear';
+import { mailchimpNode, mailchimpTriggerNode } from './mailchimp';
+import { cronNode } from './cron';
+import { wooCommerceNode, wooCommerceTriggerNode } from './woocommerce';
+import { googleBigQueryNode } from './googlebigquery';
+import { webhookNode } from './webhook';
+import { setNode } from './set';
+import { npmNode } from './npm';
+import { functionNode } from './function';
+import { functionItemNode } from './functionItem';
+import { n8nNode } from './n8n';
+// Microsoft imports
+import { azureStorageNode } from './azure';
+import { microsoftDynamicsCrmNode } from './dynamics';
+import { microsoftEntraNode } from './entra';
+import { microsoftExcelNode } from './excel';
+import { microsoftGraphSecurityNode } from './graphSecurity';
+import { microsoftOneDriveNode, microsoftOneDriveTriggerNode } from './onedrive';
+import { microsoftOutlookNode, microsoftOutlookTriggerNode } from './outlook';
+import { microsoftSharePointNode } from './microsoft-sharepoint';
+import { microsoftSqlNode } from './microsoft-sql';
+import { microsoftTeamsNode, microsoftTeamsTriggerNode } from './microsoft-teams';
+import { microsoftToDoNode } from './microsoft-todo';
+// 🆕 Code nodes imports v13
+import { codeNode } from './code';
+import { langChainCodeNode } from './langchain-code';
 
 /**
  * Array con todos los nodos de aplicaciones reales
+ * Total: 70 nodos (+2 Code v13)
  */
 export const appNodes: INodeTypeDescription[] = [
-  // Communication
+  // Communication (12)
   discordNode,
   telegramNode,
   telegramTriggerNode,
   whatsappNode,
   whatsappTriggerNode,
-  gmailNode,              // 🔥 NUEVO
-  gmailTriggerNode,       // 🔥 NUEVO
+  gmailNode,
+  gmailTriggerNode,
+  slackNode,
+  slackTriggerNode,
+  microsoftTeamsNode,
+  microsoftTeamsTriggerNode,
   
-  // Development
+  // Development (15) - 🆕 +2 Code nodes
   gitNode,
   githubNode,
   gitlabNode,
-  kafkaNode,              // 🔥 NUEVO
-  kafkaTriggerNode,       // 🔥 NUEVO
+  kafkaNode,
+  kafkaTriggerNode,
+  postgresNode,
+  postgresTriggerNode,
+  jiraNode,
+  jiraTriggerNode,
+  npmNode,
+  functionNode,
+  functionItemNode,
+  n8nNode,
+  codeNode,                    // 🆕 NUEVO
+  langChainCodeNode,           // 🆕 NUEVO
   
-  // Productivity
+  // Productivity (13)
   googleCalendarNode,
   notionNode,
   notionTriggerNode,
+  linearNode,
+  linearTriggerNode,
+  microsoftExcelNode,
+  microsoftOutlookNode,
+  microsoftOutlookTriggerNode,
+  microsoftEntraNode,
+  microsoftDynamicsCrmNode,
+  microsoftGraphSecurityNode,
+  microsoftToDoNode,
   
-  // Data & Storage
+  // Data & Storage (16)
   dropboxNode,
   googleSheetsNode,
   googleSheetsTriggerNode,
   supabaseNode,
-  airtableNode,           // 🔥 NUEVO
-  airtableTriggerNode,    // 🔥 NUEVO
-  oracleSqlNode,          // 🔥 NUEVO
+  airtableNode,
+  airtableTriggerNode,
+  oracleSqlNode,
+  redisNode,
+  redisTriggerNode,
+  googleBigQueryNode,
+  azureStorageNode,
+  microsoftOneDriveNode,
+  microsoftOneDriveTriggerNode,
+  microsoftSharePointNode,
+  microsoftSqlNode,
   
-  // Marketing & Content
+  // Marketing & Content (5)
   facebookGraphApiNode,
   facebookTriggerNode,
   youtubeNode,
+  mailchimpNode,
+  mailchimpTriggerNode,
   
-  // Sales
-  shopifyNode,            // 🔥 NUEVO
-  shopifyTriggerNode,     // 🔥 NUEVO
+  // Sales (4)
+  shopifyNode,
+  shopifyTriggerNode,
+  wooCommerceNode,
+  wooCommerceTriggerNode,
   
-  // Core / Flow
+  // Core Nodes (6)
   workflowTriggerNode,
+  manualTriggerNode,
+  scheduleTriggerNode,
+  cronNode,
+  webhookNode,
+  setNode,
 ];
 
 /**

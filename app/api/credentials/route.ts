@@ -1,6 +1,6 @@
 // app/api/credentials/route.ts
 // API para gestionar credenciales de usuario (CRUD)
-// 🔥 v6.0: +Airtable, Gmail, Shopify, Kafka, Oracle
+// 🔥 v12.0: +Microsoft (SharePoint, SQL, Teams, To Do), +n8n
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
@@ -193,12 +193,16 @@ interface ValidationRule {
   field: string;
   required?: boolean;
   minLength?: number;
+  maxValue?: number;
+  minValue?: number;
   pattern?: RegExp;
   patternError?: string;
   startsWith?: string;
   startsWithError?: string;
   contains?: string;
   containsError?: string;
+  notContains?: string;
+  notContainsError?: string;
 }
 
 interface ServiceValidation {
@@ -231,13 +235,492 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   // SLACK
   // ============================================================================
   slack: {
+    accessToken: [
+      { field: 'accessToken', required: true, minLength: 20 },
+    ],
+    slackApi: [
+      { field: 'accessToken', required: true, minLength: 20 },
+    ],
     bot_token: [
       { 
-        field: 'botToken', 
+        field: 'accessToken', 
         required: true,
         startsWith: 'xoxb-',
         startsWithError: 'Slack Bot Token must start with xoxb-',
       },
+    ],
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    slackOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // REDIS
+  // ============================================================================
+  redis: {
+    redis: [
+      { 
+        field: 'host', 
+        required: true,
+        notContains: '://',
+        notContainsError: 'Host should not include protocol (remove redis:// or rediss://)',
+      },
+      { field: 'port', required: false, minValue: 1, maxValue: 65535 },
+      { field: 'database', required: false, minValue: 0, maxValue: 15 },
+    ],
+  },
+  
+  // ============================================================================
+  // POSTGRES
+  // ============================================================================
+  postgres: {
+    postgres: [
+      { 
+        field: 'host', 
+        required: true,
+        notContains: '://',
+        notContainsError: 'Host should not include protocol (remove postgres:// or postgresql://)',
+      },
+      { field: 'port', required: false, minValue: 1, maxValue: 65535 },
+      { field: 'database', required: true },
+      { field: 'user', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // JIRA
+  // ============================================================================
+  jira: {
+    cloud: [
+      { 
+        field: 'email', 
+        required: true,
+        pattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+        patternError: 'Invalid email format',
+      },
+      { field: 'apiToken', required: true, minLength: 10 },
+      { 
+        field: 'domain', 
+        required: true,
+        contains: 'atlassian.net',
+        containsError: 'Jira Cloud domain should contain atlassian.net',
+      },
+    ],
+    jiraSoftwareCloudApi: [
+      { 
+        field: 'email', 
+        required: true,
+        pattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+        patternError: 'Invalid email format',
+      },
+      { field: 'apiToken', required: true, minLength: 10 },
+      { 
+        field: 'domain', 
+        required: true,
+        contains: 'atlassian.net',
+        containsError: 'Jira Cloud domain should contain atlassian.net',
+      },
+    ],
+    server: [
+      { field: 'email', required: true },
+      { field: 'password', required: true },
+      { field: 'domain', required: true },
+    ],
+    jiraSoftwareServerApi: [
+      { field: 'email', required: true },
+      { field: 'password', required: true },
+      { field: 'domain', required: true },
+    ],
+    serverPat: [
+      { field: 'personalAccessToken', required: true, minLength: 10 },
+      { field: 'domain', required: true },
+    ],
+    jiraSoftwareServerPatApi: [
+      { field: 'personalAccessToken', required: true, minLength: 10 },
+      { field: 'domain', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // LINEAR
+  // ============================================================================
+  linear: {
+    apiToken: [{ field: 'apiKey', required: true, minLength: 30 }],
+    linearApi: [{ field: 'apiKey', required: true, minLength: 30 }],
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    linearOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // MAILCHIMP
+  // ============================================================================
+  mailchimp: {
+    apiKey: [
+      { 
+        field: 'apiKey', 
+        required: true,
+        contains: '-',
+        containsError: 'Mailchimp API Key should contain a dash (e.g., xxx-us1)',
+      },
+    ],
+    mailchimpApi: [
+      { 
+        field: 'apiKey', 
+        required: true,
+        contains: '-',
+        containsError: 'Mailchimp API Key should contain a dash (e.g., xxx-us1)',
+      },
+    ],
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    mailchimpOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // WOOCOMMERCE
+  // ============================================================================
+  woocommerce: {
+    wooCommerceApi: [
+      { 
+        field: 'consumerKey', 
+        required: true,
+        startsWith: 'ck_',
+        startsWithError: 'WooCommerce Consumer Key must start with ck_',
+      },
+      { 
+        field: 'consumerSecret', 
+        required: true,
+        startsWith: 'cs_',
+        startsWithError: 'WooCommerce Consumer Secret must start with cs_',
+      },
+      { 
+        field: 'url', 
+        required: true,
+        contains: '://',
+        containsError: 'WooCommerce URL must include protocol (https://)',
+      },
+    ],
+  },
+  
+  // ============================================================================
+  // GOOGLE BIGQUERY
+  // ============================================================================
+  googlebigquery: {
+    oauth2: [
+      { 
+        field: 'clientId', 
+        required: true,
+        contains: '.apps.googleusercontent.com',
+        containsError: 'Invalid Google Client ID format',
+      },
+      { field: 'clientSecret', required: true, minLength: 10 },
+    ],
+    googleBigQueryOAuth2Api: [
+      { 
+        field: 'clientId', 
+        required: true,
+        contains: '.apps.googleusercontent.com',
+        containsError: 'Invalid Google Client ID format',
+      },
+      { field: 'clientSecret', required: true, minLength: 10 },
+    ],
+  },
+  
+  // ============================================================================
+  // NPM
+  // ============================================================================
+  npm: {
+    npmApi: [
+      { field: 'accessToken', required: true, minLength: 10 },
+      { 
+        field: 'registryUrl', 
+        required: false,
+        contains: '://',
+        containsError: 'Registry URL must include protocol (https://)',
+      },
+    ],
+    api: [{ field: 'accessToken', required: true, minLength: 10 }],
+  },
+  
+  // ============================================================================
+  // 🆕 N8N
+  // ============================================================================
+  n8n: {
+    n8nApi: [
+      { field: 'apiKey', required: true, minLength: 10 },
+      { 
+        field: 'baseUrl', 
+        required: true,
+        contains: '://',
+        containsError: 'Base URL must include protocol (https://)',
+      },
+    ],
+    apiKey: [
+      { field: 'apiKey', required: true, minLength: 10 },
+      { 
+        field: 'baseUrl', 
+        required: true,
+        contains: '://',
+        containsError: 'Base URL must include protocol (https://)',
+      },
+    ],
+  },
+  
+  // ============================================================================
+  // MICROSOFT BASE OAuth2
+  // ============================================================================
+  microsoft: {
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    oAuth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    microsoftOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // MICROSOFT AZURE
+  // ============================================================================
+  azure: {
+    // CosmosDB Shared Key
+    sharedKey: [
+      { field: 'account', required: true },
+      { field: 'key', required: true, minLength: 50 },
+      { field: 'database', required: true },
+    ],
+    microsoftAzureCosmosDbSharedKeyApi: [
+      { field: 'account', required: true },
+      { field: 'key', required: true, minLength: 50 },
+      { field: 'database', required: true },
+    ],
+    // Azure Monitor OAuth2
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    oAuth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    microsoftAzureMonitorOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // MICROSOFT DYNAMICS CRM
+  // ============================================================================
+  dynamics: {
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    oAuth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    microsoftDynamicsOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // MICROSOFT ENTRA ID (Azure AD)
+  // ============================================================================
+  entra: {
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    oAuth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    microsoftEntraOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // MICROSOFT EXCEL 365
+  // ============================================================================
+  excel: {
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    oAuth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    microsoftExcelOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // MICROSOFT GRAPH SECURITY
+  // ============================================================================
+  graphsecurity: {
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    oAuth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    microsoftGraphSecurityOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // MICROSOFT ONEDRIVE
+  // ============================================================================
+  onedrive: {
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    oAuth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    microsoftOneDriveOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // MICROSOFT OUTLOOK
+  // ============================================================================
+  outlook: {
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    oAuth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    microsoftOutlookOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // 🆕 MICROSOFT SHAREPOINT
+  // ============================================================================
+  sharepoint: {
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+      { field: 'subdomain', required: true },
+    ],
+    oAuth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+      { field: 'subdomain', required: true },
+    ],
+    microsoftSharePointOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+      { field: 'subdomain', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // 🆕 MICROSOFT SQL
+  // ============================================================================
+  mssql: {
+    microsoftSql: [
+      { 
+        field: 'server', 
+        required: true,
+        notContains: '://',
+        notContainsError: 'Server should not include protocol',
+      },
+      { field: 'database', required: true },
+      { field: 'user', required: true },
+      { field: 'password', required: true },
+      { field: 'port', required: false, minValue: 1, maxValue: 65535 },
+    ],
+    sqlAuth: [
+      { 
+        field: 'server', 
+        required: true,
+        notContains: '://',
+        notContainsError: 'Server should not include protocol',
+      },
+      { field: 'database', required: true },
+      { field: 'user', required: true },
+      { field: 'password', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // 🆕 MICROSOFT TEAMS
+  // ============================================================================
+  teams: {
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    oAuth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    microsoftTeamsOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // 🆕 MICROSOFT TO DO
+  // ============================================================================
+  todo: {
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    oAuth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    microsoftToDoOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
     ],
   },
   
@@ -269,9 +752,7 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   // GITHUB
   // ============================================================================
   github: {
-    access_token: [
-      { field: 'accessToken', required: true },
-    ],
+    access_token: [{ field: 'accessToken', required: true }],
     oauth2: [
       { field: 'clientId', required: true },
       { field: 'clientSecret', required: true },
@@ -282,9 +763,7 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   // GITLAB
   // ============================================================================
   gitlab: {
-    access_token: [
-      { field: 'accessToken', required: true },
-    ],
+    access_token: [{ field: 'accessToken', required: true }],
     oauth2: [
       { field: 'clientId', required: true },
       { field: 'clientSecret', required: true },
@@ -310,9 +789,7 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   // DROPBOX
   // ============================================================================
   dropbox: {
-    access_token: [
-      { field: 'accessToken', required: true, minLength: 50 },
-    ],
+    access_token: [{ field: 'accessToken', required: true, minLength: 50 }],
     oauth2: [
       { field: 'clientId', required: true },
       { field: 'clientSecret', required: true },
@@ -323,12 +800,8 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   // FACEBOOK
   // ============================================================================
   facebook: {
-    access_token: [
-      { field: 'accessToken', required: true, minLength: 20 },
-    ],
-    app_token: [
-      { field: 'accessToken', required: true },
-    ],
+    access_token: [{ field: 'accessToken', required: true, minLength: 20 }],
+    app_token: [{ field: 'accessToken', required: true }],
     oauth2: [
       { field: 'clientId', required: true },
       { field: 'clientSecret', required: true },
@@ -363,12 +836,8 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   // TELEGRAM
   // ============================================================================
   telegram: {
-    accessToken: [
-      { field: 'accessToken', required: true, minLength: 40 },
-    ],
-    telegramApi: [
-      { field: 'accessToken', required: true, minLength: 40 },
-    ],
+    accessToken: [{ field: 'accessToken', required: true, minLength: 40 }],
+    telegramApi: [{ field: 'accessToken', required: true, minLength: 40 }],
   },
   
   // ============================================================================
@@ -474,15 +943,11 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   },
   
   // ============================================================================
-  // 🔥 AIRTABLE
+  // AIRTABLE
   // ============================================================================
   airtable: {
-    access_token: [
-      { field: 'accessToken', required: true, minLength: 10 },
-    ],
-    airtableTokenApi: [
-      { field: 'accessToken', required: true, minLength: 10 },
-    ],
+    access_token: [{ field: 'accessToken', required: true, minLength: 10 }],
+    airtableTokenApi: [{ field: 'accessToken', required: true, minLength: 10 }],
     oauth2: [
       { field: 'clientId', required: true },
       { field: 'clientSecret', required: true },
@@ -491,16 +956,12 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
       { field: 'clientId', required: true },
       { field: 'clientSecret', required: true },
     ],
-    api_key: [
-      { field: 'apiKey', required: true },
-    ],
-    airtableApi: [
-      { field: 'apiKey', required: true },
-    ],
+    api_key: [{ field: 'apiKey', required: true }],
+    airtableApi: [{ field: 'apiKey', required: true }],
   },
   
   // ============================================================================
-  // 🔥 GMAIL
+  // GMAIL
   // ============================================================================
   gmail: {
     oauth2: [
@@ -533,7 +994,7 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   },
   
   // ============================================================================
-  // 🔥 SHOPIFY
+  // SHOPIFY
   // ============================================================================
   shopify: {
     accessToken: [
@@ -572,7 +1033,7 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   },
   
   // ============================================================================
-  // 🔥 KAFKA
+  // KAFKA
   // ============================================================================
   kafka: {
     kafka: [
@@ -596,7 +1057,7 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   },
   
   // ============================================================================
-  // 🔥 ORACLE
+  // ORACLE
   // ============================================================================
   oracle: {
     oracleDBApi: [
@@ -659,6 +1120,23 @@ function validateCredentials(
       
       if (rule.contains && !value.includes(rule.contains)) {
         return { valid: false, error: rule.containsError || `Invalid ${rule.field}` };
+      }
+      
+      if (rule.notContains && value.includes(rule.notContains)) {
+        return { valid: false, error: rule.notContainsError || `Invalid ${rule.field}` };
+      }
+    }
+    
+    // Validación numérica
+    if (value !== undefined && value !== null && value !== '') {
+      const numValue = Number(value);
+      if (!isNaN(numValue)) {
+        if (rule.minValue !== undefined && numValue < rule.minValue) {
+          return { valid: false, error: `${rule.field} must be at least ${rule.minValue}` };
+        }
+        if (rule.maxValue !== undefined && numValue > rule.maxValue) {
+          return { valid: false, error: `${rule.field} must be at most ${rule.maxValue}` };
+        }
       }
     }
   }

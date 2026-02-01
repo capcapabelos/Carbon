@@ -5,10 +5,8 @@
 // NODE REGISTRY
 // ============================================================================
 export { NodeRegistry, NodeRegistryClass } from './NodeRegistry';
-export type { 
-  NodeCategory, 
+export type {  
   PaletteNode, 
-  PaletteGroup, 
   SearchOptions 
 } from './NodeRegistry';
 
@@ -20,10 +18,8 @@ export { CredentialRegistry, credentialLoader } from './CredentialRegistry';
 // ============================================================================
 // DEFINITIONS
 // ============================================================================
-export { triggerNodes } from './definitions/triggers';
-export { actionNodes } from './definitions/actions';
-export { transformNodes } from './definitions/transform';
-export { aiNodes } from './definitions/ai';
+
+
 
 // ============================================================================
 // ALIAS PARA COMPATIBILIDAD

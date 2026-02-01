@@ -1,2 +1,3 @@
-// lib/nodes/oracle/index.ts
-export { OracleSql, oracleSqlNode } from './OracleSql.node';
+import { oracleSqlNode } from './OracleSql.node';
+
+export { oracleSqlNode };

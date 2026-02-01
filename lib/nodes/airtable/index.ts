@@ -1,3 +1,5 @@
 // lib/nodes/airtable/index.ts
-export { Airtable, airtableNode } from './Airtable.node';
-export { AirtableTrigger, airtableTriggerNode } from './AirtableTrigger.node';
+// 🔥 FIX: Solo exportar los miembros que realmente existen
+
+export { airtableNode } from './Airtable.node';
+export { airtableTriggerNode } from './AirtableTrigger.node';

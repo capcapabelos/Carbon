@@ -1,5 +1,6 @@
 // lib/nodes/credentials/loader.ts
 // Carga dinámica de credenciales
+// 🔥 v12.0: +Microsoft (SharePoint, SQL, Teams, To Do)
 
 import type { 
   ICredentialType, 
@@ -24,12 +25,40 @@ export interface CredentialField {
 }
 
 // ============================================================================
+// SERVICE NAME ALIASES
+// ============================================================================
+
+/**
+ * 🔥 Aliases para normalizar nombres de servicios desde nodos
+ * Mapea variaciones de nombres de nodos a nombres de servicios de credenciales
+ */
+const SERVICE_ALIASES: Record<string, string> = {
+  // Microsoft específicos
+  'microsoftteams': 'microsoftteams',
+  'teams': 'microsoftteams',
+  'microsofttodo': 'microsofttodo',
+  'todo': 'microsofttodo',
+  'microsoftsharepoint': 'microsoftsharepoint',
+  'sharepoint': 'microsoftsharepoint',
+  'microsoftsql': 'microsoftsql',
+  'mssql': 'microsoftsql',
+  
+  // Otros aliases comunes
+  'googlesheets': 'googlesheets',
+  'sheets': 'googlesheets',
+  'googlebigquery': 'googlebigquery',
+  'bigquery': 'googlebigquery',
+  'googlecalendar': 'googlecalendar',
+  'calendar': 'googlecalendar',
+};
+
+// ============================================================================
 // CREDENTIAL LOADER CLASS
 // ============================================================================
 
 export class CredentialLoader {
   private credentials: Map<string, ICredentialTypeData> = new Map();
-  private credentialsLowercase: Map<string, string> = new Map(); // 🔥 Índice case-insensitive
+  private credentialsLowercase: Map<string, string> = new Map();
   private known: KnownCredentials = {};
   private serviceIndex: Map<string, string[]> = new Map();
   private authValueIndex: Map<string, Map<string, string>> = new Map();
@@ -48,7 +77,7 @@ export class CredentialLoader {
       sourcePath,
     });
 
-    // 🔥 Índice lowercase para búsqueda case-insensitive
+    // Índice lowercase para búsqueda case-insensitive
     this.credentialsLowercase.set(name.toLowerCase(), name);
 
     this.known[name] = {
@@ -86,7 +115,6 @@ export class CredentialLoader {
     }
   }
 
-  // 🔥 ACTUALIZADO: Búsqueda case-insensitive
   get(name: string): ICredentialType | undefined {
     // Primero buscar exacto
     const exact = this.credentials.get(name);
@@ -101,7 +129,6 @@ export class CredentialLoader {
     return undefined;
   }
 
-  // 🔥 ACTUALIZADO: has también case-insensitive
   has(name: string): boolean {
     return this.credentials.has(name) || this.credentialsLowercase.has(name.toLowerCase());
   }
@@ -110,57 +137,75 @@ export class CredentialLoader {
     return Array.from(this.credentials.values()).map(d => d.type);
   }
 
-  // 🔥 ACTUALIZADO: Búsqueda más flexible por servicio
+  /**
+   * 🔥 Obtiene credenciales por servicio con soporte para aliases
+   */
   getByService(service: string): ICredentialType[] {
     // Normalizar el servicio buscado
     let normalizedService = service.toLowerCase().replace(/[^a-z0-9]/g, '');
     
-    // 🔥 Si no encuentra directo, intentar sin sufijos comunes
-    if (!this.serviceIndex.has(normalizedService)) {
-      const suffixes = [
-        'oauth2api', 'webhookapi', 'botapi', 'graphapi', 'graphappapi',
-        'leadadsoauth2api', 'triggerapi', 'api', 'oauth2', 'webhook', 
-        'bot', 'trigger', 'password', 'credentials'
-      ];
-      
-      for (const suffix of suffixes) {
-        if (normalizedService.endsWith(suffix)) {
-          const withoutSuffix = normalizedService.slice(0, -suffix.length);
-          if (this.serviceIndex.has(withoutSuffix)) {
-            normalizedService = withoutSuffix;
-            break;
-          }
-        }
-      }
+    // 🔥 Aplicar alias si existe
+    if (SERVICE_ALIASES[normalizedService]) {
+      normalizedService = SERVICE_ALIASES[normalizedService];
     }
     
-    const credentialNames = this.serviceIndex.get(normalizedService) || [];
+    // Buscar directamente en el índice
+    const credentialNames = this.serviceIndex.get(normalizedService);
     
-    if (credentialNames.length === 0) {
-      // 🔥 Fallback: buscar por coincidencia parcial
-      for (const [indexedService, names] of this.serviceIndex) {
-        if (normalizedService.startsWith(indexedService) || indexedService.startsWith(normalizedService)) {
-          return [...new Set(names)]
+    if (credentialNames && credentialNames.length > 0) {
+      // Usar Set para garantizar unicidad
+      const uniqueNames = [...new Set(credentialNames)];
+      return uniqueNames
+        .map(name => this.get(name))
+        .filter((c): c is ICredentialType => c !== undefined);
+    }
+    
+    // Si no encuentra directo, intentar sin sufijos comunes
+    const suffixes = [
+      'oauth2api', 'webhookapi', 'botapi', 'graphapi', 'graphappapi',
+      'leadadsoauth2api', 'triggerapi', 'api', 'oauth2', 'webhook', 
+      'bot', 'trigger', 'password', 'credentials'
+    ];
+    
+    for (const suffix of suffixes) {
+      if (normalizedService.endsWith(suffix)) {
+        const withoutSuffix = normalizedService.slice(0, -suffix.length);
+        const creds = this.serviceIndex.get(withoutSuffix);
+        if (creds && creds.length > 0) {
+          const uniqueNames = [...new Set(creds)];
+          return uniqueNames
             .map(name => this.get(name))
             .filter((c): c is ICredentialType => c !== undefined);
         }
       }
-      
-      return this.getAll().filter(cred => 
-        inferServiceName(cred.name) === normalizedService
-      );
     }
     
-    // Usar Set para garantizar unicidad
-    const uniqueNames = [...new Set(credentialNames)];
+    // Fallback: buscar por coincidencia parcial
+    for (const [indexedService, names] of this.serviceIndex) {
+      if (normalizedService.startsWith(indexedService) || indexedService.startsWith(normalizedService)) {
+        const uniqueNames = [...new Set(names)];
+        return uniqueNames
+          .map(name => this.get(name))
+          .filter((c): c is ICredentialType => c !== undefined);
+      }
+    }
     
-    return uniqueNames
-      .map(name => this.get(name))
-      .filter((c): c is ICredentialType => c !== undefined);
+    // Último fallback: inferir desde todos
+    return this.getAll().filter(cred => 
+      inferServiceName(cred.name) === normalizedService
+    );
   }
 
+  /**
+   * 🔥 Resuelve nombre de credencial por authValue con soporte para aliases
+   */
   resolveByAuthValue(service: string, authValue?: string): string {
-    const normalizedService = service.toLowerCase().replace(/[^a-z0-9]/g, '');
+    let normalizedService = service.toLowerCase().replace(/[^a-z0-9]/g, '');
+    
+    // 🔥 Aplicar alias si existe
+    if (SERVICE_ALIASES[normalizedService]) {
+      normalizedService = SERVICE_ALIASES[normalizedService];
+    }
     
     if (!authValue) {
       const serviceCredentials = this.serviceIndex.get(normalizedService);
@@ -186,6 +231,12 @@ export class CredentialLoader {
       if (authLower.includes('oauth') && cred.authValue?.includes('OAuth')) return cred.name;
       if (authLower.includes('token') && cred.authValue === 'accessToken') return cred.name;
       if (authLower.includes('key') && cred.authValue === 'apiKey') return cred.name;
+      if (authLower === 'cloud' && cred.authValue === 'cloud') return cred.name;
+      if (authLower === 'server' && cred.authValue === 'server') return cred.name;
+      if (authLower === 'serverpat' && cred.authValue === 'serverPat') return cred.name;
+      // Microsoft specific
+      if (authLower === 'sharedkey' && cred.authValue === 'sharedKey') return cred.name;
+      if (authLower === 'sqlauth' && cred.authValue === 'sqlAuth') return cred.name;
     }
     
     return credentials[0]?.name || '';
@@ -195,12 +246,30 @@ export class CredentialLoader {
     return Array.from(this.serviceIndex.keys());
   }
 
+  /**
+   * 🔥 Obtiene campos de una credencial, incluyendo campos heredados
+   * Filtra campos con displayOptions (son condicionales)
+   */
   getFieldsForCredential(credentialName: string): CredentialField[] {
     const credential = this.get(credentialName);
     if (!credential) return [];
 
-    return credential.properties
-      .filter(prop => prop.type !== 'hidden')
+    // Recolectar campos propios y heredados
+    const allProperties = this.collectPropertiesWithInheritance(credential);
+
+    return allProperties
+      // Filtrar campos ocultos y campos condicionales
+      .filter(prop => {
+        // Excluir campos hidden
+        if (prop.type === 'hidden') return false;
+        
+        // Excluir campos con displayOptions.show (son condicionales)
+        if (prop.displayOptions?.show && Object.keys(prop.displayOptions.show).length > 0) {
+          return false;
+        }
+        
+        return true;
+      })
       .map(prop => {
         const isPassword = 
           prop.typeOptions?.password === true ||
@@ -220,6 +289,47 @@ export class CredentialLoader {
           default: prop.default,
         } as CredentialField;
       });
+  }
+
+  /**
+   * 🔥 Recolecta propiedades incluyendo las heredadas
+   */
+  private collectPropertiesWithInheritance(credential: ICredentialType): any[] {
+    const properties: any[] = [];
+    const seenNames = new Set<string>();
+
+    // 1. Primero añadir propiedades de credenciales padre (extends)
+    if (credential.extends && credential.extends.length > 0) {
+      for (const parentName of credential.extends) {
+        const parent = this.get(parentName);
+        if (parent) {
+          // Recursivamente obtener propiedades del padre
+          const parentProps = this.collectPropertiesWithInheritance(parent);
+          for (const prop of parentProps) {
+            if (!seenNames.has(prop.name)) {
+              seenNames.add(prop.name);
+              properties.push(prop);
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Luego añadir propiedades propias (pueden sobrescribir las del padre)
+    for (const prop of credential.properties) {
+      if (!seenNames.has(prop.name)) {
+        seenNames.add(prop.name);
+        properties.push(prop);
+      } else {
+        // Sobrescribir la propiedad del padre
+        const index = properties.findIndex(p => p.name === prop.name);
+        if (index >= 0) {
+          properties[index] = prop;
+        }
+      }
+    }
+
+    return properties;
   }
 
   getFieldsForService(service: string): Record<string, CredentialField[]> {

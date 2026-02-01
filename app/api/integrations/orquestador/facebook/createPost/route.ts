@@ -31,10 +31,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const params = new URLSearchParams({
-      message,
-      access_token: credentials!.accessToken,
-    });
+const params = new URLSearchParams({
+  message: message || '',
+  access_token: credentials?.accessToken || '',
+});
 
     if (link) {
       params.append('link', link);

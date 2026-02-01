@@ -1,5 +1,6 @@
 // lib/nodes/credentials/index.ts
 // Punto de entrada del sistema de credenciales
+// 🔥 v12.0: +Microsoft (SharePoint, SQL, Teams, To Do), +n8n
 
 // ============================================================================
 // TYPES
@@ -111,10 +112,6 @@ export {
   googleSheetsOAuth2ApiCredentials 
 } from './googleSheets/GoogleSheetsOAuth2Api.credentials';
 export { 
-  GoogleSheetsTriggerOAuth2Api, 
-  googleSheetsTriggerOAuth2ApiCredentials 
-} from './googleSheets/GoogleSheetsTriggerOAuth2Api.credentials';
-export { 
   googleSheetsCredentials, 
   googleSheetsAuthValueMap,
   type GoogleSheetsCredentialType 
@@ -194,7 +191,7 @@ export {
 } from './notion';
 
 // ============================================================================
-// 🔥 AIRTABLE
+// AIRTABLE
 // ============================================================================
 export { 
   AirtableApi, 
@@ -215,7 +212,7 @@ export {
 } from './airtable';
 
 // ============================================================================
-// 🔥 GMAIL
+// GMAIL
 // ============================================================================
 export { 
   GmailOAuth2Api, 
@@ -228,7 +225,7 @@ export {
 } from './gmail';
 
 // ============================================================================
-// 🔥 SHOPIFY
+// SHOPIFY
 // ============================================================================
 export { 
   ShopifyApi, 
@@ -249,7 +246,7 @@ export {
 } from './shopify';
 
 // ============================================================================
-// 🔥 KAFKA
+// KAFKA
 // ============================================================================
 export { 
   Kafka, 
@@ -262,7 +259,7 @@ export {
 } from './kafka';
 
 // ============================================================================
-// 🔥 ORACLE
+// ORACLE
 // ============================================================================
 export { 
   OracleDBApi, 
@@ -273,3 +270,344 @@ export {
   oracleAuthValueMap,
   type OracleCredentialType 
 } from './oracle';
+
+// ============================================================================
+// REDIS
+// ============================================================================
+export { 
+  Redis, 
+  redisCredentials,
+  redisCredentialsProperties,
+} from './redis/Redis.credentials';
+export { 
+  allRedisCredentials, 
+  redisAuthValueMap,
+  type RedisCredentialType 
+} from './redis';
+
+// ============================================================================
+// SLACK
+// ============================================================================
+export { 
+  SlackApi, 
+  slackApiCredentials,
+  slackApiCredentialsProperties,
+} from './slack/SlackApi.credentials';
+export { 
+  SlackOAuth2Api, 
+  slackOAuth2ApiCredentials,
+  slackOAuth2ApiCredentialsProperties,
+} from './slack/SlackOAuth2Api.credentials';
+export { 
+  slackCredentials, 
+  slackAuthValueMap,
+  type SlackCredentialType 
+} from './slack';
+
+// ============================================================================
+// POSTGRES
+// ============================================================================
+export { 
+  PostgresCredentials, 
+  postgresCredentials 
+} from './postgres/Postgres.credentials';
+export { 
+  postgresCredentialTypes,
+  postgresAuthValueMap,
+  postgresCredentialsArray,
+  type PostgresCredentialType 
+} from './postgres';
+
+// ============================================================================
+// JIRA
+// ============================================================================
+export { 
+  JiraSoftwareCloudApiCredentials, 
+  jiraSoftwareCloudApiCredentials 
+} from './jira/JiraSoftwareCloudApi.credentials';
+export { 
+  JiraSoftwareServerApiCredentials, 
+  jiraSoftwareServerApiCredentials 
+} from './jira/JiraSoftwareServerApi.credentials';
+export { 
+  JiraSoftwareServerPatApiCredentials, 
+  jiraSoftwareServerPatApiCredentials 
+} from './jira/JiraSoftwareServerPatApi.credentials';
+export { 
+  jiraCredentialTypes,
+  jiraAuthValueMap,
+  jiraCredentialsArray,
+  jiraCredentials,
+  type JiraCredentialType 
+} from './jira';
+
+// ============================================================================
+// LINEAR
+// ============================================================================
+export { 
+  LinearApi, 
+  linearApiCredentials 
+} from './linear/LinearApi.credentials';
+export { 
+  LinearOAuth2Api, 
+  linearOAuth2ApiCredentials 
+} from './linear/LinearOAuth2Api.credentials';
+export { 
+  linearCredentials, 
+  linearAuthValueMap,
+  type LinearCredentialType 
+} from './linear';
+
+// ============================================================================
+// MAILCHIMP
+// ============================================================================
+export { 
+  MailchimpApi, 
+  mailchimpApiCredentials 
+} from './mailchimp/MailchimpApi.credentials';
+export { 
+  MailchimpOAuth2Api, 
+  mailchimpOAuth2ApiCredentials 
+} from './mailchimp/MailchimpOAuth2Api.credentials';
+export { 
+  mailchimpCredentials, 
+  mailchimpAuthValueMap,
+  type MailchimpCredentialType 
+} from './mailchimp';
+
+// ============================================================================
+// WOOCOMMERCE
+// ============================================================================
+export { 
+  WooCommerceApi, 
+  wooCommerceApiCredentials 
+} from './woocommerce/WooCommerceApi.credentials';
+export { 
+  wooCommerceCredentials, 
+  wooCommerceAuthValueMap,
+  type WooCommerceCredentialType 
+} from './woocommerce';
+
+// ============================================================================
+// GOOGLE BIGQUERY
+// ============================================================================
+export { 
+  GoogleBigQueryOAuth2Api, 
+  googleBigQueryOAuth2ApiCredentials 
+} from './googlebigquery/GoogleBigQueryOAuth2Api.credentials';
+export { 
+  googleBigQueryCredentials, 
+  googleBigQueryAuthValueMap,
+  type GoogleBigQueryCredentialType 
+} from './googlebigquery';
+
+// ============================================================================
+// HTTP AUTH (for Webhook node)
+// ============================================================================
+export { 
+  HttpBasicAuth, 
+  httpBasicAuthCredentials,
+  httpBasicAuthCredentialsProperties,
+} from './webhook/WebhookBasicAuth.credentials';
+export { 
+  HttpHeaderAuth, 
+  httpHeaderAuthCredentials,
+  httpHeaderAuthCredentialsProperties,
+} from './webhook/WebhookHeaderAuth.credentials';
+export { 
+  JwtAuth, 
+  jwtAuthCredentials,
+  jwtAuthCredentialsProperties,
+} from './webhook/JwtAuth.credentials';
+export { 
+  httpAuthCredentials, 
+  httpAuthValueMap,
+  type HttpAuthCredentialType 
+} from './webhook';
+
+// ============================================================================
+// NPM
+// ============================================================================
+export { 
+  NpmApi, 
+  npmApiCredentials,
+  npmApiCredentialsProperties,
+} from './npm/NpmApi.credentials';
+export { 
+  npmCredentials, 
+  npmAuthValueMap,
+  type NpmCredentialType 
+} from './npm';
+
+// ============================================================================
+// 🆕 N8N
+// ============================================================================
+export { 
+  N8nApi, 
+  n8nApiCredentials 
+} from './n8n/N8nApi.credentials';
+export { 
+  n8nCredentials, 
+  n8nAuthValueMap,
+  type N8nCredentialType 
+} from './n8n';
+
+// ============================================================================
+// MICROSOFT BASE OAuth2
+// ============================================================================
+export { 
+  MicrosoftOAuth2Api, 
+  microsoftOAuth2ApiCredentials 
+} from './microsoft/MicrosoftOAuth2Api.credentials';
+export { 
+  microsoftCredentials, 
+  microsoftAuthValueMap,
+  type MicrosoftCredentialType 
+} from './microsoft';
+
+// ============================================================================
+// MICROSOFT AZURE
+// ============================================================================
+export { 
+  MicrosoftAzureCosmosDbSharedKeyApi, 
+  microsoftAzureCosmosDbSharedKeyApiCredentials 
+} from './azure/MicrosoftAzureCosmosDbSharedKeyApi.credentials';
+export { 
+  MicrosoftAzureMonitorOAuth2Api, 
+  microsoftAzureMonitorOAuth2ApiCredentials 
+} from './azure/MicrosoftAzureMonitorOAuth2Api.credentials';
+export { 
+  azureCredentials, 
+  azureAuthValueMap,
+  type AzureCredentialType 
+} from './azure';
+
+// ============================================================================
+// MICROSOFT DYNAMICS
+// ============================================================================
+export { 
+  MicrosoftDynamicsOAuth2Api, 
+  microsoftDynamicsOAuth2ApiCredentials 
+} from './dynamics/MicrosoftDynamicsOAuth2Api.credentials';
+export { 
+  dynamicsCredentials, 
+  dynamicsAuthValueMap,
+  type DynamicsCredentialType 
+} from './dynamics';
+
+// ============================================================================
+// MICROSOFT ENTRA ID
+// ============================================================================
+export { 
+  MicrosoftEntraOAuth2Api, 
+  microsoftEntraOAuth2ApiCredentials 
+} from './entra/MicrosoftEntraOAuth2Api.credentials';
+export { 
+  entraCredentials, 
+  entraAuthValueMap,
+  type EntraCredentialType 
+} from './entra';
+
+// ============================================================================
+// MICROSOFT EXCEL
+// ============================================================================
+export { 
+  MicrosoftExcelOAuth2Api, 
+  microsoftExcelOAuth2ApiCredentials 
+} from './excel/MicrosoftExcelOAuth2Api.credentials';
+export { 
+  excelCredentials, 
+  excelAuthValueMap,
+  type ExcelCredentialType 
+} from './excel';
+
+// ============================================================================
+// MICROSOFT GRAPH SECURITY
+// ============================================================================
+export { 
+  MicrosoftGraphSecurityOAuth2Api, 
+  microsoftGraphSecurityOAuth2ApiCredentials 
+} from './graphSecurity/MicrosoftGraphSecurityOAuth2Api.credentials';
+export { 
+  graphSecurityCredentials, 
+  graphSecurityAuthValueMap,
+  type GraphSecurityCredentialType 
+} from './graphSecurity';
+
+// ============================================================================
+// MICROSOFT ONEDRIVE
+// ============================================================================
+export { 
+  MicrosoftOneDriveOAuth2Api, 
+  microsoftOneDriveOAuth2ApiCredentials 
+} from './onedrive/MicrosoftOneDriveOAuth2Api.credentials';
+export { 
+  onedriveCredentials, 
+  onedriveAuthValueMap,
+  type OneDriveCredentialType 
+} from './onedrive';
+
+// ============================================================================
+// MICROSOFT OUTLOOK
+// ============================================================================
+export { 
+  MicrosoftOutlookOAuth2Api, 
+  microsoftOutlookOAuth2ApiCredentials 
+} from './outlook/MicrosoftOutlookOAuth2Api.credentials';
+export { 
+  outlookCredentials, 
+  outlookAuthValueMap,
+  type OutlookCredentialType 
+} from './outlook';
+
+// ============================================================================
+// 🆕 MICROSOFT SHAREPOINT
+// ============================================================================
+export { 
+  MicrosoftSharePointOAuth2Api, 
+  microsoftSharePointOAuth2ApiCredentials 
+} from './microsoft-sharepoint/MicrosoftSharePointOAuth2Api.credentials';
+export { 
+  microsoftSharePointCredentials, 
+  microsoftSharePointAuthValueMap,
+  type MicrosoftSharePointCredentialType 
+} from './microsoft-sharepoint';
+
+// ============================================================================
+// 🆕 MICROSOFT SQL
+// ============================================================================
+export { 
+  MicrosoftSqlCredentials, 
+  microsoftSqlCredentials 
+} from './microsoft-sql/MicrosoftSql.credentials';
+export { 
+  microsoftSqlAllCredentials, 
+  microsoftSqlAuthValueMap,
+  type MicrosoftSqlCredentialType 
+} from './microsoft-sql';
+
+// ============================================================================
+// 🆕 MICROSOFT TEAMS
+// ============================================================================
+export { 
+  MicrosoftTeamsOAuth2Api, 
+  microsoftTeamsOAuth2ApiCredentials 
+} from './microsoft-teams/MicrosoftTeamsOAuth2Api.credentials';
+export { 
+  microsoftTeamsCredentials, 
+  microsoftTeamsAuthValueMap,
+  type MicrosoftTeamsCredentialType 
+} from './microsoft-teams';
+
+// ============================================================================
+// 🆕 MICROSOFT TO DO
+// ============================================================================
+export { 
+  MicrosoftToDoOAuth2Api, 
+  microsoftToDoOAuth2ApiCredentials 
+} from './microsoft-todo/MicrosoftToDoOAuth2Api.credentials';
+export { 
+  microsoftToDoCredentials, 
+  microsoftToDoAuthValueMap,
+  type MicrosoftToDoCredentialType 
+} from './microsoft-todo';

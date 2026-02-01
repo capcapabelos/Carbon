@@ -1,5 +1,3 @@
-// lib/nodes/credentials/whatsapp/WhatsAppApi.credentials.ts
-
 import type { ICredentialType, INodeProperties, ICredentialTestRequest, IAuthenticateGeneric } from '../types';
 
 export class WhatsAppApi implements ICredentialType {
@@ -42,18 +40,8 @@ export class WhatsAppApi implements ICredentialType {
     request: {
       baseURL: 'https://graph.facebook.com/v13.0',
       url: '/',
-      ignoreHttpStatusErrors: true,
     },
-    rules: [
-      {
-        type: 'responseSuccessBody',
-        properties: {
-          key: 'error.type',
-          value: 'OAuthException',
-          message: 'Invalid access token',
-        },
-      },
-    ],
+    // Se eliminó la propiedad 'rules' porque no es reconocida por el tipo ICredentialTestRequest
   };
 }
 

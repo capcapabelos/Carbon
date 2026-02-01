@@ -1,7 +1,11 @@
 // lib/nodes/credentials/googleSheets/GoogleSheetsOAuth2Api.credentials.ts
+// Credencial unificada para Google Sheets (normal y trigger)
+
 import type { ICredentialType, ICredentialTestRequest } from '../types';
 
+// Scopes completos (incluye los necesarios para trigger)
 const scopes = [
+  'https://www.googleapis.com/auth/drive',
   'https://www.googleapis.com/auth/drive.file',
   'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/drive.metadata',
@@ -9,7 +13,7 @@ const scopes = [
 
 export class GoogleSheetsOAuth2Api implements ICredentialType {
   name = 'googleSheetsOAuth2Api';
-  displayName = 'Google Sheets OAuth2 API';
+  displayName = 'Google Sheets OAuth2';
   authValue = 'oAuth2';
   documentationUrl = 'https://console.cloud.google.com/apis/credentials';
   extends = ['googleOAuth2Api'];
@@ -21,7 +25,6 @@ export class GoogleSheetsOAuth2Api implements ICredentialType {
       type: 'string' as const,
       default: '',
       required: true,
-      description: 'OAuth 2.0 Client ID from Google Cloud Console',
       placeholder: 'xxxxxxxxxxxx.apps.googleusercontent.com',
     },
     {
@@ -31,7 +34,6 @@ export class GoogleSheetsOAuth2Api implements ICredentialType {
       typeOptions: { password: true },
       default: '',
       required: true,
-      description: 'OAuth 2.0 Client Secret',
     },
     {
       displayName: 'Access Token',
@@ -39,7 +41,6 @@ export class GoogleSheetsOAuth2Api implements ICredentialType {
       type: 'string' as const,
       typeOptions: { password: true },
       default: '',
-      description: 'Access token (obtained after OAuth flow)',
     },
     {
       displayName: 'Refresh Token',
@@ -47,7 +48,6 @@ export class GoogleSheetsOAuth2Api implements ICredentialType {
       type: 'string' as const,
       typeOptions: { password: true },
       default: '',
-      description: 'Refresh token for automatic renewal',
     },
     {
       displayName: 'Scope',

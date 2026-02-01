@@ -1,7 +1,7 @@
 // lib/helper/credentials.ts
 // Helper centralizado para obtener credenciales del usuario desde la DB
 // Usado por los API handlers del orquestador
-// 🔥 v6.0: +Airtable, Gmail, Shopify, Kafka, Oracle
+// 🔥 v12.0: +Microsoft (SharePoint, SQL, Teams, To Do), +n8n
 
 import { createClient } from '@supabase/supabase-js';
 
@@ -52,6 +52,88 @@ export interface UserCredentials {
   user?: string;
   connectionString?: string;
   privilege?: number;
+  
+  // Redis specific
+  host?: string;
+  port?: number;
+  database?: string;
+  disableTlsVerification?: boolean;
+  
+  // Slack specific
+  signatureSecret?: string;
+  
+  // Postgres specific
+  maxConnections?: number;
+  allowUnauthorizedCerts?: boolean;
+  sshTunnel?: boolean;
+  sshHost?: string;
+  sshPort?: number;
+  sshUser?: string;
+  sshAuthenticateWith?: string;
+  sshPassword?: string;
+  sshPrivateKey?: string;
+  sshPassphrase?: string;
+  
+  // Jira specific
+  email?: string;
+  apiToken?: string;
+  domain?: string;
+  personalAccessToken?: string;
+  
+  // Linear specific
+  // uses apiKey (already defined)
+  
+  // WooCommerce specific
+  consumerKey?: string;
+  consumerSecret?: string;
+  url?: string;
+  includeCredentialsInQuery?: boolean;
+  
+  // Google BigQuery specific
+  // uses OAuth2 (clientId, clientSecret already defined)
+  projectId?: string;
+  
+  // NPM specific
+  registryUrl?: string;
+  
+  // 🆕 n8n specific
+  baseUrl?: string;
+  
+  // Microsoft common fields
+  tenantId?: string;
+  scope?: string;
+  graphApiBaseUrl?: string;
+  
+  // Microsoft Azure specific
+  accountName?: string;
+  accountKey?: string;
+  subscriptionId?: string;
+  resourceGroup?: string;
+  
+  // Microsoft Dynamics specific
+  subdomain?: string;
+  region?: string;
+  
+  // Microsoft Entra specific
+  customScopes?: string;
+  
+  // Microsoft Outlook specific
+  useShared?: boolean;
+  userPrincipalName?: string;
+  
+  // 🆕 Microsoft SQL specific
+  server?: string;
+  // database already defined
+  // user already defined
+  // password already defined
+  // port already defined
+  tls?: boolean;
+  connectTimeout?: number;
+  requestTimeout?: number;
+  tdsVersion?: string;
+  
+  // 🆕 Microsoft Teams specific
+  enabledScopes?: string;
   
   // Catch-all for any other fields
   [key: string]: any;
@@ -237,7 +319,7 @@ export async function getNotionCredentials(
 }
 
 // ============================================================================
-// 🔥 AIRTABLE
+// AIRTABLE
 // ============================================================================
 
 /**
@@ -254,7 +336,7 @@ export async function getAirtableCredentials(
 }
 
 // ============================================================================
-// 🔥 GMAIL
+// GMAIL
 // ============================================================================
 
 /**
@@ -267,7 +349,7 @@ export async function getGmailCredentials(
 }
 
 // ============================================================================
-// 🔥 SHOPIFY
+// SHOPIFY
 // ============================================================================
 
 /**
@@ -284,7 +366,7 @@ export async function getShopifyCredentials(
 }
 
 // ============================================================================
-// 🔥 KAFKA
+// KAFKA
 // ============================================================================
 
 /**
@@ -297,7 +379,7 @@ export async function getKafkaCredentials(
 }
 
 // ============================================================================
-// 🔥 ORACLE
+// ORACLE
 // ============================================================================
 
 /**
@@ -307,4 +389,310 @@ export async function getOracleCredentials(
   userId: string
 ): Promise<UserCredentials | null> {
   return getUserCredentials(userId, 'oracle', 'oracleDBApi');
+}
+
+// ============================================================================
+// REDIS
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Redis
+ */
+export async function getRedisCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'redis', 'redis');
+}
+
+// ============================================================================
+// SLACK
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Slack
+ * @param type - 'accessToken' para Bot/User token,
+ *               'oauth2' para OAuth2
+ */
+export async function getSlackCredentials(
+  userId: string,
+  type: 'accessToken' | 'oauth2' = 'accessToken'
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'slack', type);
+}
+
+// ============================================================================
+// POSTGRES
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Postgres
+ */
+export async function getPostgresCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'postgres', 'postgres');
+}
+
+// ============================================================================
+// JIRA
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Jira
+ * @param type - 'cloud' para Jira Cloud (email + API token),
+ *               'server' para Jira Server (email + password),
+ *               'serverPat' para Jira Server con PAT
+ */
+export async function getJiraCredentials(
+  userId: string,
+  type: 'cloud' | 'server' | 'serverPat' = 'cloud'
+): Promise<UserCredentials | null> {
+  const credentialTypeMap = {
+    cloud: 'jiraSoftwareCloudApi',
+    server: 'jiraSoftwareServerApi',
+    serverPat: 'jiraSoftwareServerPatApi',
+  };
+  return getUserCredentials(userId, 'jira', credentialTypeMap[type]);
+}
+
+// ============================================================================
+// LINEAR
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Linear
+ * @param type - 'apiToken' para API Key,
+ *               'oauth2' para OAuth2
+ */
+export async function getLinearCredentials(
+  userId: string,
+  type: 'apiToken' | 'oauth2' = 'apiToken'
+): Promise<UserCredentials | null> {
+  const credentialTypeMap = {
+    apiToken: 'linearApi',
+    oauth2: 'linearOAuth2Api',
+  };
+  return getUserCredentials(userId, 'linear', credentialTypeMap[type]);
+}
+
+// ============================================================================
+// MAILCHIMP
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Mailchimp
+ * @param type - 'apiKey' para API Key,
+ *               'oauth2' para OAuth2
+ */
+export async function getMailchimpCredentials(
+  userId: string,
+  type: 'apiKey' | 'oauth2' = 'apiKey'
+): Promise<UserCredentials | null> {
+  const credentialTypeMap = {
+    apiKey: 'mailchimpApi',
+    oauth2: 'mailchimpOAuth2Api',
+  };
+  return getUserCredentials(userId, 'mailchimp', credentialTypeMap[type]);
+}
+
+// ============================================================================
+// WOOCOMMERCE
+// ============================================================================
+
+/**
+ * Obtiene credenciales de WooCommerce
+ */
+export async function getWooCommerceCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'woocommerce', 'wooCommerceApi');
+}
+
+// ============================================================================
+// GOOGLE BIGQUERY
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Google BigQuery (OAuth2)
+ */
+export async function getGoogleBigQueryCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'googlebigquery', 'googleBigQueryOAuth2Api');
+}
+
+// ============================================================================
+// NPM
+// ============================================================================
+
+/**
+ * Obtiene credenciales de NPM Registry
+ */
+export async function getNpmCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'npm', 'npmApi');
+}
+
+// ============================================================================
+// 🆕 N8N
+// ============================================================================
+
+/**
+ * Obtiene credenciales de n8n API
+ */
+export async function getN8nCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'n8n', 'n8nApi');
+}
+
+// ============================================================================
+// MICROSOFT AZURE
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Microsoft Azure
+ * @param type - 'cosmosDbSharedKey' para CosmosDB con Shared Key,
+ *               'monitorOAuth2' para Azure Monitor con OAuth2
+ */
+export async function getMicrosoftAzureCredentials(
+  userId: string,
+  type: 'cosmosDbSharedKey' | 'monitorOAuth2' = 'monitorOAuth2'
+): Promise<UserCredentials | null> {
+  const credentialTypeMap = {
+    cosmosDbSharedKey: 'microsoftAzureCosmosDbSharedKeyApi',
+    monitorOAuth2: 'microsoftAzureMonitorOAuth2Api',
+  };
+  return getUserCredentials(userId, 'azure', credentialTypeMap[type]);
+}
+
+// ============================================================================
+// MICROSOFT DYNAMICS CRM
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Microsoft Dynamics CRM (OAuth2)
+ */
+export async function getMicrosoftDynamicsCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'dynamics', 'microsoftDynamicsOAuth2Api');
+}
+
+// ============================================================================
+// MICROSOFT ENTRA ID (Azure AD)
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Microsoft Entra ID (OAuth2)
+ */
+export async function getMicrosoftEntraCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'entra', 'microsoftEntraOAuth2Api');
+}
+
+// ============================================================================
+// MICROSOFT EXCEL 365
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Microsoft Excel 365 (OAuth2)
+ */
+export async function getMicrosoftExcelCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'excel', 'microsoftExcelOAuth2Api');
+}
+
+// ============================================================================
+// MICROSOFT GRAPH SECURITY
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Microsoft Graph Security (OAuth2)
+ */
+export async function getMicrosoftGraphSecurityCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'graphsecurity', 'microsoftGraphSecurityOAuth2Api');
+}
+
+// ============================================================================
+// MICROSOFT ONEDRIVE
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Microsoft OneDrive (OAuth2)
+ */
+export async function getMicrosoftOneDriveCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'onedrive', 'microsoftOneDriveOAuth2Api');
+}
+
+// ============================================================================
+// MICROSOFT OUTLOOK
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Microsoft Outlook (OAuth2)
+ */
+export async function getMicrosoftOutlookCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'outlook', 'microsoftOutlookOAuth2Api');
+}
+
+// ============================================================================
+// 🆕 MICROSOFT SHAREPOINT
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Microsoft SharePoint (OAuth2)
+ */
+export async function getMicrosoftSharePointCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'sharepoint', 'microsoftSharePointOAuth2Api');
+}
+
+// ============================================================================
+// 🆕 MICROSOFT SQL
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Microsoft SQL Server
+ */
+export async function getMicrosoftSqlCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'mssql', 'microsoftSql');
+}
+
+// ============================================================================
+// 🆕 MICROSOFT TEAMS
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Microsoft Teams (OAuth2)
+ */
+export async function getMicrosoftTeamsCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'teams', 'microsoftTeamsOAuth2Api');
+}
+
+// ============================================================================
+// 🆕 MICROSOFT TO DO
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Microsoft To Do (OAuth2)
+ */
+export async function getMicrosoftToDoCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'todo', 'microsoftToDoOAuth2Api');
 }

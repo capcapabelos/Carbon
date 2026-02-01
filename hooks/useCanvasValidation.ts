@@ -277,7 +277,7 @@ export function useCanvasValidation(
     lastValidatedAt: null
   });
   
-  const debounceRef = useRef<NodeJS.Timeout>();
+  const debounceRef = useRef<NodeJS.Timeout | undefined>(undefined);
   
   // ============================================================================
   // CORE VALIDATION

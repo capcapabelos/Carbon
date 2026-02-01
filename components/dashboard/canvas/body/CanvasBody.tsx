@@ -1,6 +1,6 @@
 // components/dashboard/canvas/body/CanvasBody.tsx
 // Canvas Principal - Diseño Apple/Mac/n8n Style
-// v4.2: FidgetSpinner para loading, Back integrado en toolbar
+// v4.3: 🔥 FIX - Trigger spawns al INICIO del workflow (izquierda)
 
 'use client';
 
@@ -945,6 +945,10 @@ function CanvasBodyInner({
     };
   }, []);
 
+  // ============================================================================
+  // 🔥 FIXED: createNodesFromWorkflow - TRIGGER AL INICIO
+  // ============================================================================
+  
   const createNodesFromWorkflow = useCallback((
     dragData: DragData,
     startPosition: { x: number; y: number }
@@ -956,13 +960,24 @@ function CanvasBodyInner({
       return { nodes, edges };
     }
 
-    const horizontalSpacing = GRID_SIZE * 12;
+    const horizontalSpacing = GRID_SIZE * 12;  // 240px entre steps normales
+    const triggerWidth = GRID_SIZE * 14;       // 🔥 Ancho del trigger node (~280px)
     const wfId = dragData.workflowId || `temp_${Date.now()}`;
     const wfName = dragData.workflowName || 'Workflow';
 
+    // 🔥 1. CREAR EL TRIGGER PRIMERO (en la posición inicial - IZQUIERDA)
+    const triggerNode = createWorkflowCompleteNode(
+      wfId,
+      wfName,
+      dragData.nodes.length,
+      startPosition  // <-- El trigger va en la posición inicial (izquierda)
+    );
+    nodes.push(triggerNode);
+
+    // 🔥 2. CREAR LOS STEPS DESPLAZADOS (empezando después del trigger con espacio extra)
     dragData.nodes.forEach((nodeData, index) => {
       const position = {
-        x: startPosition.x + (index * horizontalSpacing),
+        x: startPosition.x + triggerWidth + (index * horizontalSpacing),  // <-- Espacio para trigger + spacing normal
         y: startPosition.y,
       };
       
@@ -994,23 +1009,27 @@ function CanvasBodyInner({
       nodes.push(newNode);
     });
 
-    const completeNodePosition = {
-      x: startPosition.x + (dragData.nodes.length * horizontalSpacing),
-      y: startPosition.y,
-    };
-    
-    const completeNode = createWorkflowCompleteNode(
-      wfId,
-      wfName,
-      dragData.nodes.length,
-      completeNodePosition
-    );
-    nodes.push(completeNode);
+    // 🔥 3. CREAR EDGE: TRIGGER → PRIMER STEP
+    if (nodes.length >= 2) {
+      const firstStepNode = nodes[1];  // Índice 0 es el trigger, índice 1 es el primer step
+      
+      edges.push({
+        id: `e-${triggerNode.id}-${firstStepNode.id}-${Date.now()}-trigger`,
+        source: triggerNode.id,           // <-- El TRIGGER es el source
+        target: firstStepNode.id,         // <-- El PRIMER STEP es el target
+        sourceHandle: 'outputs/main/0',   // <-- Output del trigger (a la derecha)
+        targetHandle: 'inputs/main/0',    // <-- Input del step (a la izquierda)
+        type: 'custom',
+        data: { connectionType: NodeConnectionTypes.Main, showDeleteButton: false },
+      });
+    }
 
+    // 🔥 4. CREAR EDGES ENTRE STEPS (ajustando índices +1 porque el trigger ocupa índice 0)
     if (dragData.connections && dragData.connections.length > 0) {
       dragData.connections.forEach((conn, idx) => {
-        const sourceNode = nodes[conn.from];
-        const targetNode = nodes[conn.to];
+        // +1 porque el índice 0 ahora es el trigger
+        const sourceNode = nodes[conn.from + 1];
+        const targetNode = nodes[conn.to + 1];
         
         if (sourceNode && targetNode) {
           edges.push({
@@ -1023,21 +1042,6 @@ function CanvasBodyInner({
             data: { connectionType: NodeConnectionTypes.Main, showDeleteButton: true },
           });
         }
-      });
-    }
-
-    if (nodes.length >= 2) {
-      const lastStepNode = nodes[nodes.length - 2];
-      const completeNodeRef = nodes[nodes.length - 1];
-      
-      edges.push({
-        id: `e-${lastStepNode.id}-${completeNodeRef.id}-${Date.now()}-final`,
-        source: lastStepNode.id,
-        target: completeNodeRef.id,
-        sourceHandle: 'outputs/main/0',
-        targetHandle: 'inputs/main/0',
-        type: 'custom',
-        data: { connectionType: NodeConnectionTypes.Main, showDeleteButton: false },
       });
     }
 
@@ -1712,7 +1716,7 @@ function CanvasBodyInner({
           onRedo={handleRedo}
           isSaving={isSaving}
           isDirty={isDirty}
-          lastSavedAt={lastSavedAt}
+          lastSavedAt={lastSavedAt ? new Date(lastSavedAt) : null}
           onSave={handleSaveCanvas}
           onExecute={handleExecuteCanvas}
           readOnly={readOnly}

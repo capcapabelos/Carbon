@@ -261,7 +261,7 @@ function NumberField({ property, value, onChange, readOnly }: PropertyFieldProps
       onChange={(e) => onChange(property.name, parseFloat(e.target.value) || 0)}
       min={minValue}
       max={maxValue}
-      step={numberStepSize || (numberPrecision ? Math.pow(10, -numberPrecision) : 1)}
+      step={typeof numberStepSize === 'number' && numberStepSize > 0 ? numberStepSize : (numberPrecision ? Math.pow(10, -numberPrecision) : 1)}
       disabled={readOnly}
       className={styles.input}
     />
@@ -572,24 +572,32 @@ export function NodeSettings({
   onCredentialsSaved,
 }: NodeSettingsProps) {
   // Separate main properties from options/additional fields
-  const { mainProps, optionProps } = useMemo(() => {
-    const main: INodeProperties[] = [];
-    const options: INodeProperties[] = [];
+const { mainProps, optionProps } = useMemo(() => {
+  const main: INodeProperties[] = [];
+  const options: INodeProperties[] = [];
+  const seenNames = new Set<string>();
+  
+  properties.forEach(prop => {
+    // 🔥 Skip duplicates
+    if (seenNames.has(prop.name)) {
+      console.warn(`[NodeSettings] Duplicate property skipped: ${prop.name}`);
+      return;
+    }
+    seenNames.add(prop.name);
     
-    properties.forEach(prop => {
-      if (
-        prop.name === 'options' || 
-        prop.name === 'additionalFields' || 
-        (prop.type === 'collection' && prop.name.toLowerCase().includes('option'))
-      ) {
-        options.push(prop);
-      } else {
-        main.push(prop);
-      }
-    });
-    
-    return { mainProps: main, optionProps: options };
-  }, [properties]);
+    if (
+      prop.name === 'options' || 
+      prop.name === 'additionalFields' || 
+      (prop.type === 'collection' && prop.name.toLowerCase().includes('option'))
+    ) {
+      options.push(prop);
+    } else {
+      main.push(prop);
+    }
+  });
+  
+  return { mainProps: main, optionProps: options };
+}, [properties]);
 
   // 🔥 Determinar si el nodo necesita credenciales
   const nodeCredentials = nodeDefinition?.credentials || [];

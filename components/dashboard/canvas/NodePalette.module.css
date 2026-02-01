@@ -1,5 +1,5 @@
 /* components/dashboard/canvas/NodePalette.module.css */
-/* Estilos de la paleta de nodos con drag & drop - Diseño Apple */
+/* 🔥 v6.0: Estilos para acciones individuales extraídas de node properties */
 
 .palette {
   display: flex;
@@ -9,7 +9,10 @@
   overflow: hidden;
 }
 
-/* ===== HEADER ===== */
+/* ============================================================================
+   HEADER
+   ============================================================================ */
+
 .header {
   display: flex;
   align-items: center;
@@ -35,7 +38,49 @@
   border-radius: 10px;
 }
 
-/* ===== TABS ===== */
+/* Detail Header */
+.detailHeader {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+  background: var(--bg-tertiary);
+}
+
+.backButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.backButton:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--primary);
+}
+
+.detailTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0;
+  flex: 1;
+}
+
+/* ============================================================================
+   TABS
+   ============================================================================ */
+
 .tabsContainer {
   display: flex;
   gap: 4px;
@@ -85,7 +130,10 @@
   text-align: center;
 }
 
-/* ===== SEARCH ===== */
+/* ============================================================================
+   SEARCH
+   ============================================================================ */
+
 .searchWrapper {
   position: relative;
   padding: 12px 16px;
@@ -122,89 +170,268 @@
   box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.1);
 }
 
-/* ===== DRAG HINT ===== */
-.dragHint {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
-  font-size: 11px;
-  color: var(--text-tertiary);
-  background: var(--bg-tertiary);
-  border-bottom: 1px solid var(--border-color);
-  flex-shrink: 0;
-}
+/* ============================================================================
+   NODE LIST
+   ============================================================================ */
 
-.dragHint svg {
-  opacity: 0.6;
-}
-
-/* ===== NODE LIST ===== */
 .nodeList {
   flex: 1;
   overflow-y: auto;
   padding: 8px 0;
 }
 
-/* ===== CATEGORY ===== */
-.category {
-  margin-bottom: 4px;
+/* ============================================================================
+   SECTIONS (Main View)
+   ============================================================================ */
+
+.section {
+  margin-bottom: 16px;
 }
 
-.categoryHeader {
+.sectionHeader {
   display: flex;
   align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.sectionIcon {
+  color: var(--text-tertiary);
+  opacity: 0.7;
+}
+
+.sectionCount {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 2px 6px;
+  background: var(--bg-tertiary);
+  border-radius: 8px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.sectionContent {
+  padding: 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* ============================================================================
+   COLLAPSIBLE SECTIONS (App Detail View)
+   ============================================================================ */
+
+.collapsibleSection {
+  margin-bottom: 8px;
+}
+
+.collapsibleHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
-  padding: 10px 16px;
-  background: transparent;
+  padding: 12px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
   border: none;
+  border-bottom: 1px solid var(--border-color);
   cursor: pointer;
   transition: background 0.2s ease;
 }
 
-.categoryHeader:hover {
+.collapsibleHeader:hover {
   background: var(--bg-hover);
 }
 
-.chevron {
+.collapseIcon {
   color: var(--text-tertiary);
   transition: transform 0.2s ease;
+  transform: rotate(-90deg);
+}
+
+.collapseIcon.expanded {
+  transform: rotate(0deg);
+}
+
+.headerBadgeIcon {
+  margin-left: auto;
+  color: var(--primary);
+  opacity: 0.7;
+}
+
+.collapsibleContent {
+  padding: 8px 0;
+}
+
+/* ============================================================================
+   ACTION GROUP (Customer Actions, Order Actions, etc.)
+   ============================================================================ */
+
+.actionGroup {
+  margin-bottom: 12px;
+}
+
+.actionGroupHeader {
+  padding: 8px 16px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  border-left: 3px solid var(--primary);
+  background: linear-gradient(90deg, rgba(var(--primary-rgb), 0.05) 0%, transparent 100%);
+}
+
+/* ============================================================================
+   ACTION ITEM (Individual action like "Create a customer")
+   ============================================================================ */
+
+.actionItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  cursor: grab;
+  transition: all 0.15s ease;
+  border-left: 3px solid transparent;
+  user-select: none;
+}
+
+.actionItem:hover {
+  background: var(--bg-hover);
+  border-left-color: var(--primary);
+}
+
+.actionItem:active {
+  cursor: grabbing;
+}
+
+.actionItem.dragging {
+  opacity: 0.5;
+  background: var(--primary-light);
+}
+
+.actionItem.triggerItem {
+  border-left-color: transparent;
+}
+
+.actionItem.triggerItem:hover {
+  border-left-color: #f59e0b;
+}
+
+.actionItemIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
   flex-shrink: 0;
 }
 
-.chevron.expanded {
-  transform: rotate(90deg);
+.actionItemIcon img {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
 }
 
-.categoryLabel {
+.actionItemName {
   flex: 1;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  text-align: left;
-  margin-left: 4px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-primary);
 }
 
-.categoryCount {
-  font-size: 11px;
-  color: var(--text-tertiary);
-  background: var(--bg-tertiary);
-  padding: 2px 6px;
+.triggerIndicator {
+  color: #f59e0b;
+  flex-shrink: 0;
+}
+
+/* ============================================================================
+   APP LIST
+   ============================================================================ */
+
+.appList {
+  padding: 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.appItem {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
 }
 
-/* ===== CATEGORY NODES ===== */
-.categoryNodes {
-  padding: 4px 8px 8px;
+.appItem:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-color);
 }
 
-/* ===== NODE ITEM ===== */
+.appItem:active {
+  transform: scale(0.99);
+}
+
+.appItemIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  background: var(--bg-tertiary);
+  border-radius: 8px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.appItemIcon img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+
+.appItemName {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.appItemArrow {
+  color: var(--text-tertiary);
+  opacity: 0.5;
+  transition: all 0.2s ease;
+}
+
+.appItem:hover .appItemArrow {
+  opacity: 1;
+  transform: translateX(2px);
+  color: var(--primary);
+}
+
+/* ============================================================================
+   NODE ITEM (Core triggers in main view)
+   ============================================================================ */
+
 .nodeItem {
   display: flex;
   align-items: flex-start;
   gap: 10px;
   padding: 10px 12px;
-  margin-bottom: 4px;
   background: var(--bg-primary);
   border: 1px solid var(--border-color);
   border-radius: 8px;
@@ -224,7 +451,6 @@
   cursor: grabbing;
 }
 
-/* Drag handle */
 .dragHandle {
   position: absolute;
   left: 4px;
@@ -239,12 +465,10 @@
   opacity: 0.5;
 }
 
-/* Dragging state */
 .nodeItem.dragging {
   opacity: 0.5;
   border-color: var(--primary);
   background: var(--primary-light);
-  box-shadow: 0 4px 12px rgba(var(--primary-rgb), 0.2);
 }
 
 .nodeItemIcon {
@@ -282,13 +506,9 @@
   margin-top: 2px;
 }
 
-/* ===== NODE BADGES ===== */
-.nodeBadges {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex-shrink: 0;
-}
+/* ============================================================================
+   BADGES
+   ============================================================================ */
 
 .triggerBadge {
   display: flex;
@@ -314,7 +534,20 @@
   flex-shrink: 0;
 }
 
-/* ===== WORKFLOW LIST ===== */
+.initialIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  border-radius: 4px;
+}
+
+/* ============================================================================
+   WORKFLOW LIST
+   ============================================================================ */
+
 .workflowList {
   flex: 1;
   overflow-y: auto;
@@ -374,7 +607,7 @@
 }
 
 /* ============================================================================
-   🍎 WORKFLOW CARD - DISEÑO APPLE
+   WORKFLOW CARD
    ============================================================================ */
 
 .wfCard {
@@ -383,47 +616,19 @@
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
-  background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.05) 0%,
-    rgba(255, 255, 255, 0.02) 100%
-  );
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.02) 100%);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 14px;
   cursor: grab;
   user-select: none;
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  overflow: hidden;
-}
-
-.wfCard::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    135deg,
-    rgba(99, 102, 241, 0.08) 0%,
-    rgba(139, 92, 246, 0.04) 50%,
-    transparent 100%
-  );
-  opacity: 0;
-  transition: opacity 0.3s ease;
-  pointer-events: none;
 }
 
 .wfCard:hover {
   border-color: rgba(99, 102, 241, 0.4);
   transform: translateY(-2px);
-  box-shadow: 
-    0 8px 32px rgba(0, 0, 0, 0.12),
-    0 0 0 1px rgba(99, 102, 241, 0.1),
-    inset 0 1px 0 rgba(255, 255, 255, 0.05);
-}
-
-.wfCard:hover::before {
-  opacity: 1;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
 }
 
 .wfCard:active {
@@ -431,134 +636,45 @@
   transform: translateY(0) scale(0.98);
 }
 
-.wfCardDragging {
-  opacity: 0.6;
-  transform: scale(0.95);
-  border-color: var(--primary);
-  box-shadow: 0 12px 40px rgba(99, 102, 241, 0.3);
-}
-
-/* Icono */
 .wfCardIcon {
-  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 40px;
   height: 40px;
-  background: linear-gradient(
-    135deg,
-    rgba(99, 102, 241, 0.2) 0%,
-    rgba(139, 92, 246, 0.15) 100%
-  );
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.2) 0%, rgba(139, 92, 246, 0.15) 100%);
   border-radius: 10px;
   color: #818cf8;
   flex-shrink: 0;
-  transition: all 0.3s ease;
 }
 
-.wfCard:hover .wfCardIcon {
-  background: linear-gradient(
-    135deg,
-    rgba(99, 102, 241, 0.3) 0%,
-    rgba(139, 92, 246, 0.25) 100%
-  );
-  color: #a5b4fc;
-  transform: scale(1.05);
-}
-
-.wfCardPriority {
-  position: absolute;
-  top: -4px;
-  right: -4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  background: linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%);
-  border-radius: 50%;
-  color: #1f2937;
-  box-shadow: 0 2px 8px rgba(251, 191, 36, 0.4);
-}
-
-/* Contenido */
 .wfCardContent {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
 }
 
 .wfCardTitle {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
-  letter-spacing: -0.01em;
-  line-height: 1.3;
 }
 
 .wfCardMeta {
   display: flex;
   align-items: center;
   gap: 10px;
+  margin-top: 4px;
 }
 
 .wfCardSteps {
   font-size: 11px;
-  font-weight: 500;
   color: var(--text-tertiary);
-  opacity: 0.8;
 }
 
-.wfCardStatus {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--status-color, #818cf8);
-  opacity: 0.9;
-}
+/* ============================================================================
+   STATES
+   ============================================================================ */
 
-.wfCardStatus svg {
-  width: 12px;
-  height: 12px;
-}
-
-/* Flecha */
-.wfCardArrow {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-tertiary);
-  opacity: 0;
-  transform: translateX(-4px);
-  transition: all 0.3s ease;
-}
-
-.wfCard:hover .wfCardArrow {
-  opacity: 0.6;
-  transform: translateX(0);
-}
-
-/* Handle de drag */
-.wfCardHandle {
-  position: absolute;
-  left: 4px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--text-tertiary);
-  opacity: 0;
-  transition: opacity 0.2s ease;
-}
-
-.wfCard:hover .wfCardHandle {
-  opacity: 0.3;
-}
-
-/* ===== LOADING STATE ===== */
 .loadingState {
   display: flex;
   flex-direction: column;
@@ -573,7 +689,6 @@
   animation: spin 1s linear infinite;
 }
 
-/* ===== ERROR STATE ===== */
 .errorState {
   display: flex;
   flex-direction: column;
@@ -595,11 +710,6 @@
   color: var(--text-secondary);
 }
 
-.errorState button:hover {
-  background: var(--bg-hover);
-}
-
-/* ===== EMPTY STATE ===== */
 .emptyState {
   display: flex;
   flex-direction: column;
@@ -619,9 +729,13 @@
   font-size: 11px;
   opacity: 0.7;
   text-align: center;
+  max-width: 200px;
 }
 
-/* ===== DRAG GHOST ===== */
+/* ============================================================================
+   DRAG GHOST
+   ============================================================================ */
+
 .dragGhost {
   position: fixed;
   top: -1000px;
@@ -657,11 +771,6 @@
   background: linear-gradient(135deg, #ecfdf5 0%, #ffffff 100%);
 }
 
-.dragGhost.workflowGhost .ghost-icon {
-  background: #d1fae5;
-  color: #059669;
-}
-
 /* ============================================================================
    🌙 DARK MODE
    ============================================================================ */
@@ -678,6 +787,32 @@
   --primary-light: rgba(99, 102, 241, 0.15);
 }
 
+.dark .detailHeader {
+  background: #1a1f2e;
+}
+
+.dark .backButton {
+  background: #1f2937;
+  border-color: #4b5563;
+}
+
+.dark .collapsibleHeader {
+  background: #1f2937;
+  border-bottom-color: #374151;
+}
+
+.dark .collapsibleHeader:hover {
+  background: #2d3748;
+}
+
+.dark .actionGroupHeader {
+  background: linear-gradient(90deg, rgba(99, 102, 241, 0.1) 0%, transparent 100%);
+}
+
+.dark .actionItem:hover {
+  background: #2d3748;
+}
+
 .dark .nodeItem {
   background: #1f2937;
   border-color: #374151;
@@ -685,11 +820,15 @@
 
 .dark .nodeItem:hover {
   background: #374151;
-  border-color: var(--primary);
 }
 
-.dark .nodeItem.dragging {
-  background: rgba(99, 102, 241, 0.1);
+.dark .appItem:hover {
+  background: #1f2937;
+  border-color: #4b5563;
+}
+
+.dark .appItemIcon {
+  background: #1f2937;
 }
 
 .dark .triggerBadge {
@@ -702,38 +841,9 @@
   color: #a78bfa;
 }
 
-/* Dark mode para workflow card */
 .dark .wfCard {
-  background: linear-gradient(
-    135deg,
-    rgba(31, 41, 55, 0.8) 0%,
-    rgba(17, 24, 39, 0.9) 100%
-  );
+  background: linear-gradient(135deg, rgba(31, 41, 55, 0.8) 0%, rgba(17, 24, 39, 0.9) 100%);
   border-color: rgba(75, 85, 99, 0.5);
-}
-
-.dark .wfCard:hover {
-  border-color: rgba(99, 102, 241, 0.5);
-  box-shadow: 
-    0 8px 32px rgba(0, 0, 0, 0.3),
-    0 0 0 1px rgba(99, 102, 241, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.03);
-}
-
-.dark .wfCardIcon {
-  background: linear-gradient(
-    135deg,
-    rgba(99, 102, 241, 0.25) 0%,
-    rgba(139, 92, 246, 0.2) 100%
-  );
-}
-
-.dark .wfCard:hover .wfCardIcon {
-  background: linear-gradient(
-    135deg,
-    rgba(99, 102, 241, 0.35) 0%,
-    rgba(139, 92, 246, 0.3) 100%
-  );
 }
 
 .dark .tab.activeTab {
@@ -746,21 +856,14 @@
   color: #f9fafb;
 }
 
-.dark .dragGhost .ghost-icon {
-  background: rgba(99, 102, 241, 0.2);
+.dark .nodeItemIcon {
+  background: #1f2937;
 }
 
-.dark .dragGhost.workflowGhost {
-  background: linear-gradient(135deg, #064e3b 0%, #1f2937 100%);
-  border-color: #10b981;
-}
+/* ============================================================================
+   SCROLLBAR
+   ============================================================================ */
 
-.dark .dragGhost.workflowGhost .ghost-icon {
-  background: rgba(16, 185, 129, 0.2);
-  color: #34d399;
-}
-
-/* ===== SCROLLBAR ===== */
 .nodeList::-webkit-scrollbar,
 .workflowList::-webkit-scrollbar {
   width: 6px;
@@ -777,7 +880,42 @@
   border-radius: 3px;
 }
 
-.nodeList::-webkit-scrollbar-thumb:hover,
-.workflowList::-webkit-scrollbar-thumb:hover {
-  background: var(--text-tertiary);
+/* ============================================================================
+   ANIMATIONS
+   ============================================================================ */
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
+
+.section {
+  animation: fadeIn 0.2s ease-out;
+}
+
+.appItem {
+  animation: fadeIn 0.15s ease-out;
+  animation-fill-mode: both;
+}
+
+.appItem:nth-child(1) { animation-delay: 0ms; }
+.appItem:nth-child(2) { animation-delay: 15ms; }
+.appItem:nth-child(3) { animation-delay: 30ms; }
+.appItem:nth-child(4) { animation-delay: 45ms; }
+.appItem:nth-child(5) { animation-delay: 60ms; }
+.appItem:nth-child(6) { animation-delay: 75ms; }
+.appItem:nth-child(7) { animation-delay: 90ms; }
+.appItem:nth-child(8) { animation-delay: 105ms; }
+.appItem:nth-child(9) { animation-delay: 120ms; }
+.appItem:nth-child(10) { animation-delay: 135ms; }
+
+.actionItem {
+  animation: fadeIn 0.1s ease-out;
+  animation-fill-mode: both;
+}
+
+.actionItem:nth-child(1) { animation-delay: 0ms; }
+.actionItem:nth-child(2) { animation-delay: 20ms; }
+.actionItem:nth-child(3) { animation-delay: 40ms; }
+.actionItem:nth-child(4) { animation-delay: 60ms; }
+.actionItem:nth-child(5) { animation-delay: 80ms; }

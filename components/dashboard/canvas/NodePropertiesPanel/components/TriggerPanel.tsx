@@ -1,13 +1,10 @@
-// components/dashboard/canvas/NodePropertiesPanel/components/TriggerPanel.tsx
-// Panel especial para nodos trigger - estilo n8n
-
 'use client';
 
 import React, { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { Play, Radio, CheckCircle, Loader2 } from 'lucide-react';
 import type { Node } from 'reactflow';
-import type { INodeTypeDescription, TriggerPanelDefinition } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription, TriggerPanelDefinition } from '@/lib/ai/tools/n8n/types/node.types';
 import styles from './TriggerPanel.module.css';
 
 // ============================================================================
@@ -39,40 +36,42 @@ export function TriggerPanel({
   isWorkflowActive = false,
   darkMode = false,
 }: TriggerPanelProps) {
+  
   // ============ Computed Content ============
   const header = useMemo(() => {
-    if (triggerConfig.header) {
+    if (triggerConfig && typeof triggerConfig === 'object' && 'header' in triggerConfig && triggerConfig.header) {
       return triggerConfig.header;
     }
     return `Click "Test" to trigger ${nodeDefinition.displayName}`;
-  }, [triggerConfig.header, nodeDefinition.displayName]);
+  }, [triggerConfig, nodeDefinition.displayName]);
   
   const activationHint = useMemo(() => {
-    if (!triggerConfig.activationHint) return null;
+    if (!triggerConfig || typeof triggerConfig !== 'object' || !('activationHint' in triggerConfig)) return null;
+    const hint = triggerConfig.activationHint;
+    if (!hint) return null;
     
-    if (typeof triggerConfig.activationHint === 'string') {
-      return triggerConfig.activationHint;
+    if (typeof hint === 'string') {
+      return hint;
     }
     
-    return isWorkflowActive 
-      ? triggerConfig.activationHint.active 
-      : triggerConfig.activationHint.inactive;
-  }, [triggerConfig.activationHint, isWorkflowActive]);
+    return isWorkflowActive ? hint.active : hint.inactive;
+  }, [triggerConfig, isWorkflowActive]);
   
   const executionsHelp = useMemo(() => {
-    if (!triggerConfig.executionsHelp) return null;
+    if (!triggerConfig || typeof triggerConfig !== 'object' || !('executionsHelp' in triggerConfig)) return null;
+    const help = triggerConfig.executionsHelp;
+    if (!help) return null;
     
-    if (typeof triggerConfig.executionsHelp === 'string') {
-      return triggerConfig.executionsHelp;
+    if (typeof help === 'string') {
+      return help;
     }
     
-    return isWorkflowActive 
-      ? triggerConfig.executionsHelp.active 
-      : triggerConfig.executionsHelp.inactive;
-  }, [triggerConfig.executionsHelp, isWorkflowActive]);
+    return isWorkflowActive ? help.active : help.inactive;
+  }, [triggerConfig, isWorkflowActive]);
   
-  // ============ Render Icon ============
+  // ============ Render Icon (Fixing the TypeError) ============
   const renderIcon = () => {
+    // 1. Prioridad: Estados de actividad
     if (isListening) {
       return (
         <motion.div
@@ -96,11 +95,18 @@ export function TriggerPanel({
       );
     }
     
-    if (nodeDefinition.icon) {
-      if (nodeDefinition.icon.startsWith('/') || nodeDefinition.icon.startsWith('http')) {
+    // 2. Resolución de icono desde la definición del nodo
+    // Intentamos obtener el string del icono. En n8n, iconUrl es preferible para renderizado de imagen.
+    const iconSource = nodeDefinition.iconUrl || nodeDefinition.icon;
+
+    // Validación defensiva: comprobamos que sea un string antes de usar métodos de string
+    if (iconSource && typeof iconSource === 'string') {
+      const isPath = iconSource.startsWith('/') || iconSource.startsWith('http') || iconSource.startsWith('data:');
+      
+      if (isPath) {
         return (
           <img 
-            src={nodeDefinition.icon} 
+            src={iconSource} 
             alt={nodeDefinition.displayName}
             className={styles.nodeIcon}
           />
@@ -108,18 +114,19 @@ export function TriggerPanel({
       }
     }
     
+    // 3. Fallback: Icono por defecto (Play)
     return <Play size={40} className={styles.defaultIcon} />;
   };
 
-  // ============ Render ============
+  // ============ Render Main Layout ============
   return (
     <div className={`${styles.container} ${darkMode ? styles.dark : ''}`}>
-      {/* Icon with animation */}
+      {/* Visual Header / Icon Section */}
       <div className={styles.iconWrapper}>
         {renderIcon()}
       </div>
       
-      {/* Header */}
+      {/* Textual Header */}
       <div className={styles.header}>
         <h3 className={styles.title}>
           {isListening ? 'Listening for events...' : header}
@@ -132,7 +139,7 @@ export function TriggerPanel({
         )}
       </div>
       
-      {/* Execute Button */}
+      {/* Action Section */}
       {!isListening && (
         <button
           className={styles.executeBtn}
@@ -153,7 +160,7 @@ export function TriggerPanel({
         </button>
       )}
       
-      {/* Activation Hint */}
+      {/* Contextual Hints */}
       {activationHint && (
         <p 
           className={styles.hint}
@@ -161,7 +168,7 @@ export function TriggerPanel({
         />
       )}
       
-      {/* Executions Help */}
+      {/* Help Accordion (Executions Help) */}
       {executionsHelp && (
         <div className={styles.helpSection}>
           <details className={styles.helpAccordion}>
@@ -170,13 +177,13 @@ export function TriggerPanel({
             </summary>
             <p 
               className={styles.helpContent}
-              dangerouslySetInnerHTML={{ __html: executionsHelp }}
+              dangerouslySetInnerHTML={{ __html: String(executionsHelp) }}
             />
           </details>
         </div>
       )}
       
-      {/* Status Indicator */}
+      {/* Global Status Bar */}
       <div className={styles.statusBar}>
         <div className={`${styles.statusDot} ${isWorkflowActive ? styles.active : styles.inactive}`} />
         <span className={styles.statusText}>

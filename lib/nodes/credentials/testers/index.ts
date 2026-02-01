@@ -1,6 +1,6 @@
 // lib/nodes/credentials/testers/index.ts
 // Registry central de testers de credenciales
-// 🔥 v6.0: +Airtable, Gmail, Shopify, Kafka, Oracle
+// 🔥 v13.0: +Microsoft (SharePoint, SQL, Teams, To Do), +n8n
 
 import type { CredentialTester, TestResult } from './base';
 
@@ -18,11 +18,38 @@ import { whatsappTester } from './whatsapp.tester';
 import { supabaseTester } from './supabase.tester';
 import { youtubeTester } from './youtube.tester';
 import { notionTester } from './notion.tester';
-import { airtableTester } from './airtable.tester';       // 🔥 NUEVO
-import { gmailTester } from './gmail.tester';             // 🔥 NUEVO
-import { shopifyTester } from './shopify.tester';         // 🔥 NUEVO
-import { kafkaTester } from './kafka.tester';             // 🔥 NUEVO
-import { oracleTester } from './oracle.tester';           // 🔥 NUEVO
+import { airtableTester } from './airtable.tester';
+import { gmailTester } from './gmail.tester';
+import { shopifyTester } from './shopify.tester';
+import { kafkaTester } from './kafka.tester';
+import { oracleTester } from './oracle.tester';
+import { redisTester } from './redis.tester';
+import { slackTester } from './slack.tester';
+import { postgresTester } from './postgres.tester';
+import { jiraTester } from './jira.tester';
+import { linearTester } from './linear.tester';
+import { mailchimpTester } from './mailchimp.tester';
+import { wooCommerceTester } from './woocommerce.tester';
+import { googleBigQueryTester } from './googlebigquery.tester';
+import { npmTester } from './npm.tester';
+// Code testers v11
+import { codeTester } from './code.tester';
+import { langchainCodeTester } from './langchainCode.tester';
+// Microsoft testers v12
+import { azureTester } from './azure.tester';
+import { dynamicsTester } from './dynamics.tester';
+import { entraTester } from './entra.tester';
+import { excelTester } from './excel.tester';
+import { graphSecurityTester } from './graphSecurity.tester';
+import { onedriveTester } from './onedrive.tester';
+import { outlookTester } from './outlook.tester';
+// 🆕 Microsoft testers v13
+import { microsoftSharePointTester } from './microsoftSharePoint.tester';
+import { microsoftSqlTester } from './microsoftSql.tester';
+import { microsoftTeamsTester } from './microsoftTeams.tester';
+import { microsoftToDoTester } from './microsoftToDo.tester';
+// 🆕 n8n tester v13
+import { n8nTester } from './n8n.tester';
 
 // ============================================================================
 // REGISTRY
@@ -42,11 +69,38 @@ const testers: CredentialTester[] = [
   supabaseTester,
   youtubeTester,
   notionTester,
-  airtableTester,     // 🔥 NUEVO
-  gmailTester,        // 🔥 NUEVO
-  shopifyTester,      // 🔥 NUEVO
-  kafkaTester,        // 🔥 NUEVO
-  oracleTester,       // 🔥 NUEVO
+  airtableTester,
+  gmailTester,
+  shopifyTester,
+  kafkaTester,
+  oracleTester,
+  redisTester,
+  slackTester,
+  postgresTester,
+  jiraTester,
+  linearTester,
+  mailchimpTester,
+  wooCommerceTester,
+  googleBigQueryTester,
+  npmTester,
+  // Code testers v11
+  codeTester,
+  langchainCodeTester,
+  // Microsoft testers v12
+  azureTester,
+  dynamicsTester,
+  entraTester,
+  excelTester,
+  graphSecurityTester,
+  onedriveTester,
+  outlookTester,
+  // 🆕 Microsoft testers v13
+  microsoftSharePointTester,
+  microsoftSqlTester,
+  microsoftTeamsTester,
+  microsoftToDoTester,
+  // 🆕 n8n tester v13
+  n8nTester,
 ];
 
 const testersByService: Map<string, CredentialTester> = new Map(
@@ -142,7 +196,7 @@ const serviceAliases: Record<string, string> = {
   'n8n-nodes-base.notion': 'notion',
   'n8n-nodes-base.notiontrigger': 'notion',
   
-  // 🔥 Airtable
+  // Airtable
   'airtable': 'airtable',
   'airtableapi': 'airtable',
   'airtabletokenapi': 'airtable',
@@ -150,14 +204,14 @@ const serviceAliases: Record<string, string> = {
   'n8n-nodes-base.airtable': 'airtable',
   'n8n-nodes-base.airtabletrigger': 'airtable',
   
-  // 🔥 Gmail
+  // Gmail
   'gmail': 'gmail',
   'gmailoauth2': 'gmail',
   'gmailapi': 'gmail',
   'n8n-nodes-base.gmail': 'gmail',
   'n8n-nodes-base.gmailtrigger': 'gmail',
   
-  // 🔥 Shopify
+  // Shopify
   'shopify': 'shopify',
   'shopifyapi': 'shopify',
   'shopifyaccesstokenapi': 'shopify',
@@ -165,18 +219,199 @@ const serviceAliases: Record<string, string> = {
   'n8n-nodes-base.shopify': 'shopify',
   'n8n-nodes-base.shopifytrigger': 'shopify',
   
-  // 🔥 Kafka
+  // Kafka
   'kafka': 'kafka',
   'kafkaapi': 'kafka',
   'n8n-nodes-base.kafka': 'kafka',
   'n8n-nodes-base.kafkatrigger': 'kafka',
   
-  // 🔥 Oracle
+  // Oracle
   'oracle': 'oracle',
   'oracledb': 'oracle',
   'oracledbapi': 'oracle',
   'oraclesql': 'oracle',
   'n8n-nodes-base.oraclesql': 'oracle',
+  
+  // Redis
+  'redis': 'redis',
+  'redisapi': 'redis',
+  'n8n-nodes-base.redis': 'redis',
+  'n8n-nodes-base.redistrigger': 'redis',
+  
+  // Slack
+  'slack': 'slack',
+  'slackapi': 'slack',
+  'slackoauth2api': 'slack',
+  'n8n-nodes-base.slack': 'slack',
+  'n8n-nodes-base.slacktrigger': 'slack',
+  
+  // Postgres
+  'postgres': 'postgres',
+  'postgresql': 'postgres',
+  'postgresapi': 'postgres',
+  'n8n-nodes-base.postgres': 'postgres',
+  'n8n-nodes-base.postgrestrigger': 'postgres',
+  'pg': 'postgres',
+  
+  // Jira
+  'jira': 'jira',
+  'jirasoftwarecloudapi': 'jira',
+  'jirasoftwareserverapi': 'jira',
+  'jirasoftwareserverpatapi': 'jira',
+  'n8n-nodes-base.jira': 'jira',
+  'n8n-nodes-base.jiratrigger': 'jira',
+  'atlassian': 'jira',
+  
+  // Linear
+  'linear': 'linear',
+  'linearapi': 'linear',
+  'linearoauth2api': 'linear',
+  'n8n-nodes-base.linear': 'linear',
+  'n8n-nodes-base.lineartrigger': 'linear',
+  
+  // Mailchimp
+  'mailchimp': 'mailchimp',
+  'mailchimpapi': 'mailchimp',
+  'mailchimpoauth2api': 'mailchimp',
+  'n8n-nodes-base.mailchimp': 'mailchimp',
+  'n8n-nodes-base.mailchimptrigger': 'mailchimp',
+  'mc': 'mailchimp',
+  
+  // WooCommerce
+  'woocommerce': 'woocommerce',
+  'woocommerceapi': 'woocommerce',
+  'n8n-nodes-base.woocommerce': 'woocommerce',
+  'n8n-nodes-base.woocommercetrigger': 'woocommerce',
+  'woo': 'woocommerce',
+  
+  // Google BigQuery
+  'googlebigquery': 'googlebigquery',
+  'googlebigqueryoauth2api': 'googlebigquery',
+  'n8n-nodes-base.googlebigquery': 'googlebigquery',
+  'bigquery': 'googlebigquery',
+  'bq': 'googlebigquery',
+  
+  // NPM
+  'npm': 'npm',
+  'npmapi': 'npm',
+  'n8n-nodes-base.npm': 'npm',
+  'npmregistry': 'npm',
+  
+  // Code (no credentials, environment test)
+  'code': 'code',
+  'n8n-nodes-base.code': 'code',
+  'javascript': 'code',
+  'js': 'code',
+  'python': 'code',
+  'pythonnative': 'code',
+  'customcode': 'code',
+  'script': 'code',
+  
+  // LangChain Code (no credentials, environment test)
+  'langchaincode': 'langchaincode',
+  'langchain': 'langchaincode',
+  'n8n-nodes-langchain.code': 'langchaincode',
+  'aicode': 'langchaincode',
+  'lccode': 'langchaincode',
+  
+  // Microsoft Azure
+  'azure': 'azure',
+  'azurestorage': 'azure',
+  'microsoftazure': 'azure',
+  'microsoftazurecosmosdbsharedkeyapi': 'azure',
+  'microsoftazuremonitoroauth2api': 'azure',
+  'cosmosdb': 'azure',
+  'azurecosmosdb': 'azure',
+  'azuremonitor': 'azure',
+  'n8n-nodes-base.microsoftazure': 'azure',
+  
+  // Microsoft Dynamics CRM
+  'dynamics': 'dynamics',
+  'microsoftdynamics': 'dynamics',
+  'microsoftdynamicsoauth2api': 'dynamics',
+  'dynamics365': 'dynamics',
+  'dynamicscrm': 'dynamics',
+  'd365': 'dynamics',
+  'n8n-nodes-base.microsoftdynamics': 'dynamics',
+  'n8n-nodes-base.microsoftdynamicscrm': 'dynamics',
+  
+  // Microsoft Entra ID (Azure AD)
+  'entra': 'entra',
+  'microsoftentra': 'entra',
+  'microsoftentraoauth2api': 'entra',
+  'azuread': 'entra',
+  'azureactivedirectory': 'entra',
+  'entraid': 'entra',
+  'n8n-nodes-base.microsoftentra': 'entra',
+  
+  // Microsoft Excel 365
+  'excel': 'excel',
+  'microsoftexcel': 'excel',
+  'microsoftexceloauth2api': 'excel',
+  'excel365': 'excel',
+  'excelonline': 'excel',
+  'n8n-nodes-base.microsoftexcel': 'excel',
+  
+  // Microsoft Graph Security
+  'graphsecurity': 'graphsecurity',
+  'microsoftgraphsecurity': 'graphsecurity',
+  'microsoftgraphsecurityoauth2api': 'graphsecurity',
+  'msgraphsecurity': 'graphsecurity',
+  'securitygraph': 'graphsecurity',
+  'n8n-nodes-base.microsoftgraphsecurity': 'graphsecurity',
+  
+  // Microsoft OneDrive
+  'onedrive': 'onedrive',
+  'microsoftonedrive': 'onedrive',
+  'microsoftonedriveoauth2api': 'onedrive',
+  'onedriveforbusiness': 'onedrive',
+  'n8n-nodes-base.microsoftonedrive': 'onedrive',
+  'n8n-nodes-base.microsoftonedrivetrigger': 'onedrive',
+  
+  // Microsoft Outlook
+  'outlook': 'outlook',
+  'microsoftoutlook': 'outlook',
+  'microsoftoutlookoauth2api': 'outlook',
+  'outlook365': 'outlook',
+  'office365mail': 'outlook',
+  'o365mail': 'outlook',
+  'n8n-nodes-base.microsoftoutlook': 'outlook',
+  'n8n-nodes-base.microsoftoutlooktrigger': 'outlook',
+  
+  // 🆕 Microsoft SharePoint
+  'microsoftsharepoint': 'microsoftsharepoint',
+  'sharepoint': 'microsoftsharepoint',
+  'microsoftsharepointoauth2api': 'microsoftsharepoint',
+  'sharepointonline': 'microsoftsharepoint',
+  'spo': 'microsoftsharepoint',
+  'n8n-nodes-base.microsoftsharepoint': 'microsoftsharepoint',
+  
+  // 🆕 Microsoft SQL
+  'microsoftsql': 'microsoftsql',
+  'mssql': 'microsoftsql',
+  'sqlserver': 'microsoftsql',
+  'microsoftsqlserver': 'microsoftsql',
+  'n8n-nodes-base.microsoftsql': 'microsoftsql',
+  
+  // 🆕 Microsoft Teams
+  'microsoftteams': 'microsoftteams',
+  'teams': 'microsoftteams',
+  'microsoftteamsoauth2api': 'microsoftteams',
+  'msteams': 'microsoftteams',
+  'n8n-nodes-base.microsoftteams': 'microsoftteams',
+  'n8n-nodes-base.microsoftteamstrigger': 'microsoftteams',
+  
+  // 🆕 Microsoft To Do
+  'microsofttodo': 'microsofttodo',
+  'todo': 'microsofttodo',
+  'microsofttodooauth2api': 'microsofttodo',
+  'mstodo': 'microsofttodo',
+  'n8n-nodes-base.microsofttodo': 'microsofttodo',
+  
+  // 🆕 n8n
+  'n8n': 'n8n',
+  'n8napi': 'n8n',
+  'n8n-nodes-base.n8n': 'n8n',
 };
 
 // ============================================================================
@@ -242,8 +477,35 @@ export { whatsappTester } from './whatsapp.tester';
 export { supabaseTester } from './supabase.tester';
 export { youtubeTester } from './youtube.tester';
 export { notionTester } from './notion.tester';
-export { airtableTester } from './airtable.tester';       // 🔥 NUEVO
-export { gmailTester } from './gmail.tester';             // 🔥 NUEVO
-export { shopifyTester } from './shopify.tester';         // 🔥 NUEVO
-export { kafkaTester } from './kafka.tester';             // 🔥 NUEVO
-export { oracleTester } from './oracle.tester';           // 🔥 NUEVO
+export { airtableTester } from './airtable.tester';
+export { gmailTester } from './gmail.tester';
+export { shopifyTester } from './shopify.tester';
+export { kafkaTester } from './kafka.tester';
+export { oracleTester } from './oracle.tester';
+export { redisTester } from './redis.tester';
+export { slackTester } from './slack.tester';
+export { postgresTester } from './postgres.tester';
+export { jiraTester } from './jira.tester';
+export { linearTester } from './linear.tester';
+export { mailchimpTester } from './mailchimp.tester';
+export { wooCommerceTester } from './woocommerce.tester';
+export { googleBigQueryTester } from './googlebigquery.tester';
+export { npmTester } from './npm.tester';
+// Code testers v11
+export { codeTester } from './code.tester';
+export { langchainCodeTester } from './langchainCode.tester';
+// Microsoft testers v12
+export { azureTester } from './azure.tester';
+export { dynamicsTester } from './dynamics.tester';
+export { entraTester } from './entra.tester';
+export { excelTester } from './excel.tester';
+export { graphSecurityTester } from './graphSecurity.tester';
+export { onedriveTester } from './onedrive.tester';
+export { outlookTester } from './outlook.tester';
+// 🆕 Microsoft testers v13
+export { microsoftSharePointTester } from './microsoftSharePoint.tester';
+export { microsoftSqlTester } from './microsoftSql.tester';
+export { microsoftTeamsTester } from './microsoftTeams.tester';
+export { microsoftToDoTester } from './microsoftToDo.tester';
+// 🆕 n8n tester v13
+export { n8nTester } from './n8n.tester';
