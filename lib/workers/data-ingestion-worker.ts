@@ -1,24 +1,27 @@
 // lib/workers/data-ingestion-worker.ts
 /**
- * Data Ingestion Worker (The Sensorium v3.0)
+ * Data Ingestion Worker (The Sensorium v3.1)
  * 
  * FILOSOFÍA: "Everything is Signal, Nothing is Noise"
- * 
- * Este worker es el CEREBRO CENTRAL del sistema Palantir.
- * REEMPLAZA tanto al Persistence Worker como al Opportunity Worker.
  * 
  * Recibe data de CUALQUIER fuente:
  * - Webhooks: Gmail, Slack, Shopify, Outlook, Meta
  * - Polling: Oracle, MySQL, PostgreSQL, Supabase
  * - Manual: Imports, APIs externas
  * 
- * Proceso:
- * 1. Spam check (único filtro - solo basura técnica)
- * 2. Entity extraction (Gemini Flash - barato y rápido)
- * 3. Persist to data_signals (incluye raw_content para re-procesar)
- * 4. Notify orchestrator cuando hay batch suficiente
+ * Proceso DINÁMICO según la fuente:
  * 
- * ÚNICO FILTRO: Spam técnico obvio (bounces, OTPs, system noise)
+ * DB SOURCES (oracle_, mysql_, postgresql_, supabase_):
+ *   → FAST PATH: No Gemini. El worker de polling ya genera markdown rico.
+ *     Se guarda directo con categoría y richness inferidos del metadata.
+ *     Ahorro: 0 llamadas LLM, ~50ms vs ~2s.
+ * 
+ * COMMUNICATION SOURCES (gmail_, slack_, outlook_, etc.):
+ *   → FULL PATH: Spam check + Entity extraction con Gemini.
+ *     Estos sí necesitan NLP para extraer valor del texto libre.
+ * 
+ * STRUCTURED SOURCES (shopify_, calendar_, etc.):
+ *   → LIGHT PATH: Sin spam check (ya filtrado), entity extraction rápida.
  */
 
 import { Worker, Job } from 'bullmq';
@@ -47,23 +50,16 @@ const geminiModel = genAI.getGenerativeModel({
 
 interface IngestJobData {
   userId: string;
-  sourceTable: string;   // 'gmail_messages', 'oracle_orders', 'slack_messages', etc.
-  sourceId: string;      // Unique ID within that source
-  content: string;       // Markdown content for LLM processing
+  sourceTable: string;
+  sourceId: string;
+  content: string;
   metadata?: Record<string, any>;
 }
 
 type DataCategory = 
-  | 'TRANSACTION'      // Compras, ventas, pagos, transferencias
-  | 'COMMUNICATION'    // Mensajes, emails, llamadas
-  | 'RELATIONSHIP'     // Menciones de personas, empresas, contactos
-  | 'EVENT'            // Reuniones, deadlines, fechas importantes
-  | 'METRIC'           // Números, KPIs, estadísticas
-  | 'LOCATION'         // Lugares, direcciones, geografía
-  | 'DOCUMENT'         // Referencias a archivos, contratos, docs
-  | 'SENTIMENT'        // Feedback, opiniones, estados de ánimo
-  | 'SYSTEM'           // Alertas técnicas, logs, estados
-  | 'UNCATEGORIZED';   // Todo lo demás - TAMBIÉN SE GUARDA
+  | 'TRANSACTION' | 'COMMUNICATION' | 'RELATIONSHIP' | 'EVENT'
+  | 'METRIC' | 'LOCATION' | 'DOCUMENT' | 'SENTIMENT'
+  | 'SYSTEM' | 'UNCATEGORIZED';
 
 interface ExtractedData {
   category: DataCategory;
@@ -85,6 +81,133 @@ interface SpamCheckResult {
   isSpam: boolean;
   spamType?: 'otp' | 'bounce' | 'automated' | 'marketing_bulk' | 'system_noise';
   confidence: number;
+}
+
+// ============================================================================
+// SOURCE CLASSIFICATION
+// ============================================================================
+
+/** DB sources: ya vienen como markdown rico. NO necesitan Gemini. */
+const DB_SOURCE_PREFIXES = [
+  'oracle_', 'mysql_', 'postgresql_', 'supabase_', 'sqlserver_',
+  'mongodb_', 'dynamodb_', 'redis_',
+];
+
+/** Structured sources: ya vienen parseados. No spam check, extraction ligera. */
+const STRUCTURED_SOURCE_PREFIXES = [
+  'shopify_', 'calendar_', 'drive_', 'notion_',
+];
+
+/** Communication sources: texto libre. Full pipeline. */
+const COMMUNICATION_SOURCE_PREFIXES = [
+  'gmail_', 'slack_', 'outlook_', 'discord_', 'meta_', 'facebook_',
+];
+
+type SourceType = 'database' | 'structured' | 'communication' | 'unknown';
+
+function classifySource(sourceTable: string): SourceType {
+  const lower = sourceTable.toLowerCase();
+  if (DB_SOURCE_PREFIXES.some(p => lower.startsWith(p)) || lower.endsWith('_discovery')) return 'database';
+  if (STRUCTURED_SOURCE_PREFIXES.some(p => lower.startsWith(p))) return 'structured';
+  if (COMMUNICATION_SOURCE_PREFIXES.some(p => lower.startsWith(p))) return 'communication';
+  return 'unknown';
+}
+
+// ============================================================================
+// FAST PATH: DB SOURCES
+// ============================================================================
+
+/**
+ * Para DB sources, el polling worker ya genera markdown rico con:
+ * - Estructura de tablas y columnas
+ * - Estadísticas (min/max/avg/sum)
+ * - Top values por columna
+ * - Sample rows y recent rows
+ * 
+ * Pasar esto por Gemini es: costoso, lento, y pierde información.
+ * Lo guardamos directo con metadata inteligente inferida.
+ */
+function extractFromDatabaseSource(
+  content: string,
+  sourceTable: string,
+  metadata?: Record<string, any>
+): ExtractedData {
+  const lower = sourceTable.toLowerCase();
+
+  // Inferir categoría del tipo de documento
+  let category: DataCategory = 'METRIC';
+  if (lower.includes('schema') || lower.includes('discovery')) category = 'DOCUMENT';
+  else if (lower.includes('profile')) category = 'METRIC';
+
+  // Extraer entidades básicas del contenido sin LLM
+  const entities: ExtractedData['entities'] = {
+    people: [],
+    organizations: [],
+    amounts: [],
+    dates: [],
+    locations: [],
+    products: [],
+    references: [],
+  };
+
+  // Extraer nombres de tablas mencionadas
+  const tableMatches = content.match(/### (\w+)/g);
+  if (tableMatches) {
+    entities.references = tableMatches.map(m => m.replace('### ', ''));
+  }
+
+  // Extraer montos si hay columnas numéricas con sum/total
+  const amountMatches = content.match(/sum=([0-9,.]+)/gi);
+  if (amountMatches) {
+    entities.amounts = amountMatches.slice(0, 10).map(m => ({
+      value: parseFloat(m.replace('sum=', '').replace(/,/g, '')),
+      currency: 'USD', // default, se podría mejorar
+    })).filter(a => !isNaN(a.value));
+  }
+
+  // Extraer fechas mencionadas
+  const dateMatches = content.match(/\d{4}-\d{2}-\d{2}/g);
+  if (dateMatches) {
+    entities.dates = [...new Set(dateMatches)].slice(0, 10);
+  }
+
+  // Generar summary basado en metadata
+  const tableName = metadata?.table_name || sourceTable;
+  const totalRows = metadata?.total_rows || 'unknown';
+  const jobType = metadata?.job_type || 'sync';
+  
+  let summary: string;
+  if (jobType === 'schema_overview') {
+    const tablesCount = metadata?.tables_count || '?';
+    summary = `Database schema with ${tablesCount} tables discovered`;
+  } else if (jobType === 'table_profile' || jobType === 'incremental_profile') {
+    const recentRows = metadata?.recent_rows_ingested || '?';
+    summary = `Profile of ${tableName}: ${totalRows} total rows, ${recentRows} recent rows ingested with statistics`;
+  } else {
+    summary = `Database data from ${tableName} (${totalRows} rows)`;
+  }
+
+  // Richness basada en cuánta info tiene el contenido
+  const contentLength = content.length;
+  const hasStats = content.includes('**Total Rows:**');
+  const hasSample = content.includes('## Sample Data');
+  const hasRecent = content.includes('## Most Recent');
+  const hasRelationships = content.includes('## Detected Relationships');
+
+  let richness = 5; // Base alta — DB data siempre es valiosa
+  if (hasStats) richness += 1;
+  if (hasSample) richness += 1;
+  if (hasRecent) richness += 1;
+  if (hasRelationships) richness += 1;
+  if (contentLength > 2000) richness += 1;
+
+  return {
+    category,
+    entities,
+    summary,
+    raw_intent: `Database ${jobType} for ${tableName}`,
+    confidence: 0.95, // Alta confianza porque es data estructurada
+  };
 }
 
 // ============================================================================
@@ -161,22 +284,9 @@ Be generous with extraction. Empty arrays are fine, but try to find something in
 // CORE FUNCTIONS
 // ============================================================================
 
-/**
- * Spam check - ÚNICO FILTRO del sistema
- * Solo rechaza basura técnica obvia
- */
 async function checkForSpam(content: string, sourceTable: string): Promise<SpamCheckResult> {
   try {
-    // Fast-path: Database records are NEVER spam
-    if (sourceTable.startsWith('oracle_') || 
-        sourceTable.startsWith('mysql_') || 
-        sourceTable.startsWith('postgresql_') ||
-        sourceTable.startsWith('supabase_') ||
-        sourceTable.endsWith('_discovery')) {
-      return { isSpam: false, confidence: 1.0 };
-    }
-
-    // Fast-path: patrones obvios de spam sin usar LLM
+    // Fast-path: patrones obvios sin LLM
     const obviousSpamPatterns = [
       /^your (?:otp|code|verification) (?:is|code)[:\s]*\d{4,8}/i,
       /delivery (?:failed|failure|status notification)/i,
@@ -191,12 +301,11 @@ async function checkForSpam(content: string, sourceTable: string): Promise<SpamC
       }
     }
 
-    // Para mensajes muy cortos que parecen códigos OTP
     if (/^\d{4,8}$/.test(content.trim())) {
       return { isSpam: true, spamType: 'otp', confidence: 0.9 };
     }
 
-    // Si no es spam obvio, usar Gemini para casos ambiguos
+    // Gemini para casos ambiguos
     const result = await geminiModel.generateContent({
       contents: [{
         role: 'user',
@@ -221,9 +330,6 @@ async function checkForSpam(content: string, sourceTable: string): Promise<SpamC
   }
 }
 
-/**
- * Extracción de entidades - el corazón del sistema
- */
 async function extractEntities(
   content: string, 
   sourceTable: string,
@@ -265,7 +371,6 @@ async function extractEntities(
 
   } catch (error: any) {
     workerLogger.error({ error: error.message }, '❌ Entity extraction failed');
-    
     return {
       category: 'UNCATEGORIZED',
       entities: {},
@@ -275,12 +380,8 @@ async function extractEntities(
   }
 }
 
-/**
- * Calcular "riqueza" del dato para priorización
- */
 function calculateDataRichness(extracted: ExtractedData): number {
   let score = 0;
-  
   const entities = extracted.entities;
   score += (entities.people?.length || 0) * 2;
   score += (entities.organizations?.length || 0) * 2;
@@ -291,9 +392,7 @@ function calculateDataRichness(extracted: ExtractedData): number {
   score += (entities.references?.length || 0) * 2;
 
   const highValueCategories: DataCategory[] = ['TRANSACTION', 'RELATIONSHIP', 'EVENT'];
-  if (highValueCategories.includes(extracted.category)) {
-    score += 3;
-  }
+  if (highValueCategories.includes(extracted.category)) score += 3;
 
   return Math.min(10, Math.max(1, Math.round(score)));
 }
@@ -306,39 +405,81 @@ const BATCH_THRESHOLD = 20;
 
 async function ingestData(job: Job<IngestJobData>): Promise<void> {
   const { userId, sourceTable, sourceId, content, metadata } = job.data;
+  const sourceType = classifySource(sourceTable);
 
   try {
-    workerLogger.info({ sourceId, userId, sourceTable }, '📥 [INGEST] Processing...');
+    workerLogger.info({ sourceId, userId, sourceTable, sourceType }, '📥 [INGEST] Processing...');
+
+    let extracted: ExtractedData;
+    let richness: number;
 
     // =========================================================================
-    // STAGE 1: Spam Check (único filtro)
+    // ROUTING POR TIPO DE FUENTE
     // =========================================================================
-    const spamCheck = await checkForSpam(content, sourceTable);
 
-    if (spamCheck.isSpam) {
-      workerLogger.info({ 
-        sourceId, 
-        spamType: spamCheck.spamType,
-        confidence: spamCheck.confidence
-      }, '🚫 [SPAM] Discarded');
-      return;
+    if (sourceType === 'database') {
+      // =====================================================================
+      // 🚀 FAST PATH: DB Sources
+      // No spam check (DB data nunca es spam)
+      // No Gemini (el polling worker ya genera markdown rico)
+      // Ahorro: ~2s y $0.001 por documento
+      // =====================================================================
+      extracted = extractFromDatabaseSource(content, sourceTable, metadata);
+      richness = Math.min(10, Math.max(1, Math.round(
+        5 + // base alta
+        (content.length > 5000 ? 2 : content.length > 1000 ? 1 : 0) +
+        (content.includes('## Statistics') ? 1 : 0) +
+        (content.includes('## Most Recent') ? 1 : 0) +
+        (content.includes('## Detected Relationships') ? 1 : 0)
+      )));
+
+      workerLogger.info({
+        sourceId, sourceType: 'database',
+        category: extracted.category,
+        richness,
+        contentLength: content.length,
+      }, '🚀 [FAST PATH] DB source — skipped Gemini');
+
+    } else if (sourceType === 'structured') {
+      // =====================================================================
+      // ⚡ LIGHT PATH: Structured Sources (Shopify, Calendar, etc.)
+      // No spam check (ya filtrado por webhook)
+      // Sí entity extraction (puede haber nombres, montos, etc.)
+      // =====================================================================
+      extracted = await extractEntities(content, sourceTable, metadata);
+      richness = calculateDataRichness(extracted);
+
+      workerLogger.info({
+        sourceId, sourceType: 'structured',
+        category: extracted.category, richness,
+      }, '⚡ [LIGHT PATH] Structured source — entity extraction only');
+
+    } else {
+      // =====================================================================
+      // 🔍 FULL PATH: Communication & Unknown Sources
+      // Spam check + Entity extraction
+      // =====================================================================
+      const spamCheck = await checkForSpam(content, sourceTable);
+
+      if (spamCheck.isSpam) {
+        workerLogger.info({
+          sourceId, spamType: spamCheck.spamType, confidence: spamCheck.confidence,
+        }, '🚫 [SPAM] Discarded');
+        return;
+      }
+
+      extracted = await extractEntities(content, sourceTable, metadata);
+      richness = calculateDataRichness(extracted);
+
+      workerLogger.info({
+        sourceId, sourceType,
+        category: extracted.category, richness,
+        entitiesFound: Object.values(extracted.entities).flat().length,
+      }, '🔍 [FULL PATH] Full extraction complete');
     }
 
     // =========================================================================
-    // STAGE 2: Entity Extraction (siempre)
-    // =========================================================================
-    const extracted = await extractEntities(content, sourceTable, metadata);
-    const richness = calculateDataRichness(extracted);
-
-    workerLogger.info({ 
-      sourceId,
-      category: extracted.category,
-      richness,
-      entitiesFound: Object.values(extracted.entities).flat().length
-    }, '🔍 [EXTRACT] Entities extracted');
-
-    // =========================================================================
-    // STAGE 3: Persistencia (SIEMPRE - todo se guarda)
+    // PERSIST (SIEMPRE — todo se guarda con raw_content intacto)
     // =========================================================================
     const { error: persistError } = await supabaseAdmin.from('data_signals').upsert({
       user_id: userId,
@@ -350,28 +491,24 @@ async function ingestData(job: Job<IngestJobData>): Promise<void> {
       raw_intent: extracted.raw_intent,
       entities: extracted.entities,
       extraction_confidence: extracted.confidence,
-      raw_content: content,
+      raw_content: content,  // ← EL MARKDOWN RICO SE GUARDA INTACTO
       status: 'indexed',
       metadata: {
         ...metadata,
+        ingestion_source_type: sourceType,
         ingested_at: new Date().toISOString(),
-        model_version: 'gemini-2.0-flash'
+        ...(sourceType !== 'database' ? { model_version: 'gemini-2.0-flash' } : {}),
       }
     }, { onConflict: 'user_id, source_table, source_id' });
 
-    if (persistError && persistError.code !== '23505') {
-      throw persistError;
-    }
+    if (persistError && persistError.code !== '23505') throw persistError;
 
-    workerLogger.info({ 
-      sourceId, 
-      userId,
-      category: extracted.category,
-      richness
+    workerLogger.info({
+      sourceId, userId, category: extracted.category, richness, sourceType,
     }, '✅ [INGEST] Indexed to data_signals');
 
     // =========================================================================
-    // STAGE 4: Notificar al Orchestrator (batch threshold)
+    // NOTIFY ORCHESTRATOR (batch threshold)
     // =========================================================================
     const { count, error: countError } = await supabaseAdmin
       .from('data_signals')
@@ -385,16 +522,11 @@ async function ingestData(job: Job<IngestJobData>): Promise<void> {
     const recentCount = count || 0;
 
     if (recentCount >= BATCH_THRESHOLD) {
-      workerLogger.info({ 
-        userId, 
-        recentCount 
-      }, `🧠 [INGEST] Batch ready (${recentCount} signals). Notifying Orchestrator.`);
+      workerLogger.info({ userId, recentCount }, `🧠 [INGEST] Batch ready (${recentCount} signals). Notifying Orchestrator.`);
       
       const orchestratorQueue = getOrchestratorQueue();
       await orchestratorQueue.add('analyze-patterns', { 
-        userId,
-        signalCount: recentCount,
-        triggerType: 'batch_threshold'
+        userId, signalCount: recentCount, triggerType: 'batch_threshold',
       }, { 
         jobId: `patterns-${userId}-${Date.now()}` 
       });
@@ -402,13 +534,10 @@ async function ingestData(job: Job<IngestJobData>): Promise<void> {
 
   } catch (error: any) {
     workerLogger.error({ 
-      error: error.message,
-      stack: error.stack,
-      sourceId,
-      userId
+      error: error.message, stack: error.stack, sourceId, userId,
     }, '❌ ERROR Data Ingestion Worker');
     
-    // Incluso en error, intentar guardar el raw data
+    // Fallback: guardar raw data incluso si falla el procesamiento
     try {
       await supabaseAdmin.from('data_signals').upsert({
         user_id: userId,

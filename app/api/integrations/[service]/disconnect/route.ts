@@ -2,6 +2,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { Queue } from 'bullmq';
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -18,7 +19,43 @@ const CREDENTIAL_SERVICES = [
   'oracle', 'mysql', 'postgresql', 'supabase', 'sqlserver', 'dynamodb', 'mongodb', 'redis', 'discord',
 ];
 
+// Services that have polling workers with data_signals to clean up
+const SERVICES_WITH_CLEANUP: Record<string, string> = {
+  oracle: 'oracle-polling',
+  // Añadir más cuando tengan workers: mysql: 'mysql-polling', etc.
+};
+
 const ALL_SERVICES = [...OAUTH_SERVICES, ...CREDENTIAL_SERVICES];
+
+/**
+ * Encola un job de cleanup para que el worker borre los data_signals
+ * asociados a este servicio/usuario.
+ */
+async function enqueueCleanup(service: string, userId: string): Promise<void> {
+  const queueName = SERVICES_WITH_CLEANUP[service];
+  if (!queueName) return;
+
+  try {
+    const { getRedisConnection } = await import('@/lib/queues/redis');
+    const queue = new Queue(queueName, { connection: getRedisConnection() });
+
+    await queue.add(`${service}-cleanup-${userId}`, {
+      userId,
+      serviceType: service,
+      jobType: 'cleanup',
+      credentialId: '',
+      triggeredAt: new Date().toISOString(),
+    }, {
+      priority: 1,
+      removeOnComplete: true,
+    });
+
+    console.log(`[Disconnect] Enqueued cleanup job for ${service}/${userId}`);
+  } catch (err: any) {
+    // Don't fail disconnect if cleanup enqueue fails
+    console.error(`[Disconnect] Failed to enqueue cleanup for ${service}:`, err.message);
+  }
+}
 
 export async function DELETE(
   request: NextRequest,
@@ -35,14 +72,11 @@ export async function DELETE(
       );
     }
 
-    // userId from body or query param
     let userId: string | null = null;
-
     try {
       const body = await request.json();
       userId = body.userId;
     } catch {
-      // If no body, try query param
       userId = request.nextUrl.searchParams.get('userId');
     }
 
@@ -56,6 +90,7 @@ export async function DELETE(
     const isOAuth = OAUTH_SERVICES.includes(service);
     const tableName = isOAuth ? 'api_connections' : 'user_credentials';
 
+    // 1. Delete credential/connection
     const { error: deleteError } = await supabaseAdmin
       .from(tableName)
       .delete()
@@ -69,6 +104,9 @@ export async function DELETE(
         { status: 500 }
       );
     }
+
+    // 2. Enqueue cleanup → worker borra data_signals de este servicio
+    await enqueueCleanup(service, userId);
 
     return NextResponse.json({
       success: true,
