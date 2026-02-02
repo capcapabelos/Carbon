@@ -22,7 +22,10 @@ const CREDENTIAL_SERVICES = [
 // Services that have polling workers with data_signals to clean up
 const SERVICES_WITH_CLEANUP: Record<string, string> = {
   oracle: 'oracle-polling',
-  // Añadir más cuando tengan workers: mysql: 'mysql-polling', etc.
+  postgresql: 'postgresql-polling',
+  mysql: 'mysql-polling',
+  supabase: 'supabase-polling',
+  sqlserver: 'sqlserver-polling',
 };
 
 const ALL_SERVICES = [...OAUTH_SERVICES, ...CREDENTIAL_SERVICES];

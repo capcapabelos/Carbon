@@ -1,6 +1,6 @@
 // lib/nodes/credentials/registry.ts
 // Registry que carga credenciales automáticamente
-// 🔥 v12.0: +Microsoft (SharePoint, SQL, Teams, To Do), +n8n
+// 🔥 v12.1: +MySQL, +DynamoDB, +Microsoft (SharePoint, SQL, Teams, To Do), +n8n
 
 import { credentialLoader, type CredentialField } from './loader';
 import type { ICredentialType } from './types';
@@ -73,6 +73,8 @@ import { Kafka } from './kafka/Kafka.credentials';
 
 // Oracle
 import { OracleDBApi } from './oracle/OracleDBApi.credentials';
+
+
 
 // Redis
 import { Redis } from './redis/Redis.credentials';
@@ -192,7 +194,7 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   new WhatsAppApi(),
   new WhatsAppTriggerApi(),
   
-  // Supabase
+  // Supabase (PostgreSQL direct connection)
   new SupabaseApi(),
   
   // YouTube
@@ -218,18 +220,22 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   // Kafka
   new Kafka(),
   
+  // ── Databases ──
+  
   // Oracle
   new OracleDBApi(),
+  
+
   
   // Redis
   new Redis(),
   
+  // Postgres
+  new PostgresCredentials(),
+  
   // Slack
   new SlackApi(),
   new SlackOAuth2Api(),
-  
-  // Postgres
-  new PostgresCredentials(),
   
   // Jira (3 tipos)
   new JiraSoftwareCloudApiCredentials(),

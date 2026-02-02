@@ -9,6 +9,11 @@
  * - Cada servicio tiene su propio worker
  * - La lógica común está aquí
  * - Los servicios solo implementan la conexión y fetch
+ * 
+ * STORAGE:
+ * - Credentials: user_credentials.encrypted_data (AES-256-GCM)
+ * - Schema: discovered_schemas
+ * - State: polling_states
  */
 
 import { Worker, Job } from 'bullmq';
@@ -16,6 +21,7 @@ import { getRedisConnection } from '@/lib/queues/redis';
 import { getDataIngestionQueue, getPersistenceQueue } from '@/lib/queues/definitions';
 import { workerLogger } from '@/lib/logger';
 import supabaseAdmin from '@/lib/db/client';
+import crypto from 'crypto';
 
 // ============================================================================
 // TYPES
@@ -25,8 +31,10 @@ export type PollingStrategy = 'timestamp' | 'sequence' | 'hash' | 'cdc' | 'full_
 
 export interface PollingJobData {
   userId: string;
-  connectionId: string;
+  connectionId?: string;   // Legacy field name
+  credentialId?: string;   // New field name (from connect route)
   jobType: 'discovery' | 'initial_load' | 'incremental_poll' | 'test_connection';
+  serviceType?: string;
   tableConfig?: {
     tableName: string;
     schema?: string;
@@ -147,27 +155,49 @@ export abstract class BasePollingWorker {
   // ============================================================================
 
   /**
-   * Obtiene las credenciales de una conexión
+   * Decrypts AES-256-GCM encrypted credentials
+   * Matches the encryption in connect/route.ts encryptCredentials()
+   */
+  private decryptCredentials(encryptedData: any): Record<string, any> {
+    if (!encryptedData || !encryptedData.data) {
+      throw new Error('Invalid encrypted data format');
+    }
+    const key = process.env.CREDENTIALS_ENCRYPTION_KEY || process.env.NEXTAUTH_SECRET || 'default-dev-key-32-chars-long!!';
+    const keyBuffer = crypto.scryptSync(key, 'salt', 32);
+    const iv = Buffer.from(encryptedData.iv, 'hex');
+    const authTag = Buffer.from(encryptedData.authTag, 'hex');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', keyBuffer, iv);
+    decipher.setAuthTag(authTag);
+    let decrypted = decipher.update(encryptedData.data, 'hex', 'utf8');
+    decrypted += decipher.final('utf8');
+    return JSON.parse(decrypted);
+  }
+
+  /**
+   * Obtiene y desencripta las credenciales desde user_credentials
    */
   protected async getCredentials(
     userId: string,
-    connectionId: string
+    credentialId: string
   ): Promise<ConnectionCredentials | null> {
     const { data, error } = await supabaseAdmin
-      .from('api_connections')
-      .select('credentials_encrypted, metadata')
-      .eq('id', connectionId)
+      .from('user_credentials')
+      .select('encrypted_data, metadata')
+      .eq('id', credentialId)
       .eq('user_id', userId)
       .single();
 
     if (error || !data) {
-      workerLogger.error({ userId, connectionId, error }, `[${this.serviceType}] Connection not found`);
+      workerLogger.error({ userId, credentialId, error }, `[${this.serviceType}] Credential not found in user_credentials`);
       return null;
     }
 
-    // TODO: Implementar decryption real
-    // Por ahora asumimos que están en metadata.credentials
-    return data.metadata?.credentials || data.credentials_encrypted;
+    try {
+      return this.decryptCredentials(data.encrypted_data);
+    } catch (decryptErr: any) {
+      workerLogger.error({ credentialId, error: decryptErr.message }, `[${this.serviceType}] Failed to decrypt credentials`);
+      return null;
+    }
   }
 
   // ============================================================================
@@ -218,7 +248,13 @@ export abstract class BasePollingWorker {
    * Handler principal del job
    */
   protected async processJob(job: Job<PollingJobData>): Promise<void> {
-    const { userId, connectionId, jobType, tableConfig } = job.data;
+    const { userId, jobType, tableConfig } = job.data;
+    // Accept both: credentialId (new, from connect route) or connectionId (legacy)
+    const connectionId = job.data.credentialId || job.data.connectionId;
+
+    if (!connectionId) {
+      throw new Error('Missing credentialId/connectionId in job data');
+    }
 
     workerLogger.info({
       userId,
@@ -265,15 +301,14 @@ export abstract class BasePollingWorker {
   }
 
   /**
-   * Test de conexión
-   * FIX: Reemplazado supabaseAdmin.sql`` con read-merge-update
+   * Test de conexión — updates metadata in user_credentials
    */
   protected async handleTestConnection(userId: string, connectionId: string): Promise<void> {
     const isConnected = await this.adapter.testConnection();
 
-    // Leer metadata actual y mergear last_test_result
+    // Read current metadata and merge
     const { data: current } = await supabaseAdmin
-      .from('api_connections')
+      .from('user_credentials')
       .select('metadata')
       .eq('id', connectionId)
       .single();
@@ -281,14 +316,15 @@ export abstract class BasePollingWorker {
     const updatedMetadata = {
       ...(current?.metadata as Record<string, any> || {}),
       last_test_result: isConnected,
+      last_tested_at: new Date().toISOString(),
+      status: isConnected ? 'active' : 'error',
     };
 
     await supabaseAdmin
-      .from('api_connections')
+      .from('user_credentials')
       .update({
-        status: isConnected ? 'active' : 'error',
-        last_tested_at: new Date().toISOString(),
         metadata: updatedMetadata,
+        updated_at: new Date().toISOString(),
       })
       .eq('id', connectionId);
 
@@ -343,6 +379,26 @@ export abstract class BasePollingWorker {
         discovery: true,
       }
     });
+
+    // Update credential metadata with discovery results
+    const { data: current } = await supabaseAdmin
+      .from('user_credentials')
+      .select('metadata')
+      .eq('id', connectionId)
+      .single();
+
+    await supabaseAdmin
+      .from('user_credentials')
+      .update({
+        metadata: {
+          ...(current?.metadata as Record<string, any> || {}),
+          status: 'active',
+          tables_discovered: tables.length,
+          last_discovery_at: new Date().toISOString(),
+        },
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', connectionId);
 
     workerLogger.info({ userId, connectionId }, `✅ [${this.serviceType}] Discovery complete`);
   }
@@ -599,12 +655,15 @@ export abstract class BasePollingWorker {
 
       // Actualizar estado de error si es un poll
       if (job?.data.tableConfig?.tableName) {
-        this.updatePollingState({
-          connectionId: job.data.connectionId,
-          tableName: job.data.tableConfig.tableName,
-          status: 'error',
-          errorMessage: err.message,
-        }).catch(() => {});
+        const connId = job.data.credentialId || job.data.connectionId;
+        if (connId) {
+          this.updatePollingState({
+            connectionId: connId,
+            tableName: job.data.tableConfig.tableName,
+            status: 'error',
+            errorMessage: err.message,
+          }).catch(() => {});
+        }
       }
     });
 

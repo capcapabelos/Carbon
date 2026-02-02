@@ -73,6 +73,65 @@ function encryptCredentials(data: Record<string, any>): any {
 }
 
 // ============================================================================
+// CREDENTIAL SANITIZATION
+// ============================================================================
+
+/**
+ * Sanitizes user-provided credentials before testing/storing.
+ * Fixes common mistakes users make when filling in forms.
+ * MUTATES the credentials object in place.
+ */
+function sanitizeCredentials(service: string, credentials: Record<string, any>): void {
+  // Supabase uses REST API — host MUST be full URL with https://
+  if (service === 'supabase') {
+    if (credentials.host) {
+      let host = credentials.host.trim().replace(/\/+$/, '');
+      if (!host.startsWith('http')) {
+        host = `https://${host}`;
+      }
+      credentials.host = host;
+    }
+    return; // No other sanitization needed for Supabase
+  }
+
+  // For all other services: strip protocols from host fields
+  if (credentials.host) {
+    credentials.host = credentials.host
+      .replace(/^https?:\/\//, '')
+      .replace(/\/+$/, '')
+      .trim();
+  }
+  if (credentials.server) {
+    credentials.server = credentials.server.replace(/^https?:\/\//, '').replace(/\/+$/, '').trim();
+  }
+
+  // PostgreSQL defaults
+  if (service === 'postgresql') {
+    if (!credentials.port) credentials.port = 5432;
+    if (!credentials.database) credentials.database = 'postgres';
+  }
+
+  // MySQL defaults
+  if (service === 'mysql') {
+    if (!credentials.port) credentials.port = 3306;
+  }
+
+  // SQL Server: normalize 'server' → 'host' for adapter compatibility
+  if (service === 'sqlserver') {
+    if (credentials.server && !credentials.host) {
+      credentials.host = credentials.server;
+    }
+    if (!credentials.port) credentials.port = 1433;
+    if (credentials.encrypt === undefined) credentials.encrypt = true;
+  }
+
+  // Ensure port is number
+  if (credentials.port) {
+    credentials.port = parseInt(String(credentials.port), 10) || credentials.port;
+  }
+}
+
+// ============================================================================
 // CONNECTION TEST
 // ============================================================================
 
@@ -86,17 +145,74 @@ async function testConnection(
 
   try {
     switch (service) {
-      case 'postgresql':
       case 'supabase': {
+        // Test via Supabase REST API (host + serviceRole)
+        const host = credentials.host;
+        const serviceRole = credentials.serviceRole;
+        if (!host || !serviceRole) {
+          return { success: false, error: 'Host y Service Role Secret son requeridos.' };
+        }
+        
+        // Validate URL format before fetching
+        try {
+          new URL(`${host}/rest/v1/`);
+        } catch {
+          return { success: false, error: `URL inválida: "${host}". Debe ser algo como https://xxxx.supabase.co` };
+        }
+
+        try {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 10000);
+          
+          const res = await fetch(`${host}/rest/v1/`, {
+            method: 'GET',
+            headers: {
+              'apikey': serviceRole,
+              'Authorization': `Bearer ${serviceRole}`,
+            },
+            signal: controller.signal,
+            // @ts-ignore - Next.js fetch cache option
+            cache: 'no-store',
+          });
+          clearTimeout(timeout);
+
+          if (!res.ok) {
+            const body = await res.text().catch(() => '');
+            if (res.status === 401 || res.status === 403) {
+              return { success: false, error: 'Service Role Secret inválido. Verifica en Settings → API → service_role (no el anon key).' };
+            }
+            return { success: false, error: `Supabase respondió ${res.status}: ${body.substring(0, 200)}` };
+          }
+          return { success: true, details: { method: 'rest-api' } };
+        } catch (fetchErr: any) {
+          // Node.js fetch throws TypeError("fetch failed") with real cause in .cause
+          const realError = fetchErr.cause?.message || fetchErr.message || 'fetch failed';
+          
+          if (realError.includes('ENOTFOUND') || realError.includes('getaddrinfo')) {
+            return { success: false, error: `No se encontró el servidor "${host}". Verifica la URL del proyecto.` };
+          }
+          if (realError.includes('ECONNREFUSED')) {
+            return { success: false, error: `Conexión rechazada por "${host}". Verifica que la URL sea correcta.` };
+          }
+          if (fetchErr.name === 'AbortError' || realError.includes('abort')) {
+            return { success: false, error: `Tiempo de espera agotado conectando a "${host}". Verifica la URL.` };
+          }
+          if (realError.includes('certificate') || realError.includes('SSL') || realError.includes('TLS')) {
+            return { success: false, error: `Error de certificado SSL conectando a "${host}".` };
+          }
+          return { success: false, error: `Error de conexión: ${realError}` };
+        }
+      }
+      case 'postgresql': {
         const { Pool } = await import('pg');
         const pool = new Pool({
           host: credentials.host,
           port: parseInt(credentials.port) || 5432,
-          user: credentials.user,
+          user: credentials.user || 'postgres',
           password: credentials.password,
-          database: credentials.database,
-          ssl: credentials.ssl ? { rejectUnauthorized: false } : undefined,
-          connectionTimeoutMillis: 5000,
+          database: credentials.database || 'postgres',
+          ssl: credentials.ssl !== false ? { rejectUnauthorized: false } : undefined,
+          connectionTimeoutMillis: 10000,
         });
         const client = await pool.connect();
         const result = await client.query('SELECT version()');
@@ -112,18 +228,69 @@ async function testConnection(
           user: credentials.user,
           password: credentials.password,
           database: credentials.database,
-          connectTimeout: 5000,
+          connectTimeout: 10000,
         });
         const [rows] = await conn.execute('SELECT VERSION() as version');
         await conn.end();
         return { success: true, details: { version: (rows as any)[0]?.version } };
       }
+      case 'sqlserver': {
+        try {
+          const mssql = await import('mssql');
+          const config = {
+            server: credentials.host || credentials.server,
+            port: parseInt(credentials.port) || 1433,
+            user: credentials.user,
+            password: credentials.password,
+            database: credentials.database,
+            options: {
+              encrypt: credentials.encrypt !== false,
+              trustServerCertificate: credentials.trustServerCertificate === true,
+              connectTimeout: 10000,
+            },
+          };
+          const pool = await mssql.connect(config);
+          const result = await pool.request().query('SELECT @@VERSION as version');
+          await pool.close();
+          return { success: true, details: { version: result.recordset[0]?.version?.split('\n')[0] } };
+        } catch (e: any) {
+          // mssql might not be installed — degrade gracefully
+          if (e.code === 'MODULE_NOT_FOUND') {
+            return { success: true, details: { driverOptional: true, note: 'mssql driver not installed, will test on discovery' } };
+          }
+          throw e;
+        }
+      }
+      case 'oracle': {
+        // Oracle uses TNS string — we test via the worker's adapter
+        return { success: true, details: { driverOptional: true } };
+      }
       default:
-        // Oracle, SQL Server, DynamoDB: worker tests on discovery
         return { success: true, details: { driverOptional: true } };
     }
   } catch (error: any) {
-    return { success: false, error: error.message };
+    // Node.js fetch throws TypeError("fetch failed") — real cause is in error.cause
+    const realMessage = error.cause?.message || error.message || 'Unknown error';
+    let friendlyError = realMessage;
+    
+    if (realMessage.includes('ENOTFOUND') || realMessage.includes('getaddrinfo')) {
+      friendlyError = `No se pudo encontrar el servidor "${credentials.host || credentials.server}". Verifica que el hostname sea correcto.`;
+    } else if (realMessage.includes('ECONNREFUSED')) {
+      friendlyError = `El servidor rechazó la conexión. Verifica el host, puerto y que el servidor esté accesible.`;
+    } else if (realMessage.includes('ETIMEDOUT') || realMessage.includes('timeout')) {
+      friendlyError = `La conexión agotó el tiempo de espera. El servidor podría estar detrás de un firewall.`;
+    } else if (realMessage.includes('password') || realMessage.includes('authentication')) {
+      friendlyError = `Credenciales incorrectas. Verifica el usuario y contraseña.`;
+    } else if (realMessage.includes('does not exist') || realMessage.includes('Unknown database')) {
+      friendlyError = `La base de datos "${credentials.database}" no existe. Verifica el nombre.`;
+    } else if (realMessage.includes('no pg_hba.conf entry')) {
+      friendlyError = `El servidor no permite conexiones desde tu IP. Verifica las reglas de acceso.`;
+    } else if (realMessage.includes('SSL') || realMessage.includes('certificate')) {
+      friendlyError = `Error de SSL/TLS al conectar.`;
+    } else if (realMessage === 'fetch failed') {
+      friendlyError = `Error de red al conectar con "${credentials.host}". Verifica la URL y tu conexión a internet.`;
+    }
+    return { success: false, error: friendlyError };
   }
 }
 
@@ -165,7 +332,13 @@ export async function POST(
       );
     }
 
-    // Test connection (PG/MySQL only, others skip)
+    // Sanitize credentials before test
+    console.log(`[API] ${service} connect — received fields:`, Object.keys(credentials), 
+      'host:', credentials.host ? `"${credentials.host.substring(0, 40)}..."` : 'MISSING');
+    sanitizeCredentials(service, credentials);
+    console.log(`[API] ${service} connect — after sanitize host:`, credentials.host ? `"${credentials.host.substring(0, 60)}"` : 'MISSING');
+
+    // Test connection (PG/MySQL/SQLServer, others skip)
     const testResult = await testConnection(service, credentials);
     if (!testResult.success) {
       return NextResponse.json(
