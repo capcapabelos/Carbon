@@ -23,6 +23,7 @@ export interface IntegrationStatus {
   isLoading: boolean;
   error?: string | null;
   credentialType?: string;
+  credentialId?: string;  // ✨ NEW: For databases - enables table selector
 }
 
 interface APIStatusResponse {
@@ -31,6 +32,7 @@ interface APIStatusResponse {
   expiresAt: string | null;
   error?: string;
   credentialType?: string;
+  credentialId?: string;  // ✨ NEW
 }
 
 // ============================================================================
@@ -145,6 +147,7 @@ export function useIntegrationStatus(userId: string | null | undefined) {
             expiresAt: status.expiresAt ? new Date(status.expiresAt) : null,
             error: status.error || null,
             credentialType: status.credentialType,
+            credentialId: status.credentialId,  // ✨ NEW: Pass through credentialId
             isLoading: false,
           });
         }

@@ -54,6 +54,7 @@ interface IntegrationStatusResponse {
   expiresAt: string | null;
   error?: string | null;
   credentialType?: string;
+  credentialId?: string;  // ✨ NEW: For databases - enables table selector
 }
 
 // ============================================================================
@@ -142,6 +143,7 @@ export async function GET(request: Request) {
         lastUsed: cred.updated_at ? new Date(cred.updated_at).toISOString() : null,
         expiresAt: null, // Las credenciales no expiran
         credentialType: cred.credential_type,
+        credentialId: cred.id,  // ✨ NEW: Include credential ID for table selector
       };
     }
 

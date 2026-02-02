@@ -1,11 +1,12 @@
 // app/dashboard/integraciones/IntegracionesClient.tsx
 /**
- * Integrations Client Component - v2.1
+ * Integrations Client Component - v2.2
  * 
  * OAuth → Redirect flow
- * Databases → Formulario inline → POST { userId, credentials }
+ * Databases → Formulario inline → POST { userId, credentials } → TableSelectorModal
  * 
- * Errors via Sonner toasts with actionable guidance.
+ * NEW: After database connect, shows table selector modal so user can choose
+ * which tables the system should learn from.
  */
 
 'use client';
@@ -18,6 +19,7 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
 import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
 import Spinner from '@/components/Spinner';
+import TableSelectorModal from '@/components/dashboard/modals/TableSelectorModal';
 import { 
   IntegrationRegistry, 
   IntegrationDefinition,
@@ -33,6 +35,12 @@ interface IntegrationWithStatus extends IntegrationDefinition {
   connected: 'connected' | 'disconnected' | 'error' | 'pending' | 'loading';
   error?: string | null;
   loading: boolean;
+}
+
+interface TableSelectorState {
+  service: string;
+  serviceName: string;
+  credentialId: string;
 }
 
 // ============================================================================
@@ -72,6 +80,9 @@ export default function IntegracionesClient() {
   const [activeSetup, setActiveSetup] = useState<string | null>(null);
   const [connectingId, setConnectingId] = useState<string | null>(null);
   const [isEnterprise, setIsEnterprise] = useState(false);
+  
+  // Table selector modal state
+  const [tableSelectorOpen, setTableSelectorOpen] = useState<TableSelectorState | null>(null);
 
   const statusData = useIntegrationStatus(userId ?? '');
 
@@ -213,13 +224,21 @@ export default function IntegracionesClient() {
         }
 
         if (data.success) {
-          toast.success(`${integration.name} conectado ✓`, {
-            description: 'La sincronización comenzará automáticamente.',
-            duration: 5000,
-          });
+          // ✨ NEW: Open table selector modal for databases
           setActiveSetup(null);
           setSetupFields(prev => ({ ...prev, [integration.id]: {} }));
-          statusData.refetch();
+          
+          toast.success(`${integration.name} conectado ✓`, {
+            description: 'Descubriendo tablas... Selecciona qué datos debe aprender el sistema.',
+            duration: 4000,
+          });
+
+          // Open table selector modal
+          setTableSelectorOpen({
+            service: integration.id,
+            serviceName: integration.name,
+            credentialId: data.credentialId,
+          });
         }
         return;
       }
@@ -269,6 +288,18 @@ export default function IntegracionesClient() {
       statusData.refetch();
     } catch (error: any) {
       toast.error('Error', { description: error.message });
+    }
+  };
+
+  // Handler for opening table selector on already-connected databases
+  const handleConfigureTables = (integration: IntegrationWithStatus) => {
+    const status = statusMap[integration.id as keyof typeof statusMap];
+    if (status?.credentialId) {
+      setTableSelectorOpen({
+        service: integration.id,
+        serviceName: integration.name,
+        credentialId: status.credentialId,
+      });
     }
   };
 
@@ -405,6 +436,7 @@ export default function IntegracionesClient() {
     const isConnecting = connectingId === integration.id;
     const isSetupActive = activeSetup === integration.id;
     const needsSetup = integration.requiresSetup || integration.category === 'database';
+    const isDatabase = integration.category === 'database';
 
     const cardClass = isSmall
       ? `${styles.integrationCard} ${styles.smallCard}`
@@ -439,10 +471,28 @@ export default function IntegracionesClient() {
           ) : integration.isComingSoon ? (
             <span className={styles.comingSoonStatus}>Próximamente</span>
           ) : integration.connected === 'connected' ? (
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
               <span className={isSmall ? styles.connectedStatusSmall : styles.connectedStatus}>
                 ✓ Conectado
               </span>
+              {/* Database-specific: Configure tables button */}
+              {isDatabase && (
+                <button
+                  onClick={() => handleConfigureTables(integration)}
+                  style={{
+                    background: darkMode ? 'rgba(99, 102, 241, 0.15)' : 'rgba(99, 102, 241, 0.1)',
+                    border: `1px solid ${darkMode ? 'rgba(99, 102, 241, 0.3)' : 'rgba(99, 102, 241, 0.2)'}`,
+                    borderRadius: '6px',
+                    color: darkMode ? '#a5b4fc' : '#6366f1',
+                    cursor: 'pointer',
+                    fontSize: '11px',
+                    padding: '4px 10px',
+                    fontWeight: 500,
+                  }}
+                >
+                  📊 Tablas
+                </button>
+              )}
               <button
                 onClick={() => handleDisconnect(integration)}
                 style={{
@@ -542,6 +592,29 @@ export default function IntegracionesClient() {
           </div>
         </section>
       ))}
+
+      {/* ════════════════════════════════════════════════════════════════════
+          TABLE SELECTOR MODAL
+          Shows after database connect or when clicking "Tablas" button
+      ════════════════════════════════════════════════════════════════════ */}
+      {tableSelectorOpen && userId && (
+        <TableSelectorModal
+          service={tableSelectorOpen.service}
+          serviceName={tableSelectorOpen.serviceName}
+          credentialId={tableSelectorOpen.credentialId}
+          userId={userId}
+          onClose={() => {
+            setTableSelectorOpen(null);
+            statusData.refetch();
+          }}
+          onSyncStarted={(tables) => {
+            toast.success(`Aprendiendo ${tables.length} tabla${tables.length !== 1 ? 's' : ''}`, {
+              description: 'El sistema analizará estructura y datos para crear flujos inteligentes.',
+              duration: 5000,
+            });
+          }}
+        />
+      )}
     </div>
   );
 }

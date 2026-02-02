@@ -373,21 +373,14 @@ async function handleDiscovery(adapter: DatabaseAdapter, jobData: PollingJobData
     })),
   });
 
-  // Schema document
-  const schemaDoc = generateSchemaDocument(serviceType, dbInfo, tables);
-  await getDataIngestionQueue().add('ingest', {
-    userId,
-    sourceTable: stableSourceTable(serviceType, 'schema'),
-    sourceId: stableSourceId(userId, serviceType, 'schema'),
-    content: schemaDoc,
-    metadata: { ingestion_source: `${serviceType}_polling`, job_type: 'schema_overview', tables_count: tables.length },
-  });
-
-  // Auto-enqueue smart sync
-  if (tables.length > 0 && tables.length <= LIMITS.MAX_TABLES_AUTO_SYNC) {
-    const queue = new Queue(getQueueName(serviceType), { connection: getRedisConnection() });
-    await queue.add(`${serviceType}-smart-sync-${credentialId}`, { ...jobData, jobType: 'full_sync' }, { delay: 5000, priority: 2 });
-  }
+  // Schema info is stored in credential metadata — NOT in data_signals.
+  // Only actual business data from selected tables goes to data_signals.
+  
+  // ⛔ NO auto-enqueue full_sync anymore.
+  // User must select tables first via PUT /api/integrations/[service]/tables
+  // That endpoint will enqueue the full_sync with selected_tables in metadata.
+  workerLogger.info({ userId, serviceType, tablesFound: tables.length },
+    `📋 [${serviceType}] Discovery complete. Waiting for user to select tables.`);
 }
 
 // ============================================================================
@@ -399,10 +392,27 @@ async function handleSmartSync(
   metadata: any, job: Job<PollingJobData>, serviceType: string
 ): Promise<void> {
   const { credentialId, userId } = jobData;
-  const tables = metadata?.tables || [];
-  if (tables.length === 0) return;
+  const allTables = metadata?.tables || [];
+  const selectedTables: string[] = metadata?.selected_tables || [];
+  const syncConfig: Record<string, any> = metadata?.sync_config || {};
 
-  workerLogger.info({ userId, serviceType, tablesCount: tables.length }, `📦 [${serviceType}] Smart sync...`);
+  // ── FILTER: Only sync user-selected tables ──
+  // If no tables selected yet, skip sync entirely
+  if (selectedTables.length === 0) {
+    workerLogger.info({ userId, serviceType },
+      `⏸️ [${serviceType}] No tables selected by user. Skipping sync.`);
+    return;
+  }
+
+  const tablesToSync = allTables.filter((t: any) => selectedTables.includes(t.name));
+  if (tablesToSync.length === 0) {
+    workerLogger.info({ userId, serviceType },
+      `⏸️ [${serviceType}] Selected tables not found in discovery. Skipping sync.`);
+    return;
+  }
+
+  workerLogger.info({ userId, serviceType, tablesCount: tablesToSync.length, selected: selectedTables },
+    `📦 [${serviceType}] Smart sync — ${tablesToSync.length} selected tables...`);
 
   const freshnessDate = new Date();
   freshnessDate.setDate(freshnessDate.getDate() - LIMITS.DATA_FRESHNESS_DAYS);
@@ -416,28 +426,35 @@ async function handleSmartSync(
 
   // Detect removed tables → clean stale data_signals
   const currentTableNames = new Set(fullTables.map(t => t.tableName));
-  const removedTables = tables.filter((t: any) => !currentTableNames.has(t.name));
+  const removedTables = allTables.filter((t: any) => !currentTableNames.has(t.name));
   for (const removed of removedTables) {
     await supabaseAdmin.from('data_signals').delete()
       .eq('user_id', userId)
       .eq('source_id', stableSourceId(userId, serviceType, 'profile', removed.name));
   }
 
-  for (const tableMeta of tables) {
+  for (const tableMeta of tablesToSync) {
     if (globalRowBudget <= 0) break;
     const tableInfo = tableMap.get(tableMeta.name);
     if (!tableInfo) continue;
+
+    // Per-table row limit from user's sync config
+    const tableRowLimit = syncConfig[tableMeta.name]?.rowLimit || LIMITS.MAX_RECENT_ROWS_PER_TABLE;
 
     try {
       const totalRows = await adapter.getRowCount(tableInfo.tableName, tableInfo.schema);
 
       let aggregations = '';
-      try { aggregations = await adapter.getTableAggregations(tableInfo.tableName, tableInfo.columns, tableInfo.schema); }
-      catch (err: any) { aggregations = `(Aggregation failed: ${err.message?.substring(0, 100)})`; }
+      if (syncConfig[tableMeta.name]?.includeAggregations !== false) {
+        try { aggregations = await adapter.getTableAggregations(tableInfo.tableName, tableInfo.columns, tableInfo.schema); }
+        catch (err: any) { aggregations = `(Aggregation failed: ${err.message?.substring(0, 100)})`; }
+      }
 
-      const sampleRows = await adapter.getSampleRows(tableInfo.tableName, tableInfo.schema, LIMITS.SAMPLE_ROWS);
+      const sampleRows = syncConfig[tableMeta.name]?.includeSampleRows !== false
+        ? await adapter.getSampleRows(tableInfo.tableName, tableInfo.schema, LIMITS.SAMPLE_ROWS)
+        : [];
 
-      const rowBudgetForTable = Math.min(LIMITS.MAX_RECENT_ROWS_PER_TABLE, globalRowBudget);
+      const rowBudgetForTable = Math.min(tableRowLimit, globalRowBudget);
       const recentRows = await adapter.fetchRecentRows({
         tableName: tableInfo.tableName, schema: tableInfo.schema, limit: rowBudgetForTable,
         timestampColumn: tableInfo.suggestedTimestampColumn,
@@ -466,7 +483,7 @@ async function handleSmartSync(
 
       totalDocuments++;
       tablesProcessed++;
-      await job.updateProgress(Math.floor((tablesProcessed / tables.length) * 100));
+      await job.updateProgress(Math.floor((tablesProcessed / tablesToSync.length) * 100));
     } catch (err: any) {
       tablesFailed++;
       workerLogger.error({ tableName: tableInfo.tableName, error: err.message?.substring(0, 200) }, `❌ [${serviceType}] Failed`);
@@ -526,11 +543,15 @@ async function handleIncrementalSync(
 ): Promise<void> {
   const { credentialId, userId } = jobData;
   const tables = metadata?.tables || [];
+  const selectedTables: string[] = metadata?.selected_tables || [];
   const lastSync = metadata?.last_incremental_sync || metadata?.last_full_sync;
 
   if (!lastSync) return handleSmartSync(adapter, jobData, metadata, job, serviceType);
 
-  const tablesWithTimestamp = tables.filter((t: any) => t.has_timestamp && t.timestamp_column);
+  // Only sync selected tables that have timestamps
+  const tablesWithTimestamp = tables.filter((t: any) =>
+    t.has_timestamp && t.timestamp_column && selectedTables.includes(t.name)
+  );
   if (tablesWithTimestamp.length === 0) return handleSmartSync(adapter, jobData, metadata, job, serviceType);
 
   let totalChanges = 0;
