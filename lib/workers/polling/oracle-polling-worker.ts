@@ -1,40 +1,40 @@
 // lib/workers/polling/oracle-polling-worker.ts
 /**
- * Oracle Polling Worker
+ * Oracle Polling Worker - Production Grade
  * 
- * Procesa jobs de:
- * - discovery: Lista tablas de la base de datos
- * - full_sync: Descarga toda la data de las tablas seleccionadas
- * - incremental_sync: Solo cambios desde última vez
- * - sync_table: Sync de una tabla específica
+ * Handles:
+ * - discovery: Lists user tables (excludes system/internal tables)
+ * - full_sync: Downloads all data from discovered tables
+ * - incremental_sync: Only changes since last sync
+ * - sync_table: Single table sync
  * 
- * Flujo:
- * 1. UI conecta Oracle → API guarda credenciales + encola discovery
- * 2. Este worker procesa discovery → Lista tablas
- * 3. Auto-encola full_sync si hay pocas tablas
- * 4. full_sync → Por cada tabla, genera markdown → Data Ingestion Queue
- * 5. Data Ingestion Worker → Extrae entidades → data_signals
+ * Robustness:
+ * - Circular reference handling in Oracle objects
+ * - Binary/LOB data safe serialization
+ * - Per-row error isolation (one bad row doesn't kill the batch)
+ * - System table exclusion (DBTOOLS$, SYS_, MLOG$, etc.)
+ * - Graceful degradation for unsupported column types
+ * - Metadata status updates for frontend sync
  */
 
 import { Worker, Job, Queue } from 'bullmq';
-// FIX: import from @/lib/queues/redis instead of @/lib/redis
 import { createRedisConnection, getRedisConnection } from '@/lib/queues/redis';
 import { workerLogger } from '@/lib/logger';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
 
 // ============================================================================
-// ORACLE ADAPTER TYPES (inline — eliminates ./adapters/oracle-adapter dep)
+// TYPES
 // ============================================================================
 
 export interface OracleCredentials {
-  host: string;
-  port: number;
+  connectionString?: string;
+  host?: string;
+  port?: number;
   serviceName?: string;
   sid?: string;
   user: string;
   password: string;
-  connectionString?: string;
   schema?: string;
 }
 
@@ -60,8 +60,186 @@ interface FetchResult {
   hasMore: boolean;
 }
 
+interface OracleJobData {
+  credentialId: string;
+  userId: string;
+  serviceType: 'oracle';
+  jobType: 'discovery' | 'full_sync' | 'incremental_sync' | 'sync_table';
+  tableName?: string;
+  triggeredAt: string;
+}
+
 // ============================================================================
-// ORACLE ADAPTER (inline)
+// SAFE SERIALIZATION
+// ============================================================================
+
+/**
+ * Safely converts any value to a JSON-safe string.
+ * Handles: circular references, Buffers, LOBs, Dates, BigInt, symbols, etc.
+ */
+function safeStringify(obj: any, maxDepth: number = 5): string {
+  const seen = new WeakSet();
+
+  function serialize(value: any, depth: number): any {
+    // Primitives
+    if (value === null || value === undefined) return value;
+    if (typeof value === 'string') return value.length > 2000 ? value.substring(0, 2000) + '...[truncated]' : value;
+    if (typeof value === 'number' || typeof value === 'boolean') return value;
+    if (typeof value === 'bigint') return value.toString();
+    if (typeof value === 'symbol') return value.toString();
+    if (typeof value === 'function') return '[Function]';
+
+    // Date
+    if (value instanceof Date) return value.toISOString();
+
+    // Buffer / Uint8Array (binary data like BLOBs)
+    if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+      const size = value.length;
+      if (size <= 100) return `[Binary: ${Buffer.from(value).toString('hex')}]`;
+      return `[Binary: ${size} bytes]`;
+    }
+
+    // Max depth
+    if (depth >= maxDepth) return '[Object: max depth]';
+
+    // Circular reference check
+    if (typeof value === 'object') {
+      if (seen.has(value)) return '[Circular]';
+      seen.add(value);
+    }
+
+    // Array
+    if (Array.isArray(value)) {
+      if (value.length > 50) {
+        return [...value.slice(0, 50).map(v => serialize(v, depth + 1)), `...[${value.length - 50} more]`];
+      }
+      return value.map(v => serialize(v, depth + 1));
+    }
+
+    // Oracle LOB objects (have read/getData methods)
+    if (value && typeof value === 'object' && (typeof value.getData === 'function' || typeof value.read === 'function')) {
+      return '[LOB Object]';
+    }
+
+    // Oracle NVPair and other internal objects
+    if (value && value.constructor && value.constructor.name !== 'Object') {
+      const constructorName = value.constructor.name;
+      // Known Oracle internal types that cause circular refs
+      if (['NVPair', 'NL', 'TNSAddress', 'Description', 'AddressList'].includes(constructorName)) {
+        return `[Oracle Internal: ${constructorName}]`;
+      }
+    }
+
+    // Regular object
+    const result: Record<string, any> = {};
+    try {
+      const keys = Object.keys(value);
+      for (const key of keys.slice(0, 100)) {
+        try {
+          result[key] = serialize(value[key], depth + 1);
+        } catch {
+          result[key] = '[Unserializable]';
+        }
+      }
+      if (keys.length > 100) {
+        result['__truncated__'] = `${keys.length - 100} more keys`;
+      }
+    } catch {
+      return '[Unserializable Object]';
+    }
+
+    return result;
+  }
+
+  try {
+    return JSON.stringify(serialize(obj, 0));
+  } catch {
+    return JSON.stringify({ error: 'Failed to serialize object' });
+  }
+}
+
+/**
+ * Safely converts an Oracle row to a plain object with string values.
+ * Isolates each column — one bad column doesn't affect others.
+ */
+function safeRow(row: Record<string, any>): Record<string, any> {
+  const safe: Record<string, any> = {};
+
+  for (const [key, value] of Object.entries(row)) {
+    try {
+      if (value === null || value === undefined) {
+        safe[key] = null;
+      } else if (value instanceof Date) {
+        safe[key] = value.toISOString();
+      } else if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+        safe[key] = `[Binary: ${value.length} bytes]`;
+      } else if (typeof value === 'bigint') {
+        safe[key] = value.toString();
+      } else if (typeof value === 'object') {
+        // Could be LOB, NVPair, or other Oracle internal
+        if (typeof value.getData === 'function') {
+          safe[key] = '[LOB]';
+        } else {
+          // Try to stringify, with circular ref protection
+          try {
+            const str = safeStringify(value, 3);
+            safe[key] = str.length > 500 ? str.substring(0, 500) + '...' : str;
+          } catch {
+            safe[key] = '[Complex Object]';
+          }
+        }
+      } else {
+        const str = String(value);
+        safe[key] = str.length > 2000 ? str.substring(0, 2000) + '...' : str;
+      }
+    } catch {
+      safe[key] = '[Error reading value]';
+    }
+  }
+
+  return safe;
+}
+
+// ============================================================================
+// SYSTEM TABLE EXCLUSION
+// ============================================================================
+
+/**
+ * Oracle system/internal table prefixes to exclude from discovery.
+ * These tables are Oracle internals and should never be synced.
+ */
+const SYSTEM_TABLE_PREFIXES = [
+  'SYS_',
+  'MLOG$',
+  'RUPD$',
+  'BIN$',
+  'DBTOOLS$',
+  'AQ$',
+  'LOGMNR',
+  'ROLLING$',
+  'SCHEDULER$',
+  'REDO_',
+  'DR$',
+  'LOGSTDBY$',
+  'OL$',
+  'HELP',
+];
+
+const SYSTEM_TABLE_EXACT = [
+  'PLAN_TABLE',
+  'TOAD_PLAN_TABLE',
+  'CHAINED_ROWS',
+  'DEF$_TEMP',
+];
+
+function isSystemTable(tableName: string): boolean {
+  const upper = tableName.toUpperCase();
+  if (SYSTEM_TABLE_EXACT.includes(upper)) return true;
+  return SYSTEM_TABLE_PREFIXES.some(prefix => upper.startsWith(prefix));
+}
+
+// ============================================================================
+// ORACLE ADAPTER
 // ============================================================================
 
 const TIMESTAMP_PATTERNS = [
@@ -91,14 +269,24 @@ class OracleAdapter {
     try { this.oracledb.default.initOracleClient?.(); } catch { /* thin mode */ }
     this.oracledb.default.outFormat = this.oracledb.default.OUT_FORMAT_OBJECT;
     this.oracledb.default.autoCommit = true;
+    // Fetch LOBs as strings/buffers instead of LOB objects
+    this.oracledb.default.fetchAsString = [this.oracledb.default.CLOB];
+    this.oracledb.default.fetchAsBuffer = [this.oracledb.default.BLOB];
+
+    const connStr = this.buildConnectionString(credentials);
+
+    workerLogger.info({
+      connectionString: connStr.substring(0, 60) + '...',
+      user: credentials.user,
+    }, '[Oracle] Connecting...');
 
     this.connection = await this.oracledb.default.getConnection({
       user: credentials.user,
       password: credentials.password,
-      connectionString: this.buildConnectionString(credentials),
+      connectionString: connStr,
     });
 
-    workerLogger.info({ host: credentials.host }, '[Oracle] Connected');
+    workerLogger.info('[Oracle] Connected successfully');
   }
 
   async disconnect(): Promise<void> {
@@ -127,6 +315,7 @@ class OracleAdapter {
   async discoverTables(schema?: string): Promise<TableInfo[]> {
     const owner = schema?.toUpperCase() || this.connection?.user?.toUpperCase() || 'SYSTEM';
 
+    // Query only user tables, excluding system tables at SQL level
     const tablesResult = await this.connection.execute(
       `SELECT t.TABLE_NAME, t.OWNER, NVL(t.NUM_ROWS, 0) AS ESTIMATED_ROWS
        FROM ALL_TABLES t
@@ -135,6 +324,14 @@ class OracleAdapter {
          AND t.TABLE_NAME NOT LIKE 'MLOG$%'
          AND t.TABLE_NAME NOT LIKE 'RUPD$%'
          AND t.TABLE_NAME NOT LIKE 'BIN$%'
+         AND t.TABLE_NAME NOT LIKE 'DBTOOLS$%'
+         AND t.TABLE_NAME NOT LIKE 'AQ$%'
+         AND t.TABLE_NAME NOT LIKE 'LOGMNR%'
+         AND t.TABLE_NAME NOT LIKE 'ROLLING$%'
+         AND t.TABLE_NAME NOT LIKE 'SCHEDULER$%'
+         AND t.TABLE_NAME NOT LIKE 'REDO_%'
+         AND t.TABLE_NAME NOT LIKE 'DR$%'
+         AND t.TABLE_NAME NOT LIKE 'OL$%'
        ORDER BY t.NUM_ROWS DESC NULLS LAST`,
       { schema: owner }
     );
@@ -145,47 +342,58 @@ class OracleAdapter {
       const tableName = row.TABLE_NAME;
       const tableOwner = row.OWNER;
 
-      const columnsResult = await this.connection.execute(
-        `SELECT c.COLUMN_NAME, c.DATA_TYPE, c.NULLABLE,
-                CASE WHEN pk.COLUMN_NAME IS NOT NULL THEN 1 ELSE 0 END AS IS_PK
-         FROM ALL_TAB_COLUMNS c
-         LEFT JOIN (
-           SELECT cc.COLUMN_NAME
-           FROM ALL_CONS_COLUMNS cc
-           JOIN ALL_CONSTRAINTS con ON cc.CONSTRAINT_NAME = con.CONSTRAINT_NAME AND cc.OWNER = con.OWNER
-           WHERE con.CONSTRAINT_TYPE = 'P' AND con.OWNER = :owner AND con.TABLE_NAME = :tableName
-         ) pk ON c.COLUMN_NAME = pk.COLUMN_NAME
-         WHERE c.OWNER = :owner AND c.TABLE_NAME = :tableName
-         ORDER BY c.COLUMN_ID`,
-        { owner: tableOwner, tableName }
-      );
+      // Extra safety: skip if it passes SQL filter but matches our list
+      if (isSystemTable(tableName)) continue;
 
-      const columns = (columnsResult.rows || []).map((col: any) => ({
-        name: col.COLUMN_NAME,
-        type: col.DATA_TYPE,
-        nullable: col.NULLABLE === 'Y',
-        isPrimaryKey: col.IS_PK === 1,
-      }));
+      try {
+        const columnsResult = await this.connection.execute(
+          `SELECT c.COLUMN_NAME, c.DATA_TYPE, c.NULLABLE,
+                  CASE WHEN pk.COLUMN_NAME IS NOT NULL THEN 1 ELSE 0 END AS IS_PK
+           FROM ALL_TAB_COLUMNS c
+           LEFT JOIN (
+             SELECT cc.COLUMN_NAME
+             FROM ALL_CONS_COLUMNS cc
+             JOIN ALL_CONSTRAINTS con ON cc.CONSTRAINT_NAME = con.CONSTRAINT_NAME AND cc.OWNER = con.OWNER
+             WHERE con.CONSTRAINT_TYPE = 'P' AND con.OWNER = :owner AND con.TABLE_NAME = :tableName
+           ) pk ON c.COLUMN_NAME = pk.COLUMN_NAME
+           WHERE c.OWNER = :owner AND c.TABLE_NAME = :tableName
+           ORDER BY c.COLUMN_ID`,
+          { owner: tableOwner, tableName }
+        );
 
-      const timestampCols = columns.filter((c: any) =>
-        (c.type.includes('DATE') || c.type.includes('TIMESTAMP')) &&
-        TIMESTAMP_PATTERNS.some((p: string) => c.name.toLowerCase().includes(p))
-      );
+        const columns = (columnsResult.rows || []).map((col: any) => ({
+          name: col.COLUMN_NAME,
+          type: col.DATA_TYPE,
+          nullable: col.NULLABLE === 'Y',
+          isPrimaryKey: col.IS_PK === 1,
+        }));
 
-      const sequenceCols = columns.filter((c: any) =>
-        c.isPrimaryKey && (c.type.includes('NUMBER') || c.type.includes('INTEGER'))
-      );
+        const timestampCols = columns.filter((c: any) =>
+          (c.type.includes('DATE') || c.type.includes('TIMESTAMP')) &&
+          TIMESTAMP_PATTERNS.some((p: string) => c.name.toLowerCase().includes(p))
+        );
 
-      tables.push({
-        tableName,
-        schema: tableOwner,
-        columns,
-        estimatedRows: row.ESTIMATED_ROWS || 0,
-        hasTimestampColumn: timestampCols.length > 0,
-        suggestedTimestampColumn: timestampCols[0]?.name,
-        hasSequenceColumn: sequenceCols.length > 0,
-        suggestedSequenceColumn: sequenceCols[0]?.name,
-      });
+        const sequenceCols = columns.filter((c: any) =>
+          c.isPrimaryKey && (c.type.includes('NUMBER') || c.type.includes('INTEGER'))
+        );
+
+        tables.push({
+          tableName,
+          schema: tableOwner,
+          columns,
+          estimatedRows: row.ESTIMATED_ROWS || 0,
+          hasTimestampColumn: timestampCols.length > 0,
+          suggestedTimestampColumn: timestampCols[0]?.name,
+          hasSequenceColumn: sequenceCols.length > 0,
+          suggestedSequenceColumn: sequenceCols[0]?.name,
+        });
+      } catch (err: any) {
+        // Skip tables we can't read columns for (permission issues, etc.)
+        workerLogger.warn({
+          tableName,
+          error: err.message,
+        }, `⚠️ [Oracle] Skipping table ${tableName} (column read failed)`);
+      }
     }
 
     return tables;
@@ -224,7 +432,8 @@ class OracleAdapter {
     }
 
     const result = await this.connection.execute(sql, binds);
-    const rows = result.rows || [];
+    // Sanitize every row to prevent circular refs and bad data
+    const rows = (result.rows || []).map((row: any) => safeRow(row));
 
     return {
       rows,
@@ -240,7 +449,8 @@ class OracleAdapter {
       const key = Object.keys(row).find((k: string) => k.toUpperCase() === pk);
       if (key && row[key] != null) return `${tableName}:${row[key]}`;
     }
-    const hash = crypto.createHash('md5').update(JSON.stringify(row)).digest('hex').substring(0, 12);
+    // Use safe stringify for hash to avoid circular ref in hash input too
+    const hash = crypto.createHash('md5').update(safeStringify(row)).digest('hex').substring(0, 12);
     return `${tableName}:hash_${hash}`;
   }
 
@@ -248,11 +458,16 @@ class OracleAdapter {
     const lines = [`## Oracle - ${tableName}`];
     for (const [key, value] of Object.entries(row)) {
       if (value != null) {
-        const display = value instanceof Date
-          ? value.toISOString()
-          : typeof value === 'object'
-            ? JSON.stringify(value).substring(0, 100)
-            : String(value).substring(0, 200);
+        let display: string;
+        try {
+          if (typeof value === 'string') {
+            display = value.length > 200 ? value.substring(0, 200) + '...' : value;
+          } else {
+            display = String(value).substring(0, 200);
+          }
+        } catch {
+          display = '[Unreadable]';
+        }
         lines.push(`- **${key}:** ${display}`);
       }
     }
@@ -279,16 +494,59 @@ const BATCH_SIZE = 1000;
 const MAX_TABLES_AUTO_SYNC = 20;
 
 // ============================================================================
-// TYPES
+// METADATA HELPERS
 // ============================================================================
 
-interface OracleJobData {
-  credentialId: string;
-  userId: string;
-  serviceType: 'oracle';
-  jobType: 'discovery' | 'full_sync' | 'incremental_sync' | 'sync_table';
-  tableName?: string;
-  triggeredAt: string;
+async function updateCredentialStatus(
+  credentialId: string,
+  status: 'verified' | 'error',
+  extraMetadata: Record<string, any> = {},
+  errorMessage?: string,
+): Promise<void> {
+  const { data: current } = await supabaseAdmin
+    .from('user_credentials')
+    .select('metadata')
+    .eq('id', credentialId)
+    .single();
+
+  const currentMetadata = current?.metadata || {};
+
+  const newMetadata = {
+    ...currentMetadata,
+    ...extraMetadata,
+    status,
+    last_status_check: new Date().toISOString(),
+    ...(errorMessage ? { error: errorMessage } : { error: null }),
+  };
+
+  await supabaseAdmin
+    .from('user_credentials')
+    .update({ metadata: newMetadata })
+    .eq('id', credentialId);
+
+  workerLogger.info({ credentialId, status, error: errorMessage }, '[Oracle] Credential status updated');
+}
+
+function getFriendlyError(message: string): string {
+  if (message.includes('ORA-01017')) {
+    return 'Usuario o contraseña incorrectos. Usa la contraseña de ADMIN que elegiste al crear la base de datos.';
+  }
+  if (message.includes('ORA-12506') || message.includes('NJS-511')) {
+    return 'No se pudo conectar al servidor Oracle. Verifica que la base de datos esté activa.';
+  }
+  if (message.includes('ORA-12541')) {
+    return 'No se encontró el servidor Oracle. Verifica el connection string.';
+  }
+  if (message.includes('ORA-12514')) {
+    return 'Service name no encontrado. Verifica el connection string.';
+  }
+  if (message.includes('NJS-500') || message.includes('connection timeout')) {
+    return 'Tiempo de conexión agotado. La base de datos podría estar pausada o inaccesible.';
+  }
+  if (message.includes('decrypt') || message.includes('cipher')) {
+    return 'Error al descifrar credenciales. Reconecta Oracle desde integraciones.';
+  }
+  return message.length > 200 ? message.substring(0, 200) + '...' : message;
 }
 
 // ============================================================================
@@ -362,6 +620,7 @@ async function processOracleJob(job: Job<OracleJobData>): Promise<void> {
     .single();
 
   if (credError || !credRecord) {
+    await updateCredentialStatus(credentialId, 'error', {}, `Credentials not found: ${credError?.message || 'Unknown'}`);
     throw new Error(`Credentials not found: ${credError?.message || 'Unknown'}`);
   }
 
@@ -373,30 +632,30 @@ async function processOracleJob(job: Job<OracleJobData>): Promise<void> {
 
   try {
     await adapter.connect(credentials);
+    await updateCredentialStatus(credentialId, 'verified');
 
-    // 4. Procesar según tipo de job
     switch (jobType) {
       case 'discovery':
         await handleDiscovery(adapter, job.data, credRecord.metadata);
         break;
-
       case 'full_sync':
         await handleFullSync(adapter, job.data, credRecord.metadata, job);
         break;
-
       case 'sync_table':
         if (!tableName) throw new Error('tableName required for sync_table');
         await handleSyncTable(adapter, job.data, tableName, job);
         break;
-
       case 'incremental_sync':
         await handleIncrementalSync(adapter, job.data, credRecord.metadata, job);
         break;
-
       default:
         workerLogger.warn({ jobType }, '[Oracle] Unknown job type');
     }
 
+  } catch (err: any) {
+    const friendlyError = getFriendlyError(err.message);
+    await updateCredentialStatus(credentialId, 'error', {}, friendlyError);
+    throw err;
   } finally {
     await adapter.disconnect();
   }
@@ -415,7 +674,6 @@ async function handleDiscovery(
 
   workerLogger.info({ userId }, '🔍 [Oracle] Starting discovery...');
 
-  // Obtener info de la DB
   let dbInfo;
   try {
     dbInfo = await adapter.getDatabaseInfo();
@@ -424,25 +682,19 @@ async function handleDiscovery(
     dbInfo = { version: 'Unknown', serviceName: 'Unknown', instanceName: 'Unknown' };
   }
 
-  // Descubrir tablas
   const tables = await adapter.discoverTables();
 
   workerLogger.info({
     userId,
     tablesFound: tables.length,
-    // FIX: typed reduce parameters
     totalRows: tables.reduce((sum: number, t: TableInfo) => sum + t.estimatedRows, 0),
   }, '✅ [Oracle] Discovery complete');
 
-  // Guardar en metadata de user_credentials
-  const newMetadata = {
-    ...currentMetadata,
+  const discoveryMetadata = {
     discovered_at: new Date().toISOString(),
     database_info: dbInfo,
     tables_count: tables.length,
-    // FIX: typed reduce parameters
     total_estimated_rows: tables.reduce((sum: number, t: TableInfo) => sum + t.estimatedRows, 0),
-    // FIX: typed map parameter
     tables: tables.map((t: TableInfo) => ({
       name: t.tableName,
       schema: t.schema,
@@ -453,12 +705,8 @@ async function handleDiscovery(
     })),
   };
 
-  await supabaseAdmin
-    .from('user_credentials')
-    .update({ metadata: newMetadata })
-    .eq('id', credentialId);
+  await updateCredentialStatus(credentialId, 'verified', discoveryMetadata);
 
-  // Enviar resumen a Data Ingestion
   const summaryContent = generateDiscoverySummary(userId, dbInfo, tables);
   
   await getDataIngestionQueue().add('ingest', {
@@ -473,7 +721,6 @@ async function handleDiscovery(
     },
   });
 
-  // Auto-encolar full_sync si hay pocas tablas
   if (tables.length > 0 && tables.length <= MAX_TABLES_AUTO_SYNC) {
     workerLogger.info({
       userId,
@@ -497,7 +744,7 @@ async function handleDiscovery(
     workerLogger.info({
       userId,
       tablesCount: tables.length,
-    }, `⏸️ [Oracle] Too many tables. User should select which to sync.`);
+    }, `⏸️ [Oracle] Too many tables (${tables.length}). User should select which to sync.`);
   }
 }
 
@@ -559,6 +806,7 @@ async function handleFullSync(
 
   let totalRowsProcessed = 0;
   let tablesProcessed = 0;
+  let tablesFailed = 0;
 
   for (const table of sortedTables) {
     try {
@@ -577,31 +825,29 @@ async function handleFullSync(
       await job.updateProgress(progress);
 
     } catch (err: any) {
+      tablesFailed++;
       workerLogger.error({
         tableName: table.name,
-        error: err.message,
+        error: err.message?.substring(0, 200),
       }, `❌ [Oracle] Failed to sync ${table.name}`);
+      // Continue with next table — don't let one failure kill the whole sync
     }
   }
 
-  await supabaseAdmin
-    .from('user_credentials')
-    .update({
-      metadata: {
-        ...metadata,
-        last_full_sync: new Date().toISOString(),
-        last_sync_stats: {
-          tables_processed: tablesProcessed,
-          rows_processed: totalRowsProcessed,
-          duration_ms: Date.now() - new Date(jobData.triggeredAt).getTime(),
-        },
-      },
-    })
-    .eq('id', credentialId);
+  await updateCredentialStatus(credentialId, 'verified', {
+    last_full_sync: new Date().toISOString(),
+    last_sync_stats: {
+      tables_processed: tablesProcessed,
+      tables_failed: tablesFailed,
+      rows_processed: totalRowsProcessed,
+      duration_ms: Date.now() - new Date(jobData.triggeredAt || Date.now()).getTime(),
+    },
+  });
 
   workerLogger.info({
     userId,
     tablesProcessed,
+    tablesFailed,
     totalRowsProcessed,
   }, '✅ [Oracle] Full sync complete');
 }
@@ -636,47 +882,82 @@ async function syncTable(
   let totalRows = 0;
   let offset = 0;
   let batchNumber = 0;
+  let consecutiveErrors = 0;
+  const MAX_CONSECUTIVE_ERRORS = 3;
 
   while (true) {
-    const result = await adapter.fetchRows({
-      tableName,
-      limit: BATCH_SIZE,
-      offset,
-    });
-
-    if (result.rows.length === 0) break;
-
-    batchNumber++;
-    totalRows += result.rows.length;
-    offset += result.rows.length;
-
-    workerLogger.info({
-      tableName,
-      batch: batchNumber,
-      rowsInBatch: result.rows.length,
-      totalRows,
-    }, `📦 [Oracle] Batch ${batchNumber}`);
-
-    for (const row of result.rows) {
-      const content = adapter.generateRowMarkdown(tableName, row);
-      const rowId = adapter.getRowId(row, tableName);
-
-      await getDataIngestionQueue().add('ingest', {
-        userId,
-        sourceTable: `oracle_${tableName.toLowerCase()}`,
-        sourceId: rowId,
-        content,
-        metadata: {
-          ingestion_source: 'oracle_polling',
-          table_name: tableName,
-          batch_number: batchNumber,
-        },
+    try {
+      const result = await adapter.fetchRows({
+        tableName,
+        limit: BATCH_SIZE,
+        offset,
       });
+
+      if (result.rows.length === 0) break;
+
+      batchNumber++;
+      totalRows += result.rows.length;
+      offset += result.rows.length;
+      consecutiveErrors = 0; // Reset on success
+
+      workerLogger.info({
+        tableName,
+        batch: batchNumber,
+        rowsInBatch: result.rows.length,
+        totalRows,
+      }, `📦 [Oracle] Batch ${batchNumber}`);
+
+      // Process each row with individual error isolation
+      for (const row of result.rows) {
+        try {
+          const content = adapter.generateRowMarkdown(tableName, row);
+          const rowId = adapter.getRowId(row, tableName);
+
+          await getDataIngestionQueue().add('ingest', {
+            userId,
+            sourceTable: `oracle_${tableName.toLowerCase()}`,
+            sourceId: rowId,
+            content,
+            metadata: {
+              ingestion_source: 'oracle_polling',
+              table_name: tableName,
+              batch_number: batchNumber,
+            },
+          });
+        } catch (rowErr: any) {
+          // Log but continue — one bad row shouldn't stop the sync
+          workerLogger.warn({
+            tableName,
+            error: rowErr.message?.substring(0, 100),
+          }, `⚠️ [Oracle] Skipping row in ${tableName}`);
+        }
+      }
+
+      if (!result.hasMore || result.rows.length < BATCH_SIZE) break;
+
+      // Small delay to avoid overwhelming the DB
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+    } catch (batchErr: any) {
+      consecutiveErrors++;
+      workerLogger.error({
+        tableName,
+        batch: batchNumber + 1,
+        error: batchErr.message?.substring(0, 200),
+        consecutiveErrors,
+      }, `❌ [Oracle] Batch error in ${tableName}`);
+
+      if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+        workerLogger.error({
+          tableName,
+          totalRows,
+        }, `🛑 [Oracle] Stopping ${tableName} after ${MAX_CONSECUTIVE_ERRORS} consecutive errors`);
+        break;
+      }
+
+      // Skip this batch and try the next offset
+      offset += BATCH_SIZE;
     }
-
-    if (!result.hasMore || result.rows.length < BATCH_SIZE) break;
-
-    await new Promise(resolve => setTimeout(resolve, 100));
   }
 
   return totalRows;
@@ -732,17 +1013,24 @@ async function handleIncrementalSync(
         }, `🆕 [Oracle] Found ${result.rows.length} changes in ${table.name}`);
 
         for (const row of result.rows) {
-          await getDataIngestionQueue().add('ingest', {
-            userId,
-            sourceTable: `oracle_${table.name.toLowerCase()}`,
-            sourceId: adapter.getRowId(row, table.name),
-            content: adapter.generateRowMarkdown(table.name, row),
-            metadata: {
-              ingestion_source: 'oracle_polling',
-              table_name: table.name,
-              is_incremental: true,
-            },
-          });
+          try {
+            await getDataIngestionQueue().add('ingest', {
+              userId,
+              sourceTable: `oracle_${table.name.toLowerCase()}`,
+              sourceId: adapter.getRowId(row, table.name),
+              content: adapter.generateRowMarkdown(table.name, row),
+              metadata: {
+                ingestion_source: 'oracle_polling',
+                table_name: table.name,
+                is_incremental: true,
+              },
+            });
+          } catch (rowErr: any) {
+            workerLogger.warn({
+              tableName: table.name,
+              error: rowErr.message?.substring(0, 100),
+            }, `⚠️ [Oracle] Skipping row in incremental ${table.name}`);
+          }
         }
 
         totalChanges += result.rows.length;
@@ -751,21 +1039,15 @@ async function handleIncrementalSync(
     } catch (err: any) {
       workerLogger.error({
         tableName: table.name,
-        error: err.message,
+        error: err.message?.substring(0, 200),
       }, `❌ [Oracle] Incremental failed for ${table.name}`);
     }
   }
 
-  await supabaseAdmin
-    .from('user_credentials')
-    .update({
-      metadata: {
-        ...metadata,
-        last_incremental_sync: new Date().toISOString(),
-        last_incremental_changes: totalChanges,
-      },
-    })
-    .eq('id', credentialId);
+  await updateCredentialStatus(credentialId, 'verified', {
+    last_incremental_sync: new Date().toISOString(),
+    last_incremental_changes: totalChanges,
+  });
 
   workerLogger.info({
     userId,
@@ -798,7 +1080,7 @@ export function createOraclePollingWorker(): Worker {
     workerLogger.error({
       jobId: job?.id,
       jobType: job?.data.jobType,
-      error: err.message,
+      error: err.message?.substring(0, 200),
     }, '❌ [Oracle] Job failed');
   });
 

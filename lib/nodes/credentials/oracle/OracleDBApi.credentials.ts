@@ -10,28 +10,16 @@ export class OracleDBApi implements ICredentialType {
   
   properties: INodeProperties[] = [
     {
-      displayName: 'Host',
-      name: 'host',
+      displayName: 'Connection String',
+      name: 'connectionString',
       type: 'string',
       default: '',
       required: true,
-      placeholder: 'adb.us-phoenix-1.oraclecloud.com',
-    },
-    {
-      displayName: 'Puerto',
-      name: 'port',
-      type: 'number',
-      default: 1522,
-      required: true,
-      placeholder: '1522',
-    },
-    {
-      displayName: 'Service Name',
-      name: 'serviceName',
-      type: 'string',
-      default: '',
-      required: true,
-      placeholder: 'g2642b07964db24_midb_medium',
+      placeholder: '(description= (retry_count=20)...)',
+      description: 'Oracle Cloud → Tu DB → Database Connection → Copia el connection string "_medium"',
+      typeOptions: {
+        rows: 3,
+      },
     },
     {
       displayName: 'Usuario',
@@ -40,6 +28,7 @@ export class OracleDBApi implements ICredentialType {
       default: '',
       required: true,
       placeholder: 'ADMIN',
+      description: 'El usuario de tu base de datos (normalmente ADMIN)',
     },
     {
       displayName: 'Contraseña',
@@ -48,6 +37,8 @@ export class OracleDBApi implements ICredentialType {
       typeOptions: { password: true },
       default: '',
       required: true,
+      placeholder: '',
+      description: 'La contraseña que elegiste al crear la base de datos (no la de tu cuenta Oracle Cloud)',
     },
   ];
 }

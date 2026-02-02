@@ -187,11 +187,11 @@ export default function IntegracionesClient() {
         }
 
         // Enviar a la API
-        const response = await fetch(integration.connectPath, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ credentials }),
-        });
+       const response = await fetch(integration.connectPath, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ userId, credentials }),
+});
 
         const data = await response.json();
 

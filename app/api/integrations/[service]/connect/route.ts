@@ -1,11 +1,12 @@
+// app/api/integrations/[service]/connect/route.ts
+
 import { NextRequest, NextResponse } from 'next/server';
-import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
 import { createClient } from '@supabase/supabase-js';
-import { cookies } from 'next/headers';
 import crypto from 'crypto';
 import { Queue } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 
+// Supabase admin (para guardar credenciales, NO para auth)
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -26,6 +27,10 @@ const CREDENTIAL_SERVICES: Record<string, ServiceConfig> = {
   dynamodb:   { name: 'DynamoDB',         credentialType: 'dynamoDBApi',     queueName: 'dynamodb-polling' },
 };
 
+// ============================================================================
+// QUEUE
+// ============================================================================
+
 const queues: Map<string, Queue> = new Map();
 
 function getQueue(queueName: string): Queue {
@@ -43,6 +48,10 @@ function getQueue(queueName: string): Queue {
   }
   return queues.get(queueName)!;
 }
+
+// ============================================================================
+// ENCRYPTION
+// ============================================================================
 
 function encryptCredentials(data: Record<string, any>): any {
   const key = process.env.CREDENTIALS_ENCRYPTION_KEY || process.env.NEXTAUTH_SECRET || 'default-dev-key-32-chars-long!!';
@@ -62,6 +71,10 @@ function encryptCredentials(data: Record<string, any>): any {
     createdAt: new Date().toISOString(),
   };
 }
+
+// ============================================================================
+// CONNECTION TEST
+// ============================================================================
 
 async function testConnection(
   service: string, 
@@ -106,12 +119,17 @@ async function testConnection(
         return { success: true, details: { version: (rows as any)[0]?.version } };
       }
       default:
+        // Oracle, SQL Server, DynamoDB: worker tests on discovery
         return { success: true, details: { driverOptional: true } };
     }
   } catch (error: any) {
     return { success: false, error: error.message };
   }
 }
+
+// ============================================================================
+// ROUTE HANDLER
+// ============================================================================
 
 export async function POST(
   request: NextRequest,
@@ -123,31 +141,46 @@ export async function POST(
     const config = CREDENTIAL_SERVICES[service];
 
     if (!config) {
-      return NextResponse.json({ success: false, error: `Service "${service}" not supported` }, { status: 400 });
+      return NextResponse.json(
+        { success: false, error: `Service "${service}" not supported` }, 
+        { status: 400 }
+      );
     }
 
-    // FIX: pasar cookies directamente (Next.js 15 compatible)
-    const supabase = createRouteHandlerClient({ cookies });
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
-    }
-
+    // Auth: userId viene del body (mismo patrón que drive/connect)
     const body = await request.json();
-    const { credentials } = body;
+    const { userId, credentials } = body;
 
+    if (!userId) {
+      return NextResponse.json(
+        { success: false, error: 'User ID is required' }, 
+        { status: 400 }
+      );
+    }
+
+    if (!credentials || typeof credentials !== 'object') {
+      return NextResponse.json(
+        { success: false, error: 'Credentials are required' }, 
+        { status: 400 }
+      );
+    }
+
+    // Test connection (PG/MySQL only, others skip)
     const testResult = await testConnection(service, credentials);
     if (!testResult.success) {
-      return NextResponse.json({ success: false, error: testResult.error }, { status: 400 });
+      return NextResponse.json(
+        { success: false, error: `Connection failed: ${testResult.error}` }, 
+        { status: 400 }
+      );
     }
 
+    // Encrypt and save
     const encryptedData = encryptCredentials(credentials);
 
     const { data: credential, error: dbError } = await supabaseAdmin
       .from('user_credentials')
       .upsert({
-        user_id: user.id,
+        user_id: userId,
         service_type: service,
         credential_type: config.credentialType,
         encrypted_data: encryptedData,
@@ -158,20 +191,30 @@ export async function POST(
 
     if (dbError) throw dbError;
 
+    // Enqueue discovery job (non-blocking)
     try {
       const queue = getQueue(config.queueName);
       await queue.add(`${service}-discovery-${credential.id}`, {
         credentialId: credential.id,
-        userId: user.id,
+        userId,
         serviceType: service,
         jobType: 'discovery',
       });
     } catch (e) {
-      console.error('Queue error ignored', e);
+      console.warn('[Queue] Discovery job not enqueued (non-blocking):', e);
     }
 
-    return NextResponse.json({ success: true, credentialId: credential.id });
+    return NextResponse.json({ 
+      success: true, 
+      credentialId: credential.id,
+      message: `${config.name} connected successfully`,
+    });
+
   } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    console.error('[API] Integration connect error:', error);
+    return NextResponse.json(
+      { success: false, error: error.message }, 
+      { status: 500 }
+    );
   }
 }

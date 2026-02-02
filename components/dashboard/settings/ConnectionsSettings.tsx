@@ -36,12 +36,6 @@ interface IntegrationWithStatus extends IntegrationDefinition {
 }
 
 // ============================================================================
-// CATEGORY LABELS
-// ============================================================================
-
-
-
-// ============================================================================
 // COMPONENT
 // ============================================================================
 
@@ -61,28 +55,27 @@ export default function ConnectionsSettings() {
   const statusData = useIntegrationStatus(userId ?? '');
 
   // Mapear status del hook a IDs de integración
-  // El hook ya devuelve todos los servicios, solo necesitamos mapear los nombres
   const statusMap = useMemo(() => ({
     // OAuth services
     gmail: statusData.gmail,
     shopify: statusData.shopify,
-    meta: statusData.facebook,  // 'meta' en el registry, 'facebook' en el hook
+    meta: statusData.facebook,
     notion: statusData.notion,
     drive: statusData.drive,
     microsoft: statusData.microsoft,
     calendar: statusData.calendar,
     slack: statusData.slack,
     
-    // Credential services (databases) - Ahora vienen del hook!
+    // Credential services (databases)
     oracle: statusData.oracle,
     mysql: statusData.mysql,
     postgresql: statusData.postgresql,
     supabase: statusData.supabase,
     dynamodb: statusData.dynamodb,
     sqlserver: statusData.sqlserver,
-   mongodb: statusData.getStatus('mongodb'),
-redis: statusData.getStatus('redis'),
-discord: statusData.getStatus('discord'),
+    mongodb: statusData.getStatus('mongodb'),
+    redis: statusData.getStatus('redis'),
+    discord: statusData.getStatus('discord'),
   }), [statusData]);
 
   // Combinar integraciones con status
@@ -144,10 +137,11 @@ discord: statusData.getStatus('discord'),
         label: 'Confirmar',
         onClick: async () => {
           const disconnectPromise = async () => {
-            // Usar el endpoint genérico que determina la tabla correcta
-            const response = await fetch(`/api/integrations/${integration.id}/disconnect`, { 
+            // FIX: guardar response en variable
+            const response = await fetch(`/api/integrations/${integration.id}/disconnect`, {
               method: 'DELETE',
               headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ userId }),
             });
             
             if (!response.ok) {
@@ -213,7 +207,7 @@ discord: statusData.getStatus('discord'),
         return;
       }
 
-      // Para Credential services (polling type), enviamos las credenciales
+      // Para Credential services (polling type), enviamos userId + credenciales
       if (integration.type === 'polling') {
         const credentialFields = IntegrationRegistry.getCredentialFields(integration.id);
         const fields = setupFields[integration.id] || {};
@@ -235,10 +229,11 @@ discord: statusData.getStatus('discord'),
           }
         }
 
+        // FIX: incluir userId en el body (mismo patrón que drive/connect)
         const response = await fetch(integration.connectPath, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ credentials }),
+          body: JSON.stringify({ userId, credentials }),
         });
 
         if (!response.ok) {
@@ -294,7 +289,6 @@ discord: statusData.getStatus('discord'),
   };
 
   const renderCredentialFields = (integration: IntegrationWithStatus) => {
-    // Solo mostrar campos para integraciones de tipo polling
     if (integration.type !== 'polling') return null;
     if (integration.status === 'connected') return null;
     if (activeSetup !== integration.id) return null;

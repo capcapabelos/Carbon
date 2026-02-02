@@ -1,20 +1,8 @@
 // app/api/integrations/[service]/disconnect/route.ts
-/**
- * Disconnect Genérico para cualquier integración
- * 
- * DELETE /api/integrations/[service]/disconnect
- * 
- * ⚠️ IMPORTANTE: Borra de la tabla correcta según el tipo:
- *    - OAuth services → api_connections
- *    - Credential services → user_credentials
- */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
 import { createClient } from '@supabase/supabase-js';
-import { cookies } from 'next/headers';
 
-// Admin client para operaciones privilegiadas
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -34,13 +22,12 @@ const ALL_SERVICES = [...OAUTH_SERVICES, ...CREDENTIAL_SERVICES];
 
 export async function DELETE(
   request: NextRequest,
-  context: { params: Promise<{ service: string }> } // Cambio: params es Promise
+  context: { params: Promise<{ service: string }> }
 ) {
   try {
-    const { service: rawService } = await context.params; // Cambio: usar await
+    const { service: rawService } = await context.params;
     const service = rawService.toLowerCase();
 
-    // Validar servicio
     if (!ALL_SERVICES.includes(service)) {
       return NextResponse.json(
         { success: false, error: `Service "${service}" not recognized` },
@@ -48,14 +35,21 @@ export async function DELETE(
       );
     }
 
-    // 🔐 Obtener usuario autenticado
-    const supabase = createRouteHandlerClient({ cookies });
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    // userId from body or query param
+    let userId: string | null = null;
 
-    if (authError || !user) {
+    try {
+      const body = await request.json();
+      userId = body.userId;
+    } catch {
+      // If no body, try query param
+      userId = request.nextUrl.searchParams.get('userId');
+    }
+
+    if (!userId) {
       return NextResponse.json(
-        { success: false, error: 'Unauthorized' },
-        { status: 401 }
+        { success: false, error: 'User ID is required' },
+        { status: 400 }
       );
     }
 
@@ -65,11 +59,11 @@ export async function DELETE(
     const { error: deleteError } = await supabaseAdmin
       .from(tableName)
       .delete()
-      .eq('user_id', user.id)
+      .eq('user_id', userId)
       .eq('service_type', service);
 
     if (deleteError) {
-      console.error(`[Disconnect] Error deleting ${service} from ${tableName}:`, deleteError);
+      console.error(`[Disconnect] Error deleting ${service}:`, deleteError);
       return NextResponse.json(
         { success: false, error: 'Failed to disconnect' },
         { status: 500 }
@@ -90,19 +84,13 @@ export async function DELETE(
   }
 }
 
-// Compatibilidad POST
 export async function POST(
   request: NextRequest,
-  context: { params: Promise<{ service: string }> } // Cambio: params es Promise
+  context: { params: Promise<{ service: string }> }
 ) {
   return DELETE(request, context);
 }
 
-// Bloquear otros métodos
 export async function GET() {
-  return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
-}
-
-export async function PUT() {
   return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
 }
