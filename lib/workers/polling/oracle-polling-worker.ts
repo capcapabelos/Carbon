@@ -1,9 +1,9 @@
 // lib/workers/polling/oracle-polling-worker.ts
 /**
- * Oracle Polling Worker - Smart Ingestion v2
+ * Oracle Polling Worker - Smart Ingestion v2.1
  * 
  * ESTRATEGIA DE INGESTA INTELIGENTE:
- * 1. SCHEMA SUMMARY → Estructura completa de la DB
+ * 1. SCHEMA SUMMARY → Estructura completa de la DB (solo metadata)
  * 2. TABLE PROFILES → Estadísticas, distribuciones, top values
  * 3. RECENT DATA    → Últimas N filas (default 100)
  * 4. AGGREGATIONS   → Resúmenes numéricos
@@ -12,6 +12,11 @@
  * - sourceId basado en userId + tableName (NO credentialId)
  * - Si el usuario reconecta, se ACTUALIZAN los mismos documentos
  * - Al desconectar, se LIMPIAN los data_signals de Oracle
+ * 
+ * SELECCIÓN DE TABLAS:
+ * - Discovery solo guarda metadata en credential, NO sincroniza datos
+ * - Usuario debe seleccionar tablas via PUT /api/integrations/oracle/tables
+ * - full_sync y incremental_sync SOLO procesan tablas en selected_tables
  * 
  * ACTUALIZACIONES PERIÓDICAS:
  * - Después del full_sync inicial, se encola incremental_sync recurrente
@@ -675,7 +680,7 @@ async function processOracleJob(job: Job<OracleJobData>): Promise<void> {
 }
 
 // ============================================================================
-// DISCOVERY
+// DISCOVERY — Solo guarda metadata, NO sincroniza datos automáticamente
 // ============================================================================
 
 async function handleDiscovery(adapter: OracleAdapter, jobData: OracleJobData, currentMetadata: any): Promise<void> {
@@ -690,44 +695,55 @@ async function handleDiscovery(adapter: OracleAdapter, jobData: OracleJobData, c
 
   workerLogger.info({ userId, tablesFound: tables.length }, '✅ [Oracle] Discovery complete');
 
+  // Guardar metadata de tablas descubiertas
   await updateCredentialStatus(credentialId, 'verified', {
-    discovered_at: new Date().toISOString(), database_info: dbInfo,
+    discovered_at: new Date().toISOString(), 
+    database_info: dbInfo,
     tables_count: tables.length,
     total_estimated_rows: tables.reduce((sum: number, t: TableInfo) => sum + t.estimatedRows, 0),
     tables: tables.map((t: TableInfo) => ({
-      name: t.tableName, schema: t.schema, rows: t.estimatedRows,
-      has_timestamp: t.hasTimestampColumn, timestamp_column: t.suggestedTimestampColumn,
+      name: t.tableName, 
+      schema: t.schema, 
+      rows: t.estimatedRows,
+      has_timestamp: t.hasTimestampColumn, 
+      timestamp_column: t.suggestedTimestampColumn,
       columns_count: t.columns.length,
     })),
   });
 
-  // Schema doc — uses stable sourceId
-  const schemaDoc = generateSchemaDocument(userId, dbInfo, tables);
-  await getDataIngestionQueue().add('ingest', {
-    userId,
-    sourceTable: stableSourceTable('schema'),
-    sourceId: stableSourceId(userId, 'schema'),
-    content: schemaDoc,
-    metadata: { ingestion_source: 'oracle_polling', job_type: 'schema_overview', tables_count: tables.length },
-  });
-
-  // Auto-enqueue smart sync
-  if (tables.length > 0 && tables.length <= LIMITS.MAX_TABLES_AUTO_SYNC) {
-    const queue = new Queue(QUEUE_NAME, { connection: getRedisConnection() });
-    await queue.add(`oracle-smart-sync-${credentialId}`, { ...jobData, jobType: 'full_sync' }, { delay: 5000, priority: 2 });
-  }
+  // ⛔ NO auto-enqueue full_sync
+  // Usuario debe seleccionar tablas primero via PUT /api/integrations/oracle/tables
+  // Ese endpoint disparará el full_sync con selected_tables en metadata
+  workerLogger.info({ userId, tablesFound: tables.length },
+    `📋 [Oracle] Discovery complete. Waiting for user to select tables.`);
 }
 
 // ============================================================================
-// SMART SYNC
+// SMART SYNC — Solo sincroniza tablas seleccionadas por el usuario
 // ============================================================================
 
 async function handleSmartSync(adapter: OracleAdapter, jobData: OracleJobData, metadata: any, job: Job<OracleJobData>): Promise<void> {
   const { credentialId, userId } = jobData;
-  const tables = metadata?.tables || [];
-  if (tables.length === 0) return;
+  const allTables = metadata?.tables || [];
+  const selectedTables: string[] = metadata?.selected_tables || [];
+  const syncConfig: Record<string, any> = metadata?.sync_config || {};
 
-  workerLogger.info({ userId, tablesCount: tables.length }, '📦 [Oracle] Starting smart sync...');
+  // ── FILTER: Solo sincronizar tablas seleccionadas por el usuario ──
+  if (selectedTables.length === 0) {
+    workerLogger.info({ userId },
+      `⏸️ [Oracle] No tables selected by user. Skipping sync.`);
+    return;
+  }
+
+  const tablesToSync = allTables.filter((t: any) => selectedTables.includes(t.name));
+  if (tablesToSync.length === 0) {
+    workerLogger.info({ userId },
+      `⏸️ [Oracle] Selected tables not found in discovery. Skipping sync.`);
+    return;
+  }
+
+  workerLogger.info({ userId, tablesCount: tablesToSync.length, selected: selectedTables },
+    `📦 [Oracle] Smart sync — ${tablesToSync.length} selected tables...`);
 
   const freshnessDate = new Date();
   freshnessDate.setDate(freshnessDate.getDate() - LIMITS.DATA_FRESHNESS_DAYS);
@@ -739,14 +755,13 @@ async function handleSmartSync(adapter: OracleAdapter, jobData: OracleJobData, m
   const fullTables = await adapter.discoverTables();
   const tableMap = new Map(fullTables.map(t => [t.tableName, t]));
 
-  // Detect tables that no longer exist → clean their data_signals
+  // Detectar tablas que ya no existen → limpiar sus data_signals
   const currentTableNames = new Set(fullTables.map(t => t.tableName));
-  const previousTableNames = tables.map((t: any) => t.name);
-  const removedTables = previousTableNames.filter((name: string) => !currentTableNames.has(name));
+  const previousSelectedTables = selectedTables.filter((name: string) => !currentTableNames.has(name));
 
-  if (removedTables.length > 0) {
-    workerLogger.info({ removedTables }, '🗑️ [Oracle] Cleaning up removed tables...');
-    for (const removed of removedTables) {
+  if (previousSelectedTables.length > 0) {
+    workerLogger.info({ removedTables: previousSelectedTables }, '🗑️ [Oracle] Cleaning up removed tables...');
+    for (const removed of previousSelectedTables) {
       await supabaseAdmin
         .from('data_signals')
         .delete()
@@ -755,23 +770,31 @@ async function handleSmartSync(adapter: OracleAdapter, jobData: OracleJobData, m
     }
   }
 
-  for (const tableMeta of tables) {
+  for (const tableMeta of tablesToSync) {
     if (globalRowBudget <= 0) break;
     const tableInfo = tableMap.get(tableMeta.name);
     if (!tableInfo) continue;
 
+    // Límite de filas por tabla desde la configuración del usuario
+    const tableRowLimit = syncConfig[tableMeta.name]?.rowLimit || LIMITS.MAX_RECENT_ROWS_PER_TABLE;
+
     try {
-      workerLogger.info({ tableName: tableInfo.tableName, progress: `${tablesProcessed + 1}/${tables.length}` }, `📊 [Oracle] Profiling ${tableInfo.tableName}...`);
+      workerLogger.info({ tableName: tableInfo.tableName, progress: `${tablesProcessed + 1}/${tablesToSync.length}` }, 
+        `📊 [Oracle] Profiling ${tableInfo.tableName}...`);
 
       const totalRows = await adapter.getRowCount(tableInfo.tableName, tableInfo.schema);
 
       let aggregations = '';
-      try { aggregations = await adapter.getTableAggregations(tableInfo.tableName, tableInfo.columns, tableInfo.schema); }
-      catch (err: any) { aggregations = `(Aggregation failed: ${err.message?.substring(0, 100)})`; }
+      if (syncConfig[tableMeta.name]?.includeAggregations !== false) {
+        try { aggregations = await adapter.getTableAggregations(tableInfo.tableName, tableInfo.columns, tableInfo.schema); }
+        catch (err: any) { aggregations = `(Aggregation failed: ${err.message?.substring(0, 100)})`; }
+      }
 
-      const sampleRows = await adapter.getSampleRows(tableInfo.tableName, tableInfo.schema, LIMITS.SAMPLE_ROWS);
+      const sampleRows = syncConfig[tableMeta.name]?.includeSampleRows !== false
+        ? await adapter.getSampleRows(tableInfo.tableName, tableInfo.schema, LIMITS.SAMPLE_ROWS)
+        : [];
 
-      const rowBudgetForTable = Math.min(LIMITS.MAX_RECENT_ROWS_PER_TABLE, globalRowBudget);
+      const rowBudgetForTable = Math.min(tableRowLimit, globalRowBudget);
       const recentRows = await adapter.fetchRecentRows({
         tableName: tableInfo.tableName, schema: tableInfo.schema, limit: rowBudgetForTable,
         timestampColumn: tableInfo.suggestedTimestampColumn,
@@ -801,7 +824,7 @@ async function handleSmartSync(adapter: OracleAdapter, jobData: OracleJobData, m
 
       totalDocuments++;
       tablesProcessed++;
-      await job.updateProgress(Math.floor((tablesProcessed / tables.length) * 100));
+      await job.updateProgress(Math.floor((tablesProcessed / tablesToSync.length) * 100));
     } catch (err: any) {
       tablesFailed++;
       workerLogger.error({ tableName: tableInfo.tableName, error: err.message?.substring(0, 200) }, `❌ [Oracle] Failed to profile ${tableInfo.tableName}`);
@@ -856,18 +879,27 @@ async function handleSingleTableProfile(adapter: OracleAdapter, jobData: OracleJ
 }
 
 // ============================================================================
-// INCREMENTAL SYNC
+// INCREMENTAL SYNC — Solo sincroniza tablas seleccionadas
 // ============================================================================
 
 async function handleIncrementalSync(adapter: OracleAdapter, jobData: OracleJobData, metadata: any, job: Job<OracleJobData>): Promise<void> {
   const { credentialId, userId } = jobData;
-  const tables = metadata?.tables || [];
+  const allTables = metadata?.tables || [];
+  const selectedTables: string[] = metadata?.selected_tables || [];
   const lastSync = metadata?.last_incremental_sync || metadata?.last_full_sync;
 
+  // Si no hay sync previo, hacer full sync
   if (!lastSync) return handleSmartSync(adapter, jobData, metadata, job);
 
-  const tablesWithTimestamp = tables.filter((t: any) => t.has_timestamp && t.timestamp_column);
-  if (tablesWithTimestamp.length === 0) return handleSmartSync(adapter, jobData, metadata, job);
+  // Solo sincronizar tablas seleccionadas que tienen timestamp
+  const tablesWithTimestamp = allTables.filter((t: any) =>
+    t.has_timestamp && t.timestamp_column && selectedTables.includes(t.name)
+  );
+  
+  if (tablesWithTimestamp.length === 0) {
+    // Si no hay tablas con timestamp, hacer full sync
+    return handleSmartSync(adapter, jobData, metadata, job);
+  }
 
   workerLogger.info({ userId, tablesCount: tablesWithTimestamp.length, since: lastSync }, '🔄 [Oracle] Starting incremental sync...');
 

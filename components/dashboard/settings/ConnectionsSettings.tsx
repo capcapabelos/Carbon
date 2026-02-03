@@ -1,6 +1,6 @@
 // components/dashboard/ui/ConnectionsSettings.tsx
 /**
- * COMPONENTE DE CONFIGURACIÓN DE CONEXIONES - v3.0
+ * COMPONENTE DE CONFIGURACIÓN DE CONEXIONES - v3.1
  * 
  * Gestiona la visibilidad y estado de todas las integraciones.
  * - OAuth services (Gmail, Slack, Microsoft...) → api_connections
@@ -8,6 +8,9 @@
  * 
  * Usa IntegrationRegistry para obtener metadata de integraciones.
  * Usa useIntegrationStatus que lee de /api/integrations/status/all
+ * 
+ * NEW v3.1: Después de conectar DBs, muestra TableSelectorModal para
+ * que el usuario elija qué tablas debe aprender el sistema.
  */
 
 'use client';
@@ -25,6 +28,9 @@ import {
   IntegrationCategory 
 } from '@/app/dashboard/integraciones/lib/registry';
 
+// ✨ Import TableSelectorModal
+import TableSelectorModal from '@/components/dashboard/modals/TableSelectorModal';
+
 // ============================================================================
 // TYPES
 // ============================================================================
@@ -33,6 +39,13 @@ interface IntegrationWithStatus extends IntegrationDefinition {
   status: IntegrationStatus['connected'];
   lastSuccessfulConnection: string | null;
   lastError?: string | null;
+  credentialId?: string;
+}
+
+interface TableSelectorState {
+  service: string;
+  serviceName: string;
+  credentialId: string;
 }
 
 // ============================================================================
@@ -48,6 +61,9 @@ export default function ConnectionsSettings() {
   const [isReconnecting, setIsReconnecting] = useState<string | null>(null);
   const [setupFields, setSetupFields] = useState<Record<string, Record<string, string>>>({});
   const [activeSetup, setActiveSetup] = useState<string | null>(null);
+  
+  // ✨ Table selector modal state
+  const [tableSelectorOpen, setTableSelectorOpen] = useState<TableSelectorState | null>(null);
   
   const SHOPIFY_SHOP_URL = 'prueba-storely.myshopify.com';
 
@@ -87,6 +103,7 @@ export default function ConnectionsSettings() {
         status: status?.connected || 'disconnected',
         lastSuccessfulConnection: status?.lastUsed?.toISOString() || null,
         lastError: status?.error || null,
+        credentialId: status?.credentialId,
       };
     });
   }, [statusMap]);
@@ -137,7 +154,6 @@ export default function ConnectionsSettings() {
         label: 'Confirmar',
         onClick: async () => {
           const disconnectPromise = async () => {
-            // FIX: guardar response en variable
             const response = await fetch(`/api/integrations/${integration.id}/disconnect`, {
               method: 'DELETE',
               headers: { 'Content-Type': 'application/json' },
@@ -163,6 +179,17 @@ export default function ConnectionsSettings() {
       cancel: { label: 'Cancelar', onClick: () => toast.dismiss() },
     });
   }, [userId, statusData]);
+
+  // ✨ Handler for opening table selector on already-connected databases
+  const handleConfigureTables = useCallback((integration: IntegrationWithStatus) => {
+    if (integration.credentialId) {
+      setTableSelectorOpen({
+        service: integration.id,
+        serviceName: integration.name,
+        credentialId: integration.credentialId,
+      });
+    }
+  }, []);
 
   const handleConnect = useCallback(async (integration: IntegrationWithStatus) => {
     if (!userId) {
@@ -229,7 +256,6 @@ export default function ConnectionsSettings() {
           }
         }
 
-        // FIX: incluir userId en el body (mismo patrón que drive/connect)
         const response = await fetch(integration.connectPath, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -244,9 +270,22 @@ export default function ConnectionsSettings() {
         const data = await response.json();
 
         if (data.success) {
-          toast.success(`${integration.name} conectado correctamente`);
+          // ✨ Open table selector modal for databases
           setActiveSetup(null);
           setSetupFields(prev => ({ ...prev, [integration.id]: {} }));
+          
+          toast.success(`${integration.name} conectado ✓`, {
+            description: 'Descubriendo tablas... Selecciona qué datos debe aprender el sistema.',
+            duration: 4000,
+          });
+
+          // Open table selector modal
+          setTableSelectorOpen({
+            service: integration.id,
+            serviceName: integration.name,
+            credentialId: data.credentialId,
+          });
+          
           await statusData.refetch();
         }
         return;
@@ -324,6 +363,7 @@ export default function ConnectionsSettings() {
   const renderIntegrationCard = (integration: IntegrationWithStatus) => {
     const isConnecting = isReconnecting === integration.id;
     const needsSetup = integration.type === 'polling' && integration.status !== 'connected';
+    const isDatabase = integration.category === 'database';
 
     return (
       <div
@@ -372,12 +412,30 @@ export default function ConnectionsSettings() {
         {/* Actions */}
         <div className={styles.cardActions}>
           {integration.status === 'connected' ? (
-            <button 
-              className={`${styles.button} ${styles.danger}`} 
-              onClick={() => handleDisconnect(integration)}
-            >
-              Desconectar
-            </button>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {/* ✨ Database-specific: Configure tables button */}
+              {isDatabase && integration.credentialId && (
+                <button 
+                  className={`${styles.button} ${styles.secondary}`}
+                  onClick={() => handleConfigureTables(integration)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    fontSize: '12px',
+                    padding: '6px 12px',
+                  }}
+                >
+                  📊 Tablas
+                </button>
+              )}
+              <button 
+                className={`${styles.button} ${styles.danger}`} 
+                onClick={() => handleDisconnect(integration)}
+              >
+                Desconectar
+              </button>
+            </div>
           ) : needsSetup && activeSetup !== integration.id ? (
             <button 
               className={`${styles.button} ${styles.secondary}`}
@@ -473,6 +531,29 @@ export default function ConnectionsSettings() {
           </div>
         </div>
       ))}
+
+      {/* ════════════════════════════════════════════════════════════════════
+          TABLE SELECTOR MODAL
+          Shows after database connect or when clicking "Tablas" button
+      ════════════════════════════════════════════════════════════════════ */}
+      {tableSelectorOpen && userId && (
+        <TableSelectorModal
+          service={tableSelectorOpen.service}
+          serviceName={tableSelectorOpen.serviceName}
+          credentialId={tableSelectorOpen.credentialId}
+          userId={userId}
+          onClose={() => {
+            setTableSelectorOpen(null);
+            statusData.refetch();
+          }}
+          onSyncStarted={(tables) => {
+            toast.success(`Aprendiendo ${tables.length} tabla${tables.length !== 1 ? 's' : ''}`, {
+              description: 'El sistema analizará estructura y datos para crear flujos inteligentes.',
+              duration: 5000,
+            });
+          }}
+        />
+      )}
     </div>
   );
 }

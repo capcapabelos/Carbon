@@ -1,12 +1,13 @@
 // app/dashboard/integraciones/IntegracionesClient.tsx
 /**
- * Integrations Client Component - v2.2
+ * Integrations Client Component - v2.3
  * 
  * OAuth → Redirect flow
  * Databases → Formulario inline → POST { userId, credentials } → TableSelectorModal
  * 
- * NEW: After database connect, shows table selector modal so user can choose
- * which tables the system should learn from.
+ * NEW v2.3: 
+ * - Incluye credentialId en IntegrationWithStatus
+ * - Solo muestra botón "Tablas" si hay credentialId disponible
  */
 
 'use client';
@@ -35,6 +36,7 @@ interface IntegrationWithStatus extends IntegrationDefinition {
   connected: 'connected' | 'disconnected' | 'error' | 'pending' | 'loading';
   error?: string | null;
   loading: boolean;
+  credentialId?: string;  // ✨ NEW: For databases - enables table selector
 }
 
 interface TableSelectorState {
@@ -103,6 +105,7 @@ export default function IntegracionesClient() {
     sqlserver: statusData.sqlserver,
   }), [statusData]);
 
+  // ✨ FIXED: Now includes credentialId from statusData
   const integrationsWithStatus: IntegrationWithStatus[] = useMemo(() => {
     return IntegrationRegistry.getAll().map(integration => {
       const status = statusMap[integration.id as keyof typeof statusMap];
@@ -111,6 +114,7 @@ export default function IntegracionesClient() {
         connected: status?.connected || 'disconnected',
         error: status?.error || null,
         loading: status?.isLoading || false,
+        credentialId: status?.credentialId,  // ✨ NEW: Include credentialId
       };
     });
   }, [statusMap]);
@@ -224,7 +228,7 @@ export default function IntegracionesClient() {
         }
 
         if (data.success) {
-          // ✨ NEW: Open table selector modal for databases
+          // ✨ Open table selector modal for databases
           setActiveSetup(null);
           setSetupFields(prev => ({ ...prev, [integration.id]: {} }));
           
@@ -291,14 +295,13 @@ export default function IntegracionesClient() {
     }
   };
 
-  // Handler for opening table selector on already-connected databases
+  // ✨ FIXED: Now uses credentialId from the integration object directly
   const handleConfigureTables = (integration: IntegrationWithStatus) => {
-    const status = statusMap[integration.id as keyof typeof statusMap];
-    if (status?.credentialId) {
+    if (integration.credentialId) {
       setTableSelectorOpen({
         service: integration.id,
         serviceName: integration.name,
-        credentialId: status.credentialId,
+        credentialId: integration.credentialId,
       });
     }
   };
@@ -475,8 +478,8 @@ export default function IntegracionesClient() {
               <span className={isSmall ? styles.connectedStatusSmall : styles.connectedStatus}>
                 ✓ Conectado
               </span>
-              {/* Database-specific: Configure tables button */}
-              {isDatabase && (
+              {/* ✨ FIXED: Only show button if credentialId exists */}
+              {isDatabase && integration.credentialId && (
                 <button
                   onClick={() => handleConfigureTables(integration)}
                   style={{
