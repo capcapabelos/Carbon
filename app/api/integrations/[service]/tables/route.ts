@@ -71,7 +71,7 @@ async function discoverTablesInline(
           SELECT 
             TABLE_NAME as name,
             TABLE_SCHEMA as \`schema\`,
-            TABLE_ROWS as rows
+            TABLE_ROWS as \`rows\`
           FROM information_schema.TABLES 
           WHERE TABLE_SCHEMA = ? 
             AND TABLE_TYPE = 'BASE TABLE'
@@ -82,13 +82,13 @@ async function discoverTablesInline(
         
         for (const row of tablesResult as any[]) {
           // Get column count and check for timestamp
-          const [columnsResult] = await conn.execute(`
-            SELECT 
-              COUNT(*) as col_count,
-              MAX(CASE WHEN DATA_TYPE IN ('datetime', 'timestamp', 'date') THEN COLUMN_NAME END) as ts_col
-            FROM information_schema.COLUMNS 
-            WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
-          `, [credentials.database, row.name]);
+         const [columnsResult] = await conn.execute(`
+  SELECT 
+    COUNT(*) as col_count,
+    MAX(CASE WHEN DATA_TYPE IN ('datetime', 'timestamp', 'date') THEN COLUMN_NAME END) as ts_col
+  FROM information_schema.COLUMNS 
+  WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+`, [credentials.database, row.name]);
           
           const colInfo = (columnsResult as any[])[0];
           
