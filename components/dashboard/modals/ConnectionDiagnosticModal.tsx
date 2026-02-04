@@ -15,7 +15,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { X, AlertTriangle, Shield, Copy, RefreshCw, CheckCircle2, Loader2 } from 'lucide-react';
-import styles from '@/styles/modals/ConnectionDiagnosticModal.module.css';
+import styles from '@/styles/modals/Connectiondiagnosticmodal.module.css';
 
 // ============================================================================
 // TYPES
