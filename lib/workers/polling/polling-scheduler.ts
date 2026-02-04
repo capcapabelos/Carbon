@@ -79,10 +79,12 @@ interface CredentialForPolling {
   user_id: string;
   service_type: string;
   metadata: {
+    status?: string;
     discovered_at?: string;
     last_full_sync?: string;
     last_incremental_sync?: string;
     tables_count?: number;
+    selected_tables?: string[];
     tables?: Array<{
       name: string;
       has_timestamp: boolean;
@@ -98,13 +100,16 @@ interface CredentialForPolling {
 
 /**
  * Obtiene credenciales de DB que necesitan incremental sync
+ * 
+ * NOTA: No existe columna 'status' en user_credentials.
+ * El status se guarda en metadata.status (JSONB).
+ * Filtramos por metadata fields que garantizan que la credencial está activa.
  */
 async function getCredentialsDueForPolling(): Promise<CredentialForPolling[]> {
   const { data: credentials, error } = await supabaseAdmin
     .from('user_credentials')
     .select('id, user_id, service_type, metadata')
     .in('service_type', POLLING_SERVICES)
-    .eq('status', 'active')
     .not('metadata', 'is', null);
 
   if (error) {
@@ -122,9 +127,20 @@ async function getCredentialsDueForPolling(): Promise<CredentialForPolling[]> {
   for (const cred of credentials) {
     const meta = cred.metadata as CredentialForPolling['metadata'];
     
+    // Skip si no tiene discovery completo o full_sync hecho
     if (!meta?.discovered_at || !meta?.last_full_sync) continue;
-    if (!meta?.tables || meta.tables.length === 0) continue;
+    
+    // Skip si no tiene tablas seleccionadas
+    const hasTables = (meta?.selected_tables && meta.selected_tables.length > 0) ||
+                      (meta?.tables && meta.tables.length > 0);
+    if (!hasTables) continue;
+    
+    // Skip si el status en metadata no es 'verified' o 'active'
+    if (meta?.status && !['verified', 'active', 'connected'].includes(meta.status)) {
+      continue;
+    }
 
+    // Calcular si es tiempo de sync
     const lastSync = meta.last_incremental_sync || meta.last_full_sync;
     const lastSyncTime = new Date(lastSync).getTime();
     const intervalMinutes = POLL_INTERVALS[cred.service_type] || 15;
@@ -150,6 +166,7 @@ async function enqueueIncrementalSync(credential: CredentialForPolling): Promise
 
   const queue = getQueue(queueName);
 
+  // Job ID único por minuto para evitar duplicados
   const jobId = `incremental-${credential.id}-${Math.floor(Date.now() / 60000)}`;
 
   try {
@@ -164,7 +181,7 @@ async function enqueueIncrementalSync(credential: CredentialForPolling): Promise
       },
       {
         jobId,
-        priority: 3,
+        priority: 3, // Lower priority than discovery (1) and full_sync (2)
       }
     );
 
@@ -228,7 +245,6 @@ async function runSchedulerCycle(): Promise<{
 // CRON SETUP (para Railway)
 // ============================================================================
 
-// FIX: Use ReturnType to get the correct type from cron.schedule
 let schedulerTask: ReturnType<typeof cron.schedule> | null = null;
 
 /**
@@ -241,7 +257,6 @@ export function startPollingScheduler(cronExpression: string = '*/5 * * * *'): v
     return;
   }
 
-  // FIX: Removed 'scheduled' — node-cron v3+ starts automatically, use timezone only
   schedulerTask = cron.schedule(cronExpression, () => {
     runSchedulerCycle();
   }, {

@@ -19,6 +19,7 @@ import {
   FetchResult,
   PollingStrategy,
 } from './base-polling-worker';
+import { POLLING_QUEUE_NAMES } from '@/lib/queues/polling-definitions';
 import { workerLogger } from '@/lib/logger';
 
 // ============================================================================
@@ -38,7 +39,16 @@ interface SQLServerCredentials extends ConnectionCredentials {
 }
 
 // ============================================================================
-// SQL SERVER ADAPTER
+// CONSTANTS
+// ============================================================================
+
+const MSSQL_TIMESTAMP_TYPES = ['datetime', 'datetime2', 'date', 'smalldatetime', 'datetimeoffset'];
+const MSSQL_NUMERIC_TYPES = ['int', 'bigint', 'smallint', 'tinyint', 'decimal', 'numeric', 'float', 'real', 'money', 'smallmoney'];
+const MSSQL_STRING_TYPES = ['varchar', 'nvarchar', 'char', 'nchar', 'text', 'ntext'];
+const MSSQL_INTEGER_TYPES = ['int', 'bigint', 'smallint', 'tinyint'];
+
+// ============================================================================
+// SQL SERVER ADAPTER (COMPLETO)
 // ============================================================================
 
 class SQLServerAdapter extends BaseDatabaseAdapter {
@@ -170,9 +180,8 @@ class SQLServerAdapter extends BaseDatabaseAdapter {
         }));
 
         // Detectar timestamps
-        const timestampTypes = ['DATETIME', 'DATETIME2', 'DATE', 'SMALLDATETIME', 'DATETIMEOFFSET'];
         const timestampCols = columns.filter((c: any) =>
-          timestampTypes.some((t: string) => c.type.includes(t))
+          MSSQL_TIMESTAMP_TYPES.some((t: string) => c.type.toLowerCase().includes(t))
         );
         const suggestedTimestamp = timestampCols.find((c: any) =>
           ['modified', 'updated', 'changed', 'updated_at', 'modified_at', 'modifieddate'].some(
@@ -183,9 +192,8 @@ class SQLServerAdapter extends BaseDatabaseAdapter {
         );
 
         // Detectar sequences (identity columns)
-        const intTypes = ['INT', 'BIGINT', 'SMALLINT', 'TINYINT'];
         const sequenceCols = columns.filter((c: any) =>
-          c.isPrimaryKey && intTypes.some((t: string) => c.type.includes(t))
+          c.isPrimaryKey && MSSQL_INTEGER_TYPES.some((t: string) => c.type.toLowerCase().includes(t))
         );
 
         tables.push({
@@ -295,10 +303,195 @@ class SQLServerAdapter extends BaseDatabaseAdapter {
     }
 
     return {
-      rows,
+      rows: rows.map((r: any) => this.safeRow(r)),
       lastValue,
       hasMore: rows.length >= limit,
     };
+  }
+
+  // =========================================================================
+  // MÉTODOS PARA full_sync (CRÍTICOS)
+  // =========================================================================
+
+  /**
+   * Obtiene el conteo de filas de una tabla
+   */
+  async getRowCount(tableName: string, schema?: string): Promise<number> {
+    const s = schema || 'dbo';
+    try {
+      const result = await this.pool.request().query(
+        `SELECT COUNT(*) AS cnt FROM [${s}].[${tableName}]`
+      );
+      return result.recordset[0]?.cnt || 0;
+    } catch (err: any) {
+      workerLogger.warn({ table: tableName, error: err.message }, '⚠️ [SQL Server] Count failed');
+      return 0;
+    }
+  }
+
+  /**
+   * Obtiene agregaciones estadísticas de una tabla
+   */
+  async getTableAggregations(tableName: string, columns: any[], schema?: string): Promise<string> {
+    const s = schema || 'dbo';
+    const qt = `[${s}].[${tableName}]`;
+    const lines: string[] = [];
+
+    try {
+      // Total rows
+      const countResult = await this.pool.request().query(`SELECT COUNT(*) AS cnt FROM ${qt}`);
+      lines.push(`**Total Rows:** ${(countResult.recordset[0]?.cnt || 0).toLocaleString()}`);
+
+      // Numeric columns - MIN, MAX, AVG, SUM
+      const numericCols = columns.filter((c: any) =>
+        MSSQL_NUMERIC_TYPES.some(t => c.type.toLowerCase().includes(t)) && !c.isPrimaryKey
+      );
+
+      for (const col of numericCols.slice(0, 8)) {
+        try {
+          const r = await this.pool.request().query(`
+            SELECT 
+              MIN([${col.name}]) AS min_val, 
+              MAX([${col.name}]) AS max_val,
+              ROUND(AVG(CAST([${col.name}] AS FLOAT)), 2) AS avg_val, 
+              SUM(CAST([${col.name}] AS FLOAT)) AS sum_val,
+              COUNT(DISTINCT [${col.name}]) AS distinct_count
+            FROM ${qt}
+          `);
+          const row = r.recordset[0];
+          if (row && row.min_val !== null) {
+            lines.push(`**${col.name}:** min=${row.min_val}, max=${row.max_val}, avg=${row.avg_val}, sum=${row.sum_val}, distinct=${row.distinct_count}`);
+          }
+        } catch (err: any) {
+          workerLogger.debug({ col: col.name, error: err.message }, '⚠️ [SQL Server] Numeric agg failed');
+        }
+      }
+
+      // Date columns - ranges
+      const dateCols = columns.filter((c: any) =>
+        MSSQL_TIMESTAMP_TYPES.some(t => c.type.toLowerCase().includes(t))
+      );
+
+      for (const col of dateCols.slice(0, 3)) {
+        try {
+          const r = await this.pool.request().query(`
+            SELECT 
+              CAST(MIN([${col.name}]) AS DATE) AS min_date, 
+              CAST(MAX([${col.name}]) AS DATE) AS max_date 
+            FROM ${qt}
+          `);
+          const d = r.recordset[0];
+          if (d?.min_date) {
+            lines.push(`**${col.name}:** from ${d.min_date} to ${d.max_date}`);
+          }
+        } catch (err: any) {
+          workerLogger.debug({ col: col.name, error: err.message }, '⚠️ [SQL Server] Date agg failed');
+        }
+      }
+
+      // String columns - top values
+      const stringCols = columns.filter((c: any) =>
+        MSSQL_STRING_TYPES.some(t => c.type.toLowerCase().includes(t)) && !c.isPrimaryKey
+      );
+
+      for (const col of stringCols.slice(0, 5)) {
+        try {
+          const r = await this.pool.request().query(`
+            SELECT TOP 5 [${col.name}] AS val, COUNT(*) AS cnt
+            FROM ${qt} 
+            WHERE [${col.name}] IS NOT NULL
+            GROUP BY [${col.name}] 
+            ORDER BY COUNT(*) DESC
+          `);
+          const topValues = (r.recordset || []).map((row: any) => `${row.val} (${row.cnt})`).join(', ');
+          if (topValues) {
+            lines.push(`**${col.name} (top values):** ${topValues}`);
+          }
+        } catch (err: any) {
+          workerLogger.debug({ col: col.name, error: err.message }, '⚠️ [SQL Server] String agg failed');
+        }
+      }
+
+    } catch (err: any) {
+      workerLogger.error({ table: tableName, error: err.message }, '❌ [SQL Server] Aggregations failed');
+      return 'Aggregations unavailable';
+    }
+
+    return lines.join('\n') || 'No aggregations available';
+  }
+
+  /**
+   * Obtiene filas de muestra de una tabla
+   */
+  async getSampleRows(tableName: string, schema?: string, limit: number = 5): Promise<Record<string, any>[]> {
+    const s = schema || 'dbo';
+    try {
+      const result = await this.pool.request()
+        .input('limit', Math.min(limit, 100))
+        .query(`SELECT TOP (@limit) * FROM [${s}].[${tableName}]`);
+      return (result.recordset || []).map((row: any) => this.safeRow(row));
+    } catch (err: any) {
+      workerLogger.warn({ table: tableName, error: err.message }, '⚠️ [SQL Server] Sample rows failed');
+      return [];
+    }
+  }
+
+  /**
+   * Obtiene filas recientes basadas en timestamp
+   */
+  async fetchRecentRows(config: {
+    tableName: string;
+    schema?: string;
+    limit: number;
+    timestampColumn?: string;
+    freshnessDate?: string;
+  }): Promise<Record<string, any>[]> {
+    const { tableName, limit, timestampColumn, freshnessDate } = config;
+    const s = config.schema || 'dbo';
+    const qt = `[${s}].[${tableName}]`;
+
+    try {
+      const request = this.pool.request().input('limit', limit);
+      let sql: string;
+
+      if (timestampColumn) {
+        if (freshnessDate) {
+          sql = `SELECT TOP (@limit) * FROM ${qt} WHERE [${timestampColumn}] >= @freshDate ORDER BY [${timestampColumn}] DESC`;
+          request.input('freshDate', freshnessDate);
+        } else {
+          sql = `SELECT TOP (@limit) * FROM ${qt} ORDER BY [${timestampColumn}] DESC`;
+        }
+      } else {
+        sql = `SELECT TOP (@limit) * FROM ${qt}`;
+      }
+
+      const result = await request.query(sql);
+      return (result.recordset || []).map((row: any) => this.safeRow(row));
+    } catch (err: any) {
+      workerLogger.warn({ table: tableName, error: err.message }, '⚠️ [SQL Server] Fetch recent failed');
+      return [];
+    }
+  }
+
+  /**
+   * Limpia valores de una fila para serialización segura
+   */
+  private safeRow(row: Record<string, any>): Record<string, any> {
+    const safe: Record<string, any> = {};
+    for (const [key, value] of Object.entries(row)) {
+      if (value === null || value === undefined) {
+        safe[key] = null;
+      } else if (value instanceof Date) {
+        safe[key] = value.toISOString();
+      } else if (Buffer.isBuffer(value)) {
+        safe[key] = value.toString('base64').substring(0, 100) + '...';
+      } else if (typeof value === 'bigint') {
+        safe[key] = value.toString();
+      } else {
+        safe[key] = value;
+      }
+    }
+    return safe;
   }
 
   getRowId(row: Record<string, any>, tableName: string): string {
@@ -321,7 +514,7 @@ class SQLServerAdapter extends BaseDatabaseAdapter {
 
 export class SQLServerPollingWorker extends BasePollingWorker {
   get queueName(): string {
-    return 'sqlserver-polling';
+    return POLLING_QUEUE_NAMES.SQLSERVER_POLLING;
   }
 
   get serviceType(): string {

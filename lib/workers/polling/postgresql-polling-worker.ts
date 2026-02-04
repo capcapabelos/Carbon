@@ -7,13 +7,11 @@
  * 
  * SOPORTA:
  * - PostgreSQL 12+
- * - Supabase
+ * - Supabase (direct connection)
  * - Amazon RDS PostgreSQL
  * - Azure Database for PostgreSQL
  * - Neon
  * - CockroachDB (compatible)
- * 
- * BONUS: Soporte para LISTEN/NOTIFY (pseudo-realtime)
  */
 
 import {
@@ -24,6 +22,7 @@ import {
   FetchResult,
   PollingStrategy,
 } from './base-polling-worker';
+import { POLLING_QUEUE_NAMES } from '@/lib/queues/polling-definitions';
 import { workerLogger } from '@/lib/logger';
 
 // ============================================================================
@@ -37,18 +36,29 @@ interface PostgreSQLCredentials extends ConnectionCredentials {
   password: string;
   database: string;
   ssl?: boolean | { rejectUnauthorized: boolean };
-  // Para Supabase
+  schema?: string;
+  // Para Supabase direct connection
   supabaseUrl?: string;
   supabaseKey?: string;
 }
 
 // ============================================================================
-// POSTGRESQL ADAPTER
+// CONSTANTS
+// ============================================================================
+
+const PG_TIMESTAMP_TYPES = ['timestamp', 'timestamptz', 'timestamp without time zone', 'timestamp with time zone', 'date'];
+const PG_NUMERIC_TYPES = ['integer', 'bigint', 'smallint', 'numeric', 'decimal', 'real', 'double precision', 'float', 'int4', 'int8', 'float4', 'float8'];
+const PG_STRING_TYPES = ['character varying', 'varchar', 'text', 'char', 'uuid'];
+const PG_INTEGER_TYPES = ['integer', 'bigint', 'smallint', 'serial', 'bigserial', 'int4', 'int8'];
+
+// ============================================================================
+// POSTGRESQL ADAPTER (COMPLETO)
 // ============================================================================
 
 class PostgreSQLAdapter extends BaseDatabaseAdapter {
   private pool: any = null;
   private pg: any = null;
+  private targetSchema: string = 'public';
 
   get serviceName(): string {
     return 'PostgreSQL';
@@ -57,11 +67,13 @@ class PostgreSQLAdapter extends BaseDatabaseAdapter {
   async connect(credentials: PostgreSQLCredentials): Promise<void> {
     this.pg = await import('pg');
 
-    // Si es Supabase, construir connection string
+    this.targetSchema = credentials.schema || 'public';
+
+    // Si es Supabase direct connection, construir config
     let connectionConfig: any;
 
     if (credentials.supabaseUrl) {
-      // Formato Supabase
+      // Formato Supabase direct
       const url = new URL(credentials.supabaseUrl);
       connectionConfig = {
         host: `db.${url.hostname.replace('.supabase.co', '')}.supabase.co`,
@@ -78,16 +90,28 @@ class PostgreSQLAdapter extends BaseDatabaseAdapter {
         user: credentials.user,
         password: credentials.password,
         database: credentials.database,
-        ssl: credentials.ssl,
+        ssl: credentials.ssl !== false ? { rejectUnauthorized: false } : undefined,
+        max: 5,
+        connectionTimeoutMillis: 15000,
+        idleTimeoutMillis: 30000,
       };
     }
 
     this.pool = new this.pg.Pool(connectionConfig);
     this.credentials = credentials;
 
+    // Test connection
+    const client = await this.pool.connect();
+    try {
+      await client.query('SELECT 1');
+    } finally {
+      client.release();
+    }
+
     workerLogger.info({
       host: connectionConfig.host,
       database: connectionConfig.database,
+      schema: this.targetSchema,
     }, '✅ [PostgreSQL] Connected');
   }
 
@@ -112,78 +136,92 @@ class PostgreSQLAdapter extends BaseDatabaseAdapter {
   async discoverTables(): Promise<TableSchema[]> {
     const tables: TableSchema[] = [];
 
-    // Obtener tablas del schema public
+    // Obtener tablas del schema
     const tablesResult = await this.pool.query(`
       SELECT 
         t.table_name,
-        (SELECT reltuples::bigint FROM pg_class WHERE relname = t.table_name) as estimated_rows
+        t.table_schema,
+        COALESCE(
+          (SELECT reltuples::bigint FROM pg_class c
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE c.relname = t.table_name AND n.nspname = t.table_schema),
+          0
+        ) AS estimated_rows
       FROM information_schema.tables t
-      WHERE t.table_schema = 'public'
+      WHERE t.table_schema = $1
         AND t.table_type = 'BASE TABLE'
       ORDER BY estimated_rows DESC NULLS LAST
-    `);
+      LIMIT 50
+    `, [this.targetSchema]);
 
     for (const tableRow of tablesResult.rows) {
       const tableName = tableRow.table_name;
+      const tableSchema = tableRow.table_schema;
 
-      // Obtener columnas
-      const columnsResult = await this.pool.query(`
-        SELECT 
-          c.column_name,
-          c.data_type,
-          c.is_nullable,
-          CASE WHEN pk.column_name IS NOT NULL THEN true ELSE false END as is_primary_key,
-          c.column_default LIKE 'nextval%' as is_auto_increment
-        FROM information_schema.columns c
-        LEFT JOIN (
-          SELECT ku.column_name
-          FROM information_schema.table_constraints tc
-          JOIN information_schema.key_column_usage ku
-            ON tc.constraint_name = ku.constraint_name
-          WHERE tc.constraint_type = 'PRIMARY KEY'
-            AND tc.table_name = $1
-        ) pk ON pk.column_name = c.column_name
-        WHERE c.table_name = $1 AND c.table_schema = 'public'
-        ORDER BY c.ordinal_position
-      `, [tableName]);
+      // Skip system tables
+      if (tableName.startsWith('pg_') || tableName.startsWith('_')) continue;
 
-      const columns = columnsResult.rows.map((col: any) => ({
-        name: col.column_name,
-        type: col.data_type.toUpperCase(),
-        nullable: col.is_nullable === 'YES',
-        isPrimaryKey: col.is_primary_key,
-        isAutoIncrement: col.is_auto_increment,
-      }));
+      try {
+        // Obtener columnas
+        const columnsResult = await this.pool.query(`
+          SELECT 
+            c.column_name,
+            c.data_type,
+            c.is_nullable,
+            CASE WHEN pk.column_name IS NOT NULL THEN true ELSE false END as is_primary_key,
+            c.column_default LIKE 'nextval%' as is_auto_increment
+          FROM information_schema.columns c
+          LEFT JOIN (
+            SELECT ku.column_name
+            FROM information_schema.table_constraints tc
+            JOIN information_schema.key_column_usage ku
+              ON tc.constraint_name = ku.constraint_name
+            WHERE tc.constraint_type = 'PRIMARY KEY'
+              AND tc.table_name = $1
+              AND tc.table_schema = $2
+          ) pk ON pk.column_name = c.column_name
+          WHERE c.table_name = $1 AND c.table_schema = $2
+          ORDER BY c.ordinal_position
+        `, [tableName, tableSchema]);
 
-      // Detectar timestamps
-      const timestampTypes = ['TIMESTAMP', 'TIMESTAMPTZ', 'TIMESTAMP WITH TIME ZONE', 'DATE'];
-      const timestampCols = columns.filter((c: any) =>
-        timestampTypes.some((t: string) => c.type.includes(t))
-      );
-      const suggestedTimestamp = timestampCols.find((c: any) =>
-        ['modified', 'updated', 'changed', 'updated_at', 'modified_at'].some(
-          (name: string) => c.name.toLowerCase().includes(name)
-        )
-      ) || timestampCols.find((c: any) =>
-        ['created', 'created_at'].some((name: string) => c.name.toLowerCase().includes(name))
-      );
+        const columns = columnsResult.rows.map((col: any) => ({
+          name: col.column_name,
+          type: col.data_type.toUpperCase(),
+          nullable: col.is_nullable === 'YES',
+          isPrimaryKey: col.is_primary_key === true,
+          isAutoIncrement: col.is_auto_increment === true,
+        }));
 
-      // Detectar sequences
-      const intTypes = ['INTEGER', 'BIGINT', 'SMALLINT', 'SERIAL', 'BIGSERIAL'];
-      const sequenceCols = columns.filter((c: any) =>
-        c.isPrimaryKey && intTypes.some((t: string) => c.type.includes(t))
-      );
+        // Detectar timestamps
+        const timestampCols = columns.filter((c: any) =>
+          PG_TIMESTAMP_TYPES.some((t: string) => c.type.toLowerCase().includes(t))
+        );
+        const suggestedTimestamp = timestampCols.find((c: any) =>
+          ['modified', 'updated', 'changed', 'updated_at', 'modified_at'].some(
+            (name: string) => c.name.toLowerCase().includes(name)
+          )
+        ) || timestampCols.find((c: any) =>
+          ['created', 'created_at'].some((name: string) => c.name.toLowerCase().includes(name))
+        );
 
-      tables.push({
-        tableName,
-        schema: 'public',
-        columns,
-        estimatedRows: parseInt(tableRow.estimated_rows) || 0,
-        hasTimestampColumn: timestampCols.length > 0,
-        suggestedTimestampColumn: suggestedTimestamp?.name,
-        hasSequenceColumn: sequenceCols.length > 0,
-        suggestedSequenceColumn: sequenceCols[0]?.name,
-      });
+        // Detectar sequences
+        const sequenceCols = columns.filter((c: any) =>
+          c.isPrimaryKey && PG_INTEGER_TYPES.some((t: string) => c.type.toLowerCase().includes(t))
+        );
+
+        tables.push({
+          tableName,
+          schema: tableSchema,
+          columns,
+          estimatedRows: Math.max(0, parseInt(tableRow.estimated_rows) || 0),
+          hasTimestampColumn: timestampCols.length > 0,
+          suggestedTimestampColumn: suggestedTimestamp?.name,
+          hasSequenceColumn: sequenceCols.length > 0,
+          suggestedSequenceColumn: sequenceCols[0]?.name,
+        });
+      } catch (err: any) {
+        workerLogger.warn({ tableName, error: err.message }, `⚠️ [PostgreSQL] Skipping table ${tableName}`);
+      }
     }
 
     return tables;
@@ -200,7 +238,7 @@ class PostgreSQLAdapter extends BaseDatabaseAdapter {
     customQuery?: string;
   }): Promise<FetchResult> {
     const limit = config.limit || 1000;
-    const schema = config.schema || 'public';
+    const schema = config.schema || this.targetSchema;
     let query: string;
     let params: any[] = [];
 
@@ -277,10 +315,203 @@ class PostgreSQLAdapter extends BaseDatabaseAdapter {
     }
 
     return {
-      rows,
+      rows: rows.map((r: any) => this.safeRow(r)),
       lastValue,
       hasMore: rows.length >= limit,
     };
+  }
+
+  // =========================================================================
+  // MÉTODOS PARA full_sync (CRÍTICOS)
+  // =========================================================================
+
+  /**
+   * Obtiene el conteo de filas de una tabla
+   */
+  async getRowCount(tableName: string, schema?: string): Promise<number> {
+    const s = schema || this.targetSchema;
+    try {
+      const result = await this.pool.query(
+        `SELECT COUNT(*) AS cnt FROM "${s}"."${tableName}"`
+      );
+      return parseInt(result.rows[0]?.cnt) || 0;
+    } catch (err: any) {
+      workerLogger.warn({ table: tableName, error: err.message }, '⚠️ [PostgreSQL] Count failed');
+      return 0;
+    }
+  }
+
+  /**
+   * Obtiene agregaciones estadísticas de una tabla
+   */
+  async getTableAggregations(tableName: string, columns: any[], schema?: string): Promise<string> {
+    const s = schema || this.targetSchema;
+    const qt = `"${s}"."${tableName}"`;
+    const lines: string[] = [];
+
+    try {
+      // Total rows
+      const countResult = await this.pool.query(`SELECT COUNT(*) AS cnt FROM ${qt}`);
+      lines.push(`**Total Rows:** ${(parseInt(countResult.rows[0]?.cnt) || 0).toLocaleString()}`);
+
+      // Numeric columns - MIN, MAX, AVG, SUM
+      const numericCols = columns.filter((c: any) =>
+        PG_NUMERIC_TYPES.some(t => c.type.toLowerCase().includes(t)) && !c.isPrimaryKey
+      );
+
+      for (const col of numericCols.slice(0, 8)) {
+        try {
+          const r = await this.pool.query(`
+            SELECT 
+              MIN("${col.name}") AS min_val, 
+              MAX("${col.name}") AS max_val,
+              ROUND(AVG("${col.name}")::numeric, 2) AS avg_val, 
+              SUM("${col.name}") AS sum_val,
+              COUNT(DISTINCT "${col.name}") AS distinct_count
+            FROM ${qt}
+          `);
+          const row = r.rows[0];
+          if (row && row.min_val !== null) {
+            lines.push(`**${col.name}:** min=${row.min_val}, max=${row.max_val}, avg=${row.avg_val}, sum=${row.sum_val}, distinct=${row.distinct_count}`);
+          }
+        } catch (err: any) {
+          workerLogger.debug({ col: col.name, error: err.message }, '⚠️ [PostgreSQL] Numeric agg failed');
+        }
+      }
+
+      // Date columns - ranges
+      const dateCols = columns.filter((c: any) =>
+        PG_TIMESTAMP_TYPES.some(t => c.type.toLowerCase().includes(t))
+      );
+
+      for (const col of dateCols.slice(0, 3)) {
+        try {
+          const r = await this.pool.query(`
+            SELECT 
+              MIN("${col.name}")::date AS min_date, 
+              MAX("${col.name}")::date AS max_date 
+            FROM ${qt}
+          `);
+          const d = r.rows[0];
+          if (d?.min_date) {
+            lines.push(`**${col.name}:** from ${d.min_date} to ${d.max_date}`);
+          }
+        } catch (err: any) {
+          workerLogger.debug({ col: col.name, error: err.message }, '⚠️ [PostgreSQL] Date agg failed');
+        }
+      }
+
+      // String columns - top values
+      const stringCols = columns.filter((c: any) =>
+        PG_STRING_TYPES.some(t => c.type.toLowerCase().includes(t)) && !c.isPrimaryKey
+      );
+
+      for (const col of stringCols.slice(0, 5)) {
+        try {
+          const r = await this.pool.query(`
+            SELECT "${col.name}" AS val, COUNT(*) AS cnt
+            FROM ${qt} 
+            WHERE "${col.name}" IS NOT NULL
+            GROUP BY "${col.name}" 
+            ORDER BY COUNT(*) DESC 
+            LIMIT 5
+          `);
+          const topValues = (r.rows || []).map((row: any) => `${row.val} (${row.cnt})`).join(', ');
+          if (topValues) {
+            lines.push(`**${col.name} (top values):** ${topValues}`);
+          }
+        } catch (err: any) {
+          workerLogger.debug({ col: col.name, error: err.message }, '⚠️ [PostgreSQL] String agg failed');
+        }
+      }
+
+    } catch (err: any) {
+      workerLogger.error({ table: tableName, error: err.message }, '❌ [PostgreSQL] Aggregations failed');
+      return 'Aggregations unavailable';
+    }
+
+    return lines.join('\n') || 'No aggregations available';
+  }
+
+  /**
+   * Obtiene filas de muestra de una tabla
+   */
+  async getSampleRows(tableName: string, schema?: string, limit: number = 5): Promise<Record<string, any>[]> {
+    const s = schema || this.targetSchema;
+    try {
+      const result = await this.pool.query(
+        `SELECT * FROM "${s}"."${tableName}" LIMIT $1`,
+        [Math.min(limit, 100)]
+      );
+      return (result.rows || []).map((row: any) => this.safeRow(row));
+    } catch (err: any) {
+      workerLogger.warn({ table: tableName, error: err.message }, '⚠️ [PostgreSQL] Sample rows failed');
+      return [];
+    }
+  }
+
+  /**
+   * Obtiene filas recientes basadas en timestamp
+   */
+  async fetchRecentRows(config: {
+    tableName: string;
+    schema?: string;
+    limit: number;
+    timestampColumn?: string;
+    freshnessDate?: string;
+  }): Promise<Record<string, any>[]> {
+    const { tableName, limit, timestampColumn, freshnessDate } = config;
+    const s = config.schema || this.targetSchema;
+    const qt = `"${s}"."${tableName}"`;
+
+    try {
+      let sql: string;
+      let params: any[] = [];
+
+      if (timestampColumn) {
+        if (freshnessDate) {
+          sql = `SELECT * FROM ${qt} WHERE "${timestampColumn}" >= $1 ORDER BY "${timestampColumn}" DESC LIMIT $2`;
+          params = [freshnessDate, limit];
+        } else {
+          sql = `SELECT * FROM ${qt} ORDER BY "${timestampColumn}" DESC LIMIT $1`;
+          params = [limit];
+        }
+      } else {
+        // Sin timestamp - usar ctid (orden físico aproximado)
+        sql = `SELECT * FROM ${qt} ORDER BY ctid DESC LIMIT $1`;
+        params = [limit];
+      }
+
+      const result = await this.pool.query(sql, params);
+      return (result.rows || []).map((row: any) => this.safeRow(row));
+    } catch (err: any) {
+      workerLogger.warn({ table: tableName, error: err.message }, '⚠️ [PostgreSQL] Fetch recent failed');
+      return [];
+    }
+  }
+
+  /**
+   * Limpia valores de una fila para serialización segura
+   */
+  private safeRow(row: Record<string, any>): Record<string, any> {
+    const safe: Record<string, any> = {};
+    for (const [key, value] of Object.entries(row)) {
+      if (value === null || value === undefined) {
+        safe[key] = null;
+      } else if (value instanceof Date) {
+        safe[key] = value.toISOString();
+      } else if (Buffer.isBuffer(value)) {
+        safe[key] = value.toString('base64').substring(0, 100) + '...';
+      } else if (typeof value === 'bigint') {
+        safe[key] = value.toString();
+      } else if (typeof value === 'object') {
+        // JSON/JSONB columns
+        safe[key] = JSON.stringify(value).substring(0, 500);
+      } else {
+        safe[key] = value;
+      }
+    }
+    return safe;
   }
 
   getRowId(row: Record<string, any>, tableName: string): string {
@@ -301,9 +532,8 @@ class PostgreSQLAdapter extends BaseDatabaseAdapter {
 // ============================================================================
 
 export class PostgreSQLPollingWorker extends BasePollingWorker {
-  // FIX: hardcoded queue name instead of QUEUE_NAMES.POSTGRESQL_POLLING
   get queueName(): string {
-    return 'postgresql-polling';
+    return POLLING_QUEUE_NAMES.POSTGRESQL_POLLING;
   }
 
   get serviceType(): string {

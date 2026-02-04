@@ -21,6 +21,7 @@ import {
   FetchResult,
   PollingStrategy,
 } from './base-polling-worker';
+import { POLLING_QUEUE_NAMES } from '@/lib/queues/polling-definitions';
 import { workerLogger } from '@/lib/logger';
 
 // ============================================================================
@@ -37,7 +38,15 @@ interface MySQLCredentials extends ConnectionCredentials {
 }
 
 // ============================================================================
-// MYSQL ADAPTER
+// CONSTANTS
+// ============================================================================
+
+const MYSQL_TIMESTAMP_TYPES = ['datetime', 'timestamp', 'date'];
+const MYSQL_NUMERIC_TYPES = ['int', 'bigint', 'smallint', 'tinyint', 'mediumint', 'decimal', 'float', 'double', 'numeric'];
+const MYSQL_STRING_TYPES = ['varchar', 'char', 'text', 'tinytext', 'mediumtext', 'longtext', 'enum', 'set'];
+
+// ============================================================================
+// MYSQL ADAPTER (COMPLETO)
 // ============================================================================
 
 class MySQLAdapter extends BaseDatabaseAdapter {
@@ -58,6 +67,9 @@ class MySQLAdapter extends BaseDatabaseAdapter {
       password: credentials.password,
       database: credentials.database,
       ssl: credentials.ssl,
+      // IMPORTANTE: Configuración para evitar errores de prepared statements
+      namedPlaceholders: false,
+      dateStrings: true,
     });
 
     this.credentials = credentials;
@@ -186,16 +198,16 @@ class MySQLAdapter extends BaseDatabaseAdapter {
               SELECT * FROM \`${config.tableName}\`
               WHERE \`${config.timestampColumn}\` > ?
               ORDER BY \`${config.timestampColumn}\` ASC
-              LIMIT ?
+              LIMIT ${limit}
             `;
-            params = [config.lastValue, limit];
+            params = [config.lastValue];
           } else {
             query = `
               SELECT * FROM \`${config.tableName}\`
               ORDER BY \`${config.timestampColumn}\` ASC
-              LIMIT ?
+              LIMIT ${limit}
             `;
-            params = [limit];
+            params = [];
           }
           break;
 
@@ -209,26 +221,27 @@ class MySQLAdapter extends BaseDatabaseAdapter {
               SELECT * FROM \`${config.tableName}\`
               WHERE \`${config.sequenceColumn}\` > ?
               ORDER BY \`${config.sequenceColumn}\` ASC
-              LIMIT ?
+              LIMIT ${limit}
             `;
-            params = [config.lastValue, limit];
+            params = [config.lastValue];
           } else {
             query = `
               SELECT * FROM \`${config.tableName}\`
               ORDER BY \`${config.sequenceColumn}\` ASC
-              LIMIT ?
+              LIMIT ${limit}
             `;
-            params = [limit];
+            params = [];
           }
           break;
 
         default:
-          query = `SELECT * FROM \`${config.tableName}\` LIMIT ?`;
-          params = [limit];
+          query = `SELECT * FROM \`${config.tableName}\` LIMIT ${limit}`;
+          params = [];
       }
     }
 
-    const [rows] = await this.connection.execute(query, params);
+    // Usar query() en lugar de execute() para evitar problemas con prepared statements
+    const [rows] = await this.connection.query(query, params);
 
     let lastValue: string | number | null = config.lastValue || null;
     if (rows.length > 0) {
@@ -249,6 +262,190 @@ class MySQLAdapter extends BaseDatabaseAdapter {
     };
   }
 
+  // =========================================================================
+  // MÉTODOS FALTANTES PARA full_sync (AGREGADOS)
+  // =========================================================================
+
+  /**
+   * Obtiene el conteo de filas de una tabla
+   */
+  async getRowCount(tableName: string, _schema?: string): Promise<number> {
+    try {
+      const [rows] = await this.connection.query(
+        `SELECT COUNT(*) AS cnt FROM \`${tableName}\``
+      );
+      return (rows as any[])[0]?.cnt || 0;
+    } catch (err: any) {
+      workerLogger.warn({ table: tableName, error: err.message }, '⚠️ [MySQL] Count failed');
+      return 0;
+    }
+  }
+
+  /**
+   * Obtiene agregaciones estadísticas de una tabla
+   * Este es el método crítico que faltaba y causaba el error de profiling
+   */
+  async getTableAggregations(tableName: string, columns: any[], _schema?: string): Promise<string> {
+    const lines: string[] = [];
+
+    try {
+      // Total rows
+      const [countRows] = await this.connection.query(
+        `SELECT COUNT(*) AS cnt FROM \`${tableName}\``
+      );
+      lines.push(`**Total Rows:** ${((countRows as any[])[0]?.cnt || 0).toLocaleString()}`);
+
+      // Numeric columns - MIN, MAX, AVG, SUM
+      const numericCols = columns.filter((c: any) =>
+        MYSQL_NUMERIC_TYPES.some(t => c.type.toLowerCase().includes(t)) && !c.isPrimaryKey
+      );
+
+      for (const col of numericCols.slice(0, 8)) {
+        try {
+          const [r] = await this.connection.query(`
+            SELECT 
+              MIN(\`${col.name}\`) AS min_val, 
+              MAX(\`${col.name}\`) AS max_val,
+              ROUND(AVG(\`${col.name}\`), 2) AS avg_val, 
+              SUM(\`${col.name}\`) AS sum_val,
+              COUNT(DISTINCT \`${col.name}\`) AS distinct_count
+            FROM \`${tableName}\`
+          `);
+          const s = (r as any[])[0];
+          if (s && s.min_val !== null) {
+            lines.push(`**${col.name}:** min=${s.min_val}, max=${s.max_val}, avg=${s.avg_val}, sum=${s.sum_val}, distinct=${s.distinct_count}`);
+          }
+        } catch (err: any) {
+          workerLogger.debug({ col: col.name, error: err.message }, '⚠️ [MySQL] Numeric agg failed');
+        }
+      }
+
+      // Date columns - ranges
+      const dateCols = columns.filter((c: any) =>
+        MYSQL_TIMESTAMP_TYPES.some(t => c.type.toLowerCase().includes(t))
+      );
+
+      for (const col of dateCols.slice(0, 3)) {
+        try {
+          const [r] = await this.connection.query(`
+            SELECT 
+              DATE(MIN(\`${col.name}\`)) AS min_date, 
+              DATE(MAX(\`${col.name}\`)) AS max_date 
+            FROM \`${tableName}\`
+          `);
+          const d = (r as any[])[0];
+          if (d?.min_date) {
+            lines.push(`**${col.name}:** from ${d.min_date} to ${d.max_date}`);
+          }
+        } catch (err: any) {
+          workerLogger.debug({ col: col.name, error: err.message }, '⚠️ [MySQL] Date agg failed');
+        }
+      }
+
+      // String columns - top values
+      const stringCols = columns.filter((c: any) =>
+        MYSQL_STRING_TYPES.some(t => c.type.toLowerCase().includes(t)) && !c.isPrimaryKey
+      );
+
+      for (const col of stringCols.slice(0, 5)) {
+        try {
+          const [r] = await this.connection.query(`
+            SELECT \`${col.name}\` AS val, COUNT(*) AS cnt
+            FROM \`${tableName}\` 
+            WHERE \`${col.name}\` IS NOT NULL
+            GROUP BY \`${col.name}\` 
+            ORDER BY COUNT(*) DESC 
+            LIMIT 5
+          `);
+          const topValues = (r as any[]).map(row => `${row.val} (${row.cnt})`).join(', ');
+          if (topValues) {
+            lines.push(`**${col.name} (top values):** ${topValues}`);
+          }
+        } catch (err: any) {
+          workerLogger.debug({ col: col.name, error: err.message }, '⚠️ [MySQL] String agg failed');
+        }
+      }
+
+    } catch (err: any) {
+      workerLogger.error({ table: tableName, error: err.message }, '❌ [MySQL] Aggregations failed');
+      return 'Aggregations unavailable';
+    }
+
+    return lines.join('\n') || 'No aggregations available';
+  }
+
+  /**
+   * Obtiene filas de muestra de una tabla
+   */
+  async getSampleRows(tableName: string, _schema?: string, limit: number = 5): Promise<Record<string, any>[]> {
+    try {
+      // Usar LIMIT como literal, no como placeholder para evitar errores de prepared statements
+      const [rows] = await this.connection.query(
+        `SELECT * FROM \`${tableName}\` LIMIT ${Math.min(limit, 100)}`
+      );
+      return (rows as any[]).map(row => this.safeRow(row));
+    } catch (err: any) {
+      workerLogger.warn({ table: tableName, error: err.message }, '⚠️ [MySQL] Sample rows failed');
+      return [];
+    }
+  }
+
+  /**
+   * Obtiene filas recientes basadas en timestamp
+   */
+  async fetchRecentRows(config: {
+    tableName: string;
+    limit: number;
+    timestampColumn?: string;
+    freshnessDate?: string;
+  }): Promise<Record<string, any>[]> {
+    const { tableName, limit, timestampColumn, freshnessDate } = config;
+
+    try {
+      let sql: string;
+      let params: any[] = [];
+
+      if (timestampColumn) {
+        if (freshnessDate) {
+          sql = `SELECT * FROM \`${tableName}\` WHERE \`${timestampColumn}\` >= ? ORDER BY \`${timestampColumn}\` DESC LIMIT ${limit}`;
+          params = [freshnessDate];
+        } else {
+          sql = `SELECT * FROM \`${tableName}\` ORDER BY \`${timestampColumn}\` DESC LIMIT ${limit}`;
+        }
+      } else {
+        // Sin timestamp - ordenar por primera columna (usualmente PK)
+        sql = `SELECT * FROM \`${tableName}\` ORDER BY 1 DESC LIMIT ${limit}`;
+      }
+
+      const [rows] = await this.connection.query(sql, params);
+      return (rows as any[]).map(row => this.safeRow(row));
+    } catch (err: any) {
+      workerLogger.warn({ table: tableName, error: err.message }, '⚠️ [MySQL] Fetch recent failed');
+      return [];
+    }
+  }
+
+  /**
+   * Limpia valores de una fila para serialización segura
+   */
+  private safeRow(row: Record<string, any>): Record<string, any> {
+    const safe: Record<string, any> = {};
+    for (const [key, value] of Object.entries(row)) {
+      if (value === null || value === undefined) {
+        safe[key] = null;
+      } else if (value instanceof Date) {
+        safe[key] = value.toISOString();
+      } else if (Buffer.isBuffer(value)) {
+        safe[key] = value.toString('base64').substring(0, 100) + '...';
+      } else if (typeof value === 'bigint') {
+        safe[key] = value.toString();
+      } else {
+        safe[key] = value;
+      }
+    }
+    return safe;
+  }
+
   getRowId(row: Record<string, any>, tableName: string): string {
     const idKeys = ['id', 'ID', `${tableName}_id`, 'uuid', 'UUID'];
 
@@ -267,9 +464,9 @@ class MySQLAdapter extends BaseDatabaseAdapter {
 // ============================================================================
 
 export class MySQLPollingWorker extends BasePollingWorker {
-  // FIX: hardcoded queue name instead of QUEUE_NAMES.MYSQL_POLLING
+  // FIX: Usar constante en lugar de hardcoded
   get queueName(): string {
-    return 'mysql-polling';
+    return POLLING_QUEUE_NAMES.MYSQL_POLLING;
   }
 
   get serviceType(): string {
