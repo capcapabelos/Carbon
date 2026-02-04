@@ -1,6 +1,6 @@
 // lib/nodes/index.ts
 // Sistema de definición y registro de nodos
-// 🔥 v13.0: +Code, +LangChain Code
+// 🔥 v14.0: +MySQL, +AWS DynamoDB
 
 import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
 
@@ -186,6 +186,12 @@ export { codeNode } from './code';
 // 🆕 LangChain Code
 export { langChainCodeNode } from './langchain-code';
 
+// 🆕 MySQL
+export { mySqlNode } from './mysql';
+
+// 🆕 AWS DynamoDB
+export { awsDynamoDbNode } from './dynamodb';
+
 // ============================================================================
 // CREDENTIALS
 // ============================================================================
@@ -246,10 +252,13 @@ import { microsoftToDoNode } from './microsoft-todo';
 // 🆕 Code nodes imports v13
 import { codeNode } from './code';
 import { langChainCodeNode } from './langchain-code';
+// 🆕 MySQL & AWS DynamoDB imports v14
+import { mySqlNode } from './mysql';
+import { awsDynamoDbNode } from './dynamodb';
 
 /**
  * Array con todos los nodos de aplicaciones reales
- * Total: 70 nodos (+2 Code v13)
+ * Total: 72 nodos (+2 MySQL & DynamoDB v14)
  */
 export const appNodes: INodeTypeDescription[] = [
   // Communication (12)
@@ -279,8 +288,8 @@ export const appNodes: INodeTypeDescription[] = [
   functionNode,
   functionItemNode,
   n8nNode,
-  codeNode,                    // 🆕 NUEVO
-  langChainCodeNode,           // 🆕 NUEVO
+  codeNode,
+  langChainCodeNode,
   
   // Productivity (13)
   googleCalendarNode,
@@ -296,7 +305,7 @@ export const appNodes: INodeTypeDescription[] = [
   microsoftGraphSecurityNode,
   microsoftToDoNode,
   
-  // Data & Storage (16)
+  // Data & Storage (18) - 🆕 +2 MySQL & DynamoDB
   dropboxNode,
   googleSheetsNode,
   googleSheetsTriggerNode,
@@ -312,6 +321,8 @@ export const appNodes: INodeTypeDescription[] = [
   microsoftOneDriveTriggerNode,
   microsoftSharePointNode,
   microsoftSqlNode,
+  mySqlNode,           // 🆕 NUEVO
+  awsDynamoDbNode,     // 🆕 NUEVO
   
   // Marketing & Content (5)
   facebookGraphApiNode,

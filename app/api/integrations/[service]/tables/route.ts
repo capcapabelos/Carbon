@@ -2,24 +2,291 @@
 /**
  * Database Table Selection API
  * 
- * GET  → Returns discovered tables for a credential
+ * GET  → Returns discovered tables for a credential (runs discovery inline if needed)
  * PUT  → Saves user's table selections and triggers selective sync
  * 
- * Flow:
- * 1. User connects → discovery runs → tables stored in credential metadata
- * 2. GET /tables → returns discovered tables for user to pick
- * 3. PUT /tables → saves selected tables → triggers sync for selected only
+ * v3.4: Discovery inline - no depende del worker, descubre tablas al momento
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { Queue } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
+import crypto from 'crypto';
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY!,
 );
+
+// ============================================================================
+// DECRYPTION (same as workers)
+// ============================================================================
+
+function decryptCredentials(encryptedData: any): Record<string, any> {
+  const key = process.env.CREDENTIALS_ENCRYPTION_KEY || process.env.NEXTAUTH_SECRET || 'default-dev-key-32-chars-long!!';
+  const keyBuffer = crypto.scryptSync(key, 'salt', 32);
+  const iv = Buffer.from(encryptedData.iv, 'hex');
+  const authTag = Buffer.from(encryptedData.authTag, 'hex');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', keyBuffer, iv);
+  decipher.setAuthTag(authTag);
+  
+  let decrypted = decipher.update(encryptedData.data, 'hex', 'utf8');
+  decrypted += decipher.final('utf8');
+  return JSON.parse(decrypted);
+}
+
+// ============================================================================
+// INLINE TABLE DISCOVERY
+// ============================================================================
+
+interface DiscoveredTable {
+  name: string;
+  schema: string;
+  rows: number;
+  columns_count: number;
+  has_timestamp: boolean;
+  timestamp_column?: string;
+}
+
+async function discoverTablesInline(
+  service: string, 
+  credentials: Record<string, any>
+): Promise<{ tables: DiscoveredTable[]; error?: string }> {
+  try {
+    switch (service) {
+      case 'mysql': {
+        const mysql = await import('mysql2/promise');
+        const conn = await mysql.createConnection({
+          host: credentials.host,
+          port: parseInt(credentials.port) || 3306,
+          user: credentials.user,
+          password: credentials.password,
+          database: credentials.database,
+          connectTimeout: 15000,
+        });
+
+        // Get tables with row counts
+        const [tablesResult] = await conn.execute(`
+          SELECT 
+            TABLE_NAME as name,
+            TABLE_SCHEMA as \`schema\`,
+            TABLE_ROWS as rows
+          FROM information_schema.TABLES 
+          WHERE TABLE_SCHEMA = ? 
+            AND TABLE_TYPE = 'BASE TABLE'
+          ORDER BY TABLE_NAME
+        `, [credentials.database]);
+
+        const tables: DiscoveredTable[] = [];
+        
+        for (const row of tablesResult as any[]) {
+          // Get column count and check for timestamp
+          const [columnsResult] = await conn.execute(`
+            SELECT 
+              COUNT(*) as col_count,
+              MAX(CASE WHEN DATA_TYPE IN ('datetime', 'timestamp', 'date') THEN COLUMN_NAME END) as ts_col
+            FROM information_schema.COLUMNS 
+            WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+          `, [credentials.database, row.name]);
+          
+          const colInfo = (columnsResult as any[])[0];
+          
+          tables.push({
+            name: row.name,
+            schema: row.schema,
+            rows: row.rows || 0,
+            columns_count: colInfo?.col_count || 0,
+            has_timestamp: !!colInfo?.ts_col,
+            timestamp_column: colInfo?.ts_col || undefined,
+          });
+        }
+
+        await conn.end();
+        return { tables };
+      }
+
+      case 'postgresql': {
+        const { Pool } = await import('pg');
+        const pool = new Pool({
+          host: credentials.host,
+          port: parseInt(credentials.port) || 5432,
+          user: credentials.user || 'postgres',
+          password: credentials.password,
+          database: credentials.database || 'postgres',
+          ssl: credentials.ssl !== false ? { rejectUnauthorized: false } : undefined,
+          connectionTimeoutMillis: 15000,
+        });
+
+        const client = await pool.connect();
+
+        const tablesQuery = await client.query(`
+          SELECT 
+            t.table_name as name,
+            t.table_schema as schema,
+            COALESCE(s.n_live_tup, 0) as rows
+          FROM information_schema.tables t
+          LEFT JOIN pg_stat_user_tables s ON t.table_name = s.relname
+          WHERE t.table_schema NOT IN ('pg_catalog', 'information_schema')
+            AND t.table_type = 'BASE TABLE'
+          ORDER BY t.table_name
+        `);
+
+        const tables: DiscoveredTable[] = [];
+
+        for (const row of tablesQuery.rows) {
+          const colQuery = await client.query(`
+            SELECT 
+              COUNT(*) as col_count,
+              MAX(CASE WHEN data_type IN ('timestamp without time zone', 'timestamp with time zone', 'date') 
+                  THEN column_name END) as ts_col
+            FROM information_schema.columns 
+            WHERE table_schema = $1 AND table_name = $2
+          `, [row.schema, row.name]);
+
+          const colInfo = colQuery.rows[0];
+
+          tables.push({
+            name: row.name,
+            schema: row.schema,
+            rows: parseInt(row.rows) || 0,
+            columns_count: parseInt(colInfo?.col_count) || 0,
+            has_timestamp: !!colInfo?.ts_col,
+            timestamp_column: colInfo?.ts_col || undefined,
+          });
+        }
+
+        client.release();
+        await pool.end();
+        return { tables };
+      }
+
+      case 'supabase': {
+        // Supabase uses REST API
+        const host = credentials.host;
+        const serviceRole = credentials.serviceRole;
+
+        // Get tables via PostgREST introspection
+        const res = await fetch(`${host}/rest/v1/`, {
+          headers: {
+            'apikey': serviceRole,
+            'Authorization': `Bearer ${serviceRole}`,
+          },
+        });
+
+        if (!res.ok) {
+          return { tables: [], error: `Supabase API error: ${res.status}` };
+        }
+
+        const data = await res.json();
+        
+        // PostgREST returns OpenAPI spec with paths = table names
+        const tableNames = Object.keys(data?.paths || {})
+          .filter(p => p.startsWith('/') && !p.includes('{'))
+          .map(p => p.replace('/', ''));
+
+        const tables: DiscoveredTable[] = tableNames.map(name => ({
+          name,
+          schema: 'public',
+          rows: 0, // Can't get row count easily via REST
+          columns_count: 0,
+          has_timestamp: false,
+        }));
+
+        return { tables };
+      }
+
+      case 'sqlserver': {
+        const mssql = await import('mssql');
+        
+        const host = credentials.host || credentials.server;
+        if (!host) {
+          return { tables: [], error: 'Host/Server is required' };
+        }
+
+        const config = {
+          server: host,
+          port: parseInt(credentials.port) || 1433,
+          user: credentials.user,
+          password: credentials.password,
+          database: credentials.database,
+          options: {
+            encrypt: credentials.encrypt !== false,
+            trustServerCertificate: true,
+            connectTimeout: 15000,
+            requestTimeout: 30000,
+          },
+        };
+
+        const pool = await mssql.connect(config);
+
+        const tablesResult = await pool.request().query(`
+          SELECT 
+            t.TABLE_NAME, t.TABLE_SCHEMA,
+            ISNULL(p.rows, 0) AS estimated_rows
+          FROM INFORMATION_SCHEMA.TABLES t
+          LEFT JOIN sys.partitions p 
+            ON p.object_id = OBJECT_ID(t.TABLE_SCHEMA + '.' + t.TABLE_NAME) 
+            AND p.index_id IN (0, 1)
+          WHERE t.TABLE_TYPE = 'BASE TABLE'
+            AND t.TABLE_SCHEMA NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest')
+          ORDER BY p.rows DESC
+        `);
+
+        const tables: DiscoveredTable[] = [];
+
+        for (const row of tablesResult.recordset) {
+          // Skip system tables
+          if (row.TABLE_NAME.startsWith('sys') || row.TABLE_NAME.startsWith('__') || row.TABLE_NAME.startsWith('dt_')) {
+            continue;
+          }
+
+          try {
+            const colsResult = await pool.request()
+              .input('tableName', row.TABLE_NAME)
+              .input('tableSchema', row.TABLE_SCHEMA)
+              .query(`
+                SELECT 
+                  COUNT(*) as col_count,
+                  MAX(CASE WHEN DATA_TYPE IN ('datetime', 'datetime2', 'date', 'smalldatetime', 'datetimeoffset') 
+                      THEN COLUMN_NAME END) as ts_col
+                FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_NAME = @tableName AND TABLE_SCHEMA = @tableSchema
+              `);
+
+            const colInfo = colsResult.recordset[0];
+
+            tables.push({
+              name: row.TABLE_NAME,
+              schema: row.TABLE_SCHEMA,
+              rows: row.estimated_rows || 0,
+              columns_count: parseInt(colInfo?.col_count) || 0,
+              has_timestamp: !!colInfo?.ts_col,
+              timestamp_column: colInfo?.ts_col || undefined,
+            });
+          } catch (err: any) {
+            console.warn(`[Tables API] Skipping table ${row.TABLE_NAME}:`, err.message);
+          }
+        }
+
+        await pool.close();
+        return { tables };
+      }
+
+      case 'oracle': {
+        // Oracle requires oracledb - discovery handled by worker
+        // Return empty to trigger worker-based discovery
+        return { tables: [], error: 'Oracle inline discovery not supported. Use worker.' };
+      }
+
+      default:
+        return { tables: [], error: `Discovery not implemented for ${service}` };
+    }
+  } catch (error: any) {
+    console.error(`[Tables API] Discovery error for ${service}:`, error.message);
+    return { tables: [], error: error.message };
+  }
+}
 
 // ============================================================================
 // GET — List discovered tables for a service
@@ -37,10 +304,10 @@ export async function GET(
     return NextResponse.json({ error: 'credentialId required' }, { status: 400 });
   }
 
-  // Build query - if userId provided, verify ownership
+  // Get credential
   let query = supabaseAdmin
     .from('user_credentials')
-    .select('id, user_id, metadata, updated_at')
+    .select('id, user_id, metadata, encrypted_data, updated_at')
     .eq('id', credentialId)
     .eq('service_type', service);
 
@@ -55,25 +322,69 @@ export async function GET(
   }
 
   const metadata = credential.metadata as Record<string, any> || {};
-  const tables = metadata.tables || [];
+  let tables = metadata.tables || [];
   const selectedTables = metadata.selected_tables || [];
   const syncConfig = metadata.sync_config || {};
-  const discoveredAt = metadata.discovered_at;
-  const status = metadata.status;
+  let discoveredAt = metadata.discovered_at;
 
-  // Discovery not yet complete
+  // ✅ If no tables discovered yet, do inline discovery NOW
   if (!discoveredAt || tables.length === 0) {
+    console.log(`[Tables API] No tables cached for ${service}, running inline discovery...`);
+    
+    try {
+      const credentials = decryptCredentials(credential.encrypted_data);
+      const result = await discoverTablesInline(service, credentials);
+      
+      tables = result.tables;
+      discoveredAt = new Date().toISOString();
+
+      // Update metadata with discovered tables
+      const updatedMetadata = {
+        ...metadata,
+        tables,
+        discovered_at: discoveredAt,
+        status: tables.length > 0 ? 'discovery_complete' : 'no_tables',
+      };
+
+      await supabaseAdmin
+        .from('user_credentials')
+        .update({ 
+          metadata: updatedMetadata, 
+          updated_at: new Date().toISOString() 
+        })
+        .eq('id', credentialId);
+
+      console.log(`[Tables API] Inline discovery complete: ${tables.length} tables found`);
+
+    } catch (discErr: any) {
+      console.error(`[Tables API] Inline discovery failed:`, discErr.message);
+      // Return no_tables status so frontend stops polling
+      return NextResponse.json({
+        credentialId: credential.id,
+        status: 'no_tables',
+        tables: [],
+        selectedTables: [],
+        error: discErr.message,
+        message: 'Could not discover tables. Check your connection settings.',
+      });
+    }
+  }
+
+  // ✅ Discovery completed but no tables found
+  if (tables.length === 0) {
     return NextResponse.json({
       credentialId: credential.id,
-      status: status || 'discovering',
+      status: 'no_tables',
       tables: [],
       selectedTables: [],
       syncConfig: {},
-      discoveredAt: null,
-      message: 'Discovery in progress. Tables will be available shortly.',
+      discoveredAt,
+      totalTables: 0,
+      message: 'No tables found in this database.',
     });
   }
 
+  // ✅ Discovery complete with tables
   return NextResponse.json({
     credentialId: credential.id,
     status: 'ready',
@@ -114,7 +425,6 @@ export async function PUT(
     return NextResponse.json({ error: 'credentialId and selectedTables[] required' }, { status: 400 });
   }
 
-  // Validate limits
   const MAX_TABLES = 20;
   const MAX_ROWS_PER_TABLE = 500;
 
@@ -162,7 +472,7 @@ export async function PUT(
     .update({ metadata: updatedMetadata, updated_at: new Date().toISOString() })
     .eq('id', credentialId);
 
-  // Trigger selective sync
+  // Trigger selective sync (non-blocking)
   try {
     const queueName = `${service}-polling`;
     const queue = new Queue(queueName, { connection: getRedisConnection() });

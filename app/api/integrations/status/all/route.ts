@@ -2,6 +2,8 @@
 /**
  * Estado de TODAS las integraciones
  * 
+ * v2.0: Alineación de 'meta' (antes 'facebook') con IntegrationRegistry
+ * 
  * Lee de DOS tablas:
  * - api_connections → OAuth services (8)
  * - user_credentials → Credential services (6 databases)
@@ -21,11 +23,12 @@ const supabase = createClient(
 // ============================================================================
 
 // OAuth services - api_connections
+// ✅ Cambiado 'facebook' → 'meta' para alinear con IntegrationRegistry
 const OAUTH_SERVICES = [
   'shopify',
   'calendar',
   'outlook',
-  'facebook',
+  'meta',  // ✅ Cambiado de 'facebook'
   'gmail',
   'drive',
   'notion',
@@ -54,7 +57,7 @@ interface IntegrationStatusResponse {
   expiresAt: string | null;
   error?: string | null;
   credentialType?: string;
-  credentialId?: string;  // ✨ NEW: For databases - enables table selector
+  credentialId?: string;  // For databases - enables table selector
 }
 
 // ============================================================================
@@ -86,11 +89,24 @@ export async function GET(request: Request) {
     // ================================================================
     // 1. FETCH OAUTH SERVICES from api_connections
     // ================================================================
+    
+    // ✅ Mapeo para buscar en DB: la DB puede tener 'facebook' pero devolvemos 'meta'
+    const DB_TO_API_MAP: Record<string, string> = {
+      'facebook': 'meta',  // DB tiene 'facebook', API devuelve 'meta'
+    };
+    
+    const API_TO_DB_MAP: Record<string, string> = {
+      'meta': 'facebook',  // Para buscar en DB
+    };
+    
+    // Construir lista de service_types para buscar en DB
+    const dbServiceTypes = OAUTH_SERVICES.map(s => API_TO_DB_MAP[s] || s);
+    
     const { data: oauthConnections, error: oauthError } = await supabase
       .from('api_connections')
       .select('*')
       .eq('user_id', userId)
-      .in('service_type', OAUTH_SERVICES);
+      .in('service_type', dbServiceTypes);
 
     if (oauthError) {
       console.error('[Status All] Error fetching OAuth connections:', oauthError);
@@ -98,7 +114,10 @@ export async function GET(request: Request) {
 
     // Procesar OAuth connections
     for (const conn of oauthConnections || []) {
-      const serviceType = conn.service_type;
+      let serviceType = conn.service_type;
+      
+      // ✅ Mapear de DB a API (facebook → meta)
+      serviceType = DB_TO_API_MAP[serviceType] || serviceType;
       
       if (!OAUTH_SERVICES.includes(serviceType)) continue;
 
@@ -143,7 +162,7 @@ export async function GET(request: Request) {
         lastUsed: cred.updated_at ? new Date(cred.updated_at).toISOString() : null,
         expiresAt: null, // Las credenciales no expiran
         credentialType: cred.credential_type,
-        credentialId: cred.id,  // ✨ NEW: Include credential ID for table selector
+        credentialId: cred.id,  // Include credential ID for table selector
       };
     }
 

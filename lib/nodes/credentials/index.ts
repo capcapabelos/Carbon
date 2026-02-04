@@ -1,6 +1,6 @@
 // lib/nodes/credentials/index.ts
 // Punto de entrada del sistema de credenciales
-// 🔥 v12.0: +Microsoft (SharePoint, SQL, Teams, To Do), +n8n
+// 🔥 v14.0: +MySQL, +AWS (IAM & AssumeRole)
 
 // ============================================================================
 // TYPES
@@ -440,7 +440,7 @@ export {
 } from './npm';
 
 // ============================================================================
-// 🆕 N8N
+// N8N
 // ============================================================================
 export { 
   N8nApi, 
@@ -561,7 +561,7 @@ export {
 } from './outlook';
 
 // ============================================================================
-// 🆕 MICROSOFT SHAREPOINT
+// MICROSOFT SHAREPOINT
 // ============================================================================
 export { 
   MicrosoftSharePointOAuth2Api, 
@@ -574,7 +574,7 @@ export {
 } from './microsoft-sharepoint';
 
 // ============================================================================
-// 🆕 MICROSOFT SQL
+// MICROSOFT SQL
 // ============================================================================
 export { 
   MicrosoftSqlCredentials, 
@@ -587,7 +587,7 @@ export {
 } from './microsoft-sql';
 
 // ============================================================================
-// 🆕 MICROSOFT TEAMS
+// MICROSOFT TEAMS
 // ============================================================================
 export { 
   MicrosoftTeamsOAuth2Api, 
@@ -600,7 +600,7 @@ export {
 } from './microsoft-teams';
 
 // ============================================================================
-// 🆕 MICROSOFT TO DO
+// MICROSOFT TO DO
 // ============================================================================
 export { 
   MicrosoftToDoOAuth2Api, 
@@ -611,3 +611,33 @@ export {
   microsoftToDoAuthValueMap,
   type MicrosoftToDoCredentialType 
 } from './microsoft-todo';
+
+// ============================================================================
+// 🆕 MYSQL
+// ============================================================================
+export { 
+  MySql, 
+  mySqlCredentials 
+} from './mysql/MySql.credentials';
+export { 
+  mysqlCredentials, 
+  mysqlAuthValueMap,
+  type MySqlCredentialType 
+} from './mysql';
+
+// ============================================================================
+// 🆕 AWS
+// ============================================================================
+export { 
+  Aws, 
+  awsCredentials 
+} from './aws/Aws.credentials';
+export { 
+  AwsAssumeRole, 
+  awsAssumeRoleCredentials 
+} from './aws/AwsAssumeRole.credentials';
+export { 
+  awsAllCredentials, 
+  awsAuthValueMap,
+  type AwsCredentialType 
+} from './aws';

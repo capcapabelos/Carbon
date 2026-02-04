@@ -1,7 +1,7 @@
 // lib/helper/credentials.ts
 // Helper centralizado para obtener credenciales del usuario desde la DB
 // Usado por los API handlers del orquestador
-// 🔥 v12.0: +Microsoft (SharePoint, SQL, Teams, To Do), +n8n
+// 🔥 v14.0: +MySQL, +AWS (IAM & AssumeRole)
 
 import { createClient } from '@supabase/supabase-js';
 
@@ -96,7 +96,7 @@ export interface UserCredentials {
   // NPM specific
   registryUrl?: string;
   
-  // 🆕 n8n specific
+  // n8n specific
   baseUrl?: string;
   
   // Microsoft common fields
@@ -121,7 +121,7 @@ export interface UserCredentials {
   useShared?: boolean;
   userPrincipalName?: string;
   
-  // 🆕 Microsoft SQL specific
+  // Microsoft SQL specific
   server?: string;
   // database already defined
   // user already defined
@@ -132,8 +132,39 @@ export interface UserCredentials {
   requestTimeout?: number;
   tdsVersion?: string;
   
-  // 🆕 Microsoft Teams specific
+  // Microsoft Teams specific
   enabledScopes?: string;
+  
+  // 🆕 MySQL specific
+  // host already defined
+  // port already defined
+  // database already defined
+  // user already defined
+  // password already defined
+  caCertificate?: string;
+  clientPrivateKey?: string;
+  clientCertificate?: string;
+  
+  // 🆕 AWS specific
+  accessKeyId?: string;
+  secretAccessKey?: string;
+  sessionToken?: string;
+  temporaryCredentials?: boolean;
+  roleArn?: string;
+  externalId?: string;
+  roleSessionName?: string;
+  stsAccessKeyId?: string;
+  stsSecretAccessKey?: string;
+  stsSessionToken?: string;
+  useSystemCredentialsForRole?: boolean;
+  // Custom endpoints
+  dynamoDbEndpoint?: string;
+  s3Endpoint?: string;
+  sesEndpoint?: string;
+  snsEndpoint?: string;
+  sqsEndpoint?: string;
+  lambdaEndpoint?: string;
+  stsEndpoint?: string;
   
   // Catch-all for any other fields
   [key: string]: any;
@@ -535,7 +566,7 @@ export async function getNpmCredentials(
 }
 
 // ============================================================================
-// 🆕 N8N
+// N8N
 // ============================================================================
 
 /**
@@ -646,7 +677,7 @@ export async function getMicrosoftOutlookCredentials(
 }
 
 // ============================================================================
-// 🆕 MICROSOFT SHAREPOINT
+// MICROSOFT SHAREPOINT
 // ============================================================================
 
 /**
@@ -659,7 +690,7 @@ export async function getMicrosoftSharePointCredentials(
 }
 
 // ============================================================================
-// 🆕 MICROSOFT SQL
+// MICROSOFT SQL
 // ============================================================================
 
 /**
@@ -672,7 +703,7 @@ export async function getMicrosoftSqlCredentials(
 }
 
 // ============================================================================
-// 🆕 MICROSOFT TEAMS
+// MICROSOFT TEAMS
 // ============================================================================
 
 /**
@@ -685,7 +716,7 @@ export async function getMicrosoftTeamsCredentials(
 }
 
 // ============================================================================
-// 🆕 MICROSOFT TO DO
+// MICROSOFT TO DO
 // ============================================================================
 
 /**
@@ -695,4 +726,37 @@ export async function getMicrosoftToDoCredentials(
   userId: string
 ): Promise<UserCredentials | null> {
   return getUserCredentials(userId, 'todo', 'microsoftToDoOAuth2Api');
+}
+
+// ============================================================================
+// 🆕 MYSQL
+// ============================================================================
+
+/**
+ * Obtiene credenciales de MySQL
+ */
+export async function getMySqlCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'mysql', 'mySql');
+}
+
+// ============================================================================
+// 🆕 AWS
+// ============================================================================
+
+/**
+ * Obtiene credenciales de AWS
+ * @param type - 'iam' para IAM credentials (Access Key ID + Secret),
+ *               'assumeRole' para Assume Role via STS
+ */
+export async function getAwsCredentials(
+  userId: string,
+  type: 'iam' | 'assumeRole' = 'iam'
+): Promise<UserCredentials | null> {
+  const credentialTypeMap = {
+    iam: 'aws',
+    assumeRole: 'awsAssumeRole',
+  };
+  return getUserCredentials(userId, 'aws', credentialTypeMap[type]);
 }

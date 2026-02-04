@@ -2,6 +2,8 @@
 /**
  * Hook para obtener el estado de TODAS las integraciones
  * 
+ * v2.0: Alineación de 'meta' (antes 'facebook') con IntegrationRegistry
+ * 
  * Lee del endpoint /api/integrations/status/all que consulta:
  * - api_connections → OAuth services (8)
  * - user_credentials → Credential services (6 databases)
@@ -23,7 +25,7 @@ export interface IntegrationStatus {
   isLoading: boolean;
   error?: string | null;
   credentialType?: string;
-  credentialId?: string;  // ✨ NEW: For databases - enables table selector
+  credentialId?: string;  // For databases - enables table selector
 }
 
 interface APIStatusResponse {
@@ -32,7 +34,7 @@ interface APIStatusResponse {
   expiresAt: string | null;
   error?: string;
   credentialType?: string;
-  credentialId?: string;  // ✨ NEW
+  credentialId?: string;
 }
 
 // ============================================================================
@@ -40,7 +42,8 @@ interface APIStatusResponse {
 // ============================================================================
 
 // OAuth services (api_connections) - 8 nativas
-const OAUTH_SERVICES = ['gmail', 'shopify', 'notion', 'facebook', 'drive', 'outlook', 'calendar', 'slack'] as const;
+// ✅ Cambiado 'facebook' → 'meta' para alinear con IntegrationRegistry
+const OAUTH_SERVICES = ['gmail', 'shopify', 'notion', 'meta', 'drive', 'outlook', 'calendar', 'slack'] as const;
 
 // Credential services (user_credentials) - 6 databases
 const CREDENTIAL_SERVICES = ['oracle', 'mysql', 'postgresql', 'supabase', 'sqlserver', 'dynamodb'] as const;
@@ -66,7 +69,7 @@ export function useIntegrationStatus(userId: string | null | undefined) {
   const [gmail, setGmail] = useState<IntegrationStatus>(createDefaultStatus());
   const [shopify, setShopify] = useState<IntegrationStatus>(createDefaultStatus());
   const [notion, setNotion] = useState<IntegrationStatus>(createDefaultStatus());
-  const [facebook, setFacebook] = useState<IntegrationStatus>(createDefaultStatus());
+  const [meta, setMeta] = useState<IntegrationStatus>(createDefaultStatus());  // ✅ Renombrado de 'facebook'
   const [drive, setDrive] = useState<IntegrationStatus>(createDefaultStatus());
   const [microsoft, setMicrosoft] = useState<IntegrationStatus>(createDefaultStatus());
   const [calendar, setCalendar] = useState<IntegrationStatus>(createDefaultStatus());
@@ -84,11 +87,12 @@ export function useIntegrationStatus(userId: string | null | undefined) {
   const [isLoading, setIsLoading] = useState(true);
 
   // Mapping de setters
+  // ✅ Cambiado 'facebook' → 'meta'
   const setterMap: Record<string, React.Dispatch<React.SetStateAction<IntegrationStatus>>> = {
     gmail: setGmail,
     shopify: setShopify,
     notion: setNotion,
-    facebook: setFacebook,
+    meta: setMeta,  // ✅ Cambiado
     drive: setDrive,
     outlook: setMicrosoft,  // API devuelve 'outlook', mapeamos a 'microsoft'
     calendar: setCalendar,
@@ -147,7 +151,7 @@ export function useIntegrationStatus(userId: string | null | undefined) {
             expiresAt: status.expiresAt ? new Date(status.expiresAt) : null,
             error: status.error || null,
             credentialType: status.credentialType,
-            credentialId: status.credentialId,  // ✨ NEW: Pass through credentialId
+            credentialId: status.credentialId,
             isLoading: false,
           });
         }
@@ -173,8 +177,9 @@ export function useIntegrationStatus(userId: string | null | undefined) {
   }, [userId, refreshCount]);
 
   // Stats
+  // ✅ Cambiado 'facebook' → 'meta'
   const stats = useMemo(() => {
-    const oauthStates = [gmail, shopify, notion, facebook, drive, microsoft, calendar, slack];
+    const oauthStates = [gmail, shopify, notion, meta, drive, microsoft, calendar, slack];
     const dbStates = [oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb];
     
     const oauthConnected = oauthStates.filter(s => s.connected === 'connected').length;
@@ -187,28 +192,29 @@ export function useIntegrationStatus(userId: string | null | undefined) {
       oauthTotal: OAUTH_SERVICES.length,
       databasesTotal: CREDENTIAL_SERVICES.length,
     };
-  }, [gmail, shopify, notion, facebook, drive, microsoft, calendar, slack, 
+  }, [gmail, shopify, notion, meta, drive, microsoft, calendar, slack, 
       oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb]);
 
   // Helper functions
+  // ✅ Cambiado 'facebook' → 'meta'
   const isConnected = useCallback((service: string): boolean => {
     const statusMap: Record<string, IntegrationStatus> = {
-      gmail, shopify, notion, facebook, drive, 
+      gmail, shopify, notion, meta, drive, 
       outlook: microsoft, microsoft, calendar, slack,
       oracle, mysql, postgresql, supabase: supabaseDb, sqlserver, dynamodb,
     };
     return statusMap[service]?.connected === 'connected';
-  }, [gmail, shopify, notion, facebook, drive, microsoft, calendar, slack,
+  }, [gmail, shopify, notion, meta, drive, microsoft, calendar, slack,
       oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb]);
 
   const getStatus = useCallback((service: string): IntegrationStatus => {
     const statusMap: Record<string, IntegrationStatus> = {
-      gmail, shopify, notion, facebook, drive, 
+      gmail, shopify, notion, meta, drive, 
       outlook: microsoft, microsoft, calendar, slack,
       oracle, mysql, postgresql, supabase: supabaseDb, sqlserver, dynamodb,
     };
     return statusMap[service] || createDefaultStatus(false);
-  }, [gmail, shopify, notion, facebook, drive, microsoft, calendar, slack,
+  }, [gmail, shopify, notion, meta, drive, microsoft, calendar, slack,
       oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb]);
 
   return {
@@ -216,7 +222,7 @@ export function useIntegrationStatus(userId: string | null | undefined) {
     gmail,
     shopify,
     notion,
-    facebook,
+    meta,  // ✅ Cambiado de 'facebook'
     drive,
     microsoft,
     calendar,

@@ -1,6 +1,6 @@
 // lib/nodes/credentials/testers/index.ts
 // Registry central de testers de credenciales
-// 🔥 v13.0: +Microsoft (SharePoint, SQL, Teams, To Do), +n8n
+// 🔥 v14.0: +MySQL, +AWS
 
 import type { CredentialTester, TestResult } from './base';
 
@@ -43,13 +43,16 @@ import { excelTester } from './excel.tester';
 import { graphSecurityTester } from './graphSecurity.tester';
 import { onedriveTester } from './onedrive.tester';
 import { outlookTester } from './outlook.tester';
-// 🆕 Microsoft testers v13
+// Microsoft testers v13
 import { microsoftSharePointTester } from './microsoftSharePoint.tester';
 import { microsoftSqlTester } from './microsoftSql.tester';
 import { microsoftTeamsTester } from './microsoftTeams.tester';
 import { microsoftToDoTester } from './microsoftToDo.tester';
-// 🆕 n8n tester v13
+// n8n tester v13
 import { n8nTester } from './n8n.tester';
+// 🆕 MySQL & AWS testers v14
+import { mysqlTester } from './mysql.tester';
+import { awsTester } from './aws.tester';
 
 // ============================================================================
 // REGISTRY
@@ -94,13 +97,16 @@ const testers: CredentialTester[] = [
   graphSecurityTester,
   onedriveTester,
   outlookTester,
-  // 🆕 Microsoft testers v13
+  // Microsoft testers v13
   microsoftSharePointTester,
   microsoftSqlTester,
   microsoftTeamsTester,
   microsoftToDoTester,
-  // 🆕 n8n tester v13
+  // n8n tester v13
   n8nTester,
+  // 🆕 MySQL & AWS testers v14
+  mysqlTester,
+  awsTester,
 ];
 
 const testersByService: Map<string, CredentialTester> = new Map(
@@ -378,7 +384,7 @@ const serviceAliases: Record<string, string> = {
   'n8n-nodes-base.microsoftoutlook': 'outlook',
   'n8n-nodes-base.microsoftoutlooktrigger': 'outlook',
   
-  // 🆕 Microsoft SharePoint
+  // Microsoft SharePoint
   'microsoftsharepoint': 'microsoftsharepoint',
   'sharepoint': 'microsoftsharepoint',
   'microsoftsharepointoauth2api': 'microsoftsharepoint',
@@ -386,14 +392,14 @@ const serviceAliases: Record<string, string> = {
   'spo': 'microsoftsharepoint',
   'n8n-nodes-base.microsoftsharepoint': 'microsoftsharepoint',
   
-  // 🆕 Microsoft SQL
+  // Microsoft SQL
   'microsoftsql': 'microsoftsql',
   'mssql': 'microsoftsql',
   'sqlserver': 'microsoftsql',
   'microsoftsqlserver': 'microsoftsql',
   'n8n-nodes-base.microsoftsql': 'microsoftsql',
   
-  // 🆕 Microsoft Teams
+  // Microsoft Teams
   'microsoftteams': 'microsoftteams',
   'teams': 'microsoftteams',
   'microsoftteamsoauth2api': 'microsoftteams',
@@ -401,17 +407,71 @@ const serviceAliases: Record<string, string> = {
   'n8n-nodes-base.microsoftteams': 'microsoftteams',
   'n8n-nodes-base.microsoftteamstrigger': 'microsoftteams',
   
-  // 🆕 Microsoft To Do
+  // Microsoft To Do
   'microsofttodo': 'microsofttodo',
   'todo': 'microsofttodo',
   'microsofttodooauth2api': 'microsofttodo',
   'mstodo': 'microsofttodo',
   'n8n-nodes-base.microsofttodo': 'microsofttodo',
   
-  // 🆕 n8n
+  // n8n
   'n8n': 'n8n',
   'n8napi': 'n8n',
   'n8n-nodes-base.n8n': 'n8n',
+  
+  // 🆕 MySQL
+  'mysql': 'mysql',
+  'mysqlapi': 'mysql',
+  'mysqlcredentials': 'mysql',
+  'n8n-nodes-base.mysql': 'mysql',
+  'mariadb': 'mysql', // Compatible
+  
+  // 🆕 AWS
+  'aws': 'aws',
+  'awsapi': 'aws',
+  'awsiam': 'aws',
+  'awsassumerole': 'aws',
+  'amazonwebservices': 'aws',
+  // DynamoDB
+  'dynamodb': 'aws',
+  'awsdynamodb': 'aws',
+  'n8n-nodes-base.awsdynamodb': 'aws',
+  // S3
+  's3': 'aws',
+  'awss3': 'aws',
+  'n8n-nodes-base.awss3': 'aws',
+  // Lambda
+  'lambda': 'aws',
+  'awslambda': 'aws',
+  'n8n-nodes-base.awslambda': 'aws',
+  // SQS
+  'sqs': 'aws',
+  'awssqs': 'aws',
+  'n8n-nodes-base.awssqs': 'aws',
+  // SNS
+  'sns': 'aws',
+  'awssns': 'aws',
+  'n8n-nodes-base.awssns': 'aws',
+  // SES
+  'ses': 'aws',
+  'awsses': 'aws',
+  'n8n-nodes-base.awsses': 'aws',
+  // Rekognition
+  'rekognition': 'aws',
+  'awsrekognition': 'aws',
+  'n8n-nodes-base.awsrekognition': 'aws',
+  // Textract
+  'textract': 'aws',
+  'awstextract': 'aws',
+  'n8n-nodes-base.awstextract': 'aws',
+  // Transcribe
+  'transcribe': 'aws',
+  'awstranscribe': 'aws',
+  'n8n-nodes-base.awstranscribe': 'aws',
+  // Comprehend
+  'comprehend': 'aws',
+  'awscomprehend': 'aws',
+  'n8n-nodes-base.awscomprehend': 'aws',
 };
 
 // ============================================================================
@@ -502,10 +562,13 @@ export { excelTester } from './excel.tester';
 export { graphSecurityTester } from './graphSecurity.tester';
 export { onedriveTester } from './onedrive.tester';
 export { outlookTester } from './outlook.tester';
-// 🆕 Microsoft testers v13
+// Microsoft testers v13
 export { microsoftSharePointTester } from './microsoftSharePoint.tester';
 export { microsoftSqlTester } from './microsoftSql.tester';
 export { microsoftTeamsTester } from './microsoftTeams.tester';
 export { microsoftToDoTester } from './microsoftToDo.tester';
-// 🆕 n8n tester v13
+// n8n tester v13
 export { n8nTester } from './n8n.tester';
+// 🆕 MySQL & AWS testers v14
+export { mysqlTester } from './mysql.tester';
+export { awsTester } from './aws.tester';

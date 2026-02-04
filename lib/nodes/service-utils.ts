@@ -73,7 +73,6 @@ export const SERVICE_ICON_MAP: Record<string, string> = {
   'supabase': '/logos/supabase.svg',
   'postgres': '/logos/postgres.svg',
   'postgresql': '/logos/postgres.svg',
-  'mysql': '/logos/mysql.svg',
   'mongodb': '/logos/mongodb.png',
   'redis': '/logos/redis.svg',
   'oracle': '/logos/oracle.svg',
@@ -82,6 +81,8 @@ export const SERVICE_ICON_MAP: Record<string, string> = {
   'neo4j': '/logos/neo4j.svg',
   'cassandra': '/logos/cassandra.svg',
   'elasticsearch': '/logos/elasticsearch.svg',
+  'mysql': '/logos/mysql.svg',
+  'dynamodb': '/logos/aws-dynamodb.svg',
   
   // E-Commerce
   'woocommerce': '/logos/woocommerce.svg',

@@ -1,16 +1,15 @@
 // components/dashboard/ui/ConnectionsSettings.tsx
 /**
- * COMPONENTE DE CONFIGURACIÓN DE CONEXIONES - v3.1
+ * COMPONENTE DE CONFIGURACIÓN DE CONEXIONES - v3.2
  * 
  * Gestiona la visibilidad y estado de todas las integraciones.
  * - OAuth services (Gmail, Slack, Microsoft...) → api_connections
  * - Credential services (Oracle, MySQL...) → user_credentials
  * 
- * Usa IntegrationRegistry para obtener metadata de integraciones.
- * Usa useIntegrationStatus que lee de /api/integrations/status/all
- * 
- * NEW v3.1: Después de conectar DBs, muestra TableSelectorModal para
- * que el usuario elija qué tablas debe aprender el sistema.
+ * v3.2:
+ * - Filtrado de campos: solo muestra campos básicos (sin displayOptions.show)
+ * - Los campos avanzados (SSL, SSH, Custom Endpoints) se ocultan
+ * - El objetivo es conectar para "aprender tablas", no ejecutar queries complejas
  */
 
 'use client';
@@ -27,9 +26,16 @@ import {
   IntegrationDefinition,
   IntegrationCategory 
 } from '@/app/dashboard/integraciones/lib/registry';
+import type { CredentialField } from '@/lib/nodes/credentials';
 
 // ✨ Import TableSelectorModal
 import TableSelectorModal from '@/components/dashboard/modals/TableSelectorModal';
+
+// ✨ Diagnostic System - Generative UI for connection errors
+import DiagnosticBadge, {
+  generateBadgeFromError,
+  generatePreConnectionWarning,
+} from '@/components/dashboard/modals/Diagnosticbadge';
 
 // ============================================================================
 // TYPES
@@ -49,6 +55,60 @@ interface TableSelectorState {
 }
 
 // ============================================================================
+// FIELD FILTERING UTILITIES
+// ============================================================================
+
+/**
+ * Filtra campos para mostrar solo los básicos en el contexto de integraciones.
+ * 
+ * Reglas:
+ * 1. Excluir campos con displayOptions.show (son condicionales/avanzados)
+ * 2. Excluir campos booleanos que actúan como toggles para campos avanzados
+ * 3. Solo mostrar campos esenciales para una conexión básica
+ */
+function getBasicCredentialFields(fields: CredentialField[]): CredentialField[] {
+  // Identificar qué campos booleanos controlan otros campos (son toggles)
+  const toggleFieldNames = new Set<string>();
+  
+  for (const field of fields) {
+    if (field.displayOptions?.show) {
+      // Este campo depende de otros - encontrar de cuáles
+      for (const [parentFieldName] of Object.entries(field.displayOptions.show)) {
+        toggleFieldNames.add(parentFieldName);
+      }
+    }
+  }
+
+  return fields.filter(field => {
+    // 1. Excluir campos que dependen de otros (tienen displayOptions.show)
+    if (field.displayOptions?.show) {
+      return false;
+    }
+    
+    // 2. Excluir campos booleanos que son toggles para campos avanzados
+    if (field.type === 'boolean' && toggleFieldNames.has(field.name)) {
+      return false;
+    }
+    
+    // 3. Excluir campos específicos que son opcionales y avanzados
+    const advancedOptionalFields = [
+      // SQL Server
+      'domain', 'tls', 'allowUnauthorizedCerts', 'connectTimeout', 'requestTimeout', 'tdsVersion',
+      // MySQL
+      'connectTimeout',
+      // General
+      'customEndpoints', 'temporaryCredentials',
+    ];
+    
+    if (advancedOptionalFields.includes(field.name) && !field.required) {
+      return false;
+    }
+    
+    return true;
+  });
+}
+
+// ============================================================================
 // COMPONENT
 // ============================================================================
 
@@ -65,6 +125,12 @@ export default function ConnectionsSettings() {
   // ✨ Table selector modal state
   const [tableSelectorOpen, setTableSelectorOpen] = useState<TableSelectorState | null>(null);
   
+  // ✨ Track host values for pre-connection warnings
+  const [hostValues, setHostValues] = useState<Record<string, string>>({});
+  
+  // ✨ Local connection errors (for showing DiagnosticBadge immediately)
+  const [connectionErrors, setConnectionErrors] = useState<Record<string, string>>({});
+  
   const SHOPIFY_SHOP_URL = 'prueba-storely.myshopify.com';
 
   // Hook de status - ahora incluye TODOS los servicios (OAuth + Credentials)
@@ -75,7 +141,7 @@ export default function ConnectionsSettings() {
     // OAuth services
     gmail: statusData.gmail,
     shopify: statusData.shopify,
-    meta: statusData.facebook,
+    meta: statusData.meta,
     notion: statusData.notion,
     drive: statusData.drive,
     microsoft: statusData.microsoft,
@@ -143,6 +209,11 @@ export default function ConnectionsSettings() {
         [field]: value,
       },
     }));
+    
+    // ✨ Track host changes for pre-connection warnings
+    if (field === 'host' || field === 'server') {
+      setHostValues(prev => ({ ...prev, [integrationId]: value }));
+    }
   }, []);
 
   const handleDisconnect = useCallback((integration: IntegrationWithStatus) => {
@@ -236,23 +307,27 @@ export default function ConnectionsSettings() {
 
       // Para Credential services (polling type), enviamos userId + credenciales
       if (integration.type === 'polling') {
-        const credentialFields = IntegrationRegistry.getCredentialFields(integration.id);
+        const allCredentialFields = IntegrationRegistry.getCredentialFields(integration.id);
         const fields = setupFields[integration.id] || {};
         
-        // Validar campos requeridos
-        for (const field of credentialFields) {
-          if (field.required && !fields[field.name]) {
+        // ✨ Validar solo campos básicos requeridos
+        const basicFields = getBasicCredentialFields(allCredentialFields);
+        for (const field of basicFields) {
+          if (field.required && !fields[field.name] && field.default === undefined) {
             toast.error(`El campo "${field.displayName}" es requerido`);
             setIsReconnecting(null);
             return;
           }
         }
 
-        // Construir objeto de credenciales
-        const credentials: Record<string, string> = {};
-        for (const field of credentialFields) {
-          if (fields[field.name]) {
-            credentials[field.name] = fields[field.name];
+        // Construir objeto de credenciales solo con campos básicos
+        const credentials: Record<string, any> = {};
+        for (const field of basicFields) {
+          const userValue = fields[field.name];
+          if (userValue !== undefined && userValue !== '') {
+            credentials[field.name] = userValue;
+          } else if (field.default !== undefined) {
+            credentials[field.name] = field.default;
           }
         }
 
@@ -274,6 +349,12 @@ export default function ConnectionsSettings() {
           setActiveSetup(null);
           setSetupFields(prev => ({ ...prev, [integration.id]: {} }));
           
+          // ✨ Limpiar error local tras conexión exitosa
+          setConnectionErrors(prev => {
+            const { [integration.id]: _, ...rest } = prev;
+            return rest;
+          });
+          
           toast.success(`${integration.name} conectado ✓`, {
             description: 'Descubriendo tablas... Selecciona qué datos debe aprender el sistema.',
             duration: 4000,
@@ -293,7 +374,10 @@ export default function ConnectionsSettings() {
 
     } catch (error) {
       console.error("Connection Error:", error);
-      toast.error(error instanceof Error ? error.message : "Error al conectar");
+      const errorMessage = error instanceof Error ? error.message : "Error al conectar";
+      // ✨ Guardar error local para mostrar DiagnosticBadge
+      setConnectionErrors(prev => ({ ...prev, [integration.id]: errorMessage }));
+      toast.error(errorMessage);
     } finally {
       setIsReconnecting(null);
     }
@@ -332,30 +416,72 @@ export default function ConnectionsSettings() {
     if (integration.status === 'connected') return null;
     if (activeSetup !== integration.id) return null;
 
-    const fields = IntegrationRegistry.getCredentialFields(integration.id);
-    if (fields.length === 0) return null;
+    const allFields = IntegrationRegistry.getCredentialFields(integration.id);
+    
+    // ✨ FILTRAR: Solo mostrar campos básicos
+    const basicFields = getBasicCredentialFields(allFields);
+    
+    if (basicFields.length === 0) return null;
 
     return (
       <div className={styles.setupFields}>
-        {fields.map(field => (
-          <div key={field.name} className={styles.setupField}>
-            <label htmlFor={`${integration.id}-${field.name}`}>
-              {field.displayName}
-              {field.required && <span className={styles.required}>*</span>}
-            </label>
-            <input
-              id={`${integration.id}-${field.name}`}
-              type={field.type === 'string' && field.typeOptions?.password ? 'password' : 'text'}
-              placeholder={field.placeholder || ''}
-              value={setupFields[integration.id]?.[field.name] || ''}
-              onChange={(e) => handleSetupFieldChange(integration.id, field.name, e.target.value)}
-              className={styles.input}
-            />
-            {field.description && (
-              <small className={styles.fieldDescription}>{field.description}</small>
-            )}
-          </div>
-        ))}
+        {basicFields.map(field => {
+          const fieldValue = setupFields[integration.id]?.[field.name] || '';
+          
+          // Campo tipo options (select/dropdown)
+          if (field.type === 'options' && field.options) {
+            return (
+              <div key={field.name} className={styles.setupField}>
+                <label htmlFor={`${integration.id}-${field.name}`}>
+                  {field.displayName}
+                  {field.required && <span className={styles.required}>*</span>}
+                </label>
+                <select
+                  id={`${integration.id}-${field.name}`}
+                  value={fieldValue || field.default || ''}
+                  onChange={(e) => handleSetupFieldChange(integration.id, field.name, e.target.value)}
+                  className={styles.input}
+                >
+                  {field.options.map(opt => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.name}
+                    </option>
+                  ))}
+                </select>
+                {field.description && (
+                  <small className={styles.fieldDescription}>{field.description}</small>
+                )}
+              </div>
+            );
+          }
+          
+          // Campo string/number/password
+          return (
+            <div key={field.name} className={styles.setupField}>
+              <label htmlFor={`${integration.id}-${field.name}`}>
+                {field.displayName}
+                {field.required && <span className={styles.required}>*</span>}
+              </label>
+              <input
+                id={`${integration.id}-${field.name}`}
+                type={
+                  field.type === 'string' && field.typeOptions?.password 
+                    ? 'password' 
+                    : field.type === 'number'
+                      ? 'number'
+                      : 'text'
+                }
+                placeholder={field.placeholder || ''}
+                value={fieldValue}
+                onChange={(e) => handleSetupFieldChange(integration.id, field.name, e.target.value)}
+                className={styles.input}
+              />
+              {field.description && (
+                <small className={styles.fieldDescription}>{field.description}</small>
+              )}
+            </div>
+          );
+        })}
       </div>
     );
   };
@@ -364,6 +490,18 @@ export default function ConnectionsSettings() {
     const isConnecting = isReconnecting === integration.id;
     const needsSetup = integration.type === 'polling' && integration.status !== 'connected';
     const isDatabase = integration.category === 'database';
+    const isSetupActive = activeSetup === integration.id;
+
+    // ✨ Generate diagnostic badges
+    const currentHost = hostValues[integration.id] || setupFields[integration.id]?.host || setupFields[integration.id]?.server;
+    // Usar error local (connectionErrors) o error del estado (integration.lastError)
+    const currentError = connectionErrors[integration.id] || integration.lastError;
+    const errorBadge = currentError 
+      ? generateBadgeFromError(currentError, currentHost)
+      : null;
+    const preWarning = isSetupActive && currentHost
+      ? generatePreConnectionWarning(currentHost)
+      : null;
 
     return (
       <div
@@ -405,6 +543,22 @@ export default function ConnectionsSettings() {
         <p className={styles.connectionMeta}>
           {integration.description}
         </p>
+
+        {/* ✨ Pre-connection warning (shows while typing host for AWS/GCP/Azure) */}
+        {!integration.lastError && preWarning?.show && (
+          <div style={{ marginBottom: '12px' }}>
+            <DiagnosticBadge
+              type={preWarning.type}
+              message={preWarning.message}
+              context={{
+                service: integration.id,
+                serviceName: integration.name,
+                host: currentHost,
+              }}
+              showPreConnectionWarning={true}
+            />
+          </div>
+        )}
 
         {/* Credential fields (for polling integrations) */}
         {renderCredentialFields(integration)}
@@ -465,10 +619,32 @@ export default function ConnectionsSettings() {
           )}
         </div>
 
-        {/* Error */}
-        {integration.lastError && (
-          <p className={styles.errorText}>{integration.lastError}</p>
-        )}
+        {/* ✨ Error badge with diagnostic modal (replaces simple error text) */}
+        {errorBadge?.show ? (
+          <div style={{ marginTop: '12px' }}>
+            <DiagnosticBadge
+              type={errorBadge.type}
+              message={errorBadge.message}
+              context={{
+                service: integration.id,
+                serviceName: integration.name,
+                host: currentHost,
+                port: setupFields[integration.id]?.port ? Number(setupFields[integration.id].port) : undefined,
+                errorMessage: currentError || undefined,
+              }}
+              onRetry={() => {
+                // Limpiar error local antes de reintentar
+                setConnectionErrors(prev => {
+                  const { [integration.id]: _, ...rest } = prev;
+                  return rest;
+                });
+                handleConnect(integration);
+              }}
+            />
+          </div>
+        ) : currentError ? (
+          <p className={styles.errorText}>{currentError}</p>
+        ) : null}
       </div>
     );
   };

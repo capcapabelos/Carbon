@@ -4,11 +4,11 @@
  * 
  * Inicia TODOS los workers:
  * - Webhook Workers (Shopify, Slack, Gmail, Outlook, Meta)
- * - Polling Workers (Oracle, MySQL, PostgreSQL, Supabase, DynamoDB)
+ * - Polling Workers (Oracle, MySQL, PostgreSQL, SQL Server, Supabase, DynamoDB)
  * - Intelligence Workers (Opportunity, Orchestrator, Execution)
  * - System Workers (Persistence, Profile Sync)
  * 
- * v2.0: Añadido soporte para polling workers
+ * v2.1: Añadido SQL Server polling worker
  */
 
 import { Worker } from 'bullmq';
@@ -42,8 +42,8 @@ import {
   createMySQLPollingWorker,
   createPostgreSQLPollingWorker,
   createSupabasePollingWorker,
+  createSQLServerPollingWorker,
   createDynamoDBPollingWorker,
-  // createBoxPollingWorker,  // Coming soon
 } from '../lib/workers/polling';
 
 // ============================================================================
@@ -53,8 +53,6 @@ import {
   createPersistenceWorker,
   shutdownPersistenceWorker,
 } from '../lib/workers/persistence-worker';
-// FIX: startOpportunityWorker doesn't exist — use createOpportunityWorker
-// If your file exports a different name, adjust accordingly
 import {
   startDataIngestionWorker as createOpportunityWorker,
 } from '../lib/workers/opportunity-worker';
@@ -112,12 +110,13 @@ const CONFIG = {
   ENABLE_ORACLE_POLLING: process.env.ENABLE_ORACLE_POLLING === 'true',
   ENABLE_MYSQL_POLLING: process.env.ENABLE_MYSQL_POLLING === 'true',
   ENABLE_POSTGRESQL_POLLING: process.env.ENABLE_POSTGRESQL_POLLING === 'true',
+  ENABLE_SQLSERVER_POLLING: process.env.ENABLE_SQLSERVER_POLLING === 'true',
   ENABLE_SUPABASE_POLLING: process.env.ENABLE_SUPABASE_POLLING === 'true',
   ENABLE_DYNAMODB_POLLING: process.env.ENABLE_DYNAMODB_POLLING === 'true',
   
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
-  POLLING_SCHEDULER_CRON: process.env.POLLING_SCHEDULER_CRON || '* * * * *',  // Cada minuto
+  POLLING_SCHEDULER_CRON: process.env.POLLING_SCHEDULER_CRON || '* * * * *',
 };
 
 // ============================================================================
@@ -125,7 +124,7 @@ const CONFIG = {
 // ============================================================================
 
 const workers: Worker[] = [];
-const pollingWorkers: any[] = [];  // BasePollingWorker instances or BullMQ Workers
+const pollingWorkers: any[] = [];
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
 
@@ -181,7 +180,6 @@ async function startWorkers(): Promise<void> {
     
     if (CONFIG.ENABLE_ORACLE_POLLING) {
       workerLogger.info('Starting Oracle polling worker...');
-      // Oracle returns a BullMQ Worker directly (starts automatically)
       const oracleWorker = createOraclePollingWorker();
       pollingWorkers.push(oracleWorker);
     }
@@ -198,6 +196,13 @@ async function startWorkers(): Promise<void> {
       const pgWorker = createPostgreSQLPollingWorker();
       pgWorker.start();
       pollingWorkers.push(pgWorker);
+    }
+
+    if (CONFIG.ENABLE_SQLSERVER_POLLING) {
+      workerLogger.info('Starting SQL Server polling worker...');
+      const sqlserverWorker = createSQLServerPollingWorker();
+      sqlserverWorker.start();
+      pollingWorkers.push(sqlserverWorker);
     }
 
     if (CONFIG.ENABLE_SUPABASE_POLLING) {
@@ -238,7 +243,6 @@ async function startWorkers(): Promise<void> {
     workerLogger.info('Starting Data Ingestion worker (Palantir)...');
     workers.push(startDataIngestionWorker());
 
-    // FIX: was startOpportunityWorker (doesn't exist), now createOpportunityWorker
     workerLogger.info('Starting Opportunity Evaluator worker (The Brain)...');
     workers.push(createOpportunityWorker());
 
@@ -301,7 +305,6 @@ async function shutdown(): Promise<void> {
   workerLogger.info('Shutting down workers...');
 
   try {
-    // Clear intervals
     if (statusIntervalId) {
       clearInterval(statusIntervalId);
       statusIntervalId = null;
@@ -311,23 +314,18 @@ async function shutdown(): Promise<void> {
       metricsCollectionCleanup();
     }
 
-    // Stop polling scheduler
     stopPollingScheduler();
 
-    // Stop polling workers (handle both patterns)
     for (const worker of pollingWorkers) {
       if (typeof worker.stop === 'function') {
-        // BasePollingWorker pattern
         workerLogger.info({ service: worker.serviceType }, 'Stopping polling worker...');
         await worker.stop();
       } else if (typeof worker.close === 'function') {
-        // BullMQ Worker pattern (Oracle)
         workerLogger.info('Stopping BullMQ polling worker...');
         await worker.close();
       }
     }
 
-    // Stop webhook workers
     await Promise.all(
       workers.map(async (worker) => {
         workerLogger.info({ queue: worker.name }, 'Closing webhook worker...');
@@ -346,7 +344,6 @@ async function shutdown(): Promise<void> {
       })
     );
 
-    // Close queues
     await closeAllQueues();
     await closeAllPollingQueues();
     await closeRedisConnection();
@@ -381,7 +378,7 @@ process.on('SIGINT', async () => {
 // ============================================================================
 
 console.log('\n' + '='.repeat(60));
-console.log('🚀 Starting StorelyAI Worker Cluster v2.0');
+console.log('🚀 Starting StorelyAI Worker Cluster v2.1');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
@@ -389,6 +386,7 @@ console.log('\nPolling Workers (if enabled):');
 console.log(`   - Oracle:     ${CONFIG.ENABLE_ORACLE_POLLING ? '✅' : '❌'}`);
 console.log(`   - MySQL:      ${CONFIG.ENABLE_MYSQL_POLLING ? '✅' : '❌'}`);
 console.log(`   - PostgreSQL: ${CONFIG.ENABLE_POSTGRESQL_POLLING ? '✅' : '❌'}`);
+console.log(`   - SQL Server: ${CONFIG.ENABLE_SQLSERVER_POLLING ? '✅' : '❌'}`);
 console.log(`   - Supabase:   ${CONFIG.ENABLE_SUPABASE_POLLING ? '✅' : '❌'}`);
 console.log(`   - DynamoDB:   ${CONFIG.ENABLE_DYNAMODB_POLLING ? '✅' : '❌'}`);
 console.log('\nIntelligence:');

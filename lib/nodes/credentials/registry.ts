@@ -1,6 +1,6 @@
 // lib/nodes/credentials/registry.ts
 // Registry que carga credenciales automáticamente
-// 🔥 v12.1: +MySQL, +DynamoDB, +Microsoft (SharePoint, SQL, Teams, To Do), +n8n
+// 🔥 v14.0: +MySQL, +AWS (IAM & AssumeRole)
 
 import { credentialLoader, type CredentialField } from './loader';
 import type { ICredentialType } from './types';
@@ -74,8 +74,6 @@ import { Kafka } from './kafka/Kafka.credentials';
 // Oracle
 import { OracleDBApi } from './oracle/OracleDBApi.credentials';
 
-
-
 // Redis
 import { Redis } from './redis/Redis.credentials';
 
@@ -113,7 +111,7 @@ import { JwtAuth } from './webhook/JwtAuth.credentials';
 // NPM
 import { NpmApi } from './npm/NpmApi.credentials';
 
-// 🆕 n8n
+// n8n
 import { N8nApi } from './n8n/N8nApi.credentials';
 
 // Microsoft Base OAuth2
@@ -141,17 +139,24 @@ import { MicrosoftOneDriveOAuth2Api } from './onedrive/MicrosoftOneDriveOAuth2Ap
 // Microsoft Outlook
 import { MicrosoftOutlookOAuth2Api } from './outlook/MicrosoftOutlookOAuth2Api.credentials';
 
-// 🆕 Microsoft SharePoint
+// Microsoft SharePoint
 import { MicrosoftSharePointOAuth2Api } from './microsoft-sharepoint/MicrosoftSharePointOAuth2Api.credentials';
 
-// 🆕 Microsoft SQL
+// Microsoft SQL
 import { MicrosoftSqlCredentials } from './microsoft-sql/MicrosoftSql.credentials';
 
-// 🆕 Microsoft Teams
+// Microsoft Teams
 import { MicrosoftTeamsOAuth2Api } from './microsoft-teams/MicrosoftTeamsOAuth2Api.credentials';
 
-// 🆕 Microsoft To Do
+// Microsoft To Do
 import { MicrosoftToDoOAuth2Api } from './microsoft-todo/MicrosoftToDoOAuth2Api.credentials';
+
+// 🆕 MySQL
+import { MySql } from './mysql/MySql.credentials';
+
+// 🆕 AWS
+import { Aws } from './aws/Aws.credentials';
+import { AwsAssumeRole } from './aws/AwsAssumeRole.credentials';
 
 // ============================================================================
 // REGISTRO AUTOMÁTICO
@@ -225,13 +230,14 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   // Oracle
   new OracleDBApi(),
   
-
-  
   // Redis
   new Redis(),
   
   // Postgres
   new PostgresCredentials(),
+  
+  // 🆕 MySQL
+  new MySql(),
   
   // Slack
   new SlackApi(),
@@ -253,6 +259,7 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   // WooCommerce
   new WooCommerceApi(),
   
+  
   // Google BigQuery
   new GoogleBigQueryOAuth2Api(),
   
@@ -264,7 +271,7 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   // NPM
   new NpmApi(),
   
-  // 🆕 n8n
+  // n8n
   new N8nApi(),
   
   // Microsoft Base OAuth2 (base para todos los demás)
@@ -292,17 +299,21 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   // Microsoft Outlook
   new MicrosoftOutlookOAuth2Api(),
   
-  // 🆕 Microsoft SharePoint
+  // Microsoft SharePoint
   new MicrosoftSharePointOAuth2Api(),
   
-  // 🆕 Microsoft SQL
+  // Microsoft SQL
   new MicrosoftSqlCredentials(),
   
-  // 🆕 Microsoft Teams
+  // Microsoft Teams
   new MicrosoftTeamsOAuth2Api(),
   
-  // 🆕 Microsoft To Do
+  // Microsoft To Do
   new MicrosoftToDoOAuth2Api(),
+  
+  // 🆕 AWS (2 tipos)
+  new Aws(),
+  new AwsAssumeRole(),
 ];
 
 credentialLoader.registerMany(ALL_CREDENTIALS);

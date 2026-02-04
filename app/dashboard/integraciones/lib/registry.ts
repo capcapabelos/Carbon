@@ -1,12 +1,14 @@
 // app/dashboard/integraciones/lib/registry.ts
 /**
- * Integrations Registry - CLEAN VERSION
+ * Integrations Registry - v4.0
  * 
  * Solo incluye:
  * - 8 integraciones OAuth nativas (Gmail, Slack, Microsoft, Calendar, Drive, Shopify, Meta, Notion)
  * - 6 bases de datos con worker implementado (Oracle, MySQL, PostgreSQL, Supabase, SQL Server, DynamoDB)
  * 
  * Consume CredentialRegistry para campos dinámicos de credenciales.
+ * 
+ * 🔥 v4.0: Corregido credentialType para MySQL, PostgreSQL, DynamoDB
  */
 
 import { CredentialRegistry } from '@/lib/nodes/credentials/registry';
@@ -180,7 +182,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     logo: '/logos/oracle.svg',
     category: 'database',
     type: 'polling',
-    credentialType: 'oracleDBApi',
+    credentialType: 'oracleDb',  // 🔥 Debe coincidir con CredentialRegistry
     connectPath: '/api/integrations/oracle/connect',
     queueName: 'oracle-polling',
     requiresSetup: true,
@@ -192,7 +194,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     logo: '/logos/mysql.svg',
     category: 'database',
     type: 'polling',
-    credentialType: 'mysqlApi',
+    credentialType: 'mySql',  // 🔥 Corregido: era 'mysqlApi'
     connectPath: '/api/integrations/mysql/connect',
     queueName: 'mysql-polling',
     requiresSetup: true,
@@ -201,10 +203,10 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     id: 'postgresql',
     name: 'PostgreSQL',
     description: 'Conecta tu base de datos PostgreSQL.',
-    logo: '/logos/postgresql.svg',
+    logo: '/logos/postgres.svg',
     category: 'database',
     type: 'polling',
-    credentialType: 'postgresApi',
+    credentialType: 'postgres',  // 🔥 Corregido: era 'postgresApi'
     connectPath: '/api/integrations/postgresql/connect',
     queueName: 'postgresql-polling',
     requiresSetup: true,
@@ -228,7 +230,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     logo: '/logos/mssql.svg',
     category: 'database',
     type: 'polling',
-    credentialType: 'microsoftSqlApi',
+    credentialType: 'microsoftSql',  // 🔥 Debe coincidir con CredentialRegistry
     connectPath: '/api/integrations/sqlserver/connect',
     queueName: 'sqlserver-polling',
     requiresSetup: true,
@@ -237,10 +239,10 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     id: 'dynamodb',
     name: 'Amazon DynamoDB',
     description: 'Base de datos NoSQL de AWS.',
-    logo: '/logos/dynamo.svg',
+    logo: '/logos/aws-dynamodb.svg',
     category: 'database',
     type: 'polling',
-    credentialType: 'dynamoDBApi',
+    credentialType: 'aws',  // 🔥 Corregido: era 'dynamoDBApi'
     connectPath: '/api/integrations/dynamodb/connect',
     queueName: 'dynamodb-polling',
     requiresSetup: true,
@@ -285,12 +287,33 @@ class IntegrationRegistryClass {
   }
 
   /**
-   * Obtiene los campos de credenciales desde CredentialRegistry
+   * 🔥 Obtiene los campos de credenciales desde CredentialRegistry
+   * Intenta múltiples variantes del nombre de credencial
    */
   getCredentialFields(integrationId: string) {
     const integration = this.getById(integrationId);
     if (!integration) return [];
-    return CredentialRegistry.getFieldsForCredential(integration.credentialType);
+    
+    // Intentar obtener campos con el credentialType directo
+    let fields = CredentialRegistry.getFieldsForCredential(integration.credentialType);
+    
+    // Si no encuentra, intentar con variantes comunes
+    if (fields.length === 0) {
+      const variants = [
+        integration.credentialType,
+        integration.credentialType.toLowerCase(),
+        `${integration.id}Api`,
+        `${integration.id}Credentials`,
+        integration.id,
+      ];
+      
+      for (const variant of variants) {
+        fields = CredentialRegistry.getFieldsForCredential(variant);
+        if (fields.length > 0) break;
+      }
+    }
+    
+    return fields;
   }
 
   /**

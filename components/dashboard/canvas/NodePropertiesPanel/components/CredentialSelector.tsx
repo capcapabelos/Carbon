@@ -1,5 +1,5 @@
 // components/dashboard/canvas/NodePropertiesPanel/components/CredentialSelector.tsx
-// v7.2: Fix para servicios Microsoft específicos
+// v8.0: Soporte para campos condicionales (toggles)
 
 'use client';
 
@@ -8,6 +8,7 @@ import {
   Key, Check, X, AlertCircle, Loader2,
   Eye, EyeOff, Trash2, RefreshCw, ExternalLink,
   Bot, Webhook, KeyRound, ShieldCheck, Link2, Database,
+  ChevronDown, ChevronRight,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useCredentials, type CredentialTestResult } from '@/hooks/useCredentials';
@@ -39,20 +40,14 @@ export interface CredentialSelectorProps {
 // HELPERS
 // ============================================================================
 
-/**
- * 🔥 Normaliza el serviceType desde el nombre del nodo
- * Mantiene nombres compuestos como "microsoftTeams" → "microsoftteams"
- */
 function normalizeServiceType(rawServiceType: string): string {
   if (!rawServiceType) return '';
   
-  // Si viene con prefijo de n8n (e.g., "n8n-nodes-base.microsoftTeams")
   if (rawServiceType.includes('.')) {
     const parts = rawServiceType.split('.');
     rawServiceType = parts[parts.length - 1];
   }
   
-  // Normalizar: lowercase y quitar caracteres especiales excepto letras y números
   return rawServiceType.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
@@ -62,9 +57,10 @@ function getCredentialIcon(credentialName: string): React.ReactNode {
   if (name.includes('bot')) return <Bot size={14} />;
   if (name.includes('webhook')) return <Webhook size={14} />;
   if (name.includes('oauth')) return <ShieldCheck size={14} />;
-  if (name.includes('sql') || name.includes('database')) return <Database size={14} />;
+  if (name.includes('sql') || name.includes('database') || name.includes('mysql')) return <Database size={14} />;
   if (name.includes('token') || name.includes('access')) return <KeyRound size={14} />;
   if (name.includes('password')) return <Key size={14} />;
+  if (name.includes('aws')) return <Key size={14} />;
   
   return <Link2 size={14} />;
 }
@@ -72,13 +68,13 @@ function getCredentialIcon(credentialName: string): React.ReactNode {
 function getShortName(credentialName: string, displayName: string): string {
   const name = displayName || credentialName;
   
-  // Nombres específicos para Microsoft
   if (name.toLowerCase().includes('teams')) return 'Teams OAuth2';
   if (name.toLowerCase().includes('todo')) return 'To Do OAuth2';
   if (name.toLowerCase().includes('sharepoint')) return 'SharePoint OAuth2';
-  if (name.toLowerCase().includes('sql')) return 'SQL Server';
+  if (name.toLowerCase().includes('assume role')) return 'Assume Role';
+  if (name.toLowerCase() === 'aws') return 'IAM';
+  if (name.toLowerCase() === 'mysql') return 'MySQL';
   
-  // Genéricos
   if (name.toLowerCase().includes('bot')) return 'Bot Token';
   if (name.toLowerCase().includes('webhook')) return 'Webhook';
   if (name.toLowerCase().includes('oauth2')) return 'OAuth2';
@@ -93,6 +89,28 @@ function getShortName(credentialName: string, displayName: string): string {
     .split(' ')
     .slice(-2)
     .join(' ');
+}
+
+/**
+ * 🔥 Evalúa si un campo debe mostrarse basándose en displayOptions y valores actuales
+ */
+function shouldShowField(
+  field: CredentialField, 
+  formValues: Record<string, any>
+): boolean {
+  if (!field.displayOptions?.show) return true;
+  
+  // Evaluar cada condición en displayOptions.show
+  for (const [fieldName, allowedValues] of Object.entries(field.displayOptions.show)) {
+    const currentValue = formValues[fieldName];
+    
+    // Si el valor actual no está en los valores permitidos, ocultar
+    if (!allowedValues.includes(currentValue)) {
+      return false;
+    }
+  }
+  
+  return true;
 }
 
 // ============================================================================
@@ -112,12 +130,11 @@ export function CredentialSelector({
   
   // State
   const [showPassword, setShowPassword] = useState<Record<string, boolean>>({});
-  const [formValues, setFormValues] = useState<Record<string, string>>({});
+  const [formValues, setFormValues] = useState<Record<string, any>>({});
   const [testResult, setTestResult] = useState<CredentialTestResult | null>(null);
   const [isTesting, setIsTesting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Hook de credenciales
   const {
     isLoading,
     hasCredentialsFor,
@@ -137,7 +154,6 @@ export function CredentialSelector({
     return creds;
   }, [serviceType]);
 
-  // 🔥 Filtrar duplicados para evitar keys duplicadas en React
   const credentialOptions = useMemo(() => {
     const seen = new Set<string>();
     
@@ -167,39 +183,42 @@ export function CredentialSelector({
   // ============================================================================
   
   const activeCredentialName = useMemo(() => {
-    // 1. Resolver desde el valor de authentication del nodo
     const resolved = CredentialRegistry.resolveCredentialName(serviceType, selectedCredentialType);
     if (resolved) return resolved;
     
-    // 2. Match directo con nombre de credencial
     if (selectedCredentialType && CredentialRegistry.has(selectedCredentialType)) {
       return selectedCredentialType;
     }
     
-    // 3. Primera disponible
     return availableCredentials[0]?.name || '';
   }, [serviceType, selectedCredentialType, availableCredentials]);
 
-  // Campos dinámicos
-  const fields = useMemo((): CredentialField[] => {
+  // 🔥 Todos los campos incluyendo condicionales
+  const allFields = useMemo((): CredentialField[] => {
     if (!activeCredentialName) return [];
     return CredentialRegistry.getFieldsForCredential(activeCredentialName);
   }, [activeCredentialName]);
 
-  // Tipo para la DB
-  const activeCredentialType = CredentialRegistry.getAuthType(activeCredentialName);
-  
-  // URL de ayuda
-  const helpUrl = CredentialRegistry.getDocumentationUrl(activeCredentialName);
+  // 🔥 Campos visibles basándose en formValues
+  const visibleFields = useMemo(() => {
+    return allFields.filter(field => shouldShowField(field, formValues));
+  }, [allFields, formValues]);
 
-  // ¿Tiene credenciales guardadas?
+  const activeCredentialType = CredentialRegistry.getAuthType(activeCredentialName);
+  const helpUrl = CredentialRegistry.getDocumentationUrl(activeCredentialName);
   const hasCredentials = hasCredentialsFor(serviceType, activeCredentialType);
 
-  // Reset form cuando cambia el tipo
+  // 🔥 Inicializar formValues con defaults cuando cambia el tipo de credencial
   useEffect(() => {
-    setFormValues({});
+    const defaults: Record<string, any> = {};
+    for (const field of allFields) {
+      if (field.default !== undefined) {
+        defaults[field.name] = field.default;
+      }
+    }
+    setFormValues(defaults);
     setTestResult(null);
-  }, [activeCredentialName]);
+  }, [activeCredentialName, allFields]);
 
   // ============================================================================
   // HANDLERS
@@ -207,20 +226,19 @@ export function CredentialSelector({
 
   const handleTabChange = useCallback((credentialName: string) => {
     if (readOnly) return;
-    // Encontrar el authValue de esta credencial para notificar al nodo
     const cred = availableCredentials.find(c => c.name === credentialName);
     onCredentialTypeChange?.(cred?.authValue || credentialName);
   }, [onCredentialTypeChange, readOnly, availableCredentials]);
 
-  const handleFieldChange = useCallback((fieldName: string, value: string) => {
+  const handleFieldChange = useCallback((fieldName: string, value: any) => {
     setFormValues(prev => ({ ...prev, [fieldName]: value }));
     setTestResult(null);
   }, []);
 
   const handleTest = useCallback(async () => {
-    if (fields.length === 0) return;
+    if (visibleFields.length === 0) return;
 
-    const missingFields = fields.filter(f => f.required && !formValues[f.name]);
+    const missingFields = visibleFields.filter(f => f.required && !formValues[f.name]);
     if (missingFields.length > 0) {
       setTestResult({
         success: false,
@@ -238,7 +256,7 @@ export function CredentialSelector({
     } finally {
       setIsTesting(false);
     }
-  }, [serviceType, activeCredentialType, formValues, testCredentials, fields]);
+  }, [serviceType, activeCredentialType, formValues, testCredentials, visibleFields]);
 
   const handleSave = useCallback(async () => {
     if (!testResult?.success) {
@@ -257,14 +275,23 @@ export function CredentialSelector({
     try {
       const success = await saveCredentials(serviceType, activeCredentialType, formValues);
       if (success) {
-        setFormValues({});
+        // Reset solo campos sensibles, mantener toggles
+        const newValues: Record<string, any> = {};
+        for (const field of allFields) {
+          if (field.type === 'boolean') {
+            newValues[field.name] = formValues[field.name];
+          } else if (field.default !== undefined) {
+            newValues[field.name] = field.default;
+          }
+        }
+        setFormValues(newValues);
         setTestResult(null);
         onCredentialsSaved?.();
       }
     } finally {
       setIsSaving(false);
     }
-  }, [serviceType, activeCredentialType, formValues, saveCredentials, testResult, testCredentials, onCredentialsSaved]);
+  }, [serviceType, activeCredentialType, formValues, saveCredentials, testResult, testCredentials, onCredentialsSaved, allFields]);
 
   const handleDelete = useCallback(async () => {
     if (!confirm('Are you sure you want to delete these credentials?')) return;
@@ -272,17 +299,155 @@ export function CredentialSelector({
     const success = await deleteCredentials(serviceType, activeCredentialType);
     if (success) {
       setTestResult(null);
-      setFormValues({});
+      const defaults: Record<string, any> = {};
+      for (const field of allFields) {
+        if (field.default !== undefined) {
+          defaults[field.name] = field.default;
+        }
+      }
+      setFormValues(defaults);
     }
-  }, [serviceType, activeCredentialType, deleteCredentials]);
+  }, [serviceType, activeCredentialType, deleteCredentials, allFields]);
 
   const togglePasswordVisibility = useCallback((fieldName: string) => {
     setShowPassword(prev => ({ ...prev, [fieldName]: !prev[fieldName] }));
   }, []);
 
   const isFormComplete = useMemo(() => {
-    return fields.every(f => !f.required || (formValues[f.name] && formValues[f.name].length > 0));
-  }, [fields, formValues]);
+    return visibleFields.every(f => !f.required || (formValues[f.name] && String(formValues[f.name]).length > 0));
+  }, [visibleFields, formValues]);
+
+  // ============================================================================
+  // RENDER FIELD
+  // ============================================================================
+
+  const renderField = (field: CredentialField, index: number) => {
+    // 🔥 Boolean fields como toggles
+    if (field.type === 'boolean') {
+      const isExpanded = formValues[field.name] === true;
+      
+      return (
+        <motion.div 
+          key={field.name} 
+          className={`${styles.field} ${styles.fieldToggle}`}
+          initial={{ opacity: 0, x: -10 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ delay: index * 0.03 }}
+        >
+          <label className={styles.toggleLabel}>
+            <input
+              type="checkbox"
+              checked={isExpanded}
+              onChange={(e) => handleFieldChange(field.name, e.target.checked)}
+              disabled={readOnly}
+              className={styles.toggleCheckbox}
+            />
+            <span className={styles.toggleSwitch}>
+              {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            </span>
+            <span className={styles.toggleText}>{field.displayName}</span>
+          </label>
+          {field.description && (
+            <p className={styles.fieldDescription}>{field.description}</p>
+          )}
+        </motion.div>
+      );
+    }
+
+    // 🔥 Options/Select fields
+    if (field.type === 'options' && field.options) {
+      return (
+        <motion.div 
+          key={field.name} 
+          className={styles.field}
+          initial={{ opacity: 0, x: -10 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ delay: index * 0.03 }}
+        >
+          <div className={styles.fieldHeader}>
+            <label className={styles.fieldLabel}>
+              {field.displayName}
+              {field.required && <span className={styles.required}>*</span>}
+            </label>
+          </div>
+          
+          <div className={styles.fieldInput}>
+            <select
+              value={formValues[field.name] || field.default || ''}
+              onChange={(e) => handleFieldChange(field.name, e.target.value)}
+              disabled={readOnly}
+              className={styles.select}
+            >
+              {field.options.map(opt => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          
+          {field.description && (
+            <p className={styles.fieldDescription}>{field.description}</p>
+          )}
+        </motion.div>
+      );
+    }
+
+    // 🔥 String/Password/Number fields
+    return (
+      <motion.div 
+        key={field.name} 
+        className={styles.field}
+        initial={{ opacity: 0, x: -10 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ delay: index * 0.03 }}
+      >
+        <div className={styles.fieldHeader}>
+          <label className={styles.fieldLabel}>
+            {field.displayName}
+            {field.required && <span className={styles.required}>*</span>}
+          </label>
+        </div>
+        
+        <div className={styles.fieldInput}>
+          <input
+            type={
+              showPassword[field.name] 
+                ? 'text' 
+                : field.type === 'password' 
+                  ? 'password' 
+                  : field.type === 'number'
+                    ? 'number'
+                    : 'text'
+            }
+            value={formValues[field.name] || ''}
+            onChange={(e) => handleFieldChange(
+              field.name, 
+              field.type === 'number' ? Number(e.target.value) : e.target.value
+            )}
+            placeholder={hasCredentials ? '••••••••••••••••' : field.placeholder}
+            disabled={readOnly}
+            className={styles.input}
+          />
+          
+          {field.type === 'password' && (
+            <button
+              type="button"
+              className={styles.togglePassword}
+              onClick={() => togglePasswordVisibility(field.name)}
+              tabIndex={-1}
+            >
+              {showPassword[field.name] ? <EyeOff size={14} /> : <Eye size={14} />}
+            </button>
+          )}
+        </div>
+        
+        {field.description && (
+          <p className={styles.fieldDescription}>{field.description}</p>
+        )}
+      </motion.div>
+    );
+  };
 
   // ============================================================================
   // RENDER
@@ -311,7 +476,7 @@ export function CredentialSelector({
         )}
       </div>
 
-      {/* 🔥 Tabs para múltiples tipos de credenciales - solo si hay más de 1 */}
+      {/* Tabs para múltiples tipos de credenciales */}
       {hasMultipleOptions && (
         <div className={styles.tabs}>
           {credentialOptions.map(option => (
@@ -364,7 +529,7 @@ export function CredentialSelector({
           exit={{ opacity: 0, y: -10 }}
           transition={{ duration: 0.15 }}
         >
-          {fields.length === 0 ? (
+          {allFields.length === 0 ? (
             <p className={styles.noFields}>
               No credential definition found for "{activeCredentialName || serviceType}".
               <br />
@@ -372,48 +537,10 @@ export function CredentialSelector({
             </p>
           ) : (
             <>
-              {fields.map((field, index) => (
-                <motion.div 
-                  key={field.name} 
-                  className={styles.field}
-                  initial={{ opacity: 0, x: -10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: index * 0.03 }}
-                >
-                  <div className={styles.fieldHeader}>
-                    <label className={styles.fieldLabel}>
-                      {field.displayName}
-                      {field.required && <span className={styles.required}>*</span>}
-                    </label>
-                  </div>
-                  
-                  <div className={styles.fieldInput}>
-                    <input
-                      type={showPassword[field.name] ? 'text' : field.type === 'password' ? 'password' : 'text'}
-                      value={formValues[field.name] || ''}
-                      onChange={(e) => handleFieldChange(field.name, e.target.value)}
-                      placeholder={hasCredentials ? '••••••••••••••••' : field.placeholder}
-                      disabled={readOnly}
-                      className={styles.input}
-                    />
-                    
-                    {field.type === 'password' && (
-                      <button
-                        type="button"
-                        className={styles.togglePassword}
-                        onClick={() => togglePasswordVisibility(field.name)}
-                        tabIndex={-1}
-                      >
-                        {showPassword[field.name] ? <EyeOff size={14} /> : <Eye size={14} />}
-                      </button>
-                    )}
-                  </div>
-                  
-                  {field.description && (
-                    <p className={styles.fieldDescription}>{field.description}</p>
-                  )}
-                </motion.div>
-              ))}
+              {/* 🔥 Renderizar solo campos visibles */}
+              <AnimatePresence>
+                {visibleFields.map((field, index) => renderField(field, index))}
+              </AnimatePresence>
 
               {/* Test Result */}
               <AnimatePresence>
@@ -432,16 +559,6 @@ export function CredentialSelector({
                           {testResult.data?.bot?.username && (
                             <span className={styles.testResultDetail}>
                               Bot: {testResult.data.bot.username}
-                            </span>
-                          )}
-                          {testResult.data?.guildsCount !== undefined && (
-                            <span className={styles.testResultDetail}>
-                              {testResult.data.guildsCount} server(s)
-                            </span>
-                          )}
-                          {testResult.data?.webhook?.name && (
-                            <span className={styles.testResultDetail}>
-                              Webhook: {testResult.data.webhook.name}
                             </span>
                           )}
                         </div>

@@ -57,6 +57,7 @@ export { createOraclePollingWorker } from './oracle-polling-worker';
 export { MySQLPollingWorker, createMySQLPollingWorker } from './mysql-polling-worker';
 export { PostgreSQLPollingWorker, createPostgreSQLPollingWorker } from './postgresql-polling-worker';
 export { SupabasePollingWorker, createSupabasePollingWorker } from './supabase-polling-worker';
+export { SQLServerPollingWorker, createSQLServerPollingWorker } from './sqlserver-polling-worker';
 export { DynamoDBPollingWorker, createDynamoDBPollingWorker } from './dynamodb-polling-worker';
 export { BoxPollingWorker, createBoxPollingWorker } from './box-polling-worker';
 
@@ -68,6 +69,7 @@ import { createOraclePollingWorker } from './oracle-polling-worker';
 import { createMySQLPollingWorker } from './mysql-polling-worker';
 import { createPostgreSQLPollingWorker } from './postgresql-polling-worker';
 import { createSupabasePollingWorker } from './supabase-polling-worker';
+import { createSQLServerPollingWorker } from './sqlserver-polling-worker';
 import { createDynamoDBPollingWorker } from './dynamodb-polling-worker';
 import { createBoxPollingWorker } from './box-polling-worker';
 
@@ -81,6 +83,7 @@ export const POLLING_WORKER_REGISTRY: Record<string, PollingWorkerFactory> = {
   mysql: createMySQLPollingWorker as PollingWorkerFactory,
   postgresql: createPostgreSQLPollingWorker as PollingWorkerFactory,
   supabase: createSupabasePollingWorker as PollingWorkerFactory,
+  sqlserver: createSQLServerPollingWorker as PollingWorkerFactory,
   dynamodb: createDynamoDBPollingWorker as PollingWorkerFactory,
   box: createBoxPollingWorker as PollingWorkerFactory,
 };

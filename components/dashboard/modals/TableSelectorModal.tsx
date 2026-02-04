@@ -1,4 +1,4 @@
-// components/dashboard/TableSelectorModal.tsx
+// components/dashboard/modals/TableSelectorModal.tsx
 /**
  * Table Selector Modal
  * 
@@ -10,6 +10,8 @@
  * 2. Shows table list with checkboxes, row counts, column counts
  * 3. User selects tables (max 20) → PUT /api/integrations/[service]/tables
  * 4. Sync starts for selected tables only
+ * 
+ * v3.3: Manejo correcto de bases de datos sin tablas (no más polling infinito)
  */
 
 'use client';
@@ -33,7 +35,7 @@ interface TableSelectorModalProps {
   service: string;
   serviceName: string;
   credentialId: string;
-  userId: string;  // ✨ Required for API calls
+  userId: string;
   onClose: () => void;
   onSyncStarted?: (selectedTables: string[]) => void;
 }
@@ -56,7 +58,7 @@ export default function TableSelectorModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [discoveryStatus, setDiscoveryStatus] = useState<'discovering' | 'ready' | 'error'>('discovering');
+  const [discoveryStatus, setDiscoveryStatus] = useState<'discovering' | 'ready' | 'no_tables' | 'error'>('discovering');
   const [pollCount, setPollCount] = useState(0);
 
   const MAX_TABLES = 20;
@@ -69,21 +71,40 @@ export default function TableSelectorModal({
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
 
-      if (data.status === 'ready' && data.tables.length > 0) {
+      // ✅ Discovery completado CON tablas
+      if (data.status === 'ready' && data.tables && data.tables.length > 0) {
         setTables(data.tables);
         setDiscoveryStatus('ready');
         setLoading(false);
+        
         // Pre-select previously selected tables
         if (data.selectedTables?.length > 0) {
           setSelected(new Set(data.selectedTables));
         }
         return true; // Done polling
       }
-      return false; // Keep polling
+      
+      // ✅ Discovery completado SIN tablas
+      if (data.status === 'ready' || data.status === 'no_tables') {
+        setTables([]);
+        setDiscoveryStatus('no_tables');
+        setLoading(false);
+        return true; // Done polling - no más bucle infinito
+      }
+
+      // ✅ Timeout - discovery tomó demasiado tiempo
+      if (pollCount >= MAX_POLL_ATTEMPTS) {
+        setError('El descubrimiento está tardando más de lo esperado. Inténtalo de nuevo más tarde.');
+        setDiscoveryStatus('error');
+        setLoading(false);
+        return true; // Stop polling
+      }
+
+      return false; // Keep polling (status: 'discovering')
     } catch (err: any) {
       console.error('[TableSelector] Fetch error:', err);
       if (pollCount >= MAX_POLL_ATTEMPTS) {
-        setError('Discovery is taking longer than expected. Try again later.');
+        setError('Error al obtener las tablas. Verifica tu conexión.');
         setDiscoveryStatus('error');
         setLoading(false);
         return true; // Stop polling
@@ -212,6 +233,28 @@ export default function TableSelectorModal({
           </div>
         )}
 
+        {/* ✅ NO TABLES FOUND - Mensaje amigable en lugar de polling infinito */}
+        {!loading && discoveryStatus === 'no_tables' && (
+          <div style={styles.emptyState}>
+            <div style={styles.emptyIcon}>📭</div>
+            <h3 style={styles.emptyTitle}>No se encontraron tablas</h3>
+            <p style={styles.emptyText}>
+              No pudimos encontrar tablas en esta base de datos. Esto puede deberse a:
+            </p>
+            <ul style={styles.emptyList}>
+              <li>La base de datos está vacía</li>
+              <li>El usuario no tiene permisos de lectura</li>
+              <li>Las tablas están en un schema diferente</li>
+            </ul>
+            <p style={styles.emptyHint}>
+              Verifica la configuración de tu base de datos y vuelve a conectar.
+            </p>
+            <button onClick={onClose} style={styles.emptyCloseBtn}>
+              Entendido
+            </button>
+          </div>
+        )}
+
         {/* Table List */}
         {!loading && tables.length > 0 && (
           <>
@@ -309,13 +352,6 @@ export default function TableSelectorModal({
               </button>
             </div>
           </>
-        )}
-
-        {/* No tables */}
-        {!loading && tables.length === 0 && discoveryStatus !== 'error' && (
-          <div style={styles.emptyState}>
-            <p>No se encontraron tablas en este servicio.</p>
-          </div>
         )}
       </div>
     </div>
@@ -590,11 +626,54 @@ const styles: Record<string, React.CSSProperties> = {
     opacity: 0.4,
     cursor: 'not-allowed',
   },
-  // Empty
+  // ✅ EMPTY STATE - Nuevo diseño para 0 tablas
   emptyState: {
-    padding: '60px 24px',
+    padding: '48px 32px',
     textAlign: 'center' as const,
-    color: 'rgba(255, 255, 255, 0.4)',
-    fontSize: '14px',
+    display: 'flex',
+    flexDirection: 'column' as const,
+    alignItems: 'center',
+    gap: '12px',
+  },
+  emptyIcon: {
+    fontSize: '48px',
+    marginBottom: '8px',
+  },
+  emptyTitle: {
+    fontSize: '17px',
+    fontWeight: 600,
+    color: '#f0f0f0',
+    margin: 0,
+  },
+  emptyText: {
+    fontSize: '13px',
+    color: 'rgba(255, 255, 255, 0.5)',
+    margin: 0,
+    maxWidth: '380px',
+  },
+  emptyList: {
+    textAlign: 'left' as const,
+    fontSize: '13px',
+    color: 'rgba(255, 255, 255, 0.45)',
+    margin: '8px 0',
+    paddingLeft: '20px',
+    lineHeight: 1.7,
+  },
+  emptyHint: {
+    fontSize: '12px',
+    color: 'rgba(255, 255, 255, 0.35)',
+    margin: '8px 0 0',
+  },
+  emptyCloseBtn: {
+    marginTop: '16px',
+    background: 'rgba(255, 255, 255, 0.1)',
+    border: '1px solid rgba(255, 255, 255, 0.15)',
+    borderRadius: '8px',
+    color: '#f0f0f0',
+    fontSize: '13px',
+    fontWeight: 500,
+    padding: '10px 24px',
+    cursor: 'pointer',
+    transition: 'all 0.15s ease',
   },
 };

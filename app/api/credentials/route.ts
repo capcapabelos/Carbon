@@ -1,6 +1,6 @@
 // app/api/credentials/route.ts
 // API para gestionar credenciales de usuario (CRUD)
-// 🔥 v12.0: +Microsoft (SharePoint, SQL, Teams, To Do), +n8n
+// 🔥 v14.0: +MySQL, +AWS (IAM & AssumeRole)
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
@@ -293,6 +293,72 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   },
   
   // ============================================================================
+  // 🆕 MYSQL
+  // ============================================================================
+  mysql: {
+    mySql: [
+      { 
+        field: 'host', 
+        required: true,
+        notContains: '://',
+        notContainsError: 'Host should not include protocol (remove mysql://)',
+      },
+      { field: 'port', required: false, minValue: 1, maxValue: 65535 },
+      { field: 'database', required: true },
+      { field: 'user', required: true },
+    ],
+    credentials: [
+      { 
+        field: 'host', 
+        required: true,
+        notContains: '://',
+        notContainsError: 'Host should not include protocol (remove mysql://)',
+      },
+      { field: 'port', required: false, minValue: 1, maxValue: 65535 },
+      { field: 'database', required: true },
+      { field: 'user', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // 🆕 AWS
+  // ============================================================================
+  aws: {
+    aws: [
+      { field: 'accessKeyId', required: true, minLength: 16 },
+      { field: 'secretAccessKey', required: true, minLength: 20 },
+      { field: 'region', required: true },
+    ],
+    iam: [
+      { field: 'accessKeyId', required: true, minLength: 16 },
+      { field: 'secretAccessKey', required: true, minLength: 20 },
+      { field: 'region', required: true },
+    ],
+    awsAssumeRole: [
+      { 
+        field: 'roleArn', 
+        required: true,
+        startsWith: 'arn:aws:iam::',
+        startsWithError: 'Role ARN must start with arn:aws:iam::',
+      },
+      { field: 'externalId', required: true },
+      { field: 'roleSessionName', required: true },
+      { field: 'region', required: true },
+    ],
+    assumeRole: [
+      { 
+        field: 'roleArn', 
+        required: true,
+        startsWith: 'arn:aws:iam::',
+        startsWithError: 'Role ARN must start with arn:aws:iam::',
+      },
+      { field: 'externalId', required: true },
+      { field: 'roleSessionName', required: true },
+      { field: 'region', required: true },
+    ],
+  },
+  
+  // ============================================================================
   // JIRA
   // ============================================================================
   jira: {
@@ -459,7 +525,7 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   },
   
   // ============================================================================
-  // 🆕 N8N
+  // N8N
   // ============================================================================
   n8n: {
     n8nApi: [
@@ -639,7 +705,7 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   },
   
   // ============================================================================
-  // 🆕 MICROSOFT SHAREPOINT
+  // MICROSOFT SHAREPOINT
   // ============================================================================
   sharepoint: {
     oauth2: [
@@ -660,7 +726,7 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   },
   
   // ============================================================================
-  // 🆕 MICROSOFT SQL
+  // MICROSOFT SQL
   // ============================================================================
   mssql: {
     microsoftSql: [
@@ -689,7 +755,7 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   },
   
   // ============================================================================
-  // 🆕 MICROSOFT TEAMS
+  // MICROSOFT TEAMS
   // ============================================================================
   teams: {
     oauth2: [
@@ -707,7 +773,7 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
   },
   
   // ============================================================================
-  // 🆕 MICROSOFT TO DO
+  // MICROSOFT TO DO
   // ============================================================================
   todo: {
     oauth2: [
