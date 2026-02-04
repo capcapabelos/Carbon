@@ -19,7 +19,7 @@ import ConnectionDiagnosticModal, {
   detectCloudProvider,
   categorizeError,
 } from './ConnectionDiagnosticModal';
-import styles from '@/styles/modals/DiagnosticBadge.module.css';
+import styles from '@/styles/modals/diagnosticbadge.module.css';
 
 // ============================================================================
 // TYPES
