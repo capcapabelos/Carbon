@@ -182,7 +182,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     logo: '/logos/oracle.svg',
     category: 'database',
     type: 'polling',
-    credentialType: 'oracleDb',  // 🔥 Debe coincidir con CredentialRegistry
+    credentialType: 'oracleDBApi',  
     connectPath: '/api/integrations/oracle/connect',
     queueName: 'oracle-polling',
     requiresSetup: true,

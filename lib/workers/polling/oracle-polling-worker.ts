@@ -1,6 +1,6 @@
 // lib/workers/polling/oracle-polling-worker.ts
 /**
- * Oracle Polling Worker - Smart Ingestion v2.1
+ * Oracle Polling Worker - Smart Ingestion v2.2
  * 
  * ESTRATEGIA DE INGESTA INTELIGENTE:
  * 1. SCHEMA SUMMARY → Estructura completa de la DB (solo metadata)
@@ -28,6 +28,8 @@
  * - Max 100 rows recientes por tabla
  * - Max 10,000 rows totales por sync
  * - Ventana de antigüedad: últimos 90 días
+ * 
+ * v2.2: Fix - Usar connectedUser en lugar de this.connection.user (que es undefined)
  */
 
 import { Worker, Job, Queue } from 'bullmq';
@@ -200,6 +202,7 @@ const TIMESTAMP_PATTERNS = [
 class OracleAdapter {
   private connection: any = null;
   private oracledb: any = null;
+  private connectedUser: string = '';  // ← FIX v2.2: Guardar el usuario conectado
 
   private buildConnectionString(creds: OracleCredentials): string {
     if (creds.connectionString) return creds.connectionString;
@@ -219,16 +222,30 @@ class OracleAdapter {
     this.oracledb.default.fetchAsBuffer = [this.oracledb.default.BLOB];
 
     const connStr = this.buildConnectionString(credentials);
-    workerLogger.info({ connectionString: connStr.substring(0, 60) + '...', user: credentials.user }, '[Oracle] Connecting...');
+    
+    // ← FIX v2.2: Guardar el usuario para usarlo en discovery
+    this.connectedUser = credentials.user.toUpperCase();
+    
+    workerLogger.info({ 
+      connectionString: connStr.substring(0, 60) + '...', 
+      user: this.connectedUser 
+    }, '[Oracle] Connecting...');
 
     this.connection = await this.oracledb.default.getConnection({
-      user: credentials.user, password: credentials.password, connectionString: connStr,
+      user: credentials.user, 
+      password: credentials.password, 
+      connectionString: connStr,
     });
-    workerLogger.info('[Oracle] Connected successfully');
+    
+    workerLogger.info({ user: this.connectedUser }, '[Oracle] Connected successfully');
   }
 
   async disconnect(): Promise<void> {
-    if (this.connection) { try { await this.connection.close(); } catch {} this.connection = null; }
+    if (this.connection) { 
+      try { await this.connection.close(); } catch {} 
+      this.connection = null; 
+    }
+    this.connectedUser = '';  // ← Limpiar al desconectar
   }
 
   async getDatabaseInfo(): Promise<{ version: string; serviceName: string; instanceName: string }> {
@@ -244,7 +261,11 @@ class OracleAdapter {
   }
 
   async discoverTables(schema?: string): Promise<TableInfo[]> {
-    const owner = schema?.toUpperCase() || this.connection?.user?.toUpperCase() || 'SYSTEM';
+    // ← FIX v2.2: Usar connectedUser en lugar de this.connection.user (que es undefined)
+    const owner = schema?.toUpperCase() || this.connectedUser || 'ADMIN';
+    
+    workerLogger.info({ owner }, '[Oracle] Discovering tables for owner...');
+    
     const tablesResult = await this.connection.execute(
       `SELECT t.TABLE_NAME, t.OWNER, NVL(t.NUM_ROWS, 0) AS ESTIMATED_ROWS
        FROM ALL_TABLES t
@@ -259,6 +280,11 @@ class OracleAdapter {
        FETCH FIRST :maxTables ROWS ONLY`,
       { schema: owner, maxTables: LIMITS.MAX_TABLES }
     );
+
+    workerLogger.info({ 
+      owner, 
+      tablesFound: tablesResult.rows?.length || 0 
+    }, '[Oracle] Tables query result');
 
     const tables: TableInfo[] = [];
     for (const row of tablesResult.rows || []) {
@@ -472,7 +498,6 @@ async function handleCleanup(jobData: OracleJobData): Promise<void> {
 
   workerLogger.info({ userId }, '🧹 [Oracle] Cleaning up data_signals...');
 
-  // Borrar todos los data_signals cuyo source_id empiece con oracle:{userId}
   const { data: signals, error } = await supabaseAdmin
     .from('data_signals')
     .select('id, source_id')
@@ -487,7 +512,6 @@ async function handleCleanup(jobData: OracleJobData): Promise<void> {
   if (signals && signals.length > 0) {
     const ids = signals.map((s: any) => s.id);
 
-    // Borrar en batches de 100
     for (let i = 0; i < ids.length; i += 100) {
       const batch = ids.slice(i, i + 100);
       await supabaseAdmin
@@ -512,7 +536,6 @@ async function scheduleNextIncrementalSync(jobData: OracleJobData): Promise<void
 
   const queue = new Queue(QUEUE_NAME, { connection: getRedisConnection() });
 
-  // Usar jobId fijo para evitar duplicados en la cola
   const jobId = `oracle-incremental-${credentialId}`;
 
   try {
@@ -525,7 +548,7 @@ async function scheduleNextIncrementalSync(jobData: OracleJobData): Promise<void
       },
       {
         delay: delayMs,
-        jobId, // BullMQ ignora jobs con el mismo jobId si ya están en cola
+        jobId,
         priority: 3,
         removeOnComplete: true,
       }
@@ -537,7 +560,6 @@ async function scheduleNextIncrementalSync(jobData: OracleJobData): Promise<void
       intervalHours: LIMITS.INCREMENTAL_INTERVAL_HOURS,
     }, `⏰ [Oracle] Next incremental sync scheduled`);
   } catch (err: any) {
-    // Si el job ya existe, está bien
     if (!err.message?.includes('already exists')) {
       workerLogger.warn({ error: err.message }, '⚠️ [Oracle] Failed to schedule incremental sync');
     }
@@ -548,7 +570,7 @@ async function scheduleNextIncrementalSync(jobData: OracleJobData): Promise<void
 // DOCUMENT GENERATORS
 // ============================================================================
 
-function generateSchemaDocument(userId: string, dbInfo: any, tables: TableInfo[]): string {
+function generateSchemaDocument(_userId: string, dbInfo: any, tables: TableInfo[]): string {
   const lines = [
     `# Oracle Database Schema`,
     ``, `**Database:** ${dbInfo.serviceName}`, `**Version:** ${dbInfo.version}`,
@@ -568,7 +590,6 @@ function generateSchemaDocument(userId: string, dbInfo: any, tables: TableInfo[]
     }
   }
 
-  // Detect relationships
   const fkHints: string[] = [];
   for (const table of tables) {
     for (const col of table.columns) {
@@ -630,13 +651,11 @@ async function processOracleJob(job: Job<OracleJobData>): Promise<void> {
 
   workerLogger.info({ jobId: job.id, credentialId, userId, jobType, tableName }, `🔄 [Oracle] Starting ${jobType} job`);
 
-  // Cleanup doesn't need Oracle connection
   if (jobType === 'cleanup') {
     await handleCleanup(job.data);
     return;
   }
 
-  // Verify credential still exists (user might have disconnected)
   const { data: credRecord, error: credError } = await supabaseAdmin
     .from('user_credentials')
     .select('encrypted_data, metadata')
@@ -646,7 +665,7 @@ async function processOracleJob(job: Job<OracleJobData>): Promise<void> {
 
   if (credError || !credRecord) {
     workerLogger.info({ credentialId }, '[Oracle] Credential no longer exists, skipping job');
-    return; // Don't throw — credential was deleted, this is expected
+    return;
   }
 
   const credentials = decryptCredentials(credRecord.encrypted_data);
@@ -683,7 +702,7 @@ async function processOracleJob(job: Job<OracleJobData>): Promise<void> {
 // DISCOVERY — Solo guarda metadata, NO sincroniza datos automáticamente
 // ============================================================================
 
-async function handleDiscovery(adapter: OracleAdapter, jobData: OracleJobData, currentMetadata: any): Promise<void> {
+async function handleDiscovery(adapter: OracleAdapter, jobData: OracleJobData, _currentMetadata: any): Promise<void> {
   const { credentialId, userId } = jobData;
   workerLogger.info({ userId }, '🔍 [Oracle] Starting discovery...');
 
@@ -695,7 +714,6 @@ async function handleDiscovery(adapter: OracleAdapter, jobData: OracleJobData, c
 
   workerLogger.info({ userId, tablesFound: tables.length }, '✅ [Oracle] Discovery complete');
 
-  // Guardar metadata de tablas descubiertas
   await updateCredentialStatus(credentialId, 'verified', {
     discovered_at: new Date().toISOString(), 
     database_info: dbInfo,
@@ -711,9 +729,6 @@ async function handleDiscovery(adapter: OracleAdapter, jobData: OracleJobData, c
     })),
   });
 
-  // ⛔ NO auto-enqueue full_sync
-  // Usuario debe seleccionar tablas primero via PUT /api/integrations/oracle/tables
-  // Ese endpoint disparará el full_sync con selected_tables en metadata
   workerLogger.info({ userId, tablesFound: tables.length },
     `📋 [Oracle] Discovery complete. Waiting for user to select tables.`);
 }
@@ -728,7 +743,6 @@ async function handleSmartSync(adapter: OracleAdapter, jobData: OracleJobData, m
   const selectedTables: string[] = metadata?.selected_tables || [];
   const syncConfig: Record<string, any> = metadata?.sync_config || {};
 
-  // ── FILTER: Solo sincronizar tablas seleccionadas por el usuario ──
   if (selectedTables.length === 0) {
     workerLogger.info({ userId },
       `⏸️ [Oracle] No tables selected by user. Skipping sync.`);
@@ -755,7 +769,6 @@ async function handleSmartSync(adapter: OracleAdapter, jobData: OracleJobData, m
   const fullTables = await adapter.discoverTables();
   const tableMap = new Map(fullTables.map(t => [t.tableName, t]));
 
-  // Detectar tablas que ya no existen → limpiar sus data_signals
   const currentTableNames = new Set(fullTables.map(t => t.tableName));
   const previousSelectedTables = selectedTables.filter((name: string) => !currentTableNames.has(name));
 
@@ -775,7 +788,6 @@ async function handleSmartSync(adapter: OracleAdapter, jobData: OracleJobData, m
     const tableInfo = tableMap.get(tableMeta.name);
     if (!tableInfo) continue;
 
-    // Límite de filas por tabla desde la configuración del usuario
     const tableRowLimit = syncConfig[tableMeta.name]?.rowLimit || LIMITS.MAX_RECENT_ROWS_PER_TABLE;
 
     try {
@@ -809,7 +821,6 @@ async function handleSmartSync(adapter: OracleAdapter, jobData: OracleJobData, m
         aggregations, sampleRows, recentRows, totalRows
       );
 
-      // Stable sourceId — mismo documento se actualiza si reconecta
       await getDataIngestionQueue().add('ingest', {
         userId,
         sourceTable: stableSourceTable('profile', tableInfo.tableName),
@@ -841,7 +852,6 @@ async function handleSmartSync(adapter: OracleAdapter, jobData: OracleJobData, m
     },
   });
 
-  // Schedule next incremental sync
   await scheduleNextIncrementalSync(jobData);
 
   workerLogger.info({ userId, tablesProcessed, tablesFailed, totalDocuments, totalRowsIngested }, '✅ [Oracle] Smart sync complete');
@@ -888,16 +898,13 @@ async function handleIncrementalSync(adapter: OracleAdapter, jobData: OracleJobD
   const selectedTables: string[] = metadata?.selected_tables || [];
   const lastSync = metadata?.last_incremental_sync || metadata?.last_full_sync;
 
-  // Si no hay sync previo, hacer full sync
   if (!lastSync) return handleSmartSync(adapter, jobData, metadata, job);
 
-  // Solo sincronizar tablas seleccionadas que tienen timestamp
   const tablesWithTimestamp = allTables.filter((t: any) =>
     t.has_timestamp && t.timestamp_column && selectedTables.includes(t.name)
   );
   
   if (tablesWithTimestamp.length === 0) {
-    // Si no hay tablas con timestamp, hacer full sync
     return handleSmartSync(adapter, jobData, metadata, job);
   }
 
@@ -948,7 +955,6 @@ async function handleIncrementalSync(adapter: OracleAdapter, jobData: OracleJobD
     last_incremental_changes: totalChanges,
   });
 
-  // Schedule next
   await scheduleNextIncrementalSync(jobData);
 
   workerLogger.info({ userId, totalChanges }, '✅ [Oracle] Incremental sync complete');

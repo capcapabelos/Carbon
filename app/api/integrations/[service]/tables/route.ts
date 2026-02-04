@@ -5,7 +5,7 @@
  * GET  → Returns discovered tables for a credential (runs discovery inline if needed)
  * PUT  → Saves user's table selections and triggers selective sync
  * 
- * v3.4: Discovery inline - no depende del worker, descubre tablas al momento
+ * v3.5: Added Oracle inline discovery
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -66,7 +66,6 @@ async function discoverTablesInline(
           connectTimeout: 15000,
         });
 
-        // Get tables with row counts
         const [tablesResult] = await conn.execute(`
           SELECT 
             TABLE_NAME as name,
@@ -81,8 +80,7 @@ async function discoverTablesInline(
         const tables: DiscoveredTable[] = [];
         
         for (const row of tablesResult as any[]) {
-          // Get column count and check for timestamp
-         const [columnsResult] = await conn.execute(`
+          const [columnsResult] = await conn.execute(`
   SELECT 
     COUNT(*) as col_count,
     MAX(CASE WHEN DATA_TYPE IN ('datetime', 'timestamp', 'date') THEN COLUMN_NAME END) as ts_col
@@ -162,11 +160,9 @@ async function discoverTablesInline(
       }
 
       case 'supabase': {
-        // Supabase uses REST API
         const host = credentials.host;
         const serviceRole = credentials.serviceRole;
 
-        // Get tables via PostgREST introspection
         const res = await fetch(`${host}/rest/v1/`, {
           headers: {
             'apikey': serviceRole,
@@ -180,7 +176,6 @@ async function discoverTablesInline(
 
         const data = await res.json();
         
-        // PostgREST returns OpenAPI spec with paths = table names
         const tableNames = Object.keys(data?.paths || {})
           .filter(p => p.startsWith('/') && !p.includes('{'))
           .map(p => p.replace('/', ''));
@@ -188,7 +183,7 @@ async function discoverTablesInline(
         const tables: DiscoveredTable[] = tableNames.map(name => ({
           name,
           schema: 'public',
-          rows: 0, // Can't get row count easily via REST
+          rows: 0,
           columns_count: 0,
           has_timestamp: false,
         }));
@@ -236,7 +231,6 @@ async function discoverTablesInline(
         const tables: DiscoveredTable[] = [];
 
         for (const row of tablesResult.recordset) {
-          // Skip system tables
           if (row.TABLE_NAME.startsWith('sys') || row.TABLE_NAME.startsWith('__') || row.TABLE_NAME.startsWith('dt_')) {
             continue;
           }
@@ -273,10 +267,147 @@ async function discoverTablesInline(
         return { tables };
       }
 
+      // =====================================================================
+      // ORACLE - INLINE DISCOVERY (v3.5)
+      // =====================================================================
       case 'oracle': {
-        // Oracle requires oracledb - discovery handled by worker
-        // Return empty to trigger worker-based discovery
-        return { tables: [], error: 'Oracle inline discovery not supported. Use worker.' };
+        const oracledb = await import('oracledb');
+        
+        try { 
+          oracledb.default.initOracleClient?.(); 
+        } catch { 
+          /* thin mode - no Oracle Client needed */ 
+        }
+        
+        oracledb.default.outFormat = oracledb.default.OUT_FORMAT_OBJECT;
+        oracledb.default.autoCommit = true;
+
+        // Build connection string
+        let connStr = credentials.connectionString;
+        if (!connStr) {
+          const host = credentials.host || 'localhost';
+          const port = credentials.port || 1521;
+          if (credentials.serviceName) {
+            connStr = `${host}:${port}/${credentials.serviceName}`;
+          } else if (credentials.sid) {
+            connStr = `(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=${host})(PORT=${port}))(CONNECT_DATA=(SID=${credentials.sid})))`;
+          } else {
+            connStr = `${host}:${port}/ORCL`;
+          }
+        }
+
+        console.log(`[Tables API] Oracle connecting as ${credentials.user}...`);
+
+        const conn = await oracledb.default.getConnection({
+          user: credentials.user,
+          password: credentials.password,
+          connectionString: connStr,
+        });
+
+        // Use the connected user as the owner/schema
+        const owner = credentials.user.toUpperCase();
+
+        console.log(`[Tables API] Oracle connected, discovering tables for owner: ${owner}`);
+
+        const tablesResult = await conn.execute(`
+          SELECT 
+            t.TABLE_NAME,
+            t.OWNER,
+            NVL(t.NUM_ROWS, 0) AS ESTIMATED_ROWS
+          FROM ALL_TABLES t
+          WHERE t.OWNER = :owner
+            AND t.TABLE_NAME NOT LIKE 'SYS_%' 
+            AND t.TABLE_NAME NOT LIKE 'MLOG$%'
+            AND t.TABLE_NAME NOT LIKE 'RUPD$%' 
+            AND t.TABLE_NAME NOT LIKE 'BIN$%'
+            AND t.TABLE_NAME NOT LIKE 'DBTOOLS$%'
+            AND t.TABLE_NAME NOT LIKE 'AQ$%'
+          ORDER BY t.NUM_ROWS DESC NULLS LAST
+          FETCH FIRST 50 ROWS ONLY
+        `, { owner });
+
+        const tables: DiscoveredTable[] = [];
+
+        for (const row of (tablesResult.rows || []) as any[]) {
+          const tableName = row.TABLE_NAME;
+          const tableOwner = row.OWNER;
+
+          try {
+            // Get columns info
+            const colsResult = await conn.execute(`
+              SELECT 
+                COUNT(*) AS COL_COUNT,
+                MAX(CASE WHEN DATA_TYPE IN ('DATE', 'TIMESTAMP', 'TIMESTAMP(6)', 'TIMESTAMP WITH TIME ZONE', 'TIMESTAMP WITH LOCAL TIME ZONE') 
+                    THEN COLUMN_NAME END) AS TS_COL
+              FROM ALL_TAB_COLUMNS
+              WHERE OWNER = :owner AND TABLE_NAME = :tableName
+            `, { owner: tableOwner, tableName });
+
+            const colInfo = (colsResult.rows as any[])?.[0];
+
+            tables.push({
+              name: tableName,
+              schema: tableOwner,
+              rows: row.ESTIMATED_ROWS || 0,
+              columns_count: colInfo?.COL_COUNT || 0,
+              has_timestamp: !!colInfo?.TS_COL,
+              timestamp_column: colInfo?.TS_COL || undefined,
+            });
+          } catch (err: any) {
+            console.warn(`[Tables API] Oracle: Skipping table ${tableName}:`, err.message);
+          }
+        }
+
+        await conn.close();
+        
+        console.log(`[Tables API] Oracle discovery complete: ${tables.length} tables found for ${owner}`);
+        
+        return { tables };
+      }
+
+      case 'dynamodb': {
+        // DynamoDB uses AWS SDK
+        const { DynamoDBClient, ListTablesCommand, DescribeTableCommand } = 
+          await import('@aws-sdk/client-dynamodb') as typeof import('@aws-sdk/client-dynamodb');
+
+        const client = new DynamoDBClient({
+          region: credentials.region,
+          credentials: {
+            accessKeyId: credentials.accessKeyId,
+            secretAccessKey: credentials.secretAccessKey,
+            sessionToken: credentials.sessionToken,
+          },
+          ...(credentials.endpoint ? { endpoint: credentials.endpoint } : {}),
+        });
+
+        // List tables
+        const listResponse = await client.send(new ListTablesCommand({}));
+        const tableNames = listResponse.TableNames || [];
+
+        const tables: DiscoveredTable[] = [];
+
+        for (const tableName of tableNames.slice(0, 50)) {
+          try {
+            const describeResponse = await client.send(
+              new DescribeTableCommand({ TableName: tableName })
+            );
+            const table = describeResponse.Table;
+
+            tables.push({
+              name: tableName,
+              schema: credentials.region,
+              rows: table?.ItemCount || 0,
+              columns_count: table?.AttributeDefinitions?.length || 0,
+              has_timestamp: false, // DynamoDB doesn't have native timestamps
+              timestamp_column: undefined,
+            });
+          } catch (err: any) {
+            console.warn(`[Tables API] DynamoDB: Skipping table ${tableName}:`, err.message);
+          }
+        }
+
+        client.destroy();
+        return { tables };
       }
 
       default:
@@ -304,7 +435,6 @@ export async function GET(
     return NextResponse.json({ error: 'credentialId required' }, { status: 400 });
   }
 
-  // Get credential
   let query = supabaseAdmin
     .from('user_credentials')
     .select('id, user_id, metadata, encrypted_data, updated_at')
@@ -327,13 +457,17 @@ export async function GET(
   const syncConfig = metadata.sync_config || {};
   let discoveredAt = metadata.discovered_at;
 
-  // ✅ If no tables discovered yet, do inline discovery NOW
+  // If no tables discovered yet, do inline discovery NOW
   if (!discoveredAt || tables.length === 0) {
     console.log(`[Tables API] No tables cached for ${service}, running inline discovery...`);
     
     try {
       const credentials = decryptCredentials(credential.encrypted_data);
       const result = await discoverTablesInline(service, credentials);
+      
+      if (result.error) {
+        console.error(`[Tables API] Discovery error:`, result.error);
+      }
       
       tables = result.tables;
       discoveredAt = new Date().toISOString();
@@ -358,10 +492,9 @@ export async function GET(
 
     } catch (discErr: any) {
       console.error(`[Tables API] Inline discovery failed:`, discErr.message);
-      // Return no_tables status so frontend stops polling
       return NextResponse.json({
         credentialId: credential.id,
-        status: 'no_tables',
+        status: 'error',
         tables: [],
         selectedTables: [],
         error: discErr.message,
@@ -370,7 +503,7 @@ export async function GET(
     }
   }
 
-  // ✅ Discovery completed but no tables found
+  // Discovery completed but no tables found
   if (tables.length === 0) {
     return NextResponse.json({
       credentialId: credential.id,
@@ -384,7 +517,7 @@ export async function GET(
     });
   }
 
-  // ✅ Discovery complete with tables
+  // Discovery complete with tables
   return NextResponse.json({
     credentialId: credential.id,
     status: 'ready',
@@ -434,7 +567,6 @@ export async function PUT(
     }, { status: 400 });
   }
 
-  // Build sync config with defaults
   const finalSyncConfig: Record<string, any> = {};
   for (const table of selectedTables) {
     finalSyncConfig[table] = {
@@ -448,7 +580,6 @@ export async function PUT(
     };
   }
 
-  // Update credential metadata
   const { data: current } = await supabaseAdmin
     .from('user_credentials')
     .select('metadata')
