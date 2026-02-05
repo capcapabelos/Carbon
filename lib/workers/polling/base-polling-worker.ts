@@ -1,6 +1,6 @@
 // lib/workers/polling/base-polling-worker.ts
 /**
- * Base Polling Worker (Abstract Class) - v3.0
+ * Base Polling Worker (Abstract Class) - v3.1
  * 
  * Clase base que define el patrón para TODOS los polling workers.
  * Cada servicio (MySQL, PostgreSQL, Supabase, DynamoDB, etc.) extiende esta clase.
@@ -9,6 +9,12 @@
  * - Cada servicio tiene su propio worker
  * - La lógica común está aquí
  * - Los servicios solo implementan la conexión y fetch
+ * 
+ * v3.1 CHANGES:
+ * - handleFullSync and handleIncrementalSync now re-read metadata fresh
+ *   from DB instead of using stale param from processJob, preventing race
+ *   conditions where concurrent writers (discovery, status updates) overwrite
+ *   selected_tables before full_sync reads them.
  * 
  * v3.0 CHANGES:
  * - Incremental sync NO longer calls discoverTables() — uses metadata.tables
@@ -534,8 +540,6 @@ export abstract class BasePollingWorker {
       throw new Error('Connection credentials not found');
     }
 
-    const metadata = await this.getCredentialMetadata(connectionId);
-
     try {
       await this.adapter.connect(credentials);
       await this.updateCredentialMetadata(connectionId, { status: 'verified' });
@@ -550,11 +554,11 @@ export abstract class BasePollingWorker {
           break;
 
         case 'full_sync':
-          await this.handleFullSync(userId, connectionId, metadata, job);
+          await this.handleFullSync(userId, connectionId, job);
           break;
 
         case 'incremental_sync':
-          await this.handleIncrementalSync(userId, connectionId, metadata, job);
+          await this.handleIncrementalSync(userId, connectionId, job);
           break;
 
         // Legacy job types
@@ -612,14 +616,20 @@ export abstract class BasePollingWorker {
   // ============================================================================
   // FULL SYNC - Profiles ONLY user-selected tables
   // Also refreshes column metadata for future incrementals
+  //
+  // v3.1: Always reads FRESH metadata from DB to avoid stale reads.
+  //       processJob's metadata snapshot can be outdated if discovery or
+  //       status updates ran between job dispatch and execution.
   // ============================================================================
 
   protected async handleFullSync(
     userId: string,
     connectionId: string,
-    metadata: Record<string, any> | null,
     job: Job<PollingJobData>
   ): Promise<void> {
+    // ── FRESH READ: avoid stale metadata from processJob ──
+    const metadata = await this.getCredentialMetadata(connectionId);
+
     const allTables: TableMetadata[] = metadata?.tables || [];
     const selectedTables: string[] = metadata?.selected_tables || [];
     const syncConfig: Record<string, any> = metadata?.sync_config || {};
@@ -753,24 +763,27 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
-  // INCREMENTAL SYNC v3.0
+  // INCREMENTAL SYNC v3.1
   // - NO discoverTables() — uses metadata.tables (with columns)
   // - Quick change detection via hasChangesSince()
   // - Adaptive backoff based on results
+  // - FRESH metadata read (same fix as full_sync)
   // ============================================================================
 
   protected async handleIncrementalSync(
     userId: string,
     connectionId: string,
-    metadata: Record<string, any> | null,
     job: Job<PollingJobData>
   ): Promise<void> {
+    // ── FRESH READ: avoid stale metadata from processJob ──
+    const metadata = await this.getCredentialMetadata(connectionId);
+
     const tables: TableMetadata[] = metadata?.tables || [];
     const selectedTables: string[] = metadata?.selected_tables || [];
     const lastSync = metadata?.last_incremental_sync || metadata?.last_full_sync;
 
     if (!lastSync) {
-      return this.handleFullSync(userId, connectionId, metadata, job);
+      return this.handleFullSync(userId, connectionId, job);
     }
 
     // Only sync selected tables that have timestamps
@@ -780,7 +793,7 @@ export abstract class BasePollingWorker {
 
     if (tablesWithTimestamp.length === 0) {
       // No incremental-capable selected tables → full sync
-      return this.handleFullSync(userId, connectionId, metadata, job);
+      return this.handleFullSync(userId, connectionId, job);
     }
 
     // ── Check if columns are stored (pre-v3.0 metadata won't have them) ──
@@ -788,7 +801,7 @@ export abstract class BasePollingWorker {
     if (!hasColumnInfo) {
       workerLogger.info({ userId },
         `🔄 [${this.serviceType}] No column info in metadata (pre-v3.0). Running full sync to populate.`);
-      return this.handleFullSync(userId, connectionId, metadata, job);
+      return this.handleFullSync(userId, connectionId, job);
     }
 
     workerLogger.info({ userId, tablesCount: tablesWithTimestamp.length, since: lastSync },

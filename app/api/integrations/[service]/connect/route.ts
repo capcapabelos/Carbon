@@ -3,8 +3,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
-import { Queue } from 'bullmq';
-import { getRedisConnection } from '@/lib/queues/redis';
 
 // Supabase admin (para guardar credenciales, NO para auth)
 const supabaseAdmin = createClient(
@@ -26,28 +24,6 @@ const CREDENTIAL_SERVICES: Record<string, ServiceConfig> = {
   sqlserver:  { name: 'SQL Server',       credentialType: 'microsoftSqlApi', queueName: 'sqlserver-polling' },
   dynamodb:   { name: 'DynamoDB',         credentialType: 'dynamoDBApi',     queueName: 'dynamodb-polling' },
 };
-
-// ============================================================================
-// QUEUE
-// ============================================================================
-
-const queues: Map<string, Queue> = new Map();
-
-function getQueue(queueName: string): Queue {
-  if (!queues.has(queueName)) {
-    const queue = new Queue(queueName, {
-      connection: getRedisConnection(),
-      defaultJobOptions: {
-        removeOnComplete: 100,
-        removeOnFail: 50,
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 5000 },
-      },
-    });
-    queues.set(queueName, queue);
-  }
-  return queues.get(queueName)!;
-}
 
 // ============================================================================
 // ENCRYPTION
@@ -146,14 +122,12 @@ async function testConnection(
   try {
     switch (service) {
       case 'supabase': {
-        // Test via Supabase REST API (host + serviceRole)
         const host = credentials.host;
         const serviceRole = credentials.serviceRole;
         if (!host || !serviceRole) {
           return { success: false, error: 'Host y Service Role Secret son requeridos.' };
         }
         
-        // Validate URL format before fetching
         try {
           new URL(`${host}/rest/v1/`);
         } catch {
@@ -185,7 +159,6 @@ async function testConnection(
           }
           return { success: true, details: { method: 'rest-api' } };
         } catch (fetchErr: any) {
-          // Node.js fetch throws TypeError("fetch failed") with real cause in .cause
           const realError = fetchErr.cause?.message || fetchErr.message || 'fetch failed';
           
           if (realError.includes('ENOTFOUND') || realError.includes('getaddrinfo')) {
@@ -235,26 +208,25 @@ async function testConnection(
         return { success: true, details: { version: (rows as any)[0]?.version } };
       }
       case 'sqlserver': {
-  try {
-    const mssql = await import('mssql');
-    const config = {
-      server: credentials.host || credentials.server,
-      port: parseInt(credentials.port) || 1433,
-      user: credentials.user,
-      password: credentials.password,
-      database: credentials.database,
-      options: {
-        encrypt: true, // Mantener cifrado
-        trustServerCertificate: true, // <--- AÑADE ESTA LÍNEA AQUÍ
-        connectTimeout: 10000,
-      },
-    };
+        try {
+          const mssql = await import('mssql');
+          const config = {
+            server: credentials.host || credentials.server,
+            port: parseInt(credentials.port) || 1433,
+            user: credentials.user,
+            password: credentials.password,
+            database: credentials.database,
+            options: {
+              encrypt: true,
+              trustServerCertificate: true,
+              connectTimeout: 10000,
+            },
+          };
           const pool = await mssql.connect(config);
           const result = await pool.request().query('SELECT @@VERSION as version');
           await pool.close();
           return { success: true, details: { version: result.recordset[0]?.version?.split('\n')[0] } };
         } catch (e: any) {
-          // mssql might not be installed — degrade gracefully
           if (e.code === 'MODULE_NOT_FOUND') {
             return { success: true, details: { driverOptional: true, note: 'mssql driver not installed, will test on discovery' } };
           }
@@ -262,14 +234,12 @@ async function testConnection(
         }
       }
       case 'oracle': {
-        // Oracle uses TNS string — we test via the worker's adapter
         return { success: true, details: { driverOptional: true } };
       }
       default:
         return { success: true, details: { driverOptional: true } };
     }
   } catch (error: any) {
-    // Node.js fetch throws TypeError("fetch failed") — real cause is in error.cause
     const realMessage = error.cause?.message || error.message || 'Unknown error';
     let friendlyError = realMessage;
     
@@ -314,7 +284,6 @@ export async function POST(
       );
     }
 
-    // Auth: userId viene del body (mismo patrón que drive/connect)
     const body = await request.json();
     const { userId, credentials } = body;
 
@@ -338,7 +307,7 @@ export async function POST(
     sanitizeCredentials(service, credentials);
     console.log(`[API] ${service} connect — after sanitize host:`, credentials.host ? `"${credentials.host.substring(0, 60)}"` : 'MISSING');
 
-    // Test connection (PG/MySQL/SQLServer, others skip)
+    // Test connection
     const testResult = await testConnection(service, credentials);
     if (!testResult.success) {
       return NextResponse.json(
@@ -364,18 +333,12 @@ export async function POST(
 
     if (dbError) throw dbError;
 
-    // Enqueue discovery job (non-blocking)
-    try {
-      const queue = getQueue(config.queueName);
-      await queue.add(`${service}-discovery-${credential.id}`, {
-        credentialId: credential.id,
-        userId,
-        serviceType: service,
-        jobType: 'discovery',
-      });
-    } catch (e) {
-      console.warn('[Queue] Discovery job not enqueued (non-blocking):', e);
-    }
+    // ─── NO discovery job here ───────────────────────────────────────
+    // Discovery happens inline when GET /tables is called.
+    // Enqueueing a worker discovery here causes a race condition:
+    // the worker's updateCredentialMetadata overwrites selected_tables
+    // that the user sets via PUT /tables before discovery finishes.
+    // ─────────────────────────────────────────────────────────────────
 
     return NextResponse.json({ 
       success: true, 

@@ -2,7 +2,6 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { Queue } from 'bullmq';
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -20,43 +19,50 @@ const CREDENTIAL_SERVICES = [
 ];
 
 // Services that have polling workers with data_signals to clean up
-const SERVICES_WITH_CLEANUP: Record<string, string> = {
-  oracle: 'oracle-polling',
-  postgresql: 'postgresql-polling',
-  mysql: 'mysql-polling',
-  supabase: 'supabase-polling',
-  sqlserver: 'sqlserver-polling',
-};
+const SERVICES_WITH_POLLING = [
+  'oracle', 'postgresql', 'mysql', 'supabase', 'sqlserver',
+];
 
 const ALL_SERVICES = [...OAUTH_SERVICES, ...CREDENTIAL_SERVICES];
 
 /**
- * Encola un job de cleanup para que el worker borre los data_signals
- * asociados a este servicio/usuario.
+ * Directly deletes data_signals for a service/user.
+ * 
+ * Previous approach enqueued a cleanup job to the polling worker, but that
+ * failed because:
+ * 1. credentialId was empty string → processJob threw before reaching cleanup handler
+ * 2. The credential was already deleted, so even with a valid ID the worker
+ *    couldn't look it up
+ * 
+ * Direct deletion is simpler and more reliable.
  */
-async function enqueueCleanup(service: string, userId: string): Promise<void> {
-  const queueName = SERVICES_WITH_CLEANUP[service];
-  if (!queueName) return;
+async function cleanupDataSignals(service: string, userId: string): Promise<number> {
+  if (!SERVICES_WITH_POLLING.includes(service)) return 0;
 
   try {
-    const { getRedisConnection } = await import('@/lib/queues/redis');
-    const queue = new Queue(queueName, { connection: getRedisConnection() });
+    const sourcePattern = `${service}:${userId}:%`;
 
-    await queue.add(`${service}-cleanup-${userId}`, {
-      userId,
-      serviceType: service,
-      jobType: 'cleanup',
-      credentialId: '',
-      triggeredAt: new Date().toISOString(),
-    }, {
-      priority: 1,
-      removeOnComplete: true,
-    });
+    // First get count for logging
+    const { data: signals } = await supabaseAdmin
+      .from('data_signals')
+      .select('id')
+      .eq('user_id', userId)
+      .like('source_id', sourcePattern);
 
-    console.log(`[Disconnect] Enqueued cleanup job for ${service}/${userId}`);
+    if (!signals || signals.length === 0) return 0;
+
+    // Delete in batches of 100
+    for (let i = 0; i < signals.length; i += 100) {
+      const batch = signals.slice(i, i + 100).map(s => s.id);
+      await supabaseAdmin.from('data_signals').delete().in('id', batch);
+    }
+
+    console.log(`[Disconnect] Cleaned up ${signals.length} data_signals for ${service}/${userId}`);
+    return signals.length;
   } catch (err: any) {
-    // Don't fail disconnect if cleanup enqueue fails
-    console.error(`[Disconnect] Failed to enqueue cleanup for ${service}:`, err.message);
+    // Don't fail disconnect if cleanup fails
+    console.error(`[Disconnect] Failed to cleanup data_signals for ${service}:`, err.message);
+    return 0;
   }
 }
 
@@ -108,12 +114,13 @@ export async function DELETE(
       );
     }
 
-    // 2. Enqueue cleanup → worker borra data_signals de este servicio
-    await enqueueCleanup(service, userId);
+    // 2. Cleanup data_signals directly (no worker needed)
+    const deletedCount = await cleanupDataSignals(service, userId);
 
     return NextResponse.json({
       success: true,
       message: `${service} disconnected successfully`,
+      cleanedUp: deletedCount,
     });
 
   } catch (error: any) {
