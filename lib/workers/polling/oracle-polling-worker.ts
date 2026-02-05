@@ -1,8 +1,9 @@
 // lib/workers/polling/oracle-polling-worker.ts
 /**
- * Oracle Polling Worker - v3.1 (Refactored)
+ * Oracle Polling Worker - v3.2 (Direct Persist + TNS Auto-Parse)
  *
- * Now extends BasePollingWorker — inherits ALL v3.0 features:
+ * Now extends BasePollingWorker — inherits ALL v3.2 features:
+ * - Direct persist to data_signals (bypasses ingestion queue)
  * - Adaptive backoff (interval grows/shrinks based on change patterns)
  * - Incremental sync without table rediscovery (uses cached metadata.tables[])
  * - Quick change detection via hasChangesSince()
@@ -11,6 +12,13 @@
  * - Scheduling (next incremental with adaptive interval)
  * - Document generation (table profiles)
  * - Cleanup handling
+ *
+ * v3.2 CHANGES:
+ * - Direct persist to data_signals (no more ingestion queue dependency)
+ * - TNS descriptor auto-parsing: Oracle Cloud connection strings are
+ *   automatically converted to Easy Connect Plus format when needed.
+ *   Users can paste ANY format from Oracle Cloud and it just works.
+ * - handleSyncTableJob migrated to use persistToDataSignals
  *
  * Oracle-specific additions:
  * - OracleDB thin/thick client connection
@@ -43,7 +51,6 @@ import {
   PollingStrategy,
   PollingJobData,
 } from './base-polling-worker';
-import { getDataIngestionQueue } from '@/lib/queues/definitions';
 import { workerLogger } from '@/lib/logger';
 
 // ============================================================================
@@ -59,6 +66,76 @@ export interface OracleCredentials extends ConnectionCredentials {
   user: string;
   password: string;
   schema?: string;
+}
+
+// ============================================================================
+// TNS DESCRIPTOR AUTO-PARSING
+// ============================================================================
+
+/**
+ * Oracle Cloud gives users TNS descriptors like:
+ *   (description= (retry_count=20)(retry_delay=3)(address=(protocol=tcps)(port=1522)
+ *   (host=adb.us-phoenix-1.oraclecloud.com))(connect_data=(service_name=xxx_medium.adb.oraclecloud.com))
+ *   (security=(ssl_server_dn_match=yes)))
+ *
+ * The oracledb thin driver CAN parse these, but some environments (Vercel edge,
+ * certain Node versions) hit NJS-515. This function extracts the components and
+ * builds an Easy Connect Plus string that always works:
+ *   tcps://host:port/service_name
+ *
+ * We ONLY do this as a fallback — first we try the original string.
+ */
+function parseTNSDescriptor(tns: string): {
+  host: string;
+  port: number;
+  serviceName: string;
+  protocol: string;
+} | null {
+  try {
+    // Normalize: remove newlines, compress spaces
+    const normalized = tns.replace(/\s+/g, '').toLowerCase();
+
+    // Extract host
+    const hostMatch = normalized.match(/\(host=([^)]+)\)/);
+    if (!hostMatch) return null;
+
+    // Extract port
+    const portMatch = normalized.match(/\(port=(\d+)\)/);
+    if (!portMatch) return null;
+
+    // Extract service_name
+    const serviceMatch = normalized.match(/\(service_name=([^)]+)\)/);
+    if (!serviceMatch) return null;
+
+    // Extract protocol (default to tcps for Oracle Cloud)
+    const protocolMatch = normalized.match(/\(protocol=([^)]+)\)/);
+    const protocol = protocolMatch ? protocolMatch[1] : 'tcps';
+
+    return {
+      host: hostMatch[1],
+      port: parseInt(portMatch[1]),
+      serviceName: serviceMatch[1],
+      protocol,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Converts a TNS descriptor to Easy Connect Plus format.
+ * Returns null if the input isn't a TNS descriptor.
+ */
+function tnsToEasyConnect(connectionString: string): string | null {
+  // Only process TNS descriptors
+  const trimmed = connectionString.trim();
+  if (!trimmed.toLowerCase().startsWith('(description')) return null;
+
+  const parsed = parseTNSDescriptor(trimmed);
+  if (!parsed) return null;
+
+  // Build Easy Connect Plus: protocol://host:port/service_name
+  return `${parsed.protocol}://${parsed.host}:${parsed.port}/${parsed.serviceName}`;
 }
 
 // ============================================================================
@@ -203,6 +280,8 @@ function getFriendlyError(message: string): string {
     return 'Tiempo de conexión agotado.';
   if (message.includes('decrypt') || message.includes('cipher'))
     return 'Error al descifrar credenciales. Reconecta Oracle.';
+  if (message.includes('NJS-515'))
+    return 'Formato de connection string no reconocido. Intentando conversión automática...';
   return message.length > 200 ? message.substring(0, 200) + '...' : message;
 }
 
@@ -220,7 +299,7 @@ class OracleAdapter extends BaseDatabaseAdapter {
   }
 
   // ==========================================================================
-  // CONNECTION
+  // CONNECTION (with TNS auto-parse fallback)
   // ==========================================================================
 
   private buildConnectionString(creds: OracleCredentials): string {
@@ -242,31 +321,70 @@ class OracleAdapter extends BaseDatabaseAdapter {
     try {
       this.oracledb.default.initOracleClient?.();
     } catch {
-      /* thin mode */
+      /* thin mode — this is fine */
     }
     this.oracledb.default.outFormat = this.oracledb.default.OUT_FORMAT_OBJECT;
     this.oracledb.default.autoCommit = true;
     this.oracledb.default.fetchAsString = [this.oracledb.default.CLOB];
     this.oracledb.default.fetchAsBuffer = [this.oracledb.default.BLOB];
 
-    const connStr = this.buildConnectionString(creds);
+    const originalConnStr = this.buildConnectionString(creds);
     this.connectedUser = creds.user.toUpperCase();
 
-    workerLogger.info(
-      {
-        connectionString: connStr.substring(0, 60) + '...',
-        user: this.connectedUser,
-      },
-      '[Oracle] Connecting...'
-    );
+    workerLogger.info({
+      connectionString: originalConnStr.substring(0, 80) + '...',
+      user: this.connectedUser,
+    }, '[Oracle] Connecting...');
 
-    this.connection = await this.oracledb.default.getConnection({
-      user: creds.user,
-      password: creds.password,
-      connectionString: connStr,
-    });
+    // ── ATTEMPT 1: Try original connection string as-is ──
+    try {
+      this.connection = await this.oracledb.default.getConnection({
+        user: creds.user,
+        password: creds.password,
+        connectionString: originalConnStr,
+      });
+      workerLogger.info({ user: this.connectedUser }, '✅ [Oracle] Connected successfully');
+      return;
+    } catch (firstError: any) {
+      // If it's NOT an NJS-515 (format error), don't retry — it's a real connection error
+      if (!firstError.message?.includes('NJS-515')) {
+        throw firstError;
+      }
 
-    workerLogger.info({ user: this.connectedUser }, '[Oracle] Connected successfully');
+      workerLogger.info({
+        error: firstError.message?.substring(0, 100),
+      }, '⚠️ [Oracle] TNS format rejected by thin driver, attempting auto-conversion...');
+    }
+
+    // ── ATTEMPT 2: Auto-convert TNS descriptor to Easy Connect Plus ──
+    const easyConnect = tnsToEasyConnect(originalConnStr);
+    if (!easyConnect) {
+      throw new Error(
+        `Oracle connection string format not recognized. ` +
+        `Please use Easy Connect format: tcps://host:port/service_name ` +
+        `or a valid TNS descriptor starting with (description=...)`
+      );
+    }
+
+    workerLogger.info({
+      easyConnect: easyConnect.substring(0, 80),
+    }, '🔄 [Oracle] Converted TNS to Easy Connect Plus');
+
+    try {
+      this.connection = await this.oracledb.default.getConnection({
+        user: creds.user,
+        password: creds.password,
+        connectionString: easyConnect,
+      });
+      workerLogger.info({ user: this.connectedUser }, '✅ [Oracle] Connected successfully (via auto-converted Easy Connect)');
+    } catch (secondError: any) {
+      throw new Error(
+        `Oracle connection failed with both TNS and Easy Connect formats. ` +
+        `TNS: ${originalConnStr.substring(0, 60)}... ` +
+        `Easy Connect: ${easyConnect} ` +
+        `Error: ${secondError.message}`
+      );
+    }
   }
 
   async disconnect(): Promise<void> {
@@ -290,7 +408,7 @@ class OracleAdapter extends BaseDatabaseAdapter {
   }
 
   // ==========================================================================
-  // ORACLE-SPECIFIC: Database Info (used by worker's handleDiscovery override)
+  // ORACLE-SPECIFIC: Database Info
   // ==========================================================================
 
   async getDatabaseInfo(): Promise<{
@@ -315,8 +433,6 @@ class OracleAdapter extends BaseDatabaseAdapter {
 
   // ==========================================================================
   // QUICK CHANGE DETECTION (v3.0 override)
-  // Single lightweight query: SELECT MAX(ts) > lastSync
-  // Base default returns true — Oracle uses actual SQL check
   // ==========================================================================
 
   async hasChangesSince(
@@ -340,7 +456,7 @@ class OracleAdapter extends BaseDatabaseAdapter {
         { tableName, error: err.message?.substring(0, 100) },
         `[Oracle] hasChangesSince check failed, assuming changes`
       );
-      return true; // On error, assume changes (safe fallback)
+      return true;
     }
   }
 
@@ -440,7 +556,7 @@ class OracleAdapter extends BaseDatabaseAdapter {
   }
 
   // ==========================================================================
-  // DATA ACCESS — Overrides for Oracle SQL performance
+  // DATA ACCESS
   // ==========================================================================
 
   async getRowCount(tableName: string, schema?: string): Promise<number> {
@@ -519,7 +635,7 @@ class OracleAdapter extends BaseDatabaseAdapter {
       `**Total Rows:** ${(countResult.rows?.[0]?.CNT || 0).toLocaleString()}`
     );
 
-    // Numeric columns — min, max, avg, sum, distinct
+    // Numeric columns
     const numericCols = columns.filter(
       (c: any) =>
         (c.type.includes('NUMBER') ||
@@ -545,7 +661,7 @@ class OracleAdapter extends BaseDatabaseAdapter {
       } catch {}
     }
 
-    // Date columns — ranges
+    // Date columns
     const dateCols = columns.filter(
       (c: any) => c.type.includes('DATE') || c.type.includes('TIMESTAMP')
     );
@@ -569,7 +685,7 @@ class OracleAdapter extends BaseDatabaseAdapter {
       } catch {}
     }
 
-    // String columns — top values
+    // String columns
     const stringCols = columns.filter(
       (c: any) =>
         (c.type.includes('VARCHAR') || c.type.includes('CHAR')) &&
@@ -598,7 +714,7 @@ class OracleAdapter extends BaseDatabaseAdapter {
   }
 
   // ==========================================================================
-  // fetchRows — Required by abstract class, used by legacy handlers
+  // fetchRows — Required by abstract class
   // ==========================================================================
 
   async fetchRows(config: {
@@ -651,7 +767,7 @@ class OracleAdapter extends BaseDatabaseAdapter {
         }
         break;
 
-      default: // full_scan, hash, cdc
+      default:
         sql = `SELECT * FROM ${qt} FETCH FIRST :limit ROWS ONLY`;
     }
 
@@ -677,7 +793,6 @@ class OracleAdapter extends BaseDatabaseAdapter {
   // ==========================================================================
 
   getRowId(row: Record<string, any>, tableName: string): string {
-    // Oracle columns are typically UPPERCASE
     const idKeys = [
       'ID', 'id',
       `${tableName}_ID`, `${tableName.toLowerCase()}_id`,
@@ -688,7 +803,6 @@ class OracleAdapter extends BaseDatabaseAdapter {
         return String(row[key]);
       }
     }
-    // Fallback: first 3 non-null values
     return Object.values(row)
       .filter(v => v != null)
       .slice(0, 3)
@@ -724,7 +838,6 @@ export class OraclePollingWorker extends BasePollingWorker {
   ): Promise<void> {
     const adapter = this.adapter as OracleAdapter;
 
-    // Get Oracle-specific database info
     let dbInfo = {
       version: 'Unknown',
       serviceName: 'Unknown',
@@ -734,7 +847,7 @@ export class OraclePollingWorker extends BasePollingWorker {
       dbInfo = await adapter.getDatabaseInfo();
     } catch {}
 
-    // Run base discovery (discovers tables, stores metadata with columns)
+    // Run base discovery
     await super.handleDiscovery(userId, connectionId);
 
     // Enrich metadata with Oracle-specific database info
@@ -750,16 +863,13 @@ export class OraclePollingWorker extends BasePollingWorker {
   protected async processJob(job: Job<PollingJobData>): Promise<void> {
     const jobType = job.data.jobType as string;
 
-    // Handle Oracle-specific sync_table job type
     if (jobType === 'sync_table') {
       return this.handleSyncTableJob(job);
     }
 
-    // Delegate everything else to base (discovery, full_sync, incremental_sync, etc.)
     try {
       await super.processJob(job);
     } catch (err: any) {
-      // Re-throw with friendly Oracle error message
       const connectionId = job.data.credentialId || job.data.connectionId;
       if (connectionId) {
         await this.updateCredentialMetadata(connectionId, {
@@ -772,14 +882,12 @@ export class OraclePollingWorker extends BasePollingWorker {
   }
 
   // ==========================================================================
-  // sync_table: Single-table on-demand profiling
-  // Triggered from API (e.g. PUT /api/integrations/oracle/tables)
+  // sync_table: Single-table on-demand profiling (v3.2: direct persist)
   // ==========================================================================
 
   private async handleSyncTableJob(job: Job<PollingJobData>): Promise<void> {
     const { userId } = job.data;
     const connectionId = job.data.credentialId || job.data.connectionId;
-    // Support both PollingJobData.tableConfig.tableName and legacy OracleJobData.tableName
     const tableName =
       (job.data as any).tableName || job.data.tableConfig?.tableName;
 
@@ -798,24 +906,18 @@ export class OraclePollingWorker extends BasePollingWorker {
         `📊 [Oracle] Single table profile: ${tableName}`
       );
 
-      // Discover to get fresh table info
       const allTables = await this.adapter.discoverTables();
       const tableInfo = allTables.find(t => t.tableName === tableName);
       if (!tableInfo) throw new Error(`Table ${tableName} not found`);
 
       const totalRows = await this.adapter.getRowCount(
-        tableName,
-        tableInfo.schema
+        tableName, tableInfo.schema
       );
       const aggregations = await this.adapter.getTableAggregations(
-        tableName,
-        tableInfo.columns,
-        tableInfo.schema
+        tableName, tableInfo.columns, tableInfo.schema
       );
       const sampleRows = await this.adapter.getSampleRows(
-        tableName,
-        tableInfo.schema,
-        5
+        tableName, tableInfo.schema, 5
       );
       const recentRows = await this.adapter.fetchRecentRows({
         tableName,
@@ -825,27 +927,24 @@ export class OraclePollingWorker extends BasePollingWorker {
       });
 
       const profileDoc = this.generateTableProfile(
-        tableName,
-        tableInfo.schema,
-        tableInfo.columns,
-        aggregations,
-        sampleRows,
-        recentRows,
-        totalRows
+        tableName, tableInfo.schema, tableInfo.columns,
+        aggregations, sampleRows, recentRows, totalRows
       );
 
-      await getDataIngestionQueue().add('ingest', {
+      // ── v3.2: DIRECT PERSIST — bypass ingestion queue ──
+      await this.persistToDataSignals(
         userId,
-        sourceTable: this.stableSourceTable('profile', tableName),
-        sourceId: this.stableSourceId(userId, 'profile', tableName),
-        content: profileDoc,
-        metadata: {
+        this.stableSourceTable('profile', tableName),
+        this.stableSourceId(userId, 'profile', tableName),
+        profileDoc,
+        {
           ingestion_source: 'oracle_polling',
           job_type: 'table_profile',
           table_name: tableName,
           total_rows: totalRows,
-        },
-      });
+          recent_rows_ingested: recentRows.length,
+        }
+      );
 
       workerLogger.info(
         { userId, tableName, totalRows, recentRows: recentRows.length },
