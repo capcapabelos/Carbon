@@ -235,20 +235,20 @@ async function testConnection(
         return { success: true, details: { version: (rows as any)[0]?.version } };
       }
       case 'sqlserver': {
-        try {
-          const mssql = await import('mssql');
-          const config = {
-            server: credentials.host || credentials.server,
-            port: parseInt(credentials.port) || 1433,
-            user: credentials.user,
-            password: credentials.password,
-            database: credentials.database,
-            options: {
-              encrypt: credentials.encrypt !== false,
-              trustServerCertificate: credentials.trustServerCertificate === true,
-              connectTimeout: 10000,
-            },
-          };
+  try {
+    const mssql = await import('mssql');
+    const config = {
+      server: credentials.host || credentials.server,
+      port: parseInt(credentials.port) || 1433,
+      user: credentials.user,
+      password: credentials.password,
+      database: credentials.database,
+      options: {
+        encrypt: true, // Mantener cifrado
+        trustServerCertificate: true, // <--- AÑADE ESTA LÍNEA AQUÍ
+        connectTimeout: 10000,
+      },
+    };
           const pool = await mssql.connect(config);
           const result = await pool.request().query('SELECT @@VERSION as version');
           await pool.close();

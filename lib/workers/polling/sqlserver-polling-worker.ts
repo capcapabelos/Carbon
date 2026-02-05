@@ -60,7 +60,8 @@ class SQLServerAdapter extends BaseDatabaseAdapter {
   }
 
   async connect(credentials: SQLServerCredentials): Promise<void> {
-    this.mssql = await import('mssql');
+   const mssqlModule = await import('mssql');
+this.mssql = mssqlModule.default || mssqlModule;
 
     const host = credentials.host || credentials.server;
     if (!host) {

@@ -36,7 +36,8 @@ export class SQLServerAdapter implements DatabaseAdapter {
   get serviceName(): string { return 'SQL Server'; }
 
   async connect(credentials: Record<string, any>): Promise<void> {
-    this.mssql = await import('mssql');
+    const mssqlModule = await import('mssql');
+this.mssql = mssqlModule.default || mssqlModule;
 
     const config = {
       server: credentials.host,
