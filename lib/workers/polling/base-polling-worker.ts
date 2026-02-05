@@ -1,6 +1,6 @@
 // lib/workers/polling/base-polling-worker.ts
 /**
- * Base Polling Worker (Abstract Class) - v2.0
+ * Base Polling Worker (Abstract Class) - v3.0
  * 
  * Clase base que define el patrón para TODOS los polling workers.
  * Cada servicio (MySQL, PostgreSQL, Supabase, DynamoDB, etc.) extiende esta clase.
@@ -10,15 +10,24 @@
  * - La lógica común está aquí
  * - Los servicios solo implementan la conexión y fetch
  * 
- * v2.0 CHANGES:
- * - Added full_sync and incremental_sync job types
- * - Added selected_tables filtering (user chooses which tables to learn)
- * - Discovery NO longer auto-syncs — waits for user selection
- * - Smart table profiling with statistics and sample data
+ * v3.0 CHANGES:
+ * - Incremental sync NO longer calls discoverTables() — uses metadata.tables
+ * - Quick change detection via hasChangesSince() (adapters override for SQL MAX)
+ * - Adaptive backoff: interval grows when no changes, shrinks when active
+ * - Discovery and full_sync now store full column info in metadata
+ * - Per-credential adaptive_interval_minutes stored in metadata
+ * 
+ * ADAPTIVE BACKOFF:
+ * - Default interval: 30 minutes
+ * - After 3 consecutive no-change syncs: interval × 1.5 (max 360 min / 6h)
+ * - After 2 consecutive change syncs: interval ÷ 1.5 (min 10 min)
+ * - Streak resets when pattern flips (changes → no changes or vice versa)
  * 
  * STORAGE:
  * - Credentials: user_credentials.encrypted_data (AES-256-GCM)
  * - Tables & Selection: user_credentials.metadata.tables / selected_tables
+ * - Columns: user_credentials.metadata.tables[].columns (stored at discovery)
+ * - Adaptive: user_credentials.metadata.adaptive_interval_minutes / sync_streak
  * - State: polling_states
  */
 
@@ -39,7 +48,24 @@ const LIMITS = {
   MAX_TOTAL_ROWS: 10_000,
   DATA_FRESHNESS_DAYS: 90,
   SAMPLE_ROWS: 5,
-  INCREMENTAL_INTERVAL_HOURS: 6,
+};
+
+/** Adaptive backoff configuration */
+const ADAPTIVE = {
+  /** Default polling interval in minutes (for new credentials) */
+  DEFAULT_INTERVAL_MINUTES: 30,
+  /** Minimum polling interval (floor) */
+  MIN_INTERVAL_MINUTES: 10,
+  /** Maximum polling interval (ceiling = 6 hours) */
+  MAX_INTERVAL_MINUTES: 360,
+  /** How many consecutive no-change syncs before increasing interval */
+  BACKOFF_THRESHOLD: 3,
+  /** How many consecutive change syncs before decreasing interval */
+  SPEEDUP_THRESHOLD: 2,
+  /** Multiplier when backing off (interval grows) */
+  BACKOFF_MULTIPLIER: 1.5,
+  /** Divisor when speeding up (interval shrinks) */
+  SPEEDUP_DIVISOR: 1.5,
 };
 
 // ============================================================================
@@ -81,6 +107,29 @@ export interface TableSchema {
   suggestedSequenceColumn?: string;
 }
 
+/** Table metadata stored in user_credentials.metadata.tables[] */
+export interface TableMetadata {
+  name: string;
+  schema: string;
+  rows: number;
+  has_timestamp: boolean;
+  timestamp_column?: string;
+  columns_count: number;
+  /** Full column info — stored at discovery/full_sync for incremental reuse */
+  columns?: Array<{
+    name: string;
+    type: string;
+    nullable: boolean;
+    isPrimaryKey: boolean;
+  }>;
+}
+
+/** Adaptive sync streak tracker */
+export interface SyncStreak {
+  type: 'no_changes' | 'with_changes' | 'none';
+  count: number;
+}
+
 export interface FetchResult {
   rows: Record<string, any>[];
   lastValue: string | number | null;
@@ -89,6 +138,59 @@ export interface FetchResult {
 
 export interface ConnectionCredentials {
   [key: string]: any;
+}
+
+// ============================================================================
+// ADAPTIVE BACKOFF HELPER
+// ============================================================================
+
+/**
+ * Computes the next polling interval based on sync results.
+ * 
+ * Rules:
+ * - Every BACKOFF_THRESHOLD consecutive no-change syncs: interval × BACKOFF_MULTIPLIER
+ * - Every SPEEDUP_THRESHOLD consecutive change syncs: interval ÷ SPEEDUP_DIVISOR
+ * - Streak resets when pattern flips
+ * - Clamped between MIN and MAX
+ */
+export function computeAdaptiveInterval(
+  currentMinutes: number,
+  hadChanges: boolean,
+  streak: SyncStreak
+): { intervalMinutes: number; streak: SyncStreak } {
+  // Update streak
+  const samePattern = hadChanges
+    ? streak.type === 'with_changes'
+    : streak.type === 'no_changes';
+
+  const newStreak: SyncStreak = {
+    type: hadChanges ? 'with_changes' : 'no_changes',
+    count: samePattern ? streak.count + 1 : 1,
+  };
+
+  let newInterval = currentMinutes;
+
+  // Backoff: no changes for N consecutive syncs (check every THRESHOLD syncs)
+  if (newStreak.type === 'no_changes' &&
+      newStreak.count >= ADAPTIVE.BACKOFF_THRESHOLD &&
+      newStreak.count % ADAPTIVE.BACKOFF_THRESHOLD === 0) {
+    newInterval = Math.min(
+      Math.round(currentMinutes * ADAPTIVE.BACKOFF_MULTIPLIER),
+      ADAPTIVE.MAX_INTERVAL_MINUTES
+    );
+  }
+
+  // Speedup: changes for N consecutive syncs (check every THRESHOLD syncs)
+  if (newStreak.type === 'with_changes' &&
+      newStreak.count >= ADAPTIVE.SPEEDUP_THRESHOLD &&
+      newStreak.count % ADAPTIVE.SPEEDUP_THRESHOLD === 0) {
+    newInterval = Math.max(
+      Math.round(currentMinutes / ADAPTIVE.SPEEDUP_DIVISOR),
+      ADAPTIVE.MIN_INTERVAL_MINUTES
+    );
+  }
+
+  return { intervalMinutes: newInterval, streak: newStreak };
 }
 
 // ============================================================================
@@ -148,10 +250,26 @@ export abstract class BaseDatabaseAdapter {
   // ==========================================================================
 
   /**
-   * Gets row count for a table. Default uses fetchRows with limit 0.
+   * Quick check if a table has changes since lastSync.
+   * 
+   * SQL-based adapters should override with:
+   *   SELECT MAX(timestamp_col) > :lastSync FROM table
+   * 
+   * Default returns true (assume changes — safe fallback for NoSQL).
+   */
+  async hasChangesSince(
+    _tableName: string,
+    _schema?: string,
+    _timestampColumn?: string,
+    _lastSync?: string
+  ): Promise<boolean> {
+    return true;
+  }
+
+  /**
+   * Gets row count for a table. Default uses discoverTables.
    */
   async getRowCount(tableName: string, schema?: string): Promise<number> {
-    // Default: discover tables and find this one
     const tables = await this.discoverTables();
     const table = tables.find(t => t.tableName === tableName);
     return table?.estimatedRows || 0;
@@ -200,7 +318,6 @@ export abstract class BaseDatabaseAdapter {
     columns: TableSchema['columns'],
     schema?: string
   ): Promise<string> {
-    // Default implementation - just row count
     const rowCount = await this.getRowCount(tableName, schema);
     return `**Total Rows:** ${rowCount.toLocaleString()}`;
   }
@@ -237,9 +354,6 @@ export abstract class BasePollingWorker {
   // CREDENTIAL MANAGEMENT
   // ============================================================================
 
-  /**
-   * Decrypts AES-256-GCM encrypted credentials
-   */
   private decryptCredentials(encryptedData: any): Record<string, any> {
     if (!encryptedData || !encryptedData.data) {
       throw new Error('Invalid encrypted data format');
@@ -255,9 +369,6 @@ export abstract class BasePollingWorker {
     return JSON.parse(decrypted);
   }
 
-  /**
-   * Obtiene y desencripta las credenciales desde user_credentials
-   */
   protected async getCredentials(
     userId: string,
     credentialId: string
@@ -282,9 +393,6 @@ export abstract class BasePollingWorker {
     }
   }
 
-  /**
-   * Gets credential metadata
-   */
   protected async getCredentialMetadata(credentialId: string): Promise<Record<string, any> | null> {
     const { data } = await supabaseAdmin
       .from('user_credentials')
@@ -294,9 +402,6 @@ export abstract class BasePollingWorker {
     return data?.metadata || null;
   }
 
-  /**
-   * Updates credential metadata (merges with existing)
-   */
   protected async updateCredentialMetadata(
     credentialId: string,
     updates: Record<string, any>
@@ -322,7 +427,7 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
-  // STABLE SOURCE IDS (no credentialId dependency for deduplication)
+  // STABLE SOURCE IDS
   // ============================================================================
 
   protected stableSourceId(userId: string, docType: 'schema' | 'profile', tableName?: string): string {
@@ -375,12 +480,36 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
-  // JOB HANDLERS - MAIN DISPATCHER
+  // METADATA → TableSchema HELPER
   // ============================================================================
 
   /**
-   * Handler principal del job
+   * Converts metadata table entry to full TableSchema columns.
+   * Falls back to empty array if columns not stored (pre-v3.0 metadata).
    */
+  private metadataToColumns(tableMeta: TableMetadata): TableSchema['columns'] {
+    return tableMeta.columns || [];
+  }
+
+  /**
+   * Serializes TableSchema[] to metadata-friendly format (including columns).
+   */
+  private tablesToMetadata(tables: TableSchema[]): TableMetadata[] {
+    return tables.map(t => ({
+      name: t.tableName,
+      schema: t.schema,
+      rows: t.estimatedRows,
+      has_timestamp: t.hasTimestampColumn,
+      timestamp_column: t.suggestedTimestampColumn,
+      columns_count: t.columns.length,
+      columns: t.columns,
+    }));
+  }
+
+  // ============================================================================
+  // JOB HANDLERS - MAIN DISPATCHER
+  // ============================================================================
+
   protected async processJob(job: Job<PollingJobData>): Promise<void> {
     const { userId, jobType, tableConfig } = job.data;
     const connectionId = job.data.credentialId || job.data.connectionId;
@@ -395,19 +524,16 @@ export abstract class BasePollingWorker {
       service: this.serviceType,
     }, `🔄 [${this.serviceType}] Starting ${jobType} job`);
 
-    // Cleanup doesn't need DB connection
     if (jobType === 'cleanup') {
       await this.handleCleanup(userId, connectionId);
       return;
     }
 
-    // Get credentials
     const credentials = await this.getCredentials(userId, connectionId);
     if (!credentials) {
       throw new Error('Connection credentials not found');
     }
 
-    // Get metadata for full_sync/incremental_sync
     const metadata = await this.getCredentialMetadata(connectionId);
 
     try {
@@ -431,7 +557,7 @@ export abstract class BasePollingWorker {
           await this.handleIncrementalSync(userId, connectionId, metadata, job);
           break;
 
-        // Legacy job types (for backwards compatibility)
+        // Legacy job types
         case 'initial_load':
           if (!tableConfig) throw new Error('tableConfig required for initial_load');
           await this.handleInitialLoad(userId, connectionId, tableConfig, job);
@@ -458,7 +584,7 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
-  // DISCOVERY - Finds tables, saves to metadata, WAITS for user selection
+  // DISCOVERY - Finds tables, saves to metadata (WITH columns), waits for user
   // ============================================================================
 
   protected async handleDiscovery(userId: string, connectionId: string): Promise<void> {
@@ -470,31 +596,22 @@ export abstract class BasePollingWorker {
       userId, connectionId, tablesFound: tables.length,
     }, `📊 [${this.serviceType}] Discovery complete`);
 
-    // Save tables to credential metadata
+    // Save tables WITH full column info for future incremental syncs
     await this.updateCredentialMetadata(connectionId, {
       status: 'verified',
       discovered_at: new Date().toISOString(),
       tables_count: tables.length,
       total_estimated_rows: tables.reduce((sum, t) => sum + t.estimatedRows, 0),
-      tables: tables.map(t => ({
-        name: t.tableName,
-        schema: t.schema,
-        rows: t.estimatedRows,
-        has_timestamp: t.hasTimestampColumn,
-        timestamp_column: t.suggestedTimestampColumn,
-        columns_count: t.columns.length,
-      })),
+      tables: this.tablesToMetadata(tables),
     });
 
-    // ⛔ NO auto-enqueue full_sync
-    // User must select tables first via PUT /api/integrations/[service]/tables
-    // That endpoint saves selected_tables and enqueues full_sync
     workerLogger.info({ userId, tablesFound: tables.length },
       `📋 [${this.serviceType}] Discovery complete. Waiting for user to select tables.`);
   }
 
   // ============================================================================
   // FULL SYNC - Profiles ONLY user-selected tables
+  // Also refreshes column metadata for future incrementals
   // ============================================================================
 
   protected async handleFullSync(
@@ -503,11 +620,10 @@ export abstract class BasePollingWorker {
     metadata: Record<string, any> | null,
     job: Job<PollingJobData>
   ): Promise<void> {
-    const allTables = metadata?.tables || [];
+    const allTables: TableMetadata[] = metadata?.tables || [];
     const selectedTables: string[] = metadata?.selected_tables || [];
     const syncConfig: Record<string, any> = metadata?.sync_config || {};
 
-    // ── FILTER: Only sync user-selected tables ──
     if (selectedTables.length === 0) {
       workerLogger.info({ userId },
         `⏸️ [${this.serviceType}] No tables selected by user. Skipping sync.`);
@@ -522,7 +638,7 @@ export abstract class BasePollingWorker {
     }
 
     workerLogger.info({ userId, tablesCount: tablesToSync.length, selected: selectedTables },
-      `📦 [${this.serviceType}] Smart sync — ${tablesToSync.length} selected tables...`);
+      `📦 [${this.serviceType}] Full sync — ${tablesToSync.length} selected tables...`);
 
     const freshnessDate = new Date();
     freshnessDate.setDate(freshnessDate.getDate() - LIMITS.DATA_FRESHNESS_DAYS);
@@ -534,7 +650,7 @@ export abstract class BasePollingWorker {
     let totalRowsIngested = 0;
     let globalRowBudget = LIMITS.MAX_TOTAL_ROWS;
 
-    // Get full table info for columns
+    // Full sync DOES rediscover to refresh column info
     const fullTables = await this.adapter.discoverTables();
     const tableMap = new Map(fullTables.map(t => [t.tableName, t]));
 
@@ -544,7 +660,6 @@ export abstract class BasePollingWorker {
       const tableInfo = tableMap.get(tableMeta.name);
       if (!tableInfo) continue;
 
-      // Per-table row limit from user's sync config
       const tableRowLimit = syncConfig[tableMeta.name]?.rowLimit || LIMITS.MAX_RECENT_ROWS_PER_TABLE;
 
       try {
@@ -552,7 +667,6 @@ export abstract class BasePollingWorker {
 
         const totalRows = await this.adapter.getRowCount(tableInfo.tableName, tableInfo.schema);
 
-        // Aggregations
         let aggregations = '';
         if (syncConfig[tableMeta.name]?.includeAggregations !== false) {
           try {
@@ -564,12 +678,10 @@ export abstract class BasePollingWorker {
           }
         }
 
-        // Sample rows
         const sampleRows = syncConfig[tableMeta.name]?.includeSampleRows !== false
           ? await this.adapter.getSampleRows(tableInfo.tableName, tableInfo.schema, LIMITS.SAMPLE_ROWS)
           : [];
 
-        // Recent rows
         const rowBudgetForTable = Math.min(tableRowLimit, globalRowBudget);
         const recentRows = await this.adapter.fetchRecentRows({
           tableName: tableInfo.tableName,
@@ -582,13 +694,11 @@ export abstract class BasePollingWorker {
         globalRowBudget -= recentRows.length;
         totalRowsIngested += recentRows.length;
 
-        // Generate profile document
         const profileDoc = this.generateTableProfile(
           tableInfo.tableName, tableInfo.schema, tableInfo.columns,
           aggregations, sampleRows, recentRows, totalRows
         );
 
-        // Send to data ingestion
         await getDataIngestionQueue().add('ingest', {
           userId,
           sourceTable: this.stableSourceTable('profile', tableInfo.tableName),
@@ -616,9 +726,12 @@ export abstract class BasePollingWorker {
       }
     }
 
-    // Update metadata with sync stats
+    // Refresh metadata with fresh column info + sync stats + reset adaptive
+    const currentInterval = metadata?.adaptive_interval_minutes || ADAPTIVE.DEFAULT_INTERVAL_MINUTES;
     await this.updateCredentialMetadata(connectionId, {
       last_full_sync: new Date().toISOString(),
+      // Refresh tables with full column info from discovery
+      tables: this.tablesToMetadata(fullTables),
       last_sync_stats: {
         strategy: 'smart_profile',
         tables_processed: tablesProcessed,
@@ -627,17 +740,23 @@ export abstract class BasePollingWorker {
         rows_ingested: totalRowsIngested,
         freshness_window_days: LIMITS.DATA_FRESHNESS_DAYS,
       },
+      // Reset adaptive after full sync (fresh baseline)
+      adaptive_interval_minutes: currentInterval,
+      sync_streak: { type: 'none', count: 0 } as SyncStreak,
     });
 
-    // Schedule next incremental sync
-    await this.scheduleNextIncrementalSync(job.data);
+    // Schedule next incremental with current adaptive interval
+    await this.scheduleNextIncrementalSync(job.data, currentInterval);
 
     workerLogger.info({ userId, tablesProcessed, totalDocuments, totalRowsIngested },
-      `✅ [${this.serviceType}] Smart sync complete`);
+      `✅ [${this.serviceType}] Full sync complete`);
   }
 
   // ============================================================================
-  // INCREMENTAL SYNC - Only syncs tables with timestamp columns
+  // INCREMENTAL SYNC v3.0
+  // - NO discoverTables() — uses metadata.tables (with columns)
+  // - Quick change detection via hasChangesSince()
+  // - Adaptive backoff based on results
   // ============================================================================
 
   protected async handleIncrementalSync(
@@ -646,40 +765,66 @@ export abstract class BasePollingWorker {
     metadata: Record<string, any> | null,
     job: Job<PollingJobData>
   ): Promise<void> {
-    const tables = metadata?.tables || [];
+    const tables: TableMetadata[] = metadata?.tables || [];
     const selectedTables: string[] = metadata?.selected_tables || [];
     const lastSync = metadata?.last_incremental_sync || metadata?.last_full_sync;
 
     if (!lastSync) {
-      // No previous sync, do full sync instead
       return this.handleFullSync(userId, connectionId, metadata, job);
     }
 
     // Only sync selected tables that have timestamps
-    const tablesWithTimestamp = tables.filter((t: any) =>
+    const tablesWithTimestamp = tables.filter((t: TableMetadata) =>
       t.has_timestamp && t.timestamp_column && selectedTables.includes(t.name)
     );
 
     if (tablesWithTimestamp.length === 0) {
-      // No incremental-capable tables, do full sync
+      // No incremental-capable selected tables → full sync
       return this.handleFullSync(userId, connectionId, metadata, job);
     }
 
-    workerLogger.info({ userId, tablesCount: tablesWithTimestamp.length },
-      `🔄 [${this.serviceType}] Incremental sync — ${tablesWithTimestamp.length} tables with timestamps...`);
+    // ── Check if columns are stored (pre-v3.0 metadata won't have them) ──
+    const hasColumnInfo = tablesWithTimestamp.some(t => t.columns && t.columns.length > 0);
+    if (!hasColumnInfo) {
+      workerLogger.info({ userId },
+        `🔄 [${this.serviceType}] No column info in metadata (pre-v3.0). Running full sync to populate.`);
+      return this.handleFullSync(userId, connectionId, metadata, job);
+    }
+
+    workerLogger.info({ userId, tablesCount: tablesWithTimestamp.length, since: lastSync },
+      `🔄 [${this.serviceType}] Incremental sync — ${tablesWithTimestamp.length} tables (using cached metadata)...`);
 
     let totalChanges = 0;
-    const fullTables = await this.adapter.discoverTables();
-    const tableMap = new Map(fullTables.map(t => [t.tableName, t]));
+    let tablesChecked = 0;
+    let tablesSkipped = 0;
 
     for (const tableMeta of tablesWithTimestamp) {
       try {
-        const tableInfo = tableMap.get(tableMeta.name);
-        if (!tableInfo) continue;
+        // ── QUICK CHANGE CHECK ──
+        // SQL adapters: SELECT MAX(ts) > lastSync (single lightweight query)
+        // NoSQL adapters: returns true (safe fallback)
+        const hasChanges = await this.adapter.hasChangesSince(
+          tableMeta.name,
+          tableMeta.schema,
+          tableMeta.timestamp_column,
+          lastSync
+        );
+
+        if (!hasChanges) {
+          tablesSkipped++;
+          workerLogger.debug({ tableName: tableMeta.name },
+            `⏭️ [${this.serviceType}] No changes in ${tableMeta.name} — skipping`);
+          continue;
+        }
+
+        tablesChecked++;
+
+        // Use columns from metadata (stored during discovery/full_sync)
+        const columns = this.metadataToColumns(tableMeta);
 
         const recentRows = await this.adapter.fetchRecentRows({
           tableName: tableMeta.name,
-          schema: tableInfo.schema,
+          schema: tableMeta.schema,
           limit: LIMITS.MAX_RECENT_ROWS_PER_TABLE,
           timestampColumn: tableMeta.timestamp_column,
           freshnessDate: lastSync.split('T')[0],
@@ -689,19 +834,23 @@ export abstract class BasePollingWorker {
           workerLogger.info({ tableName: tableMeta.name, changes: recentRows.length },
             `🆕 [${this.serviceType}] ${recentRows.length} changes in ${tableMeta.name}`);
 
-          const totalRows = await this.adapter.getRowCount(tableMeta.name, tableInfo.schema);
+          const totalRows = await this.adapter.getRowCount(tableMeta.name, tableMeta.schema);
 
           let aggregations = '';
-          try {
-            aggregations = await this.adapter.getTableAggregations(
-              tableMeta.name, tableInfo.columns, tableInfo.schema
-            );
-          } catch { aggregations = '(Unavailable)'; }
+          if (columns.length > 0) {
+            try {
+              aggregations = await this.adapter.getTableAggregations(
+                tableMeta.name, columns, tableMeta.schema
+              );
+            } catch { aggregations = '(Unavailable)'; }
+          }
 
-          const sampleRows = await this.adapter.getSampleRows(tableMeta.name, tableInfo.schema, LIMITS.SAMPLE_ROWS);
+          const sampleRows = await this.adapter.getSampleRows(
+            tableMeta.name, tableMeta.schema, LIMITS.SAMPLE_ROWS
+          );
 
           const profileDoc = this.generateTableProfile(
-            tableMeta.name, tableInfo.schema, tableInfo.columns,
+            tableMeta.name, tableMeta.schema, columns,
             aggregations, sampleRows, recentRows, totalRows
           );
 
@@ -728,19 +877,43 @@ export abstract class BasePollingWorker {
       }
     }
 
+    // ── ADAPTIVE BACKOFF ──
+    const currentInterval = metadata?.adaptive_interval_minutes || ADAPTIVE.DEFAULT_INTERVAL_MINUTES;
+    const currentStreak: SyncStreak = metadata?.sync_streak || { type: 'none', count: 0 };
+    const hadChanges = totalChanges > 0;
+
+    const { intervalMinutes: newInterval, streak: newStreak } = computeAdaptiveInterval(
+      currentInterval, hadChanges, currentStreak
+    );
+
+    // Log adaptive decision
+    if (newInterval !== currentInterval) {
+      workerLogger.info({
+        previousInterval: currentInterval,
+        newInterval,
+        streak: newStreak,
+        reason: hadChanges ? 'speedup' : 'backoff',
+      }, `📊 [${this.serviceType}] Adaptive: ${newStreak.count} consecutive ${newStreak.type} → interval ${currentInterval}min → ${newInterval}min`);
+    }
+
     await this.updateCredentialMetadata(connectionId, {
       last_incremental_sync: new Date().toISOString(),
       last_incremental_changes: totalChanges,
+      adaptive_interval_minutes: newInterval,
+      sync_streak: newStreak,
     });
 
-    await this.scheduleNextIncrementalSync(job.data);
+    // Schedule next with adaptive interval
+    await this.scheduleNextIncrementalSync(job.data, newInterval);
 
-    workerLogger.info({ userId, totalChanges },
-      `✅ [${this.serviceType}] Incremental sync complete — ${totalChanges} changes`);
+    workerLogger.info({
+      userId, totalChanges, tablesChecked, tablesSkipped,
+      nextIntervalMin: newInterval,
+    }, `✅ [${this.serviceType}] Incremental sync complete — ${totalChanges} changes, ${tablesSkipped} skipped, next in ${newInterval}min`);
   }
 
   // ============================================================================
-  // CLEANUP - Removes data_signals when user disconnects
+  // CLEANUP
   // ============================================================================
 
   protected async handleCleanup(userId: string, connectionId: string): Promise<void> {
@@ -763,11 +936,15 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
-  // SCHEDULING
+  // SCHEDULING (with adaptive interval)
   // ============================================================================
 
-  protected async scheduleNextIncrementalSync(jobData: PollingJobData): Promise<void> {
-    const delayMs = LIMITS.INCREMENTAL_INTERVAL_HOURS * 60 * 60 * 1000;
+  protected async scheduleNextIncrementalSync(
+    jobData: PollingJobData,
+    intervalMinutes?: number
+  ): Promise<void> {
+    const effectiveInterval = intervalMinutes || ADAPTIVE.DEFAULT_INTERVAL_MINUTES;
+    const delayMs = effectiveInterval * 60 * 1000;
     const connectionId = jobData.credentialId || jobData.connectionId;
     const jobId = `${this.serviceType}-incremental-${connectionId}`;
 
@@ -786,7 +963,8 @@ export abstract class BasePollingWorker {
 
       workerLogger.info({
         nextSync: new Date(Date.now() + delayMs).toISOString(),
-      }, `⏰ [${this.serviceType}] Next incremental sync scheduled`);
+        intervalMinutes: effectiveInterval,
+      }, `⏰ [${this.serviceType}] Next incremental sync in ${effectiveInterval}min`);
     } catch (err: any) {
       if (!err.message?.includes('already exists')) {
         workerLogger.warn({ error: err.message },
@@ -851,7 +1029,7 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
-  // LEGACY HANDLERS (for backwards compatibility)
+  // LEGACY HANDLERS (backwards compatibility)
   // ============================================================================
 
   protected async handleTestConnection(userId: string, connectionId: string): Promise<void> {

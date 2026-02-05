@@ -1,9 +1,15 @@
 // lib/workers/polling/polling-scheduler.ts
 /**
- * Database Polling Scheduler (Simplified v2.0)
+ * Database Polling Scheduler (v3.0 — Adaptive)
  * 
  * Cron job que revisa qué databases necesitan incremental sync
  * y encola los jobs correspondientes.
+ * 
+ * v3.0 CHANGES:
+ * - Reads adaptive_interval_minutes from credential metadata
+ * - Falls back to fixed POLL_INTERVALS if adaptive not set
+ * - Logs adaptive interval decisions for monitoring
+ * - Respects per-credential polling frequency
  * 
  * SIMPLIFICADO: Lee de user_credentials.metadata (NO usa tablas extra)
  * 
@@ -12,7 +18,8 @@
  * 2. BullMQ Repeatable Job
  * 3. Vercel Cron Job (API route)
  * 
- * Frecuencia default: cada 5 minutos (revisa), poll real cada 15min por DB
+ * Frecuencia default: cada 5 minutos (revisa)
+ * Poll real: determinado por adaptive_interval_minutes en metadata
  */
 
 import { Queue } from 'bullmq';
@@ -25,14 +32,19 @@ import * as cron from 'node-cron';
 // CONFIG
 // ============================================================================
 
-// Intervalo de polling por servicio (en minutos)
-const POLL_INTERVALS: Record<string, number> = {
-  oracle: 15,
-  mysql: 15,
-  postgresql: 15,
-  supabase: 15,
-  sqlserver: 15,
+/**
+ * Default polling intervals per service (fallback when adaptive not set).
+ * These are used for credentials that haven't completed their first
+ * incremental sync yet (pre-v3.0 or freshly connected).
+ */
+const DEFAULT_POLL_INTERVALS: Record<string, number> = {
+  oracle: 30,
+  mysql: 30,
+  postgresql: 30,
+  supabase: 30,
+  sqlserver: 30,
   dynamodb: 30,
+  box: 30,
 };
 
 // Mapeo service_type → queue name
@@ -43,6 +55,7 @@ const SERVICE_QUEUE_MAP: Record<string, string> = {
   supabase: 'supabase-polling',
   sqlserver: 'sqlserver-polling',
   dynamodb: 'dynamodb-polling',
+  box: 'box-polling',
 };
 
 // Services que usan polling (databases)
@@ -85,6 +98,13 @@ interface CredentialForPolling {
     last_incremental_sync?: string;
     tables_count?: number;
     selected_tables?: string[];
+    /** Adaptive interval computed by workers after each sync */
+    adaptive_interval_minutes?: number;
+    /** Streak tracker for adaptive backoff */
+    sync_streak?: {
+      type: 'no_changes' | 'with_changes' | 'none';
+      count: number;
+    };
     tables?: Array<{
       name: string;
       has_timestamp: boolean;
@@ -99,11 +119,10 @@ interface CredentialForPolling {
 // ============================================================================
 
 /**
- * Obtiene credenciales de DB que necesitan incremental sync
+ * Obtiene credenciales de DB que necesitan incremental sync.
  * 
- * NOTA: No existe columna 'status' en user_credentials.
- * El status se guarda en metadata.status (JSONB).
- * Filtramos por metadata fields que garantizan que la credencial está activa.
+ * v3.0: Uses adaptive_interval_minutes from metadata if available,
+ * otherwise falls back to DEFAULT_POLL_INTERVALS.
  */
 async function getCredentialsDueForPolling(): Promise<CredentialForPolling[]> {
   const { data: credentials, error } = await supabaseAdmin
@@ -135,15 +154,19 @@ async function getCredentialsDueForPolling(): Promise<CredentialForPolling[]> {
                       (meta?.tables && meta.tables.length > 0);
     if (!hasTables) continue;
     
-    // Skip si el status en metadata no es 'verified' o 'active'
+    // Skip si el status en metadata no es válido
     if (meta?.status && !['verified', 'active', 'connected'].includes(meta.status)) {
       continue;
     }
 
-    // Calcular si es tiempo de sync
+    // ── ADAPTIVE INTERVAL ──
+    // Priority: adaptive_interval_minutes (from worker) > DEFAULT_POLL_INTERVALS
+    const intervalMinutes = meta.adaptive_interval_minutes
+      || DEFAULT_POLL_INTERVALS[cred.service_type]
+      || 30;
+
     const lastSync = meta.last_incremental_sync || meta.last_full_sync;
     const lastSyncTime = new Date(lastSync).getTime();
-    const intervalMinutes = POLL_INTERVALS[cred.service_type] || 15;
     const intervalMs = intervalMinutes * 60 * 1000;
 
     if (now - lastSyncTime >= intervalMs) {
@@ -181,15 +204,21 @@ async function enqueueIncrementalSync(credential: CredentialForPolling): Promise
       },
       {
         jobId,
-        priority: 3, // Lower priority than discovery (1) and full_sync (2)
+        priority: 3,
       }
     );
+
+    const intervalMin = credential.metadata.adaptive_interval_minutes
+      || DEFAULT_POLL_INTERVALS[credential.service_type]
+      || 30;
 
     workerLogger.info({
       credentialId: credential.id,
       serviceType: credential.service_type,
       queue: queueName,
-    }, '📤 [SCHEDULER] Incremental sync enqueued');
+      adaptiveInterval: intervalMin,
+      streak: credential.metadata.sync_streak,
+    }, `📤 [SCHEDULER] Incremental sync enqueued (interval: ${intervalMin}min)`);
 
   } catch (err: any) {
     if (err.message?.includes('already exists')) {
@@ -263,7 +292,7 @@ export function startPollingScheduler(cronExpression: string = '*/5 * * * *'): v
     timezone: 'UTC',
   });
 
-  workerLogger.info({ cronExpression }, '⏰ Polling Scheduler started');
+  workerLogger.info({ cronExpression }, '⏰ Polling Scheduler started (adaptive v3.0)');
 
   // Run immediately on start
   runSchedulerCycle();

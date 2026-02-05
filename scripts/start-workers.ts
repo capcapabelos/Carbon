@@ -4,11 +4,11 @@
  * 
  * Inicia TODOS los workers:
  * - Webhook Workers (Shopify, Slack, Gmail, Outlook, Meta)
- * - Polling Workers (Oracle, MySQL, PostgreSQL, SQL Server, Supabase, DynamoDB)
+ * - Polling Workers (Oracle, MySQL, PostgreSQL, SQL Server, Supabase, DynamoDB, Box)
  * - Intelligence Workers (Opportunity, Orchestrator, Execution)
  * - System Workers (Persistence, Profile Sync)
  * 
- * v2.1: Añadido SQL Server polling worker
+ * v2.2: Added Box polling worker
  */
 
 import { Worker } from 'bullmq';
@@ -45,6 +45,10 @@ import {
   createSQLServerPollingWorker,
   createDynamoDBPollingWorker,
 } from '../lib/workers/polling';
+
+import {
+  createBoxPollingWorker,
+} from '../lib/workers/polling/box-polling-worker';
 
 // ============================================================================
 // INTELLIGENCE & SYSTEM WORKERS
@@ -113,6 +117,7 @@ const CONFIG = {
   ENABLE_SQLSERVER_POLLING: process.env.ENABLE_SQLSERVER_POLLING === 'true',
   ENABLE_SUPABASE_POLLING: process.env.ENABLE_SUPABASE_POLLING === 'true',
   ENABLE_DYNAMODB_POLLING: process.env.ENABLE_DYNAMODB_POLLING === 'true',
+  ENABLE_BOX_POLLING: process.env.ENABLE_BOX_POLLING === 'true',
   
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
@@ -217,6 +222,13 @@ async function startWorkers(): Promise<void> {
       const dynamoWorker = createDynamoDBPollingWorker();
       dynamoWorker.start();
       pollingWorkers.push(dynamoWorker);
+    }
+
+    if (CONFIG.ENABLE_BOX_POLLING) {
+      workerLogger.info('Starting Box polling worker...');
+      const boxWorker = createBoxPollingWorker();
+      boxWorker.start();
+      pollingWorkers.push(boxWorker);
     }
 
     if (pollingWorkers.length === 0) {
@@ -378,7 +390,7 @@ process.on('SIGINT', async () => {
 // ============================================================================
 
 console.log('\n' + '='.repeat(60));
-console.log('🚀 Starting StorelyAI Worker Cluster v2.1');
+console.log('🚀 Starting StorelyAI Worker Cluster v2.2');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
@@ -389,6 +401,7 @@ console.log(`   - PostgreSQL: ${CONFIG.ENABLE_POSTGRESQL_POLLING ? '✅' : '❌'
 console.log(`   - SQL Server: ${CONFIG.ENABLE_SQLSERVER_POLLING ? '✅' : '❌'}`);
 console.log(`   - Supabase:   ${CONFIG.ENABLE_SUPABASE_POLLING ? '✅' : '❌'}`);
 console.log(`   - DynamoDB:   ${CONFIG.ENABLE_DYNAMODB_POLLING ? '✅' : '❌'}`);
+console.log(`   - Box:        ${CONFIG.ENABLE_BOX_POLLING ? '✅' : '❌'}`);
 console.log('\nIntelligence:');
 console.log('   - 📥 Data Ingestion (Palantir)');
 console.log('   - 🧠 Opportunity Evaluator');
