@@ -17,12 +17,18 @@ interface ServiceConfig {
 }
 
 const CREDENTIAL_SERVICES: Record<string, ServiceConfig> = {
+  // ── Databases (existing) ──
   oracle:     { name: 'Oracle Database',  credentialType: 'oracleDBApi',     queueName: 'oracle-polling' },
   mysql:      { name: 'MySQL',            credentialType: 'mysqlApi',        queueName: 'mysql-polling' },
   postgresql: { name: 'PostgreSQL',       credentialType: 'postgresApi',     queueName: 'postgresql-polling' },
   supabase:   { name: 'Supabase',         credentialType: 'supabaseApi',     queueName: 'supabase-polling' },
   sqlserver:  { name: 'SQL Server',       credentialType: 'microsoftSqlApi', queueName: 'sqlserver-polling' },
   dynamodb:   { name: 'DynamoDB',         credentialType: 'dynamoDBApi',     queueName: 'dynamodb-polling' },
+  
+  // ── 🆕 API Token services (new) ──
+  cloudflare: { name: 'Cloudflare',       credentialType: 'cloudflareApi',   queueName: 'cloudflare-polling' },
+  hubspot:    { name: 'HubSpot',          credentialType: 'hubspotAppToken', queueName: 'hubspot-polling' },
+  figma:      { name: 'Figma',            credentialType: 'figmaApi',        queueName: 'figma-polling' },
 };
 
 // ============================================================================
@@ -67,7 +73,17 @@ function sanitizeCredentials(service: string, credentials: Record<string, any>):
       }
       credentials.host = host;
     }
-    return; // No other sanitization needed for Supabase
+    return;
+  }
+
+  // API Token services — just trim whitespace
+  if (['cloudflare', 'hubspot', 'figma'].includes(service)) {
+    for (const key of Object.keys(credentials)) {
+      if (typeof credentials[key] === 'string') {
+        credentials[key] = credentials[key].trim();
+      }
+    }
+    return;
   }
 
   // For all other services: strip protocols from host fields
@@ -121,6 +137,102 @@ async function testConnection(
 
   try {
     switch (service) {
+      // ────────────────────────────────────────────────────────────────
+      // 🆕 API TOKEN SERVICES
+      // ────────────────────────────────────────────────────────────────
+      case 'cloudflare': {
+        const token = credentials.apiToken;
+        if (!token) {
+          return { success: false, error: 'API Token es requerido.' };
+        }
+        try {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 10000);
+          const res = await fetch('https://api.cloudflare.com/client/v4/user/tokens/verify', {
+            method: 'GET',
+            headers: { 'Authorization': `Bearer ${token}` },
+            signal: controller.signal,
+          });
+          clearTimeout(timeout);
+          if (!res.ok) {
+            const body = await res.json().catch(() => ({}));
+            if (res.status === 401 || res.status === 403) {
+              return { success: false, error: 'API Token inválido o sin permisos suficientes.' };
+            }
+            return { success: false, error: `Cloudflare respondió ${res.status}: ${(body as any)?.errors?.[0]?.message || 'Error desconocido'}` };
+          }
+          return { success: true, details: { method: 'token-verify' } };
+        } catch (fetchErr: any) {
+          if (fetchErr.name === 'AbortError') {
+            return { success: false, error: 'Tiempo de espera agotado conectando a Cloudflare.' };
+          }
+          return { success: false, error: `Error de conexión: ${fetchErr.message}` };
+        }
+      }
+
+      case 'hubspot': {
+        const token = credentials.appToken || credentials.apiKey;
+        if (!token) {
+          return { success: false, error: 'App Token o API Key es requerido.' };
+        }
+        try {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 10000);
+          const res = await fetch('https://api.hubapi.com/account-info/v3/details', {
+            method: 'GET',
+            headers: { 'Authorization': `Bearer ${token}` },
+            signal: controller.signal,
+          });
+          clearTimeout(timeout);
+          if (!res.ok) {
+            if (res.status === 401 || res.status === 403) {
+              return { success: false, error: 'Token inválido. Verifica tu Private App Token en HubSpot.' };
+            }
+            return { success: false, error: `HubSpot respondió ${res.status}` };
+          }
+          const data = await res.json();
+          return { success: true, details: { portalId: data.portalId, accountType: data.accountType } };
+        } catch (fetchErr: any) {
+          if (fetchErr.name === 'AbortError') {
+            return { success: false, error: 'Tiempo de espera agotado conectando a HubSpot.' };
+          }
+          return { success: false, error: `Error de conexión: ${fetchErr.message}` };
+        }
+      }
+
+      case 'figma': {
+        const token = credentials.accessToken;
+        if (!token) {
+          return { success: false, error: 'Access Token es requerido.' };
+        }
+        try {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 10000);
+          const res = await fetch('https://api.figma.com/v1/me', {
+            method: 'GET',
+            headers: { 'X-Figma-Token': token },
+            signal: controller.signal,
+          });
+          clearTimeout(timeout);
+          if (!res.ok) {
+            if (res.status === 403) {
+              return { success: false, error: 'Access Token inválido. Genera uno en Figma → Settings → Personal Access Tokens.' };
+            }
+            return { success: false, error: `Figma respondió ${res.status}` };
+          }
+          const data = await res.json();
+          return { success: true, details: { email: data.email, handle: data.handle } };
+        } catch (fetchErr: any) {
+          if (fetchErr.name === 'AbortError') {
+            return { success: false, error: 'Tiempo de espera agotado conectando a Figma.' };
+          }
+          return { success: false, error: `Error de conexión: ${fetchErr.message}` };
+        }
+      }
+
+      // ────────────────────────────────────────────────────────────────
+      // EXISTING DATABASE SERVICES
+      // ────────────────────────────────────────────────────────────────
       case 'supabase': {
         const host = credentials.host;
         const serviceRole = credentials.serviceRole;
@@ -303,9 +415,9 @@ export async function POST(
 
     // Sanitize credentials before test
     console.log(`[API] ${service} connect — received fields:`, Object.keys(credentials), 
-      'host:', credentials.host ? `"${credentials.host.substring(0, 40)}..."` : 'MISSING');
+      'host:', credentials.host ? `"${credentials.host.substring(0, 40)}..."` : 'N/A');
     sanitizeCredentials(service, credentials);
-    console.log(`[API] ${service} connect — after sanitize host:`, credentials.host ? `"${credentials.host.substring(0, 60)}"` : 'MISSING');
+    console.log(`[API] ${service} connect — after sanitize`);
 
     // Test connection
     const testResult = await testConnection(service, credentials);
@@ -335,9 +447,6 @@ export async function POST(
 
     // ─── NO discovery job here ───────────────────────────────────────
     // Discovery happens inline when GET /tables is called.
-    // Enqueueing a worker discovery here causes a race condition:
-    // the worker's updateCredentialMetadata overwrites selected_tables
-    // that the user sets via PUT /tables before discovery finishes.
     // ─────────────────────────────────────────────────────────────────
 
     return NextResponse.json({ 

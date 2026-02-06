@@ -1,5 +1,5 @@
 // components/dashboard/canvas/NodePropertiesPanel/components/CredentialSelector.tsx
-// v8.0: Soporte para campos condicionales (toggles)
+// v9.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
 
 'use client';
 
@@ -8,7 +8,7 @@ import {
   Key, Check, X, AlertCircle, Loader2,
   Eye, EyeOff, Trash2, RefreshCw, ExternalLink,
   Bot, Webhook, KeyRound, ShieldCheck, Link2, Database,
-  ChevronDown, ChevronRight,
+  ChevronDown, ChevronRight, Cloud, PenTool,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useCredentials, type CredentialTestResult } from '@/hooks/useCredentials';
@@ -58,6 +58,9 @@ function getCredentialIcon(credentialName: string): React.ReactNode {
   if (name.includes('webhook')) return <Webhook size={14} />;
   if (name.includes('oauth')) return <ShieldCheck size={14} />;
   if (name.includes('sql') || name.includes('database') || name.includes('mysql')) return <Database size={14} />;
+  if (name.includes('jwt')) return <Key size={14} />;
+  if (name.includes('developer')) return <PenTool size={14} />;
+  if (name.includes('cloudflare')) return <Cloud size={14} />;
   if (name.includes('token') || name.includes('access')) return <KeyRound size={14} />;
   if (name.includes('password')) return <Key size={14} />;
   if (name.includes('aws')) return <Key size={14} />;
@@ -67,20 +70,52 @@ function getCredentialIcon(credentialName: string): React.ReactNode {
 
 function getShortName(credentialName: string, displayName: string): string {
   const name = displayName || credentialName;
+  const nameLower = name.toLowerCase();
+  const credNameLower = credentialName.toLowerCase();
   
-  if (name.toLowerCase().includes('teams')) return 'Teams OAuth2';
-  if (name.toLowerCase().includes('todo')) return 'To Do OAuth2';
-  if (name.toLowerCase().includes('sharepoint')) return 'SharePoint OAuth2';
-  if (name.toLowerCase().includes('assume role')) return 'Assume Role';
-  if (name.toLowerCase() === 'aws') return 'IAM';
-  if (name.toLowerCase() === 'mysql') return 'MySQL';
+  // ── Específicos por servicio ──────────────────────────────────────────
   
-  if (name.toLowerCase().includes('bot')) return 'Bot Token';
-  if (name.toLowerCase().includes('webhook')) return 'Webhook';
-  if (name.toLowerCase().includes('oauth2')) return 'OAuth2';
-  if (name.toLowerCase().includes('password')) return 'Password';
-  if (name.toLowerCase().includes('access token')) return 'Access Token';
-  if (name.toLowerCase().includes('api key')) return 'API Key';
+  // Microsoft
+  if (nameLower.includes('teams')) return 'Teams OAuth2';
+  if (nameLower.includes('todo')) return 'To Do OAuth2';
+  if (nameLower.includes('sharepoint')) return 'SharePoint OAuth2';
+  if (nameLower.includes('assume role')) return 'Assume Role';
+  if (nameLower === 'aws') return 'IAM';
+  if (nameLower === 'mysql') return 'MySQL';
+  
+  // 🆕 HubSpot
+  if (credNameLower.includes('hubspotapptoken')) return 'App Token';
+  if (credNameLower.includes('hubspotdeveloper') || credNameLower === 'hubspotapi') return 'API Key (Legacy)';
+  if (credNameLower.includes('hubspot') && credNameLower.includes('oauth')) return 'OAuth2';
+  
+  // 🆕 Salesforce
+  if (credNameLower.includes('salesforcejwt')) return 'JWT';
+  if (credNameLower.includes('salesforce') && credNameLower.includes('oauth')) return 'OAuth2';
+  
+  // 🆕 QuickBooks
+  if (credNameLower.includes('quickbooks')) return 'OAuth2';
+  
+  // 🆕 Box
+  if (credNameLower.includes('box') && credNameLower.includes('oauth')) return 'OAuth2';
+  if (credNameLower.includes('developertoken')) return 'Developer Token';
+  
+  // 🆕 Cloudflare
+  if (credNameLower.includes('cloudflareapikey')) return 'API Key + Email';
+  if (credNameLower.includes('cloudflare') && !credNameLower.includes('key')) return 'API Token';
+  
+  // 🆕 Figma
+  if (credNameLower.includes('figma') && credNameLower.includes('oauth')) return 'OAuth2';
+  if (credNameLower.includes('figmaapi') || credNameLower === 'figmaapi') return 'Access Token';
+  
+  // ── Genéricos ─────────────────────────────────────────────────────────
+  
+  if (nameLower.includes('bot')) return 'Bot Token';
+  if (nameLower.includes('webhook')) return 'Webhook';
+  if (nameLower.includes('oauth2')) return 'OAuth2';
+  if (nameLower.includes('password')) return 'Password';
+  if (nameLower.includes('app token')) return 'App Token';
+  if (nameLower.includes('access token')) return 'Access Token';
+  if (nameLower.includes('api key')) return 'API Key';
   
   return name
     .replace(/Api$|Credentials$|OAuth2$/, '')
@@ -92,7 +127,7 @@ function getShortName(credentialName: string, displayName: string): string {
 }
 
 /**
- * 🔥 Evalúa si un campo debe mostrarse basándose en displayOptions y valores actuales
+ * Evalúa si un campo debe mostrarse basándose en displayOptions y valores actuales
  */
 function shouldShowField(
   field: CredentialField, 
@@ -100,11 +135,9 @@ function shouldShowField(
 ): boolean {
   if (!field.displayOptions?.show) return true;
   
-  // Evaluar cada condición en displayOptions.show
   for (const [fieldName, allowedValues] of Object.entries(field.displayOptions.show)) {
     const currentValue = formValues[fieldName];
     
-    // Si el valor actual no está en los valores permitidos, ocultar
     if (!allowedValues.includes(currentValue)) {
       return false;
     }
@@ -193,13 +226,13 @@ export function CredentialSelector({
     return availableCredentials[0]?.name || '';
   }, [serviceType, selectedCredentialType, availableCredentials]);
 
-  // 🔥 Todos los campos incluyendo condicionales
+  // Todos los campos incluyendo condicionales
   const allFields = useMemo((): CredentialField[] => {
     if (!activeCredentialName) return [];
     return CredentialRegistry.getFieldsForCredential(activeCredentialName);
   }, [activeCredentialName]);
 
-  // 🔥 Campos visibles basándose en formValues
+  // Campos visibles basándose en formValues
   const visibleFields = useMemo(() => {
     return allFields.filter(field => shouldShowField(field, formValues));
   }, [allFields, formValues]);
@@ -208,7 +241,7 @@ export function CredentialSelector({
   const helpUrl = CredentialRegistry.getDocumentationUrl(activeCredentialName);
   const hasCredentials = hasCredentialsFor(serviceType, activeCredentialType);
 
-  // 🔥 Inicializar formValues con defaults cuando cambia el tipo de credencial
+  // Inicializar formValues con defaults cuando cambia el tipo de credencial
   useEffect(() => {
     const defaults: Record<string, any> = {};
     for (const field of allFields) {
@@ -322,7 +355,7 @@ export function CredentialSelector({
   // ============================================================================
 
   const renderField = (field: CredentialField, index: number) => {
-    // 🔥 Boolean fields como toggles
+    // Boolean fields como toggles
     if (field.type === 'boolean') {
       const isExpanded = formValues[field.name] === true;
       
@@ -354,7 +387,7 @@ export function CredentialSelector({
       );
     }
 
-    // 🔥 Options/Select fields
+    // Options/Select fields
     if (field.type === 'options' && field.options) {
       return (
         <motion.div 
@@ -393,7 +426,7 @@ export function CredentialSelector({
       );
     }
 
-    // 🔥 String/Password/Number fields
+    // String/Password/Number fields
     return (
       <motion.div 
         key={field.name} 
@@ -537,7 +570,7 @@ export function CredentialSelector({
             </p>
           ) : (
             <>
-              {/* 🔥 Renderizar solo campos visibles */}
+              {/* Renderizar solo campos visibles */}
               <AnimatePresence>
                 {visibleFields.map((field, index) => renderField(field, index))}
               </AnimatePresence>
@@ -559,6 +592,16 @@ export function CredentialSelector({
                           {testResult.data?.bot?.username && (
                             <span className={styles.testResultDetail}>
                               Bot: {testResult.data.bot.username}
+                            </span>
+                          )}
+                          {testResult.data?.user?.handle && (
+                            <span className={styles.testResultDetail}>
+                              User: {testResult.data.user.handle}
+                            </span>
+                          )}
+                          {testResult.data?.account?.portalId && (
+                            <span className={styles.testResultDetail}>
+                              Portal: {testResult.data.account.portalId}
                             </span>
                           )}
                         </div>

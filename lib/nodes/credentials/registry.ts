@@ -1,6 +1,6 @@
 // lib/nodes/credentials/registry.ts
 // Registry que carga credenciales automáticamente
-// 🔥 v14.0: +MySQL, +AWS (IAM & AssumeRole)
+// 🔥 v15.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
 
 import { credentialLoader, type CredentialField } from './loader';
 import type { ICredentialType } from './types';
@@ -158,6 +158,26 @@ import { MySql } from './mysql/MySql.credentials';
 import { Aws } from './aws/Aws.credentials';
 import { AwsAssumeRole } from './aws/AwsAssumeRole.credentials';
 
+// 🆕 Box
+import { BoxOAuth2Api } from './box/BoxOAuth2Api.credentials';
+
+// 🆕 Cloudflare
+import { CloudflareApi } from './cloudflare/CloudflareApi.credentials';
+
+// 🆕 HubSpot
+import { HubspotApi } from './hubspot/HubspotApi.credentials';
+import { HubspotAppToken } from './hubspot/HubspotAppToken.credentials';
+
+// 🆕 Salesforce
+import { SalesforceOAuth2Api } from './salesforce/SalesforceOAuth2Api.credentials';
+import { SalesforceJwtApi } from './salesforce/SalesforceJwtApi.credentials';
+
+// 🆕 QuickBooks
+import { QuickBooksOAuth2Api } from './quickbooks/QuickBooksOAuth2Api.credentials';
+
+// 🆕 Figma
+import { FigmaApi } from './figma/FigmaApi.credentials';
+
 // ============================================================================
 // REGISTRO AUTOMÁTICO
 // ============================================================================
@@ -314,6 +334,26 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   // 🆕 AWS (2 tipos)
   new Aws(),
   new AwsAssumeRole(),
+  
+  // 🆕 Box (1 tipo - OAuth2)
+  new BoxOAuth2Api(),
+  
+  // 🆕 Cloudflare (1 tipo - API Token)
+  new CloudflareApi(),
+  
+  // 🆕 HubSpot (2 tipos - API Key + App Token)
+  new HubspotApi(),
+  new HubspotAppToken(),
+  
+  // 🆕 Salesforce (2 tipos - OAuth2 + JWT)
+  new SalesforceOAuth2Api(),
+  new SalesforceJwtApi(),
+  
+  // 🆕 QuickBooks (1 tipo - OAuth2)
+  new QuickBooksOAuth2Api(),
+  
+  // 🆕 Figma (1 tipo - Access Token)
+  new FigmaApi(),
 ];
 
 credentialLoader.registerMany(ALL_CREDENTIALS);

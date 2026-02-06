@@ -1,14 +1,15 @@
 // app/dashboard/integraciones/lib/registry.ts
 /**
- * Integrations Registry - v4.0
+ * Integrations Registry - v5.0
  * 
- * Solo incluye:
+ * Incluye:
  * - 8 integraciones OAuth nativas (Gmail, Slack, Microsoft, Calendar, Drive, Shopify, Meta, Notion)
  * - 6 bases de datos con worker implementado (Oracle, MySQL, PostgreSQL, Supabase, SQL Server, DynamoDB)
+ * - 6 nuevas integraciones: Box, Cloudflare, HubSpot, Salesforce, QuickBooks, Figma
  * 
  * Consume CredentialRegistry para campos dinámicos de credenciales.
  * 
- * 🔥 v4.0: Corregido credentialType para MySQL, PostgreSQL, DynamoDB
+ * 🔥 v5.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
  */
 
 import { CredentialRegistry } from '@/lib/nodes/credentials/registry';
@@ -28,6 +29,9 @@ export type IntegrationCategory =
   | 'crm' 
   | 'cloud_storage'
   | 'productivity'
+  | 'design'
+  | 'infrastructure'
+  | 'finance'
   | 'other';
 
 export interface IntegrationDefinition {
@@ -60,6 +64,9 @@ export const CATEGORY_LABELS: Record<IntegrationCategory, string> = {
   database: '🗄️ Bases de Datos',
   cloud_storage: '☁️ Almacenamiento',
   productivity: '📝 Productividad',
+  design: '🎨 Diseño',
+  infrastructure: '🔧 Infraestructura',
+  finance: '💰 Finanzas',
   other: '📦 Otros',
 };
 
@@ -77,7 +84,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     id: 'gmail',
     name: 'Gmail',
     description: 'Monitoriza y envía correos electrónicos.',
-    logo: '/logos/gmail.png',
+    logo: '/logos/gmail.svg',
     category: 'email',
     type: 'webhook',
     credentialType: 'gmailOAuth2Api',
@@ -194,7 +201,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     logo: '/logos/mysql.svg',
     category: 'database',
     type: 'polling',
-    credentialType: 'mySql',  // 🔥 Corregido: era 'mysqlApi'
+    credentialType: 'mySql',
     connectPath: '/api/integrations/mysql/connect',
     queueName: 'mysql-polling',
     requiresSetup: true,
@@ -206,7 +213,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     logo: '/logos/postgres.svg',
     category: 'database',
     type: 'polling',
-    credentialType: 'postgres',  // 🔥 Corregido: era 'postgresApi'
+    credentialType: 'postgres',
     connectPath: '/api/integrations/postgresql/connect',
     queueName: 'postgresql-polling',
     requiresSetup: true,
@@ -230,7 +237,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     logo: '/logos/mssql.svg',
     category: 'database',
     type: 'polling',
-    credentialType: 'microsoftSql',  // 🔥 Debe coincidir con CredentialRegistry
+    credentialType: 'microsoftSql',
     connectPath: '/api/integrations/sqlserver/connect',
     queueName: 'sqlserver-polling',
     requiresSetup: true,
@@ -242,9 +249,88 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     logo: '/logos/aws-dynamodb.svg',
     category: 'database',
     type: 'polling',
-    credentialType: 'aws',  // 🔥 Corregido: era 'dynamoDBApi'
+    credentialType: 'aws',
     connectPath: '/api/integrations/dynamodb/connect',
     queueName: 'dynamodb-polling',
+    requiresSetup: true,
+  },
+
+  // =========================================================================
+  // 🆕 NUEVAS INTEGRACIONES (6)
+  // =========================================================================
+
+  // CLOUD STORAGE — Box (OAuth2 redirect)
+  {
+    id: 'box',
+    name: 'Box',
+    description: 'Almacenamiento empresarial y colaboración de archivos.',
+    logo: '/logos/box.png',
+    category: 'cloud_storage',
+    type: 'polling',
+    credentialType: 'boxOAuth2Api',
+    connectPath: '/api/integrations/box/connect',
+  },
+
+  // INFRASTRUCTURE — Cloudflare (API Token manual)
+  {
+    id: 'cloudflare',
+    name: 'Cloudflare',
+    description: 'DNS, Workers, Pages y seguridad web.',
+    logo: '/logos/cloudflare.svg',
+    category: 'infrastructure',
+    type: 'polling',
+    credentialType: 'cloudflareApi',
+    connectPath: '/api/integrations/cloudflare/connect',
+    requiresSetup: true,
+  },
+
+  // CRM — HubSpot (API Key / App Token manual)
+  {
+    id: 'hubspot',
+    name: 'HubSpot',
+    description: 'CRM, contactos, deals y automatización de marketing.',
+    logo: '/logos/hubspot.svg',
+    category: 'crm',
+    type: 'polling',
+    credentialType: 'hubspotAppToken',
+    connectPath: '/api/integrations/hubspot/connect',
+    requiresSetup: true,
+  },
+
+  // CRM — Salesforce (OAuth2 redirect)
+  {
+    id: 'salesforce',
+    name: 'Salesforce',
+    description: 'CRM empresarial, leads, oportunidades y reportes.',
+    logo: '/logos/salesforce.svg',
+    category: 'crm',
+    type: 'polling',
+    credentialType: 'salesforceOAuth2Api',
+    connectPath: '/api/integrations/salesforce/connect',
+  },
+
+  // FINANCE — QuickBooks (OAuth2 redirect)
+  {
+    id: 'quickbooks',
+    name: 'QuickBooks',
+    description: 'Contabilidad, facturas y gestión financiera.',
+    logo: '/logos/quickbooks.svg',
+    category: 'finance',
+    type: 'polling',
+    credentialType: 'quickBooksOAuth2Api',
+    connectPath: '/api/integrations/quickbooks/connect',
+  },
+
+  // DESIGN — Figma (Access Token manual)
+  {
+    id: 'figma',
+    name: 'Figma',
+    description: 'Diseños, prototipos y assets de UI/UX.',
+    logo: '/logos/figma.svg',
+    category: 'design',
+    type: 'polling',
+    credentialType: 'figmaApi',
+    connectPath: '/api/integrations/figma/connect',
     requiresSetup: true,
   },
 ];

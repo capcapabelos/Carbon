@@ -1,6 +1,6 @@
 // lib/nodes/credentials/loader.ts
 // Carga dinámica de credenciales
-// 🔥 v14.0: Soporte para campos condicionales (displayOptions)
+// 🔥 v15.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
 
 import type { 
   ICredentialType, 
@@ -27,7 +27,7 @@ export interface CredentialField {
     [key: string]: any;
   };
   options?: Array<{ name: string; value: string }>;
-  // 🔥 Campos para lógica condicional
+  // Campos para lógica condicional
   displayOptions?: {
     show?: Record<string, any[]>;
     hide?: Record<string, any[]>;
@@ -53,11 +53,27 @@ const SERVICE_ALIASES: Record<string, string> = {
   'bigquery': 'googlebigquery',
   'googlecalendar': 'googlecalendar',
   'calendar': 'googlecalendar',
-  // 🆕 AWS
+  // AWS
   'awsdynamodb': 'aws',
   'dynamodb': 'aws',
-  // 🆕 MySQL
+  // MySQL
   'mysql': 'mysql',
+  // 🆕 v15.0: Nuevos servicios
+  'box': 'box',
+  'boxapi': 'box',
+  'cloudflare': 'cloudflare',
+  'cf': 'cloudflare',
+  'hubspot': 'hubspot',
+  'hs': 'hubspot',
+  'salesforce': 'salesforce',
+  'sfdc': 'salesforce',
+  'sf': 'salesforce',
+  'quickbooks': 'quickbooks',
+  'quickbooksonline': 'quickbooks',
+  'qbo': 'quickbooks',
+  'qb': 'quickbooks',
+  'intuit': 'quickbooks',
+  'figma': 'figma',
 };
 
 // ============================================================================
@@ -157,7 +173,9 @@ export class CredentialLoader {
     const suffixes = [
       'oauth2api', 'webhookapi', 'botapi', 'graphapi', 'graphappapi',
       'leadadsoauth2api', 'triggerapi', 'api', 'oauth2', 'webhook', 
-      'bot', 'trigger', 'password', 'credentials'
+      'bot', 'trigger', 'password', 'credentials',
+      // 🆕 v15.0
+      'apptoken', 'jwtapi', 'developerapi',
     ];
     
     for (const suffix of suffixes) {
@@ -220,6 +238,10 @@ export class CredentialLoader {
       if (authLower.includes('key') && cred.authValue === 'apiKey') return cred.name;
       if (authLower === 'iam' && cred.authValue === 'iam') return cred.name;
       if (authLower === 'assumerole' && cred.authValue === 'assumeRole') return cred.name;
+      // 🆕 v15.0
+      if (authLower === 'jwt' && cred.authValue === 'jwt') return cred.name;
+      if (authLower === 'apptoken' && cred.authValue === 'appToken') return cred.name;
+      if (authLower === 'developertoken' && cred.authValue === 'developerToken') return cred.name;
     }
     
     return credentials[0]?.name || '';
@@ -230,7 +252,7 @@ export class CredentialLoader {
   }
 
   /**
-   * 🔥 Obtiene campos de una credencial incluyendo información de displayOptions
+   * Obtiene campos de una credencial incluyendo información de displayOptions
    * Ya NO filtra campos condicionales - la UI se encarga de mostrar/ocultar
    */
   getFieldsForCredential(credentialName: string): CredentialField[] {
@@ -267,7 +289,6 @@ export class CredentialLoader {
           default: prop.default,
           typeOptions: prop.typeOptions,
           options: prop.options,
-          // 🔥 Pasar displayOptions a la UI
           displayOptions: prop.displayOptions,
         } as CredentialField;
       });

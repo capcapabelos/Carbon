@@ -1,6 +1,6 @@
 // lib/nodes/credentials/testers/index.ts
 // Registry central de testers de credenciales
-// 🔥 v14.0: +MySQL, +AWS
+// 🔥 v15.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
 
 import type { CredentialTester, TestResult } from './base';
 
@@ -50,9 +50,16 @@ import { microsoftTeamsTester } from './microsoftTeams.tester';
 import { microsoftToDoTester } from './microsoftToDo.tester';
 // n8n tester v13
 import { n8nTester } from './n8n.tester';
-// 🆕 MySQL & AWS testers v14
+// MySQL & AWS testers v14
 import { mysqlTester } from './mysql.tester';
 import { awsTester } from './aws.tester';
+// 🆕 Box, Cloudflare, HubSpot, Salesforce, QuickBooks, Figma testers v15
+import { boxTester } from './box.tester';
+import { cloudflareTester } from './cloudflare.tester';
+import { hubspotTester } from './hubspot.tester';
+import { salesforceTester } from './salesforce.tester';
+import { quickbooksTester } from './quickbooks.tester';
+import { figmaTester } from './figma.tester';
 
 // ============================================================================
 // REGISTRY
@@ -104,9 +111,16 @@ const testers: CredentialTester[] = [
   microsoftToDoTester,
   // n8n tester v13
   n8nTester,
-  // 🆕 MySQL & AWS testers v14
+  // MySQL & AWS testers v14
   mysqlTester,
   awsTester,
+  // 🆕 Box, Cloudflare, HubSpot, Salesforce, QuickBooks, Figma testers v15
+  boxTester,
+  cloudflareTester,
+  hubspotTester,
+  salesforceTester,
+  quickbooksTester,
+  figmaTester,
 ];
 
 const testersByService: Map<string, CredentialTester> = new Map(
@@ -419,14 +433,14 @@ const serviceAliases: Record<string, string> = {
   'n8napi': 'n8n',
   'n8n-nodes-base.n8n': 'n8n',
   
-  // 🆕 MySQL
+  // MySQL
   'mysql': 'mysql',
   'mysqlapi': 'mysql',
   'mysqlcredentials': 'mysql',
   'n8n-nodes-base.mysql': 'mysql',
   'mariadb': 'mysql', // Compatible
   
-  // 🆕 AWS
+  // AWS
   'aws': 'aws',
   'awsapi': 'aws',
   'awsiam': 'aws',
@@ -472,6 +486,57 @@ const serviceAliases: Record<string, string> = {
   'comprehend': 'aws',
   'awscomprehend': 'aws',
   'n8n-nodes-base.awscomprehend': 'aws',
+  
+  // 🆕 Box
+  'box': 'box',
+  'boxapi': 'box',
+  'boxoauth2api': 'box',
+  'n8n-nodes-base.box': 'box',
+  'n8n-nodes-base.boxtrigger': 'box',
+  
+  // 🆕 Cloudflare
+  'cloudflare': 'cloudflare',
+  'cloudflareapi': 'cloudflare',
+  'cloudflareapikey': 'cloudflare',
+  'cloudflareapitoken': 'cloudflare',
+  'cloudflareapikeyapi': 'cloudflare',
+  'n8n-nodes-base.cloudflare': 'cloudflare',
+  'cf': 'cloudflare',
+  
+  // 🆕 HubSpot
+  'hubspot': 'hubspot',
+  'hubspotapi': 'hubspot',
+  'hubspotapptoken': 'hubspot',
+  'hubspotoauth2api': 'hubspot',
+  'hubspotdeveloperapi': 'hubspot',
+  'n8n-nodes-base.hubspot': 'hubspot',
+  'n8n-nodes-base.hubspottrigger': 'hubspot',
+  'hs': 'hubspot',
+  
+  // 🆕 Salesforce
+  'salesforce': 'salesforce',
+  'salesforceapi': 'salesforce',
+  'salesforceoauth2api': 'salesforce',
+  'salesforcejwtapi': 'salesforce',
+  'n8n-nodes-base.salesforce': 'salesforce',
+  'sfdc': 'salesforce',
+  'sf': 'salesforce',
+  
+  // 🆕 QuickBooks
+  'quickbooks': 'quickbooks',
+  'quickbooksapi': 'quickbooks',
+  'quickbooksoauth2api': 'quickbooks',
+  'quickbooksonline': 'quickbooks',
+  'n8n-nodes-base.quickbooks': 'quickbooks',
+  'qbo': 'quickbooks',
+  'qb': 'quickbooks',
+  'intuit': 'quickbooks',
+  
+  // 🆕 Figma
+  'figma': 'figma',
+  'figmaapi': 'figma',
+  'figmaoauth2api': 'figma',
+  'n8n-nodes-base.figma': 'figma',
 };
 
 // ============================================================================
@@ -569,6 +634,13 @@ export { microsoftTeamsTester } from './microsoftTeams.tester';
 export { microsoftToDoTester } from './microsoftToDo.tester';
 // n8n tester v13
 export { n8nTester } from './n8n.tester';
-// 🆕 MySQL & AWS testers v14
+// MySQL & AWS testers v14
 export { mysqlTester } from './mysql.tester';
 export { awsTester } from './aws.tester';
+// 🆕 Box, Cloudflare, HubSpot, Salesforce, QuickBooks, Figma testers v15
+export { boxTester } from './box.tester';
+export { cloudflareTester } from './cloudflare.tester';
+export { hubspotTester } from './hubspot.tester';
+export { salesforceTester } from './salesforce.tester';
+export { quickbooksTester } from './quickbooks.tester';
+export { figmaTester } from './figma.tester';

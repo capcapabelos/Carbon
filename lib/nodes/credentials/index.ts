@@ -1,6 +1,6 @@
 // lib/nodes/credentials/index.ts
 // Punto de entrada del sistema de credenciales
-// 🔥 v14.0: +MySQL, +AWS (IAM & AssumeRole)
+// 🔥 v15.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
 
 // ============================================================================
 // TYPES
@@ -641,3 +641,89 @@ export {
   awsAuthValueMap,
   type AwsCredentialType 
 } from './aws';
+
+// ============================================================================
+// 🆕 BOX
+// ============================================================================
+export { 
+  BoxOAuth2Api, 
+  boxOAuth2ApiCredentials 
+} from './box/BoxOAuth2Api.credentials';
+export { 
+  boxCredentials, 
+  boxAuthValueMap,
+  type BoxCredentialType 
+} from './box';
+
+// ============================================================================
+// 🆕 CLOUDFLARE
+// ============================================================================
+export { 
+  CloudflareApi, 
+  cloudflareApiCredentials 
+} from './cloudflare/CloudflareApi.credentials';
+export { 
+  cloudflareCredentials, 
+  cloudflareAuthValueMap,
+  type CloudflareCredentialType 
+} from './cloudflare';
+
+// ============================================================================
+// 🆕 HUBSPOT
+// ============================================================================
+export { 
+  HubspotApi, 
+  hubspotApiCredentials 
+} from './hubspot/HubspotApi.credentials';
+export { 
+  HubspotAppToken, 
+  hubspotAppTokenCredentials 
+} from './hubspot/HubspotAppToken.credentials';
+export { 
+  hubspotCredentials, 
+  hubspotAuthValueMap,
+  type HubspotCredentialType 
+} from './hubspot';
+
+// ============================================================================
+// 🆕 SALESFORCE
+// ============================================================================
+export { 
+  SalesforceOAuth2Api, 
+  salesforceOAuth2ApiCredentials 
+} from './salesforce/SalesforceOAuth2Api.credentials';
+export { 
+  SalesforceJwtApi, 
+  salesforceJwtApiCredentials 
+} from './salesforce/SalesforceJwtApi.credentials';
+export { 
+  salesforceCredentials, 
+  salesforceAuthValueMap,
+  type SalesforceCredentialType 
+} from './salesforce';
+
+// ============================================================================
+// 🆕 QUICKBOOKS
+// ============================================================================
+export { 
+  QuickBooksOAuth2Api, 
+  quickBooksOAuth2ApiCredentials 
+} from './quickbooks/QuickBooksOAuth2Api.credentials';
+export { 
+  quickBooksCredentials, 
+  quickBooksAuthValueMap,
+  type QuickBooksCredentialType 
+} from './quickbooks';
+
+// ============================================================================
+// 🆕 FIGMA
+// ============================================================================
+export { 
+  FigmaApi, 
+  figmaApiCredentials 
+} from './figma/FigmaApi.credentials';
+export { 
+  figmaCredentials, 
+  figmaAuthValueMap,
+  type FigmaCredentialType 
+} from './figma';

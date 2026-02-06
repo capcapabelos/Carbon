@@ -1,7 +1,7 @@
 // lib/helper/credentials.ts
 // Helper centralizado para obtener credenciales del usuario desde la DB
 // Usado por los API handlers del orquestador
-// 🔥 v14.0: +MySQL, +AWS (IAM & AssumeRole)
+// 🔥 v15.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
 
 import { createClient } from '@supabase/supabase-js';
 
@@ -165,6 +165,30 @@ export interface UserCredentials {
   sqsEndpoint?: string;
   lambdaEndpoint?: string;
   stsEndpoint?: string;
+  
+  // 🆕 Box specific
+  // uses OAuth2 (accessToken, refreshToken, clientId, clientSecret already defined)
+  
+    // 🆕 Cloudflare specific
+  // apiToken already defined above
+  
+  // 🆕 HubSpot specific
+  // apiKey already defined
+  appToken?: string;
+  
+  // 🆕 Salesforce specific
+  environment?: string;  // 'production' | 'sandbox'
+  privateKey?: string;   // PEM format for JWT auth
+  // clientId already defined
+  // username already defined
+  
+  // 🆕 QuickBooks specific
+  // uses OAuth2 (accessToken, refreshToken, clientId, clientSecret already defined)
+  companyId?: string;
+  quickBooksEnvironment?: string;  // 'production' | 'sandbox'
+  
+  // 🆕 Figma specific
+  // accessToken already defined (personal access token)
   
   // Catch-all for any other fields
   [key: string]: any;
@@ -759,4 +783,96 @@ export async function getAwsCredentials(
     assumeRole: 'awsAssumeRole',
   };
   return getUserCredentials(userId, 'aws', credentialTypeMap[type]);
+}
+
+// ============================================================================
+// 🆕 BOX
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Box (OAuth2)
+ */
+export async function getBoxCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'box', 'boxOAuth2Api');
+}
+
+// ============================================================================
+// 🆕 CLOUDFLARE
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Cloudflare (API Token)
+ */
+export async function getCloudflareCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'cloudflare', 'cloudflareApi');
+}
+
+// ============================================================================
+// 🆕 HUBSPOT
+// ============================================================================
+
+/**
+ * Obtiene credenciales de HubSpot
+ * @param type - 'apiKey' para API Key (legacy/private apps),
+ *               'appToken' para App Token (developer apps)
+ */
+export async function getHubspotCredentials(
+  userId: string,
+  type: 'apiKey' | 'appToken' = 'apiKey'
+): Promise<UserCredentials | null> {
+  const credentialTypeMap = {
+    apiKey: 'hubspotApi',
+    appToken: 'hubspotAppToken',
+  };
+  return getUserCredentials(userId, 'hubspot', credentialTypeMap[type]);
+}
+
+// ============================================================================
+// 🆕 SALESFORCE
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Salesforce
+ * @param type - 'oauth2' para OAuth2 (PKCE),
+ *               'jwt' para JWT Bearer Token
+ */
+export async function getSalesforceCredentials(
+  userId: string,
+  type: 'oauth2' | 'jwt' = 'oauth2'
+): Promise<UserCredentials | null> {
+  const credentialTypeMap = {
+    oauth2: 'salesforceOAuth2Api',
+    jwt: 'salesforceJwtApi',
+  };
+  return getUserCredentials(userId, 'salesforce', credentialTypeMap[type]);
+}
+
+// ============================================================================
+// 🆕 QUICKBOOKS
+// ============================================================================
+
+/**
+ * Obtiene credenciales de QuickBooks (OAuth2)
+ */
+export async function getQuickBooksCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'quickbooks', 'quickBooksOAuth2Api');
+}
+
+// ============================================================================
+// 🆕 FIGMA
+// ============================================================================
+
+/**
+ * Obtiene credenciales de Figma (Personal Access Token)
+ */
+export async function getFigmaCredentials(
+  userId: string
+): Promise<UserCredentials | null> {
+  return getUserCredentials(userId, 'figma', 'figmaApi');
 }

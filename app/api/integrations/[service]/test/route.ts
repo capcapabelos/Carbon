@@ -5,6 +5,8 @@
  * POST /api/integrations/[service]/test
  *   Body: { host, user, password, ... }
  *   Returns: { success: true } o { success: false, error: "..." }
+ * 
+ * v2.0: +cloudflare, +hubspot, +figma
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -153,6 +155,53 @@ const TEST_FUNCTIONS: Record<string, TestFn> = {
       return { success: false, error: e.message };
     }
   },
+
+  // =========================================================================
+  // 🆕 API TOKEN SERVICES
+  // =========================================================================
+
+  async cloudflare(creds) {
+    try {
+      const res = await fetch('https://api.cloudflare.com/client/v4/user/tokens/verify', {
+        method: 'GET',
+        headers: { 'Authorization': `Bearer ${creds.apiToken}` },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) return { success: false, error: `Token inválido (${res.status})` };
+      return { success: true };
+    } catch (e: any) {
+      return { success: false, error: e.message };
+    }
+  },
+
+  async hubspot(creds) {
+    try {
+      const token = creds.appToken || creds.apiKey;
+      const res = await fetch('https://api.hubapi.com/account-info/v3/details', {
+        method: 'GET',
+        headers: { 'Authorization': `Bearer ${token}` },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) return { success: false, error: `Token inválido (${res.status})` };
+      return { success: true };
+    } catch (e: any) {
+      return { success: false, error: e.message };
+    }
+  },
+
+  async figma(creds) {
+    try {
+      const res = await fetch('https://api.figma.com/v1/me', {
+        method: 'GET',
+        headers: { 'X-Figma-Token': creds.accessToken },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) return { success: false, error: `Token inválido (${res.status})` };
+      return { success: true };
+    } catch (e: any) {
+      return { success: false, error: e.message };
+    }
+  },
 };
 
 // ============================================================================
@@ -161,10 +210,10 @@ const TEST_FUNCTIONS: Record<string, TestFn> = {
 
 export async function POST(
   request: NextRequest,
-  context: { params: Promise<{ service: string }> } // Cambio: params es Promise
+  context: { params: Promise<{ service: string }> }
 ) {
   try {
-    const { service } = await context.params; // Cambio: usar await
+    const { service } = await context.params;
     const testFn = TEST_FUNCTIONS[service];
 
     if (!testFn) {

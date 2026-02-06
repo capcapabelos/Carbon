@@ -11,11 +11,15 @@ const supabaseAdmin = createClient(
 // OAuth services → api_connections
 const OAUTH_SERVICES = [
   'shopify', 'calendar', 'outlook', 'facebook', 'gmail', 'drive', 'notion', 'slack',
+  // 🆕 OAuth2 redirect services
+  'box', 'salesforce', 'quickbooks',
 ];
 
 // Credential services → user_credentials
 const CREDENTIAL_SERVICES = [
   'oracle', 'mysql', 'postgresql', 'supabase', 'sqlserver', 'dynamodb', 'mongodb', 'redis', 'discord',
+  // 🆕 API Token services
+  'cloudflare', 'hubspot', 'figma',
 ];
 
 // Services that have polling workers with data_signals to clean up
@@ -27,14 +31,6 @@ const ALL_SERVICES = [...OAUTH_SERVICES, ...CREDENTIAL_SERVICES];
 
 /**
  * Directly deletes data_signals for a service/user.
- * 
- * Previous approach enqueued a cleanup job to the polling worker, but that
- * failed because:
- * 1. credentialId was empty string → processJob threw before reaching cleanup handler
- * 2. The credential was already deleted, so even with a valid ID the worker
- *    couldn't look it up
- * 
- * Direct deletion is simpler and more reliable.
  */
 async function cleanupDataSignals(service: string, userId: string): Promise<number> {
   if (!SERVICES_WITH_POLLING.includes(service)) return 0;
@@ -42,7 +38,6 @@ async function cleanupDataSignals(service: string, userId: string): Promise<numb
   try {
     const sourcePattern = `${service}:${userId}:%`;
 
-    // First get count for logging
     const { data: signals } = await supabaseAdmin
       .from('data_signals')
       .select('id')
@@ -51,7 +46,6 @@ async function cleanupDataSignals(service: string, userId: string): Promise<numb
 
     if (!signals || signals.length === 0) return 0;
 
-    // Delete in batches of 100
     for (let i = 0; i < signals.length; i += 100) {
       const batch = signals.slice(i, i + 100).map(s => s.id);
       await supabaseAdmin.from('data_signals').delete().in('id', batch);
@@ -60,7 +54,6 @@ async function cleanupDataSignals(service: string, userId: string): Promise<numb
     console.log(`[Disconnect] Cleaned up ${signals.length} data_signals for ${service}/${userId}`);
     return signals.length;
   } catch (err: any) {
-    // Don't fail disconnect if cleanup fails
     console.error(`[Disconnect] Failed to cleanup data_signals for ${service}:`, err.message);
     return 0;
   }
@@ -114,7 +107,7 @@ export async function DELETE(
       );
     }
 
-    // 2. Cleanup data_signals directly (no worker needed)
+    // 2. Cleanup data_signals directly
     const deletedCount = await cleanupDataSignals(service, userId);
 
     return NextResponse.json({

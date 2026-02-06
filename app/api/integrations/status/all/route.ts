@@ -2,17 +2,16 @@
 /**
  * Estado de TODAS las integraciones
  * 
- * v2.0: Alineación de 'meta' (antes 'facebook') con IntegrationRegistry
+ * v3.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
  * 
  * Lee de DOS tablas:
- * - api_connections → OAuth services (8)
- * - user_credentials → Credential services (6 databases)
+ * - api_connections → OAuth services (11)
+ * - user_credentials → Credential services (9)
  */
 
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
-// Supabase admin client
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -23,16 +22,19 @@ const supabase = createClient(
 // ============================================================================
 
 // OAuth services - api_connections
-// ✅ Cambiado 'facebook' → 'meta' para alinear con IntegrationRegistry
 const OAUTH_SERVICES = [
   'shopify',
   'calendar',
   'outlook',
-  'meta',  // ✅ Cambiado de 'facebook'
+  'meta',
   'gmail',
   'drive',
   'notion',
   'slack',
+  // 🆕 OAuth2 redirect
+  'box',
+  'salesforce',
+  'quickbooks',
 ];
 
 // Credential services - user_credentials
@@ -43,6 +45,10 @@ const CREDENTIAL_SERVICES = [
   'supabase',
   'sqlserver',
   'dynamodb',
+  // 🆕 API Token
+  'cloudflare',
+  'hubspot',
+  'figma',
 ];
 
 const ALL_SERVICES = [...OAUTH_SERVICES, ...CREDENTIAL_SERVICES];
@@ -57,7 +63,7 @@ interface IntegrationStatusResponse {
   expiresAt: string | null;
   error?: string | null;
   credentialType?: string;
-  credentialId?: string;  // For databases - enables table selector
+  credentialId?: string;
 }
 
 // ============================================================================
@@ -90,13 +96,13 @@ export async function GET(request: Request) {
     // 1. FETCH OAUTH SERVICES from api_connections
     // ================================================================
     
-    // ✅ Mapeo para buscar en DB: la DB puede tener 'facebook' pero devolvemos 'meta'
+    // Mapeo para buscar en DB: la DB puede tener nombres legacy
     const DB_TO_API_MAP: Record<string, string> = {
-      'facebook': 'meta',  // DB tiene 'facebook', API devuelve 'meta'
+      'facebook': 'meta',
     };
     
     const API_TO_DB_MAP: Record<string, string> = {
-      'meta': 'facebook',  // Para buscar en DB
+      'meta': 'facebook',
     };
     
     // Construir lista de service_types para buscar en DB
@@ -116,7 +122,7 @@ export async function GET(request: Request) {
     for (const conn of oauthConnections || []) {
       let serviceType = conn.service_type;
       
-      // ✅ Mapear de DB a API (facebook → meta)
+      // Mapear de DB a API (facebook → meta)
       serviceType = DB_TO_API_MAP[serviceType] || serviceType;
       
       if (!OAUTH_SERVICES.includes(serviceType)) continue;
@@ -154,15 +160,14 @@ export async function GET(request: Request) {
       
       if (!CREDENTIAL_SERVICES.includes(serviceType)) continue;
 
-      // Si tiene encrypted_data, está conectado
       const hasCredentials = !!cred.encrypted_data;
       
       allStatuses[serviceType] = {
         connected: hasCredentials ? 'connected' : 'disconnected',
         lastUsed: cred.updated_at ? new Date(cred.updated_at).toISOString() : null,
-        expiresAt: null, // Las credenciales no expiran
+        expiresAt: null,
         credentialType: cred.credential_type,
-        credentialId: cred.id,  // Include credential ID for table selector
+        credentialId: cred.id,
       };
     }
 
@@ -171,7 +176,6 @@ export async function GET(request: Request) {
   } catch (error: any) {
     console.error('[Status All] General error:', error);
     
-    // Devolver todos como error
     const errorStatuses: Record<string, IntegrationStatusResponse> = {};
     for (const service of ALL_SERVICES) {
       errorStatuses[service] = {

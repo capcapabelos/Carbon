@@ -49,7 +49,7 @@ export const SERVICE_ICON_MAP: Record<string, string> = {
   'google': '/logos/google.png',
   'firebase': '/logos/firebase.png',
   
-  // Microsoft Services
+
   'outlook': '/logos/outlook.svg',
   'excel': '/logos/excel.svg',
   'onedrive': '/logos/onedrive.svg',
@@ -129,14 +129,14 @@ export const SERVICE_ICON_MAP: Record<string, string> = {
   'claude': '/logos/anthropic.png',
   
   // CRM & Sales
-  'hubspot': '/logos/hubspot.png',
-  'salesforce': '/logos/salesforce.png',
+  'hubspot': '/logos/hubspot.svg',
+  'salesforce': '/logos/salesforce.svg',
   'pipedrive': '/logos/pipedrive.svg',
   'zoho': '/logos/zoho.svg',
   
   // Cloud Storage
   'dropbox': '/logos/dropbox.svg',
-  'box': '/logos/box.svg',
+  'box': '/logos/box.png',
   
   // Integration & Automation
   'webhook': '/logos/webhook.png',

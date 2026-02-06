@@ -1,6 +1,6 @@
 // lib/nodes/credentials/types.ts
 // Tipos e interfaces para el sistema de credenciales
-// 🔥 v12.0: +Microsoft (SharePoint, SQL, Teams, To Do)
+// 🔥 v15.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
 
 import type { INodeProperties, Icon, ThemeIconColor, Themed } from '@/lib/ai/tools/n8n/types';
 
@@ -32,12 +32,12 @@ export interface IAuthenticateGeneric {
 export interface ICredentialTestRequest {
     method?: string;
     url?: string;
-    baseURL?: string; // 🔥 FIX: Agregado para resolver errores TS2353 en Dropbox, FB, Google, etc.
+    baseURL?: string;
     headers?: Record<string, string>;
     qs?: Record<string, string>;
     body?: any;
     skipSslCertificateValidation?: boolean | string;
-    /** 🔥 Permitir que se anide a sí mismo para compatibilidad con archivos antiguos */
+    /** Permitir que se anide a sí mismo para compatibilidad con archivos antiguos */
     request?: ICredentialTestRequest; 
 }
 // ============================================================================
@@ -59,7 +59,8 @@ export interface ICredentialType {
     authValue?: string;
     authenticate?: IAuthenticateGeneric | ((credentials: any, requestOptions: any) => Promise<any>);
     
-    /** * 🔥 FIX FINAL: Se define como 'any' o estructura flexible 
+    /** 
+     * FIX FINAL: Se define como 'any' o estructura flexible 
      * para que WooCommerce, YouTube y otros no fallen por anidamiento.
      */
     test?: any; 
@@ -138,6 +139,13 @@ const SERVICE_PREFIXES: Record<string, string> = {
     'npm': 'npm',
     'http': 'webhook',
     'jwt': 'webhook',
+    // 🆕 v15.0: Nuevos servicios
+    'hubspot': 'hubspot',
+    'salesforce': 'salesforce',
+    'quickbooks': 'quickbooks',
+    'box': 'box',
+    'cloudflare': 'cloudflare',
+    'figma': 'figma',
 };
 
 const CREDENTIAL_SUFFIXES = [
@@ -147,6 +155,8 @@ const CREDENTIAL_SUFFIXES = [
     'leadadsoauth2api', 'triggerapi', 'triggeroauth2api', 'tokenapi',
     'accesstokenapi', 'credentials', 'oauth2', 'oauth', 'webhook',
     'trigger', 'api', 'bot', 'pat', 'password',
+    // 🆕 v15.0: Sufijos adicionales
+    'apptoken', 'jwtapi', 'developerapi',
 ];
 
 export function inferServiceName(credentialName: string): string {
@@ -178,11 +188,19 @@ export function inferAuthType(credentialName: string): string {
     if (name.includes('cosmosdbsharedkey')) return 'sharedKey';
     if (name.includes('monitoroauth2')) return 'oAuth2';
     if (name.includes('microsoftsql')) return 'sqlAuth';
+    // 🆕 v15.0: Nuevos auth types
+    if (name.includes('salesforcejwt')) return 'jwt';
+    if (name.includes('hubspotapptoken')) return 'appToken';
+    if (name.includes('hubspotdeveloper')) return 'apiKey';
+    if (name.includes('cloudflareapikey')) return 'apiKey';
+    if (name.includes('developertoken')) return 'developerToken';
+    // Genéricos
     if (name.includes('bot')) return 'botToken';
     if (name.includes('webhook')) return 'webhook';
     if (name.includes('oauth2')) return 'oAuth2';
     if (name.includes('oauth')) return 'oAuth';
     if (name.includes('accesstoken')) return 'accessToken';
+    if (name.includes('apptoken')) return 'appToken';
     if (name.includes('token')) return 'accessToken';
     if (name.includes('password')) return 'password';
     if (name.includes('pat')) return 'pat';
@@ -216,7 +234,6 @@ export interface INodeTypeBaseDescription {
     documentationUrl?: string;
     defaultVersion?: number;
     hidden?: true;
-    /** 🔥 FIX: Soporta boolean y UsableAsToolDescription para evitar error en Webhook.node.ts */
     usableAsTool?: boolean | UsableAsToolDescription | any; 
 }
 
@@ -226,8 +243,8 @@ export interface INodeTypeDescription extends INodeTypeBaseDescription {
         name?: string;
         color?: string;
     };
-    inputs: any;  // 🔥 FIX: Flexibilizado para LangChain y dinámicos (evita TS2322)
-    outputs: any; // 🔥 FIX: Flexibilizado para LangChain y dinámicos (evita TS2322)
+    inputs: any;
+    outputs: any;
     properties: INodeProperties[];
     credentials?: any[];
     requestDefaults?: {
@@ -237,7 +254,7 @@ export interface INodeTypeDescription extends INodeTypeBaseDescription {
         method?: IHttpRequestMethods;
         body?: unknown;
         qs?: Record<string, string>;
-        returnFullResponse?: boolean; // 🔥 FIX: Agregado para N8n.node.ts
+        returnFullResponse?: boolean;
     };
 }
 

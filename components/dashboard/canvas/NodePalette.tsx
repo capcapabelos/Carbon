@@ -427,9 +427,28 @@ function extractTriggersFromNode(node: PaletteNode): ExtractedAction[] {
     TRIGGER_MODE_PROP_NAMES.includes(p.name) && p.type === 'options'
   );
   
-  // 🔥 Estrategia 2: Buscar propiedad de evento (event, firesOn, etc.)
+  // 🔥 Estrategia 2: Buscar propiedad de evento (event, firesOn, etc.) - type: options
   const eventProp = properties.find((p: any) => 
     TRIGGER_EVENT_PROP_NAMES.includes(p.name) && p.type === 'options'
+  );
+
+  // 🔥 Estrategia 3: Buscar propiedad multiOptions (e.g. Box events)
+  const multiEventProp = properties.find((p: any) =>
+    TRIGGER_EVENT_PROP_NAMES.includes(p.name) && p.type === 'multiOptions'
+  );
+
+  // 🔥 Estrategia 4: Buscar fixedCollection con eventos anidados (e.g. HubSpot eventsUi)
+  // En HubSpot, la estructura es: eventsUi (fixedCollection) → eventValues → name (options)
+  // El campo anidado puede llamarse 'name', 'event', etc., así que buscamos cualquier
+  // campo type:'options' con opciones dentro del fixedCollection
+  const fixedCollectionProp = properties.find((p: any) =>
+    p.type === 'fixedCollection' &&
+    p.options?.length > 0 &&
+    p.options.some((opt: any) =>
+      opt.values?.some((v: any) =>
+        v.type === 'options' && v.options?.length > 0
+      )
+    )
   );
 
   // Caso 1: Hay modeProp con sub-eventos (ej: PostgresTrigger)
@@ -449,7 +468,6 @@ function extractTriggersFromNode(node: PaletteNode): ExtractedAction[] {
       );
       
       if (modeEventProp?.options) {
-        // Hay eventos específicos para este modo
         for (const ev of modeEventProp.options) {
           const evValue = getOptionValue(ev);
           if (!evValue) continue;
@@ -466,7 +484,6 @@ function extractTriggersFromNode(node: PaletteNode): ExtractedAction[] {
           });
         }
       } else {
-        // No hay eventos específicos, solo el modo
         extractedTriggers.push({
           id: `${node.name}__${modeValue}`,
           displayName: modeName,
@@ -477,7 +494,7 @@ function extractTriggersFromNode(node: PaletteNode): ExtractedAction[] {
       }
     }
   }
-  // Caso 2: Solo eventProp sin modeProp
+  // Caso 2: Solo eventProp (type: options) sin modeProp
   else if (eventProp?.options) {
     for (const ev of eventProp.options) {
       const evValue = getOptionValue(ev);
@@ -490,6 +507,56 @@ function extractTriggersFromNode(node: PaletteNode): ExtractedAction[] {
         event: evValue,
         presetParams: { [eventProp.name]: evValue },
       });
+    }
+  }
+  // 🔥 Caso 3: multiOptions (e.g. Box Trigger - events: multiOptions)
+  else if (multiEventProp?.options) {
+    for (const ev of multiEventProp.options) {
+      const evValue = getOptionValue(ev);
+      if (!evValue) continue;
+
+      extractedTriggers.push({
+        id: `${node.name}__${evValue}`,
+        displayName: getOptionName(ev) || formatEventName(evValue),
+        description: getOptionDescription(ev) || '',
+        event: evValue,
+        // Para multiOptions, el preset es un array con un solo valor seleccionado
+        presetParams: { [multiEventProp.name]: [evValue] },
+      });
+    }
+  }
+  // 🔥 Caso 4: fixedCollection con eventos anidados (e.g. HubSpot eventsUi)
+  else if (fixedCollectionProp) {
+     for (const collectionOption of (fixedCollectionProp.options ?? [])) {
+      const collectionOpt = collectionOption as any;
+      if (!collectionOpt.values) continue;
+
+      // Buscar el campo de opciones dentro de los values (puede llamarse 'name', 'event', etc.)
+      const nestedEventField = collectionOpt.values.find((v: any) =>
+        v.type === 'options' && v.options?.length > 0
+      );
+
+      if (!nestedEventField?.options) continue;
+
+      for (const ev of nestedEventField.options) {
+        const evValue = getOptionValue(ev);
+        if (!evValue) continue;
+
+        extractedTriggers.push({
+          id: `${node.name}__${evValue}`,
+          displayName: getOptionName(ev) || formatEventName(evValue),
+          description: getOptionDescription(ev) || '',
+          event: evValue,
+          // Para fixedCollection, preset usa la estructura anidada
+          presetParams: {
+            [fixedCollectionProp.name]: {
+              [collectionOpt.name || 'eventValues']: [
+                { [nestedEventField.name]: evValue },
+              ],
+            },
+          },
+        });
+      }
     }
   }
   

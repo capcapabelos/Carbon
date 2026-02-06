@@ -1,6 +1,6 @@
 // app/api/credentials/route.ts
 // API para gestionar credenciales de usuario (CRUD)
-// 🔥 v14.0: +MySQL, +AWS (IAM & AssumeRole)
+// 🔥 v15.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
@@ -1135,6 +1135,175 @@ const VALIDATION_RULES: Record<string, ServiceValidation> = {
       { field: 'user', required: true },
       { field: 'password', required: true },
       { field: 'connectionString', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // 🆕 BOX
+  // ============================================================================
+  box: {
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    boxOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    developerToken: [
+      { field: 'developerToken', required: true, minLength: 30 },
+    ],
+  },
+  
+  // ============================================================================
+  // 🆕 CLOUDFLARE
+  // ============================================================================
+  cloudflare: {
+    apiToken: [
+      { field: 'apiToken', required: true, minLength: 30 },
+    ],
+    cloudflareApi: [
+      { field: 'apiToken', required: true, minLength: 30 },
+    ],
+    apiKey: [
+      { field: 'apiKey', required: true, minLength: 30 },
+      { 
+        field: 'email', 
+        required: true,
+        pattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+        patternError: 'Invalid email format',
+      },
+    ],
+    cloudflareApiKeyApi: [
+      { field: 'apiKey', required: true, minLength: 30 },
+      { 
+        field: 'email', 
+        required: true,
+        pattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+        patternError: 'Invalid email format',
+      },
+    ],
+  },
+  
+  // ============================================================================
+  // 🆕 HUBSPOT
+  // ============================================================================
+  hubspot: {
+    accessToken: [
+      { 
+        field: 'accessToken', 
+        required: true, 
+        minLength: 20,
+        startsWith: 'pat-',
+        startsWithError: 'HubSpot Private App Token must start with pat-',
+      },
+    ],
+    hubSpotApi: [
+      { 
+        field: 'accessToken', 
+        required: true, 
+        minLength: 20,
+        startsWith: 'pat-',
+        startsWithError: 'HubSpot Private App Token must start with pat-',
+      },
+    ],
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    hubSpotOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    apiKey: [
+      { field: 'apiKey', required: true, minLength: 20 },
+    ],
+    hubSpotDeveloperApi: [
+      { field: 'apiKey', required: true, minLength: 20 },
+    ],
+  },
+  
+  // ============================================================================
+  // 🆕 SALESFORCE
+  // ============================================================================
+  salesforce: {
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    salesforceOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    jwt: [
+      { field: 'clientId', required: true },
+      { field: 'privateKey', required: true, minLength: 100 },
+      { 
+        field: 'email', 
+        required: true,
+        pattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+        patternError: 'Invalid email format',
+      },
+      { field: 'environment', required: true },
+    ],
+    salesforceJwtApi: [
+      { field: 'clientId', required: true },
+      { field: 'privateKey', required: true, minLength: 100 },
+      { 
+        field: 'email', 
+        required: true,
+        pattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+        patternError: 'Invalid email format',
+      },
+      { field: 'environment', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // 🆕 QUICKBOOKS
+  // ============================================================================
+  quickbooks: {
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+      { field: 'environment', required: true },
+    ],
+    quickBooksOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+      { field: 'environment', required: true },
+    ],
+  },
+  
+  // ============================================================================
+  // 🆕 FIGMA
+  // ============================================================================
+  figma: {
+    accessToken: [
+      { 
+        field: 'accessToken', 
+        required: true, 
+        minLength: 30,
+        startsWith: 'figd_',
+        startsWithError: 'Figma Personal Access Token must start with figd_',
+      },
+    ],
+    figmaApi: [
+      { 
+        field: 'accessToken', 
+        required: true, 
+        minLength: 30,
+        startsWith: 'figd_',
+        startsWithError: 'Figma Personal Access Token must start with figd_',
+      },
+    ],
+    oauth2: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
+    ],
+    figmaOAuth2Api: [
+      { field: 'clientId', required: true },
+      { field: 'clientSecret', required: true },
     ],
   },
 };

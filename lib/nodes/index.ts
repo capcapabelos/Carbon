@@ -1,6 +1,6 @@
 // lib/nodes/index.ts
 // Sistema de definición y registro de nodos
-// 🔥 v14.0: +MySQL, +AWS DynamoDB
+// 🔥 v15.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
 
 import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
 
@@ -192,6 +192,24 @@ export { mySqlNode } from './mysql';
 // 🆕 AWS DynamoDB
 export { awsDynamoDbNode } from './dynamodb';
 
+// 🆕 Box
+export { boxNode, boxTriggerNode } from './box';
+
+// 🆕 Cloudflare
+export { cloudflareNode } from './cloudflare';
+
+// 🆕 HubSpot
+export { hubspotNode, hubspotTriggerNode } from './hubspot';
+
+// 🆕 Salesforce
+export { salesforceNode, salesforceTriggerNode } from './salesforce';
+
+// 🆕 QuickBooks
+export { quickBooksNode } from './quickbooks';
+
+// 🆕 Figma
+export { figmaTriggerNode } from './figma';
+
 // ============================================================================
 // CREDENTIALS
 // ============================================================================
@@ -255,10 +273,17 @@ import { langChainCodeNode } from './langchain-code';
 // 🆕 MySQL & AWS DynamoDB imports v14
 import { mySqlNode } from './mysql';
 import { awsDynamoDbNode } from './dynamodb';
+// 🆕 Box, Cloudflare, HubSpot, Salesforce, QuickBooks, Figma imports v15
+import { boxNode, boxTriggerNode } from './box';
+import { cloudflareNode } from './cloudflare';
+import { hubspotNode, hubspotTriggerNode } from './hubspot';
+import { salesforceNode, salesforceTriggerNode } from './salesforce';
+import { quickBooksNode } from './quickbooks';
+import { figmaTriggerNode } from './figma';
 
 /**
  * Array con todos los nodos de aplicaciones reales
- * Total: 72 nodos (+2 MySQL & DynamoDB v14)
+ * Total: 81 nodos (+9 Box, Cloudflare, HubSpot, Salesforce, QuickBooks, Figma v15)
  */
 export const appNodes: INodeTypeDescription[] = [
   // Communication (12)
@@ -291,7 +316,7 @@ export const appNodes: INodeTypeDescription[] = [
   codeNode,
   langChainCodeNode,
   
-  // Productivity (13)
+  // Productivity (14) - 🆕 +1 Figma
   googleCalendarNode,
   notionNode,
   notionTriggerNode,
@@ -304,8 +329,9 @@ export const appNodes: INodeTypeDescription[] = [
   microsoftDynamicsCrmNode,
   microsoftGraphSecurityNode,
   microsoftToDoNode,
+  figmaTriggerNode,            // 🆕 NUEVO
   
-  // Data & Storage (18) - 🆕 +2 MySQL & DynamoDB
+  // Data & Storage (20) - 🆕 +2 Box, Cloudflare
   dropboxNode,
   googleSheetsNode,
   googleSheetsTriggerNode,
@@ -321,8 +347,11 @@ export const appNodes: INodeTypeDescription[] = [
   microsoftOneDriveTriggerNode,
   microsoftSharePointNode,
   microsoftSqlNode,
-  mySqlNode,           // 🆕 NUEVO
-  awsDynamoDbNode,     // 🆕 NUEVO
+  mySqlNode,
+  awsDynamoDbNode,
+  boxNode,                     // 🆕 NUEVO
+  boxTriggerNode,              // 🆕 NUEVO
+  cloudflareNode,              // 🆕 NUEVO
   
   // Marketing & Content (5)
   facebookGraphApiNode,
@@ -331,11 +360,16 @@ export const appNodes: INodeTypeDescription[] = [
   mailchimpNode,
   mailchimpTriggerNode,
   
-  // Sales (4)
+  // Sales & CRM (10) - 🆕 +6 HubSpot, Salesforce, QuickBooks
   shopifyNode,
   shopifyTriggerNode,
   wooCommerceNode,
   wooCommerceTriggerNode,
+  hubspotNode,                 // 🆕 NUEVO
+  hubspotTriggerNode,          // 🆕 NUEVO
+  salesforceNode,              // 🆕 NUEVO
+  salesforceTriggerNode,       // 🆕 NUEVO
+  quickBooksNode,              // 🆕 NUEVO
   
   // Core Nodes (6)
   workflowTriggerNode,
