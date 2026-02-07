@@ -12,7 +12,7 @@ const supabaseAdmin = createClient(
 const OAUTH_SERVICES = [
   'shopify', 'calendar', 'outlook', 'facebook', 'gmail', 'drive', 'notion', 'slack',
   // 🆕 OAuth2 redirect services
-  'box', 'salesforce', 'quickbooks',
+  'box',
 ];
 
 // Credential services → user_credentials
