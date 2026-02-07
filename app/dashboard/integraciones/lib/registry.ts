@@ -5,11 +5,11 @@
  * Incluye:
  * - 8 integraciones OAuth nativas (Gmail, Slack, Microsoft, Calendar, Drive, Shopify, Meta, Notion)
  * - 6 bases de datos con worker implementado (Oracle, MySQL, PostgreSQL, Supabase, SQL Server, DynamoDB)
- * - 6 nuevas integraciones: Box, Cloudflare, HubSpot, Salesforce, QuickBooks, Figma
+ * - 4 nuevas integraciones: Box, Cloudflare, HubSpot, Figma
  * 
  * Consume CredentialRegistry para campos dinámicos de credenciales.
  * 
- * 🔥 v5.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
+ * 🔥 v5.0: +Box, +Cloudflare, +HubSpot, +Figma
  */
 
 import { CredentialRegistry } from '@/lib/nodes/credentials/registry';
@@ -31,7 +31,6 @@ export type IntegrationCategory =
   | 'productivity'
   | 'design'
   | 'infrastructure'
-  | 'finance'
   | 'other';
 
 export interface IntegrationDefinition {
@@ -66,7 +65,6 @@ export const CATEGORY_LABELS: Record<IntegrationCategory, string> = {
   productivity: '📝 Productividad',
   design: '🎨 Diseño',
   infrastructure: '🔧 Infraestructura',
-  finance: '💰 Finanzas',
   other: '📦 Otros',
 };
 
@@ -256,7 +254,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
   },
 
   // =========================================================================
-  // 🆕 NUEVAS INTEGRACIONES (6)
+  // 🆕 NUEVAS INTEGRACIONES (4)
   // =========================================================================
 
   // CLOUD STORAGE — Box (OAuth2 redirect)
@@ -295,30 +293,6 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     credentialType: 'hubspotAppToken',
     connectPath: '/api/integrations/hubspot/connect',
     requiresSetup: true,
-  },
-
-  // CRM — Salesforce (OAuth2 redirect)
-  {
-    id: 'salesforce',
-    name: 'Salesforce',
-    description: 'CRM empresarial, leads, oportunidades y reportes.',
-    logo: '/logos/salesforce.svg',
-    category: 'crm',
-    type: 'polling',
-    credentialType: 'salesforceOAuth2Api',
-    connectPath: '/api/integrations/salesforce/connect',
-  },
-
-  // FINANCE — QuickBooks (OAuth2 redirect)
-  {
-    id: 'quickbooks',
-    name: 'QuickBooks',
-    description: 'Contabilidad, facturas y gestión financiera.',
-    logo: '/logos/quickbooks.svg',
-    category: 'finance',
-    type: 'polling',
-    credentialType: 'quickBooksOAuth2Api',
-    connectPath: '/api/integrations/quickbooks/connect',
   },
 
   // DESIGN — Figma (Access Token manual)

@@ -2,10 +2,10 @@
 /**
  * Hook para obtener el estado de TODAS las integraciones
  * 
- * v3.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
+ * v3.0: +Box, +Cloudflare, +HubSpot, +Figma
  * 
  * Lee del endpoint /api/integrations/status/all que consulta:
- * - api_connections → OAuth services (11: 8 originales + box, salesforce, quickbooks)
+ * - api_connections → OAuth services (9: 8 originales + box)
  * - user_credentials → Credential services (9: 6 databases + cloudflare, hubspot, figma)
  */
 
@@ -44,7 +44,7 @@ interface APIStatusResponse {
 // OAuth services (api_connections)
 const OAUTH_SERVICES = [
   'gmail', 'shopify', 'notion', 'meta', 'drive', 'outlook', 'calendar', 'slack',
-  'box', 'salesforce', 'quickbooks',  // 🆕
+  'box',  // 🆕
 ] as const;
 
 // Credential services (user_credentials)
@@ -82,8 +82,6 @@ export function useIntegrationStatus(userId: string | null | undefined) {
 
   // 🆕 OAuth redirect services
   const [box, setBox] = useState<IntegrationStatus>(createDefaultStatus());
-  const [salesforce, setSalesforce] = useState<IntegrationStatus>(createDefaultStatus());
-  const [quickbooks, setQuickbooks] = useState<IntegrationStatus>(createDefaultStatus());
 
   // ── Credential services (databases) ──
   const [oracle, setOracle] = useState<IntegrationStatus>(createDefaultStatus());
@@ -113,8 +111,6 @@ export function useIntegrationStatus(userId: string | null | undefined) {
     slack: setSlack,
     // 🆕 OAuth
     box: setBox,
-    salesforce: setSalesforce,
-    quickbooks: setQuickbooks,
     // Databases
     oracle: setOracle,
     mysql: setMysql,
@@ -199,7 +195,7 @@ export function useIntegrationStatus(userId: string | null | undefined) {
 
   // Stats
   const stats = useMemo(() => {
-    const oauthStates = [gmail, shopify, notion, meta, drive, microsoft, calendar, slack, box, salesforce, quickbooks];
+    const oauthStates = [gmail, shopify, notion, meta, drive, microsoft, calendar, slack, box];
     const dbStates = [oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb];
     const tokenStates = [cloudflare, hubspot, figma];
     
@@ -215,7 +211,7 @@ export function useIntegrationStatus(userId: string | null | undefined) {
       oauthTotal: OAUTH_SERVICES.length,
       databasesTotal: CREDENTIAL_SERVICES.length,
     };
-  }, [gmail, shopify, notion, meta, drive, microsoft, calendar, slack, box, salesforce, quickbooks,
+  }, [gmail, shopify, notion, meta, drive, microsoft, calendar, slack, box,
       oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb,
       cloudflare, hubspot, figma]);
 
@@ -224,12 +220,12 @@ export function useIntegrationStatus(userId: string | null | undefined) {
     const statusMap: Record<string, IntegrationStatus> = {
       gmail, shopify, notion, meta, drive, 
       outlook: microsoft, microsoft, calendar, slack,
-      box, salesforce, quickbooks,
+      box,
       oracle, mysql, postgresql, supabase: supabaseDb, sqlserver, dynamodb,
       cloudflare, hubspot, figma,
     };
     return statusMap[service]?.connected === 'connected';
-  }, [gmail, shopify, notion, meta, drive, microsoft, calendar, slack, box, salesforce, quickbooks,
+  }, [gmail, shopify, notion, meta, drive, microsoft, calendar, slack, box,
       oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb,
       cloudflare, hubspot, figma]);
 
@@ -238,12 +234,12 @@ export function useIntegrationStatus(userId: string | null | undefined) {
     const statusMap: Record<string, IntegrationStatus> = {
       gmail, shopify, notion, meta, drive, 
       outlook: microsoft, microsoft, calendar, slack,
-      box, salesforce, quickbooks,
+      box,
       oracle, mysql, postgresql, supabase: supabaseDb, sqlserver, dynamodb,
       cloudflare, hubspot, figma,
     };
     return statusMap[service] || createDefaultStatus(false);
-  }, [gmail, shopify, notion, meta, drive, microsoft, calendar, slack, box, salesforce, quickbooks,
+  }, [gmail, shopify, notion, meta, drive, microsoft, calendar, slack, box,
       oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb,
       cloudflare, hubspot, figma]);
 
@@ -260,8 +256,6 @@ export function useIntegrationStatus(userId: string | null | undefined) {
     
     // 🆕 OAuth redirect services
     box,
-    salesforce,
-    quickbooks,
     
     // Credential services (databases)
     oracle,

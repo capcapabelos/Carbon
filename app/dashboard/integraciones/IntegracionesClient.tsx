@@ -8,7 +8,7 @@
  * Databases → Formulario inline expandible → POST { userId, credentials } → TableSelectorModal
  * Credential Services (cloudflare, hubspot, figma) → Formulario inline → POST { userId, credentials }
  * 
- * 🔥 v4.1: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
+ * 🔥 v4.1: +Box, +Cloudflare, +HubSpot, +Figma
  * 
  * Toda la lógica de negocio preservada de v3.2
  */
@@ -285,8 +285,6 @@ export default function IntegracionesClient() {
     slack: statusData.slack,
     // 🆕 OAuth redirect
     box: statusData.box,
-    salesforce: statusData.salesforce,
-    quickbooks: statusData.quickbooks,
     // Databases
     oracle: statusData.oracle,
     mysql: statusData.mysql,
@@ -397,30 +395,6 @@ export default function IntegracionesClient() {
 
       // ── Box (OAuth2 redirect) ──
       if (integration.id === 'box') {
-        const response = await fetch(integration.connectPath, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId }),
-        });
-        const data = await response.json();
-        if (data.authUrl) window.location.href = data.authUrl;
-        return;
-      }
-
-      // ── Salesforce (OAuth2 redirect) ──
-      if (integration.id === 'salesforce') {
-        const response = await fetch(integration.connectPath, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId }),
-        });
-        const data = await response.json();
-        if (data.authUrl) window.location.href = data.authUrl;
-        return;
-      }
-
-      // ── QuickBooks (OAuth2 redirect) ──
-      if (integration.id === 'quickbooks') {
         const response = await fetch(integration.connectPath, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

@@ -4,7 +4,7 @@
  * 
  * Panel de GESTIÓN de conexiones. Identidad propia, distinta a IntegracionesClient.
  * 
- * 🔥 v4.1: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
+ * 🔥 v4.1: +Box, +Cloudflare, +HubSpot, +Figma
  * 
  * Funciones:
  * - Health dots: verde activo, rojo error, gris inactivo
@@ -180,8 +180,6 @@ export default function ConnectionsSettings() {
     slack: statusData.slack,
     // 🆕 OAuth redirect
     box: statusData.box,
-    salesforce: statusData.salesforce,
-    quickbooks: statusData.quickbooks,
     // Databases
     oracle: statusData.oracle,
     mysql: statusData.mysql,
@@ -310,8 +308,8 @@ export default function ConnectionsSettings() {
         return;
       }
 
-      // 🆕 OAuth2 redirect services (box, salesforce, quickbooks)
-      if (['box', 'salesforce', 'quickbooks'].includes(integration.id)) {
+      // 🆕 OAuth2 redirect services (box)
+      if (integration.id === 'box') {
         const response = await fetch(integration.connectPath, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
