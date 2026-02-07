@@ -1,5 +1,5 @@
 /**
- * Integrations Client Component - v4.1 "Knowledge Base"
+ * Integrations Client Component - v4.2 "Knowledge Base"
  * 
  * REDESIGN: Filas horizontales finas, concepto "Aprender/Aprendido",
  * búsqueda + filtros por categoría, barra de progreso learning.
@@ -7,10 +7,11 @@
  * OAuth → Redirect flow
  * Databases → Formulario inline expandible → POST { userId, credentials } → TableSelectorModal
  * Credential Services (cloudflare, hubspot, figma) → Formulario inline → POST { userId, credentials }
+ * Box → OAuth redirect → BoxFolderSelectorModal (folder/file picker)
  * 
- * 🔥 v4.1: +Box, +Cloudflare, +HubSpot, +Figma
+ * 🔥 v4.2: +BoxFolderSelectorModal — auto-opens after Box OAuth callback
  * 
- * Toda la lógica de negocio preservada de v3.2
+ * Toda la lógica de negocio preservada de v4.1
  */
 
 'use client';
@@ -18,12 +19,14 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import Image from 'next/image';
 import { toast } from 'sonner';
+import { useSearchParams, useRouter } from 'next/navigation';
 import styles from '@/styles/integrations.module.css';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser } from '@clerk/nextjs';
 import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
 import Spinner from '@/components/Spinner';
 import TableSelectorModal from '@/components/dashboard/modals/TableSelectorModal';
+import BoxFolderSelectorModal from '@/components/dashboard/modals/Boxfolderselectormodal';
 import { 
   IntegrationRegistry, 
   IntegrationDefinition,
@@ -89,7 +92,6 @@ const SERVICE_HELP: Record<string, { guide: string; settingsUrl?: string }> = {
   sqlserver: {
     guide: 'Introduce el server name, puerto, base de datos, usuario y contraseña de SQL Server.',
   },
-  // 🆕 API Token services
   cloudflare: {
     guide: 'Crea un API Token en tu perfil de Cloudflare con los permisos necesarios para los recursos que quieras gestionar.',
     settingsUrl: 'https://dash.cloudflare.com/profile/api-tokens',
@@ -173,7 +175,6 @@ const ChevronDownIcon = ({ size = 16 }: { size?: number }) => (
 // SUB-COMPONENTS
 // ============================================================================
 
-/** Barra de progreso learning en el top de cada fila */
 function LearningProgressBar({ 
   isConnecting, 
   isConnected 
@@ -193,21 +194,24 @@ function LearningProgressBar({
   );
 }
 
-/** Pill de estado: Aprendido / Aprendiendo / Error */
 function StatusPill({ 
   connected, 
   loading, 
   isConnecting,
   isDatabase,
+  isBoxService,
   credentialId,
   onConfigureTables,
+  onConfigureFolders,
 }: { 
   connected: string; 
   loading: boolean;
   isConnecting: boolean;
   isDatabase: boolean;
+  isBoxService: boolean;
   credentialId?: string;
   onConfigureTables?: () => void;
+  onConfigureFolders?: () => void;
 }) {
   if (loading || isConnecting) {
     return (
@@ -228,6 +232,11 @@ function StatusPill({
         {isDatabase && credentialId && (
           <button onClick={onConfigureTables} className={styles.tablesBtn}>
             Tablas
+          </button>
+        )}
+        {isBoxService && (
+          <button onClick={onConfigureFolders} className={styles.tablesBtn}>
+            Carpetas
           </button>
         )}
       </div>
@@ -253,6 +262,8 @@ export default function IntegracionesClient() {
   const { darkMode } = useDarkMode();
   const { isLoaded, user } = useUser();
   const userId = user?.id;
+  const searchParams = useSearchParams();
+  const router = useRouter();
 
   // ── Business state (preserved) ──
   const [setupFields, setSetupFields] = useState<Record<string, Record<string, any>>>({});
@@ -262,6 +273,9 @@ export default function IntegracionesClient() {
   const [tableSelectorOpen, setTableSelectorOpen] = useState<TableSelectorState | null>(null);
   const [hostValues, setHostValues] = useState<Record<string, string>>({});
   const [connectionErrors, setConnectionErrors] = useState<Record<string, string>>({});
+
+  // ── Box folder selector ──
+  const [boxSelectorOpen, setBoxSelectorOpen] = useState(false);
 
   // ── New UI state ──
   const [searchQuery, setSearchQuery] = useState('');
@@ -273,8 +287,48 @@ export default function IntegracionesClient() {
 
   const statusData = useIntegrationStatus(userId);
 
+  // ============================================================================
+  // DETECT BOX OAUTH CALLBACK → Open folder selector
+  // ============================================================================
+
+  useEffect(() => {
+    const status = searchParams.get('status');
+    const service = searchParams.get('service');
+
+    if (status === 'success' && service === 'box' && userId) {
+      // Clean URL params
+      const url = new URL(window.location.href);
+      url.searchParams.delete('status');
+      url.searchParams.delete('service');
+      router.replace(url.pathname + url.search, { scroll: false });
+
+      // Open Box folder selector after a brief delay for status to settle
+      setTimeout(() => {
+        setBoxSelectorOpen(true);
+        toast.success('Box conectado', {
+          description: 'Selecciona qué carpetas debe aprender el sistema.',
+          duration: 4000,
+        });
+      }, 500);
+    }
+
+    if (status === 'error' && service === 'box') {
+      const errorMsg = searchParams.get('error') || 'Error al conectar Box';
+      toast.error('Error de conexión con Box', { description: errorMsg, duration: 8000 });
+
+      const url = new URL(window.location.href);
+      url.searchParams.delete('status');
+      url.searchParams.delete('service');
+      url.searchParams.delete('error');
+      router.replace(url.pathname + url.search, { scroll: false });
+    }
+  }, [searchParams, userId, router]);
+
+  // ============================================================================
+  // STATUS MAP + INTEGRATIONS
+  // ============================================================================
+
   const statusMap = useMemo(() => ({
-    // OAuth original
     gmail: statusData.gmail,
     shopify: statusData.shopify,
     meta: statusData.meta,
@@ -283,16 +337,13 @@ export default function IntegracionesClient() {
     microsoft: statusData.microsoft,
     calendar: statusData.calendar,
     slack: statusData.slack,
-    // 🆕 OAuth redirect
     box: statusData.box,
-    // Databases
     oracle: statusData.oracle,
     mysql: statusData.mysql,
     postgresql: statusData.postgresql,
     supabase: statusData.supabase,
     dynamodb: statusData.dynamodb,
     sqlserver: statusData.sqlserver,
-    // 🆕 API Token
     cloudflare: statusData.cloudflare,
     hubspot: statusData.hubspot,
     figma: statusData.figma,
@@ -311,7 +362,6 @@ export default function IntegracionesClient() {
     });
   }, [statusMap]);
 
-  // ── Filtered list (search + category) ──
   const filteredIntegrations = useMemo(() => {
     return integrationsWithStatus.filter(i => {
       const matchCategory = activeCategory === 'all' || i.category === activeCategory;
@@ -322,7 +372,6 @@ export default function IntegracionesClient() {
     });
   }, [integrationsWithStatus, activeCategory, searchQuery]);
 
-  // ── Stats ──
   const stats = useMemo(() => {
     const registryStats = IntegrationRegistry.getStats();
     const connectedCount = integrationsWithStatus.filter(i => i.connected === 'connected').length;
@@ -336,7 +385,7 @@ export default function IntegracionesClient() {
   }, [integrationsWithStatus, connectingId]);
 
   // ============================================================================
-  // HANDLERS (all business logic preserved from v3.2)
+  // HANDLERS (all business logic preserved from v4.1)
   // ============================================================================
 
   const handleSetupFieldChange = useCallback((integrationId: string, field: string, value: any) => {
@@ -456,7 +505,6 @@ export default function IntegracionesClient() {
             return rest;
           });
           
-          // Only open table selector for actual databases
           const isDatabase = integration.category === 'database';
           
           if (isDatabase) {
@@ -542,6 +590,11 @@ export default function IntegracionesClient() {
     }
   };
 
+  /** Open Box folder selector for a connected Box integration */
+  const handleConfigureFolders = () => {
+    setBoxSelectorOpen(true);
+  };
+
   const handleToggleRow = useCallback((integrationId: string) => {
     setExpandedId(prev => prev === integrationId ? null : integrationId);
   }, []);
@@ -549,7 +602,6 @@ export default function IntegracionesClient() {
   const handleLearnClick = useCallback((integration: IntegrationWithStatus) => {
     const needsSetup = integration.requiresSetup || integration.category === 'database';
     if (needsSetup) {
-      // Clear previous errors
       setConnectionErrors(prev => {
         const { [integration.id]: _, ...rest } = prev;
         return rest;
@@ -562,7 +614,7 @@ export default function IntegracionesClient() {
   }, []);
 
   // ============================================================================
-  // RENDER: Credential fields (preserved logic, new styling via CSS)
+  // RENDER: Credential fields (preserved logic)
   // ============================================================================
 
   const renderCredentialField = (
@@ -667,6 +719,16 @@ export default function IntegracionesClient() {
             La IA ha incorporado los datos de {integration.name} a su base de conocimiento.
             Los flujos inteligentes pueden utilizar esta información.
           </p>
+          {/* Box: extra button to re-open folder selector */}
+          {integration.id === 'box' && (
+            <button
+              onClick={() => setBoxSelectorOpen(true)}
+              className={styles.tablesBtn}
+              style={{ marginBottom: 12 }}
+            >
+              📦 Gestionar carpetas
+            </button>
+          )}
           <div className={styles.expandedActions}>
             <button
               onClick={() => handleDisconnect(integration)}
@@ -769,7 +831,6 @@ export default function IntegracionesClient() {
 
       return (
         <div className={styles.expandedBody}>
-          {/* Pre-connection warning */}
           {preWarning?.show && (
             <div className={styles.diagnosticWrapper}>
               <DiagnosticBadge
@@ -781,7 +842,6 @@ export default function IntegracionesClient() {
             </div>
           )}
 
-          {/* Help banner */}
           {help && (
             <div className={styles.helpBanner}>
               <span className={styles.helpBannerIcon}>💡</span>
@@ -799,12 +859,10 @@ export default function IntegracionesClient() {
             </div>
           )}
 
-          {/* Credential fields in grid */}
           <div className={styles.fieldsGrid}>
             {basicFields.map((field, index) => renderCredentialField(integration, field, index))}
           </div>
 
-          {/* Error badge */}
           {errorBadge?.show && (
             <div className={styles.diagnosticWrapper}>
               <DiagnosticBadge
@@ -868,7 +926,6 @@ export default function IntegracionesClient() {
           <span className={styles.techTag}>Cifrado E2E</span>
         </div>
         
-        {/* Error badge */}
         {errorBadge?.show && (
           <div className={styles.diagnosticWrapper}>
             <DiagnosticBadge
@@ -906,10 +963,10 @@ export default function IntegracionesClient() {
     const isExpanded = expandedId === integration.id;
     const needsSetup = integration.requiresSetup || integration.category === 'database';
     const isDatabase = integration.category === 'database';
+    const isBoxService = integration.id === 'box';
     const isComingSoon = integration.isComingSoon;
     const isConnected = integration.connected === 'connected';
 
-    // Row modifier classes
     const rowClasses = [
       styles.integrationRow,
       isExpanded ? styles.integrationRowExpanded : '',
@@ -920,20 +977,16 @@ export default function IntegracionesClient() {
 
     return (
       <div key={integration.id} className={rowClasses} style={{ animationDelay: `${index * 0.03}s` }}>
-        {/* Learning progress bar */}
         <LearningProgressBar isConnecting={isConnecting || integration.loading} isConnected={isConnected} />
 
-        {/* Main clickable row */}
         <div 
           className={styles.rowMain}
           onClick={() => !isComingSoon && handleToggleRow(integration.id)}
         >
-          {/* Logo */}
           <div className={styles.rowLogo}>
             <Image src={integration.logo} alt={integration.name} fill style={{ objectFit: 'contain' }} />
           </div>
 
-          {/* Name + description */}
           <div className={styles.rowInfo}>
             <div className={styles.rowNameLine}>
               <span className={styles.rowName}>{integration.name}</span>
@@ -944,17 +997,17 @@ export default function IntegracionesClient() {
             <span className={styles.rowDescription}>{integration.description}</span>
           </div>
 
-          {/* Status pill */}
           <StatusPill
             connected={integration.connected}
             loading={integration.loading}
             isConnecting={isConnecting}
             isDatabase={isDatabase}
+            isBoxService={isBoxService}
             credentialId={integration.credentialId}
             onConfigureTables={() => handleConfigureTables(integration)}
+            onConfigureFolders={handleConfigureFolders}
           />
 
-          {/* Action button */}
           {!isComingSoon && !isConnected && !isConnecting && !integration.loading && (
             <button
               className={styles.learnBtn}
@@ -968,7 +1021,6 @@ export default function IntegracionesClient() {
             </button>
           )}
 
-          {/* Connected → Forget button */}
           {isConnected && (
             <button
               className={styles.forgetBtnSmall}
@@ -981,14 +1033,12 @@ export default function IntegracionesClient() {
             </button>
           )}
 
-          {/* Connecting → percentage */}
           {(isConnecting || integration.loading) && (
             <div className={styles.rowSpinner}>
               <Spinner color="green" />
             </div>
           )}
 
-          {/* Chevron */}
           {!isComingSoon && (
             <div className={`${styles.rowChevron} ${isExpanded ? styles.rowChevronOpen : ''}`}>
               <ChevronDownIcon />
@@ -996,7 +1046,6 @@ export default function IntegracionesClient() {
           )}
         </div>
 
-        {/* Expandable content */}
         <div className={`${styles.rowExpanded} ${isExpanded ? styles.rowExpandedOpen : ''}`}>
           <div ref={el => { contentRefs.current[integration.id] = el; }}>
             {isExpanded && renderExpandedContent(integration)}
@@ -1113,7 +1162,7 @@ export default function IntegracionesClient() {
         </div>
       </div>
 
-      {/* ── TABLE SELECTOR MODAL ── */}
+      {/* ── TABLE SELECTOR MODAL (Databases) ── */}
       {tableSelectorOpen && userId && (
         <TableSelectorModal
           service={tableSelectorOpen.service}
@@ -1127,6 +1176,23 @@ export default function IntegracionesClient() {
           onSyncStarted={(tables) => {
             toast.success(`Aprendiendo ${tables.length} tabla${tables.length !== 1 ? 's' : ''}`, {
               description: 'El sistema analizará estructura y datos para crear flujos inteligentes.',
+              duration: 5000,
+            });
+          }}
+        />
+      )}
+
+      {/* ── BOX FOLDER SELECTOR MODAL ── */}
+      {boxSelectorOpen && userId && (
+        <BoxFolderSelectorModal
+          userId={userId}
+          onClose={() => {
+            setBoxSelectorOpen(false);
+            statusData.refetch();
+          }}
+          onSyncStarted={(folderCount, fileCount) => {
+            toast.success(`Aprendiendo ${fileCount} archivo${fileCount !== 1 ? 's' : ''} de ${folderCount} carpeta${folderCount !== 1 ? 's' : ''}`, {
+              description: 'Los contenidos se han incorporado a la base de conocimiento.',
               duration: 5000,
             });
           }}
