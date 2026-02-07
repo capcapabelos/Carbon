@@ -1,5 +1,5 @@
 // lib/nodes/credentials/hubspot/HubspotAppToken.credentials.ts
-// Credenciales App Token para HubSpot (método recomendado)
+// Credenciales App Token para HubSpot (método recomendado),
 // Adaptado desde n8n-nodes-base
 
 import type { ICredentialType, ICredentialTestRequest } from '../types';
