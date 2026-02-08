@@ -5,10 +5,11 @@
  * Inicia TODOS los workers:
  * - Webhook Workers (Shopify, Slack, Gmail, Outlook, Meta)
  * - Polling Workers (Oracle, MySQL, PostgreSQL, SQL Server, Supabase, DynamoDB, Box)
+ * - Cloud API Workers (Cloudflare, HubSpot, Figma)
  * - Intelligence Workers (Opportunity, Orchestrator, Execution)
  * - System Workers (Persistence, Profile Sync)
  * 
- * v2.2: Added Box polling worker
+ * v2.3: Added Cloudflare, HubSpot, Figma cloud API workers
  */
 
 import { Worker } from 'bullmq';
@@ -35,7 +36,7 @@ import {
 } from '../lib/workers/meta-webhook-worker';
 
 // ============================================================================
-// POLLING WORKERS
+// POLLING WORKERS (Databases)
 // ============================================================================
 import {
   createOraclePollingWorker,
@@ -49,6 +50,21 @@ import {
 import {
   createBoxPollingWorker,
 } from '../lib/workers/polling/box-polling-worker';
+
+// ============================================================================
+// CLOUD API WORKERS (Cloudflare, HubSpot, Figma)
+// ============================================================================
+import {
+  default as startCloudflareWorker,
+} from '../lib/workers/cloudflare-worker';
+
+import {
+  default as startHubSpotWorker,
+} from '../lib/workers/hubspot-worker';
+
+import {
+  default as startFigmaWorker,
+} from '../lib/workers/figma-worker';
 
 // ============================================================================
 // INTELLIGENCE & SYSTEM WORKERS
@@ -118,6 +134,11 @@ const CONFIG = {
   ENABLE_SUPABASE_POLLING: process.env.ENABLE_SUPABASE_POLLING === 'true',
   ENABLE_DYNAMODB_POLLING: process.env.ENABLE_DYNAMODB_POLLING === 'true',
   ENABLE_BOX_POLLING: process.env.ENABLE_BOX_POLLING === 'true',
+
+  // Cloud API workers
+  ENABLE_CLOUDFLARE_WORKER: process.env.ENABLE_CLOUDFLARE_WORKER !== 'false', // ON by default
+  ENABLE_HUBSPOT_WORKER: process.env.ENABLE_HUBSPOT_WORKER !== 'false',       // ON by default
+  ENABLE_FIGMA_WORKER: process.env.ENABLE_FIGMA_WORKER !== 'false',           // ON by default
   
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
@@ -130,6 +151,7 @@ const CONFIG = {
 
 const workers: Worker[] = [];
 const pollingWorkers: any[] = [];
+const cloudApiWorkers: Worker[] = [];
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
 
@@ -179,7 +201,7 @@ async function startWorkers(): Promise<void> {
     workers.push(createMetaWebhookWorker());
 
     // =========================================================================
-    // POLLING WORKERS (condicionales)
+    // POLLING WORKERS (Databases — condicionales)
     // =========================================================================
     console.log('\n🔄 Starting Polling Workers...');
     
@@ -236,6 +258,30 @@ async function startWorkers(): Promise<void> {
     }
 
     // =========================================================================
+    // CLOUD API WORKERS (always-on, lightweight BullMQ consumers)
+    // =========================================================================
+    console.log('\n☁️  Starting Cloud API Workers...');
+
+    if (CONFIG.ENABLE_CLOUDFLARE_WORKER) {
+      workerLogger.info('Starting Cloudflare worker...');
+      cloudApiWorkers.push(startCloudflareWorker());
+    }
+
+    if (CONFIG.ENABLE_HUBSPOT_WORKER) {
+      workerLogger.info('Starting HubSpot worker...');
+      cloudApiWorkers.push(startHubSpotWorker());
+    }
+
+    if (CONFIG.ENABLE_FIGMA_WORKER) {
+      workerLogger.info('Starting Figma worker...');
+      cloudApiWorkers.push(startFigmaWorker());
+    }
+
+    if (cloudApiWorkers.length === 0) {
+      workerLogger.info('⏭️  No cloud API workers enabled');
+    }
+
+    // =========================================================================
     // POLLING SCHEDULER
     // =========================================================================
     if (CONFIG.ENABLE_POLLING_SCHEDULER) {
@@ -280,7 +326,8 @@ async function startWorkers(): Promise<void> {
       { 
         webhookWorkers: workers.length,
         pollingWorkers: pollingWorkers.length,
-        total: workers.length + pollingWorkers.length
+        cloudApiWorkers: cloudApiWorkers.length,
+        total: workers.length + pollingWorkers.length + cloudApiWorkers.length
       },
       '✅ All workers started successfully'
     );
@@ -292,6 +339,7 @@ async function startWorkers(): Promise<void> {
           { 
             webhookWorkers: workers.length,
             pollingWorkers: pollingWorkers.length,
+            cloudApiWorkers: cloudApiWorkers.length,
             timestamp: new Date().toISOString()
           },
           '💓 Workers heartbeat'
@@ -327,6 +375,12 @@ async function shutdown(): Promise<void> {
     }
 
     stopPollingScheduler();
+
+    // Stop cloud API workers
+    for (const worker of cloudApiWorkers) {
+      workerLogger.info({ queue: worker.name }, 'Closing cloud API worker...');
+      await worker.close();
+    }
 
     for (const worker of pollingWorkers) {
       if (typeof worker.stop === 'function') {
@@ -390,7 +444,7 @@ process.on('SIGINT', async () => {
 // ============================================================================
 
 console.log('\n' + '='.repeat(60));
-console.log('🚀 Starting StorelyAI Worker Cluster v2.2');
+console.log('🚀 Starting StorelyAI Worker Cluster v2.3');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
@@ -402,6 +456,10 @@ console.log(`   - SQL Server: ${CONFIG.ENABLE_SQLSERVER_POLLING ? '✅' : '❌'}
 console.log(`   - Supabase:   ${CONFIG.ENABLE_SUPABASE_POLLING ? '✅' : '❌'}`);
 console.log(`   - DynamoDB:   ${CONFIG.ENABLE_DYNAMODB_POLLING ? '✅' : '❌'}`);
 console.log(`   - Box:        ${CONFIG.ENABLE_BOX_POLLING ? '✅' : '❌'}`);
+console.log('\nCloud API Workers:');
+console.log(`   - Cloudflare: ${CONFIG.ENABLE_CLOUDFLARE_WORKER ? '✅' : '❌'}`);
+console.log(`   - HubSpot:    ${CONFIG.ENABLE_HUBSPOT_WORKER ? '✅' : '❌'}`);
+console.log(`   - Figma:      ${CONFIG.ENABLE_FIGMA_WORKER ? '✅' : '❌'}`);
 console.log('\nIntelligence:');
 console.log('   - 📥 Data Ingestion (Palantir)');
 console.log('   - 🧠 Opportunity Evaluator');

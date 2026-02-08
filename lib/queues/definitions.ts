@@ -1,8 +1,9 @@
 /**
  * BullMQ Queue Definitions
  * Centralized queue configuration for webhook processing, AI orchestration,
- * and Business Profile synchronization.
+ * Cloud API services, and Business Profile synchronization.
  * 
+ * v2.1 - Cloud API Edition: Added CLOUDFLARE, HUBSPOT, FIGMA queues
  * v2.0 - Palantir Edition: Added DATA_INGESTION, deprecated OPPORTUNITY_EVALUATION
  */
 
@@ -22,19 +23,26 @@ export const QUEUE_NAMES = {
   PERSISTENCE_LOW_PRIORITY: 'persistence-low-priority',
   
   // ============================================
-  // 🆕 DATA INGESTION (Palantir Philosophy)
-  // Replaces OPPORTUNITY_EVALUATION
-  // Everything passes through, only technical spam is filtered
+  // 📥 DATA INGESTION (Palantir Philosophy)
   // ============================================
   DATA_INGESTION: 'data-ingestion',
   
   // 🚨 DEPRECATED - Use DATA_INGESTION instead
-  // Kept for backward compatibility during migration
   OPPORTUNITY_EVALUATION: 'opportunity-evaluation', 
   
   ORCHESTRATOR_BATCH: 'orchestrator-batch', 
   WORKFLOW_EXECUTION: 'workflow-execution',
-  PROFILE_SYNC: 'profile-sync', 
+  PROFILE_SYNC: 'profile-sync',
+
+  // ============================================
+  // ☁️ CLOUD API SERVICES (v2.1)
+  // These queues are consumed by standalone workers
+  // (cloudflare-worker, hubspot-worker, figma-worker)
+  // Jobs are dispatched by connect route + polling scheduler
+  // ============================================
+  CLOUDFLARE_POLLING: 'cloudflare-polling',
+  HUBSPOT_POLLING: 'hubspot-polling',
+  FIGMA_POLLING: 'figma-polling',
 } as const;
 
 /**
@@ -89,8 +97,7 @@ const profileSyncQueueConfig: QueueOptions = {
 };
 
 /**
- * 📥 Data Ingestion Queue Configuration (NEW - Palantir)
- * High throughput, lightweight processing (only Gemini Flash)
+ * 📥 Data Ingestion Queue Configuration (Palantir)
  */
 const dataIngestionQueueConfig: QueueOptions = {
   ...getBaseQueueConfig(QUEUE_NAMES.DATA_INGESTION),
@@ -102,10 +109,9 @@ const dataIngestionQueueConfig: QueueOptions = {
       delay: 2000, 
     },
     priority: JobPriority.NORMAL,
-    // Higher throughput - jobs complete faster without Claude
     removeOnComplete: {
-      age: 12 * 3600, // 12 hours
-      count: 5000,    // Keep more because they're smaller
+      age: 12 * 3600,
+      count: 5000,
     },
   },
 };
@@ -129,7 +135,6 @@ const opportunityQueueConfig: QueueOptions = {
 
 /**
  * 🧠 Orchestrator Batch Queue Configuration
- * Pattern Discovery - triggered by batch threshold or schedule
  */
 const orchestratorBatchQueueConfig: QueueOptions = {
   ...getBaseQueueConfig(QUEUE_NAMES.ORCHESTRATOR_BATCH),
@@ -258,6 +263,31 @@ const persistenceQueueConfig: QueueOptions = {
 };
 
 /**
+ * ☁️ Cloud API Service Queue Configuration (shared for Cloudflare, HubSpot, Figma)
+ * These are lightweight queues — workers do the heavy lifting, queue just dispatches.
+ */
+const cloudApiQueueConfig = (queueName: string): QueueOptions => ({
+  ...getBaseQueueConfig(queueName),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(queueName).defaultJobOptions,
+    attempts: 3,
+    backoff: {
+      type: 'exponential',
+      delay: 5000,
+    },
+    priority: JobPriority.NORMAL,
+    removeOnComplete: {
+      age: 12 * 3600,
+      count: 500,
+    },
+    removeOnFail: {
+      age: 3 * 24 * 3600,
+      count: 200,
+    },
+  },
+});
+
+/**
  * Queue instances (singletons)
  */
 let shopifyWebhooksQueue: Queue | null = null;
@@ -271,10 +301,14 @@ let opportunityQueue: Queue | null = null; // deprecated
 let orchestratorBatchQueue: Queue | null = null;
 let workflowExecutionQueue: Queue | null = null;
 let profileSyncQueue: Queue | null = null;
+let cloudflarePollingQueue: Queue | null = null;
+let hubspotPollingQueue: Queue | null = null;
+let figmaPollingQueue: Queue | null = null;
 
-/**
- * Get or create Profile Sync Queue
- */
+// ============================================================================
+// QUEUE GETTERS
+// ============================================================================
+
 export const getProfileSyncQueue = (): Queue => {
   if (!profileSyncQueue) {
     profileSyncQueue = new Queue(QUEUE_NAMES.PROFILE_SYNC, profileSyncQueueConfig);
@@ -286,9 +320,6 @@ export const getProfileSyncQueue = (): Queue => {
   return profileSyncQueue;
 };
 
-/**
- * 📥 Get or create Data Ingestion Queue (NEW)
- */
 export const getDataIngestionQueue = (): Queue => {
   if (!dataIngestionQueue) {
     dataIngestionQueue = new Queue(QUEUE_NAMES.DATA_INGESTION, dataIngestionQueueConfig);
@@ -300,10 +331,7 @@ export const getDataIngestionQueue = (): Queue => {
   return dataIngestionQueue;
 };
 
-/**
- * Get or create Opportunity Evaluation Queue
- * @deprecated Use getDataIngestionQueue() instead
- */
+/** @deprecated Use getDataIngestionQueue() instead */
 export const getOpportunityQueue = (): Queue => {
   queueLogger.warn({ queue: QUEUE_NAMES.OPPORTUNITY_EVALUATION }, 'DEPRECATED: Use getDataIngestionQueue() instead');
   if (!opportunityQueue) {
@@ -316,9 +344,6 @@ export const getOpportunityQueue = (): Queue => {
   return opportunityQueue;
 };
 
-/**
- * Get or create Orchestrator Batch Queue
- */
 export const getOrchestratorQueue = (): Queue => {
   if (!orchestratorBatchQueue) {
     orchestratorBatchQueue = new Queue(QUEUE_NAMES.ORCHESTRATOR_BATCH, orchestratorBatchQueueConfig);
@@ -330,9 +355,6 @@ export const getOrchestratorQueue = (): Queue => {
   return orchestratorBatchQueue;
 };
 
-/**
- * Get or create Workflow Execution Queue
- */
 export const getWorkflowExecutionQueue = (): Queue => {
   if (!workflowExecutionQueue) {
     workflowExecutionQueue = new Queue(QUEUE_NAMES.WORKFLOW_EXECUTION, workflowExecutionQueueConfig);
@@ -344,9 +366,6 @@ export const getWorkflowExecutionQueue = (): Queue => {
   return workflowExecutionQueue;
 };
 
-/**
- * Get or create Shopify Webhooks Queue
- */
 export const getShopifyWebhooksQueue = (): Queue => {
   if (!shopifyWebhooksQueue) {
     shopifyWebhooksQueue = new Queue(QUEUE_NAMES.SHOPIFY_WEBHOOKS, shopifyQueueConfig);
@@ -358,9 +377,6 @@ export const getShopifyWebhooksQueue = (): Queue => {
   return shopifyWebhooksQueue;
 };
 
-/**
- * Get or create Slack Webhooks Queue
- */
 export const getSlackWebhooksQueue = (): Queue => {
   if (!slackWebhooksQueue) {
     slackWebhooksQueue = new Queue(QUEUE_NAMES.SLACK_WEBHOOKS, slackQueueConfig);
@@ -372,9 +388,6 @@ export const getSlackWebhooksQueue = (): Queue => {
   return slackWebhooksQueue;
 };
 
-/**
- * Get or create Gmail Webhooks Queue
- */
 export const getGmailWebhooksQueue = (): Queue => {
   if (!gmailWebhooksQueue) {
     gmailWebhooksQueue = new Queue(QUEUE_NAMES.GMAIL_WEBHOOKS, gmailQueueConfig);
@@ -386,9 +399,6 @@ export const getGmailWebhooksQueue = (): Queue => {
   return gmailWebhooksQueue;
 };
 
-/**
- * Get or create Outlook Webhooks Queue
- */
 export const getOutlookWebhooksQueue = (): Queue => {
   if (!outlookWebhooksQueue) {
     outlookWebhooksQueue = new Queue(QUEUE_NAMES.OUTLOOK_WEBHOOKS, outlookQueueConfig);
@@ -400,13 +410,9 @@ export const getOutlookWebhooksQueue = (): Queue => {
   return outlookWebhooksQueue;
 };
 
-/**
- * Get or create Meta Webhooks Queue
- */
 export const getMetaWebhooksQueue = (): Queue => {
   if (!metaWebhooksQueue) {
     metaWebhooksQueue = new Queue(QUEUE_NAMES.META_WEBHOOKS, metaQueueConfig); 
-    
     metaWebhooksQueue.on('error', (error) => {
       queueLogger.error({ error: error.message, queue: QUEUE_NAMES.META_WEBHOOKS }, 'Queue error');
     });
@@ -415,9 +421,6 @@ export const getMetaWebhooksQueue = (): Queue => {
   return metaWebhooksQueue;
 };
 
-/**
- * Get or create Persistence Queue
- */
 export const getPersistenceQueue = (): Queue => {
   if (!persistenceQueue) {
     persistenceQueue = new Queue(QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY, persistenceQueueConfig);
@@ -428,6 +431,47 @@ export const getPersistenceQueue = (): Queue => {
   }
   return persistenceQueue;
 };
+
+// ============================================================================
+// CLOUD API QUEUE GETTERS (v2.1)
+// ============================================================================
+
+export const getCloudflarePollingQueue = (): Queue => {
+  if (!cloudflarePollingQueue) {
+    cloudflarePollingQueue = new Queue(QUEUE_NAMES.CLOUDFLARE_POLLING, cloudApiQueueConfig(QUEUE_NAMES.CLOUDFLARE_POLLING));
+    cloudflarePollingQueue.on('error', (error) => {
+      queueLogger.error({ error: error.message, queue: QUEUE_NAMES.CLOUDFLARE_POLLING }, 'Queue error');
+    });
+    queueLogger.info({ queue: QUEUE_NAMES.CLOUDFLARE_POLLING }, 'Queue initialized');
+  }
+  return cloudflarePollingQueue;
+};
+
+export const getHubSpotPollingQueue = (): Queue => {
+  if (!hubspotPollingQueue) {
+    hubspotPollingQueue = new Queue(QUEUE_NAMES.HUBSPOT_POLLING, cloudApiQueueConfig(QUEUE_NAMES.HUBSPOT_POLLING));
+    hubspotPollingQueue.on('error', (error) => {
+      queueLogger.error({ error: error.message, queue: QUEUE_NAMES.HUBSPOT_POLLING }, 'Queue error');
+    });
+    queueLogger.info({ queue: QUEUE_NAMES.HUBSPOT_POLLING }, 'Queue initialized');
+  }
+  return hubspotPollingQueue;
+};
+
+export const getFigmaPollingQueue = (): Queue => {
+  if (!figmaPollingQueue) {
+    figmaPollingQueue = new Queue(QUEUE_NAMES.FIGMA_POLLING, cloudApiQueueConfig(QUEUE_NAMES.FIGMA_POLLING));
+    figmaPollingQueue.on('error', (error) => {
+      queueLogger.error({ error: error.message, queue: QUEUE_NAMES.FIGMA_POLLING }, 'Queue error');
+    });
+    queueLogger.info({ queue: QUEUE_NAMES.FIGMA_POLLING }, 'Queue initialized');
+  }
+  return figmaPollingQueue;
+};
+
+// ============================================================================
+// AGGREGATE FUNCTIONS
+// ============================================================================
 
 /**
  * Get all queues
@@ -440,10 +484,13 @@ export const getAllQueues = (): Queue[] => {
     getOutlookWebhooksQueue(),
     getMetaWebhooksQueue(),
     getPersistenceQueue(),
-    getDataIngestionQueue(),  // NEW
+    getDataIngestionQueue(),
     getOrchestratorQueue(),
     getWorkflowExecutionQueue(),
     getProfileSyncQueue(),
+    getCloudflarePollingQueue(),
+    getHubSpotPollingQueue(),
+    getFigmaPollingQueue(),
   ];
 };
 
@@ -463,6 +510,9 @@ export const closeAllQueues = async (): Promise<void> => {
     orchestratorBatchQueue,
     workflowExecutionQueue,
     profileSyncQueue,
+    cloudflarePollingQueue,
+    hubspotPollingQueue,
+    figmaPollingQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -489,51 +539,35 @@ export const closeAllQueues = async (): Promise<void> => {
   orchestratorBatchQueue = null;
   workflowExecutionQueue = null;
   profileSyncQueue = null;
+  cloudflarePollingQueue = null;
+  hubspotPollingQueue = null;
+  figmaPollingQueue = null;
 };
 
 /**
  * Get queue metrics
  */
 export const getQueueMetrics = async (queueName: string): Promise<Record<string, number>> => {
-  let queue: Queue;
+  const queueMap: Record<string, () => Queue> = {
+    [QUEUE_NAMES.SHOPIFY_WEBHOOKS]: getShopifyWebhooksQueue,
+    [QUEUE_NAMES.SLACK_WEBHOOKS]: getSlackWebhooksQueue,
+    [QUEUE_NAMES.GMAIL_WEBHOOKS]: getGmailWebhooksQueue,
+    [QUEUE_NAMES.OUTLOOK_WEBHOOKS]: getOutlookWebhooksQueue,
+    [QUEUE_NAMES.META_WEBHOOKS]: getMetaWebhooksQueue,
+    [QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY]: getPersistenceQueue,
+    [QUEUE_NAMES.DATA_INGESTION]: getDataIngestionQueue,
+    [QUEUE_NAMES.OPPORTUNITY_EVALUATION]: getOpportunityQueue,
+    [QUEUE_NAMES.ORCHESTRATOR_BATCH]: getOrchestratorQueue,
+    [QUEUE_NAMES.WORKFLOW_EXECUTION]: getWorkflowExecutionQueue,
+    [QUEUE_NAMES.PROFILE_SYNC]: getProfileSyncQueue,
+    [QUEUE_NAMES.CLOUDFLARE_POLLING]: getCloudflarePollingQueue,
+    [QUEUE_NAMES.HUBSPOT_POLLING]: getHubSpotPollingQueue,
+    [QUEUE_NAMES.FIGMA_POLLING]: getFigmaPollingQueue,
+  };
 
-  switch (queueName) {
-    case QUEUE_NAMES.SHOPIFY_WEBHOOKS:
-      queue = getShopifyWebhooksQueue();
-      break;
-    case QUEUE_NAMES.SLACK_WEBHOOKS:
-      queue = getSlackWebhooksQueue();
-      break;
-    case QUEUE_NAMES.GMAIL_WEBHOOKS:
-      queue = getGmailWebhooksQueue();
-      break;
-    case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
-      queue = getOutlookWebhooksQueue();
-      break;
-    case QUEUE_NAMES.META_WEBHOOKS:
-      queue = getMetaWebhooksQueue();
-      break;
-    case QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY:
-      queue = getPersistenceQueue();
-      break;
-    case QUEUE_NAMES.DATA_INGESTION:
-      queue = getDataIngestionQueue();
-      break;
-    case QUEUE_NAMES.OPPORTUNITY_EVALUATION:
-      queue = getOpportunityQueue();
-      break;
-    case QUEUE_NAMES.ORCHESTRATOR_BATCH:
-      queue = getOrchestratorQueue();
-      break;
-    case QUEUE_NAMES.WORKFLOW_EXECUTION:
-      queue = getWorkflowExecutionQueue();
-      break;
-    case QUEUE_NAMES.PROFILE_SYNC:
-      queue = getProfileSyncQueue();
-      break;
-    default:
-      throw new Error(`Unknown queue: ${queueName}`);
-  }
+  const getter = queueMap[queueName];
+  if (!getter) throw new Error(`Unknown queue: ${queueName}`);
+  const queue = getter();
 
   const [waiting, active, completed, failed, delayed] = await Promise.all([
     queue.getWaitingCount(),
@@ -557,44 +591,25 @@ export const getQueueMetrics = async (queueName: string): Promise<Record<string,
  * Pause a queue
  */
 export const pauseQueue = async (queueName: string): Promise<void> => {
-  let queue: Queue;
+  const queueMap: Record<string, () => Queue> = {
+    [QUEUE_NAMES.DATA_INGESTION]: getDataIngestionQueue,
+    [QUEUE_NAMES.OPPORTUNITY_EVALUATION]: getOpportunityQueue,
+    [QUEUE_NAMES.ORCHESTRATOR_BATCH]: getOrchestratorQueue,
+    [QUEUE_NAMES.WORKFLOW_EXECUTION]: getWorkflowExecutionQueue,
+    [QUEUE_NAMES.PROFILE_SYNC]: getProfileSyncQueue,
+    [QUEUE_NAMES.SHOPIFY_WEBHOOKS]: getShopifyWebhooksQueue,
+    [QUEUE_NAMES.SLACK_WEBHOOKS]: getSlackWebhooksQueue,
+    [QUEUE_NAMES.GMAIL_WEBHOOKS]: getGmailWebhooksQueue,
+    [QUEUE_NAMES.OUTLOOK_WEBHOOKS]: getOutlookWebhooksQueue,
+    [QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY]: getPersistenceQueue,
+    [QUEUE_NAMES.CLOUDFLARE_POLLING]: getCloudflarePollingQueue,
+    [QUEUE_NAMES.HUBSPOT_POLLING]: getHubSpotPollingQueue,
+    [QUEUE_NAMES.FIGMA_POLLING]: getFigmaPollingQueue,
+  };
 
-  switch (queueName) {
-    case QUEUE_NAMES.DATA_INGESTION:
-      queue = getDataIngestionQueue();
-      break;
-    case QUEUE_NAMES.OPPORTUNITY_EVALUATION:
-      queue = getOpportunityQueue();
-      break;
-    case QUEUE_NAMES.ORCHESTRATOR_BATCH:
-      queue = getOrchestratorQueue();
-      break;
-    case QUEUE_NAMES.WORKFLOW_EXECUTION:
-      queue = getWorkflowExecutionQueue();
-      break;
-    case QUEUE_NAMES.PROFILE_SYNC:
-      queue = getProfileSyncQueue();
-      break;
-    case QUEUE_NAMES.SHOPIFY_WEBHOOKS:
-      queue = getShopifyWebhooksQueue();
-      break;
-    case QUEUE_NAMES.SLACK_WEBHOOKS:
-      queue = getSlackWebhooksQueue();
-      break;
-    case QUEUE_NAMES.GMAIL_WEBHOOKS:
-      queue = getGmailWebhooksQueue();
-      break;
-    case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
-      queue = getOutlookWebhooksQueue();
-      break;
-    case QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY:
-      queue = getPersistenceQueue();
-      break;
-    default:
-      throw new Error(`Unknown queue: ${queueName}`);
-  }
-
-  await queue.pause();
+  const getter = queueMap[queueName];
+  if (!getter) throw new Error(`Unknown queue: ${queueName}`);
+  await getter().pause();
   queueLogger.info({ queue: queueName }, 'Queue paused');
 };
 
@@ -602,44 +617,25 @@ export const pauseQueue = async (queueName: string): Promise<void> => {
  * Resume a queue
  */
 export const resumeQueue = async (queueName: string): Promise<void> => {
-  let queue: Queue;
+  const queueMap: Record<string, () => Queue> = {
+    [QUEUE_NAMES.DATA_INGESTION]: getDataIngestionQueue,
+    [QUEUE_NAMES.OPPORTUNITY_EVALUATION]: getOpportunityQueue,
+    [QUEUE_NAMES.ORCHESTRATOR_BATCH]: getOrchestratorQueue,
+    [QUEUE_NAMES.WORKFLOW_EXECUTION]: getWorkflowExecutionQueue,
+    [QUEUE_NAMES.PROFILE_SYNC]: getProfileSyncQueue,
+    [QUEUE_NAMES.SHOPIFY_WEBHOOKS]: getShopifyWebhooksQueue,
+    [QUEUE_NAMES.SLACK_WEBHOOKS]: getSlackWebhooksQueue,
+    [QUEUE_NAMES.GMAIL_WEBHOOKS]: getGmailWebhooksQueue,
+    [QUEUE_NAMES.OUTLOOK_WEBHOOKS]: getOutlookWebhooksQueue,
+    [QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY]: getPersistenceQueue,
+    [QUEUE_NAMES.CLOUDFLARE_POLLING]: getCloudflarePollingQueue,
+    [QUEUE_NAMES.HUBSPOT_POLLING]: getHubSpotPollingQueue,
+    [QUEUE_NAMES.FIGMA_POLLING]: getFigmaPollingQueue,
+  };
 
-  switch (queueName) {
-    case QUEUE_NAMES.DATA_INGESTION:
-      queue = getDataIngestionQueue();
-      break;
-    case QUEUE_NAMES.OPPORTUNITY_EVALUATION:
-      queue = getOpportunityQueue();
-      break;
-    case QUEUE_NAMES.ORCHESTRATOR_BATCH:
-      queue = getOrchestratorQueue();
-      break;
-    case QUEUE_NAMES.WORKFLOW_EXECUTION:
-      queue = getWorkflowExecutionQueue();
-      break;
-    case QUEUE_NAMES.PROFILE_SYNC:
-      queue = getProfileSyncQueue();
-      break;
-    case QUEUE_NAMES.SHOPIFY_WEBHOOKS:
-      queue = getShopifyWebhooksQueue();
-      break;
-    case QUEUE_NAMES.SLACK_WEBHOOKS:
-      queue = getSlackWebhooksQueue();
-      break;
-    case QUEUE_NAMES.GMAIL_WEBHOOKS:
-      queue = getGmailWebhooksQueue();
-      break;
-    case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
-      queue = getOutlookWebhooksQueue();
-      break;
-    case QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY:
-      queue = getPersistenceQueue();
-      break;
-    default:
-      throw new Error(`Unknown queue: ${queueName}`);
-  }
-
-  await queue.resume();
+  const getter = queueMap[queueName];
+  if (!getter) throw new Error(`Unknown queue: ${queueName}`);
+  await getter().resume();
   queueLogger.info({ queue: queueName }, 'Queue resumed');
 };
 
@@ -650,42 +646,25 @@ export const cleanQueue = async (
   queueName: string,
   grace: number = 24 * 3600 * 1000 
 ): Promise<void> => {
-  let queue: Queue;
+  const queueMap: Record<string, () => Queue> = {
+    [QUEUE_NAMES.DATA_INGESTION]: getDataIngestionQueue,
+    [QUEUE_NAMES.OPPORTUNITY_EVALUATION]: getOpportunityQueue,
+    [QUEUE_NAMES.ORCHESTRATOR_BATCH]: getOrchestratorQueue,
+    [QUEUE_NAMES.WORKFLOW_EXECUTION]: getWorkflowExecutionQueue,
+    [QUEUE_NAMES.PROFILE_SYNC]: getProfileSyncQueue,
+    [QUEUE_NAMES.SHOPIFY_WEBHOOKS]: getShopifyWebhooksQueue,
+    [QUEUE_NAMES.SLACK_WEBHOOKS]: getSlackWebhooksQueue,
+    [QUEUE_NAMES.GMAIL_WEBHOOKS]: getGmailWebhooksQueue,
+    [QUEUE_NAMES.OUTLOOK_WEBHOOKS]: getOutlookWebhooksQueue,
+    [QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY]: getPersistenceQueue,
+    [QUEUE_NAMES.CLOUDFLARE_POLLING]: getCloudflarePollingQueue,
+    [QUEUE_NAMES.HUBSPOT_POLLING]: getHubSpotPollingQueue,
+    [QUEUE_NAMES.FIGMA_POLLING]: getFigmaPollingQueue,
+  };
 
-  switch (queueName) {
-    case QUEUE_NAMES.DATA_INGESTION:
-      queue = getDataIngestionQueue();
-      break;
-    case QUEUE_NAMES.OPPORTUNITY_EVALUATION:
-      queue = getOpportunityQueue();
-      break;
-    case QUEUE_NAMES.ORCHESTRATOR_BATCH:
-      queue = getOrchestratorQueue();
-      break;
-    case QUEUE_NAMES.WORKFLOW_EXECUTION:
-      queue = getWorkflowExecutionQueue();
-      break;
-    case QUEUE_NAMES.PROFILE_SYNC:
-      queue = getProfileSyncQueue();
-      break;
-    case QUEUE_NAMES.SHOPIFY_WEBHOOKS:
-      queue = getShopifyWebhooksQueue();
-      break;
-    case QUEUE_NAMES.SLACK_WEBHOOKS:
-      queue = getSlackWebhooksQueue();
-      break;
-    case QUEUE_NAMES.GMAIL_WEBHOOKS:
-      queue = getGmailWebhooksQueue();
-      break;
-    case QUEUE_NAMES.OUTLOOK_WEBHOOKS:
-      queue = getOutlookWebhooksQueue();
-      break;
-    case QUEUE_NAMES.PERSISTENCE_LOW_PRIORITY:
-      queue = getPersistenceQueue();
-      break;
-    default:
-      throw new Error(`Unknown queue: ${queueName}`);
-  }
+  const getter = queueMap[queueName];
+  if (!getter) throw new Error(`Unknown queue: ${queueName}`);
+  const queue = getter();
 
   await Promise.all([
     queue.clean(grace, 100, 'completed'),
@@ -699,10 +678,6 @@ export const cleanQueue = async (
 // HELPER: Schedule periodic pattern discovery
 // ============================================
 
-/**
- * Configura análisis periódico de patrones
- * Útil para usuarios con poco volumen de datos
- */
 export async function schedulePeriodicPatternDiscovery(
   userId: string, 
   intervalHours: number = 6
@@ -726,9 +701,6 @@ export async function schedulePeriodicPatternDiscovery(
   queueLogger.info({ userId, intervalHours }, 'Scheduled periodic pattern discovery');
 }
 
-/**
- * Trigger manual de análisis de patrones
- */
 export async function triggerPatternDiscovery(userId: string): Promise<string> {
   const queue = getOrchestratorQueue();
   

@@ -51,6 +51,8 @@ const DEFAULT_POLL_INTERVALS: Record<string, number> = {
   dynamodb: 30,
   box: 30,
   cloudflare: 30,
+  hubspot: 30,
+  figma: 60,
 };
 
 // Mapeo service_type → queue name
@@ -63,6 +65,8 @@ const SERVICE_QUEUE_MAP: Record<string, string> = {
   dynamodb: 'dynamodb-polling',
   box: 'box-polling',
   cloudflare: 'cloudflare-polling',
+  hubspot: 'hubspot-polling',
+  figma: 'figma-polling',
 };
 
 /**
@@ -71,7 +75,7 @@ const SERVICE_QUEUE_MAP: Record<string, string> = {
  * After initial discovery+extraction, they're immediately eligible for
  * incremental syncs.
  */
-const API_SERVICES = new Set(['cloudflare']);
+const API_SERVICES = new Set(['cloudflare', 'hubspot', 'figma']);
 
 // Services que usan polling
 const POLLING_SERVICES = Object.keys(SERVICE_QUEUE_MAP);

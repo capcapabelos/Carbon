@@ -3,7 +3,8 @@
  * Idempotency utilities for webhook AND polling processing - OPTIMIZED FOR UPSTASH
  * Ensures duplicate events don't produce duplicate records or side effects
  * 
- * v2.0: Añadido soporte para polling workers (databases, storage, etc.)
+ * v2.1: Added Cloud API services (Cloudflare, HubSpot, Figma)
+ * v2.0: Added polling workers (databases, storage, etc.)
  */
 
 import crypto from 'crypto';
@@ -44,6 +45,10 @@ export type IntegrationIdempotencyType =
   | 'dropbox'
   | 'onedrive'
   | 's3'
+  // Cloud API Services
+  | 'cloudflare'
+  | 'hubspot'
+  | 'figma'
   // Polling - Other
   | 'notion'
   | 'airtable'
@@ -277,7 +282,7 @@ export const generateMetaIdempotencyKey = (
 };
 
 // ============================================================================
-// DATABASE POLLING IDEMPOTENCY GENERATORS (new)
+// DATABASE POLLING IDEMPOTENCY GENERATORS (existing)
 // ============================================================================
 
 /**
@@ -296,9 +301,6 @@ export const generateDatabasePollingIdempotencyKey = (
   });
 };
 
-/**
- * Generate idempotency key for Oracle polling
- */
 export const generateOracleIdempotencyKey = (
   connectionId: string,
   tableName: string,
@@ -308,9 +310,6 @@ export const generateOracleIdempotencyKey = (
   return generateDatabasePollingIdempotencyKey('oracle', connectionId, tableName, rowId, rowVersion);
 };
 
-/**
- * Generate idempotency key for MySQL polling
- */
 export const generateMySQLIdempotencyKey = (
   connectionId: string,
   tableName: string,
@@ -320,9 +319,6 @@ export const generateMySQLIdempotencyKey = (
   return generateDatabasePollingIdempotencyKey('mysql', connectionId, tableName, rowId, updatedAt);
 };
 
-/**
- * Generate idempotency key for PostgreSQL polling
- */
 export const generatePostgreSQLIdempotencyKey = (
   connectionId: string,
   tableName: string,
@@ -332,9 +328,6 @@ export const generatePostgreSQLIdempotencyKey = (
   return generateDatabasePollingIdempotencyKey('postgresql', connectionId, tableName, rowId, updatedAt);
 };
 
-/**
- * Generate idempotency key for Supabase polling
- */
 export const generateSupabaseIdempotencyKey = (
   connectionId: string,
   tableName: string,
@@ -344,9 +337,6 @@ export const generateSupabaseIdempotencyKey = (
   return generateDatabasePollingIdempotencyKey('supabase', connectionId, tableName, rowId, updatedAt);
 };
 
-/**
- * Generate idempotency key for DynamoDB polling
- */
 export const generateDynamoDBIdempotencyKey = (
   connectionId: string,
   tableName: string,
@@ -357,12 +347,9 @@ export const generateDynamoDBIdempotencyKey = (
 };
 
 // ============================================================================
-// STORAGE POLLING IDEMPOTENCY GENERATORS (new)
+// STORAGE POLLING IDEMPOTENCY GENERATORS (existing)
 // ============================================================================
 
-/**
- * Generate idempotency key for file storage polling
- */
 export const generateStoragePollingIdempotencyKey = (
   storageType: 'box' | 'dropbox' | 'onedrive' | 's3',
   connectionId: string,
@@ -375,15 +362,68 @@ export const generateStoragePollingIdempotencyKey = (
   });
 };
 
-/**
- * Generate idempotency key for Box polling
- */
 export const generateBoxIdempotencyKey = (
   connectionId: string,
   fileId: string,
   modifiedAt?: string
 ): string => {
   return generateStoragePollingIdempotencyKey('box', connectionId, fileId, modifiedAt);
+};
+
+// ============================================================================
+// CLOUD API SERVICE IDEMPOTENCY GENERATORS (new v2.1)
+// ============================================================================
+
+/**
+ * Generate idempotency key for cloud API service resource extraction.
+ * These services extract resource documents (not individual rows/files),
+ * so idempotency is keyed on credentialId + resourceKey + syncTimestamp.
+ * 
+ * TTL should be shorter (1 hour) since syncs happen at adaptive intervals
+ * and we WANT re-extraction to happen on schedule.
+ */
+export const CLOUD_API_IDEMPOTENCY_TTL = 60 * 60; // 1 hour
+
+/**
+ * Generate idempotency key for Cloudflare resource extraction
+ */
+export const generateCloudflareIdempotencyKey = (
+  credentialId: string,
+  resourceKey: string,
+  jobType: string,
+  syncTimestamp?: string
+): string => {
+  return generateIdempotencyKey('cloudflare', `${jobType}:${resourceKey}`, credentialId, {
+    syncTimestamp,
+  });
+};
+
+/**
+ * Generate idempotency key for HubSpot resource extraction
+ */
+export const generateHubSpotIdempotencyKey = (
+  credentialId: string,
+  resourceKey: string,
+  jobType: string,
+  syncTimestamp?: string
+): string => {
+  return generateIdempotencyKey('hubspot', `${jobType}:${resourceKey}`, credentialId, {
+    syncTimestamp,
+  });
+};
+
+/**
+ * Generate idempotency key for Figma resource extraction
+ */
+export const generateFigmaIdempotencyKey = (
+  credentialId: string,
+  resourceKey: string,
+  jobType: string,
+  syncTimestamp?: string
+): string => {
+  return generateIdempotencyKey('figma', `${jobType}:${resourceKey}`, credentialId, {
+    syncTimestamp,
+  });
 };
 
 // ============================================================================

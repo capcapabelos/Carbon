@@ -101,7 +101,7 @@ const SERVICE_HELP: Record<string, { guide: string; settingsUrl?: string }> = {
     settingsUrl: 'https://app.hubspot.com/private-apps/',
   },
   figma: {
-    guide: 'Genera un Personal Access Token en Figma → Settings → Personal Access Tokens.',
+    guide: 'Genera un Personal Access Token en Figma → Settings → Security → Personal Access Tokens.',
     settingsUrl: 'https://www.figma.com/settings',
   },
 };

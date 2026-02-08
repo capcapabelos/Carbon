@@ -45,7 +45,8 @@ const CREDENTIAL_SERVICES: Record<string, ServiceConfig> = {
  */
 const AUTO_DISCOVERY_SERVICES: Record<string, string> = {
   cloudflare: 'cloudflare-polling',
-  // Future: hubspot, figma, etc.
+  hubspot: 'hubspot-polling',
+  figma: 'figma-polling',
 };
 
 // ============================================================================
