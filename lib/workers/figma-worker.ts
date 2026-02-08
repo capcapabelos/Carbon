@@ -33,6 +33,7 @@ import {
   FigmaResource,
   FigmaCredentials,
 } from './adapters/cloud/figma-adapter';
+import { prepareForPersist } from './utils/content-cleaner';
 
 // ============================================================================
 // CONSTANTS
@@ -135,22 +136,24 @@ async function persistToDataSignals(
 ): Promise<void> {
   const resourceKey = jobMetadata.resource_key || sourceTable;
 
+  // ── CLEAN CONTENT + METADATA ──
+  const { content: cleanContent, summary, metadata: cleanMeta } = prepareForPersist(
+    'Figma', resourceKey, content, jobMetadata, jobMetadata.item_count || 0
+  );
+
   let category = 'DOCUMENT';
   if (['file_comments'].includes(resourceKey)) category = 'COMMUNICATION';
   if (['file_versions'].includes(resourceKey)) category = 'METRIC';
 
   const entities: Record<string, any> = { people: [], organizations: [], dates: [], references: [] };
-  const dateMatches = content.match(/\d{4}-\d{2}-\d{2}/g);
+  const dateMatches = cleanContent.match(/\d{4}-\d{2}-\d{2}/g);
   if (dateMatches) entities.dates = [...new Set(dateMatches)].slice(0, 15);
 
-  const itemCount = jobMetadata.item_count || 0;
-  const summary = `Figma ${resourceKey.replace(/_/g, ' ')}: ${itemCount} items`;
-
   let richness = 5;
-  if (content.length > 3000) richness += 1;
-  if (content.length > 8000) richness += 1;
-  if (content.includes('## ')) richness += 1;
+  if (cleanContent.length > 2000) richness += 1;
+  if (cleanContent.length > 5000) richness += 1;
   if (['file_details', 'team_components'].includes(resourceKey)) richness += 1;
+  if (jobMetadata.item_count > 10) richness += 1;
   richness = Math.min(10, Math.max(1, richness));
 
   const { error: persistError } = await supabaseAdmin.from('data_signals').upsert({
@@ -160,18 +163,12 @@ async function persistToDataSignals(
     category,
     richness_score: richness,
     summary,
-    raw_intent: `Figma ${jobMetadata.job_type || 'sync'} for ${resourceKey}`,
+    raw_intent: `Figma sync for ${resourceKey}`,
     entities,
     extraction_confidence: 0.95,
-    raw_content: content,
+    raw_content: cleanContent,
     status: 'indexed',
-    metadata: {
-      ...jobMetadata,
-      ingestion_source: 'figma_worker',
-      ingestion_source_type: 'cloud_api',
-      ingested_at: new Date().toISOString(),
-      direct_persist: true,
-    },
+    metadata: cleanMeta,
   }, { onConflict: 'user_id, source_table, source_id' });
 
   if (persistError && persistError.code !== '23505') throw persistError;

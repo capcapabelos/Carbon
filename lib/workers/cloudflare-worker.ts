@@ -57,6 +57,7 @@ import {
   CloudflareExtractedData,
   CloudflareCredentials,
 } from './adapters/cloud/cloudflare-adapter';
+import { prepareForPersist } from './utils/content-cleaner';
 
 // ============================================================================
 // CONSTANTS
@@ -198,10 +199,14 @@ async function persistToDataSignals(
 ): Promise<void> {
   const resourceKey = jobMetadata.resource_key || sourceTable;
 
-  // Category: analytics = METRIC, config = DOCUMENT, overview = DOCUMENT
+  // ── CLEAN CONTENT + METADATA ──
+  const { content: cleanContent, summary, metadata: cleanMeta } = prepareForPersist(
+    'Cloudflare', resourceKey, content, jobMetadata, jobMetadata.item_count || 0
+  );
+
+  // Category
   let category = 'DOCUMENT';
   if (resourceKey.includes('analytics')) category = 'METRIC';
-  if (resourceKey.includes('dns') || resourceKey.includes('firewall') || resourceKey.includes('page_rules')) category = 'DOCUMENT';
 
   // Entity extraction (lightweight, no LLM)
   const entities: Record<string, any> = {
@@ -209,28 +214,17 @@ async function persistToDataSignals(
     locations: [], products: [], references: [],
   };
 
-  // Extract domain names as references
-  const domainMatches = content.match(/\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z]{2,}\b/gi);
-  if (domainMatches) {
-    entities.references = [...new Set(domainMatches)].slice(0, 20);
-  }
+  const domainMatches = cleanContent.match(/\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z]{2,}\b/gi);
+  if (domainMatches) entities.references = [...new Set(domainMatches)].slice(0, 20);
 
-  // Extract dates
-  const dateMatches = content.match(/\d{4}-\d{2}-\d{2}/g);
-  if (dateMatches) {
-    entities.dates = [...new Set(dateMatches)].slice(0, 10);
-  }
-
-  // Summary
-  const itemCount = jobMetadata.item_count || 0;
-  const summary = `Cloudflare ${resourceKey.replace(/_/g, ' ')}: ${itemCount} items extracted`;
+  const dateMatches = cleanContent.match(/\d{4}-\d{2}-\d{2}/g);
+  if (dateMatches) entities.dates = [...new Set(dateMatches)].slice(0, 10);
 
   // Richness
   let richness = 5;
-  if (content.length > 3000) richness += 1;
-  if (content.length > 8000) richness += 1;
-  if (content.includes('###')) richness += 1;
-  if (itemCount > 10) richness += 1;
+  if (cleanContent.length > 2000) richness += 1;
+  if (cleanContent.length > 5000) richness += 1;
+  if (jobMetadata.item_count > 10) richness += 1;
   if (category === 'METRIC') richness += 1;
   richness = Math.min(10, Math.max(1, richness));
 
@@ -241,18 +235,12 @@ async function persistToDataSignals(
     category,
     richness_score: richness,
     summary,
-    raw_intent: `Cloudflare ${jobMetadata.job_type || 'sync'} for ${resourceKey}`,
+    raw_intent: `Cloudflare sync for ${resourceKey}`,
     entities,
     extraction_confidence: 0.95,
-    raw_content: content,
+    raw_content: cleanContent,
     status: 'indexed',
-    metadata: {
-      ...jobMetadata,
-      ingestion_source: 'cloudflare_worker',
-      ingestion_source_type: 'cloud_api',
-      ingested_at: new Date().toISOString(),
-      direct_persist: true,
-    },
+    metadata: cleanMeta,
   }, { onConflict: 'user_id, source_table, source_id' });
 
   if (persistError && persistError.code !== '23505') {

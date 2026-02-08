@@ -38,6 +38,7 @@ import {
   HubSpotResource,
   HubSpotCredentials,
 } from './adapters/cloud/hubspot-adapter';
+import { prepareForPersist } from './utils/content-cleaner';
 
 // ============================================================================
 // CONSTANTS
@@ -148,6 +149,11 @@ async function persistToDataSignals(
 ): Promise<void> {
   const resourceKey = jobMetadata.resource_key || sourceTable;
 
+  // ── CLEAN CONTENT + METADATA ──
+  const { content: cleanContent, summary, metadata: cleanMeta } = prepareForPersist(
+    'HubSpot', resourceKey, content, jobMetadata, jobMetadata.item_count || 0
+  );
+
   // Category
   let category = 'DOCUMENT';
   if (['contacts', 'companies'].includes(resourceKey)) category = 'RELATIONSHIP';
@@ -155,7 +161,6 @@ async function persistToDataSignals(
   if (['tickets'].includes(resourceKey)) category = 'SENTIMENT';
   if (['notes', 'emails', 'calls', 'meetings', 'tasks'].includes(resourceKey)) category = 'COMMUNICATION';
   if (['email_events'].includes(resourceKey)) category = 'METRIC';
-  if (['deal_pipelines', 'ticket_pipelines', 'owners', 'lists'].includes(resourceKey)) category = 'DOCUMENT';
 
   // Entity extraction
   const entities: Record<string, any> = {
@@ -163,7 +168,7 @@ async function persistToDataSignals(
     locations: [], products: [], references: [],
   };
 
-  const amountMatches = content.match(/(?:USD|EUR|GBP|\$|€|£)\s?[\d,]+(?:\.\d{2})?/gi);
+  const amountMatches = cleanContent.match(/(?:USD|EUR|GBP|\$|€|£)\s?[\d,]+(?:\.\d{2})?/gi);
   if (amountMatches) {
     entities.amounts = amountMatches.slice(0, 15).map(m => ({
       value: parseFloat(m.replace(/[^0-9.]/g, '')),
@@ -171,23 +176,18 @@ async function persistToDataSignals(
     })).filter((a: any) => !isNaN(a.value) && a.value > 0);
   }
 
-  const dateMatches = content.match(/\d{4}-\d{2}-\d{2}/g);
+  const dateMatches = cleanContent.match(/\d{4}-\d{2}-\d{2}/g);
   if (dateMatches) entities.dates = [...new Set(dateMatches)].slice(0, 15);
 
-  const emailMatches = content.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g);
+  const emailMatches = cleanContent.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g);
   if (emailMatches) entities.people = [...new Set(emailMatches)].slice(0, 20);
-
-  // Summary
-  const itemCount = jobMetadata.item_count || 0;
-  const summary = `HubSpot ${resourceKey.replace(/_/g, ' ')}: ${itemCount} items extracted`;
 
   // Richness
   let richness = 5;
-  if (content.length > 3000) richness += 1;
-  if (content.length > 8000) richness += 1;
-  if (content.includes('## Pipeline Summary') || content.includes('## Lifecycle')) richness += 1;
-  if (content.includes('Win Rate')) richness += 1;
+  if (cleanContent.length > 2000) richness += 1;
+  if (cleanContent.length > 5000) richness += 1;
   if (['deals', 'contacts', 'companies'].includes(resourceKey)) richness += 1;
+  if (jobMetadata.item_count > 10) richness += 1;
   richness = Math.min(10, Math.max(1, richness));
 
   const { error: persistError } = await supabaseAdmin.from('data_signals').upsert({
@@ -197,23 +197,17 @@ async function persistToDataSignals(
     category,
     richness_score: richness,
     summary,
-    raw_intent: `HubSpot ${jobMetadata.job_type || 'sync'} for ${resourceKey}`,
+    raw_intent: `HubSpot sync for ${resourceKey}`,
     entities,
     extraction_confidence: 0.95,
-    raw_content: content,
+    raw_content: cleanContent,
     status: 'indexed',
-    metadata: {
-      ...jobMetadata,
-      ingestion_source: 'hubspot_worker',
-      ingestion_source_type: 'cloud_api',
-      ingested_at: new Date().toISOString(),
-      direct_persist: true,
-    },
+    metadata: cleanMeta,
   }, { onConflict: 'user_id, source_table, source_id' });
 
   if (persistError && persistError.code !== '23505') throw persistError;
 
-  workerLogger.info({ sourceId, userId, category, richness, contentLength: content.length },
+  workerLogger.info({ sourceId, userId, category, richness, contentLength: cleanContent.length },
     `✅ [HubSpot] Persisted to data_signals`);
 }
 
