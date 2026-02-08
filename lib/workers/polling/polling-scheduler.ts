@@ -1,9 +1,14 @@
 // lib/workers/polling/polling-scheduler.ts
 /**
- * Database Polling Scheduler (v3.0 — Adaptive)
+ * Database & API Polling Scheduler (v3.1 — Adaptive + Cloud APIs)
  * 
- * Cron job que revisa qué databases necesitan incremental sync
+ * Cron job que revisa qué servicios necesitan incremental sync
  * y encola los jobs correspondientes.
+ * 
+ * v3.1 CHANGES:
+ * - Added Cloudflare (and future API services) to polling
+ * - API services use 'resources' in metadata instead of 'tables/selected_tables'
+ * - Eligibility check now handles both DB and API service patterns
  * 
  * v3.0 CHANGES:
  * - Reads adaptive_interval_minutes from credential metadata
@@ -45,6 +50,7 @@ const DEFAULT_POLL_INTERVALS: Record<string, number> = {
   sqlserver: 30,
   dynamodb: 30,
   box: 30,
+  cloudflare: 30,
 };
 
 // Mapeo service_type → queue name
@@ -56,9 +62,18 @@ const SERVICE_QUEUE_MAP: Record<string, string> = {
   sqlserver: 'sqlserver-polling',
   dynamodb: 'dynamodb-polling',
   box: 'box-polling',
+  cloudflare: 'cloudflare-polling',
 };
 
-// Services que usan polling (databases)
+/**
+ * API services (non-database). These don't use selected_tables/tables —
+ * they use 'resources' in metadata and don't require user table selection.
+ * After initial discovery+extraction, they're immediately eligible for
+ * incremental syncs.
+ */
+const API_SERVICES = new Set(['cloudflare']);
+
+// Services que usan polling
 const POLLING_SERVICES = Object.keys(SERVICE_QUEUE_MAP);
 
 // ============================================================================
@@ -111,6 +126,13 @@ interface CredentialForPolling {
       timestamp_column?: string;
       rows?: number;
     }>;
+    /** API services: discovered resources */
+    resources?: Array<{
+      key: string;
+      name: string;
+      available: boolean;
+    }>;
+    accessible_resources?: number;
   };
 }
 
@@ -119,8 +141,40 @@ interface CredentialForPolling {
 // ============================================================================
 
 /**
- * Obtiene credenciales de DB que necesitan incremental sync.
+ * Checks if a credential is eligible for incremental sync.
  * 
+ * DB services: need discovered_at + last_full_sync + tables or selected_tables.
+ * API services: need discovered_at + last_full_sync (no table selection needed).
+ */
+function isEligibleForPolling(cred: CredentialForPolling): boolean {
+  const meta = cred.metadata;
+
+  // Must have completed discovery and at least one full sync
+  if (!meta?.discovered_at || !meta?.last_full_sync) return false;
+
+  // Status must be valid
+  if (meta.status && !['verified', 'active', 'connected'].includes(meta.status)) {
+    return false;
+  }
+
+  // API services: eligible as soon as discovery+extraction is done
+  if (API_SERVICES.has(cred.service_type)) {
+    // Must have at least one accessible resource
+    const hasResources = (meta.accessible_resources && meta.accessible_resources > 0) ||
+                         (meta.resources && meta.resources.some(r => r.available));
+    return !!hasResources;
+  }
+
+  // DB services: need tables selected or discovered
+  const hasTables = (meta.selected_tables && meta.selected_tables.length > 0) ||
+                    (meta.tables && meta.tables.length > 0);
+  return !!hasTables;
+}
+
+/**
+ * Obtiene credenciales que necesitan incremental sync.
+ * 
+ * v3.1: Handles both DB services (tables) and API services (resources).
  * v3.0: Uses adaptive_interval_minutes from metadata if available,
  * otherwise falls back to DEFAULT_POLL_INTERVALS.
  */
@@ -144,20 +198,11 @@ async function getCredentialsDueForPolling(): Promise<CredentialForPolling[]> {
   const dueCredentials: CredentialForPolling[] = [];
 
   for (const cred of credentials) {
-    const meta = cred.metadata as CredentialForPolling['metadata'];
-    
-    // Skip si no tiene discovery completo o full_sync hecho
-    if (!meta?.discovered_at || !meta?.last_full_sync) continue;
-    
-    // Skip si no tiene tablas seleccionadas
-    const hasTables = (meta?.selected_tables && meta.selected_tables.length > 0) ||
-                      (meta?.tables && meta.tables.length > 0);
-    if (!hasTables) continue;
-    
-    // Skip si el status en metadata no es válido
-    if (meta?.status && !['verified', 'active', 'connected'].includes(meta.status)) {
-      continue;
-    }
+    const typedCred = cred as CredentialForPolling;
+
+    if (!isEligibleForPolling(typedCred)) continue;
+
+    const meta = typedCred.metadata;
 
     // ── ADAPTIVE INTERVAL ──
     // Priority: adaptive_interval_minutes (from worker) > DEFAULT_POLL_INTERVALS
@@ -165,12 +210,12 @@ async function getCredentialsDueForPolling(): Promise<CredentialForPolling[]> {
       || DEFAULT_POLL_INTERVALS[cred.service_type]
       || 30;
 
-    const lastSync = meta.last_incremental_sync || meta.last_full_sync;
+    const lastSync = meta.last_incremental_sync || meta.last_full_sync!;
     const lastSyncTime = new Date(lastSync).getTime();
     const intervalMs = intervalMinutes * 60 * 1000;
 
     if (now - lastSyncTime >= intervalMs) {
-      dueCredentials.push(cred as CredentialForPolling);
+      dueCredentials.push(typedCred);
     }
   }
 
@@ -278,7 +323,7 @@ let schedulerTask: ReturnType<typeof cron.schedule> | null = null;
 
 /**
  * Inicia el scheduler con node-cron
- * Default: cada 5 minutos revisa si hay DBs que necesitan poll
+ * Default: cada 5 minutos revisa si hay servicios que necesitan poll
  */
 export function startPollingScheduler(cronExpression: string = '*/5 * * * *'): void {
   if (schedulerTask) {
@@ -292,7 +337,7 @@ export function startPollingScheduler(cronExpression: string = '*/5 * * * *'): v
     timezone: 'UTC',
   });
 
-  workerLogger.info({ cronExpression }, '⏰ Polling Scheduler started (adaptive v3.0)');
+  workerLogger.info({ cronExpression }, '⏰ Polling Scheduler started (adaptive v3.1)');
 
   // Run immediately on start
   runSchedulerCycle();

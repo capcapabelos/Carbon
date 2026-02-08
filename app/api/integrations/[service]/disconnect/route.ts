@@ -11,41 +11,59 @@ const supabaseAdmin = createClient(
 // OAuth services → api_connections
 const OAUTH_SERVICES = [
   'shopify', 'calendar', 'outlook', 'facebook', 'gmail', 'drive', 'notion', 'slack',
-  // 🆕 OAuth2 redirect services
   'box',
 ];
 
 // Credential services → user_credentials
 const CREDENTIAL_SERVICES = [
   'oracle', 'mysql', 'postgresql', 'supabase', 'sqlserver', 'dynamodb', 'mongodb', 'redis', 'discord',
-  // 🆕 API Token services
   'cloudflare', 'hubspot', 'figma',
 ];
 
-// Services that have polling workers with data_signals to clean up
-const SERVICES_WITH_POLLING = [
+// Services that persist data_signals (polling workers OR inline ingestion)
+const SERVICES_WITH_DATA_SIGNALS = [
   'oracle', 'postgresql', 'mysql', 'supabase', 'sqlserver',
+  'box',  // ← Box persists via inline ingestion to data_signals
 ];
 
 const ALL_SERVICES = [...OAUTH_SERVICES, ...CREDENTIAL_SERVICES];
 
 /**
- * Directly deletes data_signals for a service/user.
+ * Deletes data_signals for a service/user.
+ * 
+ * Supports two patterns:
+ * - DB services: source_id LIKE '{service}:{userId}:%'
+ * - Box/cloud:   source_table LIKE 'box_%' AND source_id LIKE 'box:{userId}:%'
  */
 async function cleanupDataSignals(service: string, userId: string): Promise<number> {
-  if (!SERVICES_WITH_POLLING.includes(service)) return 0;
+  if (!SERVICES_WITH_DATA_SIGNALS.includes(service)) return 0;
 
   try {
-    const sourcePattern = `${service}:${userId}:%`;
+    let signals: { id: string }[] | null = null;
 
-    const { data: signals } = await supabaseAdmin
-      .from('data_signals')
-      .select('id')
-      .eq('user_id', userId)
-      .like('source_id', sourcePattern);
+    if (service === 'box') {
+      // Box uses source_table like 'box___root_files__', 'box_documents', etc.
+      // and source_id like 'box:{userId}:file:{fileId}'
+      const { data } = await supabaseAdmin
+        .from('data_signals')
+        .select('id')
+        .eq('user_id', userId)
+        .like('source_table', 'box_%');
+      signals = data;
+    } else {
+      // DB services use source_id like '{service}:{userId}:{table}:{rowId}'
+      const sourcePattern = `${service}:${userId}:%`;
+      const { data } = await supabaseAdmin
+        .from('data_signals')
+        .select('id')
+        .eq('user_id', userId)
+        .like('source_id', sourcePattern);
+      signals = data;
+    }
 
     if (!signals || signals.length === 0) return 0;
 
+    // Batch delete in chunks of 100
     for (let i = 0; i < signals.length; i += 100) {
       const batch = signals.slice(i, i + 100).map(s => s.id);
       await supabaseAdmin.from('data_signals').delete().in('id', batch);
@@ -56,6 +74,27 @@ async function cleanupDataSignals(service: string, userId: string): Promise<numb
   } catch (err: any) {
     console.error(`[Disconnect] Failed to cleanup data_signals for ${service}:`, err.message);
     return 0;
+  }
+}
+
+/**
+ * For Box: also clear the cached discovery/selection from api_connections.data
+ * before deleting the connection row.
+ */
+async function cleanupBoxMetadata(userId: string): Promise<void> {
+  try {
+    // The row will be deleted anyway, but if we ever switch to soft-delete
+    // this ensures stale folder selections don't persist
+    await supabaseAdmin
+      .from('api_connections')
+      .update({
+        data: null,
+        connection_status: 'disconnected',
+      })
+      .eq('user_id', userId)
+      .eq('service_type', 'box');
+  } catch {
+    // Non-critical
   }
 }
 
@@ -92,7 +131,12 @@ export async function DELETE(
     const isOAuth = OAUTH_SERVICES.includes(service);
     const tableName = isOAuth ? 'api_connections' : 'user_credentials';
 
-    // 1. Delete credential/connection
+    // 1. Service-specific cleanup
+    if (service === 'box') {
+      await cleanupBoxMetadata(userId);
+    }
+
+    // 2. Delete credential/connection
     const { error: deleteError } = await supabaseAdmin
       .from(tableName)
       .delete()
@@ -107,8 +151,10 @@ export async function DELETE(
       );
     }
 
-    // 2. Cleanup data_signals directly
+    // 3. Cleanup data_signals
     const deletedCount = await cleanupDataSignals(service, userId);
+
+    console.log(`[Disconnect] ✅ ${service} disconnected for ${userId} (${deletedCount} signals cleaned)`);
 
     return NextResponse.json({
       success: true,

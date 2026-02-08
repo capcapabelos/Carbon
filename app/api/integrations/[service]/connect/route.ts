@@ -2,6 +2,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { Queue } from 'bullmq';
+import { getRedisConnection } from '@/lib/queues/redis';
 import crypto from 'crypto';
 
 // Supabase admin (para guardar credenciales, NO para auth)
@@ -25,10 +27,25 @@ const CREDENTIAL_SERVICES: Record<string, ServiceConfig> = {
   sqlserver:  { name: 'SQL Server',       credentialType: 'microsoftSqlApi', queueName: 'sqlserver-polling' },
   dynamodb:   { name: 'DynamoDB',         credentialType: 'dynamoDBApi',     queueName: 'dynamodb-polling' },
   
-  // ── 🆕 API Token services (new) ──
+  // ── API Token services ──
   cloudflare: { name: 'Cloudflare',       credentialType: 'cloudflareApi',   queueName: 'cloudflare-polling' },
   hubspot:    { name: 'HubSpot',          credentialType: 'hubspotAppToken', queueName: 'hubspot-polling' },
   figma:      { name: 'Figma',            credentialType: 'figmaApi',        queueName: 'figma-polling' },
+};
+
+/**
+ * Services that trigger an immediate discovery + extraction job after connect.
+ * 
+ * DB services DON'T need this — their discovery is triggered inline via GET /tables
+ * and they require user table selection before syncing.
+ * 
+ * API services DO need this — after connect, the worker probes all permissions
+ * and extracts all accessible data immediately ("de sopetón"), no user
+ * interaction needed.
+ */
+const AUTO_DISCOVERY_SERVICES: Record<string, string> = {
+  cloudflare: 'cloudflare-polling',
+  // Future: hubspot, figma, etc.
 };
 
 // ============================================================================
@@ -138,7 +155,7 @@ async function testConnection(
   try {
     switch (service) {
       // ────────────────────────────────────────────────────────────────
-      // 🆕 API TOKEN SERVICES
+      // API TOKEN SERVICES
       // ────────────────────────────────────────────────────────────────
       case 'cloudflare': {
         const token = credentials.apiToken;
@@ -445,14 +462,44 @@ export async function POST(
 
     if (dbError) throw dbError;
 
-    // ─── NO discovery job here ───────────────────────────────────────
-    // Discovery happens inline when GET /tables is called.
+    // ─── DISPATCH DISCOVERY JOB for API services ─────────────────────
+    // DB services: discovery happens inline when GET /tables is called.
+    // API services (Cloudflare, etc.): need a background worker to probe
+    // permissions and extract all accessible data immediately.
     // ─────────────────────────────────────────────────────────────────
+    const discoveryQueue = AUTO_DISCOVERY_SERVICES[service];
+    let discoveryDispatched = false;
+
+    if (discoveryQueue) {
+      try {
+        const queue = new Queue(discoveryQueue, {
+          connection: getRedisConnection(),
+        });
+        await queue.add(`discovery-${credential.id}`, {
+          credentialId: credential.id,
+          userId,
+          serviceType: service,
+          jobType: 'discovery',
+          triggeredAt: new Date().toISOString(),
+        }, {
+          jobId: `discovery-${credential.id}-${Date.now()}`,
+          priority: 1,
+        });
+
+        discoveryDispatched = true;
+        console.log(`[API] ${service} connect — dispatched discovery job for credential ${credential.id}`);
+      } catch (queueErr: any) {
+        // Don't fail the connect if queue dispatch fails —
+        // the scheduler will pick it up eventually
+        console.error(`[API] ${service} connect — failed to dispatch discovery job:`, queueErr.message);
+      }
+    }
 
     return NextResponse.json({ 
       success: true, 
       credentialId: credential.id,
       message: `${config.name} connected successfully`,
+      ...(discoveryDispatched ? { discovery: 'dispatched' } : {}),
     });
 
   } catch (error: any) {

@@ -1,39 +1,44 @@
 /* styles/modals/BoxFolderSelectorModal.module.css */
 /**
- * Box Folder Selector Modal — Glassmorphic, Apple-inspired
- * Matches TableSelectorModal aesthetic with folder/file-specific elements.
+ * Box File Browser Modal — v2.0
+ *
+ * Navigable file browser with breadcrumbs, folder drill-down,
+ * individual file/folder selection. Apple-inspired glassmorphic UI.
  */
 
 /* ============================================================================
-   OVERLAY + MODAL SHELL
+   OVERLAY & MODAL SHELL
    ============================================================================ */
 
 .overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  z-index: 9999;
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 9999;
-  padding: 20px;
-  animation: fadeIn 0.2s ease;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: fadeIn 0.2s ease-out;
 }
 
 .modal {
-  background: rgba(20, 20, 25, 0.95);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 16px;
-  width: 100%;
-  max-width: 660px;
-  max-height: 85vh;
+  width: 95%;
+  max-width: 680px;
+  max-height: 88vh;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
-  animation: slideUp 0.25s ease;
+  background: rgba(30, 30, 34, 0.92);
+  backdrop-filter: blur(40px);
+  -webkit-backdrop-filter: blur(40px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  box-shadow:
+    0 24px 80px rgba(0, 0, 0, 0.5),
+    0 0 0 0.5px rgba(255, 255, 255, 0.05) inset;
   overflow: hidden;
+  animation: slideUp 0.25s ease-out;
 }
 
 @keyframes fadeIn {
@@ -42,14 +47,8 @@
 }
 
 @keyframes slideUp {
-  from {
-    opacity: 0;
-    transform: translateY(12px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+  from { opacity: 0; transform: translateY(12px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 /* ============================================================================
@@ -58,17 +57,17 @@
 
 .header {
   display: flex;
-  justify-content: space-between;
   align-items: flex-start;
-  padding: 24px 24px 16px;
+  justify-content: space-between;
+  padding: 20px 24px 14px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   flex-shrink: 0;
 }
 
 .title {
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 600;
-  color: #f0f0f0;
+  color: #f5f5f7;
   margin: 0;
   display: flex;
   align-items: center;
@@ -81,46 +80,131 @@
 
 .subtitle {
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.45);
-  margin: 6px 0 0;
-  line-height: 1.5;
-  max-width: 480px;
+  color: rgba(255, 255, 255, 0.5);
+  margin: 4px 0 0;
+  line-height: 1.4;
 }
 
 .closeBtn {
-  background: none;
+  background: rgba(255, 255, 255, 0.06);
   border: none;
-  color: rgba(255, 255, 255, 0.4);
-  font-size: 18px;
+  color: rgba(255, 255, 255, 0.5);
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   cursor: pointer;
-  padding: 4px 8px;
-  border-radius: 6px;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  transition: color 0.15s ease, background 0.15s ease;
+  transition: all 0.15s ease;
 }
 
 .closeBtn:hover {
-  color: rgba(255, 255, 255, 0.7);
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.12);
+  color: #f5f5f7;
 }
 
 /* ============================================================================
-   DISCOVERY LOADING
+   BREADCRUMB NAVIGATION
+   ============================================================================ */
+
+.breadcrumbBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 24px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.breadcrumbBar::-webkit-scrollbar {
+  display: none;
+}
+
+.backBtn {
+  background: rgba(255, 255, 255, 0.06);
+  border: none;
+  color: rgba(255, 255, 255, 0.6);
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.backBtn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #f5f5f7;
+}
+
+.breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.breadcrumbSep {
+  color: rgba(255, 255, 255, 0.2);
+  font-size: 13px;
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.breadcrumbItem {
+  background: none;
+  border: none;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 13px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.breadcrumbItem:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+  color: #f5f5f7;
+}
+
+.breadcrumbCurrent {
+  color: #f5f5f7;
+  font-weight: 500;
+  cursor: default;
+}
+
+.breadcrumbCurrent:hover {
+  background: none;
+}
+
+/* ============================================================================
+   LOADING / STATUS
    ============================================================================ */
 
 .discoveryLoading {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   padding: 60px 24px;
-  gap: 16px;
+  gap: 12px;
 }
 
 .spinner {
-  width: 32px;
-  height: 32px;
-  border: 3px solid rgba(255, 255, 255, 0.1);
-  border-top-color: #3b82f6;
+  width: 28px;
+  height: 28px;
+  border: 2.5px solid rgba(255, 255, 255, 0.08);
+  border-top-color: rgba(100, 160, 255, 0.7);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -130,101 +214,98 @@
 }
 
 .discoveryText {
-  color: #f0f0f0;
-  font-size: 15px;
-  font-weight: 500;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.6);
   margin: 0;
 }
 
 .discoverySubtext {
+  font-size: 12px;
   color: rgba(255, 255, 255, 0.35);
-  font-size: 13px;
   margin: 0;
 }
 
-/* ============================================================================
-   ERROR BANNER
-   ============================================================================ */
-
 .errorBanner {
-  margin: 12px 24px;
-  padding: 10px 14px;
-  background: rgba(239, 68, 68, 0.12);
-  border: 1px solid rgba(239, 68, 68, 0.25);
-  border-radius: 8px;
-  color: #fca5a5;
-  font-size: 13px;
   display: flex;
-  gap: 8px;
   align-items: center;
+  gap: 8px;
+  padding: 10px 24px;
+  background: rgba(255, 80, 80, 0.1);
+  border-bottom: 1px solid rgba(255, 80, 80, 0.15);
+  font-size: 13px;
+  color: #ff8888;
   flex-shrink: 0;
 }
 
 .retryBtn {
-  margin-left: auto;
   background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 6px;
-  color: rgba(255, 255, 255, 0.6);
-  font-size: 12px;
+  border: none;
+  color: rgba(255, 255, 255, 0.7);
   padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
   cursor: pointer;
-  flex-shrink: 0;
+  margin-left: auto;
   transition: background 0.15s ease;
 }
 
 .retryBtn:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.14);
 }
 
-/* ============================================================================
-   EMPTY STATE
-   ============================================================================ */
+/* ── Empty states ── */
 
 .emptyState {
-  padding: 48px 32px;
-  text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  justify-content: center;
+  padding: 60px 24px;
+  text-align: center;
+  gap: 8px;
 }
 
 .emptyIcon {
-  font-size: 48px;
-  margin-bottom: 8px;
+  font-size: 40px;
+  margin-bottom: 4px;
 }
 
 .emptyTitle {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 600;
-  color: #f0f0f0;
+  color: #f5f5f7;
   margin: 0;
 }
 
 .emptyText {
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.5);
+  color: rgba(255, 255, 255, 0.45);
   margin: 0;
-  max-width: 380px;
+  max-width: 300px;
   line-height: 1.5;
 }
 
 .emptyCloseBtn {
-  margin-top: 16px;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  margin-top: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  border: none;
+  color: rgba(255, 255, 255, 0.7);
+  padding: 8px 20px;
   border-radius: 8px;
-  color: #f0f0f0;
   font-size: 13px;
-  font-weight: 500;
-  padding: 10px 24px;
   cursor: pointer;
   transition: background 0.15s ease;
 }
 
 .emptyCloseBtn:hover {
-  background: rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.emptyFilter {
+  text-align: center;
+  padding: 32px 16px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.35);
 }
 
 /* ============================================================================
@@ -234,36 +315,36 @@
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 24px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  gap: 10px;
+  padding: 10px 24px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
   flex-shrink: 0;
 }
 
 .searchWrapper {
   flex: 1;
   position: relative;
-  display: flex;
-  align-items: center;
 }
 
 .searchIcon {
   position: absolute;
   left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
   color: rgba(255, 255, 255, 0.3);
   pointer-events: none;
 }
 
 .searchInput {
   width: 100%;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 8px;
-  padding: 8px 12px 8px 32px;
-  color: #f0f0f0;
+  padding: 7px 12px 7px 32px;
   font-size: 13px;
+  color: #f5f5f7;
   outline: none;
-  transition: border-color 0.15s ease;
+  transition: all 0.15s ease;
 }
 
 .searchInput::placeholder {
@@ -271,7 +352,8 @@
 }
 
 .searchInput:focus {
-  border-color: rgba(59, 130, 246, 0.5);
+  border-color: rgba(100, 160, 255, 0.3);
+  background: rgba(255, 255, 255, 0.07);
 }
 
 .toolbarActions {
@@ -282,45 +364,43 @@
 }
 
 .toolbarBtn {
-  background: none;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.06);
+  border: none;
+  color: rgba(255, 255, 255, 0.6);
+  padding: 6px 10px;
   border-radius: 6px;
-  color: rgba(255, 255, 255, 0.5);
   font-size: 12px;
-  padding: 5px 10px;
   cursor: pointer;
+  white-space: nowrap;
   transition: all 0.15s ease;
 }
 
 .toolbarBtn:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.12);
+  color: #f5f5f7;
 }
 
 .counter {
-  color: rgba(255, 255, 255, 0.45);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.35);
   font-variant-numeric: tabular-nums;
-  margin-left: 2px;
+  min-width: 44px;
+  text-align: right;
 }
 
 /* ============================================================================
-   FOLDER LIST
+   FILE BROWSER ROWS
    ============================================================================ */
 
 .folderList {
   flex: 1;
   overflow-y: auto;
-  padding: 12px 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-height: 0;
-  max-height: 380px;
+  overflow-x: hidden;
+  padding: 4px 12px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
 }
 
-/* Custom scrollbar */
 .folderList::-webkit-scrollbar {
   width: 6px;
 }
@@ -334,159 +414,266 @@
   border-radius: 3px;
 }
 
-.folderList::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.2);
-}
+/* ── Browser Row (shared for folders and files) ── */
 
-/* ============================================================================
-   FOLDER CARD
-   ============================================================================ */
-
-.folderCardWrapper {
-  display: flex;
-  flex-direction: column;
-}
-
-.folderCard {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px 14px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 10px;
-  cursor: pointer;
-  text-align: left;
-  transition: all 0.15s ease;
-  width: 100%;
-  font-family: inherit;
-}
-
-.folderCard:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: rgba(255, 255, 255, 0.1);
-}
-
-.folderCardSelected {
-  background: rgba(59, 130, 246, 0.1) !important;
-  border-color: rgba(59, 130, 246, 0.35) !important;
-}
-
-.folderCardDisabled {
-  opacity: 0.35;
-  cursor: not-allowed !important;
-}
-
-.folderCardHeader {
+.browserRow {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 0;
+  border-radius: 10px;
+  margin: 1px 0;
+  transition: background 0.12s ease;
 }
 
-/* ── Checkbox ── */
+.browserRow:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+/* ── Checkbox area ── */
+
+.rowCheckbox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  min-width: 40px;
+  height: 44px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.rowCheckbox:disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+}
 
 .checkbox {
   width: 18px;
   height: 18px;
-  border-radius: 4px;
+  border-radius: 5px;
   border: 1.5px solid rgba(255, 255, 255, 0.2);
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 11px;
-  color: #fff;
-  flex-shrink: 0;
+  color: transparent;
   transition: all 0.15s ease;
 }
 
 .checkboxChecked {
-  background: #3b82f6;
-  border-color: #3b82f6;
+  background: rgba(60, 130, 246, 0.85);
+  border-color: rgba(60, 130, 246, 0.9);
+  color: #fff;
+}
+
+/* ── Row content (navigable for folders, clickable for files) ── */
+
+.rowContent {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px 8px 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+  border-radius: 8px;
+  transition: background 0.12s ease;
+}
+
+.rowContent:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.rowContentFile {
+  cursor: pointer;
+}
+
+.rowContentFile:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.rowContentSelected {
+  background: rgba(60, 130, 246, 0.06);
+}
+
+.rowContentDisabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.rowIcon {
+  font-size: 20px;
+  flex-shrink: 0;
+  width: 28px;
+  text-align: center;
+}
+
+.rowInfo {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.rowName {
+  font-size: 13px;
+  font-weight: 500;
+  color: #f5f5f7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rowMeta {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.35);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rowChevron {
+  font-size: 18px;
+  color: rgba(255, 255, 255, 0.2);
+  flex-shrink: 0;
+  margin-left: auto;
+  padding-right: 4px;
+}
+
+.extractableBadge {
+  color: rgba(100, 200, 140, 0.7);
+  margin-left: 4px;
+  font-size: 10px;
+}
+
+/* ── Section separator between folders and files ── */
+
+.sectionSeparator {
+  display: flex;
+  align-items: center;
+  padding: 10px 12px 4px;
+}
+
+.sectionLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.3);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+/* ============================================================================
+   LEGACY FOLDER CARD STYLES (kept for backwards compat, can remove later)
+   ============================================================================ */
+
+.folderCardWrapper {
+  margin: 2px 0;
+}
+
+.folderCard {
+  width: 100%;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 10px;
+  padding: 12px 14px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.folderCard:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.folderCardSelected {
+  background: rgba(60, 130, 246, 0.08);
+  border-color: rgba(60, 130, 246, 0.25);
+}
+
+.folderCardDisabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.folderCardHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
 }
 
 .folderIcon {
-  font-size: 16px;
-  flex-shrink: 0;
+  font-size: 18px;
 }
 
 .folderName {
   font-size: 13px;
   font-weight: 500;
-  color: #e8e8ec;
+  color: #f5f5f7;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-
-/* ── Meta row ── */
 
 .folderMeta {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding-left: 28px;
+  gap: 4px;
+  margin-bottom: 6px;
 }
 
 .metaItem {
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.35);
+  color: rgba(255, 255, 255, 0.4);
 }
 
 .metaDot {
   color: rgba(255, 255, 255, 0.15);
-  font-size: 11px;
+  font-size: 10px;
 }
-
-/* ── File type tags ── */
 
 .fileTypeTags {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  padding-left: 28px;
-  margin-top: 2px;
 }
 
 .fileTypeTag {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 4px;
-  padding: 2px 6px;
   font-size: 10px;
+  background: rgba(255, 255, 255, 0.05);
   color: rgba(255, 255, 255, 0.45);
-  font-family: 'SF Mono', 'Monaco', 'Menlo', monospace;
-  white-space: nowrap;
+  padding: 2px 6px;
+  border-radius: 4px;
 }
 
 .fileTypeCount {
-  color: rgba(255, 255, 255, 0.25);
-  margin-left: 2px;
+  color: rgba(255, 255, 255, 0.3);
 }
-
-/* ============================================================================
-   PREVIEW TOGGLE + SAMPLE FILES
-   ============================================================================ */
 
 .previewToggle {
   background: none;
   border: none;
-  color: rgba(255, 255, 255, 0.35);
+  color: rgba(100, 160, 255, 0.6);
   font-size: 11px;
+  padding: 4px 14px;
   cursor: pointer;
-  padding: 4px 14px 4px 56px;
-  text-align: left;
   transition: color 0.15s ease;
 }
 
 .previewToggle:hover {
-  color: rgba(255, 255, 255, 0.55);
+  color: rgba(100, 160, 255, 0.9);
 }
 
 .sampleFiles {
-  margin: 0 14px 8px 56px;
-  border-left: 2px solid rgba(255, 255, 255, 0.06);
-  padding-left: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  animation: fadeIn 0.15s ease;
+  padding: 4px 14px 10px;
 }
 
 .sampleFile {
@@ -498,34 +685,34 @@
 
 .sampleFileExt {
   font-size: 10px;
-  font-family: 'SF Mono', 'Monaco', 'Menlo', monospace;
-  color: rgba(59, 130, 246, 0.6);
-  width: 36px;
-  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.04);
+  padding: 1px 5px;
+  border-radius: 3px;
+  min-width: 36px;
+  text-align: center;
 }
 
 .sampleFileName {
   font-size: 12px;
   color: rgba(255, 255, 255, 0.5);
+  flex: 1;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-  min-width: 0;
 }
 
 .sampleFileSize {
-  font-size: 10px;
+  font-size: 11px;
   color: rgba(255, 255, 255, 0.25);
   flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
 }
 
 .sampleFileMore {
   font-size: 11px;
   color: rgba(255, 255, 255, 0.25);
+  padding: 4px 0 0;
   font-style: italic;
-  padding: 2px 0;
 }
 
 /* ============================================================================
@@ -533,15 +720,35 @@
    ============================================================================ */
 
 .selectionBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   padding: 8px 24px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(60, 130, 246, 0.06);
+  border-top: 1px solid rgba(60, 130, 246, 0.1);
   flex-shrink: 0;
 }
 
 .selectionInfo {
   font-size: 12px;
-  color: rgba(59, 130, 246, 0.7);
-  font-weight: 500;
+  color: rgba(130, 180, 255, 0.8);
+  font-variant-numeric: tabular-nums;
+}
+
+.clearSelectionBtn {
+  background: none;
+  border: none;
+  color: rgba(255, 100, 100, 0.6);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+  transition: all 0.15s ease;
+}
+
+.clearSelectionBtn:hover {
+  color: rgba(255, 100, 100, 0.9);
+  background: rgba(255, 100, 100, 0.08);
 }
 
 /* ============================================================================
@@ -550,22 +757,20 @@
 
 .infoBar {
   display: flex;
-  gap: 8px;
-  padding: 10px 24px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
   align-items: flex-start;
+  gap: 8px;
+  padding: 8px 24px;
   flex-shrink: 0;
 }
 
 .infoIcon {
-  font-size: 14px;
+  font-size: 13px;
   flex-shrink: 0;
-  margin-top: 1px;
 }
 
 .infoText {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.35);
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.3);
   line-height: 1.5;
 }
 
@@ -575,101 +780,103 @@
 
 .footer {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 10px;
-  padding: 16px 24px;
+  padding: 14px 24px;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
   flex-shrink: 0;
 }
 
 .cancelBtn {
-  background: none;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
-  color: rgba(255, 255, 255, 0.5);
+  background: rgba(255, 255, 255, 0.06);
+  border: none;
+  color: rgba(255, 255, 255, 0.6);
+  padding: 9px 18px;
+  border-radius: 9px;
   font-size: 13px;
-  padding: 8px 18px;
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
 .cancelBtn:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.1);
+  color: #f5f5f7;
 }
 
 .saveBtn {
-  background: #3b82f6;
+  background: rgba(60, 130, 246, 0.85);
   border: none;
-  border-radius: 8px;
   color: #fff;
+  padding: 9px 20px;
+  border-radius: 9px;
   font-size: 13px;
-  font-weight: 600;
-  padding: 8px 20px;
+  font-weight: 500;
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
 .saveBtn:hover {
-  background: #2563eb;
+  background: rgba(60, 130, 246, 1);
 }
 
 .saveBtnDisabled {
   opacity: 0.4;
-  cursor: not-allowed !important;
+  cursor: not-allowed;
 }
 
 .saveBtnDisabled:hover {
-  background: #3b82f6;
+  background: rgba(60, 130, 246, 0.85);
 }
 
 .doneBtn {
-  background: #3b82f6;
+  background: rgba(60, 130, 246, 0.85);
   border: none;
-  border-radius: 8px;
   color: #fff;
+  padding: 9px 24px;
+  border-radius: 9px;
   font-size: 13px;
-  font-weight: 600;
-  padding: 10px 28px;
+  font-weight: 500;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: all 0.15s ease;
 }
 
 .doneBtn:hover {
-  background: #2563eb;
+  background: rgba(60, 130, 246, 1);
 }
 
 /* ============================================================================
-   RESULTS VIEW (post-ingestion)
+   RESULTS VIEW
    ============================================================================ */
 
 .resultsBody {
-  padding: 0 24px 24px;
+  padding: 0;
 }
 
 .resultsSummary {
   display: flex;
+  align-items: center;
   justify-content: center;
   gap: 32px;
-  padding: 32px 0 24px;
+  padding: 28px 24px 20px;
 }
 
 .resultStat {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 
 .resultNumber {
   font-size: 28px;
   font-weight: 700;
-  color: #3b82f6;
+  color: #f5f5f7;
   font-variant-numeric: tabular-nums;
 }
 
 .resultError {
-  color: #ef4444 !important;
+  color: #ff8888;
 }
 
 .resultLabel {
@@ -678,11 +885,8 @@
 }
 
 .resultsList {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 8px 0 24px;
-  max-height: 200px;
+  padding: 0 24px 16px;
+  max-height: 240px;
   overflow-y: auto;
 }
 
@@ -690,38 +894,41 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
-  background: rgba(255, 255, 255, 0.03);
+  padding: 8px 10px;
   border-radius: 8px;
+  transition: background 0.12s ease;
+}
+
+.resultRow:hover {
+  background: rgba(255, 255, 255, 0.03);
 }
 
 .resultFolderIcon {
-  font-size: 14px;
+  font-size: 16px;
   flex-shrink: 0;
 }
 
 .resultFolderName {
   font-size: 13px;
-  color: #e0e0e4;
+  color: #f5f5f7;
   flex: 1;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .resultFiles {
   font-size: 12px;
   color: rgba(255, 255, 255, 0.4);
   flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
 }
 
 .resultErrorBadge {
   font-size: 11px;
-  color: #fca5a5;
-  background: rgba(239, 68, 68, 0.12);
+  color: #ff8888;
+  background: rgba(255, 80, 80, 0.1);
+  padding: 2px 7px;
   border-radius: 4px;
-  padding: 2px 6px;
   flex-shrink: 0;
 }
 
@@ -731,17 +938,22 @@
 
 @media (max-width: 640px) {
   .modal {
-    max-width: 100%;
-    max-height: 92vh;
-    border-radius: 12px 12px 0 0;
+    width: 100%;
+    max-width: none;
+    max-height: 100vh;
+    border-radius: 0;
   }
 
-  .overlay {
-    align-items: flex-end;
-    padding: 0;
+  .header {
+    padding: 16px 16px 12px;
+  }
+
+  .breadcrumbBar {
+    padding: 8px 16px;
   }
 
   .toolbar {
+    padding: 8px 16px;
     flex-direction: column;
     gap: 8px;
   }
@@ -751,11 +963,24 @@
     justify-content: flex-end;
   }
 
-  .resultsSummary {
-    gap: 20px;
+  .folderList {
+    padding: 4px 8px;
   }
 
-  .resultNumber {
-    font-size: 22px;
+  .selectionBar {
+    padding: 8px 16px;
+  }
+
+  .footer {
+    padding: 12px 16px;
+  }
+
+  .resultsSummary {
+    gap: 20px;
+    padding: 20px 16px;
+  }
+
+  .resultsList {
+    padding: 0 16px 12px;
   }
 }

@@ -1,47 +1,69 @@
 // components/dashboard/modals/BoxFolderSelectorModal.tsx
 /**
- * Box Folder Selector Modal
+ * Box File Browser Modal
  *
- * Shown after Box OAuth completes successfully.
- * Fetches folder discovery from GET /api/integrations/box/folders
- * and lets the user pick which folders the system should learn from.
+ * Navigable file browser — browse folders, select files/folders individually.
  *
- * Flow:
- * 1. GET /api/integrations/box/folders?userId=xxx → discovers folders
- * 2. Shows folder list with file counts, sizes, types
- * 3. User selects folders (max 20) → PUT /api/integrations/box/folders
- * 4. Inline ingestion persists files to data_signals
+ * Features:
+ * - Breadcrumb navigation with click-to-jump
+ * - Folder drill-down (click folder → navigate into it)
+ * - Individual file and folder selection (checkboxes)
+ * - Select-all for current view
+ * - Search/filter within current folder
+ * - Selection summary bar with aggregated stats
+ * - Inline ingestion with per-item results
  *
- * v1.0: Initial — inline discovery, Apple-inspired glassmorphic UI
+ * v2.0: Navigable file browser replacing flat folder list
  */
 
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import styles from '@/styles/modals/BoxFolderSelectorModal.module.css';
 
 // ============================================================================
 // TYPES
 // ============================================================================
 
-interface BoxFolder {
+interface BoxItem {
   id: string;
+  type: 'file' | 'folder';
   name: string;
-  fileCount: number;
-  totalSize: number;
-  fileTypes: Record<string, number>;
-  modifiedRange: { oldest: string | null; newest: string | null };
-  sampleFiles: Array<{
-    id: string;
-    name: string;
-    size: number;
-    extension: string;
-    modified_at: string;
-  }>;
+  size: number;
+  extension: string;
+  modified_at: string;
+  created_at: string;
+  item_count?: number;
+  extractable?: boolean;
 }
 
-interface FolderResult {
+interface BreadcrumbEntry {
   id: string;
+  name: string;
+}
+
+interface FolderContents {
+  folderId: string;
+  folderName: string;
+  path: BreadcrumbEntry[];
+  folders: BoxItem[];
+  files: BoxItem[];
+  totalItems: number;
+}
+
+interface SelectedItem {
+  id: string;
+  type: 'file' | 'folder';
+  name: string;
+  size?: number;
+  extension?: string;
+  modified_at?: string;
+  created_at?: string;
+}
+
+interface ItemResult {
+  id: string;
+  type: string;
   name: string;
   filesIngested: number;
   errors: number;
@@ -50,7 +72,7 @@ interface FolderResult {
 interface BoxFolderSelectorModalProps {
   userId: string;
   onClose: () => void;
-  onSyncStarted?: (folderCount: number, fileCount: number) => void;
+  onSyncStarted?: (itemCount: number, fileCount: number) => void;
 }
 
 // ============================================================================
@@ -69,32 +91,38 @@ function formatFileSize(bytes: number): string {
   return `${size.toFixed(1)} ${units[idx]}`;
 }
 
-function getTopFileTypes(types: Record<string, number>, max = 4): string {
-  return Object.entries(types)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, max)
-    .map(([ext, count]) => `${ext} (${count})`)
-    .join(', ');
+function getFileIcon(ext: string, type: 'file' | 'folder'): string {
+  if (type === 'folder') return '📁';
+  const docExts = ['pdf', 'doc', 'docx', 'txt', 'md', 'rtf', 'odt'];
+  const imgExts = ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico'];
+  const sheetExts = ['csv', 'xlsx', 'xls', 'tsv', 'ods'];
+  const codeExts = ['js', 'ts', 'py', 'rb', 'java', 'go', 'rs', 'css', 'html', 'json', 'xml', 'yaml', 'yml', 'sh'];
+  const slideExts = ['ppt', 'pptx', 'odp'];
+  const videoExts = ['mp4', 'mov', 'avi', 'mkv', 'webm'];
+  const audioExts = ['mp3', 'wav', 'flac', 'aac', 'ogg'];
+  const archiveExts = ['zip', 'tar', 'gz', 'rar', '7z'];
+
+  const e = ext.toLowerCase();
+  if (docExts.includes(e)) return '📄';
+  if (e === 'pdf') return '📕';
+  if (imgExts.includes(e)) return '🖼️';
+  if (sheetExts.includes(e)) return '📊';
+  if (codeExts.includes(e)) return '💻';
+  if (slideExts.includes(e)) return '📽️';
+  if (videoExts.includes(e)) return '🎬';
+  if (audioExts.includes(e)) return '🎵';
+  if (archiveExts.includes(e)) return '🗜️';
+  return '📄';
 }
 
-/** Icon for file extension */
-function getFileTypeIcon(types: Record<string, number>): string {
-  const keys = Object.keys(types);
-  if (keys.length === 0) return '📁';
-
-  const top = Object.entries(types).sort((a, b) => b[1] - a[1])[0][0];
-  const docExts = ['pdf', 'doc', 'docx', 'txt', 'md', 'rtf'];
-  const imgExts = ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp'];
-  const sheetExts = ['csv', 'xlsx', 'xls', 'tsv'];
-  const codeExts = ['js', 'ts', 'py', 'rb', 'java', 'go', 'rs', 'css', 'html', 'json'];
-  const videoExts = ['mp4', 'mov', 'avi', 'mkv'];
-
-  if (docExts.includes(top)) return '📄';
-  if (imgExts.includes(top)) return '🖼️';
-  if (sheetExts.includes(top)) return '📊';
-  if (codeExts.includes(top)) return '💻';
-  if (videoExts.includes(top)) return '🎬';
-  return '📁';
+function formatDate(dateStr: string): string {
+  if (!dateStr) return '';
+  try {
+    const d = new Date(dateStr);
+    return d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' });
+  } catch {
+    return dateStr.split('T')[0] || '';
+  }
 }
 
 // ============================================================================
@@ -106,112 +134,254 @@ export default function BoxFolderSelectorModal({
   onClose,
   onSyncStarted,
 }: BoxFolderSelectorModalProps) {
-  const [folders, setFolders] = useState<BoxFolder[]>([]);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  // ── Navigation state ──
+  const [currentFolderId, setCurrentFolderId] = useState('0');
+  const [folderContents, setFolderContents] = useState<FolderContents | null>(null);
+  const [navigationHistory, setNavigationHistory] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // ── Selection state (persisted across navigation) ──
+  const [selectedItems, setSelectedItems] = useState<Map<string, SelectedItem>>(new Map());
+
+  // ── UI state ──
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [discoveryStatus, setDiscoveryStatus] = useState<
-    'discovering' | 'ready' | 'empty' | 'error' | 'expired'
-  >('discovering');
-  const [ingestionResults, setIngestionResults] = useState<FolderResult[] | null>(null);
-  const [expandedFolder, setExpandedFolder] = useState<string | null>(null);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'empty' | 'error' | 'expired'>('loading');
+  const [ingestionResults, setIngestionResults] = useState<ItemResult[] | null>(null);
 
-  const MAX_FOLDERS = 20;
+  const listRef = useRef<HTMLDivElement>(null);
+  const MAX_SELECTION = 200;
 
-  // ── FETCH FOLDERS ──
-  const fetchFolders = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
+  // ══════════════════════════════════════════════════════════════════════════
+  // FETCH FOLDER CONTENTS
+  // ══════════════════════════════════════════════════════════════════════════
 
-      const res = await fetch(`/api/integrations/box/folders?userId=${userId}`);
-      const data = await res.json();
+  const fetchFolder = useCallback(
+    async (folderId: string) => {
+      try {
+        setLoading(true);
+        setError(null);
+        setSearchQuery('');
 
-      if (res.status === 401) {
-        setDiscoveryStatus('expired');
-        setError(data.error || 'Box token expired. Please reconnect.');
-        setLoading(false);
-        return;
-      }
+        const res = await fetch(
+          `/api/integrations/box/folders?userId=${userId}&folderId=${folderId}`,
+        );
+        const data = await res.json();
 
-      if (!res.ok) {
-        throw new Error(data.error || `HTTP ${res.status}`);
-      }
-
-      if (data.status === 'ready' && data.folders?.length > 0) {
-        setFolders(data.folders);
-        setDiscoveryStatus('ready');
-
-        // Restore previous selection
-        if (data.selectedFolders?.length > 0) {
-          setSelected(new Set(data.selectedFolders));
+        if (res.status === 401) {
+          setStatus('expired');
+          setError(data.error || 'Box token expired. Please reconnect.');
+          setLoading(false);
+          return;
         }
-      } else {
-        setFolders([]);
-        setDiscoveryStatus('empty');
+
+        if (!res.ok) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        if (data.status === 'ready') {
+          setFolderContents({
+            folderId: data.folderId,
+            folderName: data.folderName,
+            path: data.path || [],
+            folders: data.folders || [],
+            files: data.files || [],
+            totalItems: data.totalItems || 0,
+          });
+          setStatus(
+            data.folders?.length > 0 || data.files?.length > 0 ? 'ready' : 'empty',
+          );
+
+          // Restore previous selection from server
+          if (data.selectedItems?.length > 0 && selectedItems.size === 0) {
+            const restored = new Map<string, SelectedItem>();
+            for (const item of data.selectedItems) {
+              restored.set(item.id, item);
+            }
+            setSelectedItems(restored);
+          }
+        } else {
+          setStatus('empty');
+        }
+      } catch (err: any) {
+        console.error('[BoxBrowser] Fetch error:', err);
+        setError(err.message || 'Error loading folder');
+        setStatus('error');
+      } finally {
+        setLoading(false);
       }
-    } catch (err: any) {
-      console.error('[BoxFolderSelector] Fetch error:', err);
-      setError(err.message || 'Error discovering folders');
-      setDiscoveryStatus('error');
-    } finally {
-      setLoading(false);
-    }
-  }, [userId]);
+    },
+    [userId, selectedItems.size],
+  );
 
+  // Initial load
   useEffect(() => {
-    fetchFolders();
-  }, [fetchFolders]);
+    fetchFolder('0');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  // ── SELECTION ──
-  const toggle = (folderId: string) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(folderId)) {
-        next.delete(folderId);
-      } else if (next.size < MAX_FOLDERS) {
-        next.add(folderId);
+  // ══════════════════════════════════════════════════════════════════════════
+  // NAVIGATION
+  // ══════════════════════════════════════════════════════════════════════════
+
+  const navigateToFolder = useCallback(
+    (folderId: string) => {
+      setNavigationHistory((prev) => [...prev, currentFolderId]);
+      setCurrentFolderId(folderId);
+      fetchFolder(folderId);
+      // Scroll list to top
+      listRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [currentFolderId, fetchFolder],
+  );
+
+  const navigateBack = useCallback(() => {
+    if (navigationHistory.length === 0) return;
+    const prev = navigationHistory[navigationHistory.length - 1];
+    setNavigationHistory((h) => h.slice(0, -1));
+    setCurrentFolderId(prev);
+    fetchFolder(prev);
+  }, [navigationHistory, fetchFolder]);
+
+  const navigateToBreadcrumb = useCallback(
+    (folderId: string) => {
+      if (folderId === currentFolderId) return;
+      // Replace history up to this point
+      setNavigationHistory([]);
+      setCurrentFolderId(folderId);
+      fetchFolder(folderId);
+    },
+    [currentFolderId, fetchFolder],
+  );
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // SELECTION
+  // ══════════════════════════════════════════════════════════════════════════
+
+  const toggleItem = useCallback(
+    (item: BoxItem) => {
+      setSelectedItems((prev) => {
+        const next = new Map(prev);
+        if (next.has(item.id)) {
+          next.delete(item.id);
+        } else if (next.size < MAX_SELECTION) {
+          next.set(item.id, {
+            id: item.id,
+            type: item.type,
+            name: item.name,
+            size: item.size,
+            extension: item.extension,
+            modified_at: item.modified_at,
+            created_at: item.created_at,
+          });
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  const selectAllVisible = useCallback(() => {
+    if (!folderContents) return;
+    const allVisible = [...filteredFolders, ...filteredFiles];
+    setSelectedItems((prev) => {
+      const next = new Map(prev);
+      for (const item of allVisible) {
+        if (next.size >= MAX_SELECTION) break;
+        if (!next.has(item.id)) {
+          next.set(item.id, {
+            id: item.id,
+            type: item.type,
+            name: item.name,
+            size: item.size,
+            extension: item.extension,
+            modified_at: item.modified_at,
+            created_at: item.created_at,
+          });
+        }
       }
       return next;
     });
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folderContents, searchQuery]);
 
-  const selectAll = () => {
-    const ids = filteredFolders.slice(0, MAX_FOLDERS).map((f) => f.id);
-    setSelected(new Set(ids));
-  };
+  const deselectAllVisible = useCallback(() => {
+    if (!folderContents) return;
+    const visibleIds = new Set(
+      [...(folderContents.folders || []), ...(folderContents.files || [])].map((i) => i.id),
+    );
+    setSelectedItems((prev) => {
+      const next = new Map(prev);
+      for (const id of visibleIds) {
+        next.delete(id);
+      }
+      return next;
+    });
+  }, [folderContents]);
 
-  const deselectAll = () => setSelected(new Set());
+  const clearSelection = useCallback(() => {
+    setSelectedItems(new Map());
+  }, []);
 
-  // ── SEARCH ──
+  // ══════════════════════════════════════════════════════════════════════════
+  // FILTERING
+  // ══════════════════════════════════════════════════════════════════════════
+
   const filteredFolders = useMemo(() => {
-    if (!searchQuery.trim()) return folders;
+    if (!folderContents) return [];
+    if (!searchQuery.trim()) return folderContents.folders;
     const q = searchQuery.toLowerCase();
-    return folders.filter(
+    return folderContents.folders.filter((f) => f.name.toLowerCase().includes(q));
+  }, [folderContents, searchQuery]);
+
+  const filteredFiles = useMemo(() => {
+    if (!folderContents) return [];
+    if (!searchQuery.trim()) return folderContents.files;
+    const q = searchQuery.toLowerCase();
+    return folderContents.files.filter(
       (f) =>
         f.name.toLowerCase().includes(q) ||
-        Object.keys(f.fileTypes).some((ext) => ext.includes(q))
+        f.extension.toLowerCase().includes(q),
     );
-  }, [folders, searchQuery]);
+  }, [folderContents, searchQuery]);
 
-  // ── TOTALS ──
+  // ── How many visible items are currently selected? ──
+  const visibleSelectedCount = useMemo(() => {
+    const all = [...filteredFolders, ...filteredFiles];
+    return all.filter((i) => selectedItems.has(i.id)).length;
+  }, [filteredFolders, filteredFiles, selectedItems]);
+
+  const allVisibleSelected = useMemo(() => {
+    const all = [...filteredFolders, ...filteredFiles];
+    return all.length > 0 && all.every((i) => selectedItems.has(i.id));
+  }, [filteredFolders, filteredFiles, selectedItems]);
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // SELECTION STATS
+  // ══════════════════════════════════════════════════════════════════════════
+
   const selectionStats = useMemo(() => {
-    let totalFiles = 0;
     let totalSize = 0;
-    for (const folder of folders) {
-      if (selected.has(folder.id)) {
-        totalFiles += folder.fileCount;
-        totalSize += folder.totalSize;
+    let fileCount = 0;
+    let folderCount = 0;
+    for (const item of selectedItems.values()) {
+      if (item.type === 'file') {
+        fileCount++;
+        totalSize += item.size || 0;
+      } else {
+        folderCount++;
       }
     }
-    return { totalFiles, totalSize };
-  }, [folders, selected]);
+    return { fileCount, folderCount, totalSize, total: selectedItems.size };
+  }, [selectedItems]);
 
-  // ── SAVE SELECTION ──
+  // ══════════════════════════════════════════════════════════════════════════
+  // SAVE / INGEST
+  // ══════════════════════════════════════════════════════════════════════════
+
   const handleSave = async () => {
-    if (selected.size === 0) return;
+    if (selectedItems.size === 0) return;
     setSaving(true);
     setError(null);
     setIngestionResults(null);
@@ -222,7 +392,7 @@ export default function BoxFolderSelectorModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId,
-          selectedFolders: Array.from(selected),
+          selectedItems: Array.from(selectedItems.values()),
         }),
       });
 
@@ -232,8 +402,8 @@ export default function BoxFolderSelectorModal({
         throw new Error(data.error || 'Ingestion failed');
       }
 
-      setIngestionResults(data.folderResults || []);
-      onSyncStarted?.(selected.size, data.totalFilesIngested || 0);
+      setIngestionResults(data.itemResults || []);
+      onSyncStarted?.(selectedItems.size, data.totalFilesIngested || 0);
     } catch (err: any) {
       setError(err.message || 'Error saving selection');
     } finally {
@@ -241,27 +411,26 @@ export default function BoxFolderSelectorModal({
     }
   };
 
-  // ── RE-DISCOVER ──
-  const handleRediscover = async () => {
+  // ══════════════════════════════════════════════════════════════════════════
+  // REFRESH
+  // ══════════════════════════════════════════════════════════════════════════
+
+  const handleRefresh = async () => {
     try {
       await fetch('/api/integrations/box/folders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId }),
+        body: JSON.stringify({ userId, folderId: currentFolderId }),
       });
-      setDiscoveryStatus('discovering');
-      setFolders([]);
-      setSelected(new Set());
-      setIngestionResults(null);
-      fetchFolders();
+      fetchFolder(currentFolderId);
     } catch {
-      // Ignore
+      // ignore
     }
   };
 
-  // ============================================================================
-  // RENDER: INGESTION RESULTS (success state)
-  // ============================================================================
+  // ══════════════════════════════════════════════════════════════════════════
+  // RENDER: INGESTION RESULTS
+  // ══════════════════════════════════════════════════════════════════════════
 
   if (ingestionResults) {
     const totalFiles = ingestionResults.reduce((s, r) => s + r.filesIngested, 0);
@@ -291,11 +460,13 @@ export default function BoxFolderSelectorModal({
               </div>
               <div className={styles.resultStat}>
                 <span className={styles.resultNumber}>{ingestionResults.length}</span>
-                <span className={styles.resultLabel}>carpetas procesadas</span>
+                <span className={styles.resultLabel}>items procesados</span>
               </div>
               {totalErrors > 0 && (
                 <div className={styles.resultStat}>
-                  <span className={`${styles.resultNumber} ${styles.resultError}`}>{totalErrors}</span>
+                  <span className={`${styles.resultNumber} ${styles.resultError}`}>
+                    {totalErrors}
+                  </span>
                   <span className={styles.resultLabel}>errores</span>
                 </div>
               )}
@@ -304,11 +475,17 @@ export default function BoxFolderSelectorModal({
             <div className={styles.resultsList}>
               {ingestionResults.map((r) => (
                 <div key={r.id} className={styles.resultRow}>
-                  <span className={styles.resultFolderIcon}>📁</span>
+                  <span className={styles.resultFolderIcon}>
+                    {r.type === 'folder' ? '📁' : '📄'}
+                  </span>
                   <span className={styles.resultFolderName}>{r.name}</span>
-                  <span className={styles.resultFiles}>{r.filesIngested} archivos</span>
+                  <span className={styles.resultFiles}>
+                    {r.filesIngested} archivo{r.filesIngested !== 1 ? 's' : ''}
+                  </span>
                   {r.errors > 0 && (
-                    <span className={styles.resultErrorBadge}>{r.errors} error{r.errors > 1 ? 'es' : ''}</span>
+                    <span className={styles.resultErrorBadge}>
+                      {r.errors} error{r.errors > 1 ? 'es' : ''}
+                    </span>
                   )}
                 </div>
               ))}
@@ -325,46 +502,90 @@ export default function BoxFolderSelectorModal({
     );
   }
 
-  // ============================================================================
-  // RENDER: MAIN
-  // ============================================================================
+  // ══════════════════════════════════════════════════════════════════════════
+  // RENDER: MAIN FILE BROWSER
+  // ══════════════════════════════════════════════════════════════════════════
+
+  const isRoot = currentFolderId === '0';
+  const breadcrumbs: BreadcrumbEntry[] = [
+    { id: '0', name: 'Box' },
+    ...(folderContents?.path || []),
+  ];
 
   return (
     <div className={styles.overlay} onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className={styles.modal}>
-        {/* Header */}
+        {/* ── Header ── */}
         <div className={styles.header}>
           <div>
             <h2 className={styles.title}>
               <span className={styles.titleIcon}>📦</span>
-              Selecciona carpetas — Box
+              Explorador — Box
             </h2>
             <p className={styles.subtitle}>
-              Elige qué carpetas debe aprender el sistema. Se extraerá contenido de PDFs, documentos Office, código y archivos de texto.
+              Navega y selecciona archivos o carpetas para aprender.
             </p>
           </div>
           <button onClick={onClose} className={styles.closeBtn}>✕</button>
         </div>
 
-        {/* Discovery Loading */}
-        {loading && discoveryStatus === 'discovering' && (
+        {/* ── Breadcrumb Navigation ── */}
+        {status === 'ready' && (
+          <div className={styles.breadcrumbBar}>
+            {!isRoot && (
+              <button
+                onClick={navigateBack}
+                className={styles.backBtn}
+                title="Atrás"
+              >
+                ←
+              </button>
+            )}
+            <div className={styles.breadcrumbs}>
+              {breadcrumbs.map((crumb, i) => {
+                const isLast = i === breadcrumbs.length - 1;
+                return (
+                  <React.Fragment key={crumb.id}>
+                    {i > 0 && <span className={styles.breadcrumbSep}>/</span>}
+                    <button
+                      className={[
+                        styles.breadcrumbItem,
+                        isLast ? styles.breadcrumbCurrent : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      onClick={() => !isLast && navigateToBreadcrumb(crumb.id)}
+                      disabled={isLast}
+                    >
+                      {i === 0 ? '📦' : '📁'} {crumb.name}
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ── Loading ── */}
+        {loading && (
           <div className={styles.discoveryLoading}>
             <div className={styles.spinner} />
-            <p className={styles.discoveryText}>Explorando tu Box…</p>
-            <p className={styles.discoverySubtext}>Descubriendo carpetas y archivos</p>
+            <p className={styles.discoveryText}>Cargando carpeta…</p>
           </div>
         )}
 
-        {/* Error */}
-        {error && !loading && discoveryStatus !== 'expired' && (
+        {/* ── Error ── */}
+        {error && !loading && status !== 'expired' && (
           <div className={styles.errorBanner}>
             <span>⚠️</span> {error}
-            <button onClick={fetchFolders} className={styles.retryBtn}>Reintentar</button>
+            <button onClick={() => fetchFolder(currentFolderId)} className={styles.retryBtn}>
+              Reintentar
+            </button>
           </div>
         )}
 
-        {/* Token expired */}
-        {discoveryStatus === 'expired' && (
+        {/* ── Token expired ── */}
+        {status === 'expired' && (
           <div className={styles.emptyState}>
             <div className={styles.emptyIcon}>🔑</div>
             <h3 className={styles.emptyTitle}>Sesión de Box expirada</h3>
@@ -375,174 +596,241 @@ export default function BoxFolderSelectorModal({
           </div>
         )}
 
-        {/* No folders */}
-        {!loading && discoveryStatus === 'empty' && (
+        {/* ── Empty folder ── */}
+        {!loading && status === 'empty' && (
           <div className={styles.emptyState}>
             <div className={styles.emptyIcon}>📭</div>
-            <h3 className={styles.emptyTitle}>No se encontraron carpetas</h3>
+            <h3 className={styles.emptyTitle}>Carpeta vacía</h3>
             <p className={styles.emptyText}>
-              Tu cuenta de Box parece estar vacía o no tiene carpetas accesibles.
+              {isRoot
+                ? 'Tu cuenta de Box parece estar vacía.'
+                : 'Esta carpeta no contiene archivos ni subcarpetas.'}
             </p>
-            <button onClick={onClose} className={styles.emptyCloseBtn}>Entendido</button>
+            {!isRoot && (
+              <button onClick={navigateBack} className={styles.emptyCloseBtn}>
+                ← Volver
+              </button>
+            )}
           </div>
         )}
 
-        {/* Folder List */}
-        {!loading && folders.length > 0 && (
+        {/* ── File Browser Content ── */}
+        {!loading && status === 'ready' && folderContents && (
           <>
-            {/* Toolbar */}
+            {/* ── Toolbar ── */}
             <div className={styles.toolbar}>
               <div className={styles.searchWrapper}>
-                <svg className={styles.searchIcon} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <svg
+                  className={styles.searchIcon}
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
                   <circle cx="11" cy="11" r="8" />
                   <line x1="21" y1="21" x2="16.65" y2="16.65" />
                 </svg>
                 <input
                   type="text"
-                  placeholder="Buscar carpeta o tipo de archivo…"
+                  placeholder="Filtrar en esta carpeta…"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className={styles.searchInput}
                 />
               </div>
               <div className={styles.toolbarActions}>
-                <button onClick={selectAll} className={styles.toolbarBtn}>Todo</button>
-                <button onClick={deselectAll} className={styles.toolbarBtn}>Limpiar</button>
-                <button onClick={handleRediscover} className={styles.toolbarBtn} title="Re-explorar">🔄</button>
-                <span className={styles.counter}>{selected.size}/{MAX_FOLDERS}</span>
+                <button
+                  onClick={allVisibleSelected ? deselectAllVisible : selectAllVisible}
+                  className={styles.toolbarBtn}
+                >
+                  {allVisibleSelected ? 'Deseleccionar' : 'Todo'}
+                </button>
+                <button onClick={handleRefresh} className={styles.toolbarBtn} title="Refrescar">
+                  🔄
+                </button>
+                <span className={styles.counter}>
+                  {selectedItems.size}/{MAX_SELECTION}
+                </span>
               </div>
             </div>
 
-            {/* Folder Grid */}
-            <div className={styles.folderList}>
+            {/* ── Item List ── */}
+            <div className={styles.folderList} ref={listRef}>
+              {/* Subfolders */}
               {filteredFolders.map((folder) => {
-                const isSelected = selected.has(folder.id);
-                const isDisabled = !isSelected && selected.size >= MAX_FOLDERS;
-                const isOpen = expandedFolder === folder.id;
-                const icon = getFileTypeIcon(folder.fileTypes);
+                const isSelected = selectedItems.has(folder.id);
+                const isDisabled = !isSelected && selectedItems.size >= MAX_SELECTION;
 
                 return (
-                  <div key={folder.id} className={styles.folderCardWrapper}>
+                  <div key={folder.id} className={styles.browserRow}>
+                    {/* Checkbox area */}
                     <button
-                      onClick={() => !isDisabled && toggle(folder.id)}
-                      className={[
-                        styles.folderCard,
-                        isSelected ? styles.folderCardSelected : '',
-                        isDisabled ? styles.folderCardDisabled : '',
-                      ].filter(Boolean).join(' ')}
+                      className={styles.rowCheckbox}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (!isDisabled) toggleItem(folder);
+                      }}
                       disabled={isDisabled}
                     >
-                      <div className={styles.folderCardHeader}>
-                        <div className={[
+                      <div
+                        className={[
                           styles.checkbox,
                           isSelected ? styles.checkboxChecked : '',
-                        ].filter(Boolean).join(' ')}>
-                          {isSelected && '✓'}
-                        </div>
-                        <span className={styles.folderIcon}>{icon}</span>
-                        <span className={styles.folderName}>
-                          {folder.name === '__root_files__' ? 'Archivos raíz' : folder.name}
-                        </span>
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                      >
+                        {isSelected && '✓'}
                       </div>
-
-                      <div className={styles.folderMeta}>
-                        <span className={styles.metaItem}>{folder.fileCount} archivos</span>
-                        <span className={styles.metaDot}>·</span>
-                        <span className={styles.metaItem}>{formatFileSize(folder.totalSize)}</span>
-                        {folder.modifiedRange.newest && (
-                          <>
-                            <span className={styles.metaDot}>·</span>
-                            <span className={styles.metaItem}>↻ {folder.modifiedRange.newest}</span>
-                          </>
-                        )}
-                      </div>
-
-                      {Object.keys(folder.fileTypes).length > 0 && (
-                        <div className={styles.fileTypeTags}>
-                          {Object.entries(folder.fileTypes)
-                            .sort((a, b) => b[1] - a[1])
-                            .slice(0, 5)
-                            .map(([ext, count]) => (
-                              <span key={ext} className={styles.fileTypeTag}>
-                                .{ext} <span className={styles.fileTypeCount}>{count}</span>
-                              </span>
-                            ))}
-                          {Object.keys(folder.fileTypes).length > 5 && (
-                            <span className={styles.fileTypeTag}>
-                              +{Object.keys(folder.fileTypes).length - 5}
-                            </span>
-                          )}
-                        </div>
-                      )}
                     </button>
 
-                    {/* Preview toggle */}
-                    {folder.sampleFiles.length > 0 && (
-                      <button
-                        className={styles.previewToggle}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setExpandedFolder(isOpen ? null : folder.id);
-                        }}
-                      >
-                        {isOpen ? '▾ Ocultar archivos' : '▸ Ver archivos'}
-                      </button>
-                    )}
-
-                    {/* Sample files preview */}
-                    {isOpen && (
-                      <div className={styles.sampleFiles}>
-                        {folder.sampleFiles.map((file) => (
-                          <div key={file.id} className={styles.sampleFile}>
-                            <span className={styles.sampleFileExt}>.{file.extension}</span>
-                            <span className={styles.sampleFileName}>{file.name}</span>
-                            <span className={styles.sampleFileSize}>{formatFileSize(file.size)}</span>
-                          </div>
-                        ))}
-                        {folder.fileCount > folder.sampleFiles.length && (
-                          <div className={styles.sampleFileMore}>
-                            … y {folder.fileCount - folder.sampleFiles.length} archivos más
-                          </div>
-                        )}
+                    {/* Navigable folder row */}
+                    <button
+                      className={styles.rowContent}
+                      onClick={() => navigateToFolder(folder.id)}
+                      title={`Abrir "${folder.name}"`}
+                    >
+                      <span className={styles.rowIcon}>📁</span>
+                      <div className={styles.rowInfo}>
+                        <span className={styles.rowName}>{folder.name}</span>
+                        <span className={styles.rowMeta}>
+                          {folder.item_count !== undefined
+                            ? `${folder.item_count} items`
+                            : 'Carpeta'}
+                          {folder.modified_at && ` · ${formatDate(folder.modified_at)}`}
+                        </span>
                       </div>
-                    )}
+                      <span className={styles.rowChevron}>›</span>
+                    </button>
                   </div>
                 );
               })}
+
+              {/* Separator between folders and files */}
+              {filteredFolders.length > 0 && filteredFiles.length > 0 && (
+                <div className={styles.sectionSeparator}>
+                  <span className={styles.sectionLabel}>
+                    Archivos ({filteredFiles.length})
+                  </span>
+                </div>
+              )}
+
+              {/* Files */}
+              {filteredFiles.map((file) => {
+                const isSelected = selectedItems.has(file.id);
+                const isDisabled = !isSelected && selectedItems.size >= MAX_SELECTION;
+
+                return (
+                  <div key={file.id} className={styles.browserRow}>
+                    {/* Checkbox */}
+                    <button
+                      className={styles.rowCheckbox}
+                      onClick={() => !isDisabled && toggleItem(file)}
+                      disabled={isDisabled}
+                    >
+                      <div
+                        className={[
+                          styles.checkbox,
+                          isSelected ? styles.checkboxChecked : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                      >
+                        {isSelected && '✓'}
+                      </div>
+                    </button>
+
+                    {/* File row (not navigable, toggles selection) */}
+                    <button
+                      className={[
+                        styles.rowContent,
+                        styles.rowContentFile,
+                        isSelected ? styles.rowContentSelected : '',
+                        isDisabled ? styles.rowContentDisabled : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      onClick={() => !isDisabled && toggleItem(file)}
+                      disabled={isDisabled}
+                    >
+                      <span className={styles.rowIcon}>
+                        {getFileIcon(file.extension, 'file')}
+                      </span>
+                      <div className={styles.rowInfo}>
+                        <span className={styles.rowName}>{file.name}</span>
+                        <span className={styles.rowMeta}>
+                          {file.extension && `.${file.extension}`}
+                          {' · '}
+                          {formatFileSize(file.size)}
+                          {file.modified_at && ` · ${formatDate(file.modified_at)}`}
+                          {file.extractable && (
+                            <span className={styles.extractableBadge} title="Contenido extraíble">
+                              ✦
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    </button>
+                  </div>
+                );
+              })}
+
+              {/* No results after filter */}
+              {filteredFolders.length === 0 && filteredFiles.length === 0 && searchQuery && (
+                <div className={styles.emptyFilter}>
+                  Sin resultados para "{searchQuery}"
+                </div>
+              )}
             </div>
 
-            {/* Selection summary */}
-            {selected.size > 0 && (
+            {/* ── Selection Summary Bar ── */}
+            {selectedItems.size > 0 && (
               <div className={styles.selectionBar}>
                 <span className={styles.selectionInfo}>
-                  {selected.size} carpeta{selected.size !== 1 ? 's' : ''} · ~{selectionStats.totalFiles} archivos · {formatFileSize(selectionStats.totalSize)}
+                  {selectionStats.total} seleccionado{selectionStats.total !== 1 ? 's' : ''}
+                  {selectionStats.folderCount > 0 &&
+                    ` · ${selectionStats.folderCount} carpeta${selectionStats.folderCount !== 1 ? 's' : ''}`}
+                  {selectionStats.fileCount > 0 &&
+                    ` · ${selectionStats.fileCount} archivo${selectionStats.fileCount !== 1 ? 's' : ''}`}
+                  {selectionStats.totalSize > 0 && ` · ${formatFileSize(selectionStats.totalSize)}`}
                 </span>
+                <button onClick={clearSelection} className={styles.clearSelectionBtn}>
+                  Limpiar
+                </button>
               </div>
             )}
 
-            {/* Info */}
+            {/* ── Info ── */}
             <div className={styles.infoBar}>
               <span className={styles.infoIcon}>💡</span>
               <span className={styles.infoText}>
-                El sistema extraerá contenido de documentos de texto, código, CSV, PDFs y archivos Office ({'<'}10MB).
-              Las imágenes y archivos binarios se indexan como metadatos.
+                Selecciona archivos individuales o carpetas enteras. Los archivos con ✦ tienen
+                contenido extraíble (texto, PDF, Office {'<'}10MB).
               </span>
             </div>
 
-            {/* Footer */}
+            {/* ── Footer ── */}
             <div className={styles.footer}>
-              <button onClick={onClose} className={styles.cancelBtn}>Cancelar</button>
+              <button onClick={onClose} className={styles.cancelBtn}>
+                Cancelar
+              </button>
               <button
                 onClick={handleSave}
-                disabled={selected.size === 0 || saving}
+                disabled={selectedItems.size === 0 || saving}
                 className={[
                   styles.saveBtn,
-                  selected.size === 0 || saving ? styles.saveBtnDisabled : '',
-                ].filter(Boolean).join(' ')}
+                  selectedItems.size === 0 || saving ? styles.saveBtnDisabled : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
               >
                 {saving
                   ? '📥 Aprendiendo…'
-                  : `📦 Aprender ${selected.size} carpeta${selected.size !== 1 ? 's' : ''}`}
+                  : `📦 Aprender ${selectedItems.size} item${selectedItems.size !== 1 ? 's' : ''}`}
               </button>
             </div>
           </>
