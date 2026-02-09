@@ -69,7 +69,6 @@ interface SyncStreak {
 // ============================================================================
 
 async function getConnection(userId: string): Promise<{
-  id: string;
   accessToken: string;
   workspaceId?: string;
   workspaceName?: string;
@@ -83,7 +82,6 @@ async function getConnection(userId: string): Promise<{
   }
 
   return {
-    id: row.id,
     accessToken: row.access_token,
     workspaceId: row.workspace_id || undefined,
     workspaceName: row.workspace_name || undefined,
@@ -321,7 +319,7 @@ async function handleIngestPages(
       sync_streak: { type: 'none', count: 0 } as SyncStreak,
     });
 
-    await scheduleNextSync('connection', conn.id, ADAPTIVE.DEFAULT_INTERVAL_MINUTES);
+    await scheduleNextSync('connection', userId, ADAPTIVE.DEFAULT_INTERVAL_MINUTES, SERVICE_TYPE);
 
     workerLogger.info({ userId, persisted, requested: pageIds.length },
       '✅ [Notion] Page ingestion complete');
@@ -418,7 +416,7 @@ async function handleIncrementalSync(
       },
     });
 
-    await scheduleNextSync('connection', conn.id, intervalMinutes);
+    await scheduleNextSync('connection', userId, intervalMinutes, SERVICE_TYPE);
 
     workerLogger.info({
       userId, pagesChecked: ingestedPages.length,

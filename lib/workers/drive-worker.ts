@@ -69,7 +69,6 @@ interface SyncStreak {
 // ============================================================================
 
 async function getConnection(userId: string): Promise<{
-  id: string;
   accessToken: string;
   refreshToken?: string;
   expiresAt?: string;
@@ -83,7 +82,6 @@ async function getConnection(userId: string): Promise<{
   }
 
   return {
-    id: row.id,
     accessToken: row.access_token,
     refreshToken: row.refresh_token || undefined,
     expiresAt: row.expires_at || undefined,
@@ -297,7 +295,7 @@ async function handleIngestFiles(
       sync_streak: { type: 'none', count: 0 } as SyncStreak,
     });
 
-    await scheduleNextSync('connection', conn.id, ADAPTIVE.DEFAULT_INTERVAL_MINUTES);
+    await scheduleNextSync('connection', userId, ADAPTIVE.DEFAULT_INTERVAL_MINUTES, SERVICE_TYPE);
 
     workerLogger.info({ userId, persisted, requested: fileMetas.length }, '✅ [Drive] File ingestion complete');
   } finally {
@@ -367,7 +365,7 @@ async function handleIncrementalSync(userId: string, job: Job<DriveJobData>): Pr
       last_sync_stats: { files_checked: ingestedFiles.length, changes_detected: changesDetected, strategy: 'incremental' },
     });
 
-    await scheduleNextSync('connection', conn.id, intervalMinutes);
+    await scheduleNextSync('connection', userId, intervalMinutes, SERVICE_TYPE);
 
     workerLogger.info({ userId, checked: ingestedFiles.length, changes: changesDetected, nextInterval: intervalMinutes },
       `✅ [Drive] Incremental sync: ${changesDetected} changes`);

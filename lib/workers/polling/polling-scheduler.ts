@@ -116,7 +116,7 @@ function computeNextSyncAt(intervalMinutes: number): Date {
 // ============================================================================
 
 interface DueItem {
-  id: string;
+  id?: string;             // credential ID (for user_credentials)
   userId: string;
   serviceType: string;
   source: 'credential' | 'connection';
@@ -160,7 +160,7 @@ async function fetchDueCredentials(): Promise<DueItem[]> {
           const interval = d.adaptive_interval_minutes || DEFAULT_POLL_INTERVALS[c.service_type] || 30;
 
           items.push({
-            id: c.id, userId: c.user_id, serviceType: c.service_type,
+            userId: c.user_id, serviceType: c.service_type,
             source: 'connection', intervalMinutes: interval,
           });
         }
@@ -182,7 +182,8 @@ async function enqueueAndScheduleNext(item: DueItem): Promise<boolean> {
   if (!queueName) return false;
 
   const queue = getQueue(queueName);
-  const jobId = `incremental-${item.id}-${Math.floor(Date.now() / 60000)}`;
+  const itemKey = item.source === 'credential' ? item.id! : `${item.userId}-${item.serviceType}`;
+  const jobId = `incremental-${itemKey}-${Math.floor(Date.now() / 60000)}`;
 
   try {
     const jobData: Record<string, any> = {
@@ -190,31 +191,37 @@ async function enqueueAndScheduleNext(item: DueItem): Promise<boolean> {
       jobType: 'incremental_sync', triggeredAt: new Date().toISOString(),
     };
     if (item.source === 'credential') jobData.credentialId = item.id;
-    if (item.source === 'connection') jobData.connectionId = item.id;
+    // Connections don't have an id — workers use userId to find the connection
 
-    await queue.add(`${item.serviceType}-sync-${item.id}`, jobData, {
+    await queue.add(`${item.serviceType}-sync-${itemKey}`, jobData, {
       jobId, priority: 3, removeOnComplete: true,
     });
 
-    // Update next_sync_at via direct SQL
-    const table = item.source === 'credential' ? 'user_credentials' : 'api_connections';
+    // Update next_sync_at
     const nextSyncAt = computeNextSyncAt(item.intervalMinutes);
-    await workerDb.setNextSyncAt(table, item.id, nextSyncAt);
+    if (item.source === 'credential') {
+      await workerDb.setNextSyncAt('user_credentials', item.id!, nextSyncAt);
+    } else {
+      await workerDb.setNextSyncAt('api_connections', item.userId, nextSyncAt, item.serviceType);
+    }
 
     workerLogger.info({
-      id: item.id, service: item.serviceType, interval: item.intervalMinutes,
+      key: itemKey, service: item.serviceType, interval: item.intervalMinutes,
       nextSync: nextSyncAt.toISOString(), source: item.source,
     }, `📤 [SCHEDULER] Enqueued → next in ${item.intervalMinutes}min`);
 
     return true;
   } catch (err: any) {
     if (err.message?.includes('already exists')) {
-      const table = item.source === 'credential' ? 'user_credentials' : 'api_connections';
       const nextSyncAt = computeNextSyncAt(item.intervalMinutes);
-      await workerDb.setNextSyncAt(table, item.id, nextSyncAt);
+      if (item.source === 'credential') {
+        await workerDb.setNextSyncAt('user_credentials', item.id!, nextSyncAt);
+      } else {
+        await workerDb.setNextSyncAt('api_connections', item.userId, nextSyncAt, item.serviceType);
+      }
       return false;
     }
-    workerLogger.error({ error: err.message, id: item.id }, '❌ [SCHEDULER] Enqueue failed');
+    workerLogger.error({ error: err.message, key: itemKey }, '❌ [SCHEDULER] Enqueue failed');
     return false;
   }
 }
@@ -298,7 +305,7 @@ export async function initializeNextSyncTimestamps(): Promise<number> {
   try {
     const oauthServices = Array.from(OAUTH_POLLING_SERVICES);
     const { rows: conns } = await workerDb.query(
-      `SELECT id, service_type, data
+      `SELECT user_id, service_type, data
        FROM api_connections
        WHERE service_type = ANY($1)
          AND connection_status = 'connected'
@@ -315,7 +322,7 @@ export async function initializeNextSyncTimestamps(): Promise<number> {
       const spreadMs = Math.floor(Math.random() * 5 * 60 * 1000);
       const nextSyncAt = new Date(Date.now() + spreadMs);
 
-      await workerDb.setNextSyncAt('api_connections', c.id, nextSyncAt);
+      await workerDb.setNextSyncAt('api_connections', c.user_id, nextSyncAt, c.service_type);
       initialized++;
     }
   } catch (err: any) {
@@ -333,17 +340,30 @@ export async function initializeNextSyncTimestamps(): Promise<number> {
 // PUBLIC API: scheduleNextSync (v4.1: workerDb)
 // ============================================================================
 
+/**
+ * Called by workers after completing a sync to set the next schedule.
+ *
+ * For credentials: pass the credential ID.
+ * For connections: pass userId + serviceType (api_connections has no `id` column).
+ */
 export async function scheduleNextSync(
   source: 'credential' | 'connection',
-  id: string,
-  intervalMinutes: number
+  idOrUserId: string,
+  intervalMinutes: number,
+  serviceType?: string
 ): Promise<void> {
-  const table = source === 'credential' ? 'user_credentials' : 'api_connections';
   const nextSyncAt = computeNextSyncAt(intervalMinutes);
 
-  await workerDb.setNextSyncAt(table, id, nextSyncAt);
+  if (source === 'credential') {
+    await workerDb.setNextSyncAt('user_credentials', idOrUserId, nextSyncAt);
+  } else {
+    if (!serviceType) {
+      throw new Error('scheduleNextSync for connection requires serviceType');
+    }
+    await workerDb.setNextSyncAt('api_connections', idOrUserId, nextSyncAt, serviceType);
+  }
 
-  workerLogger.debug({ id, table, nextSyncAt: nextSyncAt.toISOString(), intervalMinutes },
+  workerLogger.debug({ idOrUserId, source, nextSyncAt: nextSyncAt.toISOString(), intervalMinutes, serviceType },
     `⏰ Scheduled next sync in ${intervalMinutes}min`);
 }
 

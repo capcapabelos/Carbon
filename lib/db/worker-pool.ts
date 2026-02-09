@@ -119,7 +119,7 @@ function getPool(): Pool {
  *   [credentialId]
  * );
  */
-async function query<T = any>(text: string, params?: any[]): Promise<QueryResult<T>> {
+async function query<T extends Record<string, any> = any>(text: string, params?: any[]): Promise<QueryResult<T>> {
   const p = getPool();
   const start = Date.now();
 
@@ -198,17 +198,32 @@ async function updateCredentialMetadata(
 
 /**
  * Set next_sync_at for scheduler v4.
- * Replaces: scheduleNextSync() UPDATE
+ *
+ * For user_credentials: uses `id` column (single PK).
+ * For api_connections: uses `(user_id, service_type)` composite key (no `id` column).
  */
 async function setNextSyncAt(
   table: 'user_credentials' | 'api_connections',
-  id: string,
-  nextSyncAt: Date
+  idOrUserId: string,
+  nextSyncAt: Date,
+  serviceType?: string
 ): Promise<void> {
-  await query(
-    `UPDATE ${table} SET next_sync_at = $1, updated_at = NOW() WHERE id = $2`,
-    [nextSyncAt.toISOString(), id]
-  );
+  if (table === 'user_credentials') {
+    await query(
+      `UPDATE user_credentials SET next_sync_at = $1, updated_at = NOW() WHERE id = $2`,
+      [nextSyncAt.toISOString(), idOrUserId]
+    );
+  } else {
+    // api_connections has no `id` — keyed by (user_id, service_type)
+    if (!serviceType) {
+      throw new Error('setNextSyncAt for api_connections requires serviceType');
+    }
+    await query(
+      `UPDATE api_connections SET next_sync_at = $1, updated_at = NOW()
+       WHERE user_id = $2 AND service_type = $3 AND connection_status = 'connected'`,
+      [nextSyncAt.toISOString(), idOrUserId, serviceType]
+    );
+  }
 }
 
 /**
@@ -378,8 +393,8 @@ async function getApiConnection(
   userId: string, serviceType: string
 ): Promise<Record<string, any> | null> {
   const { rows } = await query(
-    `SELECT id, access_token, refresh_token, expires_at, workspace_id,
-            workspace_name, data, connection_status
+    `SELECT user_id, service_type, access_token, refresh_token, expires_at,
+            workspace_id, workspace_name, data, connection_status, integration_id
      FROM api_connections
      WHERE user_id = $1 AND service_type = $2 AND connection_status = 'connected'`,
     [userId, serviceType]
@@ -447,10 +462,10 @@ async function getDueCredentials(limit: number): Promise<Array<{
  * Get due api_connections for scheduler tick.
  */
 async function getDueConnections(limit: number): Promise<Array<{
-  id: string; user_id: string; service_type: string;
+  user_id: string; service_type: string;
 }>> {
   const { rows } = await query(
-    `SELECT id, user_id, service_type
+    `SELECT user_id, service_type
      FROM api_connections
      WHERE next_sync_at <= NOW() AND next_sync_at IS NOT NULL
        AND connection_status = 'connected'
