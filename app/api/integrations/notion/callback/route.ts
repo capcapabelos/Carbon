@@ -1,15 +1,43 @@
 // app/api/integrations/notion/callback/route.ts
+/**
+ * Notion OAuth Callback v2.1
+ *
+ * FIX: Redirect to /dashboard/integraciones (not /dashboard/settings)
+ *      with ?status=success&service=notion (same pattern as Box)
+ */
 
 import { NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que tu cliente de DB esté bien exportado
+import supabaseAdmin from '@/lib/db/client';
+import { Queue } from 'bullmq';
+import { getRedisConnection } from '@/lib/queues/redis';
 
-// 🚩 CLAVE: Usa SIEMPRE la misma variable
 const REDIRECT_URI_NOTION_CALLBACK = process.env.NEXT_PUBLIC_NOTION_REDIRECT_URI;
 
 if (!REDIRECT_URI_NOTION_CALLBACK) {
-  throw new Error(
-    'Missing NEXT_PUBLIC_NOTION_REDIRECT_URI environment variable. It is required for the Notion OAuth callback.'
-  );
+  throw new Error('Missing NEXT_PUBLIC_NOTION_REDIRECT_URI environment variable.');
+}
+
+/** Where to redirect after OAuth — must match where IntegracionesClient lives */
+const DASHBOARD_PATH = '/dashboard/integraciones';
+
+async function dispatchDiscoveryJob(userId: string): Promise<void> {
+  try {
+    const queue = new Queue('notion-polling', {
+      connection: getRedisConnection(),
+      defaultJobOptions: {
+        removeOnComplete: 50, removeOnFail: 20,
+        attempts: 3, backoff: { type: 'exponential', delay: 5000 },
+      },
+    });
+    await queue.add(`notion-discovery-${userId}`, {
+      userId, jobType: 'discovery', serviceType: 'notion',
+      triggeredAt: new Date().toISOString(),
+    }, { jobId: `notion-discovery-${userId}-${Date.now()}`, priority: 1 });
+    console.log(`[Notion Callback] 📤 Discovery job dispatched for ${userId}`);
+    await queue.close();
+  } catch (err: any) {
+    console.warn(`[Notion Callback] Failed to dispatch discovery:`, err.message);
+  }
 }
 
 export async function GET(request: Request) {
@@ -25,37 +53,36 @@ export async function GET(request: Request) {
     const CLIENT_ID = process.env.NEXT_PUBLIC_NOTION_CLIENT_ID;
     const CLIENT_SECRET = process.env.NOTION_CLIENT_SECRET;
 
-    console.log('DEBUG: CLIENT_ID:', CLIENT_ID ? 'OK' : 'MISSING');
-    console.log('DEBUG: CLIENT_SECRET:', CLIENT_SECRET ? 'OK' : 'MISSING');
-    console.log('DEBUG: REDIRECT_URI used for token exchange:', REDIRECT_URI_NOTION_CALLBACK);
-
     if (!CLIENT_ID || !CLIENT_SECRET) {
       throw new Error('Missing Notion client credentials.');
     }
 
+    const dashboardUrl = new URL(DASHBOARD_PATH, request.url);
+
+    // ── Handle OAuth error ──
     if (errorFromNotion) {
-      console.error('Notion OAuth error:', errorFromNotion, errorDescription);
+      console.error('[Notion Callback] OAuth error:', errorFromNotion, errorDescription);
       if (userId) {
-        await supabaseAdmin.from('api_connections').upsert(
-          {
-            user_id: userId,
-            service_type: 'notion',
-            connection_status: 'error',
-            error: `OAuth error: ${errorDescription || errorFromNotion}`,
-            updated_at: new Date().toISOString(),
-            created_at: new Date().toISOString(),
-          },
-          { onConflict: 'user_id,service_type' }
-        );
+        await supabaseAdmin.from('api_connections').upsert({
+          user_id: userId, service_type: 'notion', connection_status: 'error',
+          error: `OAuth error: ${errorDescription || errorFromNotion}`,
+          updated_at: new Date().toISOString(), created_at: new Date().toISOString(),
+        }, { onConflict: 'user_id,service_type' });
       }
-      return NextResponse.redirect(new URL(`/dashboard/settings?status=error&tab=connections&message=${encodeURIComponent(`Notion OAuth error: ${errorDescription || errorFromNotion}`)}`, request.url));
+      dashboardUrl.searchParams.set('status', 'error');
+      dashboardUrl.searchParams.set('service', 'notion');
+      dashboardUrl.searchParams.set('error', errorDescription || errorFromNotion);
+      return NextResponse.redirect(dashboardUrl);
     }
 
     if (!code || !userId) {
-      console.error('Missing code or state in callback.');
-      return NextResponse.redirect(new URL('/dashboard/settings?error=invalid_request&tab=connections', request.url));
+      console.error('[Notion Callback] Missing code or state.');
+      dashboardUrl.searchParams.set('status', 'error');
+      dashboardUrl.searchParams.set('error', 'missing_auth_data');
+      return NextResponse.redirect(dashboardUrl);
     }
 
+    // ── Token exchange ──
     const response = await fetch('https://api.notion.com/v1/oauth/token', {
       method: 'POST',
       headers: {
@@ -63,9 +90,8 @@ export async function GET(request: Request) {
         Authorization: `Basic ${Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64')}`,
       },
       body: JSON.stringify({
-        grant_type: 'authorization_code',
-        code,
-        redirect_uri: REDIRECT_URI_NOTION_CALLBACK, // 🚩 Usa SIEMPRE la misma
+        grant_type: 'authorization_code', code,
+        redirect_uri: REDIRECT_URI_NOTION_CALLBACK,
       }),
     });
 
@@ -73,85 +99,60 @@ export async function GET(request: Request) {
 
     if (!response.ok) {
       const apiError = data.error_description || data.error || 'Unknown Notion API error';
-      console.error('Token exchange failed:', apiError);
+      console.error('[Notion Callback] Token exchange failed:', apiError);
       if (userId) {
-        await supabaseAdmin.from('api_connections').upsert(
-          {
-            user_id: userId,
-            service_type: 'notion',
-            connection_status: 'error',
-            error: `Token exchange failed: ${apiError}`,
-            updated_at: new Date().toISOString(),
-            created_at: new Date().toISOString(),
-          },
-          { onConflict: 'user_id,service_type' }
-        );
+        await supabaseAdmin.from('api_connections').upsert({
+          user_id: userId, service_type: 'notion', connection_status: 'error',
+          error: `Token exchange failed: ${apiError}`,
+          updated_at: new Date().toISOString(), created_at: new Date().toISOString(),
+        }, { onConflict: 'user_id,service_type' });
       }
-      return NextResponse.redirect(new URL(`/dashboard/settings?status=error&tab=connections&message=${encodeURIComponent(`Notion connection failed: ${apiError}`)}`, request.url));
+      dashboardUrl.searchParams.set('status', 'error');
+      dashboardUrl.searchParams.set('service', 'notion');
+      dashboardUrl.searchParams.set('error', apiError);
+      return NextResponse.redirect(dashboardUrl);
     }
 
     const { access_token, workspace_id, workspace_name, bot_id } = data;
 
-    console.log('DEBUG: Access Token:', !!access_token);
-    console.log('Workspace:', workspace_id, workspace_name);
+    // ── Save connection ──
+    await supabaseAdmin.from('api_connections').upsert({
+      user_id: userId, service_type: 'notion', connection_status: 'connected',
+      access_token, refresh_token: null, expires_at: null,
+      workspace_id, workspace_name, bot_id,
+      data: { discovery_status: 'pending', connected_at: new Date().toISOString() },
+      updated_at: new Date().toISOString(), created_at: new Date().toISOString(),
+    }, { onConflict: 'user_id,service_type' });
 
-    await supabaseAdmin.from('api_connections').upsert(
-      {
-        user_id: userId,
-        service_type: 'notion',
-        connection_status: 'connected',
-        access_token,
-        refresh_token: null,
-        expires_at: null,
-        workspace_id,
-        workspace_name,
-        bot_id,
-        updated_at: new Date().toISOString(),
-        created_at: new Date().toISOString(),
-      },
-      { onConflict: 'user_id,service_type' }
-    );
+    console.log(`[Notion Callback] ✅ Connected: ${workspace_name} (${workspace_id})`);
 
-    console.log('✅ Notion connection saved successfully.');
+    // ── Dispatch discovery ──
+    await dispatchDiscoveryJob(userId);
 
-    return NextResponse.redirect(
-      new URL(`/dashboard/settings?status=success&tab=connections&message=${encodeURIComponent(`Notion connected successfully for ${workspace_name}!`)}`, request.url)
-    );
+    // ── Redirect to integraciones (same pattern as Box) ──
+    dashboardUrl.searchParams.set('status', 'success');
+    dashboardUrl.searchParams.set('service', 'notion');
+    return NextResponse.redirect(dashboardUrl);
 
   } catch (error) {
-    console.error('Unexpected error in Notion callback:', error);
+    console.error('[Notion Callback] Unexpected error:', error);
     const errorMessage = error instanceof Error ? error.message : 'unknown_error';
     if (userId) {
       try {
-        await supabaseAdmin.from('api_connections').upsert(
-          {
-            user_id: userId,
-            service_type: 'notion',
-            connection_status: 'error',
-            error: errorMessage,
-            updated_at: new Date().toISOString(),
-            created_at: new Date().toISOString(),
-          },
-          { onConflict: 'user_id,service_type' }
-        );
-      } catch (dbError) {
-        console.error('DB error while saving general error:', dbError);
-      }
+        await supabaseAdmin.from('api_connections').upsert({
+          user_id: userId, service_type: 'notion', connection_status: 'error',
+          error: errorMessage, updated_at: new Date().toISOString(), created_at: new Date().toISOString(),
+        }, { onConflict: 'user_id,service_type' });
+      } catch { /**/ }
     }
-    return NextResponse.redirect(
-      new URL(`/dashboard/settings?status=error&tab=connections&message=${encodeURIComponent(`Unexpected error: ${errorMessage}`)}`, request.url)
-    );
+    const dashboardUrl = new URL(DASHBOARD_PATH, request.url);
+    dashboardUrl.searchParams.set('status', 'error');
+    dashboardUrl.searchParams.set('service', 'notion');
+    dashboardUrl.searchParams.set('error', errorMessage);
+    return NextResponse.redirect(dashboardUrl);
   }
 }
 
-export async function POST() {
-  return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
-}
-
-export async function PUT() {
-  return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
-}
-
-export async function DELETE() {
-  return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
-}
+export async function POST() { return NextResponse.json({ message: 'Method not allowed' }, { status: 405 }); }
+export async function PUT() { return NextResponse.json({ message: 'Method not allowed' }, { status: 405 }); }
+export async function DELETE() { return NextResponse.json({ message: 'Method not allowed' }, { status: 405 }); }

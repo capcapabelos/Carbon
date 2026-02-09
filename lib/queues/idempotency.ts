@@ -1,528 +1,258 @@
 /// lib/queues/idempotency.ts
 /**
  * Idempotency utilities for webhook AND polling processing - OPTIMIZED FOR UPSTASH
- * Ensures duplicate events don't produce duplicate records or side effects
  * 
+ * v2.2: Added Drive + Notion idempotency generators for OAuth content services
  * v2.1: Added Cloud API services (Cloudflare, HubSpot, Figma)
- * v2.0: Added polling workers (databases, storage, etc.)
+ * v2.0: Added polling workers (databases, storage)
  */
 
 import crypto from 'crypto';
 import { getRedisConnection } from './redis';
 import { queueLogger } from '@/lib/logger';
 
-/**
- * Default TTL for idempotency keys (24 hours)
- */
-const DEFAULT_IDEMPOTENCY_TTL = 24 * 60 * 60; // seconds
-
-/**
- * Idempotency key prefix
- */
+const DEFAULT_IDEMPOTENCY_TTL = 24 * 60 * 60;
 const IDEMPOTENCY_PREFIX = 'idempotency:';
 
 /**
  * All supported integration types
+ * v2.2: Added 'drive'
  */
 export type IntegrationIdempotencyType = 
   // Webhooks
-  | 'shopify' 
-  | 'slack' 
-  | 'gmail' 
-  | 'outlook' 
-  | 'meta'
+  | 'shopify' | 'slack' | 'gmail' | 'outlook' | 'meta'
   // Polling - Databases
-  | 'oracle'
-  | 'mysql'
-  | 'postgresql'
-  | 'supabase'
-  | 'sqlserver'
-  | 'dynamodb'
-  | 'mongodb'
-  | 'redis'
+  | 'oracle' | 'mysql' | 'postgresql' | 'supabase' | 'sqlserver' | 'dynamodb' | 'mongodb' | 'redis'
   // Polling - Storage
-  | 'box'
-  | 'dropbox'
-  | 'onedrive'
-  | 's3'
+  | 'box' | 'dropbox' | 'onedrive' | 's3'
   // Cloud API Services
-  | 'cloudflare'
-  | 'hubspot'
-  | 'figma'
+  | 'cloudflare' | 'hubspot' | 'figma'
+  // OAuth Content Services (v2.2)
+  | 'notion' | 'drive'
   // Polling - Other
-  | 'notion'
-  | 'airtable'
-  | 'github'
-  | 'jira';
+  | 'airtable' | 'github' | 'jira';
 
-/**
- * Generate idempotency key from webhook/polling data
- */
+// ============================================================================
+// CORE FUNCTIONS (unchanged)
+// ============================================================================
+
 export const generateIdempotencyKey = (
   integration: IntegrationIdempotencyType,
   eventType: string,
   eventId: string,
   additionalData?: Record<string, any>
 ): string => {
-  const data = {
-    integration,
-    eventType,
-    eventId,
-    ...additionalData,
-  };
-
-  const hash = crypto
-    .createHash('sha256')
-    .update(JSON.stringify(data))
-    .digest('hex')
-    .substring(0, 16); // Shorter hash to save memory
-
+  const data = { integration, eventType, eventId, ...additionalData };
+  const hash = crypto.createHash('sha256').update(JSON.stringify(data)).digest('hex').substring(0, 16);
   return `${IDEMPOTENCY_PREFIX}${integration}:${eventType}:${hash}`;
 };
 
-/**
- * Check if an event has already been processed (idempotency check)
- */
-export const isDuplicateEvent = async (
-  idempotencyKey: string
-): Promise<boolean> => {
+export const isDuplicateEvent = async (idempotencyKey: string): Promise<boolean> => {
   try {
     const redis = getRedisConnection();
     const exists = await redis.exists(idempotencyKey);
-    
-    if (exists) {
-      queueLogger.debug({ idempotencyKey }, 'Duplicate event detected');
-    }
-    
+    if (exists) queueLogger.debug({ idempotencyKey }, 'Duplicate event detected');
     return exists === 1;
   } catch (error: any) {
-    if (!error.message?.includes('max requests limit')) {
-      queueLogger.error({ error: error.message, idempotencyKey }, 'Error checking idempotency');
-    }
+    if (!error.message?.includes('max requests limit')) queueLogger.error({ error: error.message, idempotencyKey }, 'Error checking idempotency');
     return false;
   }
 };
 
-/**
- * Mark an event as processed (store idempotency key)
- */
-export const markEventProcessed = async (
-  idempotencyKey: string,
-  ttl: number = DEFAULT_IDEMPOTENCY_TTL,
-  metadata?: Record<string, any>
-): Promise<boolean> => {
+export const markEventProcessed = async (idempotencyKey: string, ttl: number = DEFAULT_IDEMPOTENCY_TTL, metadata?: Record<string, any>): Promise<boolean> => {
   try {
     const redis = getRedisConnection();
-    
-    const value = JSON.stringify({
-      t: Date.now(),
-      ...metadata,
-    });
-
+    const value = JSON.stringify({ t: Date.now(), ...metadata });
     const result = await redis.set(idempotencyKey, value, 'EX', ttl, 'NX');
-    
     return result === 'OK';
   } catch (error: any) {
-    if (!error.message?.includes('max requests limit')) {
-      queueLogger.error({ error: error.message, idempotencyKey }, 'Error marking event as processed');
-    }
+    if (!error.message?.includes('max requests limit')) queueLogger.error({ error: error.message, idempotencyKey }, 'Error marking event as processed');
     return false;
   }
 };
 
-/**
- * Get idempotency record details
- */
-export const getIdempotencyRecord = async (
-  idempotencyKey: string
-): Promise<Record<string, any> | null> => {
+export const getIdempotencyRecord = async (idempotencyKey: string): Promise<Record<string, any> | null> => {
   try {
     const redis = getRedisConnection();
     const value = await redis.get(idempotencyKey);
-    
-    if (!value) {
-      return null;
-    }
-
+    if (!value) return null;
     return JSON.parse(value);
   } catch (error: any) {
-    if (!error.message?.includes('max requests limit')) {
-      queueLogger.error({ error: error.message, idempotencyKey }, 'Error getting idempotency record');
-    }
+    if (!error.message?.includes('max requests limit')) queueLogger.error({ error: error.message, idempotencyKey }, 'Error getting idempotency record');
     return null;
   }
 };
 
-/**
- * Delete idempotency key (for reprocessing)
- */
-export const deleteIdempotencyKey = async (
-  idempotencyKey: string
-): Promise<boolean> => {
+export const deleteIdempotencyKey = async (idempotencyKey: string): Promise<boolean> => {
   try {
     const redis = getRedisConnection();
     const result = await redis.del(idempotencyKey);
     return result > 0;
   } catch (error: any) {
-    if (!error.message?.includes('max requests limit')) {
-      queueLogger.error({ error: error.message, idempotencyKey }, 'Error deleting idempotency key');
-    }
+    if (!error.message?.includes('max requests limit')) queueLogger.error({ error: error.message, idempotencyKey }, 'Error deleting idempotency key');
     return false;
   }
 };
 
-/**
- * Atomic operation: Check and mark event as processed in one operation
- * 🔧 OPTIMIZED: Single Redis command instead of two
- */
 export const checkAndMarkProcessed = async (
-  idempotencyKey: string,
-  ttl: number = DEFAULT_IDEMPOTENCY_TTL,
-  metadata?: Record<string, any>
+  idempotencyKey: string, ttl: number = DEFAULT_IDEMPOTENCY_TTL, metadata?: Record<string, any>
 ): Promise<{ isDuplicate: boolean; marked: boolean }> => {
   try {
     const redis = getRedisConnection();
     const isDevelopment = process.env.NODE_ENV === 'development';
     const bypassIdempotency = process.env.BYPASS_IDEMPOTENCY === 'true';
-
-    const value = JSON.stringify({
-      t: Date.now(),
-      ...metadata,
-    });
-
+    const value = JSON.stringify({ t: Date.now(), ...metadata });
     const result = await redis.set(idempotencyKey, value, 'EX', ttl, 'NX');
-    
-    if (result === 'OK') {
-      return { isDuplicate: false, marked: true };
-    } else {
-      if (isDevelopment && bypassIdempotency) {
-        queueLogger.warn({ idempotencyKey }, '⚠️ DUPLICATE BYPASSED (Dev Mode)');
-        return { isDuplicate: false, marked: false };
-      }
-
-      queueLogger.debug({ idempotencyKey }, 'Duplicate event detected');
-      return { isDuplicate: true, marked: false };
+    if (result === 'OK') return { isDuplicate: false, marked: true };
+    if (isDevelopment && bypassIdempotency) {
+      queueLogger.warn({ idempotencyKey }, '⚠️ DUPLICATE BYPASSED (Dev Mode)');
+      return { isDuplicate: false, marked: false };
     }
+    queueLogger.debug({ idempotencyKey }, 'Duplicate event detected');
+    return { isDuplicate: true, marked: false };
   } catch (error: any) {
-    if (!error.message?.includes('max requests limit')) {
-      queueLogger.error({ error: error.message, idempotencyKey }, 'Error in checkAndMarkProcessed');
-    }
+    if (!error.message?.includes('max requests limit')) queueLogger.error({ error: error.message, idempotencyKey }, 'Error in checkAndMarkProcessed');
     return { isDuplicate: false, marked: false };
   }
 };
 
 // ============================================================================
-// WEBHOOK IDEMPOTENCY GENERATORS (existing)
+// WEBHOOK IDEMPOTENCY GENERATORS (unchanged)
 // ============================================================================
 
-export const generateShopifyIdempotencyKey = (
-  topic: string,
-  shopDomain: string,
-  webhookId: string | number,
-  timestamp?: string
-): string => {
-  return generateIdempotencyKey('shopify', topic, String(webhookId), {
-    shopDomain,
-    timestamp,
-  });
-};
+export const generateShopifyIdempotencyKey = (topic: string, shopDomain: string, webhookId: string | number, timestamp?: string): string =>
+  generateIdempotencyKey('shopify', topic, String(webhookId), { shopDomain, timestamp });
 
-export const generateSlackIdempotencyKey = (
-  eventType: string,
-  eventId: string,
-  teamId: string,
-  eventTimestamp?: string
-): string => {
-  return generateIdempotencyKey('slack', eventType, eventId, {
-    teamId,
-    eventTimestamp,
-  });
-};
+export const generateSlackIdempotencyKey = (eventType: string, eventId: string, teamId: string, eventTimestamp?: string): string =>
+  generateIdempotencyKey('slack', eventType, eventId, { teamId, eventTimestamp });
 
-export const generateGmailIdempotencyKey = (
-  emailAddress: string,
-  historyId: string,
-  messageId?: string,
-  timestamp?: string
-): string => {
+export const generateGmailIdempotencyKey = (emailAddress: string, historyId: string, messageId?: string, timestamp?: string): string => {
   const eventType = messageId ? 'message' : 'history';
-  const eventId = messageId || historyId;
-  
-  return generateIdempotencyKey('gmail', eventType, eventId, {
-    emailAddress,
-    historyId,
-    timestamp,
-  });
+  return generateIdempotencyKey('gmail', eventType, messageId || historyId, { emailAddress, historyId, timestamp });
 };
 
-export const generateOutlookIdempotencyKey = (
-  userId: string,
-  resourceId: string,
-  changeType: string,
-  timestamp?: string
-): string => {
-  return generateIdempotencyKey('outlook', changeType, resourceId, {
-    userId,
-    timestamp,
-  });
-};
+export const generateOutlookIdempotencyKey = (userId: string, resourceId: string, changeType: string, timestamp?: string): string =>
+  generateIdempotencyKey('outlook', changeType, resourceId, { userId, timestamp });
 
-export const generateMetaIdempotencyKey = (
-  pageId: string,
-  eventType: string,
-  eventId: string,
-  timestamp?: string
-): string => {
-  const eventIdFinal = eventId || `${timestamp || Date.now()}`;
-  
-  return generateIdempotencyKey('meta', eventType, eventIdFinal, {
-    pageId,
-    timestamp,
-  });
-};
+export const generateMetaIdempotencyKey = (pageId: string, eventType: string, eventId: string, timestamp?: string): string =>
+  generateIdempotencyKey('meta', eventType, eventId || `${timestamp || Date.now()}`, { pageId, timestamp });
 
 // ============================================================================
-// DATABASE POLLING IDEMPOTENCY GENERATORS (existing)
+// DATABASE POLLING IDEMPOTENCY GENERATORS (unchanged)
 // ============================================================================
 
-/**
- * Generate idempotency key for database row polling
- */
 export const generateDatabasePollingIdempotencyKey = (
   dbType: 'oracle' | 'mysql' | 'postgresql' | 'supabase' | 'sqlserver' | 'dynamodb' | 'mongodb',
-  connectionId: string,
-  tableName: string,
-  rowId: string,
-  lastModified?: string
-): string => {
-  return generateIdempotencyKey(dbType, `row:${tableName}`, rowId, {
-    connectionId,
-    lastModified,
-  });
-};
+  connectionId: string, tableName: string, rowId: string, lastModified?: string
+): string => generateIdempotencyKey(dbType, `row:${tableName}`, rowId, { connectionId, lastModified });
 
-export const generateOracleIdempotencyKey = (
-  connectionId: string,
-  tableName: string,
-  rowId: string,
-  rowVersion?: string
-): string => {
-  return generateDatabasePollingIdempotencyKey('oracle', connectionId, tableName, rowId, rowVersion);
-};
-
-export const generateMySQLIdempotencyKey = (
-  connectionId: string,
-  tableName: string,
-  rowId: string,
-  updatedAt?: string
-): string => {
-  return generateDatabasePollingIdempotencyKey('mysql', connectionId, tableName, rowId, updatedAt);
-};
-
-export const generatePostgreSQLIdempotencyKey = (
-  connectionId: string,
-  tableName: string,
-  rowId: string,
-  updatedAt?: string
-): string => {
-  return generateDatabasePollingIdempotencyKey('postgresql', connectionId, tableName, rowId, updatedAt);
-};
-
-export const generateSupabaseIdempotencyKey = (
-  connectionId: string,
-  tableName: string,
-  rowId: string,
-  updatedAt?: string
-): string => {
-  return generateDatabasePollingIdempotencyKey('supabase', connectionId, tableName, rowId, updatedAt);
-};
-
-export const generateDynamoDBIdempotencyKey = (
-  connectionId: string,
-  tableName: string,
-  itemKey: string,
-  version?: string
-): string => {
-  return generateDatabasePollingIdempotencyKey('dynamodb', connectionId, tableName, itemKey, version);
-};
+export const generateOracleIdempotencyKey = (connectionId: string, tableName: string, rowId: string, rowVersion?: string) =>
+  generateDatabasePollingIdempotencyKey('oracle', connectionId, tableName, rowId, rowVersion);
+export const generateMySQLIdempotencyKey = (connectionId: string, tableName: string, rowId: string, updatedAt?: string) =>
+  generateDatabasePollingIdempotencyKey('mysql', connectionId, tableName, rowId, updatedAt);
+export const generatePostgreSQLIdempotencyKey = (connectionId: string, tableName: string, rowId: string, updatedAt?: string) =>
+  generateDatabasePollingIdempotencyKey('postgresql', connectionId, tableName, rowId, updatedAt);
+export const generateSupabaseIdempotencyKey = (connectionId: string, tableName: string, rowId: string, updatedAt?: string) =>
+  generateDatabasePollingIdempotencyKey('supabase', connectionId, tableName, rowId, updatedAt);
+export const generateDynamoDBIdempotencyKey = (connectionId: string, tableName: string, itemKey: string, version?: string) =>
+  generateDatabasePollingIdempotencyKey('dynamodb', connectionId, tableName, itemKey, version);
 
 // ============================================================================
-// STORAGE POLLING IDEMPOTENCY GENERATORS (existing)
+// STORAGE POLLING IDEMPOTENCY GENERATORS (unchanged)
 // ============================================================================
 
 export const generateStoragePollingIdempotencyKey = (
   storageType: 'box' | 'dropbox' | 'onedrive' | 's3',
-  connectionId: string,
-  fileId: string,
-  modifiedAt?: string
-): string => {
-  return generateIdempotencyKey(storageType, 'file', fileId, {
-    connectionId,
-    modifiedAt,
-  });
-};
+  connectionId: string, fileId: string, modifiedAt?: string
+): string => generateIdempotencyKey(storageType, 'file', fileId, { connectionId, modifiedAt });
 
-export const generateBoxIdempotencyKey = (
-  connectionId: string,
-  fileId: string,
-  modifiedAt?: string
-): string => {
-  return generateStoragePollingIdempotencyKey('box', connectionId, fileId, modifiedAt);
-};
+export const generateBoxIdempotencyKey = (connectionId: string, fileId: string, modifiedAt?: string) =>
+  generateStoragePollingIdempotencyKey('box', connectionId, fileId, modifiedAt);
 
 // ============================================================================
-// CLOUD API SERVICE IDEMPOTENCY GENERATORS (new v2.1)
+// CLOUD API SERVICE IDEMPOTENCY GENERATORS (v2.1)
 // ============================================================================
 
-/**
- * Generate idempotency key for cloud API service resource extraction.
- * These services extract resource documents (not individual rows/files),
- * so idempotency is keyed on credentialId + resourceKey + syncTimestamp.
- * 
- * TTL should be shorter (1 hour) since syncs happen at adaptive intervals
- * and we WANT re-extraction to happen on schedule.
- */
 export const CLOUD_API_IDEMPOTENCY_TTL = 60 * 60; // 1 hour
 
-/**
- * Generate idempotency key for Cloudflare resource extraction
- */
-export const generateCloudflareIdempotencyKey = (
-  credentialId: string,
-  resourceKey: string,
-  jobType: string,
-  syncTimestamp?: string
-): string => {
-  return generateIdempotencyKey('cloudflare', `${jobType}:${resourceKey}`, credentialId, {
-    syncTimestamp,
-  });
-};
-
-/**
- * Generate idempotency key for HubSpot resource extraction
- */
-export const generateHubSpotIdempotencyKey = (
-  credentialId: string,
-  resourceKey: string,
-  jobType: string,
-  syncTimestamp?: string
-): string => {
-  return generateIdempotencyKey('hubspot', `${jobType}:${resourceKey}`, credentialId, {
-    syncTimestamp,
-  });
-};
-
-/**
- * Generate idempotency key for Figma resource extraction
- */
-export const generateFigmaIdempotencyKey = (
-  credentialId: string,
-  resourceKey: string,
-  jobType: string,
-  syncTimestamp?: string
-): string => {
-  return generateIdempotencyKey('figma', `${jobType}:${resourceKey}`, credentialId, {
-    syncTimestamp,
-  });
-};
+export const generateCloudflareIdempotencyKey = (credentialId: string, resourceKey: string, jobType: string, syncTimestamp?: string) =>
+  generateIdempotencyKey('cloudflare', `${jobType}:${resourceKey}`, credentialId, { syncTimestamp });
+export const generateHubSpotIdempotencyKey = (credentialId: string, resourceKey: string, jobType: string, syncTimestamp?: string) =>
+  generateIdempotencyKey('hubspot', `${jobType}:${resourceKey}`, credentialId, { syncTimestamp });
+export const generateFigmaIdempotencyKey = (credentialId: string, resourceKey: string, jobType: string, syncTimestamp?: string) =>
+  generateIdempotencyKey('figma', `${jobType}:${resourceKey}`, credentialId, { syncTimestamp });
 
 // ============================================================================
-// BATCH OPERATIONS
+// OAUTH CONTENT SERVICE IDEMPOTENCY GENERATORS (v2.2)
 // ============================================================================
 
 /**
- * Batch check for duplicate events using pipeline
- * 🔧 OPTIMIZED: Uses pipeline for efficiency
+ * TTL for OAuth content services: 2 hours.
+ * Longer than cloud API (1hr) because content changes less frequently,
+ * but shorter than default (24hr) because incremental syncs happen often.
  */
-export const checkBatchDuplicates = async (
-  idempotencyKeys: string[]
-): Promise<Record<string, boolean>> => {
-  if (idempotencyKeys.length === 0) {
-    return {};
-  }
+export const OAUTH_CONTENT_IDEMPOTENCY_TTL = 2 * 60 * 60;
 
+/**
+ * Generate idempotency key for Notion page extraction.
+ * Keyed on userId + pageId + lastEditedTime so re-extraction only happens on actual changes.
+ */
+export const generateNotionIdempotencyKey = (
+  userId: string, pageId: string, jobType: string, lastEditedTime?: string
+): string => generateIdempotencyKey('notion', `${jobType}:page`, pageId, { userId, lastEditedTime });
+
+/**
+ * Generate idempotency key for Drive file extraction.
+ * Keyed on userId + fileId + modifiedTime so re-extraction only happens on actual changes.
+ */
+export const generateDriveIdempotencyKey = (
+  userId: string, fileId: string, jobType: string, modifiedTime?: string
+): string => generateIdempotencyKey('drive', `${jobType}:file`, fileId, { userId, modifiedTime });
+
+// ============================================================================
+// BATCH OPERATIONS (unchanged)
+// ============================================================================
+
+export const checkBatchDuplicates = async (idempotencyKeys: string[]): Promise<Record<string, boolean>> => {
+  if (idempotencyKeys.length === 0) return {};
   try {
     const redis = getRedisConnection();
-    
     const pipeline = redis.pipeline();
     idempotencyKeys.forEach((key) => pipeline.exists(key));
-    
     const results = await pipeline.exec();
-    
     const duplicates: Record<string, boolean> = {};
-    idempotencyKeys.forEach((key, index) => {
-      duplicates[key] = results?.[index]?.[1] === 1;
-    });
-    
+    idempotencyKeys.forEach((key, index) => { duplicates[key] = results?.[index]?.[1] === 1; });
     return duplicates;
   } catch (error: any) {
-    if (!error.message?.includes('max requests limit')) {
-      queueLogger.error({ error: error.message }, 'Error checking batch duplicates');
-    }
-    return idempotencyKeys.reduce((acc, key) => {
-      acc[key] = false;
-      return acc;
-    }, {} as Record<string, boolean>);
+    if (!error.message?.includes('max requests limit')) queueLogger.error({ error: error.message }, 'Error checking batch duplicates');
+    return idempotencyKeys.reduce((acc, key) => { acc[key] = false; return acc; }, {} as Record<string, boolean>);
   }
 };
 
-/**
- * Batch mark events as processed
- * 🔧 OPTIMIZED: Uses pipeline for batch operations
- */
-export const markBatchProcessed = async (
-  idempotencyKeys: string[],
-  ttl: number = DEFAULT_IDEMPOTENCY_TTL
-): Promise<Record<string, boolean>> => {
-  if (idempotencyKeys.length === 0) {
-    return {};
-  }
-
+export const markBatchProcessed = async (idempotencyKeys: string[], ttl: number = DEFAULT_IDEMPOTENCY_TTL): Promise<Record<string, boolean>> => {
+  if (idempotencyKeys.length === 0) return {};
   try {
     const redis = getRedisConnection();
     const pipeline = redis.pipeline();
-    
     const value = JSON.stringify({ t: Date.now() });
-    
-    idempotencyKeys.forEach((key) => {
-      pipeline.set(key, value, 'EX', ttl, 'NX');
-    });
-    
+    idempotencyKeys.forEach((key) => { pipeline.set(key, value, 'EX', ttl, 'NX'); });
     const results = await pipeline.exec();
-    
     const marked: Record<string, boolean> = {};
-    idempotencyKeys.forEach((key, index) => {
-      marked[key] = results?.[index]?.[1] === 'OK';
-    });
-    
+    idempotencyKeys.forEach((key, index) => { marked[key] = results?.[index]?.[1] === 'OK'; });
     return marked;
   } catch (error: any) {
-    if (!error.message?.includes('max requests limit')) {
-      queueLogger.error({ error: error.message }, 'Error marking batch as processed');
-    }
-    return idempotencyKeys.reduce((acc, key) => {
-      acc[key] = false;
-      return acc;
-    }, {} as Record<string, boolean>);
+    if (!error.message?.includes('max requests limit')) queueLogger.error({ error: error.message }, 'Error marking batch as processed');
+    return idempotencyKeys.reduce((acc, key) => { acc[key] = false; return acc; }, {} as Record<string, boolean>);
   }
 };
 
-// ============================================================================
-// STATS (simplified)
-// ============================================================================
-
-/**
- * Get simple stats (only call manually when debugging)
- */
 export const getSimpleStats = async (): Promise<{ totalKeys: number } | null> => {
   try {
     const redis = getRedisConnection();
     const dbSize = await redis.dbsize();
     return { totalKeys: dbSize };
   } catch (error: any) {
-    if (!error.message?.includes('max requests limit')) {
-      queueLogger.error({ error: error.message }, 'Error getting simple stats');
-    }
+    if (!error.message?.includes('max requests limit')) queueLogger.error({ error: error.message }, 'Error getting simple stats');
     return null;
   }
 };

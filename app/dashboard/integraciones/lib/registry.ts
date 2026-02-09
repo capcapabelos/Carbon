@@ -174,7 +174,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     category: 'productivity',
     type: 'polling',
     credentialType: 'notionOAuth2Api',
-    connectPath: '/api/integrations/notion/auth',
+    connectPath: '/api/integrations/notion/connect',
   },
 
   // =========================================================================

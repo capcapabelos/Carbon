@@ -20,20 +20,28 @@ const CREDENTIAL_SERVICES = [
   'cloudflare', 'hubspot', 'figma',
 ];
 
-// Services that persist data_signals (polling workers OR inline ingestion)
+// Services that persist data_signals (polling workers, inline ingestion, OR cloud API workers)
 const SERVICES_WITH_DATA_SIGNALS = [
+  // Database polling
   'oracle', 'postgresql', 'mysql', 'supabase', 'sqlserver',
-  'box',  // ← Box persists via inline ingestion to data_signals
+  // Storage
+  'box',
+  // Cloud API services (v2.1)
+  'cloudflare', 'hubspot', 'figma',
 ];
 
 const ALL_SERVICES = [...OAUTH_SERVICES, ...CREDENTIAL_SERVICES];
 
+// Cloud API services use source_table like '{service}_*' and source_id like '{service}:{userId}:*'
+const CLOUD_API_SERVICES = new Set(['cloudflare', 'hubspot', 'figma', 'box']);
+
 /**
  * Deletes data_signals for a service/user.
  * 
- * Supports two patterns:
- * - DB services: source_id LIKE '{service}:{userId}:%'
- * - Box/cloud:   source_table LIKE 'box_%' AND source_id LIKE 'box:{userId}:%'
+ * Supports three patterns:
+ * - DB services:    source_id LIKE '{service}:{userId}:%'
+ * - Box:            source_table LIKE 'box_%'
+ * - Cloud API:      source_id LIKE '{service}:{userId}:%'
  */
 async function cleanupDataSignals(service: string, userId: string): Promise<number> {
   if (!SERVICES_WITH_DATA_SIGNALS.includes(service)) return 0;
@@ -41,23 +49,21 @@ async function cleanupDataSignals(service: string, userId: string): Promise<numb
   try {
     let signals: { id: string }[] | null = null;
 
-    if (service === 'box') {
-      // Box uses source_table like 'box___root_files__', 'box_documents', etc.
-      // and source_id like 'box:{userId}:file:{fileId}'
+    if (CLOUD_API_SERVICES.has(service)) {
+      // Cloud API + Box: source_id pattern is '{service}:{userId}:{resourceKey}'
       const { data } = await supabaseAdmin
         .from('data_signals')
         .select('id')
         .eq('user_id', userId)
-        .like('source_table', 'box_%');
+        .like('source_id', `${service}:${userId}:%`);
       signals = data;
     } else {
-      // DB services use source_id like '{service}:{userId}:{table}:{rowId}'
-      const sourcePattern = `${service}:${userId}:%`;
+      // DB services: source_id like '{service}:{userId}:{table}:{rowId}'
       const { data } = await supabaseAdmin
         .from('data_signals')
         .select('id')
         .eq('user_id', userId)
-        .like('source_id', sourcePattern);
+        .like('source_id', `${service}:${userId}:%`);
       signals = data;
     }
 
@@ -79,12 +85,9 @@ async function cleanupDataSignals(service: string, userId: string): Promise<numb
 
 /**
  * For Box: also clear the cached discovery/selection from api_connections.data
- * before deleting the connection row.
  */
 async function cleanupBoxMetadata(userId: string): Promise<void> {
   try {
-    // The row will be deleted anyway, but if we ever switch to soft-delete
-    // this ensures stale folder selections don't persist
     await supabaseAdmin
       .from('api_connections')
       .update({

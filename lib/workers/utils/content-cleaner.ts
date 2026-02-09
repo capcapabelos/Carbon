@@ -1,23 +1,29 @@
 // lib/workers/utils/content-cleaner.ts
 /**
- * Content Cleaner for Data Signals
+ * Content Cleaner for Data Signals — v2
  *
- * Problem: Adapters generate markdown (headers, bullets, bold, emoji)
- * which serialized to JSON becomes noisy escape sequences (\n, \n\n, **, #).
- * An LLM reading data_signals sees gibberish instead of concepts.
+ * GOAL: What gets stored in data_signals.raw_content should be
+ * something an LLM can read and extract actual business knowledge from.
+ * 
+ * This means: NO markdown formatting, NO empty fields, NO operational
+ * boilerplate, NO "Unknown" values, NO redundant labels.
  *
- * Solution: Convert structured markdown into dense, clean prose
- * that reads naturally — like a briefing document, not a README.
+ * BEFORE (what adapters generate — markdown for humans):
+ *   "# Cloudflare Account Overview\n\n**Account:** Unknown\n
+ *    **Account ID:** Unknown\n**Email:** Unknown\n
+ *    **Extracted At:** 2026-02-08T18:36:56.346Z\n\n
+ *    ## Accessible Resources (0/1)\n\n
+ *    ## Denied Resources (1)\n\n
+ *    - ❌ **Zones & Domains** — No permission\n\n
+ *    ## Infrastructure Summary\n\n
+ *    - **Domains/Zones:** 0\n- **Active Zones:** 0"
  *
- * BEFORE (stored in DB):
- *   "# Cloudflare Account Overview\n\n**Account:** Acme Corp\n**ID:** abc123\n\n
- *    ## Accessible Resources (3/5)\n\n- ✅ **DNS Records** — 42 items\n
- *    - ✅ **Page Rules** — 3 items\n- ❌ **Workers** (no permission)"
+ * AFTER (what we store — dense facts only):
+ *   "Cloudflare account: no accessible resources. Zones & Domains
+ *    denied (no permission). No domains or zones configured."
  *
- * AFTER:
- *   "Cloudflare Account Overview. Account: Acme Corp (ID: abc123).
- *    3 of 5 resource types accessible. DNS Records: 42 items.
- *    Page Rules: 3 items. Workers: denied (no permission)."
+ * PRINCIPLE: If a field has no value, don't mention it at all.
+ * If a section has nothing useful, skip it entirely.
  */
 
 // ============================================================================
@@ -25,92 +31,127 @@
 // ============================================================================
 
 /**
- * Convert markdown content to clean, dense LLM-readable prose.
- * Single pass through the content — no regex soup.
+ * Convert adapter markdown to clean LLM-readable text.
+ * Aggressively strips anything that doesn't carry semantic value.
  */
 export function cleanContentForLLM(markdown: string): string {
   if (!markdown || typeof markdown !== 'string') return '';
 
   let text = markdown;
 
-  // 1. Remove emoji clutter (✅ ❌ 🔍 📊 💡 📦 🧹 ☁️ etc.)
-  text = text.replace(/[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{FE00}-\u{FE0F}\u{1FA00}-\u{1FAFF}]/gu, '');
-  // Also remove common text emoji like ✅ ❌ which are in different unicode blocks
-  text = text.replace(/[✅❌⚠️💡📊📦🧹🔍🔄⏰💓⚡🧠🎯📥⚙️☁️🟣🟡]/g, '');
+  // ── PHASE 1: Remove visual noise ──
 
-  // 2. Convert markdown headers to sentence starts
-  //    "# Title\n" → "Title. "
-  //    "## Section\n" → "Section: "
-  text = text.replace(/^#{1,2}\s+(.+)$/gm, '$1.');
-  text = text.replace(/^#{3,6}\s+(.+)$/gm, '$1:');
+  // Remove all emoji
+  text = text.replace(/[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{FE00}-\u{FE0F}\u{1FA00}-\u{1FAFF}\u{200D}\u{FE0E}\u{FE0F}]/gu, '');
+  text = text.replace(/[✅❌⚠️💡📊📦🧹🔍🔄⏰💓⚡🧠🎯📥⚙️☁️🟣🟡🔒🌐⭐🏷️📁📄🗂️📋🔗💬🕐]/g, '');
 
-  // 3. Remove bold/italic markers
+  // Remove code fences and inline code
+  text = text.replace(/```[\s\S]*?```/g, '');
+  text = text.replace(/`([^`]+)`/g, '$1');
+
+  // Remove markdown links [text](url) → text
+  text = text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+
+  // Remove horizontal rules
+  text = text.replace(/^[-*_]{3,}$/gm, '');
+
+  // Remove "_(... and N more)_" truncation hints
+  text = text.replace(/_?\(?\.\.\.\s*and\s+\d+\s+more\)?_?/gi, '');
+
+  // ── PHASE 2: Remove empty/unknown values ──
+  // These are the biggest source of noise — fields the adapter wrote
+  // even though there was no actual data.
+
+  // Remove lines where value is "Unknown", empty, "N/A", "?", "none", or just whitespace
+  // Patterns: "**Field:** Unknown", "- **Field:** ?", "Field: N/A"
+  text = text.replace(/^.*?:\s*(?:Unknown|N\/A|n\/a|none|\?|—|-|)\s*$/gm, '');
+
+  // Remove lines that are just "**Field:**" with nothing after (empty value)
+  text = text.replace(/^.*?\*\*[^*]+\*\*:?\s*$/gm, '');
+
+  // Remove timestamp lines (Extracted At, ingested_at, etc.) — operational, not semantic
+  text = text.replace(/^.*?(?:Extracted At|Ingested At|Synced At|Last Sync|Last Updated):?\s*\d{4}-\d{2}-\d{2}.*$/gim, '');
+
+  // Remove "0 items" resource lines — if there's nothing, don't mention it
+  text = text.replace(/^.*?:\s*0\s*(?:items?|records?|entries|files?|zones?|rules?)?\s*$/gim, '');
+
+  // ── PHASE 3: Convert markdown structure to prose ──
+
+  // Remove bold/italic markers
   text = text.replace(/\*\*\*(.+?)\*\*\*/g, '$1');
   text = text.replace(/\*\*(.+?)\*\*/g, '$1');
   text = text.replace(/\*(.+?)\*/g, '$1');
   text = text.replace(/__(.+?)__/g, '$1');
-  text = text.replace(/_(.+?)_/g, '$1');
+  text = text.replace(/_([^_]+)_/g, '$1');
 
-  // 4. Convert bullet lists to inline comma-separated items
-  //    "- Item one\n- Item two\n- Item three" → "Item one; Item two; Item three."
-  text = convertBulletListsToInline(text);
+  // Convert headers: "# Title" → "Title."  "## Section" → "Section:"
+  text = text.replace(/^#{1,2}\s+(.+)$/gm, '$1.');
+  text = text.replace(/^#{3,6}\s+(.+)$/gm, '$1:');
 
-  // 5. Remove markdown link syntax [text](url) → text
-  text = text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+  // Convert bullet lists to semicolon-separated inline text
+  text = collapseBullets(text);
 
-  // 6. Remove code fences and inline code
-  text = text.replace(/```[\s\S]*?```/g, '');
-  text = text.replace(/`([^`]+)`/g, '$1');
+  // ── PHASE 4: Collapse structure ──
 
-  // 7. Remove horizontal rules
-  text = text.replace(/^[-*_]{3,}$/gm, '');
+  // Remove empty lines
+  text = text.split('\n').filter(line => line.trim().length > 0).join(' ');
 
-  // 8. Remove italic/parenthetical hints like _(... and 5 more)_
-  text = text.replace(/_\(\.{3}\s+and\s+\d+\s+more\)_/g, '');
-  text = text.replace(/\(\.{3}\s+and\s+\d+\s+more\)/g, '');
-
-  // 9. Collapse whitespace: multiple newlines → single space
-  text = text.replace(/\n{2,}/g, ' ');
-  text = text.replace(/\n/g, ' ');
-
-  // 10. Collapse multiple spaces
+  // Collapse multiple spaces
   text = text.replace(/\s{2,}/g, ' ');
 
-  // 11. Fix punctuation spacing (". ." → ".")
-  text = text.replace(/\.\s*\./g, '.');
+  // Fix double punctuation
+  text = text.replace(/([.;:,])\s*\1/g, '$1');
+  text = text.replace(/\.\s*:/g, ':');
   text = text.replace(/:\s*\./g, '.');
   text = text.replace(/;\s*\./g, '.');
+  text = text.replace(/\.\s*;/g, '.');
 
-  // 12. Clean up leading/trailing dots or colons at boundaries
-  text = text.replace(/^\s*[.:;]\s*/g, '');
+  // Remove orphan punctuation at start
+  text = text.replace(/^\s*[.;:,]\s*/, '');
 
-  return text.trim();
+  // ── PHASE 5: Final quality pass ──
+
+  // Remove redundant section headers that carry no information
+  text = text.replace(/\bInfrastructure Summary\b[.:;]?\s*/gi, '');
+  text = text.replace(/\bAccessible Resources?\s*\(\d+\/\d+\)\b[.:;]?\s*/gi, (match) => {
+    const nums = match.match(/(\d+)\/(\d+)/);
+    if (nums) return `${nums[1]} of ${nums[2]} resource types accessible. `;
+    return '';
+  });
+  text = text.replace(/\bDenied\s*(?:\/\s*Unavailable)?\s*(?:Resources?)?\s*\(\d+\)\b[.:;]?\s*/gi, '');
+
+  // If after all cleaning the content is basically empty, say so
+  const trimmed = text.trim();
+  if (trimmed.length < 20) {
+    return 'No meaningful data extracted from this service.';
+  }
+
+  return trimmed;
 }
 
 /**
- * Convert consecutive bullet lines into inline semicolon-separated text.
- * Handles both "- item" and "  - sub-item" patterns.
+ * Collapse bullet lists into inline semicolon-separated text.
+ * Skip bullets that are just noise.
  */
-function convertBulletListsToInline(text: string): string {
+function collapseBullets(text: string): string {
   const lines = text.split('\n');
   const result: string[] = [];
   let bulletBuffer: string[] = [];
 
   function flushBullets() {
-    if (bulletBuffer.length > 0) {
-      // Join bullets with semicolons, end with period
-      const joined = bulletBuffer.join('; ') + '.';
-      result.push(joined);
-      bulletBuffer = [];
+    if (bulletBuffer.length === 0) return;
+    const valid = bulletBuffer.filter(b => b.trim().length > 2);
+    if (valid.length > 0) {
+      result.push(valid.join('; ') + '.');
     }
+    bulletBuffer = [];
   }
 
   for (const line of lines) {
     const bulletMatch = line.match(/^\s*[-*+]\s+(.+)/);
     if (bulletMatch) {
-      // Clean the bullet content
       let content = bulletMatch[1].trim();
-      // Remove trailing em-dash patterns like " — " at end
+      if (content === '—' || content === '-' || content.length < 2) continue;
       content = content.replace(/\s*—\s*$/, '');
       bulletBuffer.push(content);
     } else {
@@ -127,22 +168,18 @@ function convertBulletListsToInline(text: string): string {
 // METADATA CLEANING
 // ============================================================================
 
-/**
- * Operational fields that add zero value for LLM context.
- * These are internal bookkeeping — strip them.
- */
 const NOISE_METADATA_KEYS = new Set([
   'ingestion_source',
   'ingestion_source_type',
   'direct_persist',
   'job_type',
   'ingested_at',
-  // Keep: resource_key, item_count, and any domain-specific fields
+  'strategy',
+  'resource_key',
 ]);
 
 /**
- * Clean metadata to only keep semantically meaningful fields.
- * An LLM doesn't need to know "ingestion_source: cloudflare_worker".
+ * Clean metadata: keep only fields with actual semantic value.
  */
 export function cleanMetadataForLLM(metadata: Record<string, any>): Record<string, any> {
   if (!metadata || typeof metadata !== 'object') return {};
@@ -150,17 +187,13 @@ export function cleanMetadataForLLM(metadata: Record<string, any>): Record<strin
   const cleaned: Record<string, any> = {};
 
   for (const [key, value] of Object.entries(metadata)) {
-    // Skip operational noise
     if (NOISE_METADATA_KEYS.has(key)) continue;
-
-    // Skip empty/null/undefined values
     if (value === null || value === undefined || value === '') continue;
-
-    // Skip false booleans (they don't add info)
     if (value === false) continue;
-
-    // Skip zero counts (no signal)
-    if (typeof value === 'number' && value === 0 && key.includes('count')) continue;
+    if (value === 'Unknown' || value === 'unknown' || value === 'N/A') continue;
+    if (typeof value === 'number' && value === 0) continue;
+    if (Array.isArray(value) && value.length === 0) continue;
+    if (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) continue;
 
     cleaned[key] = value;
   }
@@ -173,8 +206,7 @@ export function cleanMetadataForLLM(metadata: Record<string, any>): Record<strin
 // ============================================================================
 
 /**
- * Generate a concise, informative summary instead of
- * generic "Figma file_details: 5 items" strings.
+ * Generate a concise summary that tells the LLM what this data_signal contains.
  */
 export function generateCleanSummary(
   service: string,
@@ -182,85 +214,62 @@ export function generateCleanSummary(
   itemCount: number,
   extraContext?: Record<string, any>
 ): string {
-  const resource = resourceKey.replace(/_/g, ' ');
-
-  // Build context-aware summary
-  const parts: string[] = [];
-
-  switch (resourceKey) {
-    // Cloudflare
-    case 'account_overview':
-      parts.push(`${service} account`);
-      if (extraContext?.accountName) parts.push(`"${extraContext.accountName}"`);
-      if (extraContext?.accessible_count !== undefined) {
-        parts.push(`with ${extraContext.accessible_count} accessible resource types`);
-      }
-      break;
-
-    case 'dns_records':
-      parts.push(`${itemCount} DNS records`);
-      break;
-
-    case 'ssl_certificates':
-      parts.push(`${itemCount} SSL certificates`);
-      break;
-
-    // HubSpot
-    case 'contacts':
-      parts.push(`${itemCount} CRM contacts`);
-      if (extraContext?.lifecycle_stages) parts.push(`across lifecycle stages`);
-      break;
-
-    case 'deals':
-      parts.push(`${itemCount} deals`);
-      if (extraContext?.total_pipeline_value) parts.push(`totaling ${extraContext.total_pipeline_value}`);
-      break;
-
-    case 'companies':
-      parts.push(`${itemCount} companies`);
-      break;
-
-    case 'tickets':
-      parts.push(`${itemCount} support tickets`);
-      break;
-
-    // Figma
-    case 'file_details':
-      parts.push(`${itemCount} Figma design files analyzed`);
-      if (extraContext?.total_components) parts.push(`with ${extraContext.total_components} components`);
-      break;
-
-    case 'file_comments':
-      parts.push(`${itemCount} design comments`);
-      break;
-
-    case 'projects':
-      parts.push(`${itemCount} Figma projects`);
-      break;
-
-    case 'team_components':
-      parts.push(`${itemCount} published design system components`);
-      break;
-
-    case 'team_styles':
-      parts.push(`${itemCount} published design styles`);
-      break;
-
-    // Generic fallback
-    default:
-      parts.push(`${service} ${resource}: ${itemCount} items`);
+  if (itemCount === 0 && resourceKey !== 'account_overview') {
+    return `${service}: no ${resourceKey.replace(/_/g, ' ')} data available`;
   }
 
-  return parts.join(' ');
+  switch (resourceKey) {
+    case 'account_overview': {
+      const acc = extraContext?.accessible_count || 0;
+      if (acc === 0) return `${service} account connected but no resource access`;
+      const name = extraContext?.accountName;
+      return name
+        ? `${service} account "${name}" with ${acc} resource types`
+        : `${service} account with ${acc} resource types`;
+    }
+    case 'dns_records': return `${itemCount} DNS records`;
+    case 'ssl_certificates': return `${itemCount} SSL/TLS certificates`;
+    case 'page_rules': return `${itemCount} page rules`;
+    case 'firewall_rules': return `${itemCount} firewall rules`;
+    case 'workers_routes': return `${itemCount} Workers routes`;
+    case 'contacts': return `${itemCount} CRM contacts`;
+    case 'companies': return `${itemCount} companies in CRM`;
+    case 'deals': {
+      const val = extraContext?.total_pipeline_value;
+      return val ? `${itemCount} deals (pipeline: ${val})` : `${itemCount} deals`;
+    }
+    case 'tickets': return `${itemCount} support tickets`;
+    case 'deal_pipelines': return `${itemCount} sales pipelines`;
+    case 'ticket_pipelines': return `${itemCount} ticket pipelines`;
+    case 'owners': return `${itemCount} team members`;
+    case 'lists': return `${itemCount} contact/deal lists`;
+    case 'email_events': return `${itemCount} email events`;
+    case 'file_details': {
+      const comps = extraContext?.total_components;
+      return comps ? `${itemCount} design files, ${comps} components` : `${itemCount} design files`;
+    }
+    case 'files_catalog': return `${itemCount} Figma files`;
+    case 'file_comments': return `${itemCount} design comments`;
+    case 'file_versions': return `${itemCount} version entries`;
+    case 'projects': return `${itemCount} Figma projects`;
+    case 'team_components': return `${itemCount} design components`;
+    case 'team_styles': return `${itemCount} design styles`;
+    case 'notes': return `${itemCount} CRM notes`;
+    case 'emails': return `${itemCount} logged emails`;
+    case 'calls': return `${itemCount} call records`;
+    case 'meetings': return `${itemCount} meetings`;
+    case 'tasks': return `${itemCount} tasks`;
+    default: return `${itemCount} ${resourceKey.replace(/_/g, ' ')} records`;
+  }
 }
 
 // ============================================================================
-// COMBINED CLEANER (use in persistToDataSignals)
+// COMBINED ENTRY POINT
 // ============================================================================
 
 /**
- * Single function to clean everything before persist.
- * Drop this into each worker's persistToDataSignals function.
+ * Clean everything before persisting to data_signals.
+ * Used by cloudflare-worker, hubspot-worker, figma-worker.
  */
 export function prepareForPersist(
   service: string,
