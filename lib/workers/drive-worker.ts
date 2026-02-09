@@ -1,49 +1,30 @@
 // lib/workers/drive-worker.ts
 /**
- * Google Drive Worker v2.0 (Scheduler v4 compatible)
+ * Google Drive Worker v3.0 (Scheduler v4 + Direct Postgres)
+ *
+ * v3.0 CHANGES:
+ * - REPLACED supabaseAdmin with workerDb for ALL worker DB operations:
+ *   getConnection, updateConnectionData, persistFileToDataSignals, cleanup.
+ * - FIXED updateConnectionData race condition: atomic jsonb || merge.
+ * - FIXED cleanup: single DELETE instead of SELECT + batch loop.
+ * - KEPT saveRefreshedToken with workerDb.query (direct SQL) since
+ *   it updates access_token and expires_at (not jsonb data).
  *
  * v2.0 CHANGES:
- * - REMOVED internal scheduleNextSync() that created delayed BullMQ jobs
- * - Now calls scheduleNextSync() from polling-scheduler v4 which sets
- *   next_sync_at in api_connections. The scheduler cron picks it up.
- * - Zero Redis memory for scheduling (was: 1 delayed job per user)
- * - Requires: migration-next-sync-at.sql applied to api_connections
+ * - Scheduler v4 integration (scheduleNextSync → next_sync_at)
  *
  * FLOW:
- * ┌────────────────────────────────────────────────────────────────┐
- * │ 1. CONNECT (OAuth callback)                                   │
- * │    → Tokens stored in api_connections                          │
- * │    → Discovery job dispatched                                  │
- * │                                                                │
- * │ 2. DISCOVERY (this worker)                                    │
- * │    → Scan root + recent files                                  │
- * │    → Save file catalog to api_connections.data                 │
- * │    → User can now browse and select files in modal             │
- * │                                                                │
- * │ 3. INGEST (files/ API route)                                  │
- * │    → User selects files → extract content                      │
- * │    → Persist to data_signals (one row per file)                │
- * │                                                                │
- * │ 4. INCREMENTAL SYNC (scheduler v4 via next_sync_at)           │
- * │    → Re-extract previously ingested files if modifiedTime      │
- * │      changed since last sync                                   │
- * │    → Adaptive backoff                                          │
- * │    → Worker calls scheduleNextSync() → sets next_sync_at      │
- * └────────────────────────────────────────────────────────────────┘
- *
- * JOB TYPES:
- * - discovery: Scan drive, save file catalog
- * - ingest_files: Extract content from specific file IDs
- * - incremental_sync: Re-extract ingested files if changed
- * - full_sync: Re-discover + re-extract all ingested files
- * - cleanup: Delete all data_signals for user
+ * 1. CONNECT → Tokens in api_connections
+ * 2. DISCOVERY → Scan drive → save file catalog
+ * 3. INGEST → User selects files → extract → data_signals
+ * 4. INCREMENTAL SYNC → Re-extract changed files → adaptive backoff
  */
 
 import { Worker, Job } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 import { scheduleNextSync } from '@/lib/workers/polling/polling-scheduler';
+import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
-import supabaseAdmin from '@/lib/db/client';
 import { DriveAdapter, DriveCredentials, DriveExtractedData, refreshGoogleToken } from './adapters/cloud/drive-adapter';
 import { prepareForPersist } from './utils/content-cleaner';
 
@@ -84,7 +65,7 @@ interface SyncStreak {
 }
 
 // ============================================================================
-// CONNECTION HELPERS
+// CONNECTION HELPERS (v3.0: workerDb)
 // ============================================================================
 
 async function getConnection(userId: string): Promise<{
@@ -94,25 +75,19 @@ async function getConnection(userId: string): Promise<{
   expiresAt?: string;
   data: Record<string, any>;
 } | null> {
-  const { data, error } = await supabaseAdmin
-    .from('api_connections')
-    .select('id, access_token, refresh_token, expires_at, data')
-    .eq('user_id', userId)
-    .eq('service_type', SERVICE_TYPE)
-    .eq('connection_status', 'connected')
-    .single();
+  const row = await workerDb.getApiConnection(userId, SERVICE_TYPE);
 
-  if (error || !data || !data.access_token) {
-    workerLogger.error({ userId, error }, '[Drive] Connection not found');
+  if (!row || !row.access_token) {
+    workerLogger.error({ userId }, '[Drive] Connection not found');
     return null;
   }
 
   return {
-    id: data.id,
-    accessToken: data.access_token,
-    refreshToken: data.refresh_token || undefined,
-    expiresAt: data.expires_at || undefined,
-    data: (data.data as Record<string, any>) || {},
+    id: row.id,
+    accessToken: row.access_token,
+    refreshToken: row.refresh_token || undefined,
+    expiresAt: row.expires_at || undefined,
+    data: (typeof row.data === 'string' ? JSON.parse(row.data) : row.data) || {},
   };
 }
 
@@ -130,33 +105,27 @@ function buildCredentials(conn: {
   };
 }
 
+/**
+ * v3.0: ATOMIC jsonb merge
+ */
 async function updateConnectionData(userId: string, updates: Record<string, any>): Promise<void> {
-  const { data: conn } = await supabaseAdmin
-    .from('api_connections')
-    .select('data')
-    .eq('user_id', userId)
-    .eq('service_type', SERVICE_TYPE)
-    .single();
-
-  const existing = (conn?.data as Record<string, any>) || {};
-
-  await supabaseAdmin
-    .from('api_connections')
-    .update({ data: { ...existing, ...updates }, updated_at: new Date().toISOString() })
-    .eq('user_id', userId)
-    .eq('service_type', SERVICE_TYPE);
+  await workerDb.updateApiConnectionData(userId, SERVICE_TYPE, updates);
 }
 
+/**
+ * v3.0: Direct SQL for token refresh (not jsonb, just column updates)
+ */
 async function saveRefreshedToken(userId: string, newToken: string): Promise<void> {
-  await supabaseAdmin
-    .from('api_connections')
-    .update({
-      access_token: newToken,
-      expires_at: new Date(Date.now() + 3600 * 1000).toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq('user_id', userId)
-    .eq('service_type', SERVICE_TYPE);
+  await workerDb.query(
+    `UPDATE api_connections
+     SET access_token = $1,
+         expires_at = $2,
+         updated_at = NOW()
+     WHERE user_id = $3
+       AND service_type = $4
+       AND connection_status = 'connected'`,
+    [newToken, new Date(Date.now() + 3600 * 1000).toISOString(), userId, SERVICE_TYPE]
+  );
 }
 
 // ============================================================================
@@ -173,7 +142,7 @@ function stableSourceTable(fileName: string): string {
 }
 
 // ============================================================================
-// data_signals PERSISTENCE
+// data_signals PERSISTENCE (v3.0: workerDb.upsertDataSignal)
 // ============================================================================
 
 async function persistFileToDataSignals(userId: string, extracted: DriveExtractedData): Promise<void> {
@@ -204,7 +173,7 @@ async function persistFileToDataSignals(userId: string, extracted: DriveExtracte
     ? `"${extracted.fileName}" (${extracted.fileTypeLabel}) — ${extracted.wordCount} words`
     : summary;
 
-  const { error: persistError } = await supabaseAdmin.from('data_signals').upsert({
+  await workerDb.upsertDataSignal({
     user_id: userId,
     source_table: stableSourceTable(extracted.fileName),
     source_id: stableSourceId(userId, extracted.fileId),
@@ -222,9 +191,7 @@ async function persistFileToDataSignals(userId: string, extracted: DriveExtracte
       drive_url: extracted.metadata.webViewLink,
       mime_type: extracted.mimeType,
     },
-  }, { onConflict: 'user_id, source_table, source_id' });
-
-  if (persistError && persistError.code !== '23505') throw persistError;
+  });
 }
 
 // ============================================================================
@@ -330,7 +297,6 @@ async function handleIngestFiles(
       sync_streak: { type: 'none', count: 0 } as SyncStreak,
     });
 
-    // ── v2.0: Scheduler v4 owns scheduling via next_sync_at ──
     await scheduleNextSync('connection', conn.id, ADAPTIVE.DEFAULT_INTERVAL_MINUTES);
 
     workerLogger.info({ userId, persisted, requested: fileMetas.length }, '✅ [Drive] File ingestion complete');
@@ -401,7 +367,6 @@ async function handleIncrementalSync(userId: string, job: Job<DriveJobData>): Pr
       last_sync_stats: { files_checked: ingestedFiles.length, changes_detected: changesDetected, strategy: 'incremental' },
     });
 
-    // ── v2.0: Scheduler v4 owns scheduling via next_sync_at ──
     await scheduleNextSync('connection', conn.id, intervalMinutes);
 
     workerLogger.info({ userId, checked: ingestedFiles.length, changes: changesDetected, nextInterval: intervalMinutes },
@@ -421,17 +386,16 @@ async function handleFullSync(userId: string, job: Job<DriveJobData>): Promise<v
   }
 }
 
+/**
+ * v3.0: Single DELETE instead of SELECT + batch loop.
+ */
 async function handleCleanup(userId: string): Promise<void> {
-  const { data: signals } = await supabaseAdmin
-    .from('data_signals').select('id')
-    .eq('user_id', userId).like('source_id', `drive:${userId}:%`);
+  const deleted = await workerDb.deleteDataSignalsByPattern(
+    userId, `drive:${userId}:%`
+  );
 
-  if (signals && signals.length > 0) {
-    for (let i = 0; i < signals.length; i += 100) {
-      const batch = signals.slice(i, i + 100).map(s => s.id);
-      await supabaseAdmin.from('data_signals').delete().in('id', batch);
-    }
-    workerLogger.info({ userId, deleted: signals.length }, `✅ [Drive] Cleaned ${signals.length} data_signals`);
+  if (deleted > 0) {
+    workerLogger.info({ userId, deleted }, `✅ [Drive] Cleaned ${deleted} data_signals`);
   }
 
   await updateConnectionData(userId, {

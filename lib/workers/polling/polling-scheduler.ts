@@ -1,44 +1,33 @@
 // lib/workers/polling/polling-scheduler.ts
 /**
- * Polling Scheduler v4.0 — "Million Users" Edition
+ * Polling Scheduler v4.1 — "Million Users" Edition + Direct Postgres
  *
- * CRITICAL CHANGE FROM v3.x:
- * v3 scanned ALL credentials every cycle → O(n) per tick → dies at scale.
- * v4 queries only credentials WHERE next_sync_at <= NOW() → O(1) per tick.
+ * v4.1 CHANGES:
+ * - REPLACED supabaseAdmin with workerDb for scheduler hot path:
+ *   fetchDueCredentials(), enqueueAndScheduleNext(), initializeNextSyncTimestamps(),
+ *   scheduleNextSync(). These run every tick and benefit from direct pg pool.
+ * - KEPT supabaseAdmin for manual triggers (triggerDiscovery, triggerFullSync)
+ *   because those are called from API routes, not the scheduler loop.
+ *   At scale, manual triggers are rare (user clicks a button) vs scheduler
+ *   queries that run every 5 minutes.
+ *
+ * v4.0 CHANGES:
+ * - Indexed cursor query: WHERE next_sync_at <= NOW() LIMIT 100
+ * - Distributed lock via Redis (getSchedulerConnection)
+ * - Jitter on next_sync_at to spread load
+ * - Batch limit (anti-stampede)
  *
  * ARCHITECTURE:
  * ┌─────────────────────────────────────────────────────────────────┐
- * │ Before (v3): Full table scan every tick                        │
- * │   SELECT * FROM user_credentials WHERE service_type IN (...)   │
- * │   → Loop all → check if interval elapsed → enqueue             │
- * │   → 1M users = 5M rows scanned per tick = 💀                  │
- * │                                                                │
- * │ After (v4): Indexed cursor query                               │
- * │   SELECT * FROM user_credentials                               │
- * │     WHERE next_sync_at <= NOW()                                │
- * │     LIMIT 100                                                  │
- * │   → Only due items → enqueue → update next_sync_at             │
- * │   → 1M users = ~50 rows per tick = ✅                          │
+ * │ v3 (before): Full table scan every tick → O(n) → 💀 at scale  │
+ * │ v4 (after):  Indexed cursor query → O(1) → ✅ at any scale    │
+ * │ v4.1: Same architecture, direct pg instead of HTTP/PostgREST   │
  * └─────────────────────────────────────────────────────────────────┘
- *
- * REQUIREMENTS:
- * - Column `next_sync_at` (timestamptz) on user_credentials
- * - Column `next_sync_at` (timestamptz) on api_connections
- * - Index on (next_sync_at) WHERE next_sync_at IS NOT NULL
- * - See migration SQL at bottom of file
- *
- * ANTI-STAMPEDE:
- * - Processes max BATCH_SIZE (100) per tick
- * - Distributed lock via Redis to prevent multi-instance overlap
- * - Jitter on next_sync_at to spread load
- *
- * ADAPTIVE INTERVALS (unchanged):
- * - No changes detected → backoff (×1.5, max 8hr)
- * - Changes detected → speedup (÷1.5, min 10min)
  */
 
 import { Queue } from 'bullmq';
-import { getRedisConnection } from '@/lib/queues/redis';
+import { getRedisConnection, getSchedulerConnection } from '@/lib/queues/redis';
+import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
 import supabaseAdmin from '@/lib/db/client';
 import * as cron from 'node-cron';
@@ -47,10 +36,10 @@ import * as cron from 'node-cron';
 // CONFIG
 // ============================================================================
 
-const BATCH_SIZE = 100;            // Max items per tick (anti-stampede)
-const LOCK_TTL_MS = 30_000;       // Redis lock TTL (30s)
-const LOCK_KEY = 'scheduler:lock'; // Distributed lock key
-const JITTER_MAX_MS = 60_000;     // Max random jitter on next_sync_at (1min)
+const BATCH_SIZE = 100;
+const LOCK_TTL_MS = 30_000;
+const LOCK_KEY = 'scheduler:lock';
+const JITTER_MAX_MS = 60_000;
 
 const DEFAULT_POLL_INTERVALS: Record<string, number> = {
   oracle: 30, mysql: 30, postgresql: 30, supabase: 30, sqlserver: 30,
@@ -89,12 +78,12 @@ function getQueue(queueName: string): Queue {
 }
 
 // ============================================================================
-// DISTRIBUTED LOCK (prevents multi-instance stampede)
+// DISTRIBUTED LOCK (Redis — getSchedulerConnection)
 // ============================================================================
 
 async function acquireLock(): Promise<boolean> {
   try {
-    const redis = getRedisConnection();
+    const redis = getSchedulerConnection();
     const result = await redis.set(LOCK_KEY, Date.now().toString(), 'PX', LOCK_TTL_MS, 'NX');
     return result === 'OK';
   } catch {
@@ -104,27 +93,26 @@ async function acquireLock(): Promise<boolean> {
 
 async function releaseLock(): Promise<void> {
   try {
-    const redis = getRedisConnection();
+    const redis = getSchedulerConnection();
     await redis.del(LOCK_KEY);
   } catch { /**/ }
 }
 
 // ============================================================================
-// JITTER — spread load across time window
+// JITTER
 // ============================================================================
 
 function addJitter(baseMs: number): number {
-  const jitter = Math.floor(Math.random() * JITTER_MAX_MS);
-  return baseMs + jitter;
+  return baseMs + Math.floor(Math.random() * JITTER_MAX_MS);
 }
 
-function computeNextSyncAt(intervalMinutes: number): string {
+function computeNextSyncAt(intervalMinutes: number): Date {
   const delayMs = addJitter(intervalMinutes * 60 * 1000);
-  return new Date(Date.now() + delayMs).toISOString();
+  return new Date(Date.now() + delayMs);
 }
 
 // ============================================================================
-// CORE: Fetch due items (indexed query, O(1))
+// CORE: Fetch due items (v4.1: workerDb direct SQL)
 // ============================================================================
 
 interface DueItem {
@@ -136,56 +124,49 @@ interface DueItem {
 }
 
 async function fetchDueCredentials(): Promise<DueItem[]> {
-  const now = new Date().toISOString();
   const items: DueItem[] = [];
 
-  // 1. user_credentials with next_sync_at <= now
-  const { data: creds, error: credErr } = await supabaseAdmin
-    .from('user_credentials')
-    .select('id, user_id, service_type, metadata')
-    .in('service_type', CREDENTIAL_SERVICE_TYPES)
-    .lte('next_sync_at', now)
-    .not('next_sync_at', 'is', null)
-    .limit(BATCH_SIZE);
+  try {
+    // 1. user_credentials with next_sync_at <= now
+    const creds = await workerDb.getDueCredentials(BATCH_SIZE);
 
-  if (credErr) {
-    workerLogger.error({ error: credErr }, '❌ [SCHEDULER] Error fetching due credentials');
-  } else if (creds) {
     for (const c of creds) {
-      const meta = (c.metadata as any) || {};
-      const interval = meta.adaptive_interval_minutes || DEFAULT_POLL_INTERVALS[c.service_type] || 30;
-      items.push({
-        id: c.id, userId: c.user_id, serviceType: c.service_type,
-        source: 'credential', intervalMinutes: interval,
-      });
-    }
-  }
+      // Get adaptive interval from metadata
+      const meta = await workerDb.getCredentialMetadata(c.id);
+      const interval = meta?.adaptive_interval_minutes || DEFAULT_POLL_INTERVALS[c.service_type] || 30;
 
-  // 2. api_connections (Notion, Drive) with next_sync_at <= now
-  if (items.length < BATCH_SIZE) {
-    const remaining = BATCH_SIZE - items.length;
-    const oauthServices = Array.from(OAUTH_POLLING_SERVICES);
-
-    const { data: conns, error: connErr } = await supabaseAdmin
-      .from('api_connections')
-      .select('id, user_id, service_type, data')
-      .in('service_type', oauthServices)
-      .eq('connection_status', 'connected')
-      .lte('next_sync_at', now)
-      .not('next_sync_at', 'is', null)
-      .limit(remaining);
-
-    if (connErr) {
-      workerLogger.error({ error: connErr }, '❌ [SCHEDULER] Error fetching due OAuth connections');
-    } else if (conns) {
-      for (const c of conns) {
-        const d = (c.data as any) || {};
-        const interval = d.adaptive_interval_minutes || DEFAULT_POLL_INTERVALS[c.service_type] || 30;
+      if (CREDENTIAL_SERVICE_TYPES.includes(c.service_type)) {
         items.push({
           id: c.id, userId: c.user_id, serviceType: c.service_type,
-          source: 'connection', intervalMinutes: interval,
+          source: 'credential', intervalMinutes: interval,
         });
       }
+    }
+  } catch (err: any) {
+    workerLogger.error({ error: err.message }, '❌ [SCHEDULER] Error fetching due credentials');
+  }
+
+  // 2. api_connections (Notion, Drive)
+  if (items.length < BATCH_SIZE) {
+    try {
+      const remaining = BATCH_SIZE - items.length;
+      const conns = await workerDb.getDueConnections(remaining);
+
+      for (const c of conns) {
+        if (OAUTH_POLLING_SERVICES.has(c.service_type)) {
+          // Get adaptive interval from connection data
+          const connData = await workerDb.getApiConnection(c.user_id, c.service_type);
+          const d = connData?.data ? (typeof connData.data === 'string' ? JSON.parse(connData.data) : connData.data) : {};
+          const interval = d.adaptive_interval_minutes || DEFAULT_POLL_INTERVALS[c.service_type] || 30;
+
+          items.push({
+            id: c.id, userId: c.user_id, serviceType: c.service_type,
+            source: 'connection', intervalMinutes: interval,
+          });
+        }
+      }
+    } catch (err: any) {
+      workerLogger.error({ error: err.message }, '❌ [SCHEDULER] Error fetching due OAuth connections');
     }
   }
 
@@ -193,7 +174,7 @@ async function fetchDueCredentials(): Promise<DueItem[]> {
 }
 
 // ============================================================================
-// ENQUEUE + UPDATE next_sync_at
+// ENQUEUE + UPDATE next_sync_at (v4.1: workerDb)
 // ============================================================================
 
 async function enqueueAndScheduleNext(item: DueItem): Promise<boolean> {
@@ -204,7 +185,6 @@ async function enqueueAndScheduleNext(item: DueItem): Promise<boolean> {
   const jobId = `incremental-${item.id}-${Math.floor(Date.now() / 60000)}`;
 
   try {
-    // 1. Enqueue job
     const jobData: Record<string, any> = {
       userId: item.userId, serviceType: item.serviceType,
       jobType: 'incremental_sync', triggeredAt: new Date().toISOString(),
@@ -216,27 +196,22 @@ async function enqueueAndScheduleNext(item: DueItem): Promise<boolean> {
       jobId, priority: 3, removeOnComplete: true,
     });
 
-    // 2. Update next_sync_at (push forward by interval + jitter)
-    const nextSyncAt = computeNextSyncAt(item.intervalMinutes);
+    // Update next_sync_at via direct SQL
     const table = item.source === 'credential' ? 'user_credentials' : 'api_connections';
-
-    await supabaseAdmin
-      .from(table)
-      .update({ next_sync_at: nextSyncAt })
-      .eq('id', item.id);
+    const nextSyncAt = computeNextSyncAt(item.intervalMinutes);
+    await workerDb.setNextSyncAt(table, item.id, nextSyncAt);
 
     workerLogger.info({
       id: item.id, service: item.serviceType, interval: item.intervalMinutes,
-      nextSync: nextSyncAt, source: item.source,
+      nextSync: nextSyncAt.toISOString(), source: item.source,
     }, `📤 [SCHEDULER] Enqueued → next in ${item.intervalMinutes}min`);
 
     return true;
   } catch (err: any) {
     if (err.message?.includes('already exists')) {
-      // Job already queued — just push next_sync_at forward
-      const nextSyncAt = computeNextSyncAt(item.intervalMinutes);
       const table = item.source === 'credential' ? 'user_credentials' : 'api_connections';
-      await supabaseAdmin.from(table).update({ next_sync_at: nextSyncAt }).eq('id', item.id);
+      const nextSyncAt = computeNextSyncAt(item.intervalMinutes);
+      await workerDb.setNextSyncAt(table, item.id, nextSyncAt);
       return false;
     }
     workerLogger.error({ error: err.message, id: item.id }, '❌ [SCHEDULER] Enqueue failed');
@@ -251,7 +226,6 @@ async function enqueueAndScheduleNext(item: DueItem): Promise<boolean> {
 async function runSchedulerCycle(): Promise<{ checked: number; enqueued: number; errors: number }> {
   const stats = { checked: 0, enqueued: 0, errors: 0 };
 
-  // Acquire distributed lock
   const locked = await acquireLock();
   if (!locked) {
     workerLogger.debug({}, '⏭️ [SCHEDULER] Another instance holds the lock');
@@ -288,64 +262,64 @@ async function runSchedulerCycle(): Promise<{ checked: number; enqueued: number;
 }
 
 // ============================================================================
-// INITIALIZATION HELPER
+// INITIALIZATION (v4.1: workerDb)
 // ============================================================================
 
-/**
- * Set initial next_sync_at for credentials that don't have one yet.
- * Call once on startup. Spreads initial syncs over a 5-minute window
- * to avoid thundering herd on boot.
- */
 export async function initializeNextSyncTimestamps(): Promise<number> {
   let initialized = 0;
 
   // user_credentials without next_sync_at
-  const { data: creds } = await supabaseAdmin
-    .from('user_credentials')
-    .select('id, service_type, metadata')
-    .in('service_type', CREDENTIAL_SERVICE_TYPES)
-    .is('next_sync_at', null)
-    .not('metadata', 'is', null);
+  try {
+    const { rows: creds } = await workerDb.query(
+      `SELECT id, service_type, metadata
+       FROM user_credentials
+       WHERE service_type = ANY($1)
+         AND next_sync_at IS NULL
+         AND metadata IS NOT NULL`,
+      [CREDENTIAL_SERVICE_TYPES]
+    );
 
-  if (creds) {
     for (const c of creds) {
-      const meta = (c.metadata as any) || {};
-      // Only initialize if the credential has been through discovery
+      const meta = c.metadata || {};
       if (!meta.discovered_at && !meta.last_full_sync) continue;
 
       const interval = meta.adaptive_interval_minutes || DEFAULT_POLL_INTERVALS[c.service_type] || 30;
-      // Spread over 5min window to avoid stampede on boot
       const spreadMs = Math.floor(Math.random() * 5 * 60 * 1000);
-      const nextSyncAt = new Date(Date.now() + spreadMs).toISOString();
+      const nextSyncAt = new Date(Date.now() + spreadMs);
 
-      await supabaseAdmin.from('user_credentials')
-        .update({ next_sync_at: nextSyncAt }).eq('id', c.id);
+      await workerDb.setNextSyncAt('user_credentials', c.id, nextSyncAt);
       initialized++;
     }
+  } catch (err: any) {
+    workerLogger.error({ error: err.message }, '❌ [SCHEDULER] Failed to init credential timestamps');
   }
 
   // api_connections without next_sync_at
-  const { data: conns } = await supabaseAdmin
-    .from('api_connections')
-    .select('id, service_type, data')
-    .in('service_type', Array.from(OAUTH_POLLING_SERVICES))
-    .eq('connection_status', 'connected')
-    .is('next_sync_at', null)
-    .not('data', 'is', null);
+  try {
+    const oauthServices = Array.from(OAUTH_POLLING_SERVICES);
+    const { rows: conns } = await workerDb.query(
+      `SELECT id, service_type, data
+       FROM api_connections
+       WHERE service_type = ANY($1)
+         AND connection_status = 'connected'
+         AND next_sync_at IS NULL
+         AND data IS NOT NULL`,
+      [oauthServices]
+    );
 
-  if (conns) {
     for (const c of conns) {
-      const d = (c.data as any) || {};
+      const d = c.data || {};
       if (!d.last_full_sync && !(d.ingested_pages?.length > 0) && !(d.ingested_files?.length > 0)) continue;
 
       const interval = d.adaptive_interval_minutes || DEFAULT_POLL_INTERVALS[c.service_type] || 30;
       const spreadMs = Math.floor(Math.random() * 5 * 60 * 1000);
-      const nextSyncAt = new Date(Date.now() + spreadMs).toISOString();
+      const nextSyncAt = new Date(Date.now() + spreadMs);
 
-      await supabaseAdmin.from('api_connections')
-        .update({ next_sync_at: nextSyncAt }).eq('id', c.id);
+      await workerDb.setNextSyncAt('api_connections', c.id, nextSyncAt);
       initialized++;
     }
+  } catch (err: any) {
+    workerLogger.error({ error: err.message }, '❌ [SCHEDULER] Failed to init connection timestamps');
   }
 
   if (initialized > 0) {
@@ -356,13 +330,9 @@ export async function initializeNextSyncTimestamps(): Promise<number> {
 }
 
 // ============================================================================
-// PUBLIC API: Update next_sync_at after worker completes
+// PUBLIC API: scheduleNextSync (v4.1: workerDb)
 // ============================================================================
 
-/**
- * Called by workers after completing a sync to set the next schedule.
- * This is the ONLY way next_sync_at should be updated (besides the scheduler).
- */
 export async function scheduleNextSync(
   source: 'credential' | 'connection',
   id: string,
@@ -371,11 +341,9 @@ export async function scheduleNextSync(
   const table = source === 'credential' ? 'user_credentials' : 'api_connections';
   const nextSyncAt = computeNextSyncAt(intervalMinutes);
 
-  await supabaseAdmin.from(table)
-    .update({ next_sync_at: nextSyncAt })
-    .eq('id', id);
+  await workerDb.setNextSyncAt(table, id, nextSyncAt);
 
-  workerLogger.debug({ id, table, nextSyncAt, intervalMinutes },
+  workerLogger.debug({ id, table, nextSyncAt: nextSyncAt.toISOString(), intervalMinutes },
     `⏰ Scheduled next sync in ${intervalMinutes}min`);
 }
 
@@ -388,13 +356,12 @@ let schedulerTask: ReturnType<typeof cron.schedule> | null = null;
 export function startPollingScheduler(cronExpression: string = '*/5 * * * *'): void {
   if (schedulerTask) { workerLogger.warn({}, 'Scheduler already running'); return; }
 
-  // Initialize on startup
   initializeNextSyncTimestamps().catch(err => {
     workerLogger.error({ error: err.message }, 'Failed to initialize next_sync_at');
   });
 
   schedulerTask = cron.schedule(cronExpression, () => { runSchedulerCycle(); }, { timezone: 'UTC' });
-  workerLogger.info({ cronExpression }, '⏰ Polling Scheduler started (v4.0 — indexed)');
+  workerLogger.info({ cronExpression }, '⏰ Polling Scheduler started (v4.1 — indexed + direct pg)');
 }
 
 export function stopPollingScheduler(): void {
@@ -412,7 +379,7 @@ export async function handleCronRequest(): Promise<{ success: boolean; stats: an
 }
 
 // ============================================================================
-// MANUAL TRIGGERS
+// MANUAL TRIGGERS (keep supabaseAdmin — called from API routes, not workers)
 // ============================================================================
 
 export async function triggerDiscovery(userId: string, credentialId: string): Promise<string> {

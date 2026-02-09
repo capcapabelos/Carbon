@@ -1,7 +1,8 @@
 // scripts/start-workers.ts
 /**
  * Worker Process Launcher - UNIFIED
- * 
+ *
+ * v2.5: Added workerDb pool lifecycle (healthCheck on start, shutdown on exit)
  * v2.4: Added Notion + Drive OAuth content service workers
  * v2.3: Added Cloudflare, HubSpot, Figma cloud API workers
  */
@@ -34,7 +35,7 @@ import { default as startHubSpotWorker } from '../lib/workers/hubspot-worker';
 import { default as startFigmaWorker } from '../lib/workers/figma-worker';
 
 // ============================================================================
-// OAUTH CONTENT SERVICE WORKERS (v2.4)
+// OAUTH CONTENT SERVICE WORKERS
 // ============================================================================
 import { default as startNotionWorker } from '../lib/workers/notion-worker';
 import { default as startDriveWorker } from '../lib/workers/drive-worker';
@@ -60,6 +61,7 @@ import { startPollingScheduler, stopPollingScheduler } from '../lib/workers/poll
 import { closeAllQueues } from '../lib/queues/definitions';
 import { closeAllPollingQueues } from '../lib/queues/polling-definitions';
 import { closeRedisConnection, checkRedisHealth } from '../lib/queues/redis';
+import { workerDb } from '../lib/db/worker-pool';
 import { workerLogger } from '../lib/logger';
 import { initSentry } from '../lib/monitoring/sentry';
 import { startMetricsCollection } from '../lib/monitoring/queue-metrics-collector';
@@ -117,9 +119,15 @@ async function startWorkers(): Promise<void> {
 
   try {
     initSentry();
+
+    // ── v2.5: Check Redis AND Postgres pool health before starting ──
     const redisHealthy = await checkRedisHealth();
     if (!redisHealthy) throw new Error('Redis connection unhealthy');
     workerLogger.info('✅ Redis connection healthy');
+
+    const dbHealth = await workerDb.healthCheck();
+    if (!dbHealth.alive) throw new Error('Worker DB pool unhealthy — check SUPABASE_DB_URL');
+    workerLogger.info({ poolSize: dbHealth.totalCount }, '✅ Worker DB pool healthy (direct pg)');
 
     if (!CONFIG.DISABLE_METRICS) {
       metricsCollectionCleanup = startMetricsCollection(CONFIG.METRICS_INTERVAL_MS);
@@ -151,7 +159,7 @@ async function startWorkers(): Promise<void> {
     if (CONFIG.ENABLE_FIGMA_WORKER) { workerLogger.info('Starting Figma worker...'); cloudApiWorkers.push(startFigmaWorker()); }
     if (cloudApiWorkers.length === 0) workerLogger.info('⏭️  No cloud API workers enabled');
 
-    // ── OAUTH CONTENT SERVICE WORKERS (v2.4) ──
+    // ── OAUTH CONTENT SERVICE WORKERS ──
     console.log('\n📝 Starting OAuth Content Service Workers...');
     if (CONFIG.ENABLE_NOTION_WORKER) { workerLogger.info('Starting Notion worker...'); oauthContentWorkers.push(startNotionWorker()); }
     if (CONFIG.ENABLE_DRIVE_WORKER) { workerLogger.info('Starting Drive worker...'); oauthContentWorkers.push(startDriveWorker()); }
@@ -241,6 +249,11 @@ async function shutdown(): Promise<void> {
 
     await closeAllQueues();
     await closeAllPollingQueues();
+
+    // ── v2.5: Drain worker DB pool before closing Redis ──
+    await workerDb.shutdown();
+    workerLogger.info('✅ Worker DB pool drained');
+
     await closeRedisConnection();
     workerLogger.info('All workers shut down successfully');
   } catch (error) {
@@ -260,7 +273,7 @@ process.on('SIGINT', async () => { workerLogger.info('SIGINT received'); await s
 // ============================================================================
 
 console.log('\n' + '='.repeat(60));
-console.log('🚀 Starting StorelyAI Worker Cluster v2.4');
+console.log('🚀 Starting StorelyAI Worker Cluster v2.5');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');

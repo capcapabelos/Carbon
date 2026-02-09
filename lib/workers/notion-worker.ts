@@ -1,50 +1,31 @@
 // lib/workers/notion-worker.ts
 /**
- * Notion Worker v2.0 (Scheduler v4 compatible)
+ * Notion Worker v3.0 (Scheduler v4 + Direct Postgres)
+ *
+ * v3.0 CHANGES:
+ * - REPLACED supabaseAdmin with workerDb for ALL worker DB operations:
+ *   getConnection, updateConnectionData, persistPageToDataSignals, cleanup.
+ * - FIXED updateConnectionData race condition: atomic jsonb || merge
+ *   instead of SELECT → merge in JS → UPDATE.
+ * - FIXED cleanup: single DELETE ... WHERE LIKE instead of
+ *   SELECT ids → batch loop → DELETE IN (...).
+ * - REMOVED getConnectionId() — getConnection() already returns id.
  *
  * v2.0 CHANGES:
- * - REMOVED internal scheduleNextSync() that created delayed BullMQ jobs
- * - Now calls scheduleNextSync() from polling-scheduler v4 which sets
- *   next_sync_at in api_connections. The scheduler cron picks it up.
- * - Zero Redis memory for scheduling (was: 1 delayed job per user)
- * - Requires: migration-next-sync-at.sql applied to api_connections
+ * - Scheduler v4 integration (scheduleNextSync → next_sync_at)
  *
  * FLOW:
- * ┌────────────────────────────────────────────────────────────────┐
- * │ 1. CONNECT (OAuth callback)                                   │
- * │    → Token stored in api_connections                           │
- * │    → Discovery job dispatched to this worker                   │
- * │                                                                │
- * │ 2. DISCOVERY (this worker)                                    │
- * │    → Scan workspace for all pages/databases                    │
- * │    → Save page list to api_connections.data                    │
- * │    → User can now browse and select pages in the modal         │
- * │                                                                │
- * │ 3. INGEST (pages/ API route)                                  │
- * │    → User selects pages → route calls this worker              │
- * │    → Extract content from selected pages                       │
- * │    → Persist to data_signals (one row per page)                │
- * │                                                                │
- * │ 4. INCREMENTAL SYNC (scheduler v4 picks up via next_sync_at)  │
- * │    → Re-extract only previously selected pages                 │
- * │    → Detect changes via last_edited_time comparison            │
- * │    → Adaptive backoff based on change frequency                │
- * │    → Worker calls scheduleNextSync() → sets next_sync_at      │
- * └────────────────────────────────────────────────────────────────┘
- *
- * JOB TYPES:
- * - discovery: Scan workspace, save page catalog
- * - ingest_pages: Extract content from specific page IDs
- * - incremental_sync: Re-extract previously ingested pages if changed
- * - full_sync: Re-discover + re-extract all ingested pages
- * - cleanup: Delete all data_signals for user
+ * 1. CONNECT → Token in api_connections
+ * 2. DISCOVERY → Scan workspace → save page catalog
+ * 3. INGEST → User selects pages → extract → data_signals
+ * 4. INCREMENTAL SYNC → Re-extract changed pages → adaptive backoff
  */
 
 import { Worker, Job } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 import { scheduleNextSync } from '@/lib/workers/polling/polling-scheduler';
+import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
-import supabaseAdmin from '@/lib/db/client';
 import { NotionAdapter, NotionCredentials, NotionExtractedData } from './adapters/cloud/notion-adapter';
 import { prepareForPersist } from './utils/content-cleaner';
 
@@ -84,7 +65,7 @@ interface SyncStreak {
 }
 
 // ============================================================================
-// CONNECTION HELPERS
+// CONNECTION HELPERS (v3.0: workerDb)
 // ============================================================================
 
 async function getConnection(userId: string): Promise<{
@@ -92,65 +73,33 @@ async function getConnection(userId: string): Promise<{
   accessToken: string;
   workspaceId?: string;
   workspaceName?: string;
-  data?: Record<string, any>;
+  data: Record<string, any>;
 } | null> {
-  const { data, error } = await supabaseAdmin
-    .from('api_connections')
-    .select('id, access_token, workspace_id, workspace_name, data')
-    .eq('user_id', userId)
-    .eq('service_type', SERVICE_TYPE)
-    .eq('connection_status', 'connected')
-    .single();
+  const row = await workerDb.getApiConnection(userId, SERVICE_TYPE);
 
-  if (error || !data || !data.access_token) {
-    workerLogger.error({ userId, error }, '[Notion] Connection not found');
+  if (!row || !row.access_token) {
+    workerLogger.error({ userId }, '[Notion] Connection not found');
     return null;
   }
 
   return {
-    id: data.id,
-    accessToken: data.access_token,
-    workspaceId: data.workspace_id,
-    workspaceName: data.workspace_name,
-    data: (data.data as Record<string, any>) || {},
+    id: row.id,
+    accessToken: row.access_token,
+    workspaceId: row.workspace_id || undefined,
+    workspaceName: row.workspace_name || undefined,
+    data: (typeof row.data === 'string' ? JSON.parse(row.data) : row.data) || {},
   };
 }
 
+/**
+ * v3.0: ATOMIC jsonb merge — fixes race condition.
+ * Before: SELECT data → merge in JS → UPDATE (2 queries, race window)
+ * After:  UPDATE SET data = data || $1::jsonb (1 query, atomic)
+ */
 async function updateConnectionData(
   userId: string, updates: Record<string, any>
 ): Promise<void> {
-  const { data: conn } = await supabaseAdmin
-    .from('api_connections')
-    .select('data')
-    .eq('user_id', userId)
-    .eq('service_type', SERVICE_TYPE)
-    .single();
-
-  const existingData = (conn?.data as Record<string, any>) || {};
-
-  await supabaseAdmin
-    .from('api_connections')
-    .update({
-      data: { ...existingData, ...updates },
-      updated_at: new Date().toISOString(),
-    })
-    .eq('user_id', userId)
-    .eq('service_type', SERVICE_TYPE);
-}
-
-/**
- * Get the api_connections.id for this user's Notion connection.
- * Needed for scheduleNextSync('connection', connectionId, interval).
- */
-async function getConnectionId(userId: string): Promise<string | null> {
-  const { data } = await supabaseAdmin
-    .from('api_connections')
-    .select('id')
-    .eq('user_id', userId)
-    .eq('service_type', SERVICE_TYPE)
-    .eq('connection_status', 'connected')
-    .single();
-  return data?.id || null;
+  await workerDb.updateApiConnectionData(userId, SERVICE_TYPE, updates);
 }
 
 // ============================================================================
@@ -171,7 +120,7 @@ function stableSourceTable(pageTitle: string): string {
 }
 
 // ============================================================================
-// data_signals PERSISTENCE
+// data_signals PERSISTENCE (v3.0: workerDb.upsertDataSignal)
 // ============================================================================
 
 async function persistPageToDataSignals(
@@ -212,14 +161,14 @@ async function persistPageToDataSignals(
     ? `"${extracted.title}" — ${extracted.wordCount} words`
     : summary;
 
-  const { error: persistError } = await supabaseAdmin.from('data_signals').upsert({
+  await workerDb.upsertDataSignal({
     user_id: userId,
     source_table: stableSourceTable(extracted.title),
     source_id: stableSourceId(userId, extracted.pageId),
     category: 'DOCUMENT',
     richness_score: richness,
     summary: customSummary,
-    raw_intent: `Notion page sync`,
+    raw_intent: 'Notion page sync',
     entities,
     extraction_confidence: 0.95,
     raw_content: cleanContent,
@@ -229,11 +178,7 @@ async function persistPageToDataSignals(
       notion_page_id: extracted.pageId,
       notion_url: extracted.metadata.url,
     },
-  }, { onConflict: 'user_id, source_table, source_id' });
-
-  if (persistError && persistError.code !== '23505') {
-    throw persistError;
-  }
+  });
 
   workerLogger.debug({ pageId: extracted.pageId, title: extracted.title, words: extracted.wordCount },
     '[Notion] Page persisted');
@@ -315,9 +260,7 @@ async function handleDiscovery(
     });
 
     workerLogger.info({
-      userId,
-      pages: discovery.totalPages,
-      databases: discovery.totalDatabases,
+      userId, pages: discovery.totalPages, databases: discovery.totalDatabases,
     }, '✅ [Notion] Discovery complete');
 
     await job.updateProgress(100);
@@ -378,9 +321,7 @@ async function handleIngestPages(
       sync_streak: { type: 'none', count: 0 } as SyncStreak,
     });
 
-    // ── v2.0: Scheduler v4 owns scheduling via next_sync_at ──
-    const connectionId = conn.id;
-    await scheduleNextSync('connection', connectionId, ADAPTIVE.DEFAULT_INTERVAL_MINUTES);
+    await scheduleNextSync('connection', conn.id, ADAPTIVE.DEFAULT_INTERVAL_MINUTES);
 
     workerLogger.info({ userId, persisted, requested: pageIds.length },
       '✅ [Notion] Page ingestion complete');
@@ -459,7 +400,6 @@ async function handleIncrementalSync(
       await job.updateProgress(Math.floor(((i + 1) / ingestedPages.length) * 100));
     }
 
-    // ── ADAPTIVE BACKOFF ──
     const currentInterval = conn.data?.adaptive_interval_minutes || ADAPTIVE.DEFAULT_INTERVAL_MINUTES;
     const currentStreak: SyncStreak = conn.data?.sync_streak || { type: 'none', count: 0 };
     const { intervalMinutes, streak } = computeAdaptiveInterval(
@@ -478,7 +418,6 @@ async function handleIncrementalSync(
       },
     });
 
-    // ── v2.0: Scheduler v4 owns scheduling via next_sync_at ──
     await scheduleNextSync('connection', conn.id, intervalMinutes);
 
     workerLogger.info({
@@ -506,20 +445,19 @@ async function handleFullSync(
   }
 }
 
+/**
+ * v3.0: Single DELETE instead of SELECT + batch loop.
+ * Before: 1000 signals = 1 SELECT + 10 DELETEs = 11 HTTP requests
+ * After:  1 SQL query regardless of count
+ */
 async function handleCleanup(userId: string): Promise<void> {
-  const { data: signals } = await supabaseAdmin
-    .from('data_signals')
-    .select('id')
-    .eq('user_id', userId)
-    .like('source_id', `notion:${userId}:%`);
+  const deleted = await workerDb.deleteDataSignalsByPattern(
+    userId, `notion:${userId}:%`
+  );
 
-  if (signals && signals.length > 0) {
-    for (let i = 0; i < signals.length; i += 100) {
-      const batch = signals.slice(i, i + 100).map(s => s.id);
-      await supabaseAdmin.from('data_signals').delete().in('id', batch);
-    }
-    workerLogger.info({ userId, deleted: signals.length },
-      `✅ [Notion] Cleaned up ${signals.length} data_signals`);
+  if (deleted > 0) {
+    workerLogger.info({ userId, deleted },
+      `✅ [Notion] Cleaned up ${deleted} data_signals`);
   }
 
   await updateConnectionData(userId, {
