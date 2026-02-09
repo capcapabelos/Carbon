@@ -1,52 +1,41 @@
 // lib/workers/polling/base-polling-worker.ts
 /**
- * Base Polling Worker (Abstract Class) - v3.2
+ * Base Polling Worker (Abstract Class) - v4.0
  * 
  * Clase base que define el patrón para TODOS los polling workers.
  * Cada servicio (MySQL, PostgreSQL, Supabase, DynamoDB, etc.) extiende esta clase.
  * 
- * FILOSOFÍA:
- * - Cada servicio tiene su propio worker
- * - La lógica común está aquí
- * - Los servicios solo implementan la conexión y fetch
+ * v4.0 CHANGES:
+ * - REMOVED scheduleNextIncrementalSync() — workers no longer create delayed
+ *   BullMQ jobs for next sync. Instead, they call scheduleNextSync() from
+ *   polling-scheduler v4 which sets next_sync_at in the DB. The scheduler
+ *   cron picks up items WHERE next_sync_at <= NOW().
+ *   This is critical for 1M+ users: delayed BullMQ jobs eat Redis memory,
+ *   indexed DB column costs zero.
  * 
  * v3.2 CHANGES:
  * - DB sources now write DIRECTLY to data_signals, bypassing the ingestion queue.
- *   The ingestion worker's "fast path" for DB sources was just a passthrough
- *   (no Gemini, no spam check) but introduced a failure point where jobs could
- *   be misclassified as spam by stale/alternative ingestion worker instances.
- *   Writing directly is faster, simpler, and 100% reliable.
  * 
  * v3.1 CHANGES:
  * - handleFullSync and handleIncrementalSync now re-read metadata fresh
- *   from DB instead of using stale param from processJob, preventing race
- *   conditions where concurrent writers (discovery, status updates) overwrite
- *   selected_tables before full_sync reads them.
+ *   from DB instead of using stale param from processJob.
  * 
  * v3.0 CHANGES:
  * - Incremental sync NO longer calls discoverTables() — uses metadata.tables
- * - Quick change detection via hasChangesSince() (adapters override for SQL MAX)
+ * - Quick change detection via hasChangesSince()
  * - Adaptive backoff: interval grows when no changes, shrinks when active
- * - Discovery and full_sync now store full column info in metadata
- * - Per-credential adaptive_interval_minutes stored in metadata
  * 
  * ADAPTIVE BACKOFF:
  * - Default interval: 30 minutes
  * - After 3 consecutive no-change syncs: interval × 1.5 (max 360 min / 6h)
  * - After 2 consecutive change syncs: interval ÷ 1.5 (min 10 min)
- * - Streak resets when pattern flips (changes → no changes or vice versa)
- * 
- * STORAGE:
- * - Credentials: user_credentials.encrypted_data (AES-256-GCM)
- * - Tables & Selection: user_credentials.metadata.tables / selected_tables
- * - Columns: user_credentials.metadata.tables[].columns (stored at discovery)
- * - Adaptive: user_credentials.metadata.adaptive_interval_minutes / sync_streak
- * - State: polling_states
+ * - Streak resets when pattern flips
  */
 
 import { Worker, Job, Queue } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 import { getPersistenceQueue } from '@/lib/queues/definitions';
+import { scheduleNextSync } from '@/lib/workers/polling/polling-scheduler';
 import { workerLogger } from '@/lib/logger';
 import supabaseAdmin from '@/lib/db/client';
 import crypto from 'crypto';
@@ -351,10 +340,6 @@ export abstract class BasePollingWorker {
 
   // ============================================================================
   // DIRECT data_signals PERSISTENCE (v3.2)
-  //
-  // Replaces the ingestion queue hop for DB sources. The ingestion worker's
-  // "fast path" was: no Gemini, no spam check, just metadata inference + upsert.
-  // We do exactly that here — same logic, zero queue dependency.
   // ============================================================================
 
   protected async persistToDataSignals(
@@ -368,12 +353,10 @@ export abstract class BasePollingWorker {
     const totalRows = jobMetadata.total_rows || 'unknown';
     const jobType = jobMetadata.job_type || 'sync';
 
-    // Category
     const lower = sourceTable.toLowerCase();
     let category = 'METRIC';
     if (lower.includes('schema') || lower.includes('discovery')) category = 'DOCUMENT';
 
-    // Basic entity extraction (no LLM)
     const entities: Record<string, any> = {
       people: [], organizations: [], amounts: [], dates: [],
       locations: [], products: [], references: [],
@@ -383,7 +366,6 @@ export abstract class BasePollingWorker {
     if (tableMatches) {
       entities.references = tableMatches.map((m: string) => m.replace('### ', ''));
     }
-
     const amountMatches = content.match(/sum=([0-9,.]+)/gi);
     if (amountMatches) {
       entities.amounts = amountMatches.slice(0, 10).map((m: string) => ({
@@ -391,13 +373,11 @@ export abstract class BasePollingWorker {
         currency: 'USD',
       })).filter((a: any) => !isNaN(a.value));
     }
-
     const dateMatches = content.match(/\d{4}-\d{2}-\d{2}/g);
     if (dateMatches) {
       entities.dates = [...new Set(dateMatches)].slice(0, 10);
     }
 
-    // Summary
     let summary: string;
     if (jobType === 'schema_overview') {
       summary = `Database schema with ${jobMetadata.tables_count || '?'} tables discovered`;
@@ -408,7 +388,6 @@ export abstract class BasePollingWorker {
       summary = `Database data from ${tableName} (${totalRows} rows)`;
     }
 
-    // Richness
     let richness = 5;
     if (content.includes('## Statistics') || content.includes('**Total Rows:**')) richness += 1;
     if (content.includes('## Sample Data')) richness += 1;
@@ -417,7 +396,6 @@ export abstract class BasePollingWorker {
     if (content.length > 2000) richness += 1;
     richness = Math.min(10, Math.max(1, richness));
 
-    // Upsert
     const { error: persistError } = await supabaseAdmin.from('data_signals').upsert({
       user_id: userId,
       source_table: sourceTable,
@@ -601,7 +579,7 @@ export abstract class BasePollingWorker {
   }
 
   // ============================================================================
-  // FULL SYNC (v3.2: fresh metadata + direct persist)
+  // FULL SYNC (v4.0: uses scheduler's scheduleNextSync)
   // ============================================================================
 
   protected async handleFullSync(
@@ -609,7 +587,6 @@ export abstract class BasePollingWorker {
     connectionId: string,
     job: Job<PollingJobData>
   ): Promise<void> {
-    // ── FRESH READ: avoid stale metadata from processJob ──
     const metadata = await this.getCredentialMetadata(connectionId);
 
     const allTables: TableMetadata[] = metadata?.tables || [];
@@ -642,7 +619,6 @@ export abstract class BasePollingWorker {
     let totalRowsIngested = 0;
     let globalRowBudget = LIMITS.MAX_TOTAL_ROWS;
 
-    // Full sync DOES rediscover to refresh column info
     const fullTables = await this.adapter.discoverTables();
     const tableMap = new Map(fullTables.map(t => [t.tableName, t]));
 
@@ -691,7 +667,6 @@ export abstract class BasePollingWorker {
           aggregations, sampleRows, recentRows, totalRows
         );
 
-        // ── v3.2: DIRECT PERSIST — bypass ingestion queue ──
         await this.persistToDataSignals(
           userId,
           this.stableSourceTable('profile', tableInfo.tableName),
@@ -735,14 +710,15 @@ export abstract class BasePollingWorker {
       sync_streak: { type: 'none', count: 0 } as SyncStreak,
     });
 
-    await this.scheduleNextIncrementalSync(job.data, currentInterval);
+    // ── v4.0: Scheduler owns scheduling via next_sync_at ──
+    await scheduleNextSync('credential', connectionId, currentInterval);
 
     workerLogger.info({ userId, tablesProcessed, totalDocuments, totalRowsIngested },
       `✅ [${this.serviceType}] Full sync complete`);
   }
 
   // ============================================================================
-  // INCREMENTAL SYNC (v3.2: fresh metadata + direct persist)
+  // INCREMENTAL SYNC (v4.0: uses scheduler's scheduleNextSync)
   // ============================================================================
 
   protected async handleIncrementalSync(
@@ -750,7 +726,6 @@ export abstract class BasePollingWorker {
     connectionId: string,
     job: Job<PollingJobData>
   ): Promise<void> {
-    // ── FRESH READ ──
     const metadata = await this.getCredentialMetadata(connectionId);
 
     const tables: TableMetadata[] = metadata?.tables || [];
@@ -772,7 +747,7 @@ export abstract class BasePollingWorker {
     const hasColumnInfo = tablesWithTimestamp.some(t => t.columns && t.columns.length > 0);
     if (!hasColumnInfo) {
       workerLogger.info({ userId },
-        `🔄 [${this.serviceType}] No column info in metadata (pre-v3.0). Running full sync to populate.`);
+        `🔄 [${this.serviceType}] No column info in metadata. Running full sync to populate.`);
       return this.handleFullSync(userId, connectionId, job);
     }
 
@@ -831,7 +806,6 @@ export abstract class BasePollingWorker {
             aggregations, sampleRows, recentRows, totalRows
           );
 
-          // ── v3.2: DIRECT PERSIST ──
           await this.persistToDataSignals(
             userId,
             this.stableSourceTable('profile', tableMeta.name),
@@ -878,7 +852,8 @@ export abstract class BasePollingWorker {
       sync_streak: newStreak,
     });
 
-    await this.scheduleNextIncrementalSync(job.data, newInterval);
+    // ── v4.0: Scheduler owns scheduling via next_sync_at ──
+    await scheduleNextSync('credential', connectionId, newInterval);
 
     workerLogger.info({
       userId, totalChanges, tablesChecked, tablesSkipped, nextIntervalMin: newInterval,
@@ -905,43 +880,6 @@ export abstract class BasePollingWorker {
       }
       workerLogger.info({ userId, deleted: signals.length },
         `✅ [${this.serviceType}] Cleaned up ${signals.length} data_signals`);
-    }
-  }
-
-  // ============================================================================
-  // SCHEDULING
-  // ============================================================================
-
-  protected async scheduleNextIncrementalSync(
-    jobData: PollingJobData, intervalMinutes?: number
-  ): Promise<void> {
-    const effectiveInterval = intervalMinutes || ADAPTIVE.DEFAULT_INTERVAL_MINUTES;
-    const delayMs = effectiveInterval * 60 * 1000;
-    const connectionId = jobData.credentialId || jobData.connectionId;
-    const jobId = `${this.serviceType}-incremental-${connectionId}`;
-
-    try {
-      const queue = new Queue(this.queueName, { connection: getRedisConnection() });
-      await queue.add(jobId, {
-        ...jobData,
-        jobType: 'incremental_sync',
-        triggeredAt: new Date(Date.now() + delayMs).toISOString(),
-      }, {
-        delay: delayMs,
-        jobId,
-        priority: 3,
-        removeOnComplete: true,
-      });
-
-      workerLogger.info({
-        nextSync: new Date(Date.now() + delayMs).toISOString(),
-        intervalMinutes: effectiveInterval,
-      }, `⏰ [${this.serviceType}] Next incremental sync in ${effectiveInterval}min`);
-    } catch (err: any) {
-      if (!err.message?.includes('already exists')) {
-        workerLogger.warn({ error: err.message },
-          `⚠️ [${this.serviceType}] Failed to schedule incremental sync`);
-      }
     }
   }
 

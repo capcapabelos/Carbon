@@ -1,11 +1,13 @@
 // lib/workers/notion-worker.ts
 /**
- * Notion Worker v1.0
+ * Notion Worker v2.0 (Scheduler v4 compatible)
  *
- * IMPORTANT DIFFERENCE from Cloudflare/HubSpot/Figma workers:
- * Those workers extract ALL data automatically after connect.
- * Notion requires user selection — the user picks which pages to ingest
- * via the UI (NotionPageSelectorModal → pages/ API route).
+ * v2.0 CHANGES:
+ * - REMOVED internal scheduleNextSync() that created delayed BullMQ jobs
+ * - Now calls scheduleNextSync() from polling-scheduler v4 which sets
+ *   next_sync_at in api_connections. The scheduler cron picks it up.
+ * - Zero Redis memory for scheduling (was: 1 delayed job per user)
+ * - Requires: migration-next-sync-at.sql applied to api_connections
  *
  * FLOW:
  * ┌────────────────────────────────────────────────────────────────┐
@@ -23,10 +25,11 @@
  * │    → Extract content from selected pages                       │
  * │    → Persist to data_signals (one row per page)                │
  * │                                                                │
- * │ 4. INCREMENTAL SYNC (scheduler)                               │
+ * │ 4. INCREMENTAL SYNC (scheduler v4 picks up via next_sync_at)  │
  * │    → Re-extract only previously selected pages                 │
  * │    → Detect changes via last_edited_time comparison            │
  * │    → Adaptive backoff based on change frequency                │
+ * │    → Worker calls scheduleNextSync() → sets next_sync_at      │
  * └────────────────────────────────────────────────────────────────┘
  *
  * JOB TYPES:
@@ -37,8 +40,9 @@
  * - cleanup: Delete all data_signals for user
  */
 
-import { Queue, Worker, Job } from 'bullmq';
+import { Worker, Job } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
+import { scheduleNextSync } from '@/lib/workers/polling/polling-scheduler';
 import { workerLogger } from '@/lib/logger';
 import supabaseAdmin from '@/lib/db/client';
 import { NotionAdapter, NotionCredentials, NotionExtractedData } from './adapters/cloud/notion-adapter';
@@ -52,9 +56,9 @@ const QUEUE_NAME = 'notion-polling';
 const SERVICE_TYPE = 'notion';
 
 const ADAPTIVE = {
-  DEFAULT_INTERVAL_MINUTES: 45,    // Notion pages change less than CRM
+  DEFAULT_INTERVAL_MINUTES: 45,
   MIN_INTERVAL_MINUTES: 15,
-  MAX_INTERVAL_MINUTES: 720,       // 12 hours max
+  MAX_INTERVAL_MINUTES: 720,
   BACKOFF_THRESHOLD: 3,
   SPEEDUP_THRESHOLD: 2,
   BACKOFF_MULTIPLIER: 1.5,
@@ -71,7 +75,6 @@ interface NotionJobData {
   jobType: 'discovery' | 'ingest_pages' | 'full_sync' | 'incremental_sync' | 'cleanup';
   serviceType?: string;
   triggeredAt?: string;
-  /** For ingest_pages: specific page IDs to extract */
   pageIds?: string[];
 }
 
@@ -84,10 +87,6 @@ interface SyncStreak {
 // CONNECTION HELPERS
 // ============================================================================
 
-/**
- * Get Notion access token from api_connections.
- * Notion uses OAuth → token is in api_connections, NOT user_credentials.
- */
 async function getConnection(userId: string): Promise<{
   id: string;
   accessToken: string;
@@ -128,16 +127,30 @@ async function updateConnectionData(
     .single();
 
   const existingData = (conn?.data as Record<string, any>) || {};
-  const newData = { ...existingData, ...updates };
 
   await supabaseAdmin
     .from('api_connections')
     .update({
-      data: newData,
+      data: { ...existingData, ...updates },
       updated_at: new Date().toISOString(),
     })
     .eq('user_id', userId)
     .eq('service_type', SERVICE_TYPE);
+}
+
+/**
+ * Get the api_connections.id for this user's Notion connection.
+ * Needed for scheduleNextSync('connection', connectionId, interval).
+ */
+async function getConnectionId(userId: string): Promise<string | null> {
+  const { data } = await supabaseAdmin
+    .from('api_connections')
+    .select('id')
+    .eq('user_id', userId)
+    .eq('service_type', SERVICE_TYPE)
+    .eq('connection_status', 'connected')
+    .single();
+  return data?.id || null;
 }
 
 // ============================================================================
@@ -149,7 +162,6 @@ function stableSourceId(userId: string, pageId: string): string {
 }
 
 function stableSourceTable(pageTitle: string): string {
-  // Normalize title to a safe table name
   const safe = pageTitle
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
@@ -163,8 +175,7 @@ function stableSourceTable(pageTitle: string): string {
 // ============================================================================
 
 async function persistPageToDataSignals(
-  userId: string,
-  extracted: NotionExtractedData
+  userId: string, extracted: NotionExtractedData
 ): Promise<void> {
   const { content: cleanContent, summary, metadata: cleanMeta } = prepareForPersist(
     'Notion', 'page', extracted.content, {
@@ -174,7 +185,6 @@ async function persistPageToDataSignals(
     }, extracted.wordCount
   );
 
-  // If content is essentially empty after cleaning, skip
   if (cleanContent.length < 30) {
     workerLogger.debug({ pageId: extracted.pageId, title: extracted.title },
       '[Notion] Page too empty after cleaning, skipping');
@@ -269,10 +279,6 @@ function computeAdaptiveInterval(
 // JOB HANDLERS
 // ============================================================================
 
-/**
- * DISCOVERY — Scan workspace for all pages/databases.
- * Saves page catalog to api_connections.data for the UI modal.
- */
 async function handleDiscovery(
   userId: string, job: Job<NotionJobData>
 ): Promise<void> {
@@ -291,7 +297,6 @@ async function handleDiscovery(
     workerLogger.info({ userId }, '🔍 [Notion] Starting workspace discovery...');
     const discovery = await adapter.discoverWorkspace();
 
-    // Save discovery results to api_connections.data
     await updateConnectionData(userId, {
       discovered_at: new Date().toISOString(),
       workspace_pages: discovery.totalPages,
@@ -321,10 +326,6 @@ async function handleDiscovery(
   }
 }
 
-/**
- * INGEST PAGES — Extract content from specific user-selected pages.
- * Called by the pages/ API route after user selects pages.
- */
 async function handleIngestPages(
   userId: string, pageIds: string[], job: Job<NotionJobData>
 ): Promise<void> {
@@ -358,7 +359,6 @@ async function handleIngestPages(
       persisted++;
     }
 
-    // Save which pages are ingested (for incremental sync)
     const ingestedPages = extracted.map(d => ({
       pageId: d.pageId,
       title: d.title,
@@ -373,15 +373,14 @@ async function handleIngestPages(
         pagesIngested: persisted,
         pagesRequested: pageIds.length,
       },
-      // Enable scheduling after first ingestion
       last_full_sync: new Date().toISOString(),
       adaptive_interval_minutes: ADAPTIVE.DEFAULT_INTERVAL_MINUTES,
       sync_streak: { type: 'none', count: 0 } as SyncStreak,
     });
 
-    // Schedule first incremental sync
-    await scheduleNextSync({ userId, jobType: 'incremental_sync' },
-      ADAPTIVE.DEFAULT_INTERVAL_MINUTES);
+    // ── v2.0: Scheduler v4 owns scheduling via next_sync_at ──
+    const connectionId = conn.id;
+    await scheduleNextSync('connection', connectionId, ADAPTIVE.DEFAULT_INTERVAL_MINUTES);
 
     workerLogger.info({ userId, persisted, requested: pageIds.length },
       '✅ [Notion] Page ingestion complete');
@@ -391,10 +390,6 @@ async function handleIngestPages(
   }
 }
 
-/**
- * INCREMENTAL SYNC — Re-extract pages that have changed since last sync.
- * Only processes pages the user previously selected.
- */
 async function handleIncrementalSync(
   userId: string, job: Job<NotionJobData>
 ): Promise<void> {
@@ -429,12 +424,10 @@ async function handleIncrementalSync(
       const page = ingestedPages[i];
 
       try {
-        // Check if page was edited since last sync
         const content = await adapter.extractPageContent(page.pageId);
         const currentEditedAt = content.metadata.lastEditedAt;
 
         if (currentEditedAt && currentEditedAt !== page.lastEditedAt) {
-          // Page changed — re-persist
           await persistPageToDataSignals(userId, {
             pageId: content.pageId,
             title: content.title,
@@ -457,7 +450,6 @@ async function handleIncrementalSync(
           changesDetected++;
         }
       } catch (err: any) {
-        // Page might have been deleted or access revoked
         if (err.message?.includes('not_found') || err.message?.includes('no_permission')) {
           workerLogger.warn({ pageId: page.pageId, title: page.title },
             '⚠️ [Notion] Page no longer accessible');
@@ -467,7 +459,7 @@ async function handleIncrementalSync(
       await job.updateProgress(Math.floor(((i + 1) / ingestedPages.length) * 100));
     }
 
-    // Update adaptive interval
+    // ── ADAPTIVE BACKOFF ──
     const currentInterval = conn.data?.adaptive_interval_minutes || ADAPTIVE.DEFAULT_INTERVAL_MINUTES;
     const currentStreak: SyncStreak = conn.data?.sync_streak || { type: 'none', count: 0 };
     const { intervalMinutes, streak } = computeAdaptiveInterval(
@@ -486,8 +478,8 @@ async function handleIncrementalSync(
       },
     });
 
-    // Schedule next sync
-    await scheduleNextSync({ userId, jobType: 'incremental_sync' }, intervalMinutes);
+    // ── v2.0: Scheduler v4 owns scheduling via next_sync_at ──
+    await scheduleNextSync('connection', conn.id, intervalMinutes);
 
     workerLogger.info({
       userId, pagesChecked: ingestedPages.length,
@@ -499,16 +491,11 @@ async function handleIncrementalSync(
   }
 }
 
-/**
- * FULL SYNC — Re-discover workspace + re-extract all ingested pages.
- */
 async function handleFullSync(
   userId: string, job: Job<NotionJobData>
 ): Promise<void> {
-  // Re-discover
   await handleDiscovery(userId, job);
 
-  // Re-extract all ingested pages
   const conn = await getConnection(userId);
   if (!conn) return;
 
@@ -519,9 +506,6 @@ async function handleFullSync(
   }
 }
 
-/**
- * CLEANUP — Delete all data_signals for this user's Notion.
- */
 async function handleCleanup(userId: string): Promise<void> {
   const { data: signals } = await supabaseAdmin
     .from('data_signals')
@@ -538,7 +522,6 @@ async function handleCleanup(userId: string): Promise<void> {
       `✅ [Notion] Cleaned up ${signals.length} data_signals`);
   }
 
-  // Clear ingestion data from connection
   await updateConnectionData(userId, {
     ingested_pages: null,
     last_ingestion: null,
@@ -546,40 +529,6 @@ async function handleCleanup(userId: string): Promise<void> {
     adaptive_interval_minutes: null,
     sync_streak: null,
   });
-}
-
-// ============================================================================
-// SCHEDULING
-// ============================================================================
-
-async function scheduleNextSync(
-  jobData: Pick<NotionJobData, 'userId' | 'jobType'>,
-  intervalMinutes: number
-): Promise<void> {
-  const delayMs = intervalMinutes * 60 * 1000;
-  const jobId = `notion-incremental-${jobData.userId}`;
-
-  try {
-    const queue = new Queue(QUEUE_NAME, { connection: getRedisConnection() });
-    await queue.add(jobId, {
-      ...jobData,
-      jobType: 'incremental_sync',
-      serviceType: SERVICE_TYPE,
-      triggeredAt: new Date(Date.now() + delayMs).toISOString(),
-    }, {
-      delay: delayMs,
-      jobId,
-      priority: 3,
-      removeOnComplete: true,
-    });
-
-    workerLogger.info({ nextSync: new Date(Date.now() + delayMs).toISOString(), intervalMinutes },
-      `⏰ [Notion] Next sync in ${intervalMinutes}min`);
-  } catch (err: any) {
-    if (!err.message?.includes('already exists')) {
-      workerLogger.warn({ error: err.message }, '⚠️ [Notion] Failed to schedule next sync');
-    }
-  }
 }
 
 // ============================================================================
@@ -613,7 +562,6 @@ async function processJob(job: Job<NotionJobData>): Promise<void> {
         workerLogger.warn({ jobType }, '[Notion] Unknown job type');
     }
   } catch (err: any) {
-    // Save error to connection
     try {
       await updateConnectionData(userId, {
         last_error: { message: err.message?.substring(0, 300), at: new Date().toISOString() },

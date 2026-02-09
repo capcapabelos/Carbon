@@ -1,8 +1,13 @@
 // lib/workers/drive-worker.ts
 /**
- * Google Drive Worker v1.0
+ * Google Drive Worker v2.0 (Scheduler v4 compatible)
  *
- * Same pattern as Notion worker — user-selected file ingestion.
+ * v2.0 CHANGES:
+ * - REMOVED internal scheduleNextSync() that created delayed BullMQ jobs
+ * - Now calls scheduleNextSync() from polling-scheduler v4 which sets
+ *   next_sync_at in api_connections. The scheduler cron picks it up.
+ * - Zero Redis memory for scheduling (was: 1 delayed job per user)
+ * - Requires: migration-next-sync-at.sql applied to api_connections
  *
  * FLOW:
  * ┌────────────────────────────────────────────────────────────────┐
@@ -19,17 +24,12 @@
  * │    → User selects files → extract content                      │
  * │    → Persist to data_signals (one row per file)                │
  * │                                                                │
- * │ 4. INCREMENTAL SYNC (scheduler)                               │
+ * │ 4. INCREMENTAL SYNC (scheduler v4 via next_sync_at)           │
  * │    → Re-extract previously ingested files if modifiedTime      │
  * │      changed since last sync                                   │
  * │    → Adaptive backoff                                          │
+ * │    → Worker calls scheduleNextSync() → sets next_sync_at      │
  * └────────────────────────────────────────────────────────────────┘
- *
- * KEY DIFFERENCE FROM NOTION:
- * - Tokens expire → must refresh before each operation
- * - Uses googleapis for token refresh
- * - Files are binary → extraction strategy varies by MIME type
- * - Folders are navigated by folderId, not parent blocks
  *
  * JOB TYPES:
  * - discovery: Scan drive, save file catalog
@@ -39,8 +39,9 @@
  * - cleanup: Delete all data_signals for user
  */
 
-import { Queue, Worker, Job } from 'bullmq';
+import { Worker, Job } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
+import { scheduleNextSync } from '@/lib/workers/polling/polling-scheduler';
 import { workerLogger } from '@/lib/logger';
 import supabaseAdmin from '@/lib/db/client';
 import { DriveAdapter, DriveCredentials, DriveExtractedData, refreshGoogleToken } from './adapters/cloud/drive-adapter';
@@ -115,9 +116,6 @@ async function getConnection(userId: string): Promise<{
   };
 }
 
-/**
- * Build DriveCredentials with client ID/secret for token refresh.
- */
 function buildCredentials(conn: {
   accessToken: string;
   refreshToken?: string;
@@ -149,15 +147,12 @@ async function updateConnectionData(userId: string, updates: Record<string, any>
     .eq('service_type', SERVICE_TYPE);
 }
 
-/**
- * Save refreshed access token back to DB.
- */
 async function saveRefreshedToken(userId: string, newToken: string): Promise<void> {
   await supabaseAdmin
     .from('api_connections')
     .update({
       access_token: newToken,
-      expires_at: new Date(Date.now() + 3600 * 1000).toISOString(), // ~1hr
+      expires_at: new Date(Date.now() + 3600 * 1000).toISOString(),
       updated_at: new Date().toISOString(),
     })
     .eq('user_id', userId)
@@ -335,7 +330,9 @@ async function handleIngestFiles(
       sync_streak: { type: 'none', count: 0 } as SyncStreak,
     });
 
-    await scheduleNextSync({ userId, jobType: 'incremental_sync' }, ADAPTIVE.DEFAULT_INTERVAL_MINUTES);
+    // ── v2.0: Scheduler v4 owns scheduling via next_sync_at ──
+    await scheduleNextSync('connection', conn.id, ADAPTIVE.DEFAULT_INTERVAL_MINUTES);
+
     workerLogger.info({ userId, persisted, requested: fileMetas.length }, '✅ [Drive] File ingestion complete');
   } finally {
     adapter.disconnect();
@@ -365,7 +362,6 @@ async function handleIncrementalSync(userId: string, job: Job<DriveJobData>): Pr
     for (let i = 0; i < ingestedFiles.length; i++) {
       const file = ingestedFiles[i];
       try {
-        // Check modifiedTime via metadata
         const metaRes = await fetch(`https://www.googleapis.com/drive/v3/files/${file.fileId}?fields=modifiedTime,trashed`, {
           headers: { Authorization: `Bearer ${adapter['token']}` },
         });
@@ -405,7 +401,9 @@ async function handleIncrementalSync(userId: string, job: Job<DriveJobData>): Pr
       last_sync_stats: { files_checked: ingestedFiles.length, changes_detected: changesDetected, strategy: 'incremental' },
     });
 
-    await scheduleNextSync({ userId, jobType: 'incremental_sync' }, intervalMinutes);
+    // ── v2.0: Scheduler v4 owns scheduling via next_sync_at ──
+    await scheduleNextSync('connection', conn.id, intervalMinutes);
+
     workerLogger.info({ userId, checked: ingestedFiles.length, changes: changesDetected, nextInterval: intervalMinutes },
       `✅ [Drive] Incremental sync: ${changesDetected} changes`);
   } finally {
@@ -440,30 +438,6 @@ async function handleCleanup(userId: string): Promise<void> {
     ingested_files: null, last_ingestion: null, last_incremental_sync: null,
     adaptive_interval_minutes: null, sync_streak: null,
   });
-}
-
-// ============================================================================
-// SCHEDULING
-// ============================================================================
-
-async function scheduleNextSync(
-  jobData: Pick<DriveJobData, 'userId' | 'jobType'>, intervalMinutes: number
-): Promise<void> {
-  const delayMs = intervalMinutes * 60 * 1000;
-  const jobId = `drive-incremental-${jobData.userId}`;
-  try {
-    const queue = new Queue(QUEUE_NAME, { connection: getRedisConnection() });
-    await queue.add(jobId, {
-      ...jobData, jobType: 'incremental_sync', serviceType: SERVICE_TYPE,
-      triggeredAt: new Date(Date.now() + delayMs).toISOString(),
-    }, { delay: delayMs, jobId, priority: 3, removeOnComplete: true });
-    workerLogger.info({ nextSync: new Date(Date.now() + delayMs).toISOString(), intervalMinutes },
-      `⏰ [Drive] Next sync in ${intervalMinutes}min`);
-  } catch (err: any) {
-    if (!err.message?.includes('already exists')) {
-      workerLogger.warn({ error: err.message }, '⚠️ [Drive] Failed to schedule sync');
-    }
-  }
 }
 
 // ============================================================================
