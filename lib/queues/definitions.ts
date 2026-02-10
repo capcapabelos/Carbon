@@ -1,5 +1,6 @@
 /**
  * BullMQ Queue Definitions
+ * v2.3 - Cortex Pipeline: Added PIPELINE_PROCESSING queue
  * v2.2 - OAuth Content Services: Added NOTION_POLLING, DRIVE_POLLING queues
  * v2.1 - Cloud API Edition: Added CLOUDFLARE, HUBSPOT, FIGMA
  * v2.0 - Palantir Edition: Added DATA_INGESTION
@@ -31,6 +32,9 @@ export const QUEUE_NAMES = {
   // 📝 OAUTH CONTENT SERVICES (v2.2)
   NOTION_POLLING: 'notion-polling',
   DRIVE_POLLING: 'drive-polling',
+
+  // 🧠 CORTEX PIPELINE (v2.3)
+  PIPELINE_PROCESSING: 'pipeline-processing',
 } as const;
 
 export enum JobPriority {
@@ -179,6 +183,19 @@ const cloudApiQueueConfig = (queueName: string): QueueOptions => ({
   },
 });
 
+/** Pipeline queue config — high throughput, fast retry, event-driven */
+const pipelineQueueConfig: QueueOptions = {
+  ...getBaseQueueConfig(QUEUE_NAMES.PIPELINE_PROCESSING),
+  defaultJobOptions: {
+    ...getBaseQueueConfig(QUEUE_NAMES.PIPELINE_PROCESSING).defaultJobOptions,
+    attempts: 2,
+    backoff: { type: 'exponential', delay: 10000 },
+    priority: JobPriority.HIGH,
+    removeOnComplete: { age: 3600, count: 500 },
+    removeOnFail: { age: 86400, count: 1000 },
+  },
+};
+
 // ============================================================================
 // QUEUE SINGLETONS
 // ============================================================================
@@ -199,48 +216,11 @@ let hubspotPollingQueue: Queue | null = null;
 let figmaPollingQueue: Queue | null = null;
 let notionPollingQueue: Queue | null = null;
 let drivePollingQueue: Queue | null = null;
+let pipelineProcessingQueue: Queue | null = null;
 
 // ============================================================================
 // QUEUE GETTERS
 // ============================================================================
-
-function makeGetter(
-  ref: { current: Queue | null },
-  name: string,
-  config: QueueOptions,
-  label?: string
-): () => Queue {
-  return () => {
-    if (!ref.current) {
-      ref.current = new Queue(name, config);
-      ref.current.on('error', (error) => {
-        queueLogger.error({ error: error.message, queue: name }, 'Queue error');
-      });
-      queueLogger.info({ queue: name }, `Queue initialized${label ? ` (${label})` : ''}`);
-    }
-    return ref.current;
-  };
-}
-
-// Wrappers to keep singleton refs (we use objects so the factory can mutate them)
-const refs = {
-  shopify: { current: null as Queue | null },
-  slack: { current: null as Queue | null },
-  gmail: { current: null as Queue | null },
-  outlook: { current: null as Queue | null },
-  meta: { current: null as Queue | null },
-  persistence: { current: null as Queue | null },
-  dataIngestion: { current: null as Queue | null },
-  opportunity: { current: null as Queue | null },
-  orchestrator: { current: null as Queue | null },
-  workflow: { current: null as Queue | null },
-  profileSync: { current: null as Queue | null },
-  cloudflare: { current: null as Queue | null },
-  hubspot: { current: null as Queue | null },
-  figma: { current: null as Queue | null },
-  notion: { current: null as Queue | null },
-  drive: { current: null as Queue | null },
-};
 
 export const getProfileSyncQueue = (): Queue => {
   if (!profileSyncQueue) { profileSyncQueue = new Queue(QUEUE_NAMES.PROFILE_SYNC, profileSyncQueueConfig); profileSyncQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue initialized'); }
@@ -328,6 +308,17 @@ export const getDrivePollingQueue = (): Queue => {
   return drivePollingQueue;
 };
 
+// ── Cortex Pipeline queue (v2.3) ──
+
+export const getPipelineProcessingQueue = (): Queue => {
+  if (!pipelineProcessingQueue) {
+    pipelineProcessingQueue = new Queue(QUEUE_NAMES.PIPELINE_PROCESSING, pipelineQueueConfig);
+    pipelineProcessingQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.PIPELINE_PROCESSING }, 'Queue error'));
+    queueLogger.info({ queue: QUEUE_NAMES.PIPELINE_PROCESSING }, 'Queue initialized (Cortex)');
+  }
+  return pipelineProcessingQueue;
+};
+
 // ============================================================================
 // AGGREGATE
 // ============================================================================
@@ -338,6 +329,7 @@ export const getAllQueues = (): Queue[] => [
   getDataIngestionQueue(), getOrchestratorQueue(), getWorkflowExecutionQueue(),
   getProfileSyncQueue(), getCloudflarePollingQueue(), getHubSpotPollingQueue(),
   getFigmaPollingQueue(), getNotionPollingQueue(), getDrivePollingQueue(),
+  getPipelineProcessingQueue(),
 ];
 
 export const closeAllQueues = async (): Promise<void> => {
@@ -347,6 +339,7 @@ export const closeAllQueues = async (): Promise<void> => {
     dataIngestionQueue, opportunityQueue, orchestratorBatchQueue,
     workflowExecutionQueue, profileSyncQueue, cloudflarePollingQueue,
     hubspotPollingQueue, figmaPollingQueue, notionPollingQueue, drivePollingQueue,
+    pipelineProcessingQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -360,7 +353,7 @@ export const closeAllQueues = async (): Promise<void> => {
   dataIngestionQueue = null; opportunityQueue = null; orchestratorBatchQueue = null;
   workflowExecutionQueue = null; profileSyncQueue = null; cloudflarePollingQueue = null;
   hubspotPollingQueue = null; figmaPollingQueue = null; notionPollingQueue = null;
-  drivePollingQueue = null;
+  drivePollingQueue = null; pipelineProcessingQueue = null;
 };
 
 // ============================================================================
@@ -384,6 +377,7 @@ const getQueueMap = (): Record<string, () => Queue> => ({
   [QUEUE_NAMES.FIGMA_POLLING]: getFigmaPollingQueue,
   [QUEUE_NAMES.NOTION_POLLING]: getNotionPollingQueue,
   [QUEUE_NAMES.DRIVE_POLLING]: getDrivePollingQueue,
+  [QUEUE_NAMES.PIPELINE_PROCESSING]: getPipelineProcessingQueue,
 });
 
 export const getQueueMetrics = async (queueName: string): Promise<Record<string, number>> => {

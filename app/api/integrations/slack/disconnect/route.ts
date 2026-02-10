@@ -1,47 +1,85 @@
+/**
+ * Slack Disconnect Route
+ * * Sigue el patrón de Notion para:
+ * 1. Soportar métodos POST y DELETE.
+ * 2. Extraer el userId tanto de URL como de Body.
+ * 3. Limpiar la conexión en la tabla api_connections.
+ */
+
 import { NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
+
+const TABLE_NAME = 'api_connections';
 
 export async function DELETE(request: Request) {
     try {
         const { searchParams } = new URL(request.url);
-        const userId = searchParams.get('userId'); 
+        let userId = searchParams.get('userId');
+
+        // SOPORTE DUAL: Intentamos leer userId del body si no está en la URL
+        // Esto es vital para cuando el frontend envía un POST con JSON
+        if (!userId) {
+            try {
+                const body = await request.json();
+                userId = body.userId;
+            } catch {
+                // El cuerpo está vacío o no es JSON válido
+            }
+        }
 
         if (!userId) {
             return NextResponse.json(
-                { message: 'User ID is required' },
+                { success: false, error: 'User ID is required' },
                 { status: 400 }
             );
         }
-        
-        // 1. ELIMINAR EL REGISTRO DE LA BASE DE DATOS
-        // Esto invalida inmediatamente el Bot Token.
-        const { error } = await supabaseAdmin
-            .from('api_connections') 
+
+        // ── 1. LIMPIEZA DE BASE DE DATOS ──
+        // Al eliminar el registro, la app pierde acceso al Bot Token inmediatamente
+        const { error: deleteError } = await supabaseAdmin
+            .from(TABLE_NAME)
             .delete()
             .eq('user_id', userId)
-            .eq('service_type', 'slack'); // Usamos el service_type 'slack'
+            .eq('service_type', 'slack');
 
-        if (error) {
-            console.error('Error disconnecting Slack from Supabase DB:', error);
-            return NextResponse.json({ message: error.message || 'Failed to disconnect connection status' }, { status: 500 });
+        if (deleteError) {
+            console.error('[Slack Disconnect] Error deleting connection:', deleteError);
+            return NextResponse.json(
+                { success: false, error: deleteError.message || 'Failed to disconnect Slack' },
+                { status: 500 }
+            );
         }
 
-        // 2. Nota: La revocación explícita del Bot Token en Slack no siempre es necesaria 
-        // ya que el token es de "larga duración", pero eliminarlo de la DB es suficiente
-        // para cortar el acceso de tu aplicación.
+        console.log(`[Slack Disconnect] ✅ Successfully disconnected Slack for user: ${userId}`);
 
         return NextResponse.json({
+            success: true,
             connected: false,
+            message: 'Slack connection removed successfully.'
         });
+
     } catch (error) {
-        console.error('Error disconnecting Slack connection:', error);
+        console.error('[Slack Disconnect] Unexpected error:', error);
         return NextResponse.json(
-            { message: 'Failed to disconnect Slack connection' },
+            { success: false, error: 'An unexpected error occurred' },
             { status: 500 }
         );
     }
 }
 
-export async function PUT() { return NextResponse.json({ message: 'Method not allowed' }, { status: 405 }); }
-export async function GET() { return NextResponse.json({ message: 'Method not allowed' }, { status: 405 }); }
-export async function POST() { return NextResponse.json({ message: 'Method not allowed' }, { status: 405 }); }
+/**
+ * CAMBIO CLAVE: Manejo de POST
+ * Redirige las peticiones POST a la lógica de DELETE para evitar el error 405.
+ */
+export async function POST(request: Request) {
+    return DELETE(request);
+}
+
+// Bloqueo explícito de otros métodos
+export async function GET() {
+    return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
+}
+
+export async function PUT() {
+    return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
+}

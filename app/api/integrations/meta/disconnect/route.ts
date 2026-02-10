@@ -1,54 +1,42 @@
 import { NextResponse } from 'next/server';
-// CAMBIO CLAVE: Importa el cliente de Supabase
-import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
+import supabaseAdmin from '@/lib/db/client';
 
 export async function DELETE(request: Request) {
     try {
         const { searchParams } = new URL(request.url);
-        const userId = searchParams.get('userId');
+        let userId = searchParams.get('userId');
+
+        // Soporte para userId en el cuerpo (POST) si no viene en la URL
+        if (!userId) {
+            try {
+                const body = await request.json();
+                userId = body.userId;
+            } catch { /* sin body */ }
+        }
 
         if (!userId) {
-            return NextResponse.json(
-                { message: 'User ID is required' },
-                { status: 400 }
-            );
+            return NextResponse.json({ message: 'User ID is required' }, { status: 400 });
         }
-        // CAMBIO CLAVE: Migración de `query()` a `supabaseAdmin.from().delete()`
+
         const { error } = await supabaseAdmin
-            .from('api_connections') // Tu tabla de conexiones API
+            .from('api_connections')
             .delete()
             .eq('user_id', userId)
-            .eq('service_type', 'facebook'); // Asegúrate de que esta columna sea 'service_type' en tu DB
+            .eq('service_type', 'facebook');
 
         if (error) {
-            console.error('Error disconnecting Facebook from Supabase DB:', error);
-            return NextResponse.json({ message: error.message || 'Failed to disconnect connection status' }, { status: 500 });
+            console.error(' Error disconnecting Meta:', error);
+            return NextResponse.json({ message: error.message }, { status: 500 });
         }
 
-        return NextResponse.json({
-            connected: false,
-        });
+        return NextResponse.json({ success: true, connected: false });
     } catch (error) {
-        console.error('Error checking Facebook connection:', error);
-        return NextResponse.json(
-            { message: 'Failed to disconnect connection status' },
-            { status: 500 }
-        );
+        console.error('Unexpected error in Meta disconnect:', error);
+        return NextResponse.json({ message: 'Internal server error' }, { status: 500 });
     }
 }
 
-export async function PUT() {
-    return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
-}
-
-export async function GET() {
-    return NextResponse.json({ message: 'Method not allowed' }, { status: 405 });
-}
-
-// Explicitly declare other unsupported methods
-export async function POST() {
-    return NextResponse.json(
-        { message: 'Method not allowed' },
-        { status: 405 }
-    );
+// Esto soluciona el error 405: Redirige el POST al DELETE
+export async function POST(request: Request) {
+    return DELETE(request);
 }

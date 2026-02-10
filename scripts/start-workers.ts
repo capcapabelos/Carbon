@@ -2,6 +2,7 @@
 /**
  * Worker Process Launcher - UNIFIED
  *
+ * v3.0: Added Cortex Pipeline Worker (AI-driven reactive intelligence)
  * v2.5: Added workerDb pool lifecycle (healthCheck on start, shutdown on exit)
  * v2.4: Added Notion + Drive OAuth content service workers
  * v2.3: Added Cloudflare, HubSpot, Figma cloud API workers
@@ -51,6 +52,11 @@ import { startWorkflowExecutionWorker } from '../lib/workers/execution-worker';
 import { startDataIngestionWorker } from '../lib/workers/data-ingestion-worker';
 
 // ============================================================================
+// 🧠 CORTEX PIPELINE (v3.0)
+// ============================================================================
+import { default as startPipelineWorker, stopPipelineWorker } from '../lib/workers/pipeline-worker';
+
+// ============================================================================
 // POLLING SCHEDULER
 // ============================================================================
 import { startPollingScheduler, stopPollingScheduler } from '../lib/workers/polling/polling-scheduler';
@@ -94,6 +100,9 @@ const CONFIG = {
   ENABLE_NOTION_WORKER: process.env.ENABLE_NOTION_WORKER !== 'false',
   ENABLE_DRIVE_WORKER: process.env.ENABLE_DRIVE_WORKER !== 'false',
 
+  // 🧠 Cortex Pipeline (ON by default — the intelligence core)
+  ENABLE_PIPELINE: process.env.ENABLE_PIPELINE !== 'false',
+
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
   POLLING_SCHEDULER_CRON: process.env.POLLING_SCHEDULER_CRON || '* * * * *',
@@ -107,6 +116,7 @@ const workers: Worker[] = [];
 const pollingWorkers: any[] = [];
 const cloudApiWorkers: Worker[] = [];
 const oauthContentWorkers: Worker[] = [];
+let pipelineWorkerInstance: Worker | null = null;
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
 
@@ -179,16 +189,29 @@ async function startWorkers(): Promise<void> {
     workers.push(startOrchestratorWorker());
     workers.push(startWorkflowExecutionWorker());
 
+    // ── 🧠 CORTEX PIPELINE WORKER (v3.0) ──
+    if (CONFIG.ENABLE_PIPELINE) {
+      console.log('\n⚡ Starting Cortex Pipeline Worker...');
+      try {
+        pipelineWorkerInstance = startPipelineWorker();
+        workerLogger.info('✅ Cortex Pipeline Worker started (AI-driven, event-reactive, Postgres LISTEN)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, '❌ Failed to start Cortex Pipeline Worker');
+      }
+    }
+
     // ── SYSTEM WORKERS ──
     console.log('\n⚙️  Starting System Workers...');
     workers.push(createBusinessProfileWorker());
 
     // ── SUMMARY ──
-    const totalWorkers = workers.length + pollingWorkers.length + cloudApiWorkers.length + oauthContentWorkers.length;
+    const totalWorkers = workers.length + pollingWorkers.length + cloudApiWorkers.length
+      + oauthContentWorkers.length + (pipelineWorkerInstance ? 1 : 0);
     console.log('\n' + '='.repeat(60));
     workerLogger.info({
       webhookWorkers: workers.length, pollingWorkers: pollingWorkers.length,
       cloudApiWorkers: cloudApiWorkers.length, oauthContentWorkers: oauthContentWorkers.length,
+      pipelineWorker: pipelineWorkerInstance ? 1 : 0,
       total: totalWorkers,
     }, '✅ All workers started successfully');
 
@@ -197,6 +220,7 @@ async function startWorkers(): Promise<void> {
         workerLogger.info({
           webhook: workers.length, polling: pollingWorkers.length,
           cloudApi: cloudApiWorkers.length, oauthContent: oauthContentWorkers.length,
+          pipeline: pipelineWorkerInstance ? 'active' : 'disabled',
           timestamp: new Date().toISOString(),
         }, '💓 Workers heartbeat');
       }, CONFIG.STATUS_CHECK_INTERVAL_MS);
@@ -219,6 +243,14 @@ async function shutdown(): Promise<void> {
     if (statusIntervalId) { clearInterval(statusIntervalId); statusIntervalId = null; }
     if (metricsCollectionCleanup) metricsCollectionCleanup();
     stopPollingScheduler();
+
+    // Cortex Pipeline Worker (v3.0)
+    if (pipelineWorkerInstance) {
+      workerLogger.info('Shutting down Cortex Pipeline Worker...');
+      await stopPipelineWorker(pipelineWorkerInstance);
+      pipelineWorkerInstance = null;
+      workerLogger.info('✅ Cortex Pipeline Worker stopped');
+    }
 
     // OAuth content workers
     for (const w of oauthContentWorkers) {
@@ -273,7 +305,7 @@ process.on('SIGINT', async () => { workerLogger.info('SIGINT received'); await s
 // ============================================================================
 
 console.log('\n' + '='.repeat(60));
-console.log('🚀 Starting StorelyAI Worker Cluster v2.5');
+console.log('🚀 Starting StorelyAI Worker Cluster v3.0');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
@@ -297,6 +329,7 @@ console.log('   - 📥 Data Ingestion (Palantir)');
 console.log('   - 🧠 Opportunity Evaluator');
 console.log('   - 🎯 Orchestrator Batch');
 console.log('   - ⚡ Workflow Execution');
+console.log(`\n🧠 Cortex Pipeline:  ${CONFIG.ENABLE_PIPELINE ? '✅ (AI-driven, event-reactive)' : '❌'}`);
 console.log('\nSystem:');
 console.log('   - Persistence, Profile Sync');
 console.log(`\n⏰ Polling Scheduler: ${CONFIG.ENABLE_POLLING_SCHEDULER ? '✅' : '❌'}`);

@@ -3,7 +3,7 @@
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { useEffect, useState, useRef, useMemo } from 'react';
-import { Home, Brain, Settings, Plug, Moon, Sun, Rocket, Zap, Menu, X, Network } from 'lucide-react'; 
+import { Home, Brain, Settings, Plug, Moon, Sun, Cylinder, Zap, Menu, X, Network } from 'lucide-react'; 
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { UserButton, useUser } from '@clerk/nextjs';
@@ -32,7 +32,7 @@ const navItems = [
   { icon: Home, path: '/dashboard', activeColor: '#007AFF', label: 'Home' },
   { icon: Brain, path: '/dashboard/ia', activeColor: '#FF2D92', label: 'AI Studio' },
   { icon: Plug, path: '/dashboard/integraciones', activeColor: '#FF9500', label: 'Integrations' },
-  { icon: Rocket, path: '/dashboard/protools', activeColor: '#FFD60A', label: 'Pro Tools' },
+  { icon: Cylinder, path: '/dashboard/map', activeColor: '#06B6D4', label: 'Nerve Center' },
   { icon: Zap, path: '/dashboard/workflows', activeColor: '#30D158', label: 'Workflows' },
   { icon: Network, path: '/dashboard/canvas', activeColor: '#BF5AF2', label: 'Canvas' },
 ];
@@ -300,7 +300,9 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
 
   const SIDEBAR_WIDTH = '450px'; 
 
+  // ── Full-screen pages that escape the layout ──
   const isCanvasPage = pathname.startsWith('/dashboard/canvas');
+  const isMapPage = pathname.startsWith('/dashboard/map');
 
   // Encontrar el índice activo para el indicador
   const activeIndex = useMemo(() => {
@@ -353,7 +355,8 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
 
   const shouldSqueeze = isChatOpen && chatMode === 'sidebar' && !isMobile;
 
-  if (isCanvasPage) {
+  // ── Immersive pages: bypass layout entirely ──
+  if (isCanvasPage || isMapPage) {
     return <>{children}</>;
   }
 

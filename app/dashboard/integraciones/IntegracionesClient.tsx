@@ -26,7 +26,7 @@ import { toast } from 'sonner';
 import { useSearchParams, useRouter } from 'next/navigation';
 import styles from '@/styles/integrations.module.css';
 import { useDarkMode } from '@/context/DarkModeContext';
-import { useUser } from '@clerk/nextjs';
+import { useUser, useAuth } from '@clerk/nextjs';
 import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
 import Spinner from '@/components/Spinner';
 import TableSelectorModal from '@/components/dashboard/modals/TableSelectorModal';
@@ -276,6 +276,7 @@ function StatusPill({
 export default function IntegracionesClient() {
   const { darkMode } = useDarkMode();
   const { isLoaded, user } = useUser();
+  const { isSignedIn } = useAuth();
   const userId = user?.id;
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -308,9 +309,11 @@ export default function IntegracionesClient() {
 
   useEffect(() => {
     const status = searchParams.get('status');
-    const service = searchParams.get('service');
+    const message = searchParams.get('message') || '';
+    const tab = searchParams.get('tab');
 
-    if (!userId || !status) return;
+    // Only process if we're on the connections tab
+    if (!userId || tab !== 'connections') return;
 
     // Helper to clean URL params
     const cleanUrl = (...paramsToRemove: string[]) => {
@@ -319,33 +322,57 @@ export default function IntegracionesClient() {
       router.replace(url.pathname + url.search, { scroll: false });
     };
 
-    // ── SUCCESS: auto-open content selector modal ──
-    if (status === 'success' && service) {
-      const selectorInfo: Record<string, { setter: (v: boolean) => void; label: string; desc: string }> = {
-        box: { setter: setBoxSelectorOpen, label: 'Box conectado', desc: 'Selecciona qué carpetas debe aprender el sistema.' },
-        notion: { setter: setNotionSelectorOpen, label: 'Notion conectado', desc: 'Selecciona qué páginas debe aprender el sistema.' },
-        drive: { setter: setDriveSelectorOpen, label: 'Google Drive conectado', desc: 'Selecciona qué archivos debe aprender el sistema.' },
-      };
-
-      const info = selectorInfo[service];
-      if (info) {
-        cleanUrl('status', 'service', 'message', 'error', 'tab');
-        setTimeout(() => {
-          info.setter(true);
-          toast.success(info.label, { description: info.desc, duration: 4000 });
-        }, 500);
-        return;
-      }
+    // ── BOX callback ──
+    const service = searchParams.get('service');
+    if (status === 'success' && service === 'box') {
+      cleanUrl('status', 'service', 'message');
+      setTimeout(() => {
+        setBoxSelectorOpen(true);
+        toast.success('Box conectado', {
+          description: 'Selecciona qué carpetas debe aprender el sistema.',
+          duration: 4000,
+        });
+      }, 500);
+      return;
     }
 
-    // ── ERROR ──
-    if (status === 'error') {
-      const errorMsg = searchParams.get('error') || searchParams.get('message') || 'Error de conexión';
-      const serviceName = service ? service.charAt(0).toUpperCase() + service.slice(1) : '';
-      toast.error(`Error${serviceName ? ` con ${serviceName}` : ''}`, {
-        description: decodeURIComponent(errorMsg), duration: 8000,
-      });
-      cleanUrl('status', 'service', 'error', 'message', 'tab');
+    if (status === 'error' && service === 'box') {
+      const errorMsg = searchParams.get('error') || 'Error al conectar Box';
+      toast.error('Error de conexión con Box', { description: errorMsg, duration: 8000 });
+      cleanUrl('status', 'service', 'error', 'message');
+      return;
+    }
+
+    // ── NOTION callback ──
+    if (status === 'success' && message.toLowerCase().includes('notion')) {
+      cleanUrl('status', 'message');
+      setTimeout(() => {
+        setNotionSelectorOpen(true);
+        toast.success('Notion conectado', {
+          description: 'Selecciona qué páginas debe aprender el sistema.',
+          duration: 4000,
+        });
+      }, 500);
+      return;
+    }
+
+    // ── DRIVE callback ──
+    if (status === 'success' && message.toLowerCase().includes('drive')) {
+      cleanUrl('status', 'message');
+      setTimeout(() => {
+        setDriveSelectorOpen(true);
+        toast.success('Google Drive conectado', {
+          description: 'Selecciona qué archivos debe aprender el sistema.',
+          duration: 4000,
+        });
+      }, 500);
+      return;
+    }
+
+    // ── Generic error callback ──
+    if (status === 'error' && message) {
+      toast.error('Error de conexión', { description: decodeURIComponent(message), duration: 8000 });
+      cleanUrl('status', 'message');
     }
   }, [searchParams, userId, router]);
 
@@ -448,44 +475,33 @@ export default function IntegracionesClient() {
     if (integration.isComingSoon) return;
     
     if (!userId) {
-      toast.error('Sesión requerida', { description: 'Por favor, inicia sesión para conectar integraciones.' });
+      if (isSignedIn) {
+        toast.info('Cargando sesión…', { description: 'Inténtalo de nuevo en un momento.' });
+      } else {
+        toast.error('Sesión requerida', { description: 'Por favor, inicia sesión para conectar integraciones.' });
+      }
       return;
     }
     
     setConnectingId(integration.id);
 
     try {
-      // ── OAuth redirect services (Notion, Drive, Box) ──
-      // All use the same POST → get authUrl → redirect pattern
-      if (['notion', 'drive', 'box'].includes(integration.id)) {
-        const connectUrl = integration.connectPath;
-        console.log(`[Connect] ${integration.id} → POST ${connectUrl}`);
+      // ── Notion (OAuth redirect) ──
+      if (integration.id === 'notion') {
+        const redirectUri = `${window.location.origin}/api/integrations/notion/callback`;
+        window.location.href = `https://api.notion.com/v1/oauth/authorize?client_id=${process.env.NEXT_PUBLIC_NOTION_CLIENT_ID}&redirect_uri=${redirectUri}&response_type=code&owner=user&state=${userId}`.replace(/\s+/g, '');
+        return;
+      }
 
-        const response = await fetch(connectUrl, {
+      // ── Drive (OAuth redirect) ──
+      if (integration.id === 'drive') {
+        const response = await fetch(integration.connectPath, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ userId }),
         });
-
-        // Guard: check response is actually JSON before parsing
-        const contentType = response.headers.get('content-type') || '';
-        if (!contentType.includes('application/json')) {
-          const text = await response.text().catch(() => '');
-          console.error(`[Connect] ${integration.id} returned non-JSON:`, response.status, text.substring(0, 200));
-          throw new Error(`La ruta ${connectUrl} no respondió correctamente (HTTP ${response.status}). Verifica que existe.`);
-        }
-
         const data = await response.json();
-
-        if (!response.ok) {
-          throw new Error(data.message || data.error || `Error ${response.status}`);
-        }
-
-        if (data.authUrl) {
-          window.location.href = data.authUrl;
-        } else {
-          throw new Error('No se recibió authUrl del servidor.');
-        }
+        if (data.authUrl) window.location.href = data.authUrl;
         return;
       }
 
@@ -498,6 +514,18 @@ export default function IntegracionesClient() {
           return;
         }
         window.location.href = `/api/integrations/shopify/connect?userId=${userId}&shop=${shop}`;
+        return;
+      }
+
+      // ── Box (OAuth redirect) ──
+      if (integration.id === 'box') {
+        const response = await fetch(integration.connectPath, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId }),
+        });
+        const data = await response.json();
+        if (data.authUrl) window.location.href = data.authUrl;
         return;
       }
 
@@ -979,7 +1007,7 @@ export default function IntegracionesClient() {
   // RENDER
   // ============================================================================
 
-  if (!isLoaded) {
+  if (!isLoaded || (isSignedIn && !userId)) {
     return (
       <div className={`${styles.pageContainer} ${darkMode ? styles.dark : ''}`}>
         <div className={styles.loadingState}><Spinner color="blue" /><p>Cargando…</p></div>
