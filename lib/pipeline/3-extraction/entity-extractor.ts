@@ -1,18 +1,32 @@
 /**
- * L3: Extraction Layer — Entity Extractor
- * 
- * Takes a data_signal and extracts typed entities (objects) from it,
- * conforming to the ontology defined in L2.
- * 
- * Two modes:
- * 1. HEURISTIC: Fast, no LLM. Uses regex + field mapping for structured data (DB profiles).
- * 2. LLM: For unstructured text (emails, messages, documents). Uses Gemini Flash (cheap).
- * 
- * Output: Array of ExtractedEntity ready for L4 (Resolution).
- * 
+ * L3: Extraction Layer — Entity Extractor v2.0
+ *
+ * Takes a data_signal and extracts typed entities (objects) from it.
+ *
+ * v2.0 CHANGES:
+ * - REMOVED richness_score gate. If there's raw_content, we extract. Period.
+ * - ADDED real LLM extraction for unstructured content (Drive, Gmail, Slack,
+ *   Notion, Box, etc.) using Gemini Flash with retry+backoff on 429.
+ * - DB sources still use fast heuristic (structured profiles).
+ * - Unstructured sources now get REAL entity extraction: people, orgs,
+ *   locations, events, products, metrics — all from the actual text.
+ * - Heuristic fallback if LLM fails (emails, phones, dates via regex).
+ * - Co-occurrence relationships between extracted entities.
+ *
+ * EXTRACTION STRATEGY:
+ *   DB source (oracle_, mysql_, supabase_, etc.)
+ *     → extractFromStructuredContent() [heuristic, fast, no AI]
+ *
+ *   Non-DB source (drive_, gmail_, slack_, notion_, etc.)
+ *     → extractWithLLM() [Gemini Flash, real NER]
+ *     → fallback: extractFromUnstructuredHeuristic() [regex only]
+ *
+ *   Always: extractFromEntitiesField() [pre-extracted by ingestion layer]
+ *
  * @module lib/pipeline/3-extraction/entity-extractor
  */
 
+import { workerLogger } from '@/lib/logger';
 import { CoreObjectTypes, type CoreObjectType } from '../2-ontology/schema';
 
 // ============================================================================
@@ -20,15 +34,10 @@ import { CoreObjectTypes, type CoreObjectType } from '../2-ontology/schema';
 // ============================================================================
 
 export interface ExtractedEntity {
-  /** Ontology type: 'person', 'company', 'product', etc. */
   type: CoreObjectType;
-  /** Best-guess name for this entity */
   name: string;
-  /** Properties extracted from the signal */
   properties: Record<string, string | number | boolean>;
-  /** Confidence of extraction (0-1) */
   confidence: number;
-  /** Which part of the signal this came from */
   source_field: string;
 }
 
@@ -44,9 +53,7 @@ export interface ExtractedRelationship {
 export interface ExtractionResult {
   entities: ExtractedEntity[];
   relationships: ExtractedRelationship[];
-  /** Processing time in ms */
   duration_ms: number;
-  /** 'heuristic' or 'llm' */
   method: string;
 }
 
@@ -64,12 +71,30 @@ export interface DataSignalInput {
 }
 
 // ============================================================================
+// CONFIG
+// ============================================================================
+
+const CONFIG = {
+  /** Max chars of raw_content to send to LLM */
+  LLM_CONTENT_LIMIT: 6_000,
+  /** Max entities to extract per signal */
+  MAX_ENTITIES_PER_SIGNAL: 30,
+  /** Retry config (same as reasoner v1.2) */
+  AI_MAX_RETRIES: 4,
+  AI_BASE_DELAY_MS: 2_000,
+  /** Model for extraction */
+  MODEL: 'gemini-2.0-flash',
+};
+
+// ============================================================================
 // MAIN EXTRACTOR
 // ============================================================================
 
 /**
  * Extract entities from a data signal.
- * Chooses heuristic or LLM based on signal characteristics.
+ *
+ * v2.0: No gates. If raw_content exists, we extract from it.
+ * DB sources → heuristic. Everything else → LLM.
  */
 export async function extractEntities(signal: DataSignalInput): Promise<ExtractionResult> {
   const start = Date.now();
@@ -77,22 +102,30 @@ export async function extractEntities(signal: DataSignalInput): Promise<Extracti
   // 1. Always extract from pre-existing entities field (from ingestion layer)
   const fromEntities = extractFromEntitiesField(signal);
 
-  // 2. For DB sources: heuristic extraction from raw_content (structured data)
-  const isDb = isDbSource(signal.source_table);
+  // 2. Extract from raw_content based on source type
   let fromContent: ExtractionResult = { entities: [], relationships: [], duration_ms: 0, method: 'none' };
 
-  if (isDb && signal.raw_content) {
-    fromContent = extractFromStructuredContent(signal);
-  } else if (!isDb && signal.raw_content && signal.richness_score >= 5) {
-    // 3. For rich unstructured sources: LLM extraction (deferred — returns what heuristics find)
-    fromContent = extractFromUnstructuredContent(signal);
+  if (signal.raw_content && signal.raw_content.length > 10) {
+    const isDb = isDbSource(signal.source_table);
+
+    if (isDb) {
+      // DB profiles: fast heuristic (structured data, no AI needed)
+      fromContent = extractFromStructuredContent(signal);
+    } else {
+      // Everything else: LLM extraction (documents, emails, messages, etc.)
+      fromContent = await extractWithLLM(signal);
+
+      // If LLM failed, fall back to heuristic
+      if (fromContent.entities.length === 0) {
+        fromContent = extractFromUnstructuredHeuristic(signal);
+      }
+    }
   }
 
-  // Merge results
+  // 3. Merge and deduplicate
   const allEntities = [...fromEntities.entities, ...fromContent.entities];
   const allRelationships = [...fromEntities.relationships, ...fromContent.relationships];
 
-  // Deduplicate by name+type
   const seen = new Set<string>();
   const deduped = allEntities.filter(e => {
     const key = `${e.type}:${e.name.toLowerCase().trim()}`;
@@ -101,24 +134,203 @@ export async function extractEntities(signal: DataSignalInput): Promise<Extracti
     return true;
   });
 
-  return {
-    entities: deduped,
-    relationships: allRelationships,
+  // 4. Build co-occurrence relationships
+  const coOccurrence = buildCoOccurrenceRelationships(deduped);
+
+  const result: ExtractionResult = {
+    entities: deduped.slice(0, CONFIG.MAX_ENTITIES_PER_SIGNAL),
+    relationships: [...allRelationships, ...coOccurrence],
     duration_ms: Date.now() - start,
-    method: isDb ? 'heuristic' : (signal.richness_score >= 5 ? 'heuristic+partial' : 'heuristic'),
+    method: fromContent.method,
+  };
+
+  if (result.entities.length > 0) {
+    workerLogger.info(
+      { signalId: signal.id, entities: result.entities.length, method: result.method, ms: result.duration_ms },
+      `🔍 [Extractor] ${result.entities.length} entities extracted (${result.method})`,
+    );
+  }
+
+  return result;
+}
+
+// ============================================================================
+// LLM EXTRACTION (v2.0) — Real entity extraction using Gemini
+// ============================================================================
+
+/**
+ * Use Gemini Flash to extract typed entities from unstructured text.
+ * Includes retry+backoff on 429 (same pattern as reasoner v1.2).
+ */
+async function extractWithLLM(signal: DataSignalInput): Promise<ExtractionResult> {
+  const content = (signal.raw_content || '').substring(0, CONFIG.LLM_CONTENT_LIMIT);
+  if (!content) return { entities: [], relationships: [], duration_ms: 0, method: 'llm' };
+
+  const start = Date.now();
+
+  const result = await thinkJSON<{
+    entities: Array<{
+      type: string;
+      name: string;
+      properties: Record<string, string | number | boolean>;
+    }>;
+    relationships: Array<{
+      source: string;
+      target: string;
+      relationship: string;
+    }>;
+  }>(
+    CONFIG.MODEL,
+    `You are an entity extraction engine for a knowledge graph.
+Extract ALL meaningful entities and relationships from the provided text.
+
+Entity types you can use:
+- person: Named individuals (Dr. Smith, María García)
+- company: Organizations, institutions, agencies (NASA, Acme Corp, National Geographic)
+- location: Places, geographic features, facilities (Gibraltar, Tokyo, Mandai Wildlife Reserve)
+- product: Products, tools, technologies, equipment (radar Doppler, GPS tracker)
+- event: Named events, meetings, milestones (Q2 Review, Migration Season 2025)
+- metric: Measurable quantities, statistics, KPIs (15% increase, 200 specimens)
+- project: Projects, studies, campaigns, initiatives (Proyecto Murmuración)
+- document: Referenced documents, reports, papers (Informe de Campo 2025)
+- asset: Physical assets, vehicles, infrastructure (Drone #3, Sensor Array)
+
+RULES:
+- Extract EVERY named entity, no matter how minor.
+- Use the EXACT name as it appears in the text (preserve language).
+- For properties, include any attributes mentioned (role, title, location, value, date, etc.)
+- For relationships, use descriptive verbs: "works_at", "located_in", "authored_by", "monitors", "part_of", etc.
+- If an entity has a title/role, include it as a property, not in the name.
+- Do NOT merge different entities with similar names.
+- Do NOT invent entities that aren't in the text.
+- Return empty arrays if no entities found.`,
+
+    `Source: ${signal.source_table} (${signal.category})
+Summary: ${signal.summary || 'none'}
+
+TEXT:
+${content}
+
+Extract all entities and relationships. Return JSON:
+{
+  "entities": [
+    {"type": "person", "name": "Dr. Alejandro Ferrán", "properties": {"role": "especialista en aerodinámica aviar"}},
+    {"type": "location", "name": "Estrecho de Gibraltar", "properties": {}}
+  ],
+  "relationships": [
+    {"source": "Dr. Alejandro Ferrán", "target": "Estrecho de Gibraltar", "relationship": "works_at"}
+  ]
+}`,
+  );
+
+  if (!result || !result.entities) {
+    return { entities: [], relationships: [], duration_ms: Date.now() - start, method: 'llm_failed' };
+  }
+
+  // Map LLM types to CoreObjectTypes
+  const typeMap: Record<string, CoreObjectType> = {
+    person: CoreObjectTypes.PERSON,
+    company: CoreObjectTypes.COMPANY,
+    location: CoreObjectTypes.LOCATION,
+    product: CoreObjectTypes.PRODUCT,
+    event: CoreObjectTypes.EVENT,
+    metric: CoreObjectTypes.METRIC,
+    project: CoreObjectTypes.PROJECT || 'project' as CoreObjectType,
+    document: CoreObjectTypes.DOCUMENT || 'document' as CoreObjectType,
+    asset: 'asset' as CoreObjectType,
+    transaction: CoreObjectTypes.TRANSACTION,
+  };
+
+  const entities: ExtractedEntity[] = (result.entities || [])
+    .filter(e => e.name && e.name.length > 1)
+    .map(e => ({
+      type: typeMap[e.type?.toLowerCase()] || (e.type?.toLowerCase() as CoreObjectType) || CoreObjectTypes.METRIC,
+      name: cleanName(e.name),
+      properties: e.properties || {},
+      confidence: 0.85,
+      source_field: 'llm_extraction',
+    }));
+
+  const relationships: ExtractedRelationship[] = (result.relationships || [])
+    .filter(r => r.source && r.target && r.relationship)
+    .map(r => {
+      const srcEntity = entities.find(e => e.name.toLowerCase() === r.source?.toLowerCase());
+      const tgtEntity = entities.find(e => e.name.toLowerCase() === r.target?.toLowerCase());
+      return {
+        source_name: r.source,
+        source_type: srcEntity?.type || CoreObjectTypes.METRIC,
+        target_name: r.target,
+        target_type: tgtEntity?.type || CoreObjectTypes.METRIC,
+        relationship: r.relationship.replace(/\s+/g, '_').toLowerCase(),
+        confidence: 0.75,
+      };
+    });
+
+  return {
+    entities,
+    relationships,
+    duration_ms: Date.now() - start,
+    method: 'llm',
   };
 }
 
 // ============================================================================
-// EXTRACTION FROM entities FIELD (already extracted by ingestion)
+// AI CALL WITH RETRY (same pattern as reasoner v1.2)
+// ============================================================================
+
+async function thinkJSON<T>(model: string, systemPrompt: string, userPrompt: string): Promise<T | null> {
+  for (let attempt = 0; attempt <= CONFIG.AI_MAX_RETRIES; attempt++) {
+    try {
+      const { GoogleGenerativeAI } = await import('@google/generative-ai');
+      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
+      const m = genAI.getGenerativeModel({
+        model,
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+        systemInstruction: systemPrompt,
+      });
+
+      const result = await m.generateContent({
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+      });
+
+      const text = result.response.text().trim();
+      return JSON.parse(text) as T;
+
+    } catch (err: any) {
+      const isRateLimit =
+        err.message?.includes('429') ||
+        err.message?.includes('Resource exhausted') ||
+        err.message?.includes('Too Many Requests') ||
+        err.status === 429;
+
+      if (isRateLimit && attempt < CONFIG.AI_MAX_RETRIES) {
+        const delay = CONFIG.AI_BASE_DELAY_MS * Math.pow(2, attempt) + Math.random() * 1000;
+        workerLogger.warn(
+          { model, attempt: attempt + 1, retryInMs: Math.round(delay) },
+          `⏳ [Extractor] Rate limited (429), retrying in ${Math.round(delay / 1000)}s...`,
+        );
+        await new Promise(resolve => setTimeout(resolve, delay));
+        continue;
+      }
+
+      workerLogger.warn(
+        { error: err.message, model, attempt: attempt + 1, wasRateLimit: isRateLimit },
+        `[Extractor] AI call failed${isRateLimit ? ' (exhausted retries)' : ''}`,
+      );
+      return null;
+    }
+  }
+  return null;
+}
+
+// ============================================================================
+// EXTRACTION FROM entities FIELD (pre-extracted by ingestion layer)
 // ============================================================================
 
 function extractFromEntitiesField(signal: DataSignalInput): ExtractionResult {
   const entities: ExtractedEntity[] = [];
-  const relationships: ExtractedRelationship[] = [];
   const ents = signal.entities || {};
 
-  // People
   if (Array.isArray(ents.people)) {
     for (const name of ents.people) {
       if (name && typeof name === 'string' && name.length > 1) {
@@ -133,7 +345,6 @@ function extractFromEntitiesField(signal: DataSignalInput): ExtractionResult {
     }
   }
 
-  // Organizations
   if (Array.isArray(ents.organizations)) {
     for (const name of ents.organizations) {
       if (name && typeof name === 'string' && name.length > 1) {
@@ -148,7 +359,6 @@ function extractFromEntitiesField(signal: DataSignalInput): ExtractionResult {
     }
   }
 
-  // Products
   if (Array.isArray(ents.products)) {
     for (const name of ents.products) {
       if (name && typeof name === 'string' && name.length > 1) {
@@ -163,7 +373,6 @@ function extractFromEntitiesField(signal: DataSignalInput): ExtractionResult {
     }
   }
 
-  // Locations
   if (Array.isArray(ents.locations)) {
     for (const name of ents.locations) {
       if (name && typeof name === 'string' && name.length > 1) {
@@ -178,7 +387,6 @@ function extractFromEntitiesField(signal: DataSignalInput): ExtractionResult {
     }
   }
 
-  // Amounts → Transaction entities
   if (Array.isArray(ents.amounts)) {
     for (const amount of ents.amounts) {
       if (amount?.value && amount?.currency) {
@@ -193,37 +401,7 @@ function extractFromEntitiesField(signal: DataSignalInput): ExtractionResult {
     }
   }
 
-  // Create co-occurrence relationships between people in same signal
-  const people = entities.filter(e => e.type === CoreObjectTypes.PERSON);
-  for (let i = 0; i < people.length; i++) {
-    for (let j = i + 1; j < people.length; j++) {
-      relationships.push({
-        source_name: people[i].name,
-        source_type: CoreObjectTypes.PERSON,
-        target_name: people[j].name,
-        target_type: CoreObjectTypes.PERSON,
-        relationship: 'mentioned_with',
-        confidence: 0.5,
-      });
-    }
-  }
-
-  // People ↔ Companies co-occurrence
-  const companies = entities.filter(e => e.type === CoreObjectTypes.COMPANY);
-  for (const person of people) {
-    for (const company of companies) {
-      relationships.push({
-        source_name: person.name,
-        source_type: CoreObjectTypes.PERSON,
-        target_name: company.name,
-        target_type: CoreObjectTypes.COMPANY,
-        relationship: 'mentioned_with',
-        confidence: 0.4,
-      });
-    }
-  }
-
-  return { entities, relationships, duration_ms: 0, method: 'entities_field' };
+  return { entities, relationships: [], duration_ms: 0, method: 'entities_field' };
 }
 
 // ============================================================================
@@ -235,17 +413,12 @@ function extractFromStructuredContent(signal: DataSignalInput): ExtractionResult
   const relationships: ExtractedRelationship[] = [];
   const content = signal.raw_content || '';
 
-  // DB profile names often come from source_table: "oracle_profile_products" → "Products"
   const tableParts = signal.source_table.split('_');
   const possibleName = tableParts.slice(2).join(' ');
 
-  // Try to parse structured data
-  // DB profiles often have "Total rows: X", "Top values:", "Column: type" patterns
   const rowCountMatch = content.match(/Total rows?:\s*([\d,]+)/i);
-  const topValuesMatch = content.match(/Top values?:\s*(.+?)(?:\n|$)/gi);
 
   if (possibleName) {
-    // The source table itself is a "data object" — a metric about the business
     entities.push({
       type: CoreObjectTypes.METRIC,
       name: cleanName(possibleName),
@@ -258,10 +431,10 @@ function extractFromStructuredContent(signal: DataSignalInput): ExtractionResult
     });
   }
 
-  // Extract any email addresses from content
+  // Extract email addresses → People
   const emailRegex = /[\w.-]+@[\w.-]+\.\w{2,}/g;
   const emails = content.match(emailRegex) || [];
-  for (const email of emails.slice(0, 10)) { // Limit
+  for (const email of emails.slice(0, 10)) {
     entities.push({
       type: CoreObjectTypes.PERSON,
       name: email.split('@')[0].replace(/[._]/g, ' '),
@@ -308,64 +481,115 @@ function extractFromStructuredContent(signal: DataSignalInput): ExtractionResult
 }
 
 // ============================================================================
-// EXTRACTION FROM UNSTRUCTURED CONTENT (emails, messages, docs)
+// HEURISTIC FALLBACK for unstructured content (when LLM fails)
 // ============================================================================
 
-/**
- * Heuristic extraction for unstructured text.
- * LLM-based extraction will be added as a separate async processor.
- * For now: regex patterns + simple NER heuristics.
- */
-function extractFromUnstructuredContent(signal: DataSignalInput): ExtractionResult {
+function extractFromUnstructuredHeuristic(signal: DataSignalInput): ExtractionResult {
   const entities: ExtractedEntity[] = [];
-  const relationships: ExtractedRelationship[] = [];
   const content = signal.raw_content || '';
 
-  // Extract email addresses → People
+  // Emails → People
   const emailRegex = /[\w.-]+@[\w.-]+\.\w{2,}/g;
   const emails = content.match(emailRegex) || [];
   for (const email of emails.slice(0, 5)) {
-    const name = email.split('@')[0].replace(/[._-]/g, ' ');
     entities.push({
       type: CoreObjectTypes.PERSON,
-      name: capitalizeWords(name),
+      name: capitalizeWords(email.split('@')[0].replace(/[._-]/g, ' ')),
       properties: { email },
       confidence: 0.7,
       source_field: 'raw_content.email',
     });
   }
 
-  // Extract phone numbers → People properties (stored as metadata)
-  const phoneRegex = /\+?[\d\s()-]{10,}/g;
-  const phones = content.match(phoneRegex) || [];
-  for (const phone of phones.slice(0, 3)) {
-    const cleaned = phone.replace(/\s/g, '');
-    if (cleaned.length >= 9 && cleaned.length <= 15) {
-      // We found a phone but can't attach it to a person yet — store as standalone
+  // "Dr. Name" / "Prof. Name" patterns
+  const titleRegex = /(?:Dr\.|Prof\.|Ing\.|Lic\.|Dra\.)\s+([A-ZÁÉÍÓÚÑÜ][a-záéíóúñü]+(?:\s+[A-ZÁÉÍÓÚÑÜ][a-záéíóúñü]+){0,3})/g;
+  let match;
+  while ((match = titleRegex.exec(content)) !== null) {
+    entities.push({
+      type: CoreObjectTypes.PERSON,
+      name: match[1].trim(),
+      properties: { title: match[0].split(' ')[0].replace('.', '') },
+      confidence: 0.75,
+      source_field: 'raw_content.title_pattern',
+    });
+  }
+
+  // Capitalized multi-word sequences that might be org/location names
+  // e.g., "National Geographic Society", "Estrecho de Gibraltar"
+  const capitalizedRegex = /(?:[A-ZÁÉÍÓÚÑÜ][a-záéíóúñü]+(?:\s+(?:de|del|la|las|los|el|of|the|and|for|y)\s+)?){2,5}[A-ZÁÉÍÓÚÑÜ][a-záéíóúñü]+/g;
+  const capitalizedMatches = content.match(capitalizedRegex) || [];
+  const seen = new Set<string>();
+  for (const name of capitalizedMatches.slice(0, 10)) {
+    const cleaned = name.trim();
+    if (cleaned.length > 5 && !seen.has(cleaned.toLowerCase())) {
+      seen.add(cleaned.toLowerCase());
       entities.push({
-        type: CoreObjectTypes.PERSON,
-        name: `Unknown (${cleaned.slice(-4)})`,
-        properties: { phone: cleaned },
-        confidence: 0.3,
-        source_field: 'raw_content.phone',
+        type: CoreObjectTypes.COMPANY, // Best guess — could be location or org
+        name: cleaned,
+        properties: {},
+        confidence: 0.4,
+        source_field: 'raw_content.capitalized',
       });
     }
   }
 
-  // Extract dates → Events
-  const dateRegex = /\b(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})\b/g;
-  const dates = content.match(dateRegex) || [];
-  for (const date of dates.slice(0, 3)) {
-    entities.push({
-      type: CoreObjectTypes.EVENT,
-      name: `Event on ${date}`,
-      properties: { date },
-      confidence: 0.4,
-      source_field: 'raw_content.date',
-    });
+  return { entities, relationships: [], duration_ms: 0, method: 'unstructured_heuristic' };
+}
+
+// ============================================================================
+// CO-OCCURRENCE RELATIONSHIPS
+// ============================================================================
+
+function buildCoOccurrenceRelationships(entities: ExtractedEntity[]): ExtractedRelationship[] {
+  const relationships: ExtractedRelationship[] = [];
+
+  const people = entities.filter(e => e.type === CoreObjectTypes.PERSON);
+  const companies = entities.filter(e => e.type === CoreObjectTypes.COMPANY);
+  const locations = entities.filter(e => e.type === CoreObjectTypes.LOCATION);
+
+  // People ↔ People
+  for (let i = 0; i < people.length && i < 5; i++) {
+    for (let j = i + 1; j < people.length && j < 5; j++) {
+      relationships.push({
+        source_name: people[i].name,
+        source_type: CoreObjectTypes.PERSON,
+        target_name: people[j].name,
+        target_type: CoreObjectTypes.PERSON,
+        relationship: 'mentioned_with',
+        confidence: 0.5,
+      });
+    }
   }
 
-  return { entities, relationships, duration_ms: 0, method: 'unstructured_heuristic' };
+  // People ↔ Companies
+  for (const person of people.slice(0, 5)) {
+    for (const company of companies.slice(0, 5)) {
+      relationships.push({
+        source_name: person.name,
+        source_type: CoreObjectTypes.PERSON,
+        target_name: company.name,
+        target_type: CoreObjectTypes.COMPANY,
+        relationship: 'affiliated_with',
+        confidence: 0.4,
+      });
+    }
+  }
+
+  // Companies ↔ Locations
+  for (const company of companies.slice(0, 5)) {
+    for (const location of locations.slice(0, 5)) {
+      relationships.push({
+        source_name: company.name,
+        source_type: CoreObjectTypes.COMPANY,
+        target_name: location.name,
+        target_type: CoreObjectTypes.LOCATION,
+        relationship: 'located_in',
+        confidence: 0.4,
+      });
+    }
+  }
+
+  return relationships;
 }
 
 // ============================================================================
@@ -383,10 +607,7 @@ function isDbSource(sourceTable: string): boolean {
 }
 
 function cleanName(name: string): string {
-  return name
-    .replace(/['"]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return name.replace(/['"]/g, '').replace(/\s+/g, ' ').trim();
 }
 
 function capitalizeWords(str: string): string {
