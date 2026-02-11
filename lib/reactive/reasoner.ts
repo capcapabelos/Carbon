@@ -16,7 +16,7 @@
  *   The AI was a router. It asked: "What should I execute?"
  *   That's dispatching, not reasoning.
  *
- * THE NEW WORLD (Graph Reasoner):.
+ * THE NEW WORLD (Graph Reasoner):
  *   Graph changes → AI reasons about what it UNDERSTANDS now
  *                 → AI deduces what is IMPLICIT but not yet stated
  *                 → AI proposes ACTIONS the user should take
