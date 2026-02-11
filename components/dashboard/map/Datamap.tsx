@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
-import styles from './Datamap.module.css';
+import styles from './DataMap.module.css';
 import { useRealtimeIntegration } from '@/hooks/useRealtimeIntegration';
 import { RealtimeToasts, ConnectionIndicator } from './RealtimeOverlay';
 
