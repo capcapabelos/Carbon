@@ -16,6 +16,9 @@ export async function GET(request: Request) {
   const userId = searchParams.get('state');
   const dashboardUrl = new URL('/dashboard/integraciones', request.url);
 
+  // ✅ FIX: Always include tab=connections so the client-side effect processes the callback
+  dashboardUrl.searchParams.set('tab', 'connections');
+
   try {
     // 1. Error de Box
     const errorFromBox = searchParams.get('error');

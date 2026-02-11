@@ -1,0 +1,736 @@
+/* components/dashboard/map/graph/Graph.module.css */
+/* v2.0 — Step 3: SVG morphology, glow, clusters, interface pins */
+
+/* ════════════════════════════════════════════════════════════════
+   ENTITY NODE — Container
+   ════════════════════════════════════════════════════════════════ */
+
+.entity {
+  --entity-size: 72px;
+  --entity-color: #607D8B;
+
+  position: relative;
+  width: var(--entity-size);
+  height: var(--entity-size);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: opacity 0.25s, transform 0.15s;
+  user-select: none;
+  /* No background/border — the SVG shape handles all visuals */
+  background: none !important;
+  border: none !important;
+  border-radius: 0 !important;
+}
+
+.entity:hover {
+  transform: translateY(-1px);
+}
+
+/* ── States ── */
+
+.selected { z-index: 10; }
+.hovered  { z-index: 10; }
+
+.highlighted .nodeBorder {
+  stroke: var(--accent, #4FC3F7) !important;
+  stroke-width: 2.5 !important;
+}
+
+.dimmed {
+  opacity: 0.15;
+  pointer-events: none;
+  filter: grayscale(0.5);
+}
+
+.untyped .nodeBorder {
+  stroke-dasharray: 6 4;
+}
+
+.isNew .nodeShape {
+  animation: newNodeEntry 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes newNodeEntry {
+  from { transform: scale(0); opacity: 0; }
+  to   { transform: scale(1); opacity: 1; }
+}
+
+.active {}
+
+/* ════════════════════════════════════════════════════════════════
+   SVG NODE SHAPE
+   ════════════════════════════════════════════════════════════════ */
+
+.nodeShape {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.nodeBorder {
+  transition: stroke 0.2s, stroke-width 0.15s;
+}
+
+.confidenceArc {
+  pointer-events: none;
+}
+
+/* Glow pulse for new entities */
+.pulseGlow {
+  animation: glowPulse 2s ease-in-out 3;
+}
+
+@keyframes glowPulse {
+  0%, 100% { opacity: 0; }
+  50% { opacity: 0.5; }
+}
+
+/* ════════════════════════════════════════════════════════════════
+   ICON OVERLAY — centered on the shape
+   ════════════════════════════════════════════════════════════════ */
+
+.iconOverlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.iconGlyph {
+  font-size: 22px;
+  line-height: 1;
+  filter: drop-shadow(0 1px 2px rgba(0,0,0,0.3));
+}
+
+/* ════════════════════════════════════════════════════════════════
+   HANDLES — invisible connection points
+   ════════════════════════════════════════════════════════════════ */
+
+.handle {
+  width: 8px !important;
+  height: 8px !important;
+  background: transparent !important;
+  border: none !important;
+  opacity: 0;
+  pointer-events: all;
+}
+
+/* ════════════════════════════════════════════════════════════════
+   CONNECTION BADGE
+   ════════════════════════════════════════════════════════════════ */
+
+.connBadge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--bg-elevated, #151821);
+  border: 1.5px solid var(--border, rgba(255,255,255,0.08));
+  color: var(--text-secondary, #8b8fa3);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  transition: all 0.15s;
+  z-index: 5;
+}
+
+.selected .connBadge,
+.hovered .connBadge {
+  background: var(--entity-color);
+  color: #fff;
+  border-color: var(--entity-color);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--entity-color) 40%, transparent);
+}
+
+/* ════════════════════════════════════════════════════════════════
+   UNTYPED BADGE
+   ════════════════════════════════════════════════════════════════ */
+
+.untypedBadge {
+  position: absolute;
+  bottom: -4px;
+  right: -4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--warn, #ffb74d);
+  color: #000;
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 5;
+}
+
+/* ════════════════════════════════════════════════════════════════
+   INTERFACE PINS — positioned around the node
+   ════════════════════════════════════════════════════════════════ */
+
+.interfacePin {
+  --pin-color: #607D8B;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--bg-elevated, #151821);
+  border: 1.5px solid var(--pin-color);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 4;
+  transition: transform 0.15s;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.4);
+}
+
+.interfacePin:hover {
+  transform: scale(1.3) !important;
+  z-index: 20;
+}
+
+.interfacePinGlyph {
+  font-size: 8px;
+  line-height: 1;
+  color: var(--pin-color);
+}
+
+/* ════════════════════════════════════════════════════════════════
+   LABEL — below the node
+   ════════════════════════════════════════════════════════════════ */
+
+.labelWrap {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 140px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  pointer-events: none;
+  text-align: center;
+}
+
+.label {
+  font-family: 'DM Sans', sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-primary, #e4e6eb);
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  word-break: break-word;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.5);
+}
+
+.typeName {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8px;
+  font-weight: 400;
+  color: var(--text-tertiary, #555968);
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* ════════════════════════════════════════════════════════════════
+   HOVER TOOLTIP
+   ════════════════════════════════════════════════════════════════ */
+
+.tooltip {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 240px;
+  padding: 12px;
+  background: var(--bg-panel-solid, #12141c);
+  border: 1px solid var(--border-active, rgba(255,255,255,0.12));
+  border-radius: 10px;
+  box-shadow:
+    0 8px 32px rgba(0,0,0,0.5),
+    0 0 1px rgba(255,255,255,0.05);
+  z-index: 100;
+  pointer-events: none;
+  animation: tooltipIn 0.12s ease-out;
+}
+
+@keyframes tooltipIn {
+  from { opacity: 0; transform: translateX(-50%) translateY(4px); }
+  to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+.tooltip::after {
+  content: '';
+  position: absolute;
+  bottom: -5px;
+  left: 50%;
+  transform: translateX(-50%) rotate(45deg);
+  width: 8px;
+  height: 8px;
+  background: var(--bg-panel-solid, #12141c);
+  border-right: 1px solid var(--border-active, rgba(255,255,255,0.12));
+  border-bottom: 1px solid var(--border-active, rgba(255,255,255,0.12));
+}
+
+.tooltipHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.tooltipIcon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  color: #fff;
+  flex-shrink: 0;
+}
+
+.tooltipName {
+  font-family: 'DM Sans', sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary, #e4e6eb);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tooltipType {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--text-tertiary, #555968);
+}
+
+.tooltipDesc {
+  font-size: 11px;
+  color: var(--text-secondary, #8b8fa3);
+  line-height: 1.4;
+  margin: 0 0 8px 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.tooltipProps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+  padding: 6px;
+  background: var(--bg-hover, rgba(255,255,255,0.03));
+  border-radius: 6px;
+  border: 1px solid var(--border, rgba(255,255,255,0.04));
+}
+
+.tooltipProp {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.tooltipPropKey {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  color: var(--text-tertiary, #555968);
+}
+
+.tooltipPropVal {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--text-primary, #e4e6eb);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 120px;
+}
+
+.tooltipMeta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  color: var(--text-tertiary, #555968);
+  margin-bottom: 2px;
+}
+
+.tooltipActivity {
+  color: var(--accent, #4FC3F7);
+}
+
+.tooltipTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 6px;
+}
+
+.tooltipTag {
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--bg-active, rgba(255,255,255,0.06));
+  color: var(--text-secondary, #8b8fa3);
+  border: 1px solid var(--border, rgba(255,255,255,0.04));
+}
+
+/* ════════════════════════════════════════════════════════════════
+   CLUSTER NODE
+   ════════════════════════════════════════════════════════════════ */
+
+.cluster {
+  --entity-size: 80px;
+  --entity-color: #607D8B;
+
+  position: relative;
+  width: var(--entity-size);
+  height: var(--entity-size);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  user-select: none;
+  background: none !important;
+  border: none !important;
+  border-radius: 0 !important;
+  transition: transform 0.2s;
+}
+
+.cluster:hover {
+  transform: scale(1.05);
+}
+
+.clusterExpanded {
+  opacity: 0.4;
+  transform: scale(0.8);
+}
+
+.clusterRings {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.clusterRing {
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--entity-color);
+  border-radius: 50%;
+  transition: opacity 0.2s;
+}
+
+.clusterCenter {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  background: var(--bg-panel-solid, #12141c);
+  border-radius: 50%;
+  width: 52px;
+  height: 52px;
+  justify-content: center;
+  border: 2px solid var(--entity-color);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--entity-color) 25%, transparent);
+}
+
+.clusterIcon {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.clusterCount {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--entity-color);
+  line-height: 1;
+}
+
+/* ════════════════════════════════════════════════════════════════
+   ENTITY EDGE
+   ════════════════════════════════════════════════════════════════ */
+
+.hitArea {
+  cursor: pointer;
+}
+
+.edgeLabel {
+  padding: 3px 8px;
+  background: var(--bg-panel-solid, #12141c);
+  border: 1px solid var(--border, rgba(255,255,255,0.06));
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+  animation: edgeLabelIn 0.15s ease-out;
+  white-space: nowrap;
+}
+
+@keyframes edgeLabelIn {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(0.9); }
+  to   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+
+.edgeLabelSelected {
+  border-color: var(--accent, #4FC3F7);
+}
+
+.edgeLabelText {
+  font-family: 'DM Sans', sans-serif;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-primary, #e4e6eb);
+}
+
+.edgeLabelStrength {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  color: var(--text-tertiary, #555968);
+}
+
+/* ════════════════════════════════════════════════════════════════
+   GRAPH CANVAS
+   ════════════════════════════════════════════════════════════════ */
+
+.graphCanvas {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.graphCanvas :global(.react-flow__background) {
+  background-color: transparent !important;
+}
+
+.graphCanvas :global(.react-flow__minimap) {
+  bottom: 12px;
+  right: 12px;
+  width: 140px;
+  height: 90px;
+}
+
+.graphCanvas :global(.react-flow__edge:hover) :global(.react-flow__edge-path) {
+  stroke: var(--accent, #4FC3F7) !important;
+  stroke-width: 2.5 !important;
+}
+
+.graphCanvas :global(.react-flow__edge.selected) :global(.react-flow__edge-path) {
+  stroke: var(--accent, #4FC3F7) !important;
+}
+
+.graphCanvas :global(.react-flow__selection) {
+  background: rgba(79, 195, 247, 0.06);
+  border: 1px solid rgba(79, 195, 247, 0.3);
+  border-radius: 4px;
+}
+
+.graphCanvas :global(.react-flow__attribution) {
+  display: none;
+}
+
+/* ── Zoom controls ── */
+
+.zoomControls {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg-panel-solid, #12141c);
+  border: 1px solid var(--border, rgba(255,255,255,0.06));
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+  z-index: 10;
+}
+
+.zoomBtn {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  border-radius: 5px;
+  color: var(--text-secondary, #8b8fa3);
+  cursor: pointer;
+  transition: all 0.12s;
+}
+
+.zoomBtn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.zoomBtn:hover {
+  background: var(--bg-hover, rgba(255,255,255,0.04));
+  color: var(--text-primary, #e4e6eb);
+}
+
+.zoomBtn:active {
+  transform: scale(0.92);
+}
+
+.zoomLevel {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--text-tertiary, #555968);
+  min-width: 32px;
+  text-align: center;
+  user-select: none;
+}
+
+.zoomDivider {
+  width: 1px;
+  height: 16px;
+  background: var(--border, rgba(255,255,255,0.06));
+  margin: 0 1px;
+}
+
+/* ── Graph stats ── */
+
+.graphStats {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  background: var(--bg-panel-solid, #12141c);
+  border: 1px solid var(--border, rgba(255,255,255,0.06));
+  border-radius: 20px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--text-tertiary, #555968);
+  z-index: 10;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+}
+
+.statDot {
+  opacity: 0.4;
+}
+
+.hoveredLabel {
+  color: var(--text-primary, #e4e6eb);
+  font-family: 'DM Sans', sans-serif;
+  font-weight: 500;
+  max-width: 120px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ════════════════════════════════════════════════════════════════
+   PARTICLE CANVAS OVERLAY
+   ════════════════════════════════════════════════════════════════ */
+
+.particleCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 5;
+  pointer-events: none;
+}
+
+/* ════════════════════════════════════════════════════════════════
+   LIGHT MODE
+   ════════════════════════════════════════════════════════════════ */
+
+:global(.light-flow) .label {
+  color: #1a1d26;
+  text-shadow: 0 1px 3px rgba(255,255,255,0.5);
+}
+
+:global(.light-flow) .typeName {
+  color: #9298a8;
+}
+
+:global(.light-flow) .connBadge {
+  background: #f0f2f5;
+  border-color: rgba(0,0,0,0.08);
+  color: #5f6577;
+}
+
+:global(.light-flow) .clusterCenter {
+  background: #ffffff;
+}
+
+:global(.light-flow) .tooltip {
+  background: #ffffff;
+  border-color: rgba(0,0,0,0.1);
+  box-shadow: 0 8px 32px rgba(0,0,0,0.12);
+}
+
+:global(.light-flow) .tooltip::after {
+  background: #ffffff;
+  border-color: rgba(0,0,0,0.1);
+}
+
+:global(.light-flow) .tooltipProps {
+  background: rgba(0,0,0,0.02);
+  border-color: rgba(0,0,0,0.06);
+}
+
+:global(.light-flow) .edgeLabel {
+  background: #ffffff;
+  border-color: rgba(0,0,0,0.08);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+}
+
+:global(.light-flow) .interfacePin {
+  background: #ffffff;
+}
+
+:global(.light-flow) .zoomControls,
+:global(.light-flow) .graphStats {
+  background: #ffffff;
+  border-color: rgba(0,0,0,0.08);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+}

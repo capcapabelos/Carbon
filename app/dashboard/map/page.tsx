@@ -9,7 +9,7 @@ export default function DataMapPage() {
   const { userId, isLoaded } = useAuth();
   const { darkMode } = useDarkMode();
 
-  useEffect(() => { document.title = 'Nerve Center — StorelyAI'; return () => { document.title = 'StorelyAI'; }; }, []);
+  useEffect(() => { document.title = 'Nerve Center — StorelyAI'; return () => { document.title = 'Node'; }; }, []);
 
   if (!isLoaded || !userId) return (
     <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: darkMode ? '#666' : '#999' }}>

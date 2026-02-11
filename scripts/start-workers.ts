@@ -2,6 +2,7 @@
 /**
  * Worker Process Launcher - UNIFIED
  *
+ * v4.0: Added Reactive Computation Engine (Phase 2 — living graph)
  * v3.0: Added Cortex Pipeline Worker (AI-driven reactive intelligence)
  * v2.5: Added workerDb pool lifecycle (healthCheck on start, shutdown on exit)
  * v2.4: Added Notion + Drive OAuth content service workers
@@ -57,6 +58,11 @@ import { startDataIngestionWorker } from '../lib/workers/data-ingestion-worker';
 import { default as startPipelineWorker, stopPipelineWorker } from '../lib/workers/pipeline-worker';
 
 // ============================================================================
+// 🔄 REACTIVE COMPUTATION ENGINE (v4.0)
+// ============================================================================
+import { startReactiveEngine, stopReactiveEngine } from '../lib/reactive/engine';
+
+// ============================================================================
 // POLLING SCHEDULER
 // ============================================================================
 import { startPollingScheduler, stopPollingScheduler } from '../lib/workers/polling/polling-scheduler';
@@ -103,6 +109,9 @@ const CONFIG = {
   // 🧠 Cortex Pipeline (ON by default — the intelligence core)
   ENABLE_PIPELINE: process.env.ENABLE_PIPELINE !== 'false',
 
+  // 🔄 Reactive Computation Engine (ON by default — Phase 2)
+  ENABLE_REACTIVE: process.env.ENABLE_REACTIVE !== 'false',
+
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
   POLLING_SCHEDULER_CRON: process.env.POLLING_SCHEDULER_CRON || '* * * * *',
@@ -117,6 +126,7 @@ const pollingWorkers: any[] = [];
 const cloudApiWorkers: Worker[] = [];
 const oauthContentWorkers: Worker[] = [];
 let pipelineWorkerInstance: Worker | null = null;
+let reactiveEngineRunning = false;
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
 
@@ -200,18 +210,31 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── 🔄 REACTIVE COMPUTATION ENGINE (v4.0) ──
+    if (CONFIG.ENABLE_REACTIVE) {
+      console.log('\n🔄 Starting Reactive Computation Engine...');
+      try {
+        await startReactiveEngine();
+        reactiveEngineRunning = true;
+        workerLogger.info('✅ Reactive Engine started (graph is LIVE, computed properties cascading)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, '❌ Failed to start Reactive Engine');
+      }
+    }
+
     // ── SYSTEM WORKERS ──
     console.log('\n⚙️  Starting System Workers...');
     workers.push(createBusinessProfileWorker());
 
     // ── SUMMARY ──
     const totalWorkers = workers.length + pollingWorkers.length + cloudApiWorkers.length
-      + oauthContentWorkers.length + (pipelineWorkerInstance ? 1 : 0);
+      + oauthContentWorkers.length + (pipelineWorkerInstance ? 1 : 0) + (reactiveEngineRunning ? 1 : 0);
     console.log('\n' + '='.repeat(60));
     workerLogger.info({
       webhookWorkers: workers.length, pollingWorkers: pollingWorkers.length,
       cloudApiWorkers: cloudApiWorkers.length, oauthContentWorkers: oauthContentWorkers.length,
       pipelineWorker: pipelineWorkerInstance ? 1 : 0,
+      reactiveEngine: reactiveEngineRunning ? 1 : 0,
       total: totalWorkers,
     }, '✅ All workers started successfully');
 
@@ -221,6 +244,7 @@ async function startWorkers(): Promise<void> {
           webhook: workers.length, polling: pollingWorkers.length,
           cloudApi: cloudApiWorkers.length, oauthContent: oauthContentWorkers.length,
           pipeline: pipelineWorkerInstance ? 'active' : 'disabled',
+          reactive: reactiveEngineRunning ? 'active' : 'disabled',
           timestamp: new Date().toISOString(),
         }, '💓 Workers heartbeat');
       }, CONFIG.STATUS_CHECK_INTERVAL_MS);
@@ -243,6 +267,14 @@ async function shutdown(): Promise<void> {
     if (statusIntervalId) { clearInterval(statusIntervalId); statusIntervalId = null; }
     if (metricsCollectionCleanup) metricsCollectionCleanup();
     stopPollingScheduler();
+
+    // 🔄 Reactive Engine (stop first — it has its own pg pool)
+    if (reactiveEngineRunning) {
+      workerLogger.info('Shutting down Reactive Engine...');
+      await stopReactiveEngine();
+      reactiveEngineRunning = false;
+      workerLogger.info('✅ Reactive Engine stopped');
+    }
 
     // Cortex Pipeline Worker (v3.0)
     if (pipelineWorkerInstance) {
@@ -305,7 +337,7 @@ process.on('SIGINT', async () => { workerLogger.info('SIGINT received'); await s
 // ============================================================================
 
 console.log('\n' + '='.repeat(60));
-console.log('🚀 Starting StorelyAI Worker Cluster v3.0');
+console.log('🚀 Starting StorelyAI Worker Cluster v4.0');
 console.log('='.repeat(60));
 console.log('\nWebhook Workers:');
 console.log('   - Shopify, Slack, Gmail, Outlook, Meta');
@@ -330,6 +362,7 @@ console.log('   - 🧠 Opportunity Evaluator');
 console.log('   - 🎯 Orchestrator Batch');
 console.log('   - ⚡ Workflow Execution');
 console.log(`\n🧠 Cortex Pipeline:  ${CONFIG.ENABLE_PIPELINE ? '✅ (AI-driven, event-reactive)' : '❌'}`);
+console.log(`🔄 Reactive Engine: ${CONFIG.ENABLE_REACTIVE ? '✅ (computed properties, cascading)' : '❌'}`);
 console.log('\nSystem:');
 console.log('   - Persistence, Profile Sync');
 console.log(`\n⏰ Polling Scheduler: ${CONFIG.ENABLE_POLLING_SCHEDULER ? '✅' : '❌'}`);

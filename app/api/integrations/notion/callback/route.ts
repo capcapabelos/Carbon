@@ -1,9 +1,9 @@
 // app/api/integrations/notion/callback/route.ts
 /**
- * Notion OAuth Callback v2.1
+ * Notion OAuth Callback v2.2
  *
- * FIX: Redirect to /dashboard/integraciones (not /dashboard/settings)
- *      with ?status=success&service=notion (same pattern as Box)
+ * v2.2: Added tab=connections to all redirects so client-side useEffect detects callback
+ * v2.1: Redirect to /dashboard/integraciones with ?status=success&service=notion
  */
 
 import { NextResponse } from 'next/server';
@@ -58,6 +58,9 @@ export async function GET(request: Request) {
     }
 
     const dashboardUrl = new URL(DASHBOARD_PATH, request.url);
+
+    // ✅ FIX: Always include tab=connections so the client-side effect processes the callback
+    dashboardUrl.searchParams.set('tab', 'connections');
 
     // ── Handle OAuth error ──
     if (errorFromNotion) {
@@ -129,7 +132,7 @@ export async function GET(request: Request) {
     // ── Dispatch discovery ──
     await dispatchDiscoveryJob(userId);
 
-    // ── Redirect to integraciones (same pattern as Box) ──
+    // ── Redirect to integraciones ──
     dashboardUrl.searchParams.set('status', 'success');
     dashboardUrl.searchParams.set('service', 'notion');
     return NextResponse.redirect(dashboardUrl);
@@ -146,6 +149,7 @@ export async function GET(request: Request) {
       } catch { /**/ }
     }
     const dashboardUrl = new URL(DASHBOARD_PATH, request.url);
+    dashboardUrl.searchParams.set('tab', 'connections');
     dashboardUrl.searchParams.set('status', 'error');
     dashboardUrl.searchParams.set('service', 'notion');
     dashboardUrl.searchParams.set('error', errorMessage);

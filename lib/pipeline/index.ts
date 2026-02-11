@@ -8,11 +8,6 @@
  * @module lib/pipeline
  */
 
-// ─── CORTEX (primary entry point) ──────────────────────────────
-export {
-  processSignal, processBatch, runDeepAnalysis, getUnprocessedSignals,
-  type CortexResult, type CortexPlan, type CortexEvent, type CortexAction, type CapabilityId,
-} from './cortex';
 
 // ─── L1: Ingestion ─────────────────────────────────────────────
 export { cleanContent, cleanStructuredContent } from './1-ingestion/content-cleaner';

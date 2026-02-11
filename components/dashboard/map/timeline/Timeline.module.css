@@ -1,0 +1,323 @@
+/* components/dashboard/map/timeline/Timeline.module.css */
+/* Temporal timeline tray — fits inside Datamap bottom tray */
+
+.timeline {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ═══ Zoom info bar ═══ */
+
+.zoomInfo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  height: 20px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border, rgba(255,255,255,0.06));
+}
+
+.zoomLabel {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  color: var(--text-secondary, #8b8fa3);
+}
+
+.zoomSep {
+  color: var(--text-muted, #3a3f50);
+  font-size: 9px;
+}
+
+.zoomVal {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  color: var(--accent, #4FC3F7);
+  font-weight: 600;
+}
+
+.zoomHint {
+  font-size: 9px;
+  color: var(--text-muted, #3a3f50);
+  margin-left: auto;
+}
+
+/* ═══ Scroll area ═══ */
+
+.scrollArea {
+  flex: 1;
+  overflow-x: auto;
+  overflow-y: hidden;
+  position: relative;
+}
+
+.scrollArea::-webkit-scrollbar {
+  height: 4px;
+}
+
+.scrollArea::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scrollArea::-webkit-scrollbar-thumb {
+  background: var(--border-active, rgba(255,255,255,0.12));
+  border-radius: 2px;
+}
+
+/* ═══ Canvas ═══ */
+
+.canvas {
+  position: relative;
+  min-height: 100%;
+}
+
+/* ═══ Grid lines ═══ */
+
+.gridLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border, rgba(255,255,255,0.04));
+  pointer-events: none;
+  z-index: 0;
+}
+
+.gridMajor {
+  background: var(--border, rgba(255,255,255,0.08));
+}
+
+.gridLabel {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8px;
+  color: var(--text-muted, #3a3f50);
+  white-space: nowrap;
+}
+
+.gridMajor .gridLabel {
+  color: var(--text-tertiary, #555968);
+  font-weight: 500;
+}
+
+/* ═══ Density histogram ═══ */
+
+.densityRow {
+  position: relative;
+  width: 100%;
+  border-bottom: 1px solid var(--border, rgba(255,255,255,0.04));
+}
+
+.densityBar {
+  position: absolute;
+  background: var(--accent, #4FC3F7);
+  opacity: 0.15;
+  border-radius: 1px 1px 0 0;
+  transition: opacity 0.1s;
+  min-height: 1px;
+}
+
+.densityBar:hover {
+  opacity: 0.35;
+}
+
+/* ═══ Event area ═══ */
+
+.eventArea {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+
+/* ═══ Event marker ═══ */
+
+.event {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transform: translateX(-6px);
+  z-index: 2;
+  transition: z-index 0s;
+}
+
+.event:hover {
+  z-index: 20;
+}
+
+.eventSelected {
+  z-index: 15;
+}
+
+.eventDot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: box-shadow 0.15s, transform 0.15s;
+  border: 1.5px solid var(--bg-surface, #0f1117);
+}
+
+.event:hover .eventDot {
+  transform: scale(1.3);
+}
+
+.eventSelected .eventDot {
+  transform: scale(1.4);
+}
+
+.eventDotIcon {
+  font-size: 7px;
+  color: #fff;
+  line-height: 1;
+  font-weight: 700;
+}
+
+.eventLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  pointer-events: none;
+  max-width: 100px;
+}
+
+.eventName {
+  font-family: 'DM Sans', sans-serif;
+  font-size: 9px;
+  font-weight: 500;
+  color: var(--text-secondary, #8b8fa3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+.event:hover .eventName,
+.eventSelected .eventName {
+  color: var(--text-primary, #e4e6eb);
+}
+
+.eventTime {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8px;
+  color: var(--text-muted, #3a3f50);
+  line-height: 1.2;
+}
+
+/* ═══ Event hover tooltip ═══ */
+
+.eventTooltip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  width: 200px;
+  padding: 8px;
+  background: var(--bg-panel-solid, #12141c);
+  border: 1px solid var(--border-active, rgba(255,255,255,0.12));
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0,0,0,0.5);
+  pointer-events: none;
+  animation: etIn 0.1s ease-out;
+  z-index: 50;
+}
+
+@keyframes etIn {
+  from { opacity: 0; transform: translateY(3px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.etHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.etIcon {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: #fff;
+  flex-shrink: 0;
+}
+
+.etName {
+  font-family: 'DM Sans', sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary, #e4e6eb);
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.etType {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  color: var(--text-tertiary, #555968);
+}
+
+.etTime {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  color: var(--text-secondary, #8b8fa3);
+  margin-bottom: 2px;
+}
+
+.etDetail {
+  font-size: 10px;
+  color: var(--text-tertiary, #555968);
+}
+
+/* ═══ NOW marker ═══ */
+
+.nowLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--accent, #4FC3F7);
+  opacity: 0.6;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.nowLabel {
+  position: absolute;
+  top: 2px;
+  left: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8px;
+  font-weight: 700;
+  color: var(--accent, #4FC3F7);
+  letter-spacing: 0.5px;
+}
+
+/* ═══ Empty state ═══ */
+
+.emptyState {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 11px;
+  color: var(--text-tertiary, #555968);
+}

@@ -1,5 +1,9 @@
 /**
- * Integrations Client Component - v4.3 "Knowledge Base"
+ * Integrations Client Component - v4.3.1 "Knowledge Base"
+ * 
+ * v4.3.1 FIXES:
+ * - handleConnectIntegration: guards with isLoaded before showing session toast
+ * - handleDisconnect: same isLoaded guard
  * 
  * v4.3 CHANGES:
  * - Added NotionPageSelectorModal (auto-opens after Notion OAuth callback)
@@ -344,8 +348,8 @@ export default function IntegracionesClient() {
     }
 
     // ── NOTION callback ──
-    if (status === 'success' && message.toLowerCase().includes('notion')) {
-      cleanUrl('status', 'message');
+    if (status === 'success' && service === 'notion') {
+      cleanUrl('status', 'service', 'message');
       setTimeout(() => {
         setNotionSelectorOpen(true);
         toast.success('Notion conectado', {
@@ -356,9 +360,16 @@ export default function IntegracionesClient() {
       return;
     }
 
+    if (status === 'error' && service === 'notion') {
+      const errorMsg = searchParams.get('error') || 'Error al conectar Notion';
+      toast.error('Error de conexión con Notion', { description: errorMsg, duration: 8000 });
+      cleanUrl('status', 'service', 'error', 'message');
+      return;
+    }
+
     // ── DRIVE callback ──
-    if (status === 'success' && message.toLowerCase().includes('drive')) {
-      cleanUrl('status', 'message');
+    if (status === 'success' && service === 'drive') {
+      cleanUrl('status', 'service', 'message');
       setTimeout(() => {
         setDriveSelectorOpen(true);
         toast.success('Google Drive conectado', {
@@ -366,6 +377,13 @@ export default function IntegracionesClient() {
           duration: 4000,
         });
       }, 500);
+      return;
+    }
+
+    if (status === 'error' && service === 'drive') {
+      const errorMsg = searchParams.get('error') || 'Error al conectar Google Drive';
+      toast.error('Error de conexión con Drive', { description: errorMsg, duration: 8000 });
+      cleanUrl('status', 'service', 'error', 'message');
       return;
     }
 
@@ -471,12 +489,15 @@ export default function IntegracionesClient() {
     }
   }, []);
 
-  const handleConnectIntegration = async (integration: IntegrationWithStatus) => {
+  const handleConnectIntegration = useCallback(async (integration: IntegrationWithStatus) => {
     if (integration.isComingSoon) return;
     
+    // ✅ FIX: Guard against Clerk still loading after OAuth redirect.
+    // If isLoaded is false, Clerk is still hydrating — tell user to wait.
+    // If isLoaded is true but no userId, session is genuinely missing.
     if (!userId) {
-      if (isSignedIn) {
-        toast.info('Cargando sesión…', { description: 'Inténtalo de nuevo en un momento.' });
+      if (!isLoaded) {
+        toast.info('Cargando sesión…', { description: 'Espera un momento e inténtalo de nuevo.' });
       } else {
         toast.error('Sesión requerida', { description: 'Por favor, inicia sesión para conectar integraciones.' });
       }
@@ -622,10 +643,18 @@ export default function IntegracionesClient() {
     } finally {
       setConnectingId(null);
     }
-  };
+  }, [userId, isLoaded, isSignedIn, isEnterprise, setupFields, statusData]);
 
   const handleDisconnect = async (integration: IntegrationWithStatus) => {
-    if (!userId) { toast.error('Sesión requerida'); return; }
+    // ✅ FIX: Same guard
+    if (!userId) {
+      if (!isLoaded) {
+        toast.info('Cargando sesión…', { description: 'Espera un momento.' });
+      } else {
+        toast.error('Sesión requerida');
+      }
+      return;
+    }
     try {
       const response = await fetch(`/api/integrations/${integration.id}/disconnect`, {
         method: 'POST',
@@ -668,7 +697,7 @@ export default function IntegracionesClient() {
     } else {
       handleConnectIntegration(integration);
     }
-  }, []);
+  }, [handleConnectIntegration]);
 
   // ============================================================================
   // RENDER: Credential fields
