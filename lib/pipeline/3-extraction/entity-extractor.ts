@@ -1,7 +1,15 @@
 /**
- * L3: Extraction Layer — Entity Extractor v2.0
+ * L3: Extraction Layer — Entity Extractor v2.1
  *
  * Takes a data_signal and extracts typed entities (objects) from it.
+ *
+ * v2.1 CHANGES:
+ * - LLM prompt now requests latitude/longitude for location entities.
+ *   Gemini provides approximate coordinates from its training data — no
+ *   external geocoding API needed. This enables the 3D globe view in
+ *   the Nerve Center for any document that mentions places.
+ * - Also requests coordinates for person/company entities when a clear
+ *   headquarters or base location is mentioned in the text.
  *
  * v2.0 CHANGES:
  * - REMOVED richness_score gate. If there's raw_content, we extract. Period.
@@ -18,7 +26,7 @@
  *     → extractFromStructuredContent() [heuristic, fast, no AI]
  *
  *   Non-DB source (drive_, gmail_, slack_, notion_, etc.)
- *     → extractWithLLM() [Gemini Flash, real NER]
+ *     → extractWithLLM() [Gemini Flash, real NER + geocoding]
  *     → fallback: extractFromUnstructuredHeuristic() [regex only]
  *
  *   Always: extractFromEntitiesField() [pre-extracted by ingestion layer]
@@ -145,9 +153,10 @@ export async function extractEntities(signal: DataSignalInput): Promise<Extracti
   };
 
   if (result.entities.length > 0) {
+    const locatable = result.entities.filter(e => e.properties.latitude && e.properties.longitude).length;
     workerLogger.info(
-      { signalId: signal.id, entities: result.entities.length, method: result.method, ms: result.duration_ms },
-      `🔍 [Extractor] ${result.entities.length} entities extracted (${result.method})`,
+      { signalId: signal.id, entities: result.entities.length, locatable, method: result.method, ms: result.duration_ms },
+      `🔍 [Extractor] ${result.entities.length} entities extracted (${result.method})${locatable > 0 ? ` — ${locatable} locatable` : ''}`,
     );
   }
 
@@ -155,11 +164,16 @@ export async function extractEntities(signal: DataSignalInput): Promise<Extracti
 }
 
 // ============================================================================
-// LLM EXTRACTION (v2.0) — Real entity extraction using Gemini
+// LLM EXTRACTION (v2.1) — Real entity extraction + geocoding
 // ============================================================================
 
 /**
  * Use Gemini Flash to extract typed entities from unstructured text.
+ *
+ * v2.1: The prompt now requests latitude/longitude for location entities
+ * and for any entity with a clear geographic association. Gemini provides
+ * approximate coordinates from its training data — no external API needed.
+ *
  * Includes retry+backoff on 429 (same pattern as reasoner v1.2).
  */
 async function extractWithLLM(signal: DataSignalInput): Promise<ExtractionResult> {
@@ -181,7 +195,7 @@ async function extractWithLLM(signal: DataSignalInput): Promise<ExtractionResult
     }>;
   }>(
     CONFIG.MODEL,
-    `You are an entity extraction engine for a knowledge graph.
+    `You are an entity extraction engine for a knowledge graph with geospatial capabilities.
 Extract ALL meaningful entities and relationships from the provided text.
 
 Entity types you can use:
@@ -195,10 +209,25 @@ Entity types you can use:
 - document: Referenced documents, reports, papers (Informe de Campo 2025)
 - asset: Physical assets, vehicles, infrastructure (Drone #3, Sensor Array)
 
+GEOCODING — CRITICAL:
+For EVERY "location" entity, you MUST include approximate latitude and longitude
+in the properties. Use your knowledge to provide the best coordinates:
+  - Cities: use city center coordinates
+  - Geographic features: use the center/most notable point
+  - Buildings/facilities: use the known location or city center
+  - Regions: use the geographic centroid
+  Example: {"type": "location", "name": "Estrecho de Gibraltar", "properties": {"latitude": 35.97, "longitude": -5.50, "description": "strait between Spain and Morocco"}}
+
+For "company" and "person" entities, ALSO include latitude/longitude when:
+  - The text mentions where they are headquartered or based
+  - Their location is clearly stated or strongly implied
+  Example: {"type": "company", "name": "National Geographic Society", "properties": {"latitude": 38.905, "longitude": -77.037, "headquarters": "Washington D.C."}}
+
 RULES:
 - Extract EVERY named entity, no matter how minor.
 - Use the EXACT name as it appears in the text (preserve language).
 - For properties, include any attributes mentioned (role, title, location, value, date, etc.)
+- For location entities, ALWAYS include latitude and longitude as numeric properties.
 - For relationships, use descriptive verbs: "works_at", "located_in", "authored_by", "monitors", "part_of", etc.
 - If an entity has a title/role, include it as a property, not in the name.
 - Do NOT merge different entities with similar names.
@@ -211,11 +240,13 @@ Summary: ${signal.summary || 'none'}
 TEXT:
 ${content}
 
-Extract all entities and relationships. Return JSON:
+Extract all entities and relationships. For every location, include latitude and longitude.
+Return JSON:
 {
   "entities": [
-    {"type": "person", "name": "Dr. Alejandro Ferrán", "properties": {"role": "especialista en aerodinámica aviar"}},
-    {"type": "location", "name": "Estrecho de Gibraltar", "properties": {}}
+    {"type": "person", "name": "Dr. Alejandro Ferrán", "properties": {"role": "especialista en aerodinámica aviar", "latitude": 36.14, "longitude": -5.35}},
+    {"type": "location", "name": "Estrecho de Gibraltar", "properties": {"latitude": 35.97, "longitude": -5.50, "description": "strait between Spain and Morocco"}},
+    {"type": "company", "name": "National Geographic Society", "properties": {"latitude": 38.905, "longitude": -77.037, "headquarters": "Washington D.C."}}
   ],
   "relationships": [
     {"source": "Dr. Alejandro Ferrán", "target": "Estrecho de Gibraltar", "relationship": "works_at"}
@@ -243,13 +274,31 @@ Extract all entities and relationships. Return JSON:
 
   const entities: ExtractedEntity[] = (result.entities || [])
     .filter(e => e.name && e.name.length > 1)
-    .map(e => ({
-      type: typeMap[e.type?.toLowerCase()] || (e.type?.toLowerCase() as CoreObjectType) || CoreObjectTypes.METRIC,
-      name: cleanName(e.name),
-      properties: e.properties || {},
-      confidence: 0.85,
-      source_field: 'llm_extraction',
-    }));
+    .map(e => {
+      const props = e.properties || {};
+
+      // Ensure lat/lng are numbers if present
+      if (props.latitude !== undefined) props.latitude = Number(props.latitude);
+      if (props.longitude !== undefined) props.longitude = Number(props.longitude);
+
+      // Validate coordinates are reasonable
+      if (typeof props.latitude === 'number' && (props.latitude < -90 || props.latitude > 90)) {
+        delete props.latitude;
+        delete props.longitude;
+      }
+      if (typeof props.longitude === 'number' && (props.longitude < -180 || props.longitude > 180)) {
+        delete props.latitude;
+        delete props.longitude;
+      }
+
+      return {
+        type: typeMap[e.type?.toLowerCase()] || (e.type?.toLowerCase() as CoreObjectType) || CoreObjectTypes.METRIC,
+        name: cleanName(e.name),
+        properties: props,
+        confidence: 0.85,
+        source_field: 'llm_extraction',
+      };
+    });
 
   const relationships: ExtractedRelationship[] = (result.relationships || [])
     .filter(r => r.source && r.target && r.relationship)
@@ -515,7 +564,6 @@ function extractFromUnstructuredHeuristic(signal: DataSignalInput): ExtractionRe
   }
 
   // Capitalized multi-word sequences that might be org/location names
-  // e.g., "National Geographic Society", "Estrecho de Gibraltar"
   const capitalizedRegex = /(?:[A-ZÁÉÍÓÚÑÜ][a-záéíóúñü]+(?:\s+(?:de|del|la|las|los|el|of|the|and|for|y)\s+)?){2,5}[A-ZÁÉÍÓÚÑÜ][a-záéíóúñü]+/g;
   const capitalizedMatches = content.match(capitalizedRegex) || [];
   const seen = new Set<string>();
@@ -524,7 +572,7 @@ function extractFromUnstructuredHeuristic(signal: DataSignalInput): ExtractionRe
     if (cleaned.length > 5 && !seen.has(cleaned.toLowerCase())) {
       seen.add(cleaned.toLowerCase());
       entities.push({
-        type: CoreObjectTypes.COMPANY, // Best guess — could be location or org
+        type: CoreObjectTypes.COMPANY,
         name: cleaned,
         properties: {},
         confidence: 0.4,
