@@ -1,0 +1,929 @@
+/* components/sources/explore/actions/actions.module.css */
+/* Palantir Foundry — Dataset Detail View */
+
+/* ============================================================================
+   LAYOUT
+   ============================================================================ */
+
+.dsContainer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: #f7f8fa;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+/* ── Breadcrumb Bar ── */
+
+.dsBreadcrumbBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 20px;
+  background: #fff;
+  border-bottom: 1px solid #e0e3e8;
+  font-size: 13px;
+  color: #5c7080;
+  min-height: 40px;
+}
+
+.dsBreadcrumbIcon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: #2d72d2;
+}
+
+.dsBreadcrumbLink {
+  background: none;
+  border: none;
+  color: #5c7080;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 0;
+  font-family: inherit;
+}
+
+.dsBreadcrumbLink:hover {
+  color: #2d72d2;
+  text-decoration: underline;
+}
+
+.dsBreadcrumbSep {
+  color: #c5cbd3;
+  font-size: 12px;
+  user-select: none;
+}
+
+.dsBreadcrumbCurrent {
+  color: #1c2127;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dsBreadcrumbStar {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  color: #c5cbd3;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.dsBreadcrumbStar:hover {
+  color: #f5c518;
+}
+
+/* ── Menu Bar (File, Help, branches) ── */
+
+.dsMenuBar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 20px 0;
+  background: #fff;
+  font-size: 12px;
+  color: #5c7080;
+  border-bottom: 1px solid #e0e3e8;
+}
+
+.dsMenuBtn {
+  background: none;
+  border: none;
+  font-size: 12px;
+  color: #5c7080;
+  cursor: pointer;
+  padding: 4px 2px;
+  font-family: inherit;
+}
+
+.dsMenuBtn:hover {
+  color: #1c2127;
+}
+
+.dsMenuSep {
+  width: 1px;
+  height: 16px;
+  background: #e0e3e8;
+}
+
+.dsMenuBranch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #5c7080;
+}
+
+/* ── Tab Bar ── */
+
+.dsTabBar {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  background: #fff;
+  border-bottom: 1px solid #e0e3e8;
+  padding: 0 20px;
+}
+
+.dsTab {
+  position: relative;
+  background: none;
+  border: none;
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #5c7080;
+  cursor: pointer;
+  font-family: inherit;
+  transition: color 0.15s;
+}
+
+.dsTab:hover {
+  color: #1c2127;
+}
+
+.dsTabActive {
+  color: #1c2127;
+}
+
+.dsTabActive::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: #2d72d2;
+  border-radius: 2px 2px 0 0;
+}
+
+.dsTabBarRight {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+.dsActionBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 3px;
+  border: 1px solid #d3d8de;
+  background: #fff;
+  color: #1c2127;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+
+.dsActionBtn:hover {
+  background: #f5f6f8;
+  border-color: #bfccd6;
+}
+
+.dsActionBtnPrimary {
+  composes: dsActionBtn;
+  background: #2d72d2;
+  color: #fff;
+  border-color: #2d72d2;
+}
+
+.dsActionBtnPrimary:hover {
+  background: #215db0;
+  border-color: #215db0;
+}
+
+.dsActionBtnBuild {
+  composes: dsActionBtn;
+  background: #238551;
+  color: #fff;
+  border-color: #238551;
+}
+
+.dsActionBtnBuild:hover {
+  background: #1c6e42;
+  border-color: #1c6e42;
+}
+
+/* ── Main Layout (sidebar + content) ── */
+
+.dsBody {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ── Sidebar ── */
+
+.dsSidebar {
+  width: 280px;
+  flex-shrink: 0;
+  background: #fff;
+  border-right: 1px solid #e0e3e8;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.dsSidebarTitle {
+  padding: 14px 16px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1c2127;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dsSidebarTitleIcon {
+  width: 16px;
+  height: 16px;
+  color: #5c7080;
+}
+
+/* Sub-tabs in sidebar */
+
+.dsSidebarTabs {
+  display: flex;
+  gap: 0;
+  padding: 12px 16px 0;
+  border-bottom: 1px solid #e0e3e8;
+}
+
+.dsSidebarTab {
+  background: none;
+  border: none;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #5c7080;
+  cursor: pointer;
+  font-family: inherit;
+  position: relative;
+}
+
+.dsSidebarTab:hover {
+  color: #1c2127;
+}
+
+.dsSidebarTabActive {
+  color: #1c2127;
+}
+
+.dsSidebarTabActive::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: #2d72d2;
+}
+
+/* Sidebar content */
+
+.dsSidebarContent {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1;
+}
+
+.dsMetaField {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dsMetaLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: #5c7080;
+  text-transform: capitalize;
+}
+
+.dsMetaValue {
+  font-size: 13px;
+  color: #1c2127;
+  word-break: break-all;
+}
+
+.dsMetaValueLink {
+  composes: dsMetaValue;
+  color: #2d72d2;
+  cursor: pointer;
+}
+
+.dsMetaValueLink:hover {
+  text-decoration: underline;
+}
+
+.dsMetaValueMono {
+  composes: dsMetaValue;
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+  font-size: 11.5px;
+  background: #f5f6f8;
+  padding: 4px 8px;
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dsMetaCopy {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #a7b6c2;
+  padding: 0;
+  font-size: 12px;
+}
+
+.dsMetaCopy:hover {
+  color: #5c7080;
+}
+
+.dsMetaSize {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #1c2127;
+}
+
+.dsMetaSizeInfo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #e0e3e8;
+  color: #5c7080;
+  font-size: 9px;
+  font-weight: 700;
+  cursor: help;
+}
+
+.dsSidebarSection {
+  border-top: 1px solid #e0e3e8;
+  padding-top: 14px;
+}
+
+.dsSidebarSectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.dsSidebarSectionTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+
+.dsSidebarSectionLink {
+  font-size: 12px;
+  color: #2d72d2;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.dsSidebarSectionLink:hover {
+  text-decoration: underline;
+}
+
+.dsSidebarSectionBody {
+  font-size: 12.5px;
+  color: #8a9ba8;
+  font-style: italic;
+}
+
+/* ── Main Content Area ── */
+
+.dsMainContent {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* ── File List (Preview tab) ── */
+
+.dsFileListHeader {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px;
+  background: #f5f6f8;
+  border-bottom: 1px solid #e0e3e8;
+  font-size: 13px;
+}
+
+.dsFileListIcon {
+  width: 16px;
+  height: 16px;
+  color: #2d72d2;
+}
+
+.dsFileListName {
+  font-weight: 500;
+  color: #1c2127;
+}
+
+.dsFileListSearch {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid #d3d8de;
+  border-radius: 3px;
+  background: #fff;
+  font-size: 12.5px;
+  color: #a7b6c2;
+}
+
+.dsFileListSearch input {
+  border: none;
+  outline: none;
+  font-size: 12.5px;
+  color: #1c2127;
+  background: transparent;
+  width: 160px;
+  font-family: inherit;
+}
+
+.dsFileListSearch input::placeholder {
+  color: #a7b6c2;
+}
+
+.dsFileListActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dsFileRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 20px;
+  border-bottom: 1px solid #edf0f2;
+  cursor: default;
+}
+
+.dsFileRow:hover {
+  background: #f5f8fc;
+}
+
+.dsFileIcon {
+  width: 16px;
+  height: 16px;
+  color: #5c7080;
+  flex-shrink: 0;
+}
+
+.dsFileName {
+  flex: 1;
+  font-size: 13px;
+  color: #1c2127;
+}
+
+.dsFileSize {
+  font-size: 12px;
+  color: #8a9ba8;
+  margin-right: 8px;
+}
+
+.dsFileAction {
+  padding: 4px 10px;
+  border-radius: 3px;
+  border: none;
+  background: none;
+  color: #2d72d2;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.dsFileAction:hover {
+  background: rgba(45, 114, 210, 0.08);
+}
+
+/* ============================================================================
+   SCHEMA TABLE VIEW (Apply a schema)
+   ============================================================================ */
+
+.stContainer {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.stHeader {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 20px;
+  background: #f5f6f8;
+  border-bottom: 1px solid #e0e3e8;
+  font-size: 13px;
+  min-height: 40px;
+}
+
+.stHeaderName {
+  font-weight: 500;
+  color: #1c2127;
+}
+
+.stHeaderMeta {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 12.5px;
+  color: #5c7080;
+}
+
+.stHeaderSearch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid #d3d8de;
+  border-radius: 3px;
+  background: #fff;
+}
+
+.stHeaderSearch input {
+  border: none;
+  outline: none;
+  font-size: 12.5px;
+  color: #1c2127;
+  background: transparent;
+  width: 140px;
+  font-family: inherit;
+}
+
+.stHeaderSearch input::placeholder {
+  color: #a7b6c2;
+}
+
+/* Table */
+
+.stTableWrap {
+  flex: 1;
+  overflow: auto;
+}
+
+.stTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  table-layout: fixed;
+}
+
+/* Column headers */
+
+.stColHeader {
+  position: sticky;
+  top: 0;
+  background: #f5f6f8;
+  border-bottom: 1px solid #d3d8de;
+  text-align: left;
+  padding: 0;
+  z-index: 2;
+}
+
+.stColHeaderInner {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px 6px;
+  gap: 3px;
+}
+
+.stColName {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1c2127;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stColType {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #8a9ba8;
+}
+
+.stColTypeIcon {
+  font-size: 10px;
+  line-height: 1;
+}
+
+.stColTypeString .stColTypeIcon { color: #9179f2; }
+.stColTypeInteger .stColTypeIcon { color: #2d72d2; }
+.stColTypeNumber .stColTypeIcon { color: #2d72d2; }
+.stColTypeDatetime .stColTypeIcon { color: #c87619; }
+.stColTypeBoolean .stColTypeIcon { color: #238551; }
+
+/* Row number column */
+
+.stRowNumHeader {
+  composes: stColHeader;
+  width: 52px;
+  min-width: 52px;
+}
+
+.stRowNumCell {
+  width: 52px;
+  min-width: 52px;
+  padding: 6px 12px;
+  text-align: right;
+  font-size: 12px;
+  color: #a7b6c2;
+  font-variant-numeric: tabular-nums;
+  border-right: 1px solid #e0e3e8;
+  background: #fafbfc;
+  user-select: none;
+}
+
+/* Data rows */
+
+.stRow {
+  border-bottom: 1px solid #edf0f2;
+}
+
+.stRow:nth-child(even) {
+  background: #fafbfc;
+}
+
+.stRow:hover {
+  background: #e8f0fe;
+}
+
+.stRowSelected {
+  background: #d4e4fc !important;
+}
+
+.stCell {
+  padding: 6px 12px;
+  font-size: 13px;
+  color: #1c2127;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stCellNull {
+  color: #c5cbd3;
+  font-style: italic;
+}
+
+/* ============================================================================
+   RAW PREVIEW MODAL
+   ============================================================================ */
+
+.rawOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  z-index: 1000;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 48px 24px;
+}
+
+.rawModal {
+  background: #fff;
+  border-radius: 6px;
+  width: 100%;
+  max-width: 960px;
+  max-height: calc(100vh - 96px);
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+}
+
+.rawHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 20px;
+  border-bottom: 1px solid #e0e3e8;
+}
+
+.rawTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1c2127;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rawTitleIcon {
+  width: 16px;
+  height: 16px;
+  color: #5c7080;
+}
+
+.rawClose {
+  background: none;
+  border: none;
+  font-size: 20px;
+  color: #5c7080;
+  cursor: pointer;
+  padding: 4px;
+  line-height: 1;
+  border-radius: 3px;
+}
+
+.rawClose:hover {
+  background: #f5f6f8;
+  color: #1c2127;
+}
+
+.rawBody {
+  flex: 1;
+  overflow: auto;
+  padding: 20px;
+}
+
+.rawContent {
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', 'Monaco', monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #1c2127;
+  white-space: pre;
+  tab-size: 4;
+  word-break: break-all;
+}
+
+/* ============================================================================
+   OPEN BUTTON (arrow icon for datasets)
+   ============================================================================ */
+
+.openBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 3px;
+  border: 1px solid #d3d8de;
+  background: #fff;
+  color: #5c7080;
+  cursor: pointer;
+  transition: all 0.15s;
+  flex-shrink: 0;
+}
+
+.openBtn:hover {
+  background: #2d72d2;
+  border-color: #2d72d2;
+  color: #fff;
+}
+
+.openBtn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ============================================================================
+   COLUMN LIST (sidebar Columns tab)
+   ============================================================================ */
+
+.colListItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid #edf0f2;
+}
+
+.colListName {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #1c2127;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.colListType {
+  font-size: 11px;
+  color: #8a9ba8;
+  flex-shrink: 0;
+}
+
+/* ============================================================================
+   EMPTY / LOADING STATES
+   ============================================================================ */
+
+.dsEmptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 60px 20px;
+  color: #8a9ba8;
+  gap: 12px;
+}
+
+.dsEmptyIcon {
+  width: 48px;
+  height: 48px;
+  color: #d3d8de;
+}
+
+.dsEmptyTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: #5c7080;
+}
+
+.dsEmptyDesc {
+  font-size: 13px;
+  color: #8a9ba8;
+  text-align: center;
+  max-width: 360px;
+}
+
+.dsLoading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 60px 20px;
+  color: #5c7080;
+  font-size: 13px;
+  gap: 10px;
+}
+
+.dsSpinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid #e0e3e8;
+  border-top-color: #2d72d2;
+  border-radius: 50%;
+  animation: dsSpin 0.7s linear infinite;
+}
+
+@keyframes dsSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* ============================================================================
+   CALCULATE ROW COUNT BUTTON (bottom-right)
+   ============================================================================ */
+
+.stCalcRowBtn {
+  position: sticky;
+  bottom: 12px;
+  right: 12px;
+  float: right;
+  margin: 8px 12px;
+  padding: 5px 12px;
+  border-radius: 3px;
+  border: 1px solid #d3d8de;
+  background: #fff;
+  color: #5c7080;
+  font-size: 12px;
+  cursor: pointer;
+  font-family: inherit;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+}
+
+.stCalcRowBtn:hover {
+  background: #f5f6f8;
+  color: #1c2127;
+}
