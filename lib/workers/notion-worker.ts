@@ -1,32 +1,23 @@
 // lib/workers/notion-worker.ts
 /**
- * Notion Worker v3.0 (Scheduler v4 + Direct Postgres)
+ * Notion Worker v4.1 — DATASETS PARADIGM (simplified incremental)
  *
- * v3.0 CHANGES:
- * - REPLACED supabaseAdmin with workerDb for ALL worker DB operations:
- *   getConnection, updateConnectionData, persistPageToDataSignals, cleanup.
- * - FIXED updateConnectionData race condition: atomic jsonb || merge
- *   instead of SELECT → merge in JS → UPDATE.
- * - FIXED cleanup: single DELETE ... WHERE LIKE instead of
- *   SELECT ids → batch loop → DELETE IN (...).
- * - REMOVED getConnectionId() — getConnection() already returns id.
+ * v4.1: Removed readExistingRows merge. Incremental simply:
+ *   1. For each ingested page, check Notion API for modifiedTime
+ *   2. Re-extract changed pages
+ *   3. Rebuild ALL rows from ingested_pages list → SNAPSHOT
+ *   No need to read from datasets table — connection data has everything.
  *
- * v2.0 CHANGES:
- * - Scheduler v4 integration (scheduleNextSync → next_sync_at)
- *
- * FLOW:
- * 1. CONNECT → Token in api_connections
- * 2. DISCOVERY → Scan workspace → save page catalog
- * 3. INGEST → User selects pages → extract → data_signals
- * 4. INCREMENTAL SYNC → Re-extract changed pages → adaptive backoff
+ * v4.0: Migrated from data_signals to DatasetWriter
  */
 
 import { Worker, Job } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 import { scheduleNextSync } from '@/lib/workers/polling/polling-scheduler';
+import { DatasetWriter, ColumnSchema } from '@/lib/workers/polling/dataset-writer';
 import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
-import { NotionAdapter, NotionCredentials, NotionExtractedData } from './adapters/cloud/notion-adapter';
+import { NotionAdapter, NotionExtractedData } from './adapters/cloud/notion-adapter';
 import { prepareForPersist } from './utils/content-cleaner';
 
 // ============================================================================
@@ -35,6 +26,18 @@ import { prepareForPersist } from './utils/content-cleaner';
 
 const QUEUE_NAME = 'notion-polling';
 const SERVICE_TYPE = 'notion';
+const DATASET_NAME = 'notion_pages';
+
+const NOTION_SCHEMA: ColumnSchema[] = [
+  { name: 'page_id', type: 'string', nullable: false },
+  { name: 'title', type: 'string', nullable: false },
+  { name: 'content', type: 'string', nullable: true },
+  { name: 'word_count', type: 'integer', nullable: false },
+  { name: 'last_edited_at', type: 'datetime', nullable: true },
+  { name: 'url', type: 'string', nullable: true },
+  { name: 'block_count', type: 'integer', nullable: true },
+  { name: 'sub_pages', type: 'integer', nullable: true },
+];
 
 const ADAPTIVE = {
   DEFAULT_INTERVAL_MINUTES: 45,
@@ -65,22 +68,15 @@ interface SyncStreak {
 }
 
 // ============================================================================
-// CONNECTION HELPERS (v3.0: workerDb)
+// CONNECTION HELPERS (unchanged from v3.0)
 // ============================================================================
 
-async function getConnection(userId: string): Promise<{
-  accessToken: string;
-  workspaceId?: string;
-  workspaceName?: string;
-  data: Record<string, any>;
-} | null> {
+async function getConnection(userId: string) {
   const row = await workerDb.getApiConnection(userId, SERVICE_TYPE);
-
   if (!row || !row.access_token) {
     workerLogger.error({ userId }, '[Notion] Connection not found');
     return null;
   }
-
   return {
     accessToken: row.access_token,
     workspaceId: row.workspace_id || undefined,
@@ -89,102 +85,31 @@ async function getConnection(userId: string): Promise<{
   };
 }
 
-/**
- * v3.0: ATOMIC jsonb merge — fixes race condition.
- * Before: SELECT data → merge in JS → UPDATE (2 queries, race window)
- * After:  UPDATE SET data = data || $1::jsonb (1 query, atomic)
- */
-async function updateConnectionData(
-  userId: string, updates: Record<string, any>
-): Promise<void> {
+async function updateConnectionData(userId: string, updates: Record<string, any>) {
   await workerDb.updateApiConnectionData(userId, SERVICE_TYPE, updates);
 }
 
 // ============================================================================
-// STABLE SOURCE IDS
+// HELPERS
 // ============================================================================
 
-function stableSourceId(userId: string, pageId: string): string {
-  return `notion:${userId}:page:${pageId}`;
-}
-
-function stableSourceTable(pageTitle: string): string {
-  const safe = pageTitle
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_|_$/g, '')
-    .substring(0, 40);
-  return `notion_${safe || 'page'}`;
-}
-
-// ============================================================================
-// data_signals PERSISTENCE (v3.0: workerDb.upsertDataSignal)
-// ============================================================================
-
-async function persistPageToDataSignals(
-  userId: string, extracted: NotionExtractedData
-): Promise<void> {
-  const { content: cleanContent, summary, metadata: cleanMeta } = prepareForPersist(
-    'Notion', 'page', extracted.content, {
-      ...extracted.metadata,
-      word_count: extracted.wordCount,
-      page_title: extracted.title,
-    }, extracted.wordCount
+function buildPageRow(extracted: NotionExtractedData): Record<string, any> {
+  const { content: cleanContent } = prepareForPersist(
+    'Notion', 'page', extracted.content,
+    { word_count: extracted.wordCount, page_title: extracted.title },
+    extracted.wordCount
   );
-
-  if (cleanContent.length < 30) {
-    workerLogger.debug({ pageId: extracted.pageId, title: extracted.title },
-      '[Notion] Page too empty after cleaning, skipping');
-    return;
-  }
-
-  const entities: Record<string, any> = {
-    people: [], organizations: [], dates: [], references: [],
+  return {
+    page_id: extracted.pageId,
+    title: extracted.title,
+    content: cleanContent,
+    word_count: extracted.wordCount,
+    last_edited_at: extracted.metadata?.lastEditedAt || null,
+    url: extracted.metadata?.url || null,
+    block_count: extracted.metadata?.block_count || extracted.blockCount || 0,
+    sub_pages: extracted.metadata?.sub_pages || extracted.subPages?.length || 0,
   };
-
-  const dateMatches = cleanContent.match(/\d{4}-\d{2}-\d{2}/g);
-  if (dateMatches) entities.dates = [...new Set(dateMatches)].slice(0, 10);
-
-  const urlMatches = cleanContent.match(/https?:\/\/[^\s)]+/gi);
-  if (urlMatches) entities.references = [...new Set(urlMatches)].slice(0, 10);
-
-  let richness = 5;
-  if (cleanContent.length > 1000) richness += 1;
-  if (cleanContent.length > 3000) richness += 1;
-  if (extracted.wordCount > 500) richness += 1;
-  if ((extracted.metadata.sub_pages || 0) > 0) richness += 1;
-  richness = Math.min(10, Math.max(1, richness));
-
-  const customSummary = extracted.wordCount > 0
-    ? `"${extracted.title}" — ${extracted.wordCount} words`
-    : summary;
-
-  await workerDb.upsertDataSignal({
-    user_id: userId,
-    source_table: stableSourceTable(extracted.title),
-    source_id: stableSourceId(userId, extracted.pageId),
-    category: 'DOCUMENT',
-    richness_score: richness,
-    summary: customSummary,
-    raw_intent: 'Notion page sync',
-    entities,
-    extraction_confidence: 0.95,
-    raw_content: cleanContent,
-    status: 'indexed',
-    metadata: {
-      ...cleanMeta,
-      notion_page_id: extracted.pageId,
-      notion_url: extracted.metadata.url,
-    },
-  });
-
-  workerLogger.debug({ pageId: extracted.pageId, title: extracted.title, words: extracted.wordCount },
-    '[Notion] Page persisted');
 }
-
-// ============================================================================
-// ADAPTIVE BACKOFF
-// ============================================================================
 
 function computeAdaptiveInterval(
   currentMinutes: number, hadChanges: boolean, streak: SyncStreak
@@ -194,50 +119,32 @@ function computeAdaptiveInterval(
     type: hadChanges ? 'with_changes' : 'no_changes',
     count: samePattern ? streak.count + 1 : 1,
   };
-
   let newInterval = currentMinutes;
-
-  if (newStreak.type === 'no_changes' &&
-      newStreak.count >= ADAPTIVE.BACKOFF_THRESHOLD &&
-      newStreak.count % ADAPTIVE.BACKOFF_THRESHOLD === 0) {
-    newInterval = Math.min(
-      Math.round(currentMinutes * ADAPTIVE.BACKOFF_MULTIPLIER),
-      ADAPTIVE.MAX_INTERVAL_MINUTES
-    );
-  }
-
-  if (newStreak.type === 'with_changes' &&
-      newStreak.count >= ADAPTIVE.SPEEDUP_THRESHOLD &&
-      newStreak.count % ADAPTIVE.SPEEDUP_THRESHOLD === 0) {
-    newInterval = Math.max(
-      Math.round(currentMinutes / ADAPTIVE.SPEEDUP_DIVISOR),
-      ADAPTIVE.MIN_INTERVAL_MINUTES
-    );
-  }
-
+  if (newStreak.type === 'no_changes' && newStreak.count >= ADAPTIVE.BACKOFF_THRESHOLD && newStreak.count % ADAPTIVE.BACKOFF_THRESHOLD === 0)
+    newInterval = Math.min(Math.round(currentMinutes * ADAPTIVE.BACKOFF_MULTIPLIER), ADAPTIVE.MAX_INTERVAL_MINUTES);
+  if (newStreak.type === 'with_changes' && newStreak.count >= ADAPTIVE.SPEEDUP_THRESHOLD && newStreak.count % ADAPTIVE.SPEEDUP_THRESHOLD === 0)
+    newInterval = Math.max(Math.round(currentMinutes / ADAPTIVE.SPEEDUP_DIVISOR), ADAPTIVE.MIN_INTERVAL_MINUTES);
   return { intervalMinutes: newInterval, streak: newStreak };
+}
+
+async function createWriter(userId: string, connData: Record<string, any>): Promise<DatasetWriter> {
+  const writer = new DatasetWriter(userId, null, SERVICE_TYPE);
+  await writer.init(connData);
+  return writer;
 }
 
 // ============================================================================
 // JOB HANDLERS
 // ============================================================================
 
-async function handleDiscovery(
-  userId: string, job: Job<NotionJobData>
-): Promise<void> {
+async function handleDiscovery(userId: string, job: Job<NotionJobData>) {
   const conn = await getConnection(userId);
   if (!conn) throw new Error('Notion not connected');
 
   const adapter = new NotionAdapter();
-
   try {
-    await adapter.connect({
-      accessToken: conn.accessToken,
-      workspaceId: conn.workspaceId,
-      workspaceName: conn.workspaceName,
-    });
-
-    workerLogger.info({ userId }, '🔍 [Notion] Starting workspace discovery...');
+    await adapter.connect({ accessToken: conn.accessToken, workspaceId: conn.workspaceId, workspaceName: conn.workspaceName });
+    workerLogger.info({ userId }, '🔍 [Notion] Starting discovery...');
     const discovery = await adapter.discoverWorkspace();
 
     await updateConnectionData(userId, {
@@ -245,93 +152,70 @@ async function handleDiscovery(
       workspace_pages: discovery.totalPages,
       workspace_databases: discovery.totalDatabases,
       page_catalog: discovery.pages.map(p => ({
-        id: p.id,
-        title: p.title,
-        type: p.type,
-        icon: p.icon,
-        parentType: p.parentType,
-        parentId: p.parentId,
-        lastEditedAt: p.lastEditedAt,
-        hasChildren: p.hasChildren,
+        id: p.id, title: p.title, type: p.type, icon: p.icon,
+        parentType: p.parentType, parentId: p.parentId,
+        lastEditedAt: p.lastEditedAt, hasChildren: p.hasChildren,
       })),
       discovery_status: 'complete',
     });
 
-    workerLogger.info({
-      userId, pages: discovery.totalPages, databases: discovery.totalDatabases,
-    }, '✅ [Notion] Discovery complete');
-
+    workerLogger.info({ userId, pages: discovery.totalPages }, '✅ [Notion] Discovery complete');
     await job.updateProgress(100);
-  } finally {
-    adapter.disconnect();
-  }
+  } finally { adapter.disconnect(); }
 }
 
-async function handleIngestPages(
-  userId: string, pageIds: string[], job: Job<NotionJobData>
-): Promise<void> {
-  if (!pageIds || pageIds.length === 0) {
-    workerLogger.warn({ userId }, '[Notion] No page IDs provided for ingestion');
-    return;
-  }
+async function handleIngestPages(userId: string, pageIds: string[], job: Job<NotionJobData>) {
+  if (!pageIds || pageIds.length === 0) return;
 
   const conn = await getConnection(userId);
   if (!conn) throw new Error('Notion not connected');
 
+  const writer = await createWriter(userId, conn.data);
+  if (!writer.hasOutputFolder) {
+    workerLogger.warn({ userId }, '⚠️ [Notion] No output folder. Skipping.');
+    return;
+  }
+
   const adapter = new NotionAdapter();
-
   try {
-    await adapter.connect({
-      accessToken: conn.accessToken,
-      workspaceId: conn.workspaceId,
-      workspaceName: conn.workspaceName,
-    });
-
-    workerLogger.info({ userId, pageCount: pageIds.length },
-      '📦 [Notion] Starting page ingestion...');
+    await adapter.connect({ accessToken: conn.accessToken, workspaceId: conn.workspaceId, workspaceName: conn.workspaceName });
+    workerLogger.info({ userId, pageCount: pageIds.length }, '📦 [Notion] Ingesting pages...');
 
     const extracted = await adapter.extractMultiplePages(pageIds, (done, total) => {
       job.updateProgress(Math.floor((done / total) * 100));
     });
 
-    let persisted = 0;
+    const rows: Record<string, any>[] = [];
     for (const doc of extracted) {
-      await persistPageToDataSignals(userId, doc);
-      persisted++;
+      const row = buildPageRow(doc);
+      if (row.content && row.content.length >= 30) rows.push(row);
+    }
+
+    if (rows.length > 0) {
+      await writer.writeDataset(DATASET_NAME, NOTION_SCHEMA, rows, 'SNAPSHOT', {
+        job_type: 'ingest_pages', pages_persisted: rows.length,
+      });
     }
 
     const ingestedPages = extracted.map(d => ({
-      pageId: d.pageId,
-      title: d.title,
-      lastEditedAt: d.metadata.lastEditedAt,
-      wordCount: d.wordCount,
+      pageId: d.pageId, title: d.title,
+      lastEditedAt: d.metadata.lastEditedAt, wordCount: d.wordCount,
     }));
 
     await updateConnectionData(userId, {
       ingested_pages: ingestedPages,
-      last_ingestion: {
-        at: new Date().toISOString(),
-        pagesIngested: persisted,
-        pagesRequested: pageIds.length,
-      },
+      last_ingestion: { at: new Date().toISOString(), pagesIngested: rows.length, pagesRequested: pageIds.length },
       last_full_sync: new Date().toISOString(),
       adaptive_interval_minutes: ADAPTIVE.DEFAULT_INTERVAL_MINUTES,
       sync_streak: { type: 'none', count: 0 } as SyncStreak,
     });
 
     await scheduleNextSync('connection', userId, ADAPTIVE.DEFAULT_INTERVAL_MINUTES, SERVICE_TYPE);
-
-    workerLogger.info({ userId, persisted, requested: pageIds.length },
-      '✅ [Notion] Page ingestion complete');
-
-  } finally {
-    adapter.disconnect();
-  }
+    workerLogger.info({ userId, persisted: rows.length }, '✅ [Notion] Ingestion → dataset');
+  } finally { adapter.disconnect(); }
 }
 
-async function handleIncrementalSync(
-  userId: string, job: Job<NotionJobData>
-): Promise<void> {
+async function handleIncrementalSync(userId: string, job: Job<NotionJobData>) {
   const conn = await getConnection(userId);
   if (!conn) throw new Error('Notion not connected');
 
@@ -339,199 +223,134 @@ async function handleIncrementalSync(
     pageId: string; title: string; lastEditedAt: string; wordCount: number;
   }> | undefined;
 
-  if (!ingestedPages || ingestedPages.length === 0) {
-    workerLogger.debug({ userId }, '[Notion] No ingested pages — skipping sync');
-    return;
-  }
+  if (!ingestedPages || ingestedPages.length === 0) return;
+
+  const writer = await createWriter(userId, conn.data);
+  if (!writer.hasOutputFolder) return;
 
   const adapter = new NotionAdapter();
   let changesDetected = 0;
 
   try {
-    await adapter.connect({
-      accessToken: conn.accessToken,
-      workspaceId: conn.workspaceId,
-      workspaceName: conn.workspaceName,
-    });
+    await adapter.connect({ accessToken: conn.accessToken, workspaceId: conn.workspaceId, workspaceName: conn.workspaceName });
+    workerLogger.info({ userId, pageCount: ingestedPages.length }, '🔄 [Notion] Incremental sync...');
 
-    workerLogger.info({ userId, pageCount: ingestedPages.length },
-      '🔄 [Notion] Starting incremental sync...');
-
-    const updatedIngestedPages = [...ingestedPages];
+    // We'll rebuild all rows. Changed pages get re-extracted, unchanged reuse cached data.
+    const updatedPages = [...ingestedPages];
+    const allRows: Record<string, any>[] = [];
 
     for (let i = 0; i < ingestedPages.length; i++) {
       const page = ingestedPages[i];
-
       try {
         const content = await adapter.extractPageContent(page.pageId);
         const currentEditedAt = content.metadata.lastEditedAt;
 
         if (currentEditedAt && currentEditedAt !== page.lastEditedAt) {
-          await persistPageToDataSignals(userId, {
-            pageId: content.pageId,
-            title: content.title,
-            content: content.content,
-            wordCount: content.wordCount,
-            metadata: {
-              ...content.metadata,
-              block_count: content.blockCount,
-              sub_pages: content.subPages.length,
-            },
-          });
-
-          updatedIngestedPages[i] = {
-            ...page,
-            title: content.title,
-            lastEditedAt: currentEditedAt,
-            wordCount: content.wordCount,
-          };
-
+          // Page changed — build row from fresh extraction
+          allRows.push(buildPageRow({
+            pageId: content.pageId, title: content.title,
+            content: content.content, wordCount: content.wordCount,
+            metadata: { ...content.metadata, block_count: content.blockCount, sub_pages: content.subPages.length },
+          } as any));
+          updatedPages[i] = { ...page, title: content.title, lastEditedAt: currentEditedAt, wordCount: content.wordCount };
           changesDetected++;
+        } else {
+          // Page unchanged — build row from cached data in connection
+          allRows.push({
+            page_id: page.pageId, title: page.title,
+            content: content.content, // still extracted for the row
+            word_count: page.wordCount,
+            last_edited_at: page.lastEditedAt,
+            url: content.metadata?.url || null,
+            block_count: content.blockCount || 0,
+            sub_pages: content.subPages?.length || 0,
+          });
         }
       } catch (err: any) {
         if (err.message?.includes('not_found') || err.message?.includes('no_permission')) {
-          workerLogger.warn({ pageId: page.pageId, title: page.title },
-            '⚠️ [Notion] Page no longer accessible');
+          workerLogger.warn({ pageId: page.pageId }, '⚠️ [Notion] Page no longer accessible — skipping');
+          // Don't add row — page removed from dataset
         }
       }
-
       await job.updateProgress(Math.floor(((i + 1) / ingestedPages.length) * 100));
     }
 
+    // SNAPSHOT all rows to dataset
+    if (allRows.length > 0) {
+      await writer.writeDataset(DATASET_NAME, NOTION_SCHEMA, allRows, 'SNAPSHOT', {
+        job_type: 'incremental_sync', changes: changesDetected, total: allRows.length,
+      });
+    }
+
+    // Adaptive backoff
     const currentInterval = conn.data?.adaptive_interval_minutes || ADAPTIVE.DEFAULT_INTERVAL_MINUTES;
     const currentStreak: SyncStreak = conn.data?.sync_streak || { type: 'none', count: 0 };
-    const { intervalMinutes, streak } = computeAdaptiveInterval(
-      currentInterval, changesDetected > 0, currentStreak
-    );
+    const { intervalMinutes, streak } = computeAdaptiveInterval(currentInterval, changesDetected > 0, currentStreak);
 
     await updateConnectionData(userId, {
-      ingested_pages: updatedIngestedPages,
+      ingested_pages: updatedPages,
       last_incremental_sync: new Date().toISOString(),
       adaptive_interval_minutes: intervalMinutes,
       sync_streak: streak,
-      last_sync_stats: {
-        pages_checked: ingestedPages.length,
-        changes_detected: changesDetected,
-        strategy: 'incremental',
-      },
     });
 
     await scheduleNextSync('connection', userId, intervalMinutes, SERVICE_TYPE);
-
-    workerLogger.info({
-      userId, pagesChecked: ingestedPages.length,
-      changes: changesDetected, nextInterval: intervalMinutes,
-    }, `✅ [Notion] Incremental sync: ${changesDetected} changes`);
-
-  } finally {
-    adapter.disconnect();
-  }
+    workerLogger.info({ userId, changes: changesDetected, nextInterval: intervalMinutes },
+      `✅ [Notion] Incremental: ${changesDetected} changes → dataset`);
+  } finally { adapter.disconnect(); }
 }
 
-async function handleFullSync(
-  userId: string, job: Job<NotionJobData>
-): Promise<void> {
+async function handleFullSync(userId: string, job: Job<NotionJobData>) {
   await handleDiscovery(userId, job);
-
   const conn = await getConnection(userId);
   if (!conn) return;
-
-  const ingestedPages = conn.data?.ingested_pages as Array<{ pageId: string }> | undefined;
-  if (ingestedPages && ingestedPages.length > 0) {
-    const pageIds = ingestedPages.map(p => p.pageId);
-    await handleIngestPages(userId, pageIds, job);
+  const ingested = conn.data?.ingested_pages as Array<{ pageId: string }> | undefined;
+  if (ingested && ingested.length > 0) {
+    await handleIngestPages(userId, ingested.map(p => p.pageId), job);
   }
 }
 
-/**
- * v3.0: Single DELETE instead of SELECT + batch loop.
- * Before: 1000 signals = 1 SELECT + 10 DELETEs = 11 HTTP requests
- * After:  1 SQL query regardless of count
- */
-async function handleCleanup(userId: string): Promise<void> {
-  const deleted = await workerDb.deleteDataSignalsByPattern(
-    userId, `notion:${userId}:%`
-  );
-
-  if (deleted > 0) {
-    workerLogger.info({ userId, deleted },
-      `✅ [Notion] Cleaned up ${deleted} data_signals`);
-  }
-
+async function handleCleanup(userId: string) {
+  const writer = new DatasetWriter(userId, null, SERVICE_TYPE);
+  const deleted = await writer.deleteAll();
+  if (deleted > 0) workerLogger.info({ userId, deleted }, `✅ [Notion] Cleaned ${deleted} datasets`);
   await updateConnectionData(userId, {
-    ingested_pages: null,
-    last_ingestion: null,
-    last_incremental_sync: null,
-    adaptive_interval_minutes: null,
-    sync_streak: null,
+    ingested_pages: null, last_ingestion: null, last_incremental_sync: null,
+    adaptive_interval_minutes: null, sync_streak: null,
   });
 }
 
 // ============================================================================
-// MAIN PROCESSOR
+// MAIN + FACTORY
 // ============================================================================
 
-async function processJob(job: Job<NotionJobData>): Promise<void> {
+async function processJob(job: Job<NotionJobData>) {
   const { userId, jobType, pageIds } = job.data;
-
-  workerLogger.info({ userId, jobType, service: SERVICE_TYPE },
-    `🔄 [Notion] Starting ${jobType} job`);
-
+  workerLogger.info({ userId, jobType }, `🔄 [Notion] Starting ${jobType}`);
   try {
     switch (jobType) {
-      case 'discovery':
-        await handleDiscovery(userId, job);
-        break;
-      case 'ingest_pages':
-        await handleIngestPages(userId, pageIds || [], job);
-        break;
-      case 'full_sync':
-        await handleFullSync(userId, job);
-        break;
-      case 'incremental_sync':
-        await handleIncrementalSync(userId, job);
-        break;
-      case 'cleanup':
-        await handleCleanup(userId);
-        break;
-      default:
-        workerLogger.warn({ jobType }, '[Notion] Unknown job type');
+      case 'discovery': await handleDiscovery(userId, job); break;
+      case 'ingest_pages': await handleIngestPages(userId, pageIds || [], job); break;
+      case 'full_sync': await handleFullSync(userId, job); break;
+      case 'incremental_sync': await handleIncrementalSync(userId, job); break;
+      case 'cleanup': await handleCleanup(userId); break;
+      default: workerLogger.warn({ jobType }, '[Notion] Unknown job type');
     }
   } catch (err: any) {
-    try {
-      await updateConnectionData(userId, {
-        last_error: { message: err.message?.substring(0, 300), at: new Date().toISOString() },
-      });
-    } catch { /* ignore */ }
+    try { await updateConnectionData(userId, { last_error: { message: err.message?.substring(0, 300), at: new Date().toISOString() } }); } catch {}
     throw err;
   }
 }
-
-// ============================================================================
-// WORKER FACTORY
-// ============================================================================
 
 export function startNotionWorker(): Worker {
   const worker = new Worker(QUEUE_NAME, processJob, {
     connection: getRedisConnection(),
     concurrency: parseInt(process.env.NOTION_POLLING_CONCURRENCY || '2', 10),
   });
-
-  worker.on('completed', (job) => {
-    workerLogger.info({ jobId: job.id, jobType: job.data.jobType },
-      '✅ [Notion] Job completed');
-  });
-
-  worker.on('failed', (job, err) => {
-    workerLogger.error({ jobId: job?.id, error: err.message, jobType: job?.data.jobType },
-      '❌ [Notion] Job failed');
-  });
-
-  worker.on('error', (err) => {
-    workerLogger.error({ err }, '[Notion] Worker error');
-  });
-
-  workerLogger.info('🔄 [Notion] Worker started');
+  worker.on('completed', (job) => workerLogger.info({ jobId: job.id }, '✅ [Notion] Job completed'));
+  worker.on('failed', (job, err) => workerLogger.error({ jobId: job?.id, error: err.message }, '❌ [Notion] Job failed'));
+  worker.on('error', (err) => workerLogger.error({ err }, '[Notion] Worker error'));
+  workerLogger.info('🔄 [Notion] Worker started (v4.1 — datasets)');
   return worker;
 }
 

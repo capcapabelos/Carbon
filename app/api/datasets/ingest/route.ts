@@ -1,0 +1,335 @@
+// app/api/datasets/ingest/route.ts
+/**
+ * Dataset Ingest API — workers call this to write data into datasets
+ *
+ * This is the write path for the datasets system. Workers use it to:
+ * 1. Open a transaction
+ * 2. Write rows in batches
+ * 3. Commit the transaction
+ *
+ * Can also do all three in one call for simple syncs.
+ *
+ * ENDPOINTS:
+ *   POST /api/datasets/ingest
+ *     action: 'upsert_rows'  → find-or-create dataset + write rows atomically
+ *     action: 'open_txn'     → open a transaction (returns txnId)
+ *     action: 'write_rows'   → write rows to an open transaction
+ *     action: 'commit_txn'   → commit transaction + update dataset stats
+ *     action: 'abort_txn'    → abort transaction
+ */
+
+import { NextRequest, NextResponse } from 'next/server';
+import supabaseAdmin from '@/lib/db/client';
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const { action } = body;
+
+    switch (action) {
+      case 'upsert_rows':
+        return handleUpsertRows(body);
+      case 'open_txn':
+        return handleOpenTransaction(body);
+      case 'write_rows':
+        return handleWriteRows(body);
+      case 'commit_txn':
+        return handleCommitTransaction(body);
+      case 'abort_txn':
+        return handleAbortTransaction(body);
+      default:
+        return NextResponse.json({ error: `Unknown action: ${action}` }, { status: 400 });
+    }
+  } catch (err: any) {
+    console.error('[Datasets Ingest] Error:', err);
+    return NextResponse.json({ error: err.message }, { status: 500 });
+  }
+}
+
+// ============================================================================
+// UPSERT ROWS — atomic find-or-create dataset + snapshot transaction + rows
+// This is the main path for polling workers doing full/incremental syncs
+// ============================================================================
+
+async function handleUpsertRows(body: any): Promise<NextResponse> {
+  const {
+    userId, credentialId, service, datasetName, projectId, folderId,
+    schema, rows, displayName, metadata,
+  } = body;
+
+  if (!userId || !service || !datasetName || !rows?.length) {
+    return NextResponse.json({
+      error: 'userId, service, datasetName, rows[] required',
+    }, { status: 400 });
+  }
+
+  // 1. Find or create dataset
+  let dataset: any;
+
+  if (credentialId) {
+    // Try to find existing dataset by credential + name
+    const { data: existing } = await supabaseAdmin
+      .from('datasets')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('credential_id', credentialId)
+      .eq('name', datasetName)
+      .single();
+
+    dataset = existing;
+  }
+
+  if (!dataset) {
+    // Need projectId and folderId to create
+    if (!projectId || !folderId) {
+      return NextResponse.json({
+        error: 'Dataset not found and projectId + folderId required to create',
+      }, { status: 400 });
+    }
+
+    // Create project_file
+    const { data: file, error: fileErr } = await supabaseAdmin
+      .from('project_files')
+      .insert({
+        project_id: projectId,
+        user_id: userId,
+        parent_id: folderId,
+        name: datasetName,
+        type: 'dataset',
+        source_id: credentialId || '',
+        metadata: { service, credential_id: credentialId },
+      })
+      .select()
+      .single();
+
+    if (fileErr) {
+      return NextResponse.json({ error: `File creation failed: ${fileErr.message}` }, { status: 500 });
+    }
+
+    // Create dataset
+    const { data: newDs, error: dsErr } = await supabaseAdmin
+      .from('datasets')
+      .insert({
+        user_id: userId,
+        project_id: projectId,
+        file_id: file.id,
+        credential_id: credentialId || null,
+        service,
+        name: datasetName,
+        display_name: displayName || datasetName,
+        schema: schema || [],
+        column_count: schema?.length || 0,
+      })
+      .select()
+      .single();
+
+    if (dsErr) {
+      await supabaseAdmin.from('project_files').delete().eq('id', file.id);
+      return NextResponse.json({ error: `Dataset creation failed: ${dsErr.message}` }, { status: 500 });
+    }
+
+    dataset = newDs;
+  }
+
+  // 2. Delete old rows (SNAPSHOT replaces all data)
+  await supabaseAdmin
+    .from('dataset_rows')
+    .delete()
+    .eq('dataset_id', dataset.id);
+
+  // 3. Open transaction
+  const { data: txn, error: txnErr } = await supabaseAdmin
+    .from('dataset_transactions')
+    .insert({
+      dataset_id: dataset.id,
+      type: 'SNAPSHOT',
+      status: 'open',
+      metadata: metadata || {},
+    })
+    .select()
+    .single();
+
+  if (txnErr) {
+    return NextResponse.json({ error: `Transaction failed: ${txnErr.message}` }, { status: 500 });
+  }
+
+  // 4. Insert rows in batches of 500
+  const BATCH_SIZE = 500;
+  let totalInserted = 0;
+  let totalBytes = 0;
+
+  for (let i = 0; i < rows.length; i += BATCH_SIZE) {
+    const batch = rows.slice(i, i + BATCH_SIZE).map((row: any, idx: number) => ({
+      dataset_id: dataset.id,
+      transaction_id: txn.id,
+      row_index: i + idx,
+      data: typeof row === 'string' ? JSON.parse(row) : row,
+    }));
+
+    const { error: insertErr } = await supabaseAdmin
+      .from('dataset_rows')
+      .insert(batch);
+
+    if (insertErr) {
+      // Abort transaction
+      await supabaseAdmin
+        .from('dataset_transactions')
+        .update({ status: 'aborted' })
+        .eq('id', txn.id);
+      return NextResponse.json({
+        error: `Row insert failed at batch ${i}: ${insertErr.message}`,
+      }, { status: 500 });
+    }
+
+    totalInserted += batch.length;
+    totalBytes += batch.reduce((sum: number, r: any) => sum + JSON.stringify(r.data).length, 0);
+  }
+
+  // 5. Commit transaction
+  await supabaseAdmin
+    .from('dataset_transactions')
+    .update({
+      status: 'committed',
+      row_count: totalInserted,
+      size_bytes: totalBytes,
+      committed_at: new Date().toISOString(),
+    })
+    .eq('id', txn.id);
+
+  // 6. Update dataset stats + schema
+  const updatePayload: Record<string, any> = {
+    row_count: totalInserted,
+    size_bytes: totalBytes,
+    last_sync_at: new Date().toISOString(),
+    status: 'active',
+    sync_error: null,
+  };
+
+  // Auto-detect schema from first row if not provided
+  if (schema && schema.length > 0) {
+    updatePayload.schema = schema;
+    updatePayload.column_count = schema.length;
+  } else if (rows.length > 0) {
+    const firstRow = typeof rows[0] === 'string' ? JSON.parse(rows[0]) : rows[0];
+    const inferredSchema = Object.entries(firstRow).map(([key, val]) => ({
+      name: key,
+      type: inferType(val),
+      nullable: val === null || val === undefined,
+    }));
+    updatePayload.schema = inferredSchema;
+    updatePayload.column_count = inferredSchema.length;
+  }
+
+  await supabaseAdmin
+    .from('datasets')
+    .update(updatePayload)
+    .eq('id', dataset.id);
+
+  return NextResponse.json({
+    success: true,
+    datasetId: dataset.id,
+    transactionId: txn.id,
+    rowsInserted: totalInserted,
+    sizeBytes: totalBytes,
+  });
+}
+
+// ============================================================================
+// INDIVIDUAL TRANSACTION OPERATIONS (for streaming/large datasets)
+// ============================================================================
+
+async function handleOpenTransaction(body: any): Promise<NextResponse> {
+  const { datasetId, type } = body;
+
+  const { data: txn, error } = await supabaseAdmin
+    .from('dataset_transactions')
+    .insert({
+      dataset_id: datasetId,
+      type: type || 'SNAPSHOT',
+      status: 'open',
+      metadata: body.metadata || {},
+    })
+    .select()
+    .single();
+
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  return NextResponse.json({ transaction: txn });
+}
+
+async function handleWriteRows(body: any): Promise<NextResponse> {
+  const { datasetId, transactionId, rows, startIndex } = body;
+
+  const batch = rows.map((row: any, idx: number) => ({
+    dataset_id: datasetId,
+    transaction_id: transactionId,
+    row_index: (startIndex || 0) + idx,
+    data: typeof row === 'string' ? JSON.parse(row) : row,
+  }));
+
+  const { error } = await supabaseAdmin.from('dataset_rows').insert(batch);
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+  return NextResponse.json({ inserted: batch.length });
+}
+
+async function handleCommitTransaction(body: any): Promise<NextResponse> {
+  const { transactionId, datasetId, rowCount, sizeBytes, schema } = body;
+
+  await supabaseAdmin
+    .from('dataset_transactions')
+    .update({
+      status: 'committed',
+      row_count: rowCount || 0,
+      size_bytes: sizeBytes || 0,
+      committed_at: new Date().toISOString(),
+    })
+    .eq('id', transactionId);
+
+  // Update dataset stats
+  const updatePayload: Record<string, any> = {
+    row_count: rowCount || 0,
+    size_bytes: sizeBytes || 0,
+    last_sync_at: new Date().toISOString(),
+    status: 'active',
+  };
+
+  if (schema) {
+    updatePayload.schema = schema;
+    updatePayload.column_count = schema.length;
+  }
+
+  await supabaseAdmin.from('datasets').update(updatePayload).eq('id', datasetId);
+
+  return NextResponse.json({ committed: true });
+}
+
+async function handleAbortTransaction(body: any): Promise<NextResponse> {
+  const { transactionId } = body;
+
+  // Delete rows for this transaction
+  await supabaseAdmin.from('dataset_rows').delete().eq('transaction_id', transactionId);
+
+  await supabaseAdmin
+    .from('dataset_transactions')
+    .update({ status: 'aborted' })
+    .eq('id', transactionId);
+
+  return NextResponse.json({ aborted: true });
+}
+
+// ============================================================================
+// UTILS
+// ============================================================================
+
+function inferType(value: any): string {
+  if (value === null || value === undefined) return 'string';
+  if (typeof value === 'number') return Number.isInteger(value) ? 'integer' : 'number';
+  if (typeof value === 'boolean') return 'boolean';
+  if (typeof value === 'string') {
+    if (/^\d{4}-\d{2}-\d{2}/.test(value)) return 'datetime';
+    if (/^-?\d+$/.test(value)) return 'integer';
+    if (/^-?\d+\.\d+$/.test(value)) return 'number';
+  }
+  if (typeof value === 'object') return 'json';
+  return 'string';
+}

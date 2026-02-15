@@ -1,31 +1,23 @@
 // lib/workers/drive-worker.ts
 /**
- * Google Drive Worker v3.0 (Scheduler v4 + Direct Postgres)
+ * Google Drive Worker v4.1 — DATASETS PARADIGM (simplified incremental)
  *
- * v3.0 CHANGES:
- * - REPLACED supabaseAdmin with workerDb for ALL worker DB operations:
- *   getConnection, updateConnectionData, persistFileToDataSignals, cleanup.
- * - FIXED updateConnectionData race condition: atomic jsonb || merge.
- * - FIXED cleanup: single DELETE instead of SELECT + batch loop.
- * - KEPT saveRefreshedToken with workerDb.query (direct SQL) since
- *   it updates access_token and expires_at (not jsonb data).
+ * v4.1: Removed readExistingRows merge. Incremental simply:
+ *   1. For each ingested file, check Drive API for modifiedTime
+ *   2. Re-extract changed files
+ *   3. Rebuild ALL rows from ingested_files list → SNAPSHOT
+ *   No need to read from datasets table — connection data has everything.
  *
- * v2.0 CHANGES:
- * - Scheduler v4 integration (scheduleNextSync → next_sync_at)
- *
- * FLOW:
- * 1. CONNECT → Tokens in api_connections
- * 2. DISCOVERY → Scan drive → save file catalog
- * 3. INGEST → User selects files → extract → data_signals
- * 4. INCREMENTAL SYNC → Re-extract changed files → adaptive backoff
+ * v4.0: Migrated from data_signals to DatasetWriter
  */
 
 import { Worker, Job } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 import { scheduleNextSync } from '@/lib/workers/polling/polling-scheduler';
+import { DatasetWriter, ColumnSchema } from '@/lib/workers/polling/dataset-writer';
 import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
-import { DriveAdapter, DriveCredentials, DriveExtractedData, refreshGoogleToken } from './adapters/cloud/drive-adapter';
+import { DriveAdapter, DriveCredentials, DriveExtractedData } from './adapters/cloud/drive-adapter';
 import { prepareForPersist } from './utils/content-cleaner';
 
 // ============================================================================
@@ -34,6 +26,19 @@ import { prepareForPersist } from './utils/content-cleaner';
 
 const QUEUE_NAME = 'drive-polling';
 const SERVICE_TYPE = 'drive';
+const DATASET_NAME = 'drive_files';
+
+const DRIVE_SCHEMA: ColumnSchema[] = [
+  { name: 'file_id', type: 'string', nullable: false },
+  { name: 'file_name', type: 'string', nullable: false },
+  { name: 'content', type: 'string', nullable: true },
+  { name: 'word_count', type: 'integer', nullable: false },
+  { name: 'mime_type', type: 'string', nullable: true },
+  { name: 'file_type_label', type: 'string', nullable: true },
+  { name: 'modified_time', type: 'datetime', nullable: true },
+  { name: 'web_view_link', type: 'string', nullable: true },
+  { name: 'size_bytes', type: 'integer', nullable: true },
+];
 
 const ADAPTIVE = {
   DEFAULT_INTERVAL_MINUTES: 30,
@@ -59,28 +64,15 @@ interface DriveJobData {
   fileMetas?: Array<{ id: string; name: string; mimeType: string }>;
 }
 
-interface SyncStreak {
-  type: 'no_changes' | 'with_changes' | 'none';
-  count: number;
-}
+interface SyncStreak { type: 'no_changes' | 'with_changes' | 'none'; count: number; }
 
 // ============================================================================
-// CONNECTION HELPERS (v3.0: workerDb)
+// CONNECTION HELPERS (unchanged from v3.0)
 // ============================================================================
 
-async function getConnection(userId: string): Promise<{
-  accessToken: string;
-  refreshToken?: string;
-  expiresAt?: string;
-  data: Record<string, any>;
-} | null> {
+async function getConnection(userId: string) {
   const row = await workerDb.getApiConnection(userId, SERVICE_TYPE);
-
-  if (!row || !row.access_token) {
-    workerLogger.error({ userId }, '[Drive] Connection not found');
-    return null;
-  }
-
+  if (!row || !row.access_token) { workerLogger.error({ userId }, '[Drive] Connection not found'); return null; }
   return {
     accessToken: row.access_token,
     refreshToken: row.refresh_token || undefined,
@@ -89,194 +81,107 @@ async function getConnection(userId: string): Promise<{
   };
 }
 
-function buildCredentials(conn: {
-  accessToken: string;
-  refreshToken?: string;
-  expiresAt?: string;
-}): DriveCredentials {
-  return {
-    accessToken: conn.accessToken,
-    refreshToken: conn.refreshToken,
-    expiresAt: conn.expiresAt,
-    clientId: process.env.GOOGLE_DRIVE_CLIENT_ID,
-    clientSecret: process.env.GOOGLE_DRIVE_CLIENT_SECRET,
-  };
+function buildCredentials(conn: { accessToken: string; refreshToken?: string; expiresAt?: string }): DriveCredentials {
+  return { accessToken: conn.accessToken, refreshToken: conn.refreshToken, expiresAt: conn.expiresAt,
+    clientId: process.env.GOOGLE_DRIVE_CLIENT_ID, clientSecret: process.env.GOOGLE_DRIVE_CLIENT_SECRET };
 }
 
-/**
- * v3.0: ATOMIC jsonb merge
- */
-async function updateConnectionData(userId: string, updates: Record<string, any>): Promise<void> {
+async function updateConnectionData(userId: string, updates: Record<string, any>) {
   await workerDb.updateApiConnectionData(userId, SERVICE_TYPE, updates);
 }
 
-/**
- * v3.0: Direct SQL for token refresh (not jsonb, just column updates)
- */
-async function saveRefreshedToken(userId: string, newToken: string): Promise<void> {
-  await workerDb.query(
-    `UPDATE api_connections
-     SET access_token = $1,
-         expires_at = $2,
-         updated_at = NOW()
-     WHERE user_id = $3
-       AND service_type = $4
-       AND connection_status = 'connected'`,
-    [newToken, new Date(Date.now() + 3600 * 1000).toISOString(), userId, SERVICE_TYPE]
+// ============================================================================
+// HELPERS
+// ============================================================================
+
+function buildFileRow(extracted: DriveExtractedData): Record<string, any> {
+  const { content: cleanContent } = prepareForPersist(
+    'Google Drive', extracted.fileTypeLabel, extracted.content,
+    { word_count: extracted.wordCount, file_name: extracted.fileName },
+    extracted.wordCount
   );
+  return {
+    file_id: extracted.fileId, file_name: extracted.fileName,
+    content: cleanContent, word_count: extracted.wordCount,
+    mime_type: extracted.mimeType, file_type_label: extracted.fileTypeLabel,
+    modified_time: extracted.modifiedTime || null,
+    web_view_link: extracted.metadata?.webViewLink || null,
+    size_bytes: extracted.metadata?.size || null,
+  };
 }
-
-// ============================================================================
-// STABLE SOURCE IDS
-// ============================================================================
-
-function stableSourceId(userId: string, fileId: string): string {
-  return `drive:${userId}:file:${fileId}`;
-}
-
-function stableSourceTable(fileName: string): string {
-  const safe = fileName.toLowerCase().replace(/\.[^.]+$/, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').substring(0, 40);
-  return `drive_${safe || 'file'}`;
-}
-
-// ============================================================================
-// data_signals PERSISTENCE (v3.0: workerDb.upsertDataSignal)
-// ============================================================================
-
-async function persistFileToDataSignals(userId: string, extracted: DriveExtractedData): Promise<void> {
-  const { content: cleanContent, summary, metadata: cleanMeta } = prepareForPersist(
-    'Google Drive', extracted.fileTypeLabel, extracted.content, {
-      ...extracted.metadata,
-      word_count: extracted.wordCount,
-      file_name: extracted.fileName,
-      mime_type: extracted.mimeType,
-    }, extracted.wordCount
-  );
-
-  if (cleanContent.length < 30) return;
-
-  const entities: Record<string, any> = { people: [], organizations: [], dates: [], references: [] };
-  const dateMatches = cleanContent.match(/\d{4}-\d{2}-\d{2}/g);
-  if (dateMatches) entities.dates = [...new Set(dateMatches)].slice(0, 10);
-  const urlMatches = cleanContent.match(/https?:\/\/[^\s)]+/gi);
-  if (urlMatches) entities.references = [...new Set(urlMatches)].slice(0, 10);
-
-  let richness = 5;
-  if (cleanContent.length > 1000) richness++;
-  if (cleanContent.length > 3000) richness++;
-  if (extracted.wordCount > 500) richness++;
-  richness = Math.min(10, Math.max(1, richness));
-
-  const customSummary = extracted.wordCount > 0
-    ? `"${extracted.fileName}" (${extracted.fileTypeLabel}) — ${extracted.wordCount} words`
-    : summary;
-
-  await workerDb.upsertDataSignal({
-    user_id: userId,
-    source_table: stableSourceTable(extracted.fileName),
-    source_id: stableSourceId(userId, extracted.fileId),
-    category: 'DOCUMENT',
-    richness_score: richness,
-    summary: customSummary,
-    raw_intent: 'Google Drive file sync',
-    entities,
-    extraction_confidence: 0.90,
-    raw_content: cleanContent,
-    status: 'indexed',
-    metadata: {
-      ...cleanMeta,
-      drive_file_id: extracted.fileId,
-      drive_url: extracted.metadata.webViewLink,
-      mime_type: extracted.mimeType,
-    },
-  });
-}
-
-// ============================================================================
-// ADAPTIVE BACKOFF
-// ============================================================================
 
 function computeAdaptiveInterval(
   currentMinutes: number, hadChanges: boolean, streak: SyncStreak
 ): { intervalMinutes: number; streak: SyncStreak } {
   const samePattern = hadChanges ? streak.type === 'with_changes' : streak.type === 'no_changes';
-  const newStreak: SyncStreak = {
-    type: hadChanges ? 'with_changes' : 'no_changes',
-    count: samePattern ? streak.count + 1 : 1,
-  };
-
+  const newStreak: SyncStreak = { type: hadChanges ? 'with_changes' : 'no_changes', count: samePattern ? streak.count + 1 : 1 };
   let newInterval = currentMinutes;
-  if (newStreak.type === 'no_changes' && newStreak.count >= ADAPTIVE.BACKOFF_THRESHOLD && newStreak.count % ADAPTIVE.BACKOFF_THRESHOLD === 0) {
+  if (newStreak.type === 'no_changes' && newStreak.count >= ADAPTIVE.BACKOFF_THRESHOLD && newStreak.count % ADAPTIVE.BACKOFF_THRESHOLD === 0)
     newInterval = Math.min(Math.round(currentMinutes * ADAPTIVE.BACKOFF_MULTIPLIER), ADAPTIVE.MAX_INTERVAL_MINUTES);
-  }
-  if (newStreak.type === 'with_changes' && newStreak.count >= ADAPTIVE.SPEEDUP_THRESHOLD && newStreak.count % ADAPTIVE.SPEEDUP_THRESHOLD === 0) {
+  if (newStreak.type === 'with_changes' && newStreak.count >= ADAPTIVE.SPEEDUP_THRESHOLD && newStreak.count % ADAPTIVE.SPEEDUP_THRESHOLD === 0)
     newInterval = Math.max(Math.round(currentMinutes / ADAPTIVE.SPEEDUP_DIVISOR), ADAPTIVE.MIN_INTERVAL_MINUTES);
-  }
-
   return { intervalMinutes: newInterval, streak: newStreak };
+}
+
+async function createWriter(userId: string, connData: Record<string, any>): Promise<DatasetWriter> {
+  const writer = new DatasetWriter(userId, null, SERVICE_TYPE);
+  await writer.init(connData);
+  return writer;
 }
 
 // ============================================================================
 // JOB HANDLERS
 // ============================================================================
 
-async function handleDiscovery(userId: string, job: Job<DriveJobData>): Promise<void> {
+async function handleDiscovery(userId: string, job: Job<DriveJobData>) {
   const conn = await getConnection(userId);
   if (!conn) throw new Error('Drive not connected');
-
   const adapter = new DriveAdapter();
   try {
     await adapter.connect(buildCredentials(conn));
-    workerLogger.info({ userId }, '🔍 [Drive] Starting discovery...');
     const discovery = await adapter.discoverDrive();
-
     await updateConnectionData(userId, {
-      discovered_at: new Date().toISOString(),
-      discovery_status: 'complete',
-      email: discovery.email,
-      total_files: discovery.totalFiles,
-      total_folders: discovery.totalFolders,
-      total_extractable: discovery.totalExtractable,
+      discovered_at: new Date().toISOString(), discovery_status: 'complete',
+      email: discovery.email, total_files: discovery.totalFiles,
+      total_folders: discovery.totalFolders, total_extractable: discovery.totalExtractable,
       file_catalog: discovery.files.map(f => ({
-        id: f.id, name: f.name, mimeType: f.mimeType, type: f.type,
-        icon: f.icon, size: f.size, modifiedTime: f.modifiedTime,
-        extractable: f.extractable, fileTypeLabel: f.fileTypeLabel,
-        hasChildren: f.hasChildren,
+        id: f.id, name: f.name, mimeType: f.mimeType, type: f.type, icon: f.icon,
+        size: f.size, modifiedTime: f.modifiedTime, extractable: f.extractable,
+        fileTypeLabel: f.fileTypeLabel, hasChildren: f.hasChildren,
       })),
     });
-
-    workerLogger.info({
-      userId, files: discovery.totalFiles, folders: discovery.totalFolders,
-      extractable: discovery.totalExtractable,
-    }, '✅ [Drive] Discovery complete');
+    workerLogger.info({ userId, files: discovery.totalFiles }, '✅ [Drive] Discovery complete');
     await job.updateProgress(100);
-  } finally {
-    adapter.disconnect();
-  }
+  } finally { adapter.disconnect(); }
 }
 
 async function handleIngestFiles(
-  userId: string, fileMetas: Array<{ id: string; name: string; mimeType: string }>,
-  job: Job<DriveJobData>
-): Promise<void> {
+  userId: string, fileMetas: Array<{ id: string; name: string; mimeType: string }>, job: Job<DriveJobData>
+) {
   if (!fileMetas || fileMetas.length === 0) return;
-
   const conn = await getConnection(userId);
   if (!conn) throw new Error('Drive not connected');
+
+  const writer = await createWriter(userId, conn.data);
+  if (!writer.hasOutputFolder) { workerLogger.warn({ userId }, '⚠️ [Drive] No output folder.'); return; }
 
   const adapter = new DriveAdapter();
   try {
     await adapter.connect(buildCredentials(conn));
-    workerLogger.info({ userId, fileCount: fileMetas.length }, '📦 [Drive] Starting file ingestion...');
-
     const extracted = await adapter.extractMultipleFiles(fileMetas, (done, total) => {
       job.updateProgress(Math.floor((done / total) * 100));
     });
 
-    let persisted = 0;
+    const rows: Record<string, any>[] = [];
     for (const doc of extracted) {
-      await persistFileToDataSignals(userId, doc);
-      persisted++;
+      const row = buildFileRow(doc);
+      if (row.content && row.content.length >= 30) rows.push(row);
+    }
+
+    if (rows.length > 0) {
+      await writer.writeDataset(DATASET_NAME, DRIVE_SCHEMA, rows, 'SNAPSHOT', {
+        job_type: 'ingest_files', files_persisted: rows.length,
+      });
     }
 
     const ingestedFiles = extracted.map(d => ({
@@ -286,24 +191,18 @@ async function handleIngestFiles(
 
     await updateConnectionData(userId, {
       ingested_files: ingestedFiles,
-      last_ingestion: {
-        at: new Date().toISOString(), filesIngested: persisted,
-        filesRequested: fileMetas.length,
-      },
+      last_ingestion: { at: new Date().toISOString(), filesIngested: rows.length, filesRequested: fileMetas.length },
       last_full_sync: new Date().toISOString(),
       adaptive_interval_minutes: ADAPTIVE.DEFAULT_INTERVAL_MINUTES,
       sync_streak: { type: 'none', count: 0 } as SyncStreak,
     });
 
     await scheduleNextSync('connection', userId, ADAPTIVE.DEFAULT_INTERVAL_MINUTES, SERVICE_TYPE);
-
-    workerLogger.info({ userId, persisted, requested: fileMetas.length }, '✅ [Drive] File ingestion complete');
-  } finally {
-    adapter.disconnect();
-  }
+    workerLogger.info({ userId, persisted: rows.length }, '✅ [Drive] Ingestion → dataset');
+  } finally { adapter.disconnect(); }
 }
 
-async function handleIncrementalSync(userId: string, job: Job<DriveJobData>): Promise<void> {
+async function handleIncrementalSync(userId: string, job: Job<DriveJobData>) {
   const conn = await getConnection(userId);
   if (!conn) throw new Error('Drive not connected');
 
@@ -313,44 +212,73 @@ async function handleIncrementalSync(userId: string, job: Job<DriveJobData>): Pr
 
   if (!ingestedFiles || ingestedFiles.length === 0) return;
 
+  const writer = await createWriter(userId, conn.data);
+  if (!writer.hasOutputFolder) return;
+
   const adapter = new DriveAdapter();
   let changesDetected = 0;
 
   try {
-    const creds = buildCredentials(conn);
-    await adapter.connect(creds);
+    await adapter.connect(buildCredentials(conn));
+    workerLogger.info({ userId, fileCount: ingestedFiles.length }, '🔄 [Drive] Incremental sync...');
 
-    workerLogger.info({ userId, fileCount: ingestedFiles.length }, '🔄 [Drive] Starting incremental sync...');
     const updatedFiles = [...ingestedFiles];
+    const allRows: Record<string, any>[] = [];
 
     for (let i = 0; i < ingestedFiles.length; i++) {
       const file = ingestedFiles[i];
       try {
-        const metaRes = await fetch(`https://www.googleapis.com/drive/v3/files/${file.fileId}?fields=modifiedTime,trashed`, {
-          headers: { Authorization: `Bearer ${adapter['token']}` },
-        });
-
-        if (!metaRes.ok) continue;
+        const metaRes = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${file.fileId}?fields=modifiedTime,trashed`,
+          { headers: { Authorization: `Bearer ${adapter['token']}` } }
+        );
+        if (!metaRes.ok) {
+          // Can't check — include last known data
+          allRows.push({ file_id: file.fileId, file_name: file.fileName, content: null,
+            word_count: file.wordCount, mime_type: file.mimeType, file_type_label: 'file',
+            modified_time: file.modifiedTime, web_view_link: null, size_bytes: null });
+          continue;
+        }
         const meta = await metaRes.json();
-        if (meta.trashed) continue;
+
+        if (meta.trashed) {
+          // Trashed — skip (removed from dataset)
+          continue;
+        }
 
         if (meta.modifiedTime && meta.modifiedTime !== file.modifiedTime) {
+          // Changed — re-extract
           const extracted = await adapter.extractFileContent(file.fileId, file.mimeType, file.fileName);
           if (extracted) {
-            await persistFileToDataSignals(userId, {
+            allRows.push(buildFileRow({
               fileId: file.fileId, fileName: file.fileName, content: extracted.content,
               wordCount: extracted.wordCount, mimeType: file.mimeType,
-              fileTypeLabel: 'file', modifiedTime: meta.modifiedTime,
-              metadata: {},
-            });
+              fileTypeLabel: 'file', modifiedTime: meta.modifiedTime, metadata: {},
+            }));
             updatedFiles[i] = { ...file, modifiedTime: meta.modifiedTime, wordCount: extracted.wordCount };
             changesDetected++;
           }
+        } else {
+          // Unchanged — re-extract anyway for row data (content needed in dataset)
+          const extracted = await adapter.extractFileContent(file.fileId, file.mimeType, file.fileName);
+          if (extracted) {
+            allRows.push(buildFileRow({
+              fileId: file.fileId, fileName: file.fileName, content: extracted.content,
+              wordCount: extracted.wordCount, mimeType: file.mimeType,
+              fileTypeLabel: 'file', modifiedTime: file.modifiedTime, metadata: {},
+            }));
+          }
         }
       } catch (err: any) {
-        workerLogger.warn({ fileId: file.fileId, error: err.message }, '⚠️ [Drive] Sync error for file');
+        workerLogger.warn({ fileId: file.fileId, error: err.message }, '⚠️ [Drive] Sync error');
       }
       await job.updateProgress(Math.floor(((i + 1) / ingestedFiles.length) * 100));
+    }
+
+    if (allRows.length > 0) {
+      await writer.writeDataset(DATASET_NAME, DRIVE_SCHEMA, allRows, 'SNAPSHOT', {
+        job_type: 'incremental_sync', changes: changesDetected, total: allRows.length,
+      });
     }
 
     const currentInterval = conn.data?.adaptive_interval_minutes || ADAPTIVE.DEFAULT_INTERVAL_MINUTES;
@@ -360,21 +288,16 @@ async function handleIncrementalSync(userId: string, job: Job<DriveJobData>): Pr
     await updateConnectionData(userId, {
       ingested_files: updatedFiles,
       last_incremental_sync: new Date().toISOString(),
-      adaptive_interval_minutes: intervalMinutes,
-      sync_streak: streak,
-      last_sync_stats: { files_checked: ingestedFiles.length, changes_detected: changesDetected, strategy: 'incremental' },
+      adaptive_interval_minutes: intervalMinutes, sync_streak: streak,
     });
 
     await scheduleNextSync('connection', userId, intervalMinutes, SERVICE_TYPE);
-
-    workerLogger.info({ userId, checked: ingestedFiles.length, changes: changesDetected, nextInterval: intervalMinutes },
-      `✅ [Drive] Incremental sync: ${changesDetected} changes`);
-  } finally {
-    adapter.disconnect();
-  }
+    workerLogger.info({ userId, changes: changesDetected, nextInterval: intervalMinutes },
+      `✅ [Drive] Incremental: ${changesDetected} changes → dataset`);
+  } finally { adapter.disconnect(); }
 }
 
-async function handleFullSync(userId: string, job: Job<DriveJobData>): Promise<void> {
+async function handleFullSync(userId: string, job: Job<DriveJobData>) {
   await handleDiscovery(userId, job);
   const conn = await getConnection(userId);
   if (!conn) return;
@@ -384,18 +307,10 @@ async function handleFullSync(userId: string, job: Job<DriveJobData>): Promise<v
   }
 }
 
-/**
- * v3.0: Single DELETE instead of SELECT + batch loop.
- */
-async function handleCleanup(userId: string): Promise<void> {
-  const deleted = await workerDb.deleteDataSignalsByPattern(
-    userId, `drive:${userId}:%`
-  );
-
-  if (deleted > 0) {
-    workerLogger.info({ userId, deleted }, `✅ [Drive] Cleaned ${deleted} data_signals`);
-  }
-
+async function handleCleanup(userId: string) {
+  const writer = new DatasetWriter(userId, null, SERVICE_TYPE);
+  const deleted = await writer.deleteAll();
+  if (deleted > 0) workerLogger.info({ userId, deleted }, `✅ [Drive] Cleaned ${deleted} datasets`);
   await updateConnectionData(userId, {
     ingested_files: null, last_ingestion: null, last_incremental_sync: null,
     adaptive_interval_minutes: null, sync_streak: null,
@@ -403,13 +318,12 @@ async function handleCleanup(userId: string): Promise<void> {
 }
 
 // ============================================================================
-// MAIN PROCESSOR
+// MAIN + FACTORY
 // ============================================================================
 
-async function processJob(job: Job<DriveJobData>): Promise<void> {
+async function processJob(job: Job<DriveJobData>) {
   const { userId, jobType, fileMetas } = job.data;
-  workerLogger.info({ userId, jobType, service: SERVICE_TYPE }, `🔄 [Drive] Starting ${jobType} job`);
-
+  workerLogger.info({ userId, jobType }, `🔄 [Drive] Starting ${jobType}`);
   try {
     switch (jobType) {
       case 'discovery': await handleDiscovery(userId, job); break;
@@ -420,32 +334,19 @@ async function processJob(job: Job<DriveJobData>): Promise<void> {
       default: workerLogger.warn({ jobType }, '[Drive] Unknown job type');
     }
   } catch (err: any) {
-    try { await updateConnectionData(userId, { last_error: { message: err.message?.substring(0, 300), at: new Date().toISOString() } }); } catch { /**/ }
+    try { await updateConnectionData(userId, { last_error: { message: err.message?.substring(0, 300), at: new Date().toISOString() } }); } catch {}
     throw err;
   }
 }
 
-// ============================================================================
-// WORKER FACTORY
-// ============================================================================
-
 export function startDriveWorker(): Worker {
   const worker = new Worker(QUEUE_NAME, processJob, {
-    connection: getRedisConnection(),
-    concurrency: parseInt(process.env.DRIVE_POLLING_CONCURRENCY || '2', 10),
+    connection: getRedisConnection(), concurrency: parseInt(process.env.DRIVE_POLLING_CONCURRENCY || '2', 10),
   });
-
-  worker.on('completed', (job) => {
-    workerLogger.info({ jobId: job.id, jobType: job.data.jobType }, '✅ [Drive] Job completed');
-  });
-  worker.on('failed', (job, err) => {
-    workerLogger.error({ jobId: job?.id, error: err.message, jobType: job?.data.jobType }, '❌ [Drive] Job failed');
-  });
-  worker.on('error', (err) => {
-    workerLogger.error({ err }, '[Drive] Worker error');
-  });
-
-  workerLogger.info('🔄 [Drive] Worker started');
+  worker.on('completed', (job) => workerLogger.info({ jobId: job.id }, '✅ [Drive] Job completed'));
+  worker.on('failed', (job, err) => workerLogger.error({ jobId: job?.id, error: err.message }, '❌ [Drive] Job failed'));
+  worker.on('error', (err) => workerLogger.error({ err }, '[Drive] Worker error'));
+  workerLogger.info('🔄 [Drive] Worker started (v4.1 — datasets)');
   return worker;
 }
 
