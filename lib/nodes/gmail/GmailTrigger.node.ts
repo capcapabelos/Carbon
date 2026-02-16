@@ -1,6 +1,6 @@
 // lib/nodes/gmail/GmailTrigger.node.ts
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const gmailTriggerNode: INodeTypeDescription = {
   displayName: 'Gmail Trigger',

@@ -1,7 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { verifyHmac } from '@/lib/shopify/verify-hmac';
 import { getShopifyWebhooksQueue } from '@/lib/queues/definitions';
 import { webhookLogger } from '@/lib/logger';
+import crypto from 'crypto';
+
+// HMAC verification inline
+function verifyHmac(rawBody: string, hmacHeader: string | null): boolean {
+  if (!hmacHeader) return false;
+  const secret = process.env.SHOPIFY_WEBHOOK_SECRET || process.env.SHOPIFY_API_SECRET || '';
+  if (!secret) return false;
+  const digest = crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('base64');
+  return crypto.timingSafeEqual(Buffer.from(digest), Buffer.from(hmacHeader));
+}
 
 export async function POST(req: NextRequest) {
   const startTime = Date.now();
@@ -15,28 +24,17 @@ export async function POST(req: NextRequest) {
     const rawBody = await req.text();
 
     webhookLogger.info(
-      {
-        topic,
-        shopDomain,
-        webhookId,
-        bodyLength: rawBody.length,
-      },
+      { topic, shopDomain, webhookId, bodyLength: rawBody.length },
       'Shopify webhook received'
     );
 
-    // Verificación HMAC
-    const isValid = verifyHmac({ rawBody, hmacHeader });
-    if (!isValid) {
-      webhookLogger.warn(
-        { topic, shopDomain },
-        'Invalid HMAC signature'
-      );
+    if (!verifyHmac(rawBody, hmacHeader)) {
+      webhookLogger.warn({ topic, shopDomain }, 'Invalid HMAC signature');
       return new NextResponse('Firma HMAC inválida', { status: 401 });
     }
 
     const body = JSON.parse(rawBody);
 
-    // Enqueue the webhook for background processing
     const queue = getShopifyWebhooksQueue();
     
     const job = await queue.add(
@@ -55,24 +53,16 @@ export async function POST(req: NextRequest) {
       {
         jobId: `shopify-${shopDomain}-${topic}-${webhookId || body.id}`,
         attempts: 3,
-        backoff: {
-          type: 'exponential',
-          delay: 2000,
-        },
-        removeOnComplete: false, // Keep all completed jobs (for debugging)
-        removeOnFail: false, // Keep all failed jobs (for debugging)
+        backoff: { type: 'exponential', delay: 2000 },
+        removeOnComplete: false,
+        removeOnFail: false,
       }
     );
 
     const processingTime = Date.now() - startTime;
     
     webhookLogger.info(
-      {
-        jobId: job.id,
-        topic,
-        shopDomain,
-        processingTime,
-      },
+      { jobId: job.id, topic, shopDomain, processingTime },
       'Shopify webhook enqueued'
     );
 
@@ -81,15 +71,10 @@ export async function POST(req: NextRequest) {
     const processingTime = Date.now() - startTime;
     
     webhookLogger.error(
-      {
-        error: error instanceof Error ? error.message : String(error),
-        processingTime,
-      },
+      { error: error instanceof Error ? error.message : String(error), processingTime },
       'Error handling Shopify webhook'
     );
 
-    // Return 200 to prevent Shopify from retrying immediately
-    // The error will be logged and can be investigated
     return new NextResponse('Webhook received with errors', { status: 200 });
   }
 }

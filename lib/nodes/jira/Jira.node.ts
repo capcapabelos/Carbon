@@ -1,7 +1,7 @@
 // lib/nodes/jira/Jira.node.ts
 // Nodo Jira Software para n8n - Consume Jira Software API
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // 🔥 Importar SVG directamente
 import jiraIcon from './jira.svg';

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { db, supabase } from '@/lib/token-db';
+import { db, supabase } from '@/lib/logger/token-db';
 import { refreshAccessToken } from '@/lib/oauth/refreshAccessToken';
 import { SupabaseClient } from '@supabase/supabase-js';
 

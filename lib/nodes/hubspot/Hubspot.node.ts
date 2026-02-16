@@ -3,7 +3,7 @@
 // v2.2: CRM completo - Contacts, Companies, Deals, Tickets, Forms, Engagements
 // Basado en HubspotV2 de n8n-nodes-base
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // 🔥 Importar SVG directamente
 import hubspotIcon from './hubspot.svg';

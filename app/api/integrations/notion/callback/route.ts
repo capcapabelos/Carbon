@@ -1,9 +1,8 @@
 // app/api/integrations/notion/callback/route.ts
 /**
- * Notion OAuth Callback v2.2
+ * Notion OAuth Callback v3.0
  *
- * v2.2: Added tab=connections to all redirects so client-side useEffect detects callback
- * v2.1: Redirect to /dashboard/integraciones with ?status=success&service=notion
+ * v3.0: Uses oauth_callback=notion for new wizard flow
  */
 
 import { NextResponse } from 'next/server';
@@ -12,12 +11,10 @@ import { Queue } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 
 const REDIRECT_URI_NOTION_CALLBACK = process.env.NEXT_PUBLIC_NOTION_REDIRECT_URI;
-
 if (!REDIRECT_URI_NOTION_CALLBACK) {
   throw new Error('Missing NEXT_PUBLIC_NOTION_REDIRECT_URI environment variable.');
 }
 
-/** Where to redirect after OAuth — must match where IntegracionesClient lives */
 const DASHBOARD_PATH = '/dashboard/integraciones';
 
 async function dispatchDiscoveryJob(userId: string): Promise<void> {
@@ -52,15 +49,10 @@ export async function GET(request: Request) {
 
     const CLIENT_ID = process.env.NEXT_PUBLIC_NOTION_CLIENT_ID;
     const CLIENT_SECRET = process.env.NOTION_CLIENT_SECRET;
-
-    if (!CLIENT_ID || !CLIENT_SECRET) {
-      throw new Error('Missing Notion client credentials.');
-    }
+    if (!CLIENT_ID || !CLIENT_SECRET) throw new Error('Missing Notion client credentials.');
 
     const dashboardUrl = new URL(DASHBOARD_PATH, request.url);
-
-    // ✅ FIX: Always include tab=connections so the client-side effect processes the callback
-    dashboardUrl.searchParams.set('tab', 'connections');
+    dashboardUrl.searchParams.set('oauth_callback', 'notion');
 
     // ── Handle OAuth error ──
     if (errorFromNotion) {
@@ -79,7 +71,6 @@ export async function GET(request: Request) {
     }
 
     if (!code || !userId) {
-      console.error('[Notion Callback] Missing code or state.');
       dashboardUrl.searchParams.set('status', 'error');
       dashboardUrl.searchParams.set('error', 'missing_auth_data');
       return NextResponse.redirect(dashboardUrl);
@@ -118,7 +109,6 @@ export async function GET(request: Request) {
 
     const { access_token, workspace_id, workspace_name, bot_id } = data;
 
-    // ── Save connection ──
     await supabaseAdmin.from('api_connections').upsert({
       user_id: userId, service_type: 'notion', connection_status: 'connected',
       access_token, refresh_token: null, expires_at: null,
@@ -128,11 +118,8 @@ export async function GET(request: Request) {
     }, { onConflict: 'user_id,service_type' });
 
     console.log(`[Notion Callback] ✅ Connected: ${workspace_name} (${workspace_id})`);
-
-    // ── Dispatch discovery ──
     await dispatchDiscoveryJob(userId);
 
-    // ── Redirect to integraciones ──
     dashboardUrl.searchParams.set('status', 'success');
     dashboardUrl.searchParams.set('service', 'notion');
     return NextResponse.redirect(dashboardUrl);
@@ -149,7 +136,7 @@ export async function GET(request: Request) {
       } catch { /**/ }
     }
     const dashboardUrl = new URL(DASHBOARD_PATH, request.url);
-    dashboardUrl.searchParams.set('tab', 'connections');
+    dashboardUrl.searchParams.set('oauth_callback', 'notion');
     dashboardUrl.searchParams.set('status', 'error');
     dashboardUrl.searchParams.set('service', 'notion');
     dashboardUrl.searchParams.set('error', errorMessage);

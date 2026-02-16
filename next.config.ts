@@ -33,14 +33,13 @@ const nextConfig: NextConfig = {
     },
 
     async headers() {
-        // Construimos la CSP en una sola línea limpia para evitar ERR_INVALID_CHAR
         const csp = [
             "default-src 'self';",
             "script-src 'self' 'unsafe-inline' https://apis.google.com https://www.googleapis.com https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai " + (process.env.NODE_ENV === "development" ? "'unsafe-eval'" : "") + ";",
-            `connect-src 'self' https://${SUPABASE_HOST} https://www.googleapis.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://drive.google.com https://accounts.google.com;`,
+            `connect-src 'self' https://${SUPABASE_HOST} https://www.googleapis.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://drive.google.com https://accounts.google.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com https://demotiles.maplibre.org;`,
             "frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://docs.google.com https://*.googleusercontent.com https://www.youtube.com https://youtube.com;",
             "frame-ancestors https://admin.shopify.com https://*.myshopify.com;",
-            `img-src 'self' data: blob: https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://${DALL_E_IMAGE_HOST} https://${SUPABASE_HOST} https://i.ytimg.com https://yt3.ggpht.com;`,
+            `img-src 'self' data: blob: https://cdn.shopify.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.storely.ai https://${DALL_E_IMAGE_HOST} https://${SUPABASE_HOST} https://i.ytimg.com https://yt3.ggpht.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com;`,
             "style-src 'self' 'unsafe-inline';",
             "font-src 'self';",
             "object-src 'none';",
@@ -48,7 +47,7 @@ const nextConfig: NextConfig = {
             "form-action 'self';",
             "upgrade-insecure-requests;",
             "block-all-mixed-content;",
-            "worker-src blob:;"
+            "worker-src blob: 'self';"
         ].join(" ");
 
         return [

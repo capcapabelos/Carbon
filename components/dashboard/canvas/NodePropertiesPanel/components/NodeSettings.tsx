@@ -23,7 +23,7 @@ import type {
   INodeTypeDescription, 
   INodeProperties,
   INodePropertyOptions,
-} from '@/lib/ai/tools/n8n/types';
+} from '@/lib/canvas/types/index';
 
 // 🔥 Importar CredentialSelector
 import { CredentialSelector } from './CredentialSelector';

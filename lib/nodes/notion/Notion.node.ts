@@ -1,7 +1,7 @@
 // lib/nodes/notion/Notion.node.ts
 // Nodo Notion - Consume Notion API
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const notionNode: INodeTypeDescription = {
   displayName: 'Notion',

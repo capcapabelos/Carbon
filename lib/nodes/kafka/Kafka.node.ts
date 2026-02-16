@@ -1,6 +1,6 @@
 // lib/nodes/kafka/Kafka.node.ts
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const kafkaNode: INodeTypeDescription = {
   displayName: 'Kafka',

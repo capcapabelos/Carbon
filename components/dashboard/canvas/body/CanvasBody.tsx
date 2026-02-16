@@ -47,10 +47,9 @@ import WorkflowCompleteNode from '../nodes/WorkflowCompleteNode';
 import ContextMenu from '../ContextMenu';
 import CanvasControlButtons from '../CanvasControlButtons';
 import { NodePropertiesPanel } from '../NodePropertiesPanel';
-import { WorkflowNodePropertiesPanel } from '../NodePropertiesPanel/WorkflowNodePropertiesPanel';
 
 // 🔄 FidgetSpinner para loading
-import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
+import FidgetSpinner from '@/components/dashboard/canvas/FidgetSpinner';
 
 // Context para callbacks de validación
 import { WorkflowValidationProvider, type ValidationError } from '../context/WorkflowValidationContext';
@@ -107,7 +106,7 @@ import {
 } from '@/lib/canvas/serialization';
 
 // NodeRegistry
-import { NodeRegistry, adaptNodeToCanvas } from '@/lib/ai/tools/n8n';
+import { NodeRegistry, adaptNodeToCanvas } from '@/lib/canvas';
 
 // Types
 import type { 
@@ -865,7 +864,7 @@ function CanvasBodyInner({
     let canvasData = null;
     
     if (registryNode) {
-      canvasData = adaptNodeToCanvas(registryNode, {
+      canvasData = adaptNodeToCanvas(registryNode as any, {
         onAddNode: handleAddNodeFromHandle,
         isConnecting,
         isReadOnly: readOnly,
@@ -1852,30 +1851,16 @@ function CanvasBodyInner({
 
           {/* Properties Panel */}
           {selectedNode && selectedNode.type !== 'workflowComplete' && (
-            selectedNode.data?.workflowOrigin ? (
-              <WorkflowNodePropertiesPanel
-                node={selectedNode}
-                allNodes={nodes}
-                onClose={() => setSelectedNode(null)}
-                onUpdateNode={handleUpdateNode}
-                onDeleteNode={(id) => handleDelete([id])}
-                onDuplicateNode={(id) => handleDuplicate([id])}
-                darkMode={darkMode}
-                readOnly={readOnly}
-                userId={userId || undefined}
-              />
-            ) : (
-              <NodePropertiesPanel
-                node={selectedNode}
-                onClose={() => setSelectedNode(null)}
-                onUpdateNode={handleUpdateNode}
-                onDeleteNode={(id) => handleDelete([id])}
-                onDuplicateNode={(id) => handleDuplicate([id])}
-                darkMode={darkMode}
-                readOnly={readOnly}
-              />
-            )
-          )}
+  <NodePropertiesPanel
+    node={selectedNode}
+    onClose={() => setSelectedNode(null)}
+    onUpdateNode={handleUpdateNode}
+    onDeleteNode={(id: string) => handleDelete([id])}
+    onDuplicateNode={(id: string) => handleDuplicate([id])}
+    darkMode={darkMode}
+    readOnly={readOnly}
+  />
+)}
         </div>
 
         {/* Context Menu */}

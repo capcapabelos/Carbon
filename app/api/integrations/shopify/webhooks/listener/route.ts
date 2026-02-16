@@ -1,7 +1,7 @@
 // app/api/integrations/shopify/webhooks/listener/route.ts
 
 import { NextResponse, type NextRequest } from 'next/server';
-import { verifyShopifyWebhook } from '@/lib/webhooks/security/shopify/security'; 
+import { verifyShopifyWebhook } from '@/lib/logger/security'; 
 import { getShopifyWebhooksQueue } from '@/lib/queues/definitions';
 import { webhookLogger } from '@/lib/logger';
 import {

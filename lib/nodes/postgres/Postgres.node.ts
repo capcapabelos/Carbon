@@ -1,7 +1,7 @@
 // lib/nodes/postgres/Postgres.node.ts
 // Nodo Postgres para n8n - Get, add and update data in Postgres
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // 🔥 Importar SVG directamente
 import postgresIcon from './postgres.svg';

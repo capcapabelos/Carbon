@@ -51,6 +51,7 @@ import {
   PollingStrategy,
   PollingJobData,
 } from './base-polling-worker';
+import { DatasetWriter } from './dataset-writer';
 import { workerLogger } from '@/lib/logger';
 
 // ============================================================================
@@ -885,7 +886,7 @@ export class OraclePollingWorker extends BasePollingWorker {
   // sync_table: Single-table on-demand profiling (v3.2: direct persist)
   // ==========================================================================
 
-  private async handleSyncTableJob(job: Job<PollingJobData>): Promise<void> {
+   private async handleSyncTableJob(job: Job<PollingJobData>): Promise<void> {
     const { userId } = job.data;
     const connectionId = job.data.credentialId || job.data.connectionId;
     const tableName =
@@ -913,12 +914,6 @@ export class OraclePollingWorker extends BasePollingWorker {
       const totalRows = await this.adapter.getRowCount(
         tableName, tableInfo.schema
       );
-      const aggregations = await this.adapter.getTableAggregations(
-        tableName, tableInfo.columns, tableInfo.schema
-      );
-      const sampleRows = await this.adapter.getSampleRows(
-        tableName, tableInfo.schema, 5
-      );
       const recentRows = await this.adapter.fetchRecentRows({
         tableName,
         schema: tableInfo.schema,
@@ -926,25 +921,27 @@ export class OraclePollingWorker extends BasePollingWorker {
         timestampColumn: tableInfo.suggestedTimestampColumn,
       });
 
-      const profileDoc = this.generateTableProfile(
-        tableName, tableInfo.schema, tableInfo.columns,
-        aggregations, sampleRows, recentRows, totalRows
-      );
+      // ── v6.0: Write via DatasetWriter instead of data_signals ──
+      if (recentRows.length > 0) {
+        const metadata = await this.getCredentialMetadata(connectionId);
+        const writer = new DatasetWriter(userId, connectionId, this.serviceType);
+        await writer.init(metadata);
 
-      // ── v3.2: DIRECT PERSIST — bypass ingestion queue ──
-      await this.persistToDataSignals(
-        userId,
-        this.stableSourceTable('profile', tableName),
-        this.stableSourceId(userId, 'profile', tableName),
-        profileDoc,
-        {
-          ingestion_source: 'oracle_polling',
-          job_type: 'table_profile',
-          table_name: tableName,
-          total_rows: totalRows,
-          recent_rows_ingested: recentRows.length,
-        }
-      );
+        const schema = this.columnsToSchema(tableInfo.columns);
+        await writer.writeDataset(
+          tableName,
+          schema,
+          recentRows,
+          'SNAPSHOT',
+          {
+            ingestion_source: 'oracle_polling',
+            job_type: 'table_profile',
+            table_name: tableName,
+            total_rows: totalRows,
+            recent_rows_ingested: recentRows.length,
+          }
+        );
+      }
 
       workerLogger.info(
         { userId, tableName, totalRows, recentRows: recentRows.length },
@@ -961,7 +958,6 @@ export class OraclePollingWorker extends BasePollingWorker {
     }
   }
 }
-
 // ============================================================================
 // FACTORY
 // ============================================================================

@@ -5,7 +5,7 @@ import type {
   INodeProperties,
   INodePropertyOptions,
   INodePropertyCollection,
-} from '@/lib/ai/tools/n8n/types';
+} from '@/lib/canvas/types/index';
 import { connectorTypes } from './types';
 import { DEFAULT_CODE_EXECUTE, DEFAULT_CODE_SUPPLY_DATA } from './default-code';
 

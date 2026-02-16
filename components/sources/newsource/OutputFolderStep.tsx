@@ -6,7 +6,7 @@
 
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import styles from '@/styles/integrations.module.css';
+import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 

@@ -11,7 +11,6 @@ import { Worker, Job } from 'bullmq';
 import { getRedisConnection } from '@/lib/queues/redis';
 import { QUEUE_NAMES } from '@/lib/queues/definitions';
 import { workerLogger } from '@/lib/logger';
-import { askOrchestrator } from '@/lib/ai/clients/askOrchestrator';
 import { updateWorkerHealth } from '@/lib/monitoring/metrics';
 
 interface OrchestratorJobData {
@@ -31,14 +30,13 @@ async function processPatternDiscovery(job: Job<OrchestratorJobData>): Promise<v
       triggerType 
     }, "🧠 [ORCHESTRATOR] Starting Pattern Discovery...");
     
-    const result = await askOrchestrator(userId, triggerType);
-    
+    // TODO: Implement pattern discovery logic
+    workerLogger.warn({ userId, triggerType }, "⚠️ [ORCHESTRATOR] Pattern discovery not yet implemented");
+
     workerLogger.info({ 
       userId, 
-      success: result.success,
-      patternsFound: result.patterns_found,
-      workflowsCreated: result.workflows_created
-    }, "✅ [ORCHESTRATOR] Pattern Discovery completed");
+      triggerType,
+    }, "✅ [ORCHESTRATOR] Pattern Discovery completed (no-op)");
 
   } catch (error: any) {
     workerLogger.error({ 
@@ -63,8 +61,6 @@ export function startOrchestratorWorker(): Worker {
     }
   );
 
-  // --- MONITORING EVENTS ---
-  
   worker.on('active', (job) => {
     workerLogger.info({ 
       jobId: job.id,

@@ -3,7 +3,7 @@
 // v1.0: Gestión de certificados de zona
 // Integra ZoneCertificateDescription inline
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // 🔥 Importar SVG directamente
 import cloudflareIcon from './cloudflare.svg';

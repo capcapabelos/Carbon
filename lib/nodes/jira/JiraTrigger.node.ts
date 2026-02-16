@@ -1,7 +1,7 @@
 // lib/nodes/jira/JiraTrigger.node.ts
 // Jira Trigger - Starts the workflow when Jira events occur
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // 🔥 Importar SVG directamente
 import jiraIcon from './jira.svg';

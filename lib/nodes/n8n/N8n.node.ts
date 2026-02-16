@@ -1,6 +1,6 @@
 // lib/nodes/n8n/N8n.node.ts
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // Audit Operations
 const auditOperations = [

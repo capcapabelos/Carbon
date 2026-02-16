@@ -2,7 +2,7 @@
 // Tipos e interfaces para el sistema de credenciales
 // 🔥 v15.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
 
-import type { INodeProperties, Icon, ThemeIconColor, Themed } from '@/lib/ai/tools/n8n/types';
+import type { INodeProperties, Icon, ThemeIconColor, Themed } from '@/lib/canvas/types/index';
 
 // ============================================================================
 // AUTHENTICATION & TEST INTERFACES

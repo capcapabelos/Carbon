@@ -3,7 +3,7 @@
 // Ahora utiliza Supabase para el almacenamiento de tokens.
 
 import { NextResponse } from 'next/server';
-import { db } from '@/lib/token-db'; // Importa tu implementación de DB para tokens (Supabase)
+import { db } from '@/lib/logger/token-db'; // Importa tu implementación de DB para tokens (Supabase)
 
 export async function GET(request: Request) {
   try {

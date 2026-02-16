@@ -1,6 +1,6 @@
 // app/api/integrations/orquestador/kafka/sendBatch/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { getKafkaCredentials, validateCredentials } from '@/lib/helper/credentials';
+import { getKafkaCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
 
 export async function POST(req: NextRequest) {
   try {

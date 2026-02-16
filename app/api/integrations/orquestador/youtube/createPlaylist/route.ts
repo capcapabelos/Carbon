@@ -1,7 +1,7 @@
 // app/api/integrations/orquestador/youtube/createPlaylist/route.ts
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getYouTubeCredentials } from '@/lib/helper/credentials';
+import { getYouTubeCredentials } from '@/lib/canvas/helper/credentials';
 
 const YOUTUBE_API = 'https://www.googleapis.com/youtube/v3';
 

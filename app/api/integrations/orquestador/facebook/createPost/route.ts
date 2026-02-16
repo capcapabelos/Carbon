@@ -1,7 +1,7 @@
 // app/api/integrations/orchestrator/facebook/createPost/route.ts
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getUserCredentials, validateCredentials } from '@/lib/helper/credentials';
+import { getUserCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
 
 const GRAPH_API_VERSION = 'v18.0';
 

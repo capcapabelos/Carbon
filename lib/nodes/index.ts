@@ -2,7 +2,7 @@
 // Sistema de definición y registro de nodos
 // 🔥 v15.0: +Box, +Cloudflare, +HubSpot, +Salesforce, +QuickBooks, +Figma
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // ============================================================================
 // TYPES (re-export para compatibilidad)
@@ -19,7 +19,7 @@ export type {
   IDisplayOptions,
   NodePropertyTypes as NodePropertyType,
   NodeConnectionType as ConnectionType,
-} from '@/lib/ai/tools/n8n/types';
+} from '@/lib/canvas/types/index';
 
 // ============================================================================
 // TYPE GUARDS (re-export)
@@ -28,12 +28,12 @@ export {
   isTriggerNode,
   isExpressionString,
   getCurrentNodeVersion,
-} from '@/lib/ai/tools/n8n/types';
+} from '@/lib/canvas/types/index';
 
 // ============================================================================
 // REGISTRY (re-export)
 // ============================================================================
-export { NodeRegistry, NodeRegistry as NodeDefinitionRegistry } from '@/lib/ai/tools/n8n/registry';
+export { NodeRegistry, NodeRegistry as NodeDefinitionRegistry } from '@/lib/canvas/registry';
 
 // ============================================================================
 // APP NODES - NODOS REALES DE APLICACIONES

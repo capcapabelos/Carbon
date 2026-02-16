@@ -1,7 +1,7 @@
 // lib/nodes/redis/RedisTrigger.node.ts
 // Redis Trigger - Subscribe to redis channel
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // 🔥 Importar SVG directamente
 import redisIcon from './redis.svg';

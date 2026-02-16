@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getShopifyCredentials, validateCredentials } from '@/lib/helper/credentials';
+import { getShopifyCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
 
 const API_VERSION = '2024-07';
 

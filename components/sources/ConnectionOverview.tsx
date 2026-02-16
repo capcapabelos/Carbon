@@ -6,7 +6,7 @@
 
 import React from 'react';
 import Image from 'next/image';
-import styles from '@/styles/integrations.module.css';
+import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import { CloudIcon, UploadIcon, InputDataIcon } from './Icons';
 
 // ============================================================================

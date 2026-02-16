@@ -1,0 +1,227 @@
+// components/workspace/tabs/projects/NewDropdown.tsx
+/**
+ * +New dropdown — Palantir Foundry style
+ *
+ * Categories on left, resource types on right.
+ * Based on Foundry's "Create new" menu:
+ *   All | Data integration | Application development | Models | ...
+ *   → Folder, Web link, Upload files, Dataset, Notebook
+ */
+
+'use client';
+
+import React, { useState, useRef, useEffect } from 'react';
+import styles from './projects.module.css';
+
+// ============================================================================
+// TYPES
+// ============================================================================
+
+export interface NewItemAction {
+  type: 'folder' | 'file' | 'link' | 'dataset' | 'notebook' | 'upload';
+  name?: string;
+  url?: string;
+}
+
+interface NewDropdownProps {
+  onAction: (action: NewItemAction) => void;
+  onClose: () => void;
+}
+
+// ============================================================================
+// DATA
+// ============================================================================
+
+const CATEGORIES = [
+  { id: 'all', label: 'All' },
+  { id: 'data', label: 'Data integration' },
+  { id: 'app', label: 'Application development' },
+  { id: 'models', label: 'Models' },
+  { id: 'automation', label: 'Automation' },
+];
+
+interface DropdownItem {
+  id: string;
+  icon: 'folder' | 'link' | 'upload' | 'dataset' | 'notebook';
+  name: string;
+  desc: string;
+  category: string[];
+  action: NewItemAction['type'];
+}
+
+const ITEMS: DropdownItem[] = [
+  {
+    id: 'folder', icon: 'folder', name: 'Folder',
+    desc: 'Organize your resources into folders.',
+    category: ['all', 'data', 'app', 'models', 'automation'],
+    action: 'folder',
+  },
+  {
+    id: 'link', icon: 'link', name: 'Web link',
+    desc: 'Save a link to an external website.',
+    category: ['all', 'app'],
+    action: 'link',
+  },
+  {
+    id: 'upload', icon: 'upload', name: 'Upload files…',
+    desc: 'Upload files directly from your computer.',
+    category: ['all', 'data'],
+    action: 'upload',
+  },
+  {
+    id: 'dataset', icon: 'dataset', name: 'Dataset',
+    desc: 'Create or import a structured dataset.',
+    category: ['all', 'data', 'models'],
+    action: 'dataset',
+  },
+  {
+    id: 'notebook', icon: 'notebook', name: 'Notebook',
+    desc: 'Interactive notebook for analysis and exploration.',
+    category: ['all', 'app', 'models'],
+    action: 'notebook',
+  },
+];
+
+// ============================================================================
+// ICONS
+// ============================================================================
+
+function ItemIcon({ type }: { type: string }) {
+  switch (type) {
+    case 'folder':
+      return (
+        <svg className={`${styles.newDropdownItemIcon} ${styles.newDropdownItemFolderIcon}`} viewBox="0 0 18 18" fill="currentColor">
+          <path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" />
+        </svg>
+      );
+    case 'link':
+      return (
+        <svg className={styles.newDropdownItemIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
+          <path d="M7.5 10.5a3 3 0 004.24 0l2.12-2.12a3 3 0 00-4.24-4.24l-1.06 1.06" />
+          <path d="M10.5 7.5a3 3 0 00-4.24 0L4.14 9.62a3 3 0 004.24 4.24l1.06-1.06" />
+        </svg>
+      );
+    case 'upload':
+      return (
+        <svg className={styles.newDropdownItemIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
+          <path d="M9 12V3M9 3L5.5 6.5M9 3l3.5 3.5" />
+          <path d="M3 12v2a1 1 0 001 1h10a1 1 0 001-1v-2" />
+        </svg>
+      );
+    case 'dataset':
+      return (
+        <svg className={styles.newDropdownItemIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
+          <rect x="2" y="3" width="14" height="12" rx="2" />
+          <path d="M2 7h14M2 11h14M7 3v12" />
+        </svg>
+      );
+    case 'notebook':
+      return (
+        <svg className={styles.newDropdownItemIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
+          <rect x="4" y="2" width="10" height="14" rx="1.5" />
+          <path d="M7 5h4M7 8h4M7 11h2" />
+          <path d="M2 5h2M2 9h2M2 13h2" />
+        </svg>
+      );
+    default:
+      return (
+        <svg className={styles.newDropdownItemIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
+          <rect x="3" y="2" width="12" height="14" rx="1.5" />
+          <path d="M6 6h6M6 9h6M6 12h3" />
+        </svg>
+      );
+  }
+}
+
+// ============================================================================
+// COMPONENT
+// ============================================================================
+
+export default function NewDropdown({ onAction, onClose }: NewDropdownProps) {
+  const [category, setCategory] = useState('all');
+  const [search, setSearch] = useState('');
+  const ref = useRef<HTMLDivElement>(null);
+
+  // Close on click outside
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [onClose]);
+
+  // Close on Escape
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', handler);
+    return () => document.removeEventListener('keydown', handler);
+  }, [onClose]);
+
+  const filtered = ITEMS.filter(item => {
+    const matchesCategory = item.category.includes(category);
+    const matchesSearch = !search || item.name.toLowerCase().includes(search.toLowerCase());
+    return matchesCategory && matchesSearch;
+  });
+
+  return (
+    <div className={styles.newDropdown} ref={ref}>
+      {/* Left: categories */}
+      <div className={styles.newDropdownLeft}>
+        <div className={styles.newDropdownSearch}>
+          <input
+            className={styles.newDropdownSearchInput}
+            placeholder="Search for apps…"
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            autoFocus
+          />
+        </div>
+        {CATEGORIES.map(cat => (
+          <div
+            key={cat.id}
+            className={`${styles.newDropdownCat} ${category === cat.id ? styles.newDropdownCatActive : ''}`}
+            onClick={() => setCategory(cat.id)}
+          >
+            {cat.label}
+          </div>
+        ))}
+      </div>
+
+      {/* Right: items */}
+      <div className={styles.newDropdownRight}>
+        {filtered.map(item => (
+          <div
+            key={item.id}
+            className={styles.newDropdownItem}
+            onClick={() => {
+              onAction({ type: item.action });
+              onClose();
+            }}
+          >
+            <ItemIcon type={item.icon} />
+            <div className={styles.newDropdownItemInfo}>
+              <div className={styles.newDropdownItemName}>{item.name}</div>
+              <div className={styles.newDropdownItemDesc}>{item.desc}</div>
+            </div>
+          </div>
+        ))}
+        {filtered.length === 0 && (
+          <div style={{ padding: '16px 14px', color: '#8a9ba8', fontSize: 13 }}>
+            No results found
+          </div>
+        )}
+        <div className={styles.newDropdownHotkeys}>
+          <span>HOTKEYS</span>
+          <span className={styles.newDropdownHotkey}>shift</span>
+          <span className={styles.newDropdownHotkey}>N</span>
+          <span>Open menu</span>
+        </div>
+      </div>
+    </div>
+  );
+}

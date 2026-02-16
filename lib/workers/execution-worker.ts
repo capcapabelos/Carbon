@@ -1,5 +1,5 @@
 /**
- * Workflow Execution Worker (Refactored with Data Chaining Module)
+ * Workflow Execution Worker (Refactored)
  * Se encarga de la ejecución secuencial con NARRATIVA GENERATIVA POR IA.
  */
 
@@ -8,12 +8,7 @@ import { getRedisConnection } from '@/lib/queues/redis';
 import { QUEUE_NAMES } from '@/lib/queues/definitions';
 import { workerLogger } from '@/lib/logger';
 import supabaseAdmin from '@/lib/db/client';
-import { executeToolDirectly } from '@/lib/ai/executor/toolExecutor';
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import { 
-  resolveDynamicParams, 
-  normalizeStep 
-} from '@/lib/workflows/dataChaining';
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
 const narrativeModel = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
@@ -30,14 +25,75 @@ interface WorkflowExecutionData {
 
 const wait = (ms: number) => new Promise(res => setTimeout(res, ms));
 
+// ============================================================================
+// INLINE HELPERS (replaced external modules)
+// ============================================================================
+
 /**
- * 🧠 MOTOR DE NARRATIVA BAJO DEMANDA
- * Genera feedback en lenguaje natural para cientos de herramientas sin hard-code.
+ * Normalize a workflow step to a consistent shape
  */
+function normalizeStep(step: any): { technical_action: string; params: Record<string, any>; [key: string]: any } {
+  return {
+    ...step,
+    technical_action: step.technical_action || step.action || step.tool || 'unknown',
+    params: step.params || step.parameters || {},
+  };
+}
+
+/**
+ * Resolve dynamic params that reference previous step outputs.
+ * Tokens like {{step_0.output.id}} get replaced with actual values.
+ */
+function resolveDynamicParams(
+  rawParams: Record<string, any>,
+  executionResults: any[]
+): Record<string, any> {
+  const resolved: Record<string, any> = {};
+  for (const [key, value] of Object.entries(rawParams)) {
+    if (typeof value === 'string' && value.includes('.output.')) {
+      // Match tokens like {{step_0.output.fieldName}} or step_0.output.fieldName
+      const tokenMatch = value.match(/\{\{?step_(\d+)\.output\.([a-zA-Z0-9_.]+)\}?\}?/);
+      if (tokenMatch) {
+        const stepIdx = parseInt(tokenMatch[1], 10);
+        const fieldPath = tokenMatch[2];
+        const stepResult = executionResults[stepIdx];
+        if (stepResult?.status === 'success' && stepResult.detail) {
+          const fieldValue = fieldPath.split('.').reduce((obj: any, k: string) => obj?.[k], stepResult.detail);
+          resolved[key] = fieldValue !== undefined ? fieldValue : value;
+        } else {
+          resolved[key] = value;
+        }
+      } else {
+        resolved[key] = value;
+      }
+    } else {
+      resolved[key] = value;
+    }
+  }
+  return resolved;
+}
+
+/**
+ * Execute a tool/action directly.
+ * TODO: Implement actual tool execution logic.
+ */
+async function executeToolDirectly(
+  action: string,
+  params: Record<string, any>,
+  userId: string
+): Promise<{ success: boolean; data?: any; error?: string }> {
+  workerLogger.warn({ action, userId }, '⚠️ [EXECUTION] executeToolDirectly not yet implemented');
+  return { success: false, error: `Tool execution not implemented for action: ${action}` };
+}
+
+// ============================================================================
+// NARRATIVE ENGINE
+// ============================================================================
+
 async function generateStepNarrative(
-  action: string, 
-  params: any, 
-  result?: any, 
+  action: string,
+  params: any,
+  result?: any,
   isError: boolean = false
 ): Promise<string> {
   const prompt = `
@@ -63,6 +119,10 @@ async function generateStepNarrative(
   }
 }
 
+// ============================================================================
+// MAIN PROCESSOR
+// ============================================================================
+
 async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promise<void> {
   const { workflowId, userId, logChannel } = job.data;
   const redis = getRedisConnection();
@@ -70,13 +130,13 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
   const notifyChat = async (message: string) => {
     if (logChannel) {
       await redis.publish(logChannel, message);
-      await wait(600); 
+      await wait(600);
     }
   };
 
   try {
     workerLogger.info({ workflowId }, "🚀 [EXECUTION] Iniciando proceso...");
-    
+
     const { data: workflow, error: fetchError } = await supabaseAdmin
       .from('proposed_workflows')
       .select('*')
@@ -89,72 +149,60 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
       return;
     }
 
-    // 🔥 NORMALIZACIÓN: Asegurar formato consistente
     let steps = workflow.steps || workflow.metadata?.steps || [];
-    
-    workerLogger.info({ 
+
+    workerLogger.info({
       workflowId,
-      rawStepsCount: steps.length 
+      rawStepsCount: steps.length
     }, "📋 [EXECUTION] Steps recibidos");
 
-    // Normalizar todos los steps antes de ejecutar
     steps = steps.map((step: any, idx: number) => {
       const normalized = normalizeStep(step);
-      
-      workerLogger.info({ 
+      workerLogger.info({
         workflowId,
         stepIndex: idx,
         technical_action: normalized.technical_action,
         hasParams: !!normalized.params
       }, "🔄 [EXECUTION] Step normalizado");
-      
       return normalized;
     });
 
-    const executionResults: any[] = workflow.metadata?.execution_results || []; 
-    const startIndex = executionResults.length; 
+    const executionResults: any[] = workflow.metadata?.execution_results || [];
+    const startIndex = executionResults.length;
 
     if (startIndex === 0) {
       await notifyChat(`🎬 **Iniciando**: "${workflow.title}". Preparando el entorno de ejecución...`);
     } else {
-      workerLogger.info({ 
-        workflowId, 
-        resumingFrom: startIndex 
+      workerLogger.info({
+        workflowId,
+        resumingFrom: startIndex
       }, "♻️ [EXECUTION] Reanudando desde step previo");
     }
 
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i];
-      
-      // Skip steps ya ejecutados exitosamente
+
       if (i < startIndex && executionResults[i]?.status === 'success') {
-        workerLogger.info({ 
-          workflowId, 
-          stepIndex: i 
-        }, "⏩ [EXECUTION] Step ya completado, saltando");
+        workerLogger.info({ workflowId, stepIndex: i }, "⏩ [EXECUTION] Step ya completado, saltando");
         continue;
       }
 
-      // 🔥 RESOLUCIÓN DE DATA CHAINING usando el módulo
       const rawParams = step.params || step.parameters || {};
       const activeParams = resolveDynamicParams(rawParams, executionResults);
-      
-      // Log de tokens resueltos
-      const hasTokens = Object.values(rawParams).some(v => 
+
+      const hasTokens = Object.values(rawParams).some(v =>
         typeof v === 'string' && v.includes('.output.')
       );
-      
+
       if (hasTokens) {
-        workerLogger.info({ 
-          workflowId,
-          stepIndex: i,
+        workerLogger.info({
+          workflowId, stepIndex: i,
           rawParams: Object.keys(rawParams),
           resolvedParams: Object.keys(activeParams),
           hasUnresolvedTokens: JSON.stringify(activeParams).includes('{{')
         }, "🔗 [EXECUTION] Data chaining resuelto");
       }
-      
-      // 🟢 MEJORA IA: Narrativa de inicio de paso
+
       const startFeedback = await generateStepNarrative(step.technical_action, activeParams);
       await notifyChat(startFeedback);
 
@@ -162,56 +210,38 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
       let stepSuccess = false;
       let lastResult: any = null;
 
-      // Sistema de reintentos
       while (attempt < MAX_RETRIES_PER_STEP && !stepSuccess) {
         attempt++;
-        
+
         if (attempt > 1) {
           const backoffTime = INITIAL_BACKOFF * Math.pow(2, attempt - 2);
-          workerLogger.info({ 
-            workflowId, 
-            stepIndex: i, 
-            attempt,
-            backoffTime 
-          }, "🔄 [EXECUTION] Reintentando step...");
+          workerLogger.info({ workflowId, stepIndex: i, attempt, backoffTime }, "🔄 [EXECUTION] Reintentando step...");
           await wait(backoffTime);
         }
 
         try {
-          const result = await executeToolDirectly(
-            step.technical_action, 
-            activeParams, 
-            userId
-          );
+          const result = await executeToolDirectly(step.technical_action, activeParams, userId);
           const res = result as any;
 
           if (res && (res.success === true || res.status === 'success')) {
             lastResult = { status: 'success', data: res.data || res };
             stepSuccess = true;
-            
-            workerLogger.info({ 
-              workflowId,
-              stepIndex: i,
-              technical_action: step.technical_action,
-              attempts: attempt
+            workerLogger.info({
+              workflowId, stepIndex: i,
+              technical_action: step.technical_action, attempts: attempt
             }, "✅ [EXECUTION] Step completado exitosamente");
           } else {
             throw new Error(res?.error || "Fallo en la herramienta.");
           }
         } catch (err: any) {
           lastResult = { status: 'error', message: err.message };
-          
-          workerLogger.error({ 
-            workflowId,
-            stepIndex: i,
-            technical_action: step.technical_action,
-            attempt,
-            error: err.message
+          workerLogger.error({
+            workflowId, stepIndex: i,
+            technical_action: step.technical_action, attempt, error: err.message
           }, "❌ [EXECUTION] Error en ejecución de step");
         }
       }
 
-      // Crear log del step
       const stepLog = {
         step_index: i,
         step_id: `step_${i}`,
@@ -224,93 +254,61 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
       };
       executionResults[i] = stepLog;
 
-      // Actualizar progreso en DB
       const { error: updateError } = await supabaseAdmin
         .from('proposed_workflows')
-        .update({ 
-          metadata: { 
-            ...workflow.metadata, 
-            current_step_index: i, 
+        .update({
+          metadata: {
+            ...workflow.metadata,
+            current_step_index: i,
             execution_results: executionResults,
             last_execution_update: new Date().toISOString()
-          } 
+          }
         })
         .eq('id', workflowId);
 
       if (updateError) {
-        workerLogger.error({ 
-          updateError, 
-          workflowId 
-        }, "⚠️ [EXECUTION] Error actualizando progreso");
+        workerLogger.error({ updateError, workflowId }, "⚠️ [EXECUTION] Error actualizando progreso");
       }
 
       if (stepSuccess) {
-        // 🟢 MEJORA IA: Narrativa de éxito
-        const successFeedback = await generateStepNarrative(
-          step.technical_action, 
-          activeParams, 
-          lastResult.data
-        );
+        const successFeedback = await generateStepNarrative(step.technical_action, activeParams, lastResult.data);
         await notifyChat(successFeedback);
       } else {
-        // ❌ Narrativa de error
-        const errorFeedback = await generateStepNarrative(
-          step.technical_action, 
-          activeParams, 
-          null, 
-          true
-        );
+        const errorFeedback = await generateStepNarrative(step.technical_action, activeParams, null, true);
         await notifyChat(`❌ **Detenido**: ${errorFeedback}. Detalle: ${lastResult.message}`);
-        
-        workerLogger.error({ 
-          workflowId,
-          stoppedAt: i,
-          totalSteps: steps.length
-        }, "🛑 [EXECUTION] Workflow detenido por error");
-        
-        break; // Detener ejecución
+        workerLogger.error({ workflowId, stoppedAt: i, totalSteps: steps.length }, "🛑 [EXECUTION] Workflow detenido por error");
+        break;
       }
     }
 
-    // Determinar estado final
-    const finalStatus = executionResults.every(r => r?.status === 'success') 
-      ? 'completed' 
+    const finalStatus = executionResults.every(r => r?.status === 'success')
+      ? 'completed'
       : 'failed';
-    
-    // Actualización final
+
     const { error: finalUpdateError } = await supabaseAdmin
       .from('proposed_workflows')
-      .update({ 
+      .update({
         status: finalStatus,
-        metadata: { 
-          ...workflow.metadata, 
+        metadata: {
+          ...workflow.metadata,
           execution_results: executionResults,
           executed_at: new Date().toISOString(),
           success: finalStatus === 'completed',
-          execution_version: '5.0-with-data-chaining-module'
-        } 
+          execution_version: '6.0-inline'
+        }
       })
       .eq('id', workflowId);
 
     if (finalUpdateError) {
-      workerLogger.error({ 
-        finalUpdateError, 
-        workflowId 
-      }, "⚠️ [EXECUTION] Error en actualización final");
+      workerLogger.error({ finalUpdateError, workflowId }, "⚠️ [EXECUTION] Error en actualización final");
     }
 
     if (finalStatus === 'completed') {
       await notifyChat("✨ **Misión cumplida**. He finalizado todas las tareas del flujo con éxito.");
-      
-      workerLogger.info({ 
-        workflowId,
-        totalSteps: steps.length,
-        executionTime: workflow.metadata?.executed_at
-      }, "🎉 [EXECUTION] Workflow completado exitosamente");
+      workerLogger.info({ workflowId, totalSteps: steps.length }, "🎉 [EXECUTION] Workflow completado exitosamente");
     } else {
       await notifyChat("⚠️ **Workflow incompleto**. Algunos pasos no pudieron completarse.");
-      
-      workerLogger.warn({ 
+      workerLogger.warn({
         workflowId,
         completedSteps: executionResults.filter(r => r?.status === 'success').length,
         totalSteps: steps.length
@@ -318,12 +316,10 @@ async function processWorkflowExecution(job: Job<WorkflowExecutionData>): Promis
     }
 
   } catch (error: any) {
-    workerLogger.error({ 
-      error: error.message,
-      stack: error.stack,
+    workerLogger.error({
+      error: error.message, stack: error.stack,
       workflowId: job.data.workflowId
     }, "💥 [EXECUTION] CRITICAL WORKER FAILURE");
-    
     await notifyChat(`🚨 Error crítico en el núcleo de ejecución: ${error.message}`);
   } finally {
     if (logChannel) {

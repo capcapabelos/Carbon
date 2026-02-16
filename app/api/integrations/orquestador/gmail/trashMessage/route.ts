@@ -1,6 +1,6 @@
 // app/api/integrations/orquestador/gmail/trashMessage/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { getGmailCredentials, validateCredentials } from '@/lib/helper/credentials';
+import { getGmailCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
 
 const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1';
 

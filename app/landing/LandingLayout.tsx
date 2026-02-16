@@ -1,6 +1,5 @@
 import NewNavbar from '@/components/landing/Navbar'
 import NewHero from './Hero'
-import NewCTA from './CTA'
 import ChamaTeamSection from '@/components/landing/ChamaTeamSection'
 import ChamaIntroSection from '@/components/landing/ChamaIntroSection'
 import ChamaFeatureSection from '@/components/landing/ChamaFeatureSection'
@@ -35,7 +34,6 @@ export default function NewLandingLayout() {
         <ImageBannerSection />
         <IntegrationSection />
         <TestimonialsSection />
-        <NewCTA />
         <Footer />
       </main>
     </div>

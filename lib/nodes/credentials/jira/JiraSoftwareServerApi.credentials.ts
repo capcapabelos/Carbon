@@ -1,7 +1,7 @@
 // lib/nodes/credentials/jira/JiraSoftwareServerApi.credentials.ts
 // Credenciales para Jira Software Server API
 
-import type { ICredentialType, INodeProperties } from '@/lib/ai/tools/n8n/types';
+import type { ICredentialType, INodeProperties } from '@/lib/canvas/types/index';
 
 /**
  * Jira Software Server API Credentials

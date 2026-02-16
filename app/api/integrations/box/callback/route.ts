@@ -14,10 +14,11 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const code = searchParams.get('code');
   const userId = searchParams.get('state');
-  const dashboardUrl = new URL('/dashboard/integraciones', request.url);
 
-  // ✅ FIX: Always include tab=connections so the client-side effect processes the callback
-  dashboardUrl.searchParams.set('tab', 'connections');
+  // ✅ Redirect back to integraciones with oauth_callback params
+  // This will be detected by IntegracionesClient to resume the wizard
+  const dashboardUrl = new URL('/dashboard/integraciones', request.url);
+  dashboardUrl.searchParams.set('oauth_callback', 'box');
 
   try {
     // 1. Error de Box
@@ -36,14 +37,16 @@ export async function GET(request: Request) {
             updated_at: new Date().toISOString(),
           }, { onConflict: 'user_id,service_type' });
       }
-      dashboardUrl.searchParams.set('error', errorDescription);
+      dashboardUrl.searchParams.set('status', 'error');
+      dashboardUrl.searchParams.set('message', errorDescription);
       return NextResponse.redirect(dashboardUrl);
     }
 
     // 2. Validar parámetros
     if (!code || !userId) {
       console.error('[Box Callback] Missing code or state');
-      dashboardUrl.searchParams.set('error', 'missing_auth_data');
+      dashboardUrl.searchParams.set('status', 'error');
+      dashboardUrl.searchParams.set('message', 'missing_auth_data');
       return NextResponse.redirect(dashboardUrl);
     }
 
@@ -128,7 +131,7 @@ export async function GET(request: Request) {
 
     console.log(`✅ [Box Callback] Connected for user ${userId} (Box: ${userInfo.login || 'unknown'})`);
 
-    // 6. Redirección final
+    // 6. Redirección final — back to wizard at connection step
     dashboardUrl.searchParams.set('status', 'success');
     dashboardUrl.searchParams.set('service', 'box');
     return NextResponse.redirect(dashboardUrl);

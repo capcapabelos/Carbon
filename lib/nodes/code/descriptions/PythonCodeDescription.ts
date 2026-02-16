@@ -1,6 +1,6 @@
 // lib/nodes/code/descriptions/PythonCodeDescription.ts
 
-import type { INodeProperties } from '@/lib/ai/tools/n8n/types';
+import type { INodeProperties } from '@/lib/canvas/types/index';
 
 const pythonCodeRunOnceForAllItems = `# Loop over input items and add a new field called 'myNewField' to the JSON of each one
 for item in _input.all():

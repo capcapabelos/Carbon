@@ -1,7 +1,7 @@
 // lib/nodes/gitlab/Gitlab.node.ts
 // Nodo GitLab - Interactuar con GitLab API
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // 🔥 Importar icono
 import gitlabIcon from './gitlab.svg';

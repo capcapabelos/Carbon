@@ -1,7 +1,8 @@
 // components/dashboard/map/graph/EntityNodeRenderer.tsx
-// Knowledge Graph Entity Node — Palantir-grade visual identity
-// SVG morphology per type, glow effects, activity pulse, cluster support
-// v2.0 — Step 3
+// Phase 4 — Rectangular nodes with SVG personality
+//
+// ★ FIX: Removed e.stopPropagation() from onClick handlers
+//   so ReactFlow can detect node clicks and fire onNodeClick.
 
 'use client';
 
@@ -21,35 +22,24 @@ export interface EntityNodeData {
   description: string | null;
   confidence: number;
   sourceCount: number;
-
   typeColor: string;
   typeIcon: string;
   category: string | null;
-
   tags: Array<{ tag: string; category: string }>;
-
   connectionCount: number;
   isUntyped: boolean;
-
   propertiesPreview: Array<{ key: string; value: string }>;
   interfaces: string[];
-
   onSelect?: (entityId: string) => void;
   onHover?: (entityId: string | null) => void;
-
   isSelected?: boolean;
   isHighlighted?: boolean;
   isDimmed?: boolean;
   isNew?: boolean;
-
-  // v2 additions
-  activity?: number;          // 0-1, recent data flow intensity
-  importance?: number;        // pre-computed importance score
+  isExternalHighlight?: boolean;
+  activity?: number;
+  importance?: number;
 }
-
-// ============================================================================
-// CLUSTER NODE DATA
-// ============================================================================
 
 export interface ClusterNodeData {
   clusterId: string;
@@ -66,214 +56,71 @@ export interface ClusterNodeData {
 }
 
 // ============================================================================
-// SHAPE MORPHOLOGY
+// SHAPE VARIANT BY TYPE
 // ============================================================================
 
-type ShapeName = 'hexagon' | 'circle' | 'diamond' | 'octagon' | 'square' | 'pentagon' | 'rounded' | 'shield' | 'default';
+type ShapeVariant = 'pill' | 'rounded' | 'sharp' | 'chamfer';
 
-const TYPE_SHAPES: Record<string, ShapeName> = {
-  person: 'hexagon',
-  employee: 'hexagon',
-  company: 'circle',
-  organization: 'circle',
-  product: 'rounded',
-  service: 'rounded',
-  transaction: 'diamond',
-  payment: 'diamond',
-  order: 'diamond',
-  document: 'square',
-  report: 'square',
-  event: 'pentagon',
-  meeting: 'pentagon',
-  location: 'octagon',
-  address: 'octagon',
-  supplier: 'shield',
-  vendor: 'shield',
+const TYPE_SHAPES: Record<string, ShapeVariant> = {
+  person: 'pill', employee: 'pill', contact: 'pill',
+  company: 'chamfer', organization: 'chamfer', supplier: 'chamfer', vendor: 'chamfer',
+  product: 'rounded', service: 'rounded',
+  transaction: 'sharp', payment: 'sharp', order: 'sharp', invoice: 'sharp',
+  document: 'sharp', report: 'sharp',
+  event: 'rounded', meeting: 'rounded',
+  location: 'chamfer', address: 'chamfer',
 };
 
-function getShape(typeId: string): ShapeName {
-  const lower = typeId?.toLowerCase() || '';
-  return TYPE_SHAPES[lower] || 'default';
+function getShapeVariant(typeId: string): ShapeVariant {
+  return TYPE_SHAPES[typeId?.toLowerCase()] || 'rounded';
 }
 
-function getShapePath(shape: ShapeName): string {
-  switch (shape) {
-    case 'hexagon':
-      return 'M50 2 L93 27 L93 73 L50 98 L7 73 L7 27 Z';
-    case 'circle':
-      return 'M50 2 A48 48 0 1 1 50 98 A48 48 0 1 1 50 2 Z';
-    case 'diamond':
-      return 'M50 4 L94 50 L50 96 L6 50 Z';
-    case 'octagon':
-      return 'M30 2 L70 2 L98 30 L98 70 L70 98 L30 98 L2 70 L2 30 Z';
-    case 'square':
-      return 'M10 2 L90 2 L98 10 L98 90 L90 98 L10 98 L2 90 L2 10 Z';
-    case 'pentagon':
-      return 'M50 2 L96 36 L78 94 L22 94 L4 36 Z';
-    case 'rounded':
-      return 'M22 2 L78 2 Q98 2 98 22 L98 78 Q98 98 78 98 L22 98 Q2 98 2 78 L2 22 Q2 2 22 2 Z';
-    case 'shield':
-      return 'M50 2 L94 17 L94 55 Q94 83 50 98 Q6 83 6 55 L6 17 Z';
-    default:
-      return 'M14 2 L86 2 Q98 2 98 14 L98 86 Q98 98 86 98 L14 98 Q2 98 2 86 L2 14 Q2 2 14 2 Z';
+function getShapeRadius(variant: ShapeVariant): string {
+  switch (variant) {
+    case 'pill': return '16px';
+    case 'rounded': return '8px';
+    case 'sharp': return '3px';
+    case 'chamfer': return '8px 2px';
   }
+}
+
+// ============================================================================
+// CONTRAST HELPERS
+// ============================================================================
+
+function hexToRgb(hex: string): [number, number, number] {
+  const c = hex.replace('#', '');
+  return [
+    parseInt(c.substring(0, 2), 16) || 0,
+    parseInt(c.substring(2, 4), 16) || 0,
+    parseInt(c.substring(4, 6), 16) || 0,
+  ];
+}
+
+function luminance(hex: string): number {
+  const [r, g, b] = hexToRgb(hex).map(c => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastText(bg: string): string {
+  return luminance(bg) > 0.35 ? '#0d0f14' : '#f0f1f4';
+}
+
+function darken(hex: string, amt: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  const f = 1 - amt;
+  return `rgb(${Math.round(r * f)},${Math.round(g * f)},${Math.round(b * f)})`;
 }
 
 // ============================================================================
 // SIZE
 // ============================================================================
 
-function getNodeSize(connectionCount: number, sourceCount: number, importance?: number): number {
-  const imp = importance ?? (connectionCount * 2 + sourceCount);
-  if (imp >= 30) return 92;
-  if (imp >= 20) return 84;
-  if (imp >= 12) return 78;
-  if (imp >= 6) return 72;
-  if (imp >= 3) return 66;
-  return 60;
-}
-
-// ============================================================================
-// SVG NODE SHAPE
-// ============================================================================
-
-function NodeShape({
-  size, shape, color, confidence, isSelected, isHovered, activity, isNew, nodeId,
-}: {
-  size: number;
-  shape: ShapeName;
-  color: string;
-  confidence: number;
-  isSelected: boolean;
-  isHovered: boolean;
-  activity: number;
-  isNew: boolean;
-  nodeId: string;
-}) {
-  const path = getShapePath(shape);
-  const glowIntensity = isSelected ? 0.45 : isHovered ? 0.25 : activity * 0.2;
-  const glowStd = isSelected ? 10 : isHovered ? 7 : Math.max(2, activity * 5);
-
-  // Unique IDs per node to avoid SVG filter/gradient collisions
-  const uid = nodeId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12);
-
-  return (
-    <svg
-      className={styles.nodeShape}
-      width={size}
-      height={size}
-      viewBox="0 0 100 100"
-    >
-      <defs>
-        <filter id={`gl_${uid}`} x="-40%" y="-40%" width="180%" height="180%">
-          <feGaussianBlur stdDeviation={glowStd} result="b" />
-          <feComposite in="SourceGraphic" in2="b" operator="over" />
-        </filter>
-        <linearGradient id={`gf_${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor={color} stopOpacity={0.18} />
-          <stop offset="100%" stopColor={color} stopOpacity={0.04} />
-        </linearGradient>
-        <linearGradient id={`cf_${uid}`} x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor={color} stopOpacity={0.9} />
-          <stop offset="100%" stopColor={color} stopOpacity={0.25} />
-        </linearGradient>
-        <clipPath id={`cp_${uid}`}>
-          <path d={path} />
-        </clipPath>
-      </defs>
-
-      {/* Glow */}
-      {glowIntensity > 0 && (
-        <path
-          d={path}
-          fill={color}
-          opacity={glowIntensity}
-          filter={`url(#gl_${uid})`}
-          className={isNew ? styles.pulseGlow : undefined}
-        />
-      )}
-
-      {/* Fill */}
-      <path d={path} fill="var(--bg-panel-solid, #12141c)" />
-      <path d={path} fill={`url(#gf_${uid})`} />
-
-      {/* Border */}
-      <path
-        d={path}
-        fill="none"
-        stroke={isSelected || isHovered ? color : 'var(--border, rgba(255,255,255,0.08))'}
-        strokeWidth={isSelected ? 2.5 : 1.5}
-        className={styles.nodeBorder}
-      />
-
-      {/* Confidence arc */}
-      {confidence < 0.99 && (
-        <path
-          d={path}
-          fill="none"
-          stroke={`url(#cf_${uid})`}
-          strokeWidth={2}
-          strokeDasharray={`${confidence * 340} ${(1 - confidence) * 340}`}
-          strokeLinecap="round"
-          opacity={0.75}
-        />
-      )}
-
-      {/* Rim light */}
-      <path
-        d={path}
-        fill="none"
-        stroke="rgba(255,255,255,0.05)"
-        strokeWidth={0.5}
-        clipPath={`url(#cp_${uid})`}
-        transform="translate(0, -0.5)"
-      />
-    </svg>
-  );
-}
-
-// ============================================================================
-// INTERFACE PINS
-// ============================================================================
-
-const INTERFACE_VISUAL: Record<string, { color: string; glyph: string }> = {
-  locatable: { color: '#26A69A', glyph: '◎' },
-  temporal: { color: '#EC407A', glyph: '◷' },
-  priceable: { color: '#FFA726', glyph: '◈' },
-  contactable: { color: '#5C6BC0', glyph: '✦' },
-};
-
-function InterfacePins({ interfaces, size }: { interfaces: string[]; size: number }) {
-  const relevant = interfaces.filter(i => INTERFACE_VISUAL[i]);
-  if (relevant.length === 0) return null;
-
-  const radius = size / 2 + 12;
-  const startAngle = -90 - (relevant.length - 1) * 20;
-
-  return (
-    <>
-      {relevant.slice(0, 4).map((iface, idx) => {
-        const angle = (startAngle + idx * 40) * (Math.PI / 180);
-        const x = Math.cos(angle) * radius;
-        const y = Math.sin(angle) * radius;
-        const v = INTERFACE_VISUAL[iface];
-
-        return (
-          <div
-            key={iface}
-            className={styles.interfacePin}
-            style={{
-              transform: `translate(${x - 8}px, ${y - 8}px)`,
-              '--pin-color': v.color,
-            } as React.CSSProperties}
-            title={iface}
-          >
-            <span className={styles.interfacePinGlyph}>{v.glyph}</span>
-          </div>
-        );
-      })}
-    </>
-  );
+function getNodeWidth(label: string): number {
+  return Math.max(80, Math.min(200, label.length * 7.5 + 36));
 }
 
 // ============================================================================
@@ -285,24 +132,22 @@ function EntityNodeRenderer({ data, selected, id }: NodeProps<EntityNodeData>) {
 
   const edgeCount = useStore(
     useCallback((state) => {
-      let count = 0;
-      for (const edge of state.edges) {
-        if (edge.source === id || edge.target === id) count++;
-      }
-      return count;
+      let c = 0;
+      for (const e of state.edges) { if (e.source === id || e.target === id) c++; }
+      return c;
     }, [id])
   );
 
   const connCount = data.connectionCount || edgeCount;
-  const nodeSize = useMemo(
-    () => getNodeSize(connCount, data.sourceCount, data.importance),
-    [connCount, data.sourceCount, data.importance]
-  );
-  const shape = useMemo(() => getShape(data.typeId), [data.typeId]);
   const activity = data.activity ?? 0;
+  const variant = useMemo(() => getShapeVariant(data.typeId), [data.typeId]);
+  const borderRadius = getShapeRadius(variant);
+  const nodeWidth = useMemo(() => getNodeWidth(data.label), [data.label]);
+  const color = data.typeColor || '#607D8B';
+  const textColor = contrastText(color);
 
-  const handleClick = useCallback((e: React.MouseEvent) => {
-    e.stopPropagation();
+  // ★ FIX: No stopPropagation — let ReactFlow handle click via onNodeClick
+  const handleClick = useCallback(() => {
     data.onSelect?.(data.entityId);
   }, [data]);
 
@@ -316,94 +161,97 @@ function EntityNodeRenderer({ data, selected, id }: NodeProps<EntityNodeData>) {
     data.onHover?.(null);
   }, [data]);
 
-  const nodeClasses = useMemo(() => [
-    styles.entity,
-    selected ? styles.selected : '',
-    isHovered ? styles.hovered : '',
-    data.isHighlighted ? styles.highlighted : '',
-    data.isDimmed ? styles.dimmed : '',
-    data.isUntyped ? styles.untyped : '',
-    data.isNew ? styles.isNew : '',
-    activity > 0.5 ? styles.active : '',
-  ].filter(Boolean).join(' '), [selected, isHovered, data.isHighlighted, data.isDimmed, data.isUntyped, data.isNew, activity]);
+  const isActive = selected || data.isSelected;
+  const glowSize = isActive ? 12 : isHovered ? 6 : activity > 0.3 ? 3 : 0;
 
-  const sizeStyle = useMemo(() => ({
-    '--entity-size': `${nodeSize}px`,
-    '--entity-color': data.typeColor,
-  } as React.CSSProperties), [nodeSize, data.typeColor]);
+  const nodeClasses = [
+    styles.rNode,
+    isActive && styles.rNodeSelected,
+    data.isHighlighted && styles.rNodeHighlighted,
+    data.isDimmed && styles.rNodeDimmed,
+    data.isNew && styles.rNodeNew,
+    isHovered && styles.rNodeHovered,
+    data.isUntyped && styles.rNodeUntyped,
+  ].filter(Boolean).join(' ');
 
   return (
     <div
       className={nodeClasses}
-      style={sizeStyle}
+      style={{
+        '--n-color': color,
+        '--n-text': textColor,
+        '--n-glow': glowSize,
+        '--n-radius': borderRadius,
+        width: nodeWidth,
+      } as React.CSSProperties}
       data-entity-id={data.entityId}
-      data-shape={shape}
       onClick={handleClick}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
     >
-      <Handle id="left" type="target" position={Position.Left} className={styles.handle} isConnectable={false} />
-      <Handle id="right" type="source" position={Position.Right} className={styles.handle} isConnectable={false} />
-      <Handle id="top" type="target" position={Position.Top} className={styles.handle} isConnectable={false} />
-      <Handle id="bottom" type="source" position={Position.Bottom} className={styles.handle} isConnectable={false} />
+      {/* Handles */}
+      <Handle id="left" type="target" position={Position.Left} className={styles.rHandle} isConnectable={false} />
+      <Handle id="right" type="source" position={Position.Right} className={styles.rHandle} isConnectable={false} />
+      <Handle id="top" type="target" position={Position.Top} className={styles.rHandle} isConnectable={false} />
+      <Handle id="bottom" type="source" position={Position.Bottom} className={styles.rHandle} isConnectable={false} />
 
-      <NodeShape
-        size={nodeSize}
-        shape={shape}
-        color={data.typeColor}
-        confidence={data.confidence}
-        isSelected={!!selected}
-        isHovered={isHovered}
-        activity={activity}
-        isNew={!!data.isNew}
-        nodeId={id}
-      />
+      {/* Confidence bar (top edge) */}
+      {data.confidence < 0.99 && (
+        <div className={styles.rConfBar} style={{
+          width: `${data.confidence * 100}%`,
+          background: `linear-gradient(90deg, ${color}, transparent)`,
+        }} />
+      )}
 
-      <div className={styles.iconOverlay}>
-        <span className={styles.iconGlyph}>{data.typeIcon}</span>
-      </div>
+      {/* Icon + Label */}
+      <span className={styles.rIcon}>{data.typeIcon}</span>
+      <span className={styles.rLabel}>{data.label}</span>
 
-      {connCount > 0 && <div className={styles.connBadge}>{connCount}</div>}
-      {data.isUntyped && <div className={styles.untypedBadge} title="Untyped entity">?</div>}
+      {/* Connection badge */}
+      {(isHovered || isActive) && connCount > 0 && (
+        <span className={styles.rBadge}>{connCount}</span>
+      )}
 
-      <InterfacePins interfaces={data.interfaces || []} size={nodeSize} />
+      {/* Untyped indicator */}
+      {data.isUntyped && <span className={styles.rUntypedDot} title="Untyped">?</span>}
 
-      <div className={styles.labelWrap}>
-        <div className={styles.label}>{data.label}</div>
-        <div className={styles.typeName}>{data.typeName}</div>
-      </div>
+      {/* Type name below (only when hovered/selected) */}
+      {(isHovered || isActive) && (
+        <div className={styles.rTypePill} style={{ background: darken(color, 0.15), color: textColor }}>
+          {data.typeName}
+        </div>
+      )}
 
-      {isHovered && (
-        <div className={styles.tooltip}>
-          <div className={styles.tooltipHeader}>
-            <span className={styles.tooltipIcon} style={{ background: data.typeColor }}>{data.typeIcon}</span>
+      {/* Tooltip on hover */}
+      {isHovered && !data.isDimmed && (
+        <div className={styles.rTooltip}>
+          <div className={styles.rTooltipHead}>
+            <span className={styles.rTooltipDot} style={{ background: color }} />
             <div>
-              <div className={styles.tooltipName}>{data.label}</div>
-              <div className={styles.tooltipType}>{data.typeName}</div>
+              <div className={styles.rTooltipName}>{data.label}</div>
+              <div className={styles.rTooltipType}>{data.typeName} · {Math.round(data.confidence * 100)}%</div>
             </div>
           </div>
-          {data.description && <p className={styles.tooltipDesc}>{data.description}</p>}
-          {data.propertiesPreview && data.propertiesPreview.length > 0 && (
-            <div className={styles.tooltipProps}>
+          {data.description && <p className={styles.rTooltipDesc}>{data.description}</p>}
+          {data.propertiesPreview.length > 0 && (
+            <div className={styles.rTooltipProps}>
               {data.propertiesPreview.map(p => (
-                <div key={p.key} className={styles.tooltipProp}>
-                  <span className={styles.tooltipPropKey}>{p.key}</span>
-                  <span className={styles.tooltipPropVal}>{p.value}</span>
+                <div key={p.key} className={styles.rTooltipProp}>
+                  <span className={styles.rTooltipK}>{p.key}</span>
+                  <span className={styles.rTooltipV}>{p.value}</span>
                 </div>
               ))}
             </div>
           )}
-          <div className={styles.tooltipMeta}>
-            <span>{Math.round(data.confidence * 100)}%</span>
-            <span>·</span>
-            <span>{data.sourceCount} src</span>
-            <span>·</span>
+          <div className={styles.rTooltipMeta}>
             <span>{connCount} links</span>
-            {activity > 0 && (<><span>·</span><span className={styles.tooltipActivity}>⚡{Math.round(activity * 100)}%</span></>)}
+            <span>·</span>
+            <span>{data.sourceCount} sources</span>
+            {activity > 0 && <><span>·</span><span style={{ color: '#4FC3F7' }}>⚡{Math.round(activity * 100)}%</span></>}
           </div>
-          {data.tags && data.tags.length > 0 && (
-            <div className={styles.tooltipTags}>
-              {data.tags.slice(0, 5).map((t, i) => <span key={i} className={styles.tooltipTag}>{t.tag}</span>)}
+          {data.tags.length > 0 && (
+            <div className={styles.rTooltipTags}>
+              {data.tags.slice(0, 4).map((t, i) => <span key={i} className={styles.rTooltipTag}>{t.tag}</span>)}
             </div>
           )}
         </div>
@@ -418,55 +266,34 @@ function EntityNodeRenderer({ data, selected, id }: NodeProps<EntityNodeData>) {
 
 function ClusterNodeRenderer({ data, id }: NodeProps<ClusterNodeData>) {
   const [isHovered, setIsHovered] = useState(false);
-
-  const handleClick = useCallback((e: React.MouseEvent) => {
-    e.stopPropagation();
-    data.onToggle?.(data.clusterId);
-  }, [data]);
-
-  const size = Math.min(120, 60 + data.entityCount * 3);
+  const color = data.typeColor || '#607D8B';
+  const textColor = contrastText(color);
 
   return (
     <div
-      className={`${styles.cluster} ${data.isExpanded ? styles.clusterExpanded : ''} ${data.isDimmed ? styles.dimmed : ''}`}
-      style={{ '--entity-size': `${size}px`, '--entity-color': data.typeColor } as React.CSSProperties}
-      onClick={handleClick}
+      className={`${styles.rCluster} ${data.isDimmed ? styles.rNodeDimmed : ''}`}
+      style={{ '--n-color': color, '--n-text': textColor } as React.CSSProperties}
+      onClick={() => data.onToggle?.(data.clusterId)}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
     >
-      <Handle id="left" type="target" position={Position.Left} className={styles.handle} isConnectable={false} />
-      <Handle id="right" type="source" position={Position.Right} className={styles.handle} isConnectable={false} />
-      <Handle id="top" type="target" position={Position.Top} className={styles.handle} isConnectable={false} />
-      <Handle id="bottom" type="source" position={Position.Bottom} className={styles.handle} isConnectable={false} />
+      <Handle id="left" type="target" position={Position.Left} className={styles.rHandle} isConnectable={false} />
+      <Handle id="right" type="source" position={Position.Right} className={styles.rHandle} isConnectable={false} />
 
-      <div className={styles.clusterRings}>
-        {[0.15, 0.35, 0.6].map((op, i) => (
-          <div key={i} className={styles.clusterRing} style={{ borderColor: data.typeColor, opacity: op, transform: `scale(${1 + i * 0.12})` }} />
-        ))}
-      </div>
-
-      <div className={styles.clusterCenter}>
-        <span className={styles.clusterIcon}>{data.typeIcon}</span>
-        <span className={styles.clusterCount}>{data.entityCount}</span>
-      </div>
-
-      <div className={styles.labelWrap}>
-        <div className={styles.label}>{data.typeName}</div>
-        <div className={styles.typeName}>{data.entityCount} entities</div>
-      </div>
+      <span className={styles.rIcon}>{data.typeIcon}</span>
+      <span className={styles.rLabel}>{data.typeName}</span>
+      <span className={styles.rClusterCount}>({data.entityCount})</span>
 
       {isHovered && (
-        <div className={styles.tooltip}>
-          <div className={styles.tooltipHeader}>
-            <span className={styles.tooltipIcon} style={{ background: data.typeColor }}>{data.typeIcon}</span>
+        <div className={styles.rTooltip}>
+          <div className={styles.rTooltipHead}>
+            <span className={styles.rTooltipDot} style={{ background: color }} />
             <div>
-              <div className={styles.tooltipName}>{data.typeName} Cluster</div>
-              <div className={styles.tooltipType}>{data.entityCount} entities · {data.totalConnections} links</div>
+              <div className={styles.rTooltipName}>{data.typeName} Cluster</div>
+              <div className={styles.rTooltipType}>{data.entityCount} entities · {data.totalConnections} external links</div>
             </div>
           </div>
-          <div className={styles.tooltipMeta}>
-            <span>Click to {data.isExpanded ? 'collapse' : 'expand'}</span>
-          </div>
+          <div className={styles.rTooltipMeta}><span>Click to expand</span></div>
         </div>
       )}
     </div>

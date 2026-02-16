@@ -13,8 +13,8 @@ import {
   checkAndMarkProcessed,
   generateMetaIdempotencyKey,
 } from '@/lib/queues/idempotency';
-import { supabase } from '@/lib/token-db';
-import { cleanHtmlForLLM } from '@/lib/utils/llm-cleaner';
+import { supabase } from '@/lib/logger/token-db';
+import { cleanContentForLLM } from '@/lib/workers/utils/content-cleaner';
 import {
   recordWebhookProcessed,
   recordWebhookFailure,
@@ -54,7 +54,7 @@ interface MetaWebhookData {
  * Genera un contexto Markdown para el LLM
  */
 function generateMetaMarkdown(source: 'FEED' | 'COMMENT' | 'MESSENGER', content: string, pageId: string, extra?: Record<string, any>): string {
-  const cleanContent = cleanHtmlForLLM(content);
+  const cleanContent = cleanContentForLLM(content);
   let markdown = `### Evento Meta (${source})
 - **Page ID:** ${pageId}
 - **Contenido:** ${cleanContent}

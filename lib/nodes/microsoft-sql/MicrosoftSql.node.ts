@@ -3,7 +3,7 @@
 import type {
   INodeTypeDescription,
   INodeProperties,
-} from '@/lib/ai/tools/n8n/types';
+} from '@/lib/canvas/types/index';
 
 const operationOptions: INodeProperties = {
   displayName: 'Operation',

@@ -1,7 +1,7 @@
 // lib/nodes/git/Git.node.ts
 // Nodo Git - Control de repositorios Git locales
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // 🔥 Importar icono
 import gitIcon from './git.svg';

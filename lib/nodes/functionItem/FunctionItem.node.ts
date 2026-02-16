@@ -2,7 +2,7 @@
 // Function Item Node - Run custom JavaScript code per item (legacy, replaced by Code node)
 // Based on n8n-nodes-base.functionItem
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const functionItemNode: INodeTypeDescription = {
   displayName: 'Function Item',

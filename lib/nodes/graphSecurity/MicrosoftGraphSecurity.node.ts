@@ -1,6 +1,6 @@
 // lib/nodes/graphSecurity/MicrosoftGraphSecurity.node.ts
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const microsoftGraphSecurityNode: INodeTypeDescription = {
   displayName: 'Microsoft Graph Security',

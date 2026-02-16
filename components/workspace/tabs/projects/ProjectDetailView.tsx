@@ -1,0 +1,813 @@
+// components/workspace/tabs/projects/ProjectDetailView.tsx
+/**
+ * Project Detail View — Full Palantir Foundry Compass
+ *
+ * All sidebar sections are functional:
+ *   Cover page    → editable project description + documentation
+ *   Files         → pinned banner + file table + drag/drop upload
+ *   Autosaved     → auto-saved resources list
+ *   References    → overview of file + external refs
+ *   File refs     → file references list
+ *   External refs → external links list
+ *   Trash         → trashed files with restore + permanent delete
+ */
+
+'use client';
+
+import React, { useState, useCallback, useEffect, useRef } from 'react';
+import { toast } from 'sonner';
+import { useWorkspace } from '../../WorkspaceShell';
+import styles from './projects.module.css';
+import NewDropdown from './NewDropdown';
+import type { NewItemAction } from './NewDropdown';
+
+// ============================================================================
+// TYPES
+// ============================================================================
+
+export interface Project {
+  id: string;
+  user_id: string;
+  name: string;
+  description: string;
+  documentation: string;
+  starred: boolean;
+  role: string;
+  portfolio: string;
+  space: string;
+  tags: string[];
+  metadata: Record<string, any>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectFile {
+  id: string;
+  project_id: string;
+  user_id: string;
+  parent_id: string | null;
+  name: string;
+  type: 'folder' | 'file' | 'dataset' | 'link' | 'notebook';
+  size_bytes: number;
+  tags: string[];
+  url: string;
+  source_id: string;
+  pinned: boolean;
+  is_autosaved: boolean;
+  ref_type: string | null;
+  metadata: Record<string, any>;
+  trash_status: string;
+  trashed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+type SidebarSection = 'cover' | 'files' | 'autosaved' | 'references' | 'file-refs' | 'ext-refs' | 'trash';
+
+interface ProjectDetailViewProps {
+  project: Project;
+  userId: string;
+  onBack: () => void;
+  onRefresh: () => void;
+}
+
+// ============================================================================
+// HELPERS
+// ============================================================================
+
+function formatDate(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-US', {
+    weekday: 'short', month: 'short', day: 'numeric',
+    year: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
+}
+
+function formatDateShort(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function FileTypeIcon({ type }: { type: string }) {
+  switch (type) {
+    case 'folder':
+      return <svg className={`${styles.pdFileIcon} ${styles.pdFolderIcon}`} viewBox="0 0 18 18" fill="currentColor"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>;
+    case 'dataset':
+      return <svg className={`${styles.pdFileIcon} ${styles.pdDatasetIcon}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="3" width="14" height="12" rx="2" /><path d="M2 7h14M2 11h14M7 3v12" /></svg>;
+    case 'link':
+      return <svg className={`${styles.pdFileIcon} ${styles.pdLinkIcon}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M7.5 10.5a3 3 0 004.24 0l2.12-2.12a3 3 0 00-4.24-4.24l-1.06 1.06" /><path d="M10.5 7.5a3 3 0 00-4.24 0L4.14 9.62a3 3 0 004.24 4.24l1.06-1.06" /></svg>;
+    default:
+      return <svg className={`${styles.pdFileIcon} ${styles.pdFileIcon2}`} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="2" width="12" height="14" rx="1.5" /><path d="M6 6h6M6 9h6M6 12h3" /></svg>;
+  }
+}
+
+function SidebarIcon({ type }: { type: string }) {
+  const cls = styles.pdSidebarIcon;
+  switch (type) {
+    case 'cover': return <svg className={cls} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><rect x="2" y="2" width="12" height="12" rx="2" /><path d="M5 5h6M5 8h4" /></svg>;
+    case 'files': return <svg className={cls} viewBox="0 0 16 16" fill="currentColor"><path d="M2 3.5A1.5 1.5 0 013.5 2H6l1.5 1.5H12.5A1.5 1.5 0 0114 5v7.5A1.5 1.5 0 0112.5 14h-9A1.5 1.5 0 012 12.5V3.5z" /></svg>;
+    case 'auto': return <svg className={cls} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="8" cy="8" r="6" /><path d="M8 5v3l2 1.5" /></svg>;
+    case 'refs': return <svg className={cls} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="6" cy="6" r="3" /><circle cx="10" cy="10" r="3" /><circle cx="11" cy="5" r="2" /></svg>;
+    case 'trash': return <svg className={cls} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M3 4h10M5 4V3a1 1 0 011-1h4a1 1 0 011 1v1M6 7v4M8 7v4M10 7v4" /><path d="M4 4l.8 9a1 1 0 001 .9h4.4a1 1 0 001-.9L12 4" /></svg>;
+    case 'usage': return <svg className={cls} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="8" cy="8" r="6" /><path d="M8 4v4h3" /></svg>;
+    case 'graph': return <svg className={cls} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="4" cy="8" r="2" /><circle cx="12" cy="4" r="2" /><circle cx="12" cy="12" r="2" /><path d="M6 8l4-3M6 8l4 3" /></svg>;
+    default: return null;
+  }
+}
+
+// ============================================================================
+// COMPONENT
+// ============================================================================
+
+export default function ProjectDetailView({
+  project, userId, onBack, onRefresh,
+}: ProjectDetailViewProps) {
+  const { trackRecent } = useWorkspace();
+  const [sidebarSection, setSidebarSection] = useState<SidebarSection>('files');
+  const [files, setFiles] = useState<ProjectFile[]>([]);
+  const [pinnedFiles, setPinnedFiles] = useState<ProjectFile[]>([]);
+  const [totalFiles, setTotalFiles] = useState(0);
+  const [pinnedCount, setPinnedCount] = useState(0);
+  const [trashedCount, setTrashedCount] = useState(0);
+  const [isLoading, setIsLoading] = useState(true);
+  const [showNewDropdown, setShowNewDropdown] = useState(false);
+  const [showOverview, setShowOverview] = useState(true);
+  const [folderStack, setFolderStack] = useState<Array<{ id: string; name: string }>>([]);
+  const [sortCol, setSortCol] = useState<'name' | 'updated_at'>('name');
+  const [sortAsc, setSortAsc] = useState(true);
+
+  // Upload state
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number } | null>(null);
+  const dragCounter = useRef(0);
+
+  // Section-specific state
+  const [sectionFiles, setSectionFiles] = useState<ProjectFile[]>([]);
+  const [sectionLoading, setSectionLoading] = useState(false);
+
+  // Cover page edit state
+  const [editingDoc, setEditingDoc] = useState(false);
+  const [docText, setDocText] = useState(project.documentation || '');
+
+  const currentParentId = folderStack.length > 0 ? folderStack[folderStack.length - 1].id : null;
+
+  // ── Fetch files for current view ──
+  const fetchFiles = useCallback(async (parentId: string | null = null) => {
+    setIsLoading(true);
+    try {
+      let url = `/api/projects?userId=${userId}&projectId=${project.id}`;
+      if (parentId) url += `&parentId=${parentId}`;
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error('Failed');
+      const data = await resp.json();
+      setFiles(data.files || []);
+      setTotalFiles(data.totalFiles || 0);
+      setPinnedCount(data.pinnedCount || 0);
+      setTrashedCount(data.trashedCount || 0);
+    } catch (err) {
+      console.error('[ProjectDetail] Load error:', err);
+      setFiles([]);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [userId, project.id]);
+
+  // ── Fetch pinned files ──
+  const fetchPinned = useCallback(async () => {
+    try {
+      const resp = await fetch(`/api/projects?userId=${userId}&projectId=${project.id}&filter=pinned`);
+      if (!resp.ok) return;
+      const data = await resp.json();
+      setPinnedFiles(data.files || []);
+    } catch {}
+  }, [userId, project.id]);
+
+  // ── Fetch section data ──
+  const fetchSection = useCallback(async (filter: string) => {
+    setSectionLoading(true);
+    try {
+      const resp = await fetch(`/api/projects?userId=${userId}&projectId=${project.id}&filter=${filter}`);
+      if (!resp.ok) { setSectionFiles([]); return; }
+      const data = await resp.json();
+      setSectionFiles(data.files || []);
+      if (data.trashedCount !== undefined) setTrashedCount(data.trashedCount);
+    } catch {
+      setSectionFiles([]);
+    } finally {
+      setSectionLoading(false);
+    }
+  }, [userId, project.id]);
+
+  useEffect(() => {
+    fetchFiles(currentParentId);
+    fetchPinned();
+  }, [fetchFiles, fetchPinned, currentParentId]);
+
+  // Load section data when sidebar changes
+  useEffect(() => {
+    switch (sidebarSection) {
+      case 'trash': fetchSection('trashed'); break;
+      case 'autosaved': fetchSection('autosaved'); break;
+      case 'file-refs': fetchSection('file_ref'); break;
+      case 'ext-refs': fetchSection('ext_ref'); break;
+      case 'references': fetchSection('file_ref'); break; // Shows overview
+    }
+  }, [sidebarSection, fetchSection]);
+
+  // ── Create file/folder ──
+  const handleNewAction = useCallback(async (action: NewItemAction) => {
+    if (action.type === 'upload') { fileInputRef.current?.click(); return; }
+
+    let name = '';
+    if (action.type === 'folder') name = prompt('Folder name:') || '';
+    else if (action.type === 'link') {
+      name = prompt('Link name:') || '';
+      if (!name) return;
+      const url = prompt('URL:') || '';
+      if (!url) return;
+      action.url = url; action.name = name;
+    } else if (action.type === 'dataset') name = prompt('Dataset name:') || '';
+    else if (action.type === 'notebook') name = prompt('Notebook name:') || '';
+
+    if (!name?.trim()) return;
+    try {
+      const resp = await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId, projectId: project.id, parentId: currentParentId,
+          name: name.trim(), fileType: action.type, url: action.url || '',
+        }),
+      });
+      if (!resp.ok) throw new Error('Failed');
+      toast.success(`${action.type.charAt(0).toUpperCase() + action.type.slice(1)} created`);
+      fetchFiles(currentParentId);
+    } catch { toast.error('Failed to create resource'); }
+  }, [userId, project.id, currentParentId, fetchFiles]);
+
+  // ── Navigation ──
+  const handleOpenFolder = useCallback((file: ProjectFile) => {
+    if (file.type === 'folder') {
+      setFolderStack(prev => {
+        const next = [...prev, { id: file.id, name: file.name }];
+        const pathParts = ['Files', project.name, ...next.map(f => f.name)];
+        trackRecent({
+          key: `folder:${file.id}`,
+          iconType: 'folder',
+          label: file.name,
+          path: pathParts.join(' > '),
+          color: '#E8A838',
+          nav: { viewType: 'files', viewLabel: 'Files', deepState: { projectId: project.id, folderId: file.id, folderStack: next } },
+        });
+        return next;
+      });
+    }
+  }, [project.name, project.id, trackRecent]);
+
+  const handleBreadcrumbClick = useCallback((index: number) => {
+    if (index < 0) setFolderStack([]);
+    else setFolderStack(prev => prev.slice(0, index + 1));
+  }, []);
+
+  // ── Toggle star ──
+  const handleToggleStar = useCallback(async () => {
+    try {
+      await fetch('/api/projects', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, id: project.id, type: 'project', updates: { starred: !project.starred } }),
+      });
+      onRefresh();
+    } catch {}
+  }, [userId, project.id, project.starred, onRefresh]);
+
+  // ── Toggle pin ──
+  const handleTogglePin = useCallback(async (fileId: string, currentPinned: boolean) => {
+    try {
+      await fetch('/api/projects', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, id: fileId, type: 'file', updates: { pinned: !currentPinned } }),
+      });
+      fetchFiles(currentParentId);
+      fetchPinned();
+      toast.success(currentPinned ? 'Unpinned' : 'Pinned');
+    } catch { toast.error('Failed'); }
+  }, [userId, fetchFiles, fetchPinned, currentParentId]);
+
+  // ── Delete file (trash) ──
+  const handleDeleteFile = useCallback(async (fileId: string) => {
+    if (!confirm('Move to trash?')) return;
+    try {
+      await fetch(`/api/projects?userId=${userId}&id=${fileId}&type=file`, { method: 'DELETE' });
+      fetchFiles(currentParentId);
+      fetchPinned();
+      toast.success('Moved to trash');
+    } catch { toast.error('Failed'); }
+  }, [userId, fetchFiles, fetchPinned, currentParentId]);
+
+  // ── Restore from trash ──
+  const handleRestore = useCallback(async (fileId: string) => {
+    try {
+      await fetch('/api/projects', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, id: fileId, type: 'file', updates: { trash_status: 'active' } }),
+      });
+      fetchSection('trashed');
+      fetchFiles(currentParentId);
+      toast.success('Restored');
+    } catch { toast.error('Failed to restore'); }
+  }, [userId, fetchSection, fetchFiles, currentParentId]);
+
+  // ── Permanent delete ──
+  const handlePermanentDelete = useCallback(async (fileId: string) => {
+    if (!confirm('Permanently delete? This cannot be undone.')) return;
+    try {
+      await fetch(`/api/projects?userId=${userId}&id=${fileId}&type=file&permanent=true`, { method: 'DELETE' });
+      fetchSection('trashed');
+      toast.success('Permanently deleted');
+    } catch { toast.error('Failed'); }
+  }, [userId, fetchSection]);
+
+  // ── Save documentation ──
+  const handleSaveDoc = useCallback(async () => {
+    try {
+      await fetch('/api/projects', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, id: project.id, type: 'project', updates: { documentation: docText } }),
+      });
+      onRefresh();
+      setEditingDoc(false);
+      toast.success('Documentation saved');
+    } catch { toast.error('Failed to save'); }
+  }, [userId, project.id, docText, onRefresh]);
+
+  // ── Sort ──
+  const sortedFiles = [...files].sort((a, b) => {
+    if (a.type === 'folder' && b.type !== 'folder') return -1;
+    if (a.type !== 'folder' && b.type === 'folder') return 1;
+    const cmp = sortCol === 'name' ? a.name.localeCompare(b.name) : new Date(a.updated_at).getTime() - new Date(b.updated_at).getTime();
+    return sortAsc ? cmp : -cmp;
+  });
+
+  const handleSort = (col: 'name' | 'updated_at') => {
+    if (sortCol === col) setSortAsc(!sortAsc);
+    else { setSortCol(col); setSortAsc(true); }
+  };
+
+  // ── Upload ──
+  const uploadFiles = useCallback(async (fileList: FileList | File[]) => {
+    const arr = Array.from(fileList);
+    if (!arr.length) return;
+    setUploadProgress({ current: 0, total: arr.length });
+    for (let i = 0; i < arr.length; i++) {
+      try {
+        const fd = new FormData();
+        fd.append('userId', userId); fd.append('projectId', project.id);
+        if (currentParentId) fd.append('parentId', currentParentId);
+        fd.append('file', arr[i]);
+        const resp = await fetch('/api/projects/upload', { method: 'POST', body: fd });
+        if (!resp.ok) throw new Error('Upload failed');
+        setUploadProgress({ current: i + 1, total: arr.length });
+      } catch { toast.error(`Error uploading ${arr[i].name}`); }
+    }
+    setUploadProgress(null);
+    toast.success(`${arr.length} file${arr.length > 1 ? 's' : ''} uploaded`);
+    fetchFiles(currentParentId);
+  }, [userId, project.id, currentParentId, fetchFiles]);
+
+  const handleFileInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files) uploadFiles(e.target.files);
+    e.target.value = '';
+  }, [uploadFiles]);
+
+  const handleDragEnter = useCallback((e: React.DragEvent) => { e.preventDefault(); e.stopPropagation(); dragCounter.current++; if (e.dataTransfer.types.includes('Files')) setIsDragging(true); }, []);
+  const handleDragLeave = useCallback((e: React.DragEvent) => { e.preventDefault(); e.stopPropagation(); dragCounter.current--; if (dragCounter.current === 0) setIsDragging(false); }, []);
+  const handleDragOver = useCallback((e: React.DragEvent) => { e.preventDefault(); e.stopPropagation(); }, []);
+  const handleDrop = useCallback((e: React.DragEvent) => { e.preventDefault(); e.stopPropagation(); dragCounter.current = 0; setIsDragging(false); if (e.dataTransfer.files?.length) uploadFiles(e.dataTransfer.files); }, [uploadFiles]);
+
+  const rid = project.id.substring(0, 20);
+
+  // ============================================================================
+  // RENDER
+  // ============================================================================
+
+  return (
+    <div className={styles.pdContainer}>
+      {/* ── Breadcrumb ── */}
+      <div className={styles.pdBreadcrumb}>
+        <svg className={styles.pdBreadcrumbIcon} viewBox="0 0 18 18" fill="currentColor" onClick={onBack}>
+          <path d="M3 7.5L9 2l6 5.5V16a1 1 0 01-1 1H4a1 1 0 01-1-1V7.5z" />
+        </svg>
+        <span className={styles.pdBreadcrumbSep}>›</span>
+        <span className={styles.pdBreadcrumbLink} onClick={onBack}>{project.space || 'Default'}</span>
+        <span className={styles.pdBreadcrumbSep}>›</span>
+
+        {folderStack.length === 0 ? (
+          <span className={styles.pdBreadcrumbCurrent}>
+            {project.name}
+            {project.starred ? (
+              <svg className={styles.pdBreadcrumbStar} viewBox="0 0 16 16" fill="currentColor" onClick={handleToggleStar}>
+                <path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" />
+              </svg>
+            ) : (
+              <svg className={styles.pdBreadcrumbStarEmpty} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" onClick={handleToggleStar}>
+                <path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" />
+              </svg>
+            )}
+          </span>
+        ) : (
+          <>
+            <span className={styles.pdBreadcrumbLink} onClick={() => handleBreadcrumbClick(-1)}>{project.name}</span>
+            {folderStack.map((f, i) => (
+              <React.Fragment key={f.id}>
+                <span className={styles.pdBreadcrumbSep}>›</span>
+                {i === folderStack.length - 1
+                  ? <span className={styles.pdBreadcrumbCurrent}>{f.name}</span>
+                  : <span className={styles.pdBreadcrumbLink} onClick={() => handleBreadcrumbClick(i)}>{f.name}</span>
+                }
+              </React.Fragment>
+            ))}
+          </>
+        )}
+      </div>
+
+      {project.description && <div className={styles.pdSubtitle}>{project.description}</div>}
+
+      {/* ── Body ── */}
+      <div className={styles.pdBody}>
+        {/* ── Left sidebar ── */}
+        <nav className={styles.pdSidebar}>
+          <div style={{ padding: '4px 12px 6px', fontSize: 11, fontWeight: 700, color: 'var(--ws-text-tertiary)', letterSpacing: '.4px', textTransform: 'uppercase' }}>Preview</div>
+          <SidebarBtn id="cover" icon="cover" label="Cover page" current={sidebarSection} onClick={setSidebarSection} badge="1" />
+
+          <div style={{ padding: '10px 12px 6px', fontSize: 11, fontWeight: 700, color: 'var(--ws-text-tertiary)', letterSpacing: '.4px', textTransform: 'uppercase' }}>Project</div>
+          <SidebarBtn id="files" icon="files" label="Files" current={sidebarSection} onClick={setSidebarSection} badge={String(totalFiles)} />
+          <SidebarBtn id="autosaved" icon="auto" label="Autosaved" current={sidebarSection} onClick={setSidebarSection} />
+
+          <div className={styles.pdSidebarDivider} />
+          <SidebarBtn id="references" icon="refs" label="References" current={sidebarSection} onClick={setSidebarSection} info />
+          <button className={`${styles.pdSidebarItem} ${styles.pdSidebarSubItem} ${sidebarSection === 'file-refs' ? styles.pdSidebarItemActive : ''}`} onClick={() => setSidebarSection('file-refs')}>File references</button>
+          <button className={`${styles.pdSidebarItem} ${styles.pdSidebarSubItem} ${sidebarSection === 'ext-refs' ? styles.pdSidebarItemActive : ''}`} onClick={() => setSidebarSection('ext-refs')}>External references</button>
+
+          <div className={styles.pdSidebarDivider} />
+          <SidebarBtn id="trash" icon="trash" label="Trash" current={sidebarSection} onClick={setSidebarSection} badge={trashedCount > 0 ? String(trashedCount) : undefined} />
+
+          <div className={styles.pdSidebarDivider} />
+          <button className={styles.pdSidebarItem}>
+            <SidebarIcon type="usage" /> Project usage
+            <svg className={styles.pdSidebarExtIcon} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M1 9L9 1M9 1H3M9 1v6" /></svg>
+          </button>
+          <button className={styles.pdSidebarItem}>
+            <SidebarIcon type="graph" /> Access graph
+            <svg className={styles.pdSidebarExtIcon} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M1 9L9 1M9 1H3M9 1v6" /></svg>
+          </button>
+        </nav>
+
+        {/* ── Main content ── */}
+        <div
+          className={`${styles.pdMain} ${styles.dropZone} ${isDragging ? styles.dropZoneActive : ''}`}
+          onDragEnter={handleDragEnter} onDragLeave={handleDragLeave}
+          onDragOver={handleDragOver} onDrop={handleDrop}
+        >
+          <input ref={fileInputRef} type="file" multiple style={{ display: 'none' }} onChange={handleFileInputChange} />
+
+          {isDragging && (
+            <div className={styles.dropOverlay}>
+              <svg className={styles.dropOverlayIcon} viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M24 32V16m0 0l-6 6m6-6l6 6" /><rect x="6" y="8" width="36" height="32" rx="3" /></svg>
+              <span className={styles.dropOverlayText}>Drop files here</span>
+              <span className={styles.dropOverlayHint}>They&apos;ll be uploaded to the current folder</span>
+            </div>
+          )}
+
+          {uploadProgress && (
+            <div className={styles.uploadProgress}>
+              <span>Uploading {uploadProgress.current}/{uploadProgress.total}…</span>
+              <div className={styles.uploadProgressBar}><div className={styles.uploadProgressFill} style={{ width: `${(uploadProgress.current / uploadProgress.total) * 100}%` }} /></div>
+            </div>
+          )}
+
+          {/* ══ SECTION: COVER PAGE ══ */}
+          {sidebarSection === 'cover' && (
+            <>
+              <div className={styles.pdMainToolbar}>
+                <h2 className={styles.pdMainTitle}>Cover page</h2>
+              </div>
+              <div className={styles.pdFilesScroll} style={{ padding: 24 }}>
+                <div style={{ maxWidth: 680 }}>
+                  <h3 style={{ fontSize: 18, fontWeight: 600, color: 'var(--ws-text)', margin: '0 0 8px' }}>{project.name}</h3>
+                  <p style={{ fontSize: 14, color: 'var(--ws-text-secondary)', marginBottom: 20 }}>{project.description || 'No description provided.'}</p>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                    <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)' }}>Documentation</span>
+                    {!editingDoc && (
+                      <button className={styles.pdActionsBtn} onClick={() => { setDocText(project.documentation || ''); setEditingDoc(true); }}>Edit</button>
+                    )}
+                  </div>
+                  {editingDoc ? (
+                    <div>
+                      <textarea
+                        value={docText} onChange={e => setDocText(e.target.value)}
+                        style={{ width: '100%', minHeight: 200, padding: 12, border: '1px solid var(--ws-border)', borderRadius: 4, fontSize: 14, fontFamily: 'inherit', background: 'var(--ws-input-bg)', color: 'var(--ws-text)', resize: 'vertical' }}
+                        placeholder="Write documentation for this project…"
+                      />
+                      <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                        <button className={styles.modalCreateBtn} onClick={handleSaveDoc}>Save</button>
+                        <button className={styles.modalCancelBtn} onClick={() => setEditingDoc(false)}>Cancel</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ padding: 16, background: 'var(--ws-bg-subtle)', borderRadius: 4, fontSize: 14, color: 'var(--ws-text-secondary)', whiteSpace: 'pre-wrap', minHeight: 80, lineHeight: 1.6 }}>
+                      {project.documentation || 'No documentation yet. Click Edit to add documentation.'}
+                    </div>
+                  )}
+
+                  <div style={{ marginTop: 28, display: 'flex', gap: 24 }}>
+                    <div><span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text-secondary)' }}>Files</span><br /><span style={{ fontSize: 20, fontWeight: 600, color: 'var(--ws-text)' }}>{totalFiles}</span></div>
+                    <div><span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text-secondary)' }}>Pinned</span><br /><span style={{ fontSize: 20, fontWeight: 600, color: 'var(--ws-text)' }}>{pinnedCount}</span></div>
+                    <div><span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text-secondary)' }}>Created</span><br /><span style={{ fontSize: 14, color: 'var(--ws-text)' }}>{formatDateShort(project.created_at)}</span></div>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* ══ SECTION: FILES (with pinned banner) ══ */}
+          {sidebarSection === 'files' && (
+            <>
+              {/* Pinned banner */}
+              {pinnedFiles.length > 0 && !currentParentId && (
+                <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--ws-border-subtle)', background: 'var(--ws-bg-subtle)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="#f5c518"><path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" /></svg>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ws-text)' }}>Pinned</span>
+                    <span style={{ fontSize: 12, color: 'var(--ws-text-tertiary)' }}>The most important files in this project</span>
+                    <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--ws-text-tertiary)' }}>{pinnedFiles.length} item{pinnedFiles.length !== 1 ? 's' : ''}</span>
+                  </div>
+                  {pinnedFiles.map(f => (
+                    <div key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0', fontSize: 13, color: 'var(--ws-text)', cursor: 'pointer' }}
+                      onClick={() => f.type === 'folder' ? handleOpenFolder(f) : null}>
+                      <FileTypeIcon type={f.type} />
+                      <span style={{ fontWeight: 500 }}>{f.name}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className={styles.pdMainToolbar}>
+                <h2 className={styles.pdMainTitle}>Files</h2>
+                <button className={styles.pdActionsBtn} onClick={() => fileInputRef.current?.click()}>
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M8 12V4m0 0L5 7m3-3l3 3" /><path d="M2 11v2a1 1 0 001 1h10a1 1 0 001-1v-2" /></svg>
+                  Upload
+                </button>
+                <button className={styles.pdActionsBtn}>Actions <svg width="10" height="6" viewBox="0 0 10 6" fill="currentColor"><path d="M0 0l5 6 5-6z" /></svg></button>
+                <div style={{ position: 'relative' }}>
+                  <button className={styles.pdNewBtn} onClick={() => setShowNewDropdown(!showNewDropdown)}>+ New <span className={styles.pdNewBtnCaret} /></button>
+                  {showNewDropdown && <NewDropdown onAction={handleNewAction} onClose={() => setShowNewDropdown(false)} />}
+                </div>
+              </div>
+
+              <div className={styles.pdFilesScroll}>
+                {isLoading ? (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 60, gap: 10, color: 'var(--ws-text-secondary)' }}><div className={styles.spinner} /> Loading…</div>
+                ) : sortedFiles.length === 0 ? (
+                  <div className={styles.pdFilesEmpty}>
+                    <svg className={styles.pdFilesEmptyIcon} viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="6" y="8" width="36" height="32" rx="3" /><path d="M6 16h36M16 8v8" /></svg>
+                    <div>This {currentParentId ? 'folder' : 'project'} is empty</div>
+                    <div style={{ fontSize: 13, marginTop: 4 }}>
+                      Click <strong>+ New</strong> to add resources, or{' '}
+                      <span style={{ color: '#2d72d2', cursor: 'pointer', fontWeight: 500 }} onClick={() => fileInputRef.current?.click()}>upload files</span>.
+                    </div>
+                  </div>
+                ) : (
+                  <table className={styles.pdFilesTable}>
+                    <thead><tr>
+                      <th onClick={() => handleSort('name')}>Name {sortCol === 'name' && <span className={styles.pdSortArrow}>{sortAsc ? '▲' : '▼'}</span>}</th>
+                      <th onClick={() => handleSort('updated_at')}>Last updated {sortCol === 'updated_at' && <span className={styles.pdSortArrow}>{sortAsc ? '▲' : '▼'}</span>}</th>
+                      <th>Tags</th>
+                      <th style={{ width: 40 }}></th>
+                    </tr></thead>
+                    <tbody>
+                      {sortedFiles.map(file => (
+                        <tr key={file.id} onClick={() => file.type === 'folder' ? handleOpenFolder(file) : null}>
+                          <td><div className={styles.pdFileName}><FileTypeIcon type={file.type} />{file.name}{file.pinned && <svg width="12" height="12" viewBox="0 0 16 16" fill="#f5c518" style={{ marginLeft: 4, flexShrink: 0 }}><path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" /></svg>}</div></td>
+                          <td>{formatDate(file.updated_at)}</td>
+                          <td>{file.tags.length > 0 ? file.tags.join(', ') : <span style={{ color: 'var(--ws-text-quaternary)' }}>—</span>}</td>
+                          <td onClick={e => e.stopPropagation()}>
+                            <div style={{ display: 'flex', gap: 4 }}>
+                              <button title={file.pinned ? 'Unpin' : 'Pin'} onClick={() => handleTogglePin(file.id, file.pinned)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2, color: file.pinned ? '#f5c518' : 'var(--ws-text-quaternary)', fontSize: 11 }}>★</button>
+                              <button title="Delete" onClick={() => handleDeleteFile(file.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2, color: 'var(--ws-text-quaternary)', fontSize: 11 }}>✕</button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* ══ SECTION: AUTOSAVED ══ */}
+          {sidebarSection === 'autosaved' && (
+            <>
+              <div className={styles.pdMainToolbar}><h2 className={styles.pdMainTitle}>Autosaved</h2></div>
+              <div className={styles.pdFilesScroll}>
+                {sectionLoading ? (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 60, gap: 10, color: 'var(--ws-text-secondary)' }}><div className={styles.spinner} /> Loading…</div>
+                ) : sectionFiles.length === 0 ? (
+                  <div className={styles.pdFilesEmpty}>
+                    <SidebarIcon type="auto" />
+                    <div style={{ marginTop: 8 }}>No autosaved resources</div>
+                    <div style={{ fontSize: 13, marginTop: 4, color: 'var(--ws-text-tertiary)' }}>Resources created within the project that are automatically saved without a designated location will appear here.</div>
+                  </div>
+                ) : (
+                  <table className={styles.pdFilesTable}>
+                    <thead><tr><th>Name</th><th>Last updated</th><th>Type</th></tr></thead>
+                    <tbody>
+                      {sectionFiles.map(f => (
+                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td>{f.type}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* ══ SECTION: REFERENCES (overview) ══ */}
+          {sidebarSection === 'references' && (
+            <>
+              <div className={styles.pdMainToolbar}><h2 className={styles.pdMainTitle}>References</h2></div>
+              <div className={styles.pdFilesScroll} style={{ padding: 24 }}>
+                <p style={{ fontSize: 14, color: 'var(--ws-text-secondary)', marginBottom: 20 }}>
+                  References are files that flow into this project from other sources. They help track data lineage and dependencies.
+                </p>
+                <div style={{ display: 'flex', gap: 16 }}>
+                  <div onClick={() => setSidebarSection('file-refs')} style={{ flex: 1, padding: 20, background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border)', borderRadius: 6, cursor: 'pointer' }}>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)', marginBottom: 4 }}>File references</div>
+                    <div style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Files that flow into this project</div>
+                  </div>
+                  <div onClick={() => setSidebarSection('ext-refs')} style={{ flex: 1, padding: 20, background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border)', borderRadius: 6, cursor: 'pointer' }}>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)', marginBottom: 4 }}>External references</div>
+                    <div style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>External URLs and resources</div>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* ══ SECTION: FILE REFS ══ */}
+          {sidebarSection === 'file-refs' && (
+            <>
+              <div className={styles.pdMainToolbar}><h2 className={styles.pdMainTitle}>File references</h2></div>
+              <div className={styles.pdFilesScroll}>
+                {sectionLoading ? (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 60, gap: 10, color: 'var(--ws-text-secondary)' }}><div className={styles.spinner} /> Loading…</div>
+                ) : sectionFiles.length === 0 ? (
+                  <div className={styles.pdFilesEmpty}>
+                    <SidebarIcon type="refs" />
+                    <div style={{ marginTop: 8 }}>No file references</div>
+                    <div style={{ fontSize: 13, marginTop: 4, color: 'var(--ws-text-tertiary)' }}>Files that flow into this project from other locations will appear here.</div>
+                  </div>
+                ) : (
+                  <table className={styles.pdFilesTable}>
+                    <thead><tr><th>Name</th><th>Last updated</th><th>Source</th></tr></thead>
+                    <tbody>
+                      {sectionFiles.map(f => (
+                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td style={{ color: 'var(--ws-text-tertiary)' }}>{f.source_id || '—'}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* ══ SECTION: EXTERNAL REFS ══ */}
+          {sidebarSection === 'ext-refs' && (
+            <>
+              <div className={styles.pdMainToolbar}><h2 className={styles.pdMainTitle}>External references</h2></div>
+              <div className={styles.pdFilesScroll}>
+                {sectionLoading ? (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 60, gap: 10, color: 'var(--ws-text-secondary)' }}><div className={styles.spinner} /> Loading…</div>
+                ) : sectionFiles.length === 0 ? (
+                  <div className={styles.pdFilesEmpty}>
+                    <SidebarIcon type="refs" />
+                    <div style={{ marginTop: 8 }}>No external references</div>
+                    <div style={{ fontSize: 13, marginTop: 4, color: 'var(--ws-text-tertiary)' }}>External links and resources added to this project will appear here.</div>
+                  </div>
+                ) : (
+                  <table className={styles.pdFilesTable}>
+                    <thead><tr><th>Name</th><th>URL</th><th>Added</th></tr></thead>
+                    <tbody>
+                      {sectionFiles.map(f => (
+                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type="link" />{f.name}</div></td><td><a href={f.url} target="_blank" rel="noreferrer" style={{ color: '#2d72d2' }}>{f.url || '—'}</a></td><td>{formatDateShort(f.created_at)}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* ══ SECTION: TRASH ══ */}
+          {sidebarSection === 'trash' && (
+            <>
+              <div className={styles.pdMainToolbar}><h2 className={styles.pdMainTitle}>Trash</h2></div>
+              <div className={styles.pdFilesScroll}>
+                {sectionLoading ? (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 60, gap: 10, color: 'var(--ws-text-secondary)' }}><div className={styles.spinner} /> Loading…</div>
+                ) : sectionFiles.length === 0 ? (
+                  <div className={styles.pdFilesEmpty}>
+                    <SidebarIcon type="trash" />
+                    <div style={{ marginTop: 8 }}>Trash is empty</div>
+                    <div style={{ fontSize: 13, marginTop: 4, color: 'var(--ws-text-tertiary)' }}>Deleted resources will appear here and can be recovered or permanently removed.</div>
+                  </div>
+                ) : (
+                  <table className={styles.pdFilesTable}>
+                    <thead><tr><th>Name</th><th>Type</th><th>Deleted</th><th style={{ width: 160 }}>Actions</th></tr></thead>
+                    <tbody>
+                      {sectionFiles.map(f => (
+                        <tr key={f.id}>
+                          <td><div className={styles.pdFileName}><FileTypeIcon type={f.type} />{f.name}</div></td>
+                          <td>{f.type}</td>
+                          <td>{f.trashed_at ? formatDateShort(f.trashed_at) : '—'}</td>
+                          <td onClick={e => e.stopPropagation()}>
+                            <div style={{ display: 'flex', gap: 8 }}>
+                              <button onClick={() => handleRestore(f.id)} style={{ padding: '3px 10px', border: '1px solid var(--ws-border)', borderRadius: 3, background: 'var(--ws-bg-elevated)', color: '#2d72d2', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}>Restore</button>
+                              <button onClick={() => handlePermanentDelete(f.id)} style={{ padding: '3px 10px', border: '1px solid var(--ws-border)', borderRadius: 3, background: 'var(--ws-bg-elevated)', color: '#cd4246', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}>Delete</button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* ── Overview sidebar (right) ── */}
+        {showOverview && (
+          <aside className={styles.pdOverview}>
+            <div className={styles.pdOverviewHeader}>
+              <span className={styles.pdOverviewTitle}>
+                <svg className={styles.pdOverviewTitleIcon} viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M8 5v1M8 8v3" strokeWidth="1.5" stroke="currentColor" /></svg>
+                Overview
+              </span>
+              <button className={styles.pdOverviewClose} onClick={() => setShowOverview(false)}>✕</button>
+            </div>
+            <div className={styles.pdOverviewName}>
+              <svg className={styles.pdOverviewNameIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="3" width="12" height="12" rx="2" /><path d="M3 7h12" /></svg>
+              <span className={styles.pdOverviewNameText}>{project.name}</span>
+            </div>
+            <div className={styles.pdOverviewSection}>
+              <div className={styles.pdOverviewSectionTitle}>Description</div>
+              <div className={styles.pdOverviewSectionValue}>{project.description || <span style={{ color: 'var(--ws-text-quaternary)', fontStyle: 'italic' }}>No description</span>}</div>
+            </div>
+            <div className={styles.pdOverviewSection}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span className={styles.pdOverviewSectionTitle}>Documentation</span>
+                <span className={styles.pdOverviewSectionAction} onClick={() => { setSidebarSection('cover'); }}>View ›</span>
+              </div>
+              <div className={styles.pdOverviewSectionValue}>{project.documentation ? project.documentation.substring(0, 120) + (project.documentation.length > 120 ? '…' : '') : 'No documentation'}</div>
+            </div>
+            <div className={styles.pdOverviewSection}>
+              <div className={styles.pdOverviewSectionTitle}>Point of contact</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                <div style={{ width: 28, height: 28, borderRadius: '50%', background: 'rgba(45,114,210,.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 600, color: '#2d72d2' }}>{userId.charAt(0).toUpperCase()}</div>
+                <span style={{ fontSize: 13, color: 'var(--ws-text)' }}>Owner</span>
+              </div>
+            </div>
+            <div className={styles.pdOverviewMeta}>
+              <div className={styles.pdOverviewMetaTitle}>Metadata</div>
+              <div className={styles.pdOverviewMetaRow}><span className={styles.pdOverviewMetaLabel}>RID</span><span className={styles.pdOverviewMetaValue}>{rid}…<button className={styles.pdOverviewMetaCopy} onClick={() => { navigator.clipboard?.writeText(project.id); toast.success('Copied'); }}>Copy</button></span></div>
+              <div className={styles.pdOverviewMetaRow}><span className={styles.pdOverviewMetaLabel}>Location</span><span className={styles.pdOverviewMetaValue}>/{project.space}/{project.name}<button className={styles.pdOverviewMetaCopy} onClick={() => { navigator.clipboard?.writeText(`/${project.space}/${project.name}`); toast.success('Copied'); }}>Copy</button></span></div>
+              <div className={styles.pdOverviewMetaRow}><span className={styles.pdOverviewMetaLabel}>Space</span><span className={styles.pdOverviewMetaValue}>{project.space || 'Default'}</span></div>
+              <div className={styles.pdOverviewMetaRow}><span className={styles.pdOverviewMetaLabel}>Created</span><span className={styles.pdOverviewMetaValue} style={{ fontFamily: 'inherit' }}>{formatDateShort(project.created_at)}</span></div>
+              <div className={styles.pdOverviewMetaRow}><span className={styles.pdOverviewMetaLabel}>Files</span><span className={styles.pdOverviewMetaValue} style={{ fontFamily: 'inherit' }}>{totalFiles}</span></div>
+            </div>
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Sidebar button helper ──
+function SidebarBtn({ id, icon, label, current, onClick, badge, info }: {
+  id: SidebarSection; icon: string; label: string;
+  current: SidebarSection; onClick: (s: SidebarSection) => void;
+  badge?: string; info?: boolean;
+}) {
+  return (
+    <button
+      className={`${styles.pdSidebarItem} ${current === id ? styles.pdSidebarItemActive : ''}`}
+      onClick={() => onClick(id)}
+    >
+      <SidebarIcon type={icon} />
+      {label}
+      {info && <span style={{ marginLeft: 'auto', width: 14, height: 14, borderRadius: '50%', border: '1px solid var(--ws-border-strong)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, color: 'var(--ws-text-tertiary)', fontWeight: 700 }}>i</span>}
+      {badge && <span className={styles.pdSidebarBadge}>{badge}</span>}
+    </button>
+  );
+}

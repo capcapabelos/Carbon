@@ -1,5 +1,5 @@
 // lib/nodes/figma/FigmaTrigger.node.ts
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 import figmaIcon from './figma.svg';
 
 export const figmaTriggerNode: INodeTypeDescription = {

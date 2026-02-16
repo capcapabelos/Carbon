@@ -2,7 +2,7 @@
 // Definición completa del nodo Discord para n8n
 // v2.0: Campos simplificados (string en vez de resourceLocator)
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // 🔥 Importar SVG directamente
 import discordIcon from './discord.svg';

@@ -1,7 +1,7 @@
 // lib/nodes/github/Github.node.ts
 // Nodo GitHub - Interactuar con GitHub API
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // 🔥 Importar icono
 import githubIcon from './github.svg';

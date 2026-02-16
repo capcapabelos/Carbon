@@ -1,7 +1,7 @@
 // lib/nodes/workflowTrigger/WorkflowTrigger.node.ts
 // Nodo Workflow Trigger - Triggers basados en eventos del ciclo de vida del workflow
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const workflowTriggerNode: INodeTypeDescription = {
   displayName: 'Workflow Trigger',

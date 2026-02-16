@@ -1,7 +1,7 @@
 // lib/nodes/redis/Redis.node.ts
 // Nodo Redis para n8n - Get, send and update data in Redis
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // 🔥 Importar SVG directamente
 import redisIcon from './redis.svg';

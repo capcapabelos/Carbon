@@ -4,7 +4,7 @@ import React, { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { Play, Radio, CheckCircle, Loader2 } from 'lucide-react';
 import type { Node } from 'reactflow';
-import type { INodeTypeDescription, TriggerPanelDefinition } from '@/lib/ai/tools/n8n/types/node.types';
+import type { INodeTypeDescription, TriggerPanelDefinition } from '@/lib/canvas/types/node.types';
 import styles from './TriggerPanel.module.css';
 
 // ============================================================================

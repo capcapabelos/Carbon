@@ -1,7 +1,7 @@
 // lib/nodes/postgres/PostgresTrigger.node.ts
 // Postgres Trigger - Listens to Postgres messages via LISTEN/NOTIFY
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // 🔥 Importar SVG directamente
 import postgresIcon from './postgres.svg';

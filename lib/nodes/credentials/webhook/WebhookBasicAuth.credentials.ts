@@ -1,7 +1,7 @@
 // lib/nodes/credentials/Webhook/WebhookBasicAuth.credentials.ts
 // HTTP Basic Auth Credentials for Webhook
 
-import type { ICredentialType, INodeProperties } from '@/lib/ai/tools/n8n/types';
+import type { ICredentialType, INodeProperties } from '@/lib/canvas/types/index';
 
 export const httpBasicAuthCredentialsProperties: INodeProperties[] = [
   {

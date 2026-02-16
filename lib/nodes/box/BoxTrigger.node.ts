@@ -2,7 +2,7 @@
 // Definición del nodo Box Trigger para n8n
 // v1.0: Escucha eventos de archivos y carpetas en Box
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 
 

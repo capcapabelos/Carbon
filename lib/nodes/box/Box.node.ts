@@ -3,7 +3,7 @@
 // v1.0: Gestión de archivos y carpetas en Box
 // Integra FileDescription + FolderDescription inline
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 
 

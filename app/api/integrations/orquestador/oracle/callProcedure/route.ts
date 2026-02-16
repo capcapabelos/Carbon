@@ -1,6 +1,6 @@
 // app/api/integrations/orquestador/oracle/callProcedure/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { getOracleCredentials, validateCredentials } from '@/lib/helper/credentials';
+import { getOracleCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
 
 export async function POST(req: NextRequest) {
   try {

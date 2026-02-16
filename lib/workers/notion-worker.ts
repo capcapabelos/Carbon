@@ -106,8 +106,8 @@ function buildPageRow(extracted: NotionExtractedData): Record<string, any> {
     word_count: extracted.wordCount,
     last_edited_at: extracted.metadata?.lastEditedAt || null,
     url: extracted.metadata?.url || null,
-    block_count: extracted.metadata?.block_count || extracted.blockCount || 0,
-    sub_pages: extracted.metadata?.sub_pages || extracted.subPages?.length || 0,
+    block_count: extracted.metadata?.block_count || 0,
+sub_pages: extracted.metadata?.sub_pages || 0,
   };
 }
 

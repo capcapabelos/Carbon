@@ -1,6 +1,6 @@
 // lib/nodes/microsoft-sql/interfaces.ts
 
-import type { IDataObject } from '@/lib/ai/tools/n8n/types';
+import type { IDataObject } from '@/lib/canvas/types/index';
 
 export interface ITables {
   [key: string]: {

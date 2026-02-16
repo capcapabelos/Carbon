@@ -21,7 +21,7 @@ import { codeNode } from '../code/Code.node';
 //import { splitInBatchesNode } from '../splitInBatches/SplitInBatches.node';
 //import { httpRequestNode } from '../httpRequest/HttpRequest.node';
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const coreNodes: INodeTypeDescription[] = [
   setNode,

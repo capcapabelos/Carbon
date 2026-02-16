@@ -1,6 +1,6 @@
 // app/api/integrations/orquestador/airtable/searchRecords/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { getAirtableCredentials, validateCredentials } from '@/lib/helper/credentials';
+import { getAirtableCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
 
 const AIRTABLE_API = 'https://api.airtable.com/v0';
 

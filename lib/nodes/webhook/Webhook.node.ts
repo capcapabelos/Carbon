@@ -2,7 +2,7 @@
 // Webhook Trigger Node - Starts workflow when HTTP request is received
 // Based on n8n-nodes-base.webhook
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const webhookNode: INodeTypeDescription = {
   displayName: 'Webhook',

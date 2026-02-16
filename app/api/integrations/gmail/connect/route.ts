@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client'; // Asegúrate de que lib/db/client.ts exporta supabaseAdmin
 
 // Importa getGmailOAuthClient
-import { getGmailOAuthClient } from '@/lib/google-auth'; // Asegúrate de que esta ruta sea correcta
+import { getGmailOAuthClient } from '@/lib/logger/google-auth'; // Asegúrate de que esta ruta sea correcta
 
 export async function POST(request: Request) {
     try {

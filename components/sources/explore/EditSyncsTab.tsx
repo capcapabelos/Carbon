@@ -11,7 +11,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import styles from '@/styles/integrations.module.css';
+import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import syncStyles from './syncs/syncs.module.css';
 
 export interface SyncItem {

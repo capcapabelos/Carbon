@@ -13,7 +13,7 @@ import {
   checkAndMarkProcessed,
   generateSlackIdempotencyKey,
 } from '@/lib/queues/idempotency';
-import { supabase } from '@/lib/token-db';
+import { supabase } from '@/lib/logger/token-db';
 import {
   recordWebhookProcessed,
   recordDuplicateWebhook,

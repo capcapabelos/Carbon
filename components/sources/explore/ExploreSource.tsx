@@ -6,7 +6,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import styles from '@/styles/integrations.module.css';
+import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import SyncPanel from './SyncPanel';
 
 // ============================================================================

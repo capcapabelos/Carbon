@@ -1,7 +1,7 @@
 // app/api/integrations/orchestrator/googleSheets/createSpreadsheet/route.ts
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getUserCredentials, validateCredentials } from '@/lib/helper/credentials';
+import { getUserCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
 
 export async function POST(req: NextRequest) {
   try {

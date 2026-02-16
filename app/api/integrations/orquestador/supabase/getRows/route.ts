@@ -1,7 +1,7 @@
 // app/api/integrations/orquestador/supabase/getRows/route.ts
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getUserCredentials, validateCredentials } from '@/lib/helper/credentials';
+import { getUserCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
 
 function buildFilterQuery(filters: Array<{ column: string; operator: string; value: any }>): string {
   if (!filters || filters.length === 0) return '';

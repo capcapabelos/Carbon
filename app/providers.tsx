@@ -2,9 +2,7 @@
 
 import { useEffect } from 'react';
 import { ClerkProvider } from '@clerk/nextjs';
-import { LanguageProvider } from '@/context/LanguageContext';
 import { DarkModeProvider, useDarkMode } from '@/context/DarkModeContext';
-import LanguageSetter from './LanguageSetter';
 
 function BodyThemeManager({ children }: { children: React.ReactNode }) {
   const { darkMode } = useDarkMode();
@@ -22,20 +20,12 @@ function BodyThemeManager({ children }: { children: React.ReactNode }) {
 
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
-    <ClerkProvider
-      publishableKey={process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
-      // @ts-expect-error: __clerk_domain no está tipado pero sí soportado
-      __clerk_domain="storelyai.com"
-    >
-      <LanguageProvider>
-        <DarkModeProvider>
-          <BodyThemeManager>
-            <LanguageSetter>
-              {children}
-            </LanguageSetter>
-          </BodyThemeManager>
-        </DarkModeProvider>
-      </LanguageProvider>
+    <ClerkProvider publishableKey={process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}>
+      <DarkModeProvider>
+        <BodyThemeManager>
+          {children}
+        </BodyThemeManager>
+      </DarkModeProvider>
     </ClerkProvider>
   );
 }

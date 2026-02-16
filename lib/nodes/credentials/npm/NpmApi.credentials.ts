@@ -1,7 +1,7 @@
 // lib/nodes/credentials/npm/NpmApi.credentials.ts
 // NPM API Credentials
 
-import type { ICredentialType, INodeProperties } from '@/lib/ai/tools/n8n/types';
+import type { ICredentialType, INodeProperties } from '@/lib/canvas/types/index';
 
 export const npmApiCredentialsProperties: INodeProperties[] = [
   {

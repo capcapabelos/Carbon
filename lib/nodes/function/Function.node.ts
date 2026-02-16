@@ -2,7 +2,7 @@
 // Function Node - Run custom JavaScript code (legacy, replaced by Code node)
 // Based on n8n-nodes-base.function
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const functionNode: INodeTypeDescription = {
   displayName: 'Function',

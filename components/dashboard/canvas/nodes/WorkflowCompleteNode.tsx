@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
-import FidgetSpinner from '@/components/dashboard/FidgetSpinner';
+import FidgetSpinner from '@/components/dashboard/canvas/FidgetSpinner';
 import { useWorkflowValidation, type ValidationError } from '../context/WorkflowValidationContext';
 import styles from './WorkflowCompleteNode.module.css';
 

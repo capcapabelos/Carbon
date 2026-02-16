@@ -2,6 +2,10 @@
 // Panel de propiedades modular estilo n8n
 // v3.0: Con ejecución real de nodos y gestión de credenciales
 
+// components/dashboard/canvas/NodePropertiesPanel/NodePropertiesPanel.tsx
+// Panel de propiedades modular estilo n8n
+// v3.0: Con ejecución real de nodos y gestión de credenciales
+
 'use client';
 
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
@@ -12,12 +16,15 @@ import { toast } from 'sonner';
 import type { Node } from 'reactflow';
 
 // 🔥 Imports del sistema n8n
-import { NodeRegistry } from '@/lib/ai/tools/n8n';
-import type { 
-  INodeTypeDescription, 
+import { NodeRegistry } from '@/lib/canvas';
+import type {
   INodeProperties,
   TriggerPanelDefinition,
-} from '@/lib/ai/tools/n8n/types';
+} from '@/lib/canvas/types/index';
+
+// Inline type to avoid mismatch between NodeRegistry's inline INodeTypeDescription
+// and the full type from lib/canvas/types/node.types
+type INodeTypeDescription = any;
 
 // 🔥 Hooks de ejecución y credenciales
 import { useNodeExecution } from '@/hooks/useNodeExecution';
@@ -43,8 +50,6 @@ export interface NodePropertiesPanelProps {
   onDuplicateNode?: (nodeId: string) => void;
   darkMode?: boolean;
   readOnly?: boolean;
-  
-  // 🔥 Input data from previous nodes (si está disponible)
   previousNodeOutput?: any[];
 }
 
@@ -63,7 +68,7 @@ function getServiceType(nodeName: string): string {
     'telegram': 'telegram',
     'stripe': 'stripe',
   };
-  
+
   const lowerName = nodeName?.toLowerCase() || '';
   return mapping[lowerName] || mapping[nodeName] || lowerName;
 }
@@ -88,7 +93,7 @@ export function NodePropertiesPanel({
   const [mainPanelWidth, setMainPanelWidth] = useState(50);
   const modalRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  
+
   // ============ Node Definition ============
   const nodeDefinition = useMemo((): INodeTypeDescription | null => {
     const possibleNames = [
@@ -97,39 +102,39 @@ export function NodePropertiesPanel({
       node.type,
       node.data?.name,
     ].filter(Boolean);
-    
+
     for (const name of possibleNames) {
       if (!name) continue;
       const definition = NodeRegistry.getByName(name);
       if (definition) return definition;
     }
-    
+
     const searchName = possibleNames[0];
     if (searchName) {
       const bySearch = NodeRegistry.search({ query: searchName, limit: 1 });
       if (bySearch.length > 0) return bySearch[0];
     }
-    
+
     return null;
   }, [node.data?.nodeName, node.data?.type, node.type, node.data?.name]);
-  
+
   // ============ Service Type ============
   const serviceType = useMemo(() => {
     return nodeDefinition?.name ? getServiceType(nodeDefinition.name) : '';
   }, [nodeDefinition]);
 
   // ============ Hooks de Ejecución y Credenciales ============
-  const { 
-    state: executionState, 
-    execute, 
+  const {
+    state: executionState,
+    execute,
     reset: resetExecution,
-    isExecuting 
+    isExecuting
   } = useNodeExecution();
 
-  const { 
-    hasCredentialsFor, 
-    fetchCredentials 
-  } = useCredentials({ 
+  const {
+    hasCredentialsFor,
+    fetchCredentials
+  } = useCredentials({
     serviceType,
     autoFetch: !!serviceType,
   });
@@ -139,32 +144,31 @@ export function NodePropertiesPanel({
     if (!nodeDefinition) return false;
     return nodeDefinition.group?.includes('trigger') ?? false;
   }, [nodeDefinition]);
-  
+
   const isAINode = useMemo(() => {
     if (!nodeDefinition) return false;
     return NodeRegistry.getNodeCategory(nodeDefinition) === 'ai';
   }, [nodeDefinition]);
-  
+
   const triggerPanelConfig = useMemo((): TriggerPanelDefinition | Record<string, any> | null => {
     if (!nodeDefinition || !isTriggerNode) return null;
     const panel = nodeDefinition.triggerPanel;
     if (typeof panel === 'boolean') return panel ? {} : null;
     return panel || null;
   }, [nodeDefinition, isTriggerNode]);
-  
+
   const showTriggerPanel = isTriggerNode && triggerPanelConfig !== null;
   const hasInputPanel = !isTriggerNode || showTriggerPanel;
-  
+
   const parameters = useMemo(() => {
     return node.data?.parameters || node.data?.params || {};
   }, [node.data?.parameters, node.data?.params]);
 
-  // 🔥 Crear mapa de valores default de las propiedades
   const defaultValues = useMemo(() => {
     if (!nodeDefinition?.properties) return {};
-    
+
     const defaults: Record<string, any> = {};
-    nodeDefinition.properties.forEach(prop => {
+    nodeDefinition.properties.forEach((prop: any) => {
       if (prop.default !== undefined) {
         defaults[prop.name] = prop.default;
       }
@@ -172,79 +176,70 @@ export function NodePropertiesPanel({
     return defaults;
   }, [nodeDefinition]);
 
-  // 🔥 Parámetros efectivos (con defaults)
   const effectiveParameters = useMemo(() => {
     return { ...defaultValues, ...parameters };
   }, [defaultValues, parameters]);
 
-  // 🔥 ¿Necesita credenciales?
   const needsCredentials = (nodeDefinition?.credentials?.length || 0) > 0;
   const hasCredentials = hasCredentialsFor(serviceType);
-  
+
   // ============ Visible Properties ============
   const visibleProperties = useMemo((): INodeProperties[] => {
     if (!nodeDefinition || !nodeDefinition.properties) return [];
-    
+
     console.log('[visibleProperties] effectiveParameters:', effectiveParameters);
-    
-    return nodeDefinition.properties.filter(prop => {
+
+    return nodeDefinition.properties.filter((prop: any) => {
       const displayOptions = prop.displayOptions;
       if (!displayOptions) return true;
-      
-      // 🔥 Evaluar condiciones "show"
+
       if (displayOptions.show) {
         for (const [key, conditions] of Object.entries(displayOptions.show)) {
           if (key.startsWith('@')) continue;
-          
-          // Usar valor efectivo (con default)
+
           const currentValue = effectiveParameters[key];
           const conditionsArray = conditions as any[];
-          
-          // Si no hay valor y hay condiciones, no mostrar
+
           if (currentValue === undefined && conditionsArray?.length > 0) {
             console.log(`[visibleProperties] ${prop.name}: HIDE (no value for ${key})`);
             return false;
           }
-          
-          // Si el valor actual no está en las condiciones, no mostrar
-          if (!conditionsArray?.some(c => currentValue === c)) {
+
+          if (!conditionsArray?.some((c: any) => currentValue === c)) {
             console.log(`[visibleProperties] ${prop.name}: HIDE (${key}=${currentValue} not in [${conditionsArray}])`);
             return false;
           }
         }
       }
-      
-      // 🔥 Evaluar condiciones "hide"
+
       if (displayOptions.hide) {
         for (const [key, conditions] of Object.entries(displayOptions.hide)) {
           const currentValue = effectiveParameters[key];
           const conditionsArray = conditions as any[];
-          
-          if (conditionsArray?.some(c => currentValue === c)) {
+
+          if (conditionsArray?.some((c: any) => currentValue === c)) {
             console.log(`[visibleProperties] ${prop.name}: HIDE (${key}=${currentValue} matches hide)`);
             return false;
           }
         }
       }
-      
+
       console.log(`[visibleProperties] ${prop.name}: SHOW`);
       return true;
     });
   }, [nodeDefinition, effectiveParameters]);
-  
+
   // ============ Handlers ============
   const handleParameterChange = useCallback((name: string, value: any) => {
     if (readOnly) return;
     const newParams = { ...effectiveParameters, [name]: value };
-    onUpdateNode(node.id, { 
+    onUpdateNode(node.id, {
       parameters: newParams,
       params: newParams,
     });
   }, [node.id, effectiveParameters, onUpdateNode, readOnly]);
-  
-  // 🔥 EXECUTE NODE - Conectado al hook useNodeExecution
+
   const handleExecute = useCallback(async () => {
-    // Verificar credenciales primero
     if (needsCredentials && !hasCredentials) {
       toast.error('Credentials required', {
         description: 'Please configure your credentials before testing.',
@@ -252,9 +247,8 @@ export function NodePropertiesPanel({
       return;
     }
 
-    // Ejecutar el nodo
     const result = await execute(node, previousNodeOutput);
-    
+
     if (result.success) {
       toast.success('Execution successful!', {
         description: `Completed in ${result.executionTime}ms`,
@@ -265,24 +259,23 @@ export function NodePropertiesPanel({
       });
     }
   }, [node, previousNodeOutput, execute, needsCredentials, hasCredentials]);
-  
+
   const handleDelete = useCallback(() => {
     onDeleteNode?.(node.id);
     onClose();
   }, [node.id, onDeleteNode, onClose]);
-  
+
   const handleDuplicate = useCallback(() => {
     onDuplicateNode?.(node.id);
   }, [node.id, onDuplicateNode]);
 
-  // 🔥 Callback cuando se guardan credenciales
   const handleCredentialsSaved = useCallback(() => {
     fetchCredentials(serviceType);
     toast.success('Credentials saved!', {
       description: 'You can now test this node.',
     });
   }, [fetchCredentials, serviceType]);
-  
+
   // ============ Keyboard ============
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -292,43 +285,42 @@ export function NodePropertiesPanel({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
 
-  // Reset execution state when node changes
   useEffect(() => {
     resetExecution();
   }, [node.id, resetExecution]);
-  
+
   // ============ Panel Resizing ============
   const handleDragStart = useCallback(() => {
     setIsDragging(true);
   }, []);
-  
+
   const handleDrag = useCallback((e: React.MouseEvent) => {
     if (!isDragging || !containerRef.current) return;
-    
+
     const rect = containerRef.current.getBoundingClientRect();
     const percentage = ((e.clientX - rect.left) / rect.width) * 100;
     setMainPanelWidth(Math.max(20, Math.min(80, percentage)));
   }, [isDragging]);
-  
+
   const handleDragEnd = useCallback(() => {
     setIsDragging(false);
   }, []);
-  
+
   // ============ Calculate Panel Widths ============
   const panelWidths = useMemo(() => {
     if (!hasInputPanel) {
       return { left: 0, main: 40, right: 60 };
     }
-    
+
     const left = (100 - mainPanelWidth) / 2;
     const right = (100 - mainPanelWidth) / 2;
-    
+
     return { left, main: mainPanelWidth, right };
   }, [mainPanelWidth, hasInputPanel]);
 
   // ============ Portal Target ============
   const [mounted, setMounted] = useState(false);
-  
+
   useEffect(() => {
     setMounted(true);
     return () => setMounted(false);
@@ -345,7 +337,7 @@ export function NodePropertiesPanel({
         exit={{ opacity: 0 }}
         onClick={onClose}
       />
-      
+
       {/* Modal */}
       <motion.div
         ref={modalRef}
@@ -356,7 +348,7 @@ export function NodePropertiesPanel({
         transition={{ type: 'spring', damping: 25, stiffness: 300 }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div 
+        <div
           ref={containerRef}
           className={styles.container}
           onMouseMove={isDragging ? handleDrag : undefined}
@@ -373,12 +365,12 @@ export function NodePropertiesPanel({
             onRename={(name) => onUpdateNode(node.id, { label: name })}
             darkMode={darkMode}
           />
-          
+
           {/* ============ MAIN CONTENT ============ */}
           <main className={styles.main}>
             {/* INPUT PANEL (Left) */}
             {hasInputPanel && (
-              <div 
+              <div
                 className={`${styles.column} ${styles.dataColumn}`}
                 style={{ width: `${panelWidths.left}%` }}
               >
@@ -393,31 +385,31 @@ export function NodePropertiesPanel({
                   />
                 ) : (
                   <InputPanel
-                    data={executionState.inputData.length > 0 
-                      ? executionState.inputData 
+                    data={executionState.inputData.length > 0
+                      ? executionState.inputData
                       : previousNodeOutput}
-                    isRunning={false}  // 🔥 Input NO muestra loading durante ejecución
+                    isRunning={false}
                     darkMode={darkMode}
                   />
                 )}
               </div>
             )}
-            
+
             {/* SETTINGS PANEL (Center) */}
-            <div 
+            <div
               className={styles.column}
               style={{ width: `${panelWidths.main}%` }}
             >
               {/* Drag Handle */}
               {hasInputPanel && (
-                <div 
+                <div
                   className={styles.dragHandle}
                   onMouseDown={handleDragStart}
                 >
                   <GripVertical size={14} />
                 </div>
               )}
-              
+
               <div className={styles.settingsWrapper}>
                 <NodeSettings
                   node={node}
@@ -436,9 +428,9 @@ export function NodePropertiesPanel({
                 />
               </div>
             </div>
-            
+
             {/* OUTPUT PANEL (Right) */}
-            <div 
+            <div
               className={`${styles.column} ${styles.dataColumn}`}
               style={{ width: `${panelWidths.right}%` }}
             >
@@ -455,11 +447,9 @@ export function NodePropertiesPanel({
     </div>
   );
 
-  // 🔥 Usar Portal para renderizar en el body
   if (!mounted) return null;
-  
+
   return createPortal(modalContent, document.body);
 }
 
-// 🔥 IMPORTANTE: Export default para que funcione la importación
-export default NodePropertiesPanel; 
+export default NodePropertiesPanel;

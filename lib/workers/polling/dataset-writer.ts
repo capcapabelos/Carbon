@@ -177,9 +177,9 @@ export class DatasetWriter {
       workerLogger.error({ datasetName, error: err.message }, `❌ [DatasetWriter] Write failed`);
       const cached = this.datasetCache.get(datasetName);
       if (cached) {
-        await supabaseAdmin.from('datasets')
-          .update({ status: 'error', sync_error: err.message?.substring(0, 500) })
-          .eq('id', cached.id).catch(() => {});
+       await supabaseAdmin.from('datasets')
+  .update({ status: 'error', sync_error: err.message?.substring(0, 500) })
+  .eq('id', cached.id);
       }
       return null;
     }
@@ -287,7 +287,7 @@ export class DatasetWriter {
 
     // Also delete project_files entries
     for (const ds of data) {
-      await supabaseAdmin.from('project_files').delete().eq('id', ds.file_id).catch(() => {});
+      await supabaseAdmin.from('project_files').delete().eq('id', ds.file_id);
     }
 
     this.datasetCache.clear();

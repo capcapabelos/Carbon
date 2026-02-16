@@ -1,7 +1,7 @@
 // lib/nodes/manualTrigger/ManualTrigger.node.ts
 // Manual Trigger - Runs the flow on clicking a button
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 /**
  * Manual Trigger Node - Runs the flow on clicking the Execute button

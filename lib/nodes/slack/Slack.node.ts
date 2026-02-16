@@ -1,7 +1,7 @@
 // lib/nodes/slack/Slack.node.ts
 // Nodo Slack para n8n - Consume Slack API
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // 🔥 Importar SVG directamente
 import slackIcon from './slack.svg';

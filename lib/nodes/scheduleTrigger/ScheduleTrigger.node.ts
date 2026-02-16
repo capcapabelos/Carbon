@@ -1,7 +1,7 @@
 // lib/nodes/scheduleTrigger/ScheduleTrigger.node.ts
 // Schedule Trigger - Triggers the workflow on a given schedule
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 /**
  * Schedule Trigger Node - Triggers the workflow on a given schedule

@@ -1,7 +1,7 @@
 // lib/nodes/slack/SlackTrigger.node.ts
 // Slack Trigger - Handle Slack events via webhooks
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // 🔥 Importar SVG directamente
 import slackIcon from './slack.svg';

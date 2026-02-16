@@ -21,7 +21,7 @@ import {
 import { google } from 'googleapis';
 import supabaseAdmin from '@/lib/db/client';
 import { getAccessTokenForService } from '@/lib/oauth/tokenService';
-import { cleanHtmlForLLM } from '@/lib/utils/llm-cleaner';
+import { cleanContentForLLM } from '@/lib/workers/utils/content-cleaner';
 import {
   recordWebhookProcessed,
   recordWebhookFailure,
@@ -148,7 +148,7 @@ async function processSingleMessage(
     const threadId = messageDetails.data.threadId;
 
     // Markdown limpio
-    const cleanBody = cleanHtmlForLLM(rawEmailBody);
+    const cleanBody = cleanContentForLLM(rawEmailBody);
 
     workerLogger.info({ messageId, subject: subject.substring(0, 50) }, 'Gmail message processing');
 

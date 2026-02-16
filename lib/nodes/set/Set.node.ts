@@ -2,7 +2,7 @@
 // Set Node - Add or edit fields on an input item
 // Based on n8n-nodes-base.set
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const setNode: INodeTypeDescription = {
   displayName: 'Edit Fields (Set)',

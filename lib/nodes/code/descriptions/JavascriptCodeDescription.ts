@@ -1,6 +1,6 @@
 // lib/nodes/code/descriptions/JavascriptCodeDescription.ts
 
-import type { INodeProperties } from '@/lib/ai/tools/n8n/types';
+import type { INodeProperties } from '@/lib/canvas/types/index';
 
 const jsCodeRunOnceForAllItems = `// Loop over input items and add a new field called 'myNewField' to the JSON of each one
 for (const item of $input.all()) {

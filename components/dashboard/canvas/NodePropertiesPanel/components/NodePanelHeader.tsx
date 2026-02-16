@@ -7,7 +7,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Zap, Bot, ExternalLink, Edit2, Check } from 'lucide-react';
 import type { Node } from 'reactflow';
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 import styles from './NodePanelHeader.module.css';
 
 // ============================================================================

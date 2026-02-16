@@ -1,6 +1,6 @@
 // lib/nodes/code/JsTaskRunnerSandbox.ts
 
-import type { INodeExecutionData } from '@/lib/ai/tools/n8n/types';
+import type { INodeExecutionData } from '@/lib/canvas/types/index';
 import type {
   CodeExecutionMode,
   WorkflowExecuteMode,

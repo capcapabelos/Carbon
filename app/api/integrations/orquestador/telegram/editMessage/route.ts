@@ -1,7 +1,7 @@
 // app/api/integrations/orquestador/telegram/editMessage/route.ts
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getUserCredentials, validateCredentials } from '@/lib/helper/credentials';
+import { getUserCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
 
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
 

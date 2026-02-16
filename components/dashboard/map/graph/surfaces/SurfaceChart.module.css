@@ -1,0 +1,205 @@
+/* ============================================================================
+   components/dashboard/map/surfaces/SurfaceChart.module.css
+   ============================================================================ */
+
+.chartContainer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif;
+  background: rgba(12, 12, 14, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  border-radius: 12px;
+}
+
+/* ── Toolbar ── */
+.chartToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.chartTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.chartCount {
+  font-size: 10px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.25);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.chartControls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Button group (chart type selector) */
+.btnGroup {
+  display: flex;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+
+.btnGroupItem {
+  padding: 3px 8px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.3);
+  font-size: 12px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.1s ease;
+}
+
+.btnGroupItem:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.btnGroupActive {
+  background: rgba(99, 102, 241, 0.15) !important;
+  color: #818cf8 !important;
+}
+
+.btnGroupItem + .btnGroupItem {
+  border-left: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+/* Select control */
+.selectControl {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.selectControl option {
+  background: #1a1a1e;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.filterClear {
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(99, 102, 241, 0.2);
+  background: rgba(99, 102, 241, 0.08);
+  color: #818cf8;
+  font-size: 10px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+/* ── Chart area ── */
+.chartArea {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+}
+
+.chartSvg {
+  display: block;
+}
+
+.emptyChart {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: rgba(255, 255, 255, 0.15);
+  font-size: 12px;
+}
+
+/* ── SVG text styles ── */
+.axisLabel {
+  font-size: 9px;
+  fill: rgba(255, 255, 255, 0.25);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+}
+
+.axisTitle {
+  font-size: 10px;
+  fill: rgba(255, 255, 255, 0.3);
+  font-weight: 500;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+}
+
+.tooltipText {
+  font-size: 10px;
+  fill: rgba(255, 255, 255, 0.9);
+  font-weight: 600;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+}
+
+.legendLabel {
+  font-size: 9px;
+  fill: rgba(255, 255, 255, 0.45);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+}
+
+/* Bar */
+.barRect {
+  transition: opacity 0.12s ease;
+}
+
+/* Line */
+.lineStroke {
+  transition: opacity 0.12s ease;
+}
+
+/* Donut */
+.donutArc {
+  transition: opacity 0.12s ease;
+}
+
+.donutLabel {
+  font-size: 10px;
+  fill: rgba(255, 255, 255, 0.5);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+}
+
+.donutTotal {
+  font-size: 22px;
+  font-weight: 700;
+  fill: rgba(255, 255, 255, 0.85);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.donutTotalLabel {
+  font-size: 10px;
+  fill: rgba(255, 255, 255, 0.25);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+}
+
+/* Heatmap */
+.heatmapValue {
+  font-size: 10px;
+  fill: rgba(255, 255, 255, 0.8);
+  font-weight: 600;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+  font-variant-numeric: tabular-nums;
+}

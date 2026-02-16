@@ -13,9 +13,9 @@ import {
   checkAndMarkProcessed,
   generateOutlookIdempotencyKey,
 } from '@/lib/queues/idempotency';
-import { supabase } from '@/lib/token-db';
+import { supabase } from '@/lib/logger/token-db';
 import { getAccessTokenForService } from '@/lib/oauth/tokenService';
-import { cleanHtmlForLLM } from '@/lib/utils/llm-cleaner';
+import { cleanContentForLLM } from '@/lib/workers/utils/content-cleaner';
 import {
   recordWebhookProcessed,
   recordWebhookFailure,
@@ -127,7 +127,7 @@ async function processEmailNotification(
     const rawBody = emailData.body?.content || bodyPreview;
 
     // 3. Limpieza de HTML a Markdown
-    const cleanBody = cleanHtmlForLLM(rawBody);
+    const cleanBody = cleanContentForLLM(rawBody);
 
     workerLogger.info({ userId, messageId, subject: subject.substring(0, 50) }, 'Email processed');
 

@@ -1,6 +1,6 @@
 // lib/nodes/microsoft-teams/MicrosoftTeamsTrigger.node.ts
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const microsoftTeamsTriggerNode: INodeTypeDescription = {
   displayName: 'Microsoft Teams Trigger',

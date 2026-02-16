@@ -1,6 +1,6 @@
 // lib/nodes/code/result-validation.ts
 
-import type { INodeExecutionData } from '@/lib/ai/tools/n8n/types';
+import type { INodeExecutionData } from '@/lib/canvas/types/index';
 import type { TextKeys } from './types';
 import { ReservedKeyFoundError } from './reserved-key-found-error';
 import { isObject } from './utils';

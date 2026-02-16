@@ -1,6 +1,6 @@
 // lib/nodes/whatsapp/WhatsApp.node.ts
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const whatsappNode: INodeTypeDescription = {
   displayName: 'WhatsApp Business Cloud',

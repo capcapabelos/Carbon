@@ -1,11 +1,11 @@
 // lib/nodes/langchain-code/types.ts
 
-import type { INodeExecutionData } from '@/lib/ai/tools/n8n/types';
-import type { NodeConnectionType } from '@/lib/ai/tools/n8n/types';
+import type { INodeExecutionData } from '@/lib/canvas/types/index';
+import type { NodeConnectionType } from '@/lib/canvas/types/index';
 
 // Re-export tipos base
-export type { INodeExecutionData, INodeTypeDescription, INodeProperties } from '@/lib/ai/tools/n8n/types';
-export type { NodeConnectionType } from '@/lib/ai/tools/n8n/types';
+export type { INodeExecutionData, INodeTypeDescription, INodeProperties } from '@/lib/canvas/types/index';
+export type { NodeConnectionType } from '@/lib/canvas/types/index';
 
 /**
  * Connector types mapping for AI nodes

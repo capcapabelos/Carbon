@@ -1,5 +1,5 @@
 // lib/nodes/salesforce/Salesforce.node.ts
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 import salesforceIcon from './salesforce.svg';
 
 export const salesforceNode: INodeTypeDescription = {

@@ -28,7 +28,7 @@ import {
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import { useUser } from "@clerk/nextjs";
 import { createClient } from '@supabase/supabase-js';
-import { NodeRegistry, type PaletteNode } from '@/lib/ai/tools/n8n';
+import { NodeRegistry, type PaletteNode } from '@/lib/canvas';
 import { DRAG_EVENT_DATA_KEY } from './constants';
 import WorkflowPaletteItem, { 
   type WorkflowData, 

@@ -5,7 +5,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { Client } from '@notionhq/client'; // Importa el cliente de Notion SDK
-import { db } from '@/lib/token-db'; // ¡IMPORTANTE! Importa tu implementación de DB para tokens (Supabase)
+import { db } from '@/lib/logger/token-db'; // ¡IMPORTANTE! Importa tu implementación de DB para tokens (Supabase)
 
 export async function GET(request: Request) {
   try {

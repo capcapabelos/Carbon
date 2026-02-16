@@ -1,7 +1,7 @@
 // lib/nodes/googleCalendar/GoogleCalendar.node.ts
 // Google Calendar Node - Adaptado de n8n
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 /**
  * Google Calendar Node Definition

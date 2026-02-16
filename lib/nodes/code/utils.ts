@@ -1,4 +1,4 @@
-import type { INodeExecutionData, IDataObject } from '@/lib/ai/tools/n8n/types';
+import type { INodeExecutionData, IDataObject } from '@/lib/canvas/types/index';
 
 /**
  * Check if value is a plain object

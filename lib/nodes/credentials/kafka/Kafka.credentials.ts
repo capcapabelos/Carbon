@@ -1,6 +1,6 @@
 // lib/nodes/credentials/kafka/Kafka.credentials.ts
 
-import type { ICredentialType, INodeProperties } from '@/lib/ai/tools/n8n/types';
+import type { ICredentialType, INodeProperties } from '@/lib/canvas/types/index';
 
 export class Kafka implements ICredentialType {
   name = 'kafka';

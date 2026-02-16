@@ -3,7 +3,7 @@
 // v1.0: Escucha eventos de CRM via webhooks
 // Basado en HubspotTrigger de n8n-nodes-base
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // 🔥 Importar SVG directamente (mismo icono que HubSpot)
 import hubspotIcon from './hubspot.svg';

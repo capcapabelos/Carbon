@@ -1,6 +1,6 @@
 // lib/nodes/langchain-code/utils.ts
 
-import type { INodeExecutionData, IDataObject } from '@/lib/ai/tools/n8n/types';
+import type { INodeExecutionData, IDataObject } from '@/lib/canvas/types/index';
 
 /**
  * Standardize output JSON to ensure it's a proper object

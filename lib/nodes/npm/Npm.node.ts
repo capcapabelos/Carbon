@@ -2,7 +2,7 @@
 // NPM Node - Consume NPM registry API
 // Based on n8n-nodes-base.npm
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const npmNode: INodeTypeDescription = {
   displayName: 'Npm',

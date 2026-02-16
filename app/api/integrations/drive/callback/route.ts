@@ -1,9 +1,8 @@
 // app/api/integrations/drive/callback/route.ts
 /**
- * Google Drive OAuth Callback v2.2
+ * Google Drive OAuth Callback v3.0
  *
- * v2.2: Added tab=connections to all redirects so client-side useEffect detects callback
- * v2.1: Redirect to /dashboard/integraciones with ?status=success&service=drive
+ * v3.0: Uses oauth_callback=drive for new wizard flow, preserves legacy tab=connections
  */
 
 import { NextResponse } from 'next/server';
@@ -56,8 +55,8 @@ export async function GET(request: Request) {
     const errorFromGoogle = searchParams.get('error');
     const dashboardUrl = new URL(DASHBOARD_PATH, request.url);
 
-    // ✅ FIX: Always include tab=connections so the client-side effect processes the callback
-    dashboardUrl.searchParams.set('tab', 'connections');
+    // Use oauth_callback for new wizard flow
+    dashboardUrl.searchParams.set('oauth_callback', 'drive');
 
     // ── Handle Google OAuth error ──
     if (errorFromGoogle) {
@@ -96,10 +95,8 @@ export async function GET(request: Request) {
 
     console.log(`[Drive Callback] ✅ Connected for ${userId}`);
 
-    // ── Dispatch discovery ──
     await dispatchDiscoveryJob(userId);
 
-    // ── Redirect to integraciones ──
     dashboardUrl.searchParams.set('status', 'success');
     dashboardUrl.searchParams.set('service', 'drive');
     return NextResponse.redirect(dashboardUrl);
@@ -116,7 +113,7 @@ export async function GET(request: Request) {
       } catch { /**/ }
     }
     const dashboardUrl = new URL(DASHBOARD_PATH, request.url);
-    dashboardUrl.searchParams.set('tab', 'connections');
+    dashboardUrl.searchParams.set('oauth_callback', 'drive');
     dashboardUrl.searchParams.set('status', 'error');
     dashboardUrl.searchParams.set('service', 'drive');
     dashboardUrl.searchParams.set('error', errorMessage);

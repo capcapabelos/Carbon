@@ -4,7 +4,7 @@ import type {
   INodeTypeDescription,
   INodeProperties,
   INodePropertyOptions,
-} from '@/lib/ai/tools/n8n/types';
+} from '@/lib/canvas/types/index';
 import { javascriptCodeDescription } from './descriptions/JavascriptCodeDescription';
 import { pythonCodeDescription } from './descriptions/PythonCodeDescription';
 

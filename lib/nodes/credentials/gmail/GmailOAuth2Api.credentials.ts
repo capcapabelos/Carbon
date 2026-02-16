@@ -1,6 +1,6 @@
 // lib/nodes/credentials/gmail/GmailOAuth2Api.credentials.ts
 
-import type { ICredentialType, INodeProperties } from '@/lib/ai/tools/n8n/types';
+import type { ICredentialType, INodeProperties } from '@/lib/canvas/types/index';
 
 const scopes = [
   'https://www.googleapis.com/auth/gmail.labels',

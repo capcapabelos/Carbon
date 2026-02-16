@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/token-db';
+import { supabase } from '@/lib/logger/token-db';
 import { getAccessTokenForService } from '@/lib/oauth/tokenService';
 
 const GRAPH_SUBSCRIPTION_URL = 'https://graph.microsoft.com/v1.0/subscriptions';

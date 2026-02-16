@@ -5,7 +5,7 @@
 'use client';
 
 import React from 'react';
-import styles from '@/styles/integrations.module.css';
+import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import type { SourceResource } from './ExploreSource';
 
 interface SyncPanelProps {

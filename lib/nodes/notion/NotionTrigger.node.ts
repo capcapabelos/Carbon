@@ -1,7 +1,7 @@
 // lib/nodes/notion/NotionTrigger.node.ts
 // Nodo Notion Trigger - Triggers when Notion events occur
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const notionTriggerNode: INodeTypeDescription = {
   displayName: 'Notion Trigger',

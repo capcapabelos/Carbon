@@ -62,7 +62,7 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import { toast } from 'sonner';
-import styles from '@/styles/integrations.module.css';
+import styles from '@/app/dashboard/integraciones/integrations.module.css';
 import type { IntegrationDefinition } from '@/app/dashboard/integraciones/lib/registry';
 import type { SourceConfig } from '@/components/sources/newsource/SourceSetupWizard';
 import ExploreSource from './ExploreSource';

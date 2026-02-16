@@ -1,7 +1,7 @@
 // lib/nodes/youtube/YouTube.node.ts
 // Nodo YouTube - Consume YouTube API
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const youtubeNode: INodeTypeDescription = {
   displayName: 'YouTube',

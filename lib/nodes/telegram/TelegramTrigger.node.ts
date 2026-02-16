@@ -1,6 +1,6 @@
 // lib/nodes/telegram/TelegramTrigger.node.ts
 
-import type { INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const telegramTriggerNode: INodeTypeDescription = {
   displayName: 'Telegram Trigger',

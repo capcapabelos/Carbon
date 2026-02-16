@@ -1,7 +1,7 @@
 // lib/nodes/credentials/Webhook/WebhookHeaderAuth.credentials.ts
 // HTTP Header Auth Credentials for Webhook
 
-import type { ICredentialType, INodeProperties } from '@/lib/ai/tools/n8n/types';
+import type { ICredentialType, INodeProperties } from '@/lib/canvas/types/index';
 
 export const httpHeaderAuthCredentialsProperties: INodeProperties[] = [
   {

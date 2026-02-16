@@ -1,10 +1,10 @@
 // lib/nodes/code/types.ts
 // Tipos específicos del nodo Code que no están en los tipos base de n8n
 
-import type { INodeExecutionData, IDataObject } from '@/lib/ai/tools/n8n/types';
+import type { INodeExecutionData, IDataObject } from '@/lib/canvas/types/index';
 
 // Re-exportar tipos de n8n que usamos frecuentemente
-export type { INodeExecutionData, IDataObject, INodeProperties, INodeTypeDescription } from '@/lib/ai/tools/n8n/types';
+export type { INodeExecutionData, IDataObject, INodeProperties, INodeTypeDescription } from '@/lib/canvas/types/index';
 
 // ============================================================================
 // TIPOS DE EJECUCIÓN

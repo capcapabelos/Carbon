@@ -6,53 +6,15 @@
  * REPLACES: lib/pipeline/runner.ts (entirely)
  * REPLACES: All L6-L9 capabilities as standalone functions
  *
- * ═══════════════════════════════════════════════════════════════════
- * THIS IS NOT A PIPELINE. THIS IS NOT A ROUTER. THIS IS NOT A
- * DISPATCHER. THIS IS A COGNITIVE SYSTEM THAT REASONS OVER STATE.
- * ═══════════════════════════════════════════════════════════════════
- *
- * THE OLD WORLD (Cortex):
- *   Signal arrives → AI decides which functions to call → functions run → done
- *   The AI was a router. It asked: "What should I execute?"
- *   That's dispatching, not reasoning.
- *
- * THE NEW WORLD (Graph Reasoner):
- *   Graph changes → AI reasons about what it UNDERSTANDS now
- *                 → AI deduces what is IMPLICIT but not yet stated
- *                 → AI proposes ACTIONS the user should take
- *                 → AI evolves the ONTOLOGY as it learns the business
- *   The AI is a thinker. It asks: "What do I know, what can I infer,
- *   what should happen, how should I model this?"
+ * v1.1: Pipeline imports (entity-extractor, resolver, object-store) removed.
+ *       Signal ingestion runs comprehension-only until pipeline modules
+ *       are re-implemented.
  *
  * FOUR COGNITIVE FUNCTIONS:
- *
  * 1. COMPREHEND (perception → understanding)
- *    The AI UNDERSTANDS the data in the context of everything else
- *    it already knows about this user's business.
- *
  * 2. INFER (understanding → knowledge)
- *    The AI DEDUCES facts that are implicit in the graph but not
- *    explicitly stated. It creates NEW knowledge from existing knowledge.
- *
  * 3. PROPOSE (knowledge → action)
- *    The AI proposes CONCRETE, EXECUTABLE actions with full context.
- *
- * 4. EVOLVE (knowledge → structure)                          [v1.1 NEW]
- *    The AI discovers new types, refines schemas, and formalizes
- *    relationships — automatically building the ontology that
- *    Palantir makes customers pay architects to create manually.
- *
- * HOW IT INTEGRATES:
- *
- * The Reactive Engine (Phase 2) processes graph_events and recalculates
- * computed properties. When events are "significant", it calls the Reasoner.
- *
- * The Reasoner reads the graph state, thinks, and writes back:
- *   - New properties (comprehension results)
- *   - New links (inferred relationships)
- *   - New patterns (inferred facts)
- *   - Proposed actions (stored in proposed_actions)
- *   - Ontology changes (types, link types, interfaces)     [v1.1 NEW]
+ * 4. EVOLVE (knowledge → structure)
  *
  * @module lib/reactive/reasoner
  */
@@ -61,12 +23,34 @@ import { Pool } from 'pg';
 import { workerLogger } from '@/lib/logger';
 import { evolveOntology, shutdownOntology, type OntologyEvolutionResult } from '@/lib/reactive/ontology';
 
-// ═══════════════════════════════════════════════════════════════════
-// L3-L5 as utility functions (extraction/resolution are still useful)
-// ═══════════════════════════════════════════════════════════════════
-import { extractEntities, type DataSignalInput, type ExtractionResult } from '@/lib/pipeline/3-extraction/entity-extractor';
-import { resolveEntities, type ResolvedEntity } from '@/lib/pipeline/4-resolution/resolver';
-import { storeRelationships, recordTimelineEvent } from '@/lib/pipeline/5-object-graph/object-store';
+// ============================================================================
+// INLINE TYPES & STUBS (replaced pipeline modules)
+// ============================================================================
+
+interface DataSignalInput {
+  id: string;
+  user_id: string;
+  source_table: string;
+  source_id: string;
+  category: string;
+  richness_score: number;
+  summary?: string;
+  raw_content?: string;
+  entities?: Record<string, any>;
+  metadata?: Record<string, any>;
+}
+
+interface ExtractionResult {
+  entities: Array<{ name: string; type: string; properties?: Record<string, any> }>;
+  relationships: Array<{ source: string; target: string; relationship: string }>;
+}
+
+interface ResolvedEntity {
+  object_id: string;
+  name: string;
+  type: string;
+  resolution: 'created' | 'merged' | 'matched';
+}
 
 // ============================================================================
 // TYPES
@@ -76,9 +60,7 @@ import { storeRelationships, recordTimelineEvent } from '@/lib/pipeline/5-object
 export interface ReasoningTrigger {
   user_id: string;
   trigger_type: 'signal_ingested' | 'objects_changed' | 'links_formed' | 'periodic' | 'user_request';
-  /** The graph events that caused this trigger */
   events: GraphEventRow[];
-  /** Specific signal to ingest (for signal_ingested) */
   signal?: DataSignalInput;
 }
 
@@ -92,65 +74,42 @@ interface GraphEventRow {
   created_at: string;
 }
 
-/** The AI's understanding of a piece of data in business context */
 interface Comprehension {
-  /** What the AI understood — plain language */
   understanding: string;
-  /** Business context it connected to */
   context: string;
-  /** Properties to write to the graph */
   derived_properties: Array<{
     object_id: string;
     property_name: string;
     value: string;
     confidence: number;
   }>;
-  /** Tags to assign */
   tags: Array<{ object_id: string; tag: string; category: string }>;
-  /** Significance: does this warrant deeper reasoning? */
   significance: 'routine' | 'notable' | 'critical';
 }
 
-/** A fact the AI deduced that wasn't explicitly in the data */
 interface Inference {
-  /** What was inferred */
   statement: string;
-  /** The chain of reasoning */
   reasoning: string;
-  /** Evidence from the graph that supports this */
   evidence: Array<{ object_id: string; property: string; value: string }>;
-  /** How certain is this inference */
   confidence: number;
-  /** What type of inference */
   type: 'causal' | 'predictive' | 'correlative' | 'risk' | 'opportunity';
-  /** Which objects are affected */
   affects: string[];
-  /** Time sensitivity */
   urgency: 'none' | 'monitor' | 'soon' | 'immediate';
 }
 
-/** A concrete action the system proposes to the user */
 interface Proposition {
-  /** What to do — actionable, specific */
   action: string;
-  /** Why — links back to inference */
   rationale: string;
-  /** How — concrete steps or draft content */
   execution: {
     type: 'email_draft' | 'workflow' | 'alert' | 'report' | 'meeting' | 'task' | 'investigation';
     details: Record<string, any>;
   };
-  /** Priority */
   priority: 'low' | 'medium' | 'high' | 'critical';
-  /** Expected impact */
   impact: string;
-  /** Objects involved */
   involves: string[];
-  /** When this becomes irrelevant */
   expires_in_days?: number;
 }
 
-/** Full result of a reasoning cycle */
 export interface ReasoningResult {
   user_id: string;
   trigger_type: string;
@@ -164,7 +123,6 @@ export interface ReasoningResult {
     patterns_created: number;
     actions_proposed: number;
   };
-  /** Ontology evolution result (only on periodic/user_request triggers) */
   ontology?: OntologyEvolutionResult;
   duration_ms: number;
 }
@@ -174,23 +132,14 @@ export interface ReasoningResult {
 // ============================================================================
 
 const CONFIG = {
-  /** Max objects to include in graph context for AI */
   CONTEXT_OBJECTS_LIMIT: 80,
-  /** Max properties per object in context */
   CONTEXT_PROPS_PER_OBJECT: 10,
-  /** Max neighbors to include per object */
   CONTEXT_NEIGHBORS_LIMIT: 15,
-  /** Max recent changes to include */
   CONTEXT_RECENT_CHANGES: 20,
-  /** Model for comprehension (fast, cheap) */
   MODEL_COMPREHEND: 'gemini-2.0-flash',
-  /** Model for inference (deeper reasoning) */
   MODEL_INFER: 'gemini-2.0-flash',
-  /** Model for proposition (needs to draft content) */
   MODEL_PROPOSE: 'gemini-2.0-flash',
-  /** Min significance to trigger inference */
   INFER_THRESHOLD: 'notable' as const,
-  /** Min inferences to trigger proposition */
   PROPOSE_THRESHOLD: 1,
 };
 
@@ -252,20 +201,10 @@ async function think<T>(model: string, systemPrompt: string, userPrompt: string)
 // GRAPH CONTEXT BUILDER
 // ============================================================================
 
-/**
- * Build a rich, compressed representation of the user's graph state.
- * This is what the AI "sees" when it reasons. It must be comprehensive
- * enough for the AI to understand the business, but compact enough to
- * fit in a single prompt.
- *
- * v1.1: Now includes ontology health (link types, interfaces, pending
- * proposals) so the AI reasons with full ontology awareness.
- */
 async function buildGraphContext(
   userId: string,
   focusObjectIds?: string[],
 ): Promise<string> {
-  // ── Objects with properties ──
   const objectsQuery = focusObjectIds && focusObjectIds.length > 0
     ? `SELECT o.id, o.type_id, o.name, o.confidence, o.category, o.description,
               o.source_count, o.valid_from, o.updated_at,
@@ -297,7 +236,6 @@ async function buildGraphContext(
 
   const objectIds = objects.map(o => o.id);
 
-  // ── Links between known objects ──
   const links = await query(`
     SELECT l.source_object_id, l.target_object_id, l.relationship, l.strength
     FROM object_links l
@@ -306,7 +244,6 @@ async function buildGraphContext(
     ORDER BY l.strength DESC LIMIT 200
   `, [userId, objectIds]);
 
-  // ── Recent changes (from property_history) ──
   const changes = await query(`
     SELECT ph.object_id, o.name AS object_name, o.type_id,
            ph.property_name, ph.old_value, ph.new_value,
@@ -317,7 +254,6 @@ async function buildGraphContext(
     ORDER BY ph.changed_at DESC LIMIT ${CONFIG.CONTEXT_RECENT_CHANGES}
   `, [userId]);
 
-  // ── Active patterns ──
   const patterns = await query(`
     SELECT pattern_type, title, description, confidence, priority, status
     FROM patterns
@@ -325,7 +261,6 @@ async function buildGraphContext(
     ORDER BY priority DESC, confidence DESC LIMIT 20
   `, [userId]);
 
-  // ── Graph stats ──
   const stats = await query(`
     SELECT
       (SELECT count(*) FROM objects WHERE user_id = $1 AND is_current = true) AS object_count,
@@ -335,7 +270,6 @@ async function buildGraphContext(
       (SELECT count(*) FROM graph_events WHERE user_id = $1 AND created_at > now() - interval '1 hour') AS events_last_hour
   `, [userId]);
 
-  // ── Ontology types for this user ──
   const types = await query(`
     SELECT id, display_name, description, expected_properties,
            instance_count, discovery_confidence, parent_type_id,
@@ -344,7 +278,6 @@ async function buildGraphContext(
     WHERE (user_id = $1 OR user_id = '_system') AND is_active = true
   `, [userId]);
 
-  // ── Ontology link types (Phase 4) ──
   const linkTypes = await query(`
     SELECT id, display_name, source_type_id, target_type_id,
            cardinality, inverse_name, instance_count
@@ -352,14 +285,12 @@ async function buildGraphContext(
     WHERE (user_id = $1 OR user_id = '_system') AND is_active = true
   `, [userId]);
 
-  // ── Ontology interfaces (Phase 4) ──
   const interfaces = await query(`
     SELECT id, display_name, required_properties, implementing_types
     FROM ontology_interfaces
     WHERE (user_id = $1 OR user_id = '_system') AND is_active = true
   `, [userId]);
 
-  // ── Pending ontology proposals (Phase 4) ──
   const pendingProposals = await query(`
     SELECT proposal_type, target_type_id, confidence, impact,
            proposed_changes->>'display_name' AS proposed_name
@@ -368,13 +299,11 @@ async function buildGraphContext(
     ORDER BY confidence DESC LIMIT 5
   `, [userId]);
 
-  // ── Build context string ──
   const s = stats[0] || {};
   const nameMap = new Map(objects.map(o => [o.id, o.name]));
 
   let ctx = `GRAPH STATE (${s.object_count} objects, ${s.link_count} links, ${s.type_count} types, ${s.pattern_count} active patterns, ${s.events_last_hour} events/hr)\n\n`;
 
-  // Ontology section — the AI needs to understand the type system
   ctx += `ONTOLOGY (${types.length} types, ${linkTypes.length} link types, ${interfaces.length} interfaces):\n`;
   for (const t of types) {
     const props = t.expected_properties?.length || 0;
@@ -443,22 +372,12 @@ async function buildGraphContext(
 // COGNITIVE FUNCTION #1: COMPREHEND
 // ============================================================================
 
-/**
- * Comprehend: Transform raw data into business understanding.
- *
- * This is NOT entity extraction. The AI already has the graph context.
- * It takes a new piece of data and explains what it MEANS for the business.
- *
- * Input: A signal + the full graph context
- * Output: Understanding + derived properties + significance assessment
- */
 async function comprehend(
   userId: string,
   signal: DataSignalInput | null,
   events: GraphEventRow[],
   graphContext: string,
 ): Promise<Comprehension | null> {
-  // Build event summary
   let eventContext = '';
   if (signal) {
     eventContext = `NEW DATA ARRIVED:
@@ -516,7 +435,6 @@ For significance:
 
   if (!result) return null;
 
-  // Resolve object names to IDs
   const nameToId = new Map<string, string>();
   const nameRows = await query<{ id: string; name: string }>(
     `SELECT id, name FROM objects WHERE user_id = $1 AND is_current = true`, [userId]
@@ -551,12 +469,6 @@ For significance:
 // COGNITIVE FUNCTION #2: INFER
 // ============================================================================
 
-/**
- * Infer: Deduce implicit facts from the graph state.
- *
- * This is NOT anomaly detection or trend analysis.
- * This is REASONING: "Given A and B, therefore C."
- */
 async function infer(
   userId: string,
   graphContext: string,
@@ -622,7 +534,6 @@ Return {"inferences": []} if graph is too sparse for meaningful inference.`
 
   if (!result || !result.inferences) return [];
 
-  // Resolve object names to IDs in affects
   const nameToId = new Map<string, string>();
   const nameRows = await query<{ id: string; name: string }>(
     `SELECT id, name FROM objects WHERE user_id = $1 AND is_current = true`, [userId]
@@ -652,11 +563,6 @@ Return {"inferences": []} if graph is too sparse for meaningful inference.`
 // COGNITIVE FUNCTION #3: PROPOSE
 // ============================================================================
 
-/**
- * Propose: Generate concrete, executable actions from inferences.
- *
- * Every proposition must be ACTIONABLE and SPECIFIC.
- */
 async function propose(
   userId: string,
   graphContext: string,
@@ -675,10 +581,7 @@ async function propose(
     propositions: Array<{
       action: string;
       rationale: string;
-      execution: {
-        type: string;
-        details: Record<string, any>;
-      };
+      execution: { type: string; details: Record<string, any> };
       priority: string;
       impact: string;
       involves: string[];
@@ -732,7 +635,6 @@ Return {"propositions": []} if no action is warranted.`
 
   if (!result || !result.propositions) return [];
 
-  // Resolve names to IDs
   const nameToId = new Map<string, string>();
   const nameRows = await query<{ id: string; name: string }>(
     `SELECT id, name FROM objects WHERE user_id = $1 AND is_current = true`, [userId]
@@ -764,7 +666,6 @@ Return {"propositions": []} if no action is warranted.`
 async function writeComprehension(userId: string, comp: Comprehension): Promise<{ props: number; tags: number }> {
   let props = 0, tags = 0;
 
-  // Write derived properties
   for (const p of comp.derived_properties) {
     try {
       await query(`
@@ -778,7 +679,6 @@ async function writeComprehension(userId: string, comp: Comprehension): Promise<
     } catch {}
   }
 
-  // Write tags
   for (const t of comp.tags) {
     try {
       await query(`
@@ -830,7 +730,6 @@ async function writeInferences(userId: string, inferences: Inference[]): Promise
 async function writePropositions(userId: string, propositions: Proposition[]): Promise<number> {
   let written = 0;
 
-  // Ensure proposed_actions table exists (create inline if needed)
   await query(`
     CREATE TABLE IF NOT EXISTS proposed_actions (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -856,7 +755,7 @@ async function writePropositions(userId: string, propositions: Proposition[]): P
         INSERT INTO proposed_actions (
           user_id, action, rationale, execution_type, execution_details,
           priority, impact, involves_object_ids, expires_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
           CASE WHEN $9 > 0 THEN now() + ($9 || ' days')::interval ELSE now() + interval '90 days' END
         )
       `, [
@@ -874,65 +773,28 @@ async function writePropositions(userId: string, propositions: Proposition[]): P
 }
 
 // ============================================================================
-// SIGNAL INGESTION (replaces Cortex processSignal)
+// SIGNAL INGESTION (comprehension-only, pipeline modules removed)
 // ============================================================================
 
-/**
- * When a new signal arrives, the Reasoner:
- * 1. Runs L3-L5 (extract/resolve/store) as utility functions
- * 2. Comprehends the signal in business context
- * 3. If significant, infers and proposes
- *
- * This replaces Cortex.processSignal() entirely.
- */
 async function ingestSignal(userId: string, signal: DataSignalInput): Promise<{
   extraction: ExtractionResult | null;
   resolved: ResolvedEntity[];
   comprehension: Comprehension | null;
 }> {
-  // ── L3: Extract entities (utility function, not a pipeline stage) ──
-  let extraction: ExtractionResult | null = null;
-  try {
-    extraction = await extractEntities(signal);
-  } catch (err: any) {
-    workerLogger.warn({ error: err.message, signalId: signal.id }, '[Reasoner] Extraction failed');
-  }
+  // TODO: Re-implement extraction/resolution when pipeline modules are available
+  workerLogger.warn({ userId, signalId: signal.id },
+    '[Reasoner] Signal ingestion running without pipeline modules (extraction/resolution skipped)');
 
-  // ── L4: Resolve to graph objects ──
-  let resolved: ResolvedEntity[] = [];
-  if (extraction && extraction.entities.length > 0) {
-    try {
-      const res = await resolveEntities(userId, extraction.entities, signal.id);
-      resolved = res.resolved;
-    } catch (err: any) {
-      workerLogger.warn({ error: err.message }, '[Reasoner] Resolution failed');
-    }
-  }
+  const extraction: ExtractionResult | null = null;
+  const resolved: ResolvedEntity[] = [];
 
-  // ── L5: Store relationships + timeline ──
-  if (extraction && extraction.relationships.length > 0 && resolved.length > 0) {
-    try {
-      await storeRelationships(userId, extraction.relationships, resolved, signal.id);
-    } catch {}
-  }
-
-  for (const entity of resolved) {
-    try {
-      await recordTimelineEvent(userId, entity.object_id,
-        entity.resolution === 'created' ? 'created' : 'mentioned',
-        `${entity.resolution === 'created' ? 'Discovered' : 'Mentioned'} in ${signal.source_table}: ${signal.summary?.substring(0, 100) || signal.source_id}`,
-        signal.id, signal.metadata?.created_at || new Date().toISOString());
-    } catch {}
-  }
-
-  // ── Update signal processing state ──
+  // Update signal processing state
   try {
     await query(`UPDATE data_signals SET processing_layer = 'resolved' WHERE id = $1`, [signal.id]);
   } catch {}
 
-  // ── Comprehend in business context ──
-  const focusIds = resolved.map(r => r.object_id);
-  const graphContext = await buildGraphContext(userId, focusIds.length > 0 ? focusIds : undefined);
+  // Comprehend in business context (AI-based, still works)
+  const graphContext = await buildGraphContext(userId);
   const comprehension = await comprehend(userId, signal, [], graphContext);
 
   return { extraction, resolved, comprehension };
@@ -942,16 +804,6 @@ async function ingestSignal(userId: string, signal: DataSignalInput): Promise<{
 // MAIN: REASON (the single entry point)
 // ============================================================================
 
-/**
- * The main reasoning function. Called by:
- * - The Reactive Engine when graph events accumulate
- * - The pipeline worker when signals arrive
- * - Periodic deep reasoning cycles
- *
- * This is the BRAIN. Everything flows through here.
- *
- * v1.1: Added STEP 5 — Ontology Evolution
- */
 export async function reason(trigger: ReasoningTrigger): Promise<ReasoningResult> {
   const start = Date.now();
   const userId = trigger.user_id;
@@ -979,7 +831,7 @@ export async function reason(trigger: ReasoningTrigger): Promise<ReasoningResult
       hasSignal: !!trigger.signal,
     }, '🧠 [Reasoner] Reasoning cycle started');
 
-    // ── STEP 1: If there's a signal, ingest it first (L3-L5 + comprehension) ──
+    // STEP 1: If there's a signal, ingest it (comprehension-only)
     if (trigger.signal) {
       const ingestion = await ingestSignal(userId, trigger.signal);
       result.comprehension = ingestion.comprehension;
@@ -991,7 +843,7 @@ export async function reason(trigger: ReasoningTrigger): Promise<ReasoningResult
       }
     }
 
-    // ── STEP 2: If no signal, comprehend the graph events ──
+    // STEP 2: If no signal, comprehend the graph events
     if (!trigger.signal && trigger.events.length > 0) {
       const focusIds = [...new Set(trigger.events.flatMap(e => e.affects_objects || []))];
       const graphContext = await buildGraphContext(userId, focusIds.length > 0 ? focusIds : undefined);
@@ -1004,7 +856,7 @@ export async function reason(trigger: ReasoningTrigger): Promise<ReasoningResult
       }
     }
 
-    // ── STEP 3: Infer (if comprehension was significant enough) ──
+    // STEP 3: Infer (if comprehension was significant enough)
     const shouldInfer = !result.comprehension
       || result.comprehension.significance === 'notable'
       || result.comprehension.significance === 'critical'
@@ -1024,7 +876,7 @@ export async function reason(trigger: ReasoningTrigger): Promise<ReasoningResult
       }
     }
 
-    // ── STEP 4: Propose (if there are actionable inferences) ──
+    // STEP 4: Propose (if there are actionable inferences)
     const actionableInferences = result.inferences.filter(i =>
       i.urgency !== 'none' || i.type === 'risk' || i.type === 'opportunity'
     );
@@ -1042,7 +894,7 @@ export async function reason(trigger: ReasoningTrigger): Promise<ReasoningResult
       }
     }
 
-    // ── STEP 5: Evolve ontology (periodic + user_request triggers only) ──
+    // STEP 5: Evolve ontology (periodic + user_request triggers only)
     if (trigger.trigger_type === 'periodic' || trigger.trigger_type === 'user_request') {
       try {
         const ontologyResult = await evolveOntology(userId);
@@ -1062,7 +914,7 @@ export async function reason(trigger: ReasoningTrigger): Promise<ReasoningResult
       }
     }
 
-    // ── Update signal state if applicable ──
+    // Update signal state if applicable
     if (trigger.signal) {
       try {
         const layer = result.inferences.length > 0 ? 'analyzed' : 'enriched';
@@ -1094,7 +946,7 @@ export async function reason(trigger: ReasoningTrigger): Promise<ReasoningResult
 }
 
 // ============================================================================
-// FETCH UNPROCESSED SIGNALS (replaces cortex.getUnprocessedSignals)
+// FETCH UNPROCESSED SIGNALS
 // ============================================================================
 
 export async function getUnprocessedSignals(userId?: string, limit = 50): Promise<DataSignalInput[]> {

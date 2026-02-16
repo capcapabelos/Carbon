@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Node, Edge } from 'reactflow';
-import { useCanvasWorkflowStore } from '@/stores/useCanvasWorkflowStore';
+import { useCanvasWorkflowStore } from '@/components/dashboard/canvas/use/useCanvasWorkflowStore';
 import type { CanvasWorkflow, CreateWorkflowRequest } from '@/lib/canvas/types';
 import { connectionsToEdges, deserializeNodes } from '@/lib/canvas/serialization';
 
