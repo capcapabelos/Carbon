@@ -1,0 +1,908 @@
+/* ═══════════════════════════════════════════════════════════════════
+   app/dashboard/page.module.css — Workspace Home v3.0
+   
+   All styles extracted from inline + Foundry-inspired hero header
+   with isometric grid, radial glow, and depth layering.
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* ────────────────────────────── ANIMATIONS ────────────────────────── */
+
+@keyframes fadeSlideUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes shimmer {
+  0%   { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+@keyframes gridPulse {
+  0%, 100% { opacity: 0.45; }
+  50%      { opacity: 0.7; }
+}
+
+@keyframes glowBreathe {
+  0%, 100% { opacity: 0.55; }
+  50%      { opacity: 0.85; }
+}
+
+/* ────────────────────────────── ROOT ────────────────────────── */
+
+.root {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 0 24px 80px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   HERO — Foundry-inspired isometric grid header
+   
+   Layers (bottom → top):
+   0  ::before    — base gradient (dark navy)
+   1  .heroGrid   — isometric SVG grid lines + intersection nodes
+   2  .heroNodes  — floating decorative circles
+   3  .heroGlow   — radial light bloom (center-top)
+   4  .heroFade   — bottom gradient blend into page bg
+   5  .heroContent — text + search
+   ════════════════════════════════════════════════════════════════════ */
+
+.hero {
+  position: relative;
+  width: 100%;
+  padding: 56px 24px 52px;
+  text-align: center;
+  overflow: hidden;
+  animation: fadeSlideUp 0.5s cubic-bezier(0.25, 0.1, 0.25, 1) both;
+}
+
+/* ── Background base ── */
+.hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.hero.dark::before {
+  background: linear-gradient(
+    175deg,
+    #080e1a 0%,
+    #0c1a30 30%,
+    #0e2040 55%,
+    #0c1a30 80%,
+    #080e1a 100%
+  );
+}
+
+.hero.light::before {
+  background: linear-gradient(
+    175deg,
+    #e8eef6 0%,
+    #dce6f2 30%,
+    #d4dff0 55%,
+    #dce6f2 80%,
+    #edf1f7 100%
+  );
+}
+
+/* ── Isometric grid (SVG encoded) ── 
+   Diamond grid: two sets of diagonal lines at 60° + nodes at intersections.
+   Uses an inline SVG as background-image for crisp rendering at all DPIs.
+*/
+.heroGrid {
+  position: absolute;
+  inset: -20%;
+  z-index: 1;
+  pointer-events: none;
+  /* Isometric: two diagonal line sets + horizontal */
+  background-image:
+    /* Diagonal lines going ↗ */
+    repeating-linear-gradient(
+      60deg,
+      var(--grid-line) 0px,
+      var(--grid-line) 1px,
+      transparent 1px,
+      transparent 56px
+    ),
+    /* Diagonal lines going ↘ */
+    repeating-linear-gradient(
+      -60deg,
+      var(--grid-line) 0px,
+      var(--grid-line) 1px,
+      transparent 1px,
+      transparent 56px
+    ),
+    /* Horizontal lines */
+    repeating-linear-gradient(
+      0deg,
+      var(--grid-line) 0px,
+      var(--grid-line) 1px,
+      transparent 1px,
+      transparent 48px
+    );
+  /* Fade grid at edges using radial mask */
+  mask-image: radial-gradient(
+    ellipse 70% 75% at 50% 45%,
+    black 5%,
+    rgba(0,0,0,0.6) 30%,
+    rgba(0,0,0,0.2) 60%,
+    transparent 80%
+  );
+  -webkit-mask-image: radial-gradient(
+    ellipse 70% 75% at 50% 45%,
+    black 5%,
+    rgba(0,0,0,0.6) 30%,
+    rgba(0,0,0,0.2) 60%,
+    transparent 80%
+  );
+}
+
+.hero.dark .heroGrid {
+  --grid-line: rgba(100, 160, 240, 0.1);
+}
+
+.hero.light .heroGrid {
+  --grid-line: rgba(80, 120, 200, 0.12);
+}
+
+/* ── Floating decorative nodes ── 
+   Pseudo-element with radial-gradient dots to mimic Foundry's intersection circles.
+   Uses a repeating pattern of small circles.
+*/
+.heroNodes {
+  position: absolute;
+  inset: -10%;
+  z-index: 2;
+  pointer-events: none;
+  /* Create dot grid using radial gradients */
+  background-image:
+    radial-gradient(circle 3px, var(--node-color) 100%, transparent 100%),
+    radial-gradient(circle 2px, var(--node-dim) 100%, transparent 100%);
+  background-size: 56px 48px, 112px 96px;
+  background-position: 0 0, 28px 24px;
+  mask-image: radial-gradient(
+    ellipse 60% 65% at 50% 45%,
+    rgba(0,0,0,0.7) 5%,
+    rgba(0,0,0,0.3) 35%,
+    transparent 70%
+  );
+  -webkit-mask-image: radial-gradient(
+    ellipse 60% 65% at 50% 45%,
+    rgba(0,0,0,0.7) 5%,
+    rgba(0,0,0,0.3) 35%,
+    transparent 70%
+  );
+}
+
+.hero.dark .heroNodes {
+  --node-color: rgba(100, 160, 240, 0.2);
+  --node-dim: rgba(100, 160, 240, 0.08);
+}
+
+.hero.light .heroNodes {
+  --node-color: rgba(80, 120, 200, 0.2);
+  --node-dim: rgba(80, 120, 200, 0.1);
+}
+
+/* ── Larger accent circles (like Foundry's scattered dots) ── */
+.heroAccentDots {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.heroAccentDot {
+  position: absolute;
+  border-radius: 50%;
+  animation: glowBreathe 6s ease-in-out infinite;
+}
+
+/* ── Radial glow (top-center bloom) ── */
+.heroGlow {
+  position: absolute;
+  top: -25%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 900px;
+  height: 450px;
+  z-index: 3;
+  pointer-events: none;
+  animation: glowBreathe 6s ease-in-out infinite;
+}
+
+.hero.dark .heroGlow {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(60, 140, 255, 0.14) 0%,
+    rgba(99, 102, 241, 0.06) 40%,
+    transparent 70%
+  );
+}
+
+.hero.light .heroGlow {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(255, 255, 255, 0.7) 0%,
+    rgba(220, 230, 250, 0.3) 40%,
+    transparent 70%
+  );
+}
+
+/* ── Bottom fade into page bg ── */
+.heroFade {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 90px;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.heroFade.dark {
+  background: linear-gradient(transparent, #0f0f0f);
+}
+
+.heroFade.light {
+  background: linear-gradient(transparent, #f5f5f7);
+}
+
+/* ── Hero content ── */
+.heroContent {
+  position: relative;
+  z-index: 5;
+}
+
+.heroTitle {
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  margin: 0;
+}
+
+.hero.dark .heroTitle {
+  color: #f5f5f7;
+  text-shadow: 0 1px 16px rgba(0,0,0,0.4);
+}
+
+.hero.light .heroTitle {
+  color: #1a2a44;
+  text-shadow: none;
+}
+
+.heroSub {
+  font-size: 14.5px;
+  font-weight: 400;
+  margin: 8px 0 32px;
+}
+
+.hero.dark .heroSub {
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.hero.light .heroSub {
+  color: rgba(30, 50, 80, 0.5);
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   OMNI SEARCH
+   ════════════════════════════════════════════════════════════════════ */
+
+.searchWrap {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+}
+
+.searchBar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 52px;
+  padding: 0 18px;
+  border-radius: 14px;
+  transition: all 0.25s cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+/* dark states */
+.searchBar.dark {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.searchBar.dark:focus-within {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(99, 102, 241, 0.45);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
+}
+
+/* light states */
+.searchBar.light {
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+}
+
+.searchBar.light:focus-within {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(99, 102, 241, 0.35);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.08), 0 2px 8px rgba(0, 0, 0, 0.04);
+}
+
+.searchIcon.dark {
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.searchIcon.light {
+  color: rgba(0, 0, 0, 0.3);
+}
+
+.searchIcon {
+  flex-shrink: 0;
+  transition: color 0.2s cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+.searchBar:focus-within .searchIcon {
+  color: #6366f1;
+}
+
+.searchInput {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-size: 14.5px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  padding: 0 14px;
+  font-family: inherit;
+}
+
+.searchInput.dark {
+  color: #f0f0f0;
+}
+
+.searchInput.light {
+  color: #1d1d1f;
+}
+
+.searchInput.dark::placeholder {
+  color: rgba(255, 255, 255, 0.28);
+}
+
+.searchInput.light::placeholder {
+  color: rgba(0, 0, 0, 0.35);
+}
+
+.searchKbd {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: monospace;
+  flex-shrink: 0;
+}
+
+.searchKbd.dark {
+  color: rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.searchKbd.light {
+  color: rgba(0, 0, 0, 0.22);
+  background: rgba(0, 0, 0, 0.05);
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   VITALS GRID
+   ════════════════════════════════════════════════════════════════════ */
+
+.vitalsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  margin-bottom: 36px;
+}
+
+.vitalCard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border-radius: 14px;
+}
+
+.vitalCard.dark {
+  background: rgba(255, 255, 255, 0.018);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.vitalCard.light {
+  background: rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(0, 0, 0, 0.03);
+}
+
+.vitalIcon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.vitalValue {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+.vitalValue.dark { color: #f5f5f7; }
+.vitalValue.light { color: #1d1d1f; }
+
+.vitalLabel {
+  font-size: 11px;
+  font-weight: 500;
+  margin-top: 2px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.vitalLabel.dark { color: rgba(255, 255, 255, 0.35); }
+.vitalLabel.light { color: rgba(0, 0, 0, 0.35); }
+
+/* ════════════════════════════════════════════════════════════════════
+   MODULE CARDS
+   ════════════════════════════════════════════════════════════════════ */
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.sectionTitle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.sectionTitleIcon.dark { color: rgba(255, 255, 255, 0.3); }
+.sectionTitleIcon.light { color: rgba(0, 0, 0, 0.25); }
+
+.sectionTitleText {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin: 0;
+}
+
+.sectionTitleText.dark { color: rgba(255, 255, 255, 0.45); }
+.sectionTitleText.light { color: rgba(0, 0, 0, 0.4); }
+
+.sectionAction {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #6366f1;
+  font-family: inherit;
+}
+
+.modulesGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.moduleCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px;
+  border-radius: 18px;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  overflow: hidden;
+  transition: all 0.3s cubic-bezier(0.25, 0.1, 0.25, 1);
+  box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+}
+
+.moduleCard.dark {
+  background: rgba(255, 255, 255, 0.018);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.moduleCard.light {
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(0, 0, 0, 0.035);
+}
+
+.moduleCard:hover {
+  transform: translateY(-3px);
+}
+
+.moduleCardGlow {
+  position: absolute;
+  top: -36px;
+  right: -36px;
+  width: 100px;
+  height: 100px;
+  border-radius: 50%;
+  opacity: 0;
+  transition: opacity 0.35s cubic-bezier(0.25, 0.1, 0.25, 1);
+  pointer-events: none;
+}
+
+.moduleCard:hover .moduleCardGlow {
+  opacity: 1;
+}
+
+.moduleCardHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.moduleCardIcon {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.moduleCardArrow {
+  transition: all 0.25s cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+.moduleCardArrow.dark { color: rgba(255, 255, 255, 0.12); }
+.moduleCardArrow.light { color: rgba(0, 0, 0, 0.08); }
+
+.moduleCard:hover .moduleCardArrow {
+  transform: translateX(3px);
+}
+
+.moduleCardTitle {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+
+.moduleCardTitle.dark { color: #f0f0f0; }
+.moduleCardTitle.light { color: #1d1d1f; }
+
+.moduleCardDesc {
+  font-size: 12.5px;
+  font-weight: 400;
+  margin: 5px 0 0;
+  line-height: 1.4;
+}
+
+.moduleCardDesc.dark { color: rgba(255, 255, 255, 0.4); }
+.moduleCardDesc.light { color: rgba(0, 0, 0, 0.4); }
+
+.moduleCardStats {
+  font-size: 11.5px;
+  font-weight: 500;
+  opacity: 0.8;
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   ONTOLOGY BAR
+   ════════════════════════════════════════════════════════════════════ */
+
+.ontologySection {
+  margin-bottom: 36px;
+}
+
+.ontologyBox {
+  padding: 20px;
+  border-radius: 16px;
+}
+
+.ontologyBox.dark {
+  background: rgba(255, 255, 255, 0.018);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.ontologyBox.light {
+  background: rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(0, 0, 0, 0.03);
+}
+
+.ontologyBarTrack {
+  display: flex;
+  height: 7px;
+  border-radius: 4px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.ontologyBarTrack.dark { background: rgba(255, 255, 255, 0.035); }
+.ontologyBarTrack.light { background: rgba(0, 0, 0, 0.025); }
+
+.ontologyBarSegment {
+  min-width: 3px;
+  transition: width 0.5s cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+.ontologyTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ontologyTag {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: inherit;
+  transition: all 0.15s cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+.ontologyTag.dark {
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.ontologyTag.light {
+  border: 1px solid rgba(0, 0, 0, 0.035);
+  color: rgba(0, 0, 0, 0.55);
+}
+
+.ontologyTag:hover {
+  border-color: currentColor;
+}
+
+.ontologyDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ontologyTagCount {
+  opacity: 0.45;
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   BOTTOM TWO-COLUMN
+   ════════════════════════════════════════════════════════════════════ */
+
+.bottomGrid {
+  display: grid;
+  gap: 20px;
+}
+
+.bottomGrid.twoCol {
+  grid-template-columns: 1fr 1.3fr;
+}
+
+.bottomGrid.oneCol {
+  grid-template-columns: 1fr;
+}
+
+.bottomBox {
+  padding: 16px;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bottomBox.dark {
+  background: rgba(255, 255, 255, 0.018);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.bottomBox.light {
+  background: rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(0, 0, 0, 0.03);
+}
+
+.activityBox {
+  padding: 8px 16px;
+  border-radius: 16px;
+}
+
+.activityBox.dark {
+  background: rgba(255, 255, 255, 0.018);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.activityBox.light {
+  background: rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(0, 0, 0, 0.03);
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   QUICK ACTION
+   ════════════════════════════════════════════════════════════════════ */
+
+.quickAction {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  white-space: nowrap;
+  background: transparent;
+  transition: all 0.15s cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+.quickAction.dark {
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.quickAction.light {
+  border: 1px solid rgba(0, 0, 0, 0.035);
+  color: rgba(0, 0, 0, 0.45);
+}
+
+.quickAction:hover {
+  border-color: currentColor;
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   ACTIVITY ITEM
+   ════════════════════════════════════════════════════════════════════ */
+
+.activityItem {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 0;
+}
+
+.activityItem.dark {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.035);
+}
+
+.activityItem.light {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.025);
+}
+
+.activityIcon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.activityBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.activityTitle {
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activityTitle.dark { color: #ddd; }
+.activityTitle.light { color: #1d1d1f; }
+
+.activityType {
+  font-size: 10.5px;
+  margin-top: 1px;
+}
+
+.activityType.dark { color: rgba(255, 255, 255, 0.3); }
+.activityType.light { color: rgba(0, 0, 0, 0.3); }
+
+.activityTime {
+  font-size: 10.5px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.activityTime.dark { color: rgba(255, 255, 255, 0.2); }
+.activityTime.light { color: rgba(0, 0, 0, 0.2); }
+
+/* ════════════════════════════════════════════════════════════════════
+   SHIMMER
+   ════════════════════════════════════════════════════════════════════ */
+
+.shimmer {
+  border-radius: 14px;
+  animation: shimmer 1.5s ease infinite;
+  background-size: 200% 100%;
+}
+
+.shimmer.dark {
+  background-image: linear-gradient(
+    90deg,
+    rgba(255,255,255,0.02) 25%,
+    rgba(255,255,255,0.04) 50%,
+    rgba(255,255,255,0.02) 75%
+  );
+}
+
+.shimmer.light {
+  background-image: linear-gradient(
+    90deg,
+    rgba(0,0,0,0.015) 25%,
+    rgba(0,0,0,0.03) 50%,
+    rgba(0,0,0,0.015) 75%
+  );
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   ANIMATION DELAYS (for staggered entry)
+   ════════════════════════════════════════════════════════════════════ */
+
+.fadeIn { animation: fadeSlideUp 0.45s cubic-bezier(0.25, 0.1, 0.25, 1) both; }
+.delay1 { animation-delay: 0.05s; }
+.delay2 { animation-delay: 0.08s; }
+.delay3 { animation-delay: 0.1s; }
+.delay4 { animation-delay: 0.12s; }
+.delay5 { animation-delay: 0.14s; }
+.delay6 { animation-delay: 0.16s; }
+.delay7 { animation-delay: 0.18s; }
+.delay8 { animation-delay: 0.2s; }
+.delay9 { animation-delay: 0.25s; }
+
+/* ════════════════════════════════════════════════════════════════════
+   RESPONSIVE
+   ════════════════════════════════════════════════════════════════════ */
+
+@media (max-width: 768px) {
+  .hero {
+    padding: 40px 16px 36px;
+  }
+
+  .heroTitle { font-size: 26px; }
+
+  .root { padding: 0 16px 60px; }
+
+  .bottomGrid.twoCol {
+    grid-template-columns: 1fr;
+  }
+
+  .modulesGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .vitalsGrid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}

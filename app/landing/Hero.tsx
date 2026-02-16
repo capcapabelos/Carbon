@@ -302,7 +302,7 @@ export default function NewHero() {
             marginBottom: '1.5rem',
             textShadow: '0 20px 40px rgba(0,0,0,0.5)',
             opacity: 0, animation: `heroFadeInUp 1s ${EASE} 0.1s forwards`,
-            margin: 0, marginBottom: '1.5rem',
+            margin: '0 0 1.5rem 0',
           } as React.CSSProperties}
         >
           Business automation <br />
