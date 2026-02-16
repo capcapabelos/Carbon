@@ -23,7 +23,7 @@
 'use client';
 
 import React, { useState, useCallback, useMemo } from 'react';
-import styles from './GraphToolbar.module.css';
+import styles from './Graphtoolbar.module.css';
 
 // ============================================================================
 // TYPES
