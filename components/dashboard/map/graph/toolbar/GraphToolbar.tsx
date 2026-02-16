@@ -10,7 +10,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import styles from './GraphToolbar.module.css';
+import styles from './Graphtoolbar.module.css';
 import { SearchButton } from './buttons';
 
 // ============================================================================
