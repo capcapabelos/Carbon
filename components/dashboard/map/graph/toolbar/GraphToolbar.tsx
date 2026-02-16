@@ -1,5 +1,5 @@
 // ============================================================================
-// components/dashboard/map/graph/toolbar/GraphToolbar.tsx — v2.0
+// components/dashboard/map/graph/toolbar/GraphToolbar.tsx — v2.0.
 // ============================================================================
 //
 // v2.0: Integrated search, type filter, entity+link count, refresh
